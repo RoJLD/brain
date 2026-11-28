@@ -2,6 +2,140 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.7.1 — 2026-11-28 — hook timeouts and the merge gate per repo
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` and runs `brain sync`. A brain whose `config.json` declares
+   `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
+   commands this release adds are not there (`brain wave placements`, `brain wave propose`), and config.json's
+   `merge.repos` is not read: an engine at 0.7.0 notes it, and its strict check (CI, `BRAIN_STRICT=1`) refuses a file
+   that holds it, so set it only once every machine and the brain's CI run this release.
+2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered. Until then a session keeps
+   0.7.0's `hooks.json` and `inject-rules.sh`: the hooks' old timeouts (10 s for the rules, 5 s for the hints), which a
+   loaded machine overruns, so Claude Code kills the hook and the action passes unchecked or the session starts
+   without the owner's rules (« Fixes »); and the guard does not read the automation levels of `session-archive` and
+   `handover-remote-control` (« Changes »). A machine whose floor is locked runs the managed copy of the hooks that
+   `brain floor lock --apply` wrote: the new timeouts reach it only once that command is run again there, in the
+   owner's elevated terminal (`brain floor status` says whether a lock is in force).
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`: each local
+   checkout of `public.repos` in the registry); by hand, `brain check --public --history` in a checkout they skipped
+   (uncommitted work, named in their output) or outside the registry, before its next push.
+
+Nothing to run for the rest: no registered schema moved (`config.json`'s grew by the optional `merge.repos` only).
+The guard's archive case now follows `session-archive`'s level, whose engine default `ask` shows the approval card
+inside the case's conditions where 0.7.0 let the archive through: a brain that wants 0.7.0's behaviour sets
+`automation.levels.session-archive` (and `handover-remote-control`) to `auto` in `config.json` (docs/automation.md).
+A script that stamped a review with `--pr` before pushing now stamps without `--pr`, pushes, then stamps with `--pr`
+(« Changes »).
+
+### Added
+
+- Every node's organ (`wi-brain-organ-placement`, `brain.organ_placement`): the module of the registry a node serves,
+  its own `props.module`, else derived from the modules of its neighbours placed by hand, one hop along `documented_in`,
+  `implemented_by`, `tested_by`, `specified_by`, `decided_by`, `enforced_by`, `delivers`, `learned_from`, `led_to`
+  and `part_of` (a clear majority: the first module has twice the votes of the second), with its votes per module and
+  edge type and a weight per module. The module view (`notes/modules_graph.md`) gains a placement section: per node
+  type, the nodes placed by hand, derived, split and unplaced, and the hand placements the links contradict (another
+  module's clear majority of two votes or more);
+  `brain modules --json` gains `placement`; `brain item show` and `brain features show` print the node's organ line
+  (`--json`: `organ`). Computed when read: no file or format changes. A brain's module view changes on its first
+  `brain sync` under this engine.
+- `brain wave placements [ID]... [--all] [--json]`: where each open item may go among the waves, at zero token
+  (`brain.placement`, `docs/placements.md`). An item's new `props.place` (format v1: `;` clauses such as `wave s11`,
+  `wave s11 or s12`, `earliest`, `latest`, `before 1.0`, `after 1.0`, `after wi-a`, `with wi-b`, `own-lot`, `round N`,
+  `proposed`, `unplaced`, `out owner|later|trigger`) is authoritative; else the placement words of its free text
+  (`props.wave_planned`, `planned_wave`, `wave_fit`, `wave`, `after_1_0`, the `decided_*` answers, `track`) are read,
+  never guessed. Each item is resolved to wave places and a status (composed, pinned, choice, constrained, free, out,
+  unparsed, none), with its `props.place` form; the questions it leaves (a choice, two waves in one text, sources that
+  disagree, bounds that contradict, a wave reached or dropped, a wave or an item named that is not there) are listed.
+  Its `--json` keys are a public contract (`format` 1, keys only added). `brain check` warns on a malformed
+  `props.place` (`wi-brain-placement-grammar`).
+- `brain wave propose [--waves N] [--from WAVE] [--items N] [--points N] [--at-once N] [--no-merged] [--against FILE]
+  [--all] [--json]`: the wave composer, at zero token (`brain.propose`, `docs/propose.md`). It drafts the N waves after
+  the last pending one from the open items' rank, `depends_on`, placements (`brain wave placements`: a pin, a choice,
+  earliest, latest, `after` an item, `with` one, `own-lot`), sizes in points and a capacity (given, else what the last
+  reached waves closed), the items merged but not closed counted done; each wave's items, standing batches, lots and
+  rounds (`brain wave plan`'s cutter, six sessions at most), doors and release (a pending wave already composed keeps
+  the plan's; a standing item composed there stays its batch), what waits on the owner, a pin's or a choice's
+  prerequisites placed before it (due by the wave before, ahead of the overdue items); then the eras' due items, a
+  `with` pair split and a choice missed asked, the items left out with their reason, the questions, the checks and the
+  risks; `--against` an earlier
+  `--json` says what moved. Its `--json` keys are a public contract (`format` 1, keys only added). It writes nothing
+  (`wi-brain-wave-propose`).
+
+### Fixes
+
+- Hooks killed at their timeout under load (`wi-brain-hook-timeout-trace`; 308 kills in one machine's transcripts,
+  `inject-rules` among them on 2026-11-27, which starts a session without the owner's rules):
+  `inject-rules.sh` starts no process any more (each `tr`, `sed`, `awk`, `dirname` or `$(...)` cost 35 to 90 ms on
+  Windows at rest, seconds under load: 1.05 s at rest before, 0.21 s after); the engine's exec events go to one file a
+  day (`ledger/engine/exec-[bash-]<yyyy-mm-dd>.jsonl`; the months' files before are still read and pruned), since on
+  Windows an append to a file of 5 MB or more cost every hook ~0.3 s; the timeouts are sized for a loaded machine
+  (30 s for every guard and for the rules, 15 to 20 s for the hints and the start notices, 10 s for `midsession`);
+  `brain alerts` raises a hook Claude Code killed at its timeout in the last 24 hours, read from the transcripts'
+  `hook_cancelled` entries (`hook-timeout:<script>[-<argument>]`, error for a guard and `inject-rules`); and the
+  budget watch tells a session at its first tool call when its start left no mark of the rules injection.
+
+### Changes
+
+- The automation levels enforced (`wi-brain-automation-guard`, spec-brain-automation-levels S3; docs/automation.md
+  « Enforcement »): the guard hook reads `session-archive`'s level on `archive_session` (and on the
+  `set_remote_control` off before an archive) and `handover-remote-control`'s on a hand-over's Remote Control, inside
+  their conditions: `manual` refused (an archive outside them too, and when the ledger cannot log the refusal), `ask`
+  (the engine's default) the guard's own `permissionDecision: ask`, the card, logged `asked`, whatever the tool's
+  native rule (the other gesture's allow on `set_remote_control`, or a level lowered since the last render: a lowering
+  holds at once; an owner's allow rule no longer lifts the card, their level `auto` does), `auto` allowed with no card
+  (`permissionDecision: allow`). `ask` reads `manual` in a permission mode
+  where an ask shows no card (`bypassPermissions`, `dontAsk`, an unknown mode or none given: refused). The guards
+  ledger's rows carry the `level` they read. `brain permissions render --level user` (and `install.ps1 -Apply`) writes
+  each of the two tools at the highest level of its gestures as a native rule (auto allow, ask ask, manual deny; an
+  allow no guard sees withheld) and takes the tool's other verdicts out, so that an owner's allow rule for
+  `archive_session` becomes the ask rule of the default level at the next install; `--json` adds `automation`. In an
+  agent's session `brain refresh` and `brain release apply` fast-forward the engine clone at `engine-clone-pull`'s
+  `auto` only, and say `not pulled` with the command below it. `brain automation explain` prints each gesture's
+  `enforced:` line.
+- The merge gate per repo, from config.json's new `merge.repos.<owner/name>` (docs/merge-driver.md): `ci: false`
+  declares a repo without CI, whose head reporting no check no longer refuses its PR in `brain ship`: the merger's own
+  local checks (the views regenerated or the store checked, the targeted tests) stand for the CI, the gate's stamp
+  records it, and no CI is awaited after a catch-up; `brain merge-ready` alone still blocks it, marked `local`
+  (`wi-brain-gate-local-checks-no-ci`). `review_exempt: [globs]` lists the files that are no code (records, docs,
+  views): a PR every file of which one covers needs no review stamp in `brain merge-ready`, `brain ship` and `brain
+  gate`, and one file outside makes it a code PR (`wi-brain-gate-review-scope`). A repo the section does not name
+  keeps today's rules.
+- The merge gate's body check of a private repo's PR refuses a secret only: its title and body may name its owner,
+  projects and hosts; a public repo's are checked as before (`wi-brain-gate-body-terms-public-only`).
+- `brain review stamp HEAD --note FILE` without `--findings`/`--fixed` takes its counts from the note's finding
+  lines: findings (a refuted line recorded as `refuted`, never open), fixed, contested; a note with no finding line is
+  refused. A stamp is refused while the worktree holds a change HEAD lacks, and with `--pr` (a GitHub remote) unless
+  the head is the PR's pushed head. `brain review rounds` counts the same note stamped on the PR's next head as a
+  re-stamp of its round, not a new round (`wi-brain-review-stamp-from-note`).
+- A script or session that stamped with `--pr` before its push now pushes first: stamp HEAD without `--pr` for
+  `brain gate`, push, then stamp it again with `--pr` (docs/review.md, « 3. The stamp »); keep the note outside the
+  checkout, where an untracked file counts as a change HEAD lacks.
+- `brain wave plan` and `brain next` count an item whose PR merged but is not closed yet as done, with
+  `brain wave close-merged`'s mapping over the project's repos (git only): out of the lots, the rounds and the quick-win
+  slot, a satisfied prerequisite, listed apart in the plan's head (« Merged, to close (N) ») with the
+  `close-merged --write` that closes them; a repo that cannot be read is said and leaves its items open, as does a
+  repo with no changelog fragment folder (a planning repo's titles name the items they file). A merged item that still
+  holds work (a standing debt item, `props.left`, `props.external_blocker`) stays open, listed « merged, work left,
+  kept open » (another wave's, « kept open outside the wave »); while one is kept, the advice is to close the others by
+  hand, as `close-merged --write` would close the kept ones too.
+  `brain wave plan --include-merged` keeps them in the lots, said merged; `--no-merged` reads no PR (the plan as before).
+- `brain wave close-merged` reads the merged PRs in one `git log` instead of one `git diff` a PR (a range of hundreds of
+  PRs took tens of seconds); same mapping.
+- `brain wave plan` cuts lots by weighted surfaces: an item's strong entries (what its title, `props.where`,
+  `props.size_reason` or `props.files` name, a `brain.x` module read as `brain/x.py`, a narrow feature's CodeRefs) join
+  a lot; weak ones (a spec document, a context prop, a broad feature's or its module's CodeRefs) meeting each other are
+  listed as « Possible conflicts » and join nothing, so a spec document every item cites no longer folds a wave into
+  one lot. The files the repos' last 100 first-parent commits mostly add to count hot (« Hot by history »); a lot over
+  8 items or with a `depends_on` chain over 3 is split at its most shared file (« Lots split », a merge-order note); a
+  broad item (more than 30 strong entries, or a standing debt item: `props.audit_repo` or `props.standing`) is a lot of
+  its own, last when nothing waits on it. The JSON gains `possible`, `cuts` and `history`; a lot, `broad`.
+  `brain next`'s lots leave the history aside (one `git log --numstat` a repo on every call).
+
 ## 0.7.0 — 2026-11-25 — wave s9: automation config and catalogue, answers lane fixes, hand-over without prompt, render user MCP, xerj backend, hardware-cad pack, standards score
 
 ### Upgrade
