@@ -79,6 +79,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `transcripts` | `~/.claude/projects` | sealed | external | the agent's transcripts |
 | `usage` | `$BRAIN_HOME/usage` | sealed | log | the token ledger's views, `quota.json`, the session starts, the audits |
 | `budget` | `$BRAIN_HOME/budget` | sealed | truth-local | the context budget watch's marks |
+| `session-rules` | `$BRAIN_HOME/session-rules` | sealed | truth-local | the rules injection's marks per session (inject-rules.sh writes `<session>.ok`, budget.sh `<session>.seen`) |
 | `forecast` | `$BRAIN_HOME/forecast` | sealed | derived | the forecasts |
 | `announce` | `$BRAIN_HOME/announce` | sealed | truth-local | the decisions already announced to a session |
 | `handover` | `$BRAIN_HOME/handover` | sealed | truth-local | the hand-over notes and their mirror |
