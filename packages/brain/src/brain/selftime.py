@@ -27,6 +27,13 @@ The exec files are one a day (before 0.7.1 one a month, still read: brain.perf a
 name): on Windows an append to a file of 5 MB or more cost ~0.29 s, the scan of the whole file on its close (measured
 2026-11-27: 1 MB 0.04 s, 43 MB 0.29 s), seconds under load, and every hook paid it (wi-brain-hook-timeout-trace).
 
+A run may say what path it took (wi-brain-guard-timing-by-category): :func:`tag` gives its exec event a
+``category`` (the guard's: edit, shell, shell:commit, shell:push, archive..., brain.guards.CATEGORIES; the first tag
+wins) and :func:`step` adds the time of a named part to its ``steps`` (seconds per name, the parts of STEP_MIN_S or
+more only; a hook run's ``start`` is its bash start to its Python's, the interpreter and the imports), so ``brain perf
+--categories`` (brain.hooktiming) says per category how long the runs take and why a slow one was slow. Both are no-ops
+outside a run (the MCP server, the tests' direct calls), and cost two clock reads.
+
 When a month's first event starts a new file, the files older than KEEP_MONTHS months go. A hook's duration runs from
 its bash script's first line (``$EPOCHREALTIME``, passed in ``BRAIN_HOOK_T0``) to the end of its Python, so the
 interpreter's start is counted; bash's own start (~0.12 s on Windows) is not. ``BRAIN_SELFTIME=0`` turns the writing
@@ -48,6 +55,8 @@ FOLDER = "engine"        # under the ledger
 KEEP_MONTHS = 3          # the log class "timing" (brain.stateio.LOG_RETENTION)
 T0_ENV = "BRAIN_HOOK_T0"  # the hook's bash start, epoch seconds ($EPOCHREALTIME: a dot or the locale's comma)
 T0_MAX_S = 600.0          # an older or future start is not this run's: the Python start is used
+STEP_MIN_S = 0.01         # a step under this is left out of the event: ~7,500 hook runs a day, the slow parts are read
+CATEGORY_MAX = 40         # a category's length at most (the schema's)
 PACKAGE = __name__.rpartition(".")[0]
 
 _stack: list["run"] = []  # the runs being timed in this process, innermost last
@@ -136,6 +145,27 @@ def error(exc: BaseException, task: str | None = None) -> None:
         pass
 
 
+def tag(category: str) -> None:
+    """Give the run being timed its category, when it has none yet (the first wins: the path is decided once). Never
+    raises; nothing outside a run."""
+    try:
+        if _stack and not _stack[-1].category and category:
+            _stack[-1].category = str(category)[:CATEGORY_MAX]
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def step(name: str, seconds: float) -> None:
+    """Add ``seconds`` to the step ``name`` of the run being timed (summed when it repeats). Never raises; nothing
+    outside a run."""
+    try:
+        if _stack:
+            steps = _stack[-1].steps
+            steps[name] = steps.get(name, 0.0) + max(float(seconds), 0.0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _hook_start(now_epoch: float) -> float | None:
     raw = os.environ.get(T0_ENV, "").strip().replace(",", ".")
     try:
@@ -156,12 +186,15 @@ class run:
         self.task, self.hook, self.from_import = task, hook, from_import
         self.caught: str | None = None
         self.event: dict | None = None
+        self.category = ""                  # tag(): the path the run took
+        self.steps: dict[str, float] = {}   # step(): seconds per named part
 
     def __enter__(self):
         self._epoch, self._t0 = time.time(), time.perf_counter()
         bash = _hook_start(self._epoch) if self.hook else None
         if bash is not None:
             self._before = self._epoch - bash
+            self.steps["start"] = max(self._before, 0.0)   # bash's first line to here: the interpreter and imports
         else:
             self._before = self._t0 - _started[1] if self.from_import else 0.0
         _stack.append(self)
@@ -191,6 +224,11 @@ class run:
                       pid=os.getpid())
             if why:
                 ev["error"] = why[:timing.ERROR_MAX]
+            if self.category:
+                ev["category"] = self.category
+            steps = {k[:CATEGORY_MAX]: round(v, 3) for k, v in self.steps.items() if v >= STEP_MIN_S}
+            if steps:
+                ev["steps"] = steps
             self.event = ev
             _write("exec", ev, now)
         except Exception:  # noqa: BLE001

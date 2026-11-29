@@ -138,6 +138,14 @@ skills, attribution, secrets, markers, public, commit, config, name; backslash f
 error lets the call through and goes to ``ledger/errors.log``: a guard never breaks a session. Two exceptions fail
 closed: a session-settings call, where an error is a refusal (Remote Control's exceptions), and a commit or push the
 public and secrets checks cannot judge (the ``config`` check above, and guard.sh without a Python that imports brain).
+
+Timing by category (wi-brain-guard-timing-by-category): each run's exec event (brain.selftime) names the path the call
+took, its ``category`` (CATEGORIES: edit, read, tool, remote-control, archive, and a shell call's by what it runs:
+shell:push, shell:commit, shell:git, shell:gh, shell; guard.sh's own runs prefilter and cannot-run), and its
+``steps``: the seconds of the config read, the parse, each check (``guard:check``), the ledger writes (record) and
+the notes, the parts of 10 ms or more. :func:`category` gives the same from a payload alone, so brain perf
+--categories (brain.hooktiming) also files the runs Claude Code killed at the timeout, which write no event, from the
+transcript's tool call.
 """
 
 from __future__ import annotations
@@ -151,11 +159,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from . import automation, config, diffs, floor, gestures, markers, midsession, paths, projects, public, secretscan, timing
+from . import automation, config, diffs, floor, gestures, markers, midsession, paths, projects, public, secretscan, \
+    selftime, timing
 
 GUARDS = ("production", "attribution", "secrets", "markers", "owner", "power", "third-party", "public", "branches",
           "merges", "floor")
@@ -4275,8 +4285,10 @@ def check_merge_stale(cmds: list[tuple[list[str], str]]) -> str | None:
     what it merged or what a fresh base holds, or resolved a watched file against a base that has moved since on it
     (brain.mergecheck.stale: it fetches the base again, once per push, bounded). A tag, a deletion and a branch with
     no merge of the base pass; so does a repo with no such base."""
-    from . import mergecheck, resume
     for _, d, args in _pushes(cmds):
+        # imported for a push only: ~0.17 s at rest, ~0.46 s cold, that every other shell call paid (the step
+        # merges:stale of the exec events, wi-brain-guard-timing-by-category)
+        from . import mergecheck, resume
         remote, refspecs, flags = _push_target(args)
         top = _git_out(d, "rev-parse", "--show-toplevel").strip()
         if not top:
@@ -4300,6 +4312,73 @@ def check_merge_stale(cmds: list[tuple[list[str], str]]) -> str | None:
 
 # --- the hook ----------------------------------------------------------------------------------------------------
 
+# The paths a call takes through the guard, its exec event's category (wi-brain-guard-timing-by-category): guard.sh's
+# own runs (prefilter: bash alone, no Python; cannot-run: no Python that imports brain), then guard.py's by tool, and a
+# shell call's by what it runs, the heaviest first: shell:push (the public stamp, the stale merge, the private-text
+# advice: git reads of the pushed commits), shell:commit (the secrets, markers and public checks on the staged index),
+# shell:git (another git that changes: the production and branch checks), shell:gh, shell (the parse and the tables).
+CATEGORIES = ("prefilter", "cannot-run", "edit", "read", "tool", "remote-control", "archive", "shell", "shell:gh",
+              "shell:git", "shell:commit", "shell:push")
+SHELL_CATEGORIES = ("shell", "shell:gh", "shell:git", "shell:commit", "shell:push")   # by rank
+
+
+def shell_category(cmds: list[tuple[list[str], str]]) -> str:
+    """The category of a shell call from its simple commands (calls): shell:push for a git push among them, else
+    shell:commit for a git commit or a merge|rebase|cherry-pick|revert|am --continue, else shell:git for a git that
+    is not a read (GIT_READS), else shell:gh for gh, else shell."""
+    rank = 0
+    for words, d in cmds:
+        prog = _prog(words[0])
+        if prog == "gh":
+            rank = max(rank, 1)
+            continue
+        parts = git_parts(words, d) if prog == "git" else None
+        if not parts:
+            continue
+        sub, args = parts[1], parts[2]
+        if sub == "push":
+            return SHELL_CATEGORIES[4]
+        if sub == "commit" or (sub in CONTINUES and "--continue" in args):
+            rank = 3
+        elif sub not in GIT_READS:
+            rank = max(rank, 2)
+    return SHELL_CATEGORIES[rank]
+
+
+def category(payload: dict) -> str:
+    """The category guard.py gives the call ``payload`` (a hook's JSON: tool_name, tool_input, cwd), without judging
+    it: what brain perf --categories files a killed run under, from the transcript's tool call. The same as the run's
+    exec event (tests/test_guard_timing.py checks both)."""
+    tool = str(payload.get("tool_name") or "")
+    inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    if RC_TOOL.match(tool):
+        return "remote-control"
+    if ARCHIVE_TOOL.match(tool):
+        return "archive"
+    if TERMINAL_TOOL.match(tool):
+        tool = terminal_shell()
+    from . import tokenguard
+    if tool in tokenguard.READ_TOOLS:
+        return "read"
+    if tool in EDIT_TOOLS:
+        return "edit"
+    if tool not in SHELL_TOOLS or SCHEDULED_TOOL.match(tool) or session_setting(tool, inp):
+        return "tool"
+    command = inp.get("command") or ""
+    if not isinstance(command, str) or not command:
+        return "shell"
+    cwd = payload.get("cwd") or os.getcwd()
+    if TERMINAL_TOOL.match(str(payload.get("tool_name") or "")) and isinstance(inp.get("cwd"), str) and inp["cwd"]:
+        cwd = _path(inp["cwd"], cwd)
+    return shell_category(calls(command, cwd, tool == "PowerShell"))
+
+
+def _step(name: str, t0: float) -> None:
+    """The time since ``t0`` (time.perf_counter) added to the step ``name`` of the run's exec event (brain.selftime;
+    nothing outside a hook's run)."""
+    selftime.step(name, time.perf_counter() - t0)
+
+
 def refusals(payload: dict, strict: bool = False):
     """(guard, check, reason, request) for each check that refuses the call, in order, lazily; ``check`` tells a
     guard's refusals apart in the ledger (the production guard's edit, git and shell-write; the owner guard's category;
@@ -4314,14 +4393,17 @@ def refusals(payload: dict, strict: bool = False):
         cwd = _path(inp["cwd"], cwd) if isinstance(inp.get("cwd"), str) and inp["cwd"] else cwd
     from . import tokenguard   # the machine's IPC token (wi-brain-ipc-token-read-guard); it imports this module
     if tool in tokenguard.READ_TOOLS:   # Read and Grep: the token check alone, before the floor (which never sees them)
+        selftime.tag("read")
         yield from _token(lambda: tokenguard.check(tool, inp, cwd), strict)   # on under its key, the MCP server's too
         return
+    t = time.perf_counter()
     try:
         cfg = config.load()   # read once per call: the floor's settings and the file that sets them
         anchor = config.anchored(cfg)   # the config.json found without BRAIN_CONFIG, when it names another
         lock = floor.read_lock()   # the machine's lock (brain floor lock), out of a session's reach once applied
         fl = floor.effective(cfg, lock, anchor)   # config.json's floor, its anchor's and the lock file's: any says on
         unlocked = floor.unlocked(cfg, fl, lock)   # the paths the lock holds checked once per call
+        _step("config", t)
     except Exception as exc:   # the floor cannot be known (brain_home refused, say): the guard fails closed
         _log("floor", exc)
         yield ("floor", "error", f"the guard could not read config.json, which says whether the locked floor is on "
@@ -4339,28 +4421,42 @@ def refusals(payload: dict, strict: bool = False):
     else:
         floorguard = None
     if tool in EDIT_TOOLS:
+        selftime.tag("edit")
+        t = time.perf_counter()
         reason = None if only else check_production(tool, inp, [], cwd)
+        _step("production:edit", t)
         if reason:
             yield "production", "edit", reason, None
+        t = time.perf_counter()
         hit = check_owner(tool, inp, [], cwd)
+        _step("owner", t)
         if hit and (not only or hit[0] == "override"):
             yield "owner", *hit
+        t = time.perf_counter()
         reason = floorguard.check_files(tool, inp, [], cwd, fl, cfg.file, anchor_file=anchor and anchor.file) \
             if floorguard else None
+        _step("floor:config", t)
         if reason:
             yield "floor", "config", reason, None
         yield from _token(lambda: tokenguard.check(tool, inp, cwd), strict)   # under its key, whatever the floor
         return
     if SCHEDULED_TOOL.match(tool) or session_setting(tool, inp):
+        selftime.tag("tool")
+        t = time.perf_counter()
         hit = check_owner(tool, inp, [], cwd)
+        _step("owner", t)
         if hit:
             yield "owner", *hit
         return
     command = (inp.get("command") or "") if tool in SHELL_TOOLS else ""
     if not command:
+        selftime.tag("shell" if tool in SHELL_TOOLS else "tool")
         return
     powershell = tool == "PowerShell"
+    t = time.perf_counter()
     cmds = calls(command, cwd, powershell)
+    _step("parse", t)
+    selftime.tag(shell_category(cmds))
     shell = "ps" if powershell else "bash"
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
                                                                         anchor and anchor.file)),
@@ -4384,13 +4480,16 @@ def refusals(payload: dict, strict: bool = False):
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds))))
     for guard, check, run in (*checks, *floor_checks):
+        t = time.perf_counter()
         try:
             out = run()
         except Exception as exc:  # one check's error lets the others run (and goes to ledger/errors.log)
+            _step(f"{guard}:{check}" if check else guard, t)
             _log(guard, exc)
             if strict:   # the MCP server (brain.mcpguards): a check that cannot judge the call refuses it
                 yield guard, check or "error", f"the {guard} guard could not judge the call ({type(exc).__name__})", None
             continue
+        _step(f"{guard}:{check}" if check else guard, t)
         if isinstance(out, str):
             yield guard, check, out, None
         elif out:
@@ -4508,7 +4607,9 @@ def _record(payload: dict, guard: str, check: str, decision: str, reason: str, r
         rec["what"] = {k: v for k, v in (payload.get("tool_input") or {}).items() if not str(k).startswith("_")}
     if level is not None:   # the gesture's automation level the decision read (brain.automation.enforce)
         rec["level"] = level
+    t = time.perf_counter()
     timing.append(d / f"guards-{at[:7]}.jsonl", rec)  # under the ledger's lock: every session's hook writes here
+    _step("record", t)   # the lock's wait counted: every session's hook writes there
     return True
 
 
@@ -4543,8 +4644,11 @@ def main(stdin=None, stdout=None) -> int:
         mode = payload.get("permission_mode")
         rc_why, case, rc_level = "", None, None
         if RC_TOOL.match(str(payload.get("tool_name") or "")):
+            selftime.tag("remote-control")
             try:
+                t = time.perf_counter()
                 case, rc_why = remote_control(payload)
+                _step("remote-control", t)
                 if case:   # one of the three exceptions: its gesture's level says who confirms (brain.automation)
                     rc_level = automation.enforce(RC_GESTURES[case], True, mode)
                     if rc_level.decision == "deny":
@@ -4562,8 +4666,11 @@ def main(stdin=None, stdout=None) -> int:
         is_archive, archive_case, archive_why = ARCHIVE_TOOL.match(str(payload.get("tool_name") or "")), None, ""
         arc_level = None
         if is_archive:
+            selftime.tag("archive")
             try:
+                t = time.perf_counter()
                 archive_case, archive_why = archive(payload)
+                _step("archive", t)
             except Exception as exc:   # an error is no pass: outside the conditions
                 _log("owner", exc)
                 archive_case, archive_why = None, "the session tree, the session's work or the ledger could not be read"
@@ -4620,6 +4727,7 @@ def main(stdin=None, stdout=None) -> int:
             return _emit(stdout, held[1].decision,
                          f"{config.claude(config.load())['plugin']} guard: {held[0]}: {held[1].why}")
         notes = []
+        t = time.perf_counter()
         note = heredoc_note(payload)
         if note:
             _record(payload, "heredoc", "backslash", "warned", note)
@@ -4629,6 +4737,7 @@ def main(stdin=None, stdout=None) -> int:
         except Exception as exc:   # advice that fails is no advice: the push goes on (ledger/errors.log)
             _log("public", exc)
             note = None
+        _step("notes", t)
         if note:
             _record(payload, "public", "private-text", "warned", note)
             notes.append(note)

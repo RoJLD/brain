@@ -19,11 +19,13 @@ brain_t0=$EPOCHREALTIME
 brain_version=0.7.1
 export BRAIN_HOOK_VERSION=$brain_version
 
-# selftime_bash TASK [EXIT]: the exec event of this hook's bash run (project brain, the task, the engine's version).
+# selftime_bash TASK [EXIT [CATEGORY]]: the exec event of this hook's bash run (project brain, the task, the engine's
+# version), with its category when given (guard.sh's prefilter and cannot-run: brain/guards.py CATEGORIES).
 selftime_bash() {
   [ "${BRAIN_SELFTIME:-1}" = "0" ] && return 0
   [ -n "$brain_t0" ] || return 0
-  local t1=$EPOCHREALTIME us0 us1 d at0 at1 dir task=${1//[\"\\]/}
+  local t1=$EPOCHREALTIME us0 us1 d at0 at1 dir task=${1//[\"\\]/} cat=${3//[\"\\]/}
+  [ -n "$cat" ] && cat=",\"category\":\"$cat\""
   us0=${brain_t0//[.,]/} us1=${t1//[.,]/}
   d=$((10#$us1 - 10#$us0))
   [ "$d" -ge 0 ] || d=0
@@ -31,9 +33,9 @@ selftime_bash() {
   TZ=UTC0 printf -v at1 '%(%Y-%m-%dT%H:%M:%S)T.%03dZ' "${t1%[.,]*}" $(((10#${t1#*[.,]}) / 1000))
   dir="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/ledger/engine"
   [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null || return 0
-  printf '{"v":1,"kind":"exec","at":"%s","host":"%s","project":"brain","task":"%s","version":"%s","start":"%s","end":"%s","duration_s":%d.%03d,"exit":%d,"pid":%d}\n' \
+  printf '{"v":1,"kind":"exec","at":"%s","host":"%s","project":"brain","task":"%s","version":"%s","start":"%s","end":"%s","duration_s":%d.%03d,"exit":%d,"pid":%d%s}\n' \
     "$at1" "${BRAIN_HOST:-${HOSTNAME:-unknown}}" "$task" "$brain_version" "$at0" "$at1" $((d / 1000000)) \
-    $((d % 1000000 / 1000)) "${2:-0}" "$$" >> "$dir/exec-bash-${at1:0:10}.jsonl" 2>/dev/null
+    $((d % 1000000 / 1000)) "${2:-0}" "$$" "$cat" >>"$dir/exec-bash-${at1:0:10}.jsonl" 2>/dev/null
   return 0
 }
 
