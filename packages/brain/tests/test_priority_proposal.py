@@ -191,6 +191,50 @@ def test_backfill_reports_and_writes_nothing(store, capsys):
     assert (store / "nodes" / "work.yaml").read_text(encoding="utf-8") == before
 
 
+def test_backfill_write_proposes_beside_the_priority_held_and_never_changes_it(store, capsys):
+    root = store.parents[1]
+    graph.set_item(store, "wi-two", ["priority=P2"])                      # a hand judgement the score disagrees with
+    graph.set_item(store, "wi-one", ["validated=Ada, 2026-10-30: P0"])    # validated: out of the backfill
+    assert _cli(root, "item", "add", "wi-agrees", "--title", "A", "--priority", "P3") == 0   # the score agrees: P3
+    assert _cli(root, "item", "add", "wi-audit", "--title", "B", "--priority", "P1") == 0
+    graph.set_item(store, "wi-audit", ["priority_proposed=P1"])           # another module's proposal: left alone
+    capsys.readouterr()
+    assert _cli(root, "item", "priority", "--backfill") == 0
+    assert "proposals beside the priority held: 1 would be written, 0 would be taken away" in capsys.readouterr().out
+    assert "priority_proposed" not in _props(store, "wi-two")             # without --write: nothing written
+    assert _cli(root, "item", "priority", "--backfill", "--write") == 0
+    assert "1 written, 0 taken away" in capsys.readouterr().out
+    p = _props(store, "wi-two")
+    assert (p["priority"], p["priority_proposed"], p["priority_proposed_by"]) == ("P2", "P3", "backfill")
+    assert "priority_proposed" not in _props(store, "wi-agrees")
+    assert _props(store, "wi-audit")["priority_proposed"] == "P1" and "priority_proposed_by" not in _props(
+        store, "wi-audit")
+    assert priorities.backfill(store, write=True)["written"] == []        # nothing moves twice
+    rows = priorities.lane(store)                                          # the lane lists it, the held level shown
+    assert [(r["id"], priorities.mark(r)) for r in rows] == [("wi-two", "P2->P3?")]
+    assert "wi-two P2->P3?" in priorities.lane_line(rows, "Ada")
+    assert priorities.recompute(store, write=True) == []                  # sync does not redo a backfill's proposal
+    assert _cli(root, "item", "priority", "wi-two", "--accept") == 0
+    p = _props(store, "wi-two")
+    assert p["priority"] == "P3" and p["priority_validated"].endswith(": P3 as proposed, was P2")
+    assert priorities.lane(store) == []                                    # validated: out of the lane and the backfill
+    assert priorities.backfill(store)["items"] == 2                        # wi-agrees and wi-audit, not wi-two
+
+
+def test_a_backfill_proposal_taken_away_once_the_score_agrees_and_kept_by_set(store, capsys):
+    root = store.parents[1]
+    for nid in ("wi-two", "wi-one"):
+        graph.set_item(store, nid, ["priority=P1"])
+    priorities.backfill(store, write=True)
+    assert _props(store, "wi-one")["priority_proposed_by"] == "backfill"
+    graph.link(store, "wi-two", "depends_on", "wi-one")                    # a P1 waits on wi-one: P1 inherited
+    rep = priorities.backfill(store, write=True)
+    assert rep["removed"] == ["wi-one"]
+    assert "priority_proposed" not in _props(store, "wi-one")
+    assert _cli(root, "item", "priority", "wi-two", "--set", "P1") == 0  # the owner keeps the hand priority
+    assert _props(store, "wi-two")["priority_validated"].endswith(": P1 (proposed P3), kept against the proposal")
+
+
 def test_the_queue_and_next_show_the_lane():
     rows = [{"id": "wi-a", "proposed": "P1"}, {"id": "wi-b", "proposed": "P2"}, {"id": "wi-c", "proposed": "P2"}]
     line = priorities.lane_line(rows, "Ada", first=2)

@@ -12,8 +12,13 @@ brain.ranking's (:func:`brain.ranking.propose`); this module writes it and reads
   the proposal stays beside it, so that how often the owner changes it can be counted;
 - :func:`lane`: the proposals waiting on the owner, ranked as brain next ranks (``brain queue``, ``brain next`` and
   ``brain item priority`` list them for a batch validation);
-- :func:`backfill`: a report, never written: what the score would propose for the open items whose priority carries
-  no validation (``props.priority`` without ``priority_validated`` or ``validated``), against the priority they hold.
+- :func:`backfill`: what the score proposes for the open items whose priority carries no validation
+  (``props.priority`` without ``priority_validated`` or ``validated``), against the priority they hold; a report,
+  and with ``write`` (``brain item priority --backfill --write``) the score's proposal written beside each priority
+  it disagrees with (``priority_proposed_by: backfill``), never changing ``props.priority``. The lane lists those
+  (``P2->P3?``); ``--accept`` takes the proposal, ``--set P`` any level, both stamping the validation, after which
+  the item leaves the backfill. A backfill's proposal is not recomputed by brain sync: a new ``--backfill --write``
+  refreshes it, and takes it away where the score now agrees.
 """
 
 from __future__ import annotations
@@ -111,13 +116,16 @@ def validate(store: Path, ids: list[str], *, by: str, today: date | None = None,
         p = _props(found[1])
         proposed = str(p.get("priority_proposed") or "").rstrip("?")
         proposed = proposed if proposed in ranking.PRIORITY else ""
-        if not level and _validated(p):
+        if not level and _validated(p) and not ranking.backfilled(p):
             raise PriorityError(f"{nid}: its priority {p['priority']} is validated already (--set P to change it)")
         if not level and not proposed:
             raise PriorityError(f"{nid}: nothing proposed to accept (--set P gives it one)")
         new = level or proposed
+        held = str(p.get("priority") or "")
         stamp = f"{by}, {today.isoformat()}: {new}" + (" as proposed" if new == proposed
                                                        else f" (proposed {proposed})" if proposed else "")
+        if ranking.backfilled(p):   # the hand priority it replaces, or keeps
+            stamp += f", was {held}" if new != held else ", kept against the proposal"
         plan.append((nid, new, stamp))
     for nid, new, stamp in plan:
         graph.set_item(store, nid, [f"priority={new}", f"{VALIDATED}={stamp}"])
@@ -143,9 +151,15 @@ def rows(nodes: dict, ranker: ranking.Ranker | None = None) -> list[dict]:
         p = _props(n)
         out.append({"id": nid, "title": " ".join(str(n.get("title") or "").split()), "status": n.get("status"),
                     "proposed": str(p.get("priority_proposed")).rstrip("?"),
+                    "held": str(p.get("priority") or "") if ranking.backfilled(p) else "",
                     "by": str(p.get("priority_proposed_by") or ""),
                     "reason": str(p.get("priority_proposed_reason") or p.get("priority_reason") or "")})
     return out
+
+
+def mark(row: dict) -> str:
+    """``P2?`` for a proposal, ``P2->P3?`` for a backfill's beside the priority held."""
+    return f"{row['held']}->{row['proposed']}?" if row.get("held") else f"{row['proposed']}?"
 
 
 def lane_line(lane_rows: list[dict], owner: str, first: int = 5) -> str:
@@ -155,27 +169,52 @@ def lane_line(lane_rows: list[dict], owner: str, first: int = 5) -> str:
         return ""
     by = Counter(r["proposed"] for r in lane_rows)
     head = ", ".join(f"{k} {by[k]}" for k in sorted(by, key=lambda k: ranking.PRIORITY.get(k, 9)))
-    shown = ", ".join(f"{r['id']} {r['proposed']}?" for r in lane_rows[:first]) + (
+    shown = ", ".join(f"{r['id']} {mark(r)}" for r in lane_rows[:first]) + (
         ", ..." if len(lane_rows) > first else "")
     return (f"{len(lane_rows)} priorit{'y' if len(lane_rows) == 1 else 'ies'} proposed, to validate by {owner} "
             f"({head}): {shown}; brain item priority lists them, ID... --accept or --all --accept validates")
 
 
-def backfill(store: Path, today: date | None = None) -> dict:
-    """What the score would propose for the open work items whose priority carries no validation stamp, against
-    the priority they hold: their count, how many agree, the pairs (held -> proposed). Nothing written."""
+def backfill(store: Path, today: date | None = None, *, write: bool = False) -> dict:
+    """What the score proposes for the open work items whose priority carries no validation stamp, against the
+    priority they hold: their count, how many agree, the pairs (held -> proposed). ``write``: the score's proposal
+    written beside each priority it disagrees with (``priority_proposed``, its reason, ``priority_proposed_by:
+    backfill``), and a backfill's proposal the score now agrees with taken away; ``props.priority`` is never changed,
+    and an item carrying another module's proposal (the audit's, a lesson's) is left. ``written`` and ``removed``
+    name them (with ``write`` false: what it would write)."""
     plan, cur, nxt = _plan(store)
     today = today or date.today()
     pairs: Counter = Counter()
+    writes: list[tuple[str, ranking.Proposal]] = []
+    removes: list[str] = []
     for nid, n in sorted(plan.nodes.items()):
         p = _props(n)
         if (n.get("type") != "WorkItem" or n.get("status") not in ranking.OPEN or not _validated(p)
-                or p.get(VALIDATED) or p.get("validated")):
+                or ranking.stamped(p)):
             continue
-        pairs[(str(p["priority"]), ranking.propose(plan, nid, today, cur, nxt).priority)] += 1
+        pr = ranking.propose(plan, nid, today, cur, nxt)
+        held = str(p["priority"])
+        pairs[(held, pr.priority)] += 1
+        mine = p.get("priority_proposed_by") in (ranking.BACKFILLED, ranking.PROPOSED_BY) or not p.get(
+            "priority_proposed")
+        if not mine:
+            continue
+        if pr.priority != held:
+            if (p.get("priority_proposed_by") != ranking.BACKFILLED or p.get("priority_proposed") != pr.priority
+                    or p.get("priority_proposed_reason") != pr.reason()):
+                writes.append((nid, pr))
+        elif p.get("priority_proposed_by") == ranking.BACKFILLED:
+            removes.append(nid)
+    if write:
+        for nid, pr in writes:
+            graph.set_item(store, nid, [f"priority_proposed={pr.priority}", f"priority_proposed_reason={pr.reason()}",
+                                        f"priority_proposed_by={ranking.BACKFILLED}"])
+        for nid in removes:
+            graph.set_item(store, nid, ["priority_proposed=", "priority_proposed_reason=", "priority_proposed_by="])
     proposed: Counter = Counter()
     for (_, b), v in pairs.items():
         proposed[b] += v
     return {"items": sum(pairs.values()), "same": sum(v for (a, b), v in pairs.items() if a == b),
             "pairs": {f"{a}->{b}": v for (a, b), v in sorted(pairs.items())},
-            "proposed": {k: proposed[k] for k in sorted(proposed, key=lambda k: ranking.PRIORITY[k])}}
+            "proposed": {k: proposed[k] for k in sorted(proposed, key=lambda k: ranking.PRIORITY[k])},
+            "written": [nid for nid, _ in writes], "removed": removes, "write": write}

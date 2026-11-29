@@ -21,7 +21,9 @@ shows each score's parts; the cockpit's frontier sorts by it and shows the size,
   when there is some) and its size; ``LEVELS`` turn the total into P1 to P3. A P0 is never scored: it is only
   inherited, like any validated priority of an open item that waits on it (the proposal is at least that). The
   owner validates it (``brain item priority``: ``props.priority`` and ``props.priority_validated``); brain sync
-  recomputes the score's proposals when their signals move and never touches a validated priority.
+  recomputes the score's proposals when their signals move and never touches a validated priority. ``brain item
+  priority --backfill --write`` puts the score's proposal beside a priority no validation stamps where they differ
+  (``priority_proposed_by: backfill``), never changing ``props.priority``: the lane lists it for the owner.
 
 Every number here is a written setting, not a hidden constant (spec-brain-psychohistory 4.3); ``brain forecast``
 breaks its ties with the same ``SCORE``.
@@ -170,6 +172,7 @@ PROPOSAL = {"wave": {"current": 1.5, "next": 0.5},       # placed in the current
             "size": {"S": 0.5, "M": 0.0, "L": -0.25, "XL": -0.5}}   # a small item a little higher
 LEVELS = (("P1", 4.0), ("P2", 2.0))   # the level proposed at or above each total; below the last: P3 (P0: inherited)
 PROPOSED_BY = "score"                 # props.priority_proposed_by of a proposal of this score's (brain sync's to redo)
+BACKFILLED = "backfill"               # ... of the score's proposal beside a priority no validation stamps
 WORDS = {   # matched whole, in any case; a low phrase is read first (« pas urgent » is not « urgent »)
     "low": ("pas urgent", "not urgent", "pas important", "not important", "low priority", "plus tard", "later",
             "someday", "un jour", "nice to have", "peut-être", "peut-etre", "maybe", "à réfléchir", "a reflechir",
@@ -282,10 +285,30 @@ def propose(plan, nid: str, today: date, current: str = "", following: str = "")
     return Proposal(nid, priority, total, parts, facts, inherited)
 
 
+def stamped(props: dict) -> bool:
+    """The owner validated the item's priority: ``props.priority_validated`` (brain item priority) or the older
+    ``props.validated``."""
+    return bool(props.get("priority_validated") or props.get("validated"))
+
+
+def backfilled(props: dict) -> bool:
+    """A backfill's proposal waits beside a priority no validation stamps (``priority_proposed_by: backfill``, a
+    level other than the priority held)."""
+    pri, pro = str(props.get("priority") or ""), str(props.get("priority_proposed") or "").rstrip("?")
+    return (props.get("priority_proposed_by") == BACKFILLED and pri in PRIORITY and pro in PRIORITY and pro != pri
+            and not stamped(props))
+
+
 def proposed_only(nodes: dict) -> list[str]:
-    """The open work items whose priority is proposed and not validated (``props.priority_proposed``, no
-    ``props.priority``): the owner's batch to validate (brain queue, brain next, brain item priority)."""
-    return sorted(nid for nid, n in nodes.items()
-                  if n.get("type") == "WorkItem" and n.get("status") in OPEN
-                  and str(_props(n).get("priority") or "") not in PRIORITY
-                  and str(_props(n).get("priority_proposed") or "").rstrip("?") in PRIORITY)
+    """The open work items whose priority waits on the owner's validation: proposed with no ``props.priority``, or a
+    backfill's proposal beside a priority no validation stamps (:func:`backfilled`); the owner's batch to validate
+    (brain queue, brain next, brain item priority)."""
+    out = []
+    for nid, n in nodes.items():
+        p = _props(n)
+        if n.get("type") != "WorkItem" or n.get("status") not in OPEN:
+            continue
+        if (str(p.get("priority") or "") not in PRIORITY
+                and str(p.get("priority_proposed") or "").rstrip("?") in PRIORITY) or backfilled(p):
+            out.append(nid)
+    return sorted(out)

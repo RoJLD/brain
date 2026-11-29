@@ -660,7 +660,13 @@ proposal kept beside it, so that how often the owner changes it can be counted (
 stamp). `brain sync` recomputes the score's proposals whose signals moved (`brain item priority --recompute [--write]`
 does it on demand) and never touches a validated priority (`props.priority`), nor a proposal another module wrote (the
 audit's, a lesson's). `brain item priority --backfill` reports what the score would propose for the open items whose
-priority carries no validation stamp, against the priority they hold, and writes nothing.
+priority carries no validation stamp, against the priority they hold, and writes nothing; with `--write`, it writes
+the score's proposal beside each priority it disagrees with (`priority_proposed`, its reason, `priority_proposed_by:
+backfill`) and never changes `props.priority`. The lane lists those as `P2->P3?` (the priority held, then the
+proposal): `--accept` takes the proposal, `--set P` keeps or picks a level, both stamping the validation (« ..., was
+P2 » or « kept against the proposal »), after which the item leaves the backfill. `brain sync` does not recompute a
+backfill's proposal: a new `--backfill --write` refreshes it, and takes it away where the score now agrees; an item
+carrying another module's proposal is left.
 
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or
