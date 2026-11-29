@@ -172,6 +172,43 @@ three lines to the selection's JSON.
 The selection is only as fresh as the map: refresh it from the CI's `coverage-data` artifact of a recent `main` run
 (above, « In the CI »); a map far behind main still answers, but its diff is wide and so is the selection.
 
+### The machine's test-worker pool (`brain test --slots`)
+
+Many sessions running suites on one machine slow each other down: 432 ms a test with three sessions or fewer, 779 ms
+with thirteen or more, and on 2026-11-24 seven suites at `-n 12` on sixteen logical processors made process creation
+fail (0xC0000142) while the memory guard read the machine as fine (wi-brain-test-semaphore, spec-brain-parallel-lots
+G7). The suites now take their workers from one pool for the machine (`brain.testpool`), counted in workers, not in
+suites:
+
+```bash
+brain test --slots                 # the pool and who holds each slot: session, pid, start, workers, what
+brain test --changed -n 8          # takes 8 workers before pytest starts; waits or shrinks when the pool is full
+brain test --changed --slot-wait 600    # wait 10 minutes at most for the workers, then exit 124
+```
+
+- **The pool**: config.json `usage.guard.test_workers` workers (absent or `null`: the machine's logical processors;
+  `0`: no pool, nothing taken nor waited for).
+- **A run** asks for its `-n`: `-n N` is N workers, `-n auto` the logical processors (xdist may start fewer: counted
+  high), no `-n` one; a `-n` among pytest's own arguments (`-- -n 8`, `-n8`, `--numprocesses 8`) counts the same, the
+  last one winning as in pytest. A `-n` in a repo's pytest `addopts` is not read: such a run counts one. It holds them while pytest runs, as a file under `<BRAIN_HOME>/locks/tests/` that names its pid,
+  its agent session (`CLAUDE_CODE_SESSION_ID`), its workers and when it started, removed when the run ends.
+- **Full**: when fewer workers are free than asked, the run starts with what is free once that is half of what it
+  asked or more (its `-n` lowered to it, said on stderr: `(asked 8: -n 6)`); otherwise it waits, says who holds each
+  slot, and tries again every 2 seconds, saying the holders again when they change and every minute. `--slot-wait S`
+  ends the wait (1800 seconds by default, half of `brain gate`'s and `brain ship`'s test step), exit 124 with the
+  holders named. With `--verdict` the wait counts in the deadline: a run that waited 100 s of its 540 gets 440 for
+  pytest, and a wait that reaches the deadline is a TIMEOUT that says it waited for a test slot.
+- **Stale**: a holder whose pid is gone (a run killed before it could give its workers back), or is now another
+  process, is reclaimed by the next taker or by `brain test --slots`; so is one its run marked `released` when Windows
+  would not let it delete the file.
+- **No queue**: takers poll; a large ask (at least half of `-n 12` free) can lose to small ones until its wait ends.
+- **Who takes**: `brain test`; `brain gate` and `brain ship` through it (their tests step runs `brain test`), and
+  `brain ship`'s full suite every N one worker itself. A pytest started by hand takes nothing.
+- **Fails open**: a pool that cannot be used (BRAIN_HOME on a network share, a folder that cannot be written) runs the
+  tests without a slot, said once.
+
+`brain wave plan` sizes its rounds by the same pool (`usage.guard.test_workers` over the workers a lot uses).
+
 ## What the audit measures
 
 - `test.links` (P2, never in the scout): a test module no graph node is `tested_by`. A test that checks data no

@@ -62,7 +62,7 @@ USAGE = """\
   brain wave import [--from X.Y.Z] [--write]   the items' free-text props.wave: a wave proposed per release it names
                  (X.Y.Z; --from: the first one, the earlier ones already tagged are listed and left out), the other
                  values listed to place by {owner}; --write creates the waves and their items' part_of edges
-  brain wave plan [X.Y.Z] [--at-once N] [--hot NAME]... [--include-merged | --no-merged] [--json]   the wave's
+  brain wave plan [X.Y.Z] [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]   the wave's
                  lots (default: the current wave), at zero token: the items merged but not closed (close-merged's
                  mapping over the repos with a changelog fragment folder, git only) counted done and listed apart,
                  those still holding work (standing, props.left, external_blocker) kept open (--include-merged keeps
@@ -72,8 +72,13 @@ USAGE = """\
                  files (READMEs, CHANGELOGs, formats.md, FEATURES.md, config.schema.json, changes/, and those the
                  repos' last 100 commits add to most) counted apart, a lot over 8 items or a chain over 3 split at
                  its most shared file, a broad item (over 30 files, a standing debt item) alone and last,
-                 in rounds by their depends_on, the lots that unblock the most first, at most the sessions cap less the
-                 master's and N PRs verified at once (3) a round; the predicted conflicts, the hot files shared, the
+                 in rounds by their depends_on, the lots that unblock the most first, at most a round of: the smaller
+                 of the app's working sessions (usage.guard.app_working, 5) and the guard's sessions cap, less the
+                 master's; the machine's test-worker pool (usage.guard.test_workers, default the logical processors)
+                 over the workers a lot uses (--workers, 4), or N PRs verified at once (--at-once); the starts of one
+                 owner message (usage.guard.app_starts_per_message, 10); the cap that binds named, and each lot that
+                 waits and why (its prerequisites' lots, a round's cap, the guards or the test workers free now);
+                 the predicted conflicts, the hot files shared, the
                  items with no known surface, what the memory guard and the quota forecast say now (with
                  usage.guard.wave_quota: at most max_streams lots a round, and the streams that fit now), the wave's
                  quick-win slot (a fifth of its places for size S and high value: what fills it, the candidates);
@@ -210,7 +215,7 @@ def _plan(args, root: Path, store: Path) -> int:
     try:
         repos = [(r.name, r.path) for r in _project_repos(args, root)]
         wp = lots.plan(store, root, args.version or "", name, args.at_once, tuple(args.hot or ()), repos,
-                       args.include_merged, read_merged=not args.no_merged)
+                       args.include_merged, read_merged=not args.no_merged, workers=args.workers)
     except ValueError as exc:
         print(f"brain wave plan: {exc}", file=sys.stderr)
         return 1
@@ -364,7 +369,10 @@ def register(sub, ctx) -> None:
     wp = wv.add_parser("plan", help="the wave's lots: items that share no file but hot ones, in rounds by their "
                                     "depends_on, sized by the caps in force (zero token, refuses nothing)")
     wp.add_argument("version", nargs="?", help="the wave's release (or its id); default: the current wave")
-    wp.add_argument("--at-once", type=_positive, help=f"the PRs one machine verifies at once (default {lots.AT_ONCE})")
+    wp.add_argument("--at-once", type=_positive, help="the PRs one machine verifies at once, in place of the test-worker "
+                                                      "pool's count (usage.guard.test_workers over --workers)")
+    wp.add_argument("--workers", type=_positive, help=f"the test workers one lot's suite uses, over the machine's pool "
+                                                      f"(default {lots.LOT_WORKERS})")
     wp.add_argument("--hot", action="append", help="a hot file more, counted apart (a name, or a folder ending in /; "
                                                    "repeatable)")
     merged = wp.add_mutually_exclusive_group()
