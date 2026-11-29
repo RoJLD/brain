@@ -109,7 +109,7 @@ def test_another_bash_hook_names_none(on):
 # --- brain.selftime's tag and step ---
 
 def test_the_first_tag_wins_and_steps_add_up(on):
-    with selftime.run("hook guard shell", from_import=False) as r:
+    with selftime.run("hook guard shell", hook=True, from_import=False) as r:
         selftime.tag("archive")
         selftime.tag("shell")
         selftime.step("git", 0.25)
@@ -125,6 +125,46 @@ def test_tag_and_step_outside_a_run_do_nothing(on):
     with selftime.run("brain status", from_import=False) as r:
         pass
     assert "category" not in r.event and "steps" not in r.event
+
+
+def test_a_commands_run_gets_neither(on, tmp_path):
+    """brain mcp serve judges every tool call of its life through brain.guards inside one command run: the guard's
+    tags and steps stay off that event (review finding)."""
+    with selftime.run("brain mcp serve", from_import=False) as r:
+        list(guards.refusals(_payload("Bash", tmp_path, command="git commit -m x"), strict=True))
+        selftime.tag("shell")
+        selftime.step("x", 1.0)
+    assert "category" not in r.event and "steps" not in r.event
+
+
+def test_an_early_refusal_still_names_its_category(on, tmp_path, monkeypatch):
+    """refusals returns before its own tag when the floor is not locked (or config.json unreadable): the run is
+    still filed under its payload's category, as its kills are (review finding)."""
+    monkeypatch.setattr(guards.floor, "unlocked", lambda *a: "C:/somewhere")
+    ev = _guard_event(on, _payload("Bash", tmp_path, command="git commit -m x"))
+    assert ev["category"] == "shell:commit"
+    monkeypatch.setattr(guards.config, "load", lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+    ev = _guard_event(on, _payload("Edit", tmp_path, file_path="a.txt"), "edit")
+    assert ev["category"] == "edit"
+
+
+def test_a_warnings_ledger_write_is_counted_once(on, tmp_path, monkeypatch):
+    """The step notes holds the notes' own time; the warning's ledger write is the step record alone (review
+    finding: it was in both, and why()'s unaccounted part came out too small)."""
+    import time as clock
+    monkeypatch.delenv("BRAIN_CAPTURE")
+    (on.parent).mkdir(parents=True, exist_ok=True)   # the ledger folder: _record writes
+    monkeypatch.setattr(guards, "heredoc_note", lambda payload: "a note")
+    append = guards.timing.append
+
+    def slow(f, rec, *a, **k):   # the guards ledger slow, the exec event written as it is
+        if Path(f).name.startswith("guards-"):
+            clock.sleep(0.2)
+        return append(f, rec, *a, **k)
+
+    monkeypatch.setattr(guards.timing, "append", slow)
+    ev = _guard_event(on, _payload("Bash", tmp_path, command="ls"))
+    assert ev["steps"]["record"] >= 0.2 and ev["steps"].get("notes", 0) < 0.2
 
 
 def test_a_hook_run_counts_its_start_as_a_step(on, monkeypatch):

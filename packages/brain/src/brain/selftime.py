@@ -31,8 +31,9 @@ A run may say what path it took (wi-brain-guard-timing-by-category): :func:`tag`
 ``category`` (the guard's: edit, shell, shell:commit, shell:push, archive..., brain.guards.CATEGORIES; the first tag
 wins) and :func:`step` adds the time of a named part to its ``steps`` (seconds per name, the parts of STEP_MIN_S or
 more only; a hook run's ``start`` is its bash start to its Python's, the interpreter and the imports), so ``brain perf
---categories`` (brain.hooktiming) says per category how long the runs take and why a slow one was slow. Both are no-ops
-outside a run (the MCP server, the tests' direct calls), and cost two clock reads.
+--categories`` (brain.hooktiming) says per category how long the runs take and why a slow one was slow. Both act on a
+hook's run only (``run(hook=True)``): a command's run, such as ``brain mcp serve`` which judges many tool calls through
+brain.guards, and the tests' direct calls get neither. They cost two clock reads.
 
 When a month's first event starts a new file, the files older than KEEP_MONTHS months go. A hook's duration runs from
 its bash script's first line (``$EPOCHREALTIME``, passed in ``BRAIN_HOOK_T0``) to the end of its Python, so the
@@ -147,9 +148,9 @@ def error(exc: BaseException, task: str | None = None) -> None:
 
 def tag(category: str) -> None:
     """Give the run being timed its category, when it has none yet (the first wins: the path is decided once). Never
-    raises; nothing outside a run."""
+    raises; nothing outside a hook's run (_hooked)."""
     try:
-        if _stack and not _stack[-1].category and category:
+        if _hooked() and not _stack[-1].category and category:
             _stack[-1].category = str(category)[:CATEGORY_MAX]
     except Exception:  # noqa: BLE001
         pass
@@ -157,13 +158,19 @@ def tag(category: str) -> None:
 
 def step(name: str, seconds: float) -> None:
     """Add ``seconds`` to the step ``name`` of the run being timed (summed when it repeats). Never raises; nothing
-    outside a run."""
+    outside a hook's run (_hooked)."""
     try:
-        if _stack:
+        if _hooked():
             steps = _stack[-1].steps
             steps[name] = steps.get(name, 0.0) + max(float(seconds), 0.0)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _hooked() -> bool:
+    """Whether the innermost run being timed is a hook's (one call judged, one event): a command's run is not, since
+    ``brain mcp serve`` judges every tool call of its life through brain.guards inside one."""
+    return bool(_stack) and _stack[-1].hook
 
 
 def _hook_start(now_epoch: float) -> float | None:

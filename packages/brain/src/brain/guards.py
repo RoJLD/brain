@@ -4379,6 +4379,15 @@ def _step(name: str, t0: float) -> None:
     selftime.step(name, time.perf_counter() - t0)
 
 
+def _tag(payload: dict) -> None:
+    """The run's category from its payload (category), where refusals returns before its own tag (the floor unreadable
+    or not locked); never raises."""
+    try:
+        selftime.tag(category(payload))
+    except Exception:  # noqa: BLE001 - a label never breaks the guard
+        pass
+
+
 def refusals(payload: dict, strict: bool = False):
     """(guard, check, reason, request) for each check that refuses the call, in order, lazily; ``check`` tells a
     guard's refusals apart in the ledger (the production guard's edit, git and shell-write; the owner guard's category;
@@ -4406,10 +4415,12 @@ def refusals(payload: dict, strict: bool = False):
         _step("config", t)
     except Exception as exc:   # the floor cannot be known (brain_home refused, say): the guard fails closed
         _log("floor", exc)
+        _tag(payload)   # before the yield: main stops at the first refusal
         yield ("floor", "error", f"the guard could not read config.json, which says whether the locked floor is on "
                                  f"({type(exc).__name__}), so it refuses", None)
         return
     if unlocked:   # floor only, or a lock that no longer holds: the session could rewrite what the guard reads
+        _tag(payload)
         yield ("floor", "lock", f"the floor is not locked: {unlocked}; every call is refused until "
                                 f"{config.owner_of()} runs brain floor lock (its plan prints the elevated command)",
                None)
@@ -4729,9 +4740,11 @@ def main(stdin=None, stdout=None) -> int:
         notes = []
         t = time.perf_counter()
         note = heredoc_note(payload)
+        _step("notes", t)   # the notes' own time; a warning's ledger write is the step record
         if note:
             _record(payload, "heredoc", "backslash", "warned", note)
             notes.append(note)
+        t = time.perf_counter()
         try:
             note = private_text_note(payload)
         except Exception as exc:   # advice that fails is no advice: the push goes on (ledger/errors.log)
