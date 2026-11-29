@@ -1131,6 +1131,43 @@ nothing (a client's configuration can set the server's environment). The owner's
 decision, a schedule installed, the machine's token made...) are refused there whatever the tool, and the refusals go
 to the same guards ledger, the tool named `mcp:<name>`.
 
+## Timing by category
+
+The guard runs under one harness timeout per hook entry (30 s, `hooks.json`); a run Claude Code kills there lets
+its call through unchecked and writes no exec event (`brain alerts` raises `hook-timeout:guard-<kind>` from the
+transcripts). To see which calls are slow and why (wi-brain-guard-timing-by-category), each guard run's exec event
+(`brain.selftime`, `<BRAIN_HOME>/ledger/engine/exec-*.jsonl`) carries since 0.7.2:
+
+- `category`: the path the call took (`brain.guards.CATEGORIES`). guard.sh's own runs: `prefilter` (bash alone, no
+  Python started) and `cannot-run` (no Python that imports brain; its exit is Python's own status, so a run killed
+  under bash, which bash outlived, is not 1). guard.py's: `edit`, `read`, `tool`, `remote-control`, `archive`, and a
+  shell call's by what it runs, the heaviest first: `shell:push` (the public stamp, the stale merge, the private-text
+  advice: git reads of the pushed commits), `shell:commit` (the secrets, markers and public checks on the staged
+  index, a `--continue` too), `shell:git` (another git that is not a read), `shell:gh`, `shell`.
+- `steps`: the seconds of the run's parts of 10 ms or more: `start` (bash's first line to Python's: the
+  interpreter and the imports), `config` (config.json, the floor and its lock), `parse`, each check as
+  `guard:check` (`public:public`, `merges:stale`, `secrets:secrets`...), `remote-control` and `archive` (their
+  session reads and git calls), `record` (the guards ledger's writes, its lock's wait counted) and `notes`.
+
+`brain.guards.category(payload)` gives the same category from a payload alone, without judging it: `brain perf
+--categories --kills` files each kill under the category of the tool call it held (the transcript's `tool_use` of the
+kill's `toolUseID`). Measured on the owner's machine, 2026-11 (28 days): the 44 kills of guard shell were 22 commits
+and 22 pushes, and 6 of guard edit; the 10 `cannot-run` runs of 31 to 35 s were kills bash outlived.
+
+```
+brain perf --categories [--since 28d] [--task TEXT] [--top N] [--kills] [--propose] [--json]
+```
+
+It shows per hook and category the runs, mean, p50, p95, p99 and max, the runs of 10 s or more and the kills (with
+`--kills`, a read of every transcript of the period); then the slow runs, slowest first, with their largest steps and
+the part no step accounts for (a wait for a processor or a disk under load, mostly: the prefilter alone, bash with no
+process started, reached 14 s). `--propose` computes a soft deadline per guard category: its p99 times 2, rounded
+up, within 5 to 30 s, for a category of 30 runs or more, with the runs it would have cut and the fail mode its leak
+risk asks (closed for `shell:commit`, `shell:push` and `remote-control`, the card for `archive`, open elsewhere),
+printed as the `config.json` shape it would take (`guards.deadlines`, `guards.deadline_fail`). No engine reads that
+key yet: the harness gives one timeout per hook entry, and how a per-category budget is enforced (the guard's own
+deadline, or hook entries split by their `if` conditions) is the owner's decision.
+
 ## Troubleshooting
 
 - **Every start is refused as stale**: a session reads get_usage, then notes each window it shows

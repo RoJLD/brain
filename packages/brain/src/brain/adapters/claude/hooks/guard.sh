@@ -148,7 +148,7 @@ session_tool() {
 # server-managed settings come first: Claude Code's managed sources are first-wins), this copy still judges (round 8).
 root="${CLAUDE_PLUGIN_ROOT:-${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/..}"
 IFS= read -r -d '' input  # the hook's JSON, without $(cat)'s fork
-needs_python "${1:-}" "$input" || { selftime_bash "hook guard ${1:-} [bash]"; exit 0; }
+needs_python "${1:-}" "$input" || { selftime_bash "hook guard ${1:-} [bash]" 0 prefilter; exit 0; }
 
 home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
 # floor_on: whether config.json's locked floor is on (floor.refuse or floor.only, brain/floor.py), or the machine has
@@ -184,12 +184,14 @@ may_run() {
 }
 brain_py=
 brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && may_run && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/guard.py" "${1:-}" <<<"$input" 2>/dev/null && exit 0
+rc=$?  # the failed step's status: Python's own when it ran (a run killed under it, which bash outlived, is not 1)
+[ "$rc" -gt 0 ] 2>/dev/null || rc=1
 # here no Python was found, or the one found failed: guard.py's main never fails, so it could not import brain
 why="no Python 3 found (BRAIN_PYTHON, <BRAIN_HOME>/venv, python3, python)"
 [ -n "$brain_py" ] && why="$brain_py cannot import brain"
 [ -n "$path_py" ] && floor_on && why="only PATH's $brain_py was found, not <BRAIN_HOME>/venv's"
 [ -n "$brain_py" ] && [ "$brain_py" = "${BRAIN_PYTHON:-}" ] && why="$why; BRAIN_PYTHON chose it: fix or unset BRAIN_PYTHON"
-selftime_bash "hook guard ${1:-} [cannot run]" 1
+selftime_bash "hook guard ${1:-} [cannot run]" "$rc" cannot-run
 if floor_on; then refuse_floor "$why"; exit 0; fi
 session_tool "${1:-}" "$input" "$why" && exit 0
 commits_or_pushes "${1:-}" "$input" && refuse_cannot_run "$why"

@@ -14,6 +14,10 @@ USAGE_ORDER = 500   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain perf [--project P] [--since 28d|4w|DATE] [--task TEXT] [--top N] [--from PATH]... [--json]
                  the slowest steps, the trends, the regressions after a change and the time lost per week
+  brain perf --categories [--since 28d] [--task TEXT] [--top N] [--kills] [--propose] [--json]
+                 the hooks per category (the guard's paths: edit, shell, shell:commit, shell:push, archive...): n,
+                 mean, p50, p95, p99, max, the slow runs and why (their steps), --kills the timeout kills from the
+                 transcripts, --propose a soft deadline per guard category (brain.hooktiming)
   brain perf --usage [--since 28d] [--top N] [--json]
                  command adoption: each command's runs (by a session, otherwise), the never run, the hand reads and
                  edits a command answers, the have features never run; each gap's proposal (brain.adoption)
@@ -32,6 +36,16 @@ def register(sub, ctx) -> None:
     pf.add_argument("--engine", action="store_true", help="the engine's own runs instead (every brain command and "
                                                           "hook, brain.selftime): its slow steps, regressions, hook time "
                                                           "per week and the errors it caught")
+    pf.add_argument("--categories", action="store_true", help="the hooks' runs per category instead (the guard's "
+                                                              "paths, brain.guards.CATEGORIES): n, mean, p50, p95, "
+                                                              "p99, max and the slow runs with their steps "
+                                                              "(brain.hooktiming)")
+    pf.add_argument("--kills", action="store_true", help="with --categories: the runs Claude Code killed at the "
+                                                         "timeout, from the transcripts' hook_cancelled entries, each "
+                                                         "under its tool call's category (reads every transcript of "
+                                                         "the period)")
+    pf.add_argument("--propose", action="store_true", help="with --categories: a soft deadline per guard category, "
+                                                           "p99 x 2 within 5-30 s, as config.json would hold it")
     pf.add_argument("--usage", action="store_true", help="command adoption instead: the CLI registry crossed with "
                                                          "the engine's exec ledger, the transcripts and the features "
                                                          "(brain.adoption)")
@@ -39,6 +53,17 @@ def register(sub, ctx) -> None:
 
 
 def early(args) -> int:
+    if (args.kills or args.propose) and not args.categories:
+        print("brain perf: --kills and --propose go with --categories", file=sys.stderr)
+        return 2
+    if args.categories:
+        if args.usage or args.sources or args.project:
+            print("brain perf: --categories reads the engine's hook runs, not with --usage, --from or --project",
+                  file=sys.stderr)
+            return 2
+        from .. import hooktiming
+        return hooktiming.main(since=args.since, task=args.task, top=args.top, as_json=args.json,
+                               with_kills=args.kills, with_proposal=args.propose)
     if args.usage:
         if args.engine or args.sources or args.task or args.project:
             print("brain perf: --usage reads the engine's ledger and this machine's transcripts, not with --engine, "

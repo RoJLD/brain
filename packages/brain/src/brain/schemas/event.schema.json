@@ -21,6 +21,8 @@
     "duration_s": {"type": "number", "minimum": 0, "description": "exec: seconds, from a monotonic clock (not end - start)."},
     "exit": {"type": ["integer", "null"], "description": "exec: the exit code (0: success; a Python exception: 1, KeyboardInterrupt: 130; a POSIX signal: its negative number); null when unknown."},
     "error": {"type": "string", "maxLength": 200, "description": "exec: why it did not finish normally (the exception's type, not found, interrupted)."},
+    "category": {"type": "string", "minLength": 1, "maxLength": 40, "description": "exec, since 0.7.2: the path the run took (the guard's: prefilter, cannot-run, edit, read, tool, remote-control, archive, shell, shell:gh, shell:git, shell:commit, shell:push; brain.guards.CATEGORIES), read by brain perf --categories; absent before, and on the runs that name none."},
+    "steps": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}, "description": "exec, since 0.7.2: seconds per named part of the run, the parts of 0.01 s or more (a hook's start: its bash start to its Python's; the guard's config, parse, each check as guard:check, record, notes), so a slow run says why; absent when none."},
     "command": {"type": "string", "maxLength": 500, "description": "exec: the command line (lines matching a secret pattern dropped)."},
     "pid": {"type": "integer", "minimum": 0, "description": "The process that wrote the event."},
     "code": {"type": ["integer", "string"], "description": "error: the catalogued code (an exit code, a scheduler result, a name)."},

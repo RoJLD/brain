@@ -2450,8 +2450,17 @@ start notices; 10 s for the hooks that hold every prompt or call (midsession, bu
 trace of the rules injection (`<BRAIN_HOME>/session-rules/<session>.ok`, written by inject-rules once the rules are
 out) is told so at its first tool call by the budget watch, with where to read them.
 
+**The guard's time by category** (`brain perf --categories`, `brain.hooktiming`, since 0.7.2): each guard run's exec
+event names the path its call took (`category`: prefilter, cannot-run, edit, read, tool, remote-control, archive,
+shell, shell:gh, shell:git, shell:commit, shell:push) and the seconds of its parts (`steps`: the start, the config
+read, the parse, each check, the ledger writes). The view gives per hook and category n, mean, p50, p95, p99 and max,
+the slow runs with why (their largest steps), `--kills` the timeout kills from the transcripts filed under their tool
+call's category, and `--propose` a soft deadline per guard category (p99 x 2 within 5-30 s, as `config.json` would hold
+it; nothing reads it yet). docs/guards.md, « Timing by category ».
+
 ```
 brain perf --engine [--since 7d] [--task guard] [--json]
+brain perf --categories [--since 28d] [--task TEXT] [--top N] [--kills] [--propose] [--json]
 ```
 
 **Command adoption** (`brain perf --usage`, `brain.adoption`, zero token) crosses the CLI registry (every command,

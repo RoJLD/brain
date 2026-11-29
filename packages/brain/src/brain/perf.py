@@ -57,6 +57,8 @@ class Run:
     duration: float
     exit: int | None
     error: str = ""
+    category: str = ""       # the path the run took (brain.selftime.tag; the guard's, brain.guards.CATEGORIES)
+    steps: tuple = ()        # ((name, seconds), ...): its parts of 10 ms or more (brain.selftime.step)
 
     @property
     def ok(self) -> bool:
@@ -122,8 +124,12 @@ def _run(ev) -> Run | None:
     if (not end or not isinstance(task, str) or not task or isinstance(d, bool) or not isinstance(d, (int, float))
             or d < 0 or (code is not None and (isinstance(code, bool) or not isinstance(code, int)))):
         return None
+    cat = ev.get("category")
+    steps = ev.get("steps") if isinstance(ev.get("steps"), dict) else {}
     return Run(str(ev.get("project") or "-"), task, str(ev.get("version") or ""), str(ev.get("host") or ""), end,
-               float(d), code, str(ev.get("error") or ""))
+               float(d), code, str(ev.get("error") or ""), cat if isinstance(cat, str) else "",
+               tuple((str(k), float(v)) for k, v in steps.items()
+                     if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0))
 
 
 def load(sources: list[str] | None = None, since: datetime | None = None, until: datetime | None = None,
