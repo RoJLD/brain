@@ -81,10 +81,7 @@ DEFAULTS = {"enabled": True, "warn": 80.0, "critical": 95.0, "sessions": 8, "bra
             "fresh_minutes": 60, "live_minutes": 30,
             "brainstorm_hours": 12, "brainstorm_title": r"^\W*brainstorm\b", "wave_quota": None,
             "test_workers": None, "app_working": 5, "app_starts_per_message": 10}
-# whole numbers of 0 or more, test_workers null too (the machine's logical processors, brain.testpool); read by brain
-# test (the test-worker pool) and brain wave plan (a round's size), not by this hook: the app's caps are config because
-# the engine cannot read the desktop app's limits (wi-brain-test-semaphore, wi-brain-wave-plan-app-caps)
-WHOLE = ("test_workers", "app_working", "app_starts_per_message")
+WHOLE = ("test_workers", "app_working", "app_starts_per_message")   # read by brain test and brain wave plan only
 LOWER_ONLY = ("sessions", "brainstorms")   # what a project's usage: may lower for itself, never raise
 SESSION_TOOL = re.compile(r"^mcp__.+__start_session$")
 AGENT_TOOLS = ("Agent", "Task")
@@ -145,13 +142,11 @@ def _stat(f: Path):
 # --- configuration, cached ---------------------------------------------------------------------------------------
 
 def _whole(key: str, value) -> str:
-    """What is wrong with a :data:`WHOLE` key's value ('' when nothing): a whole number of 0 or more, test_workers
-    null too."""
-    if (value is None and key == "test_workers") or (isinstance(value, int) and not isinstance(value, bool)
-                                                      and value >= 0):
-        return ""
-    return (f"usage.guard.{key}: a whole number of 0 or more"
-            + (" (or null: the logical processors)" if key == "test_workers" else ""))
+    """What is wrong with a :data:`WHOLE` key ('' when nothing): a whole number of 0 or more, test_workers null too."""
+    null = key == "test_workers"
+    ok = (value is None and null) or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
+    return "" if ok else f"usage.guard.{key}: a whole number of 0 or more" + (" (or null: the logical processors)"
+                                                                             if null else "")
 
 
 def limits_of(data: dict | None) -> tuple[dict, list[str]]:
