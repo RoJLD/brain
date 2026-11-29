@@ -49,7 +49,12 @@ every session it was refused in is archived or gone in the desktop app's eyes (`
 The view names the owner by their display name (config.json ``identity.display_name``, else ``identity.owner``:
 brain.config.name_of), while ``--by`` and the records keep the owner's id.
 
-Under the entries, the gates written on the project's open nodes (``props.gate``, brain.gates) each count what they
+Under the entries, the lane of the priorities proposed and not validated (wi-brain-priority-proposal: an item's
+``props.priority_proposed`` without ``props.priority``, or a backfill's proposal beside a priority no validation
+stamps, shown ``P2->P3?``; brain.ranking.proposed_only, brain.priorities.rows): their count by level and the first
+ones (by the level proposed), validated by batches with ``brain item priority``; the data's ``proposals``.
+
+Then the gates written on the project's open nodes (``props.gate``, brain.gates) each count what they
 hold, downstream included: « hardware gpu-box holds 3 milestone(s) » (wi-brain-forecast-gates).
 
 ``build`` is the data function the TUI's panel calls (wi-brain-tui-cockpit); ``collect`` builds several projects with
@@ -69,8 +74,8 @@ from pathlib import Path
 
 from functools import lru_cache
 
-from . import (actions, config, decisions, forecast, gates, graph, guards, paths, permissions, projects, records,
-               resume, secretscan, timing)
+from . import (actions, config, decisions, forecast, gates, graph, guards, paths, permissions, priorities, projects,
+               records, resume, secretscan, timing)
 
 KINDS = decisions.KINDS
 DAYS = 7
@@ -845,7 +850,7 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
     return {"project": project.name, "root": str(project.root), "today": today.isoformat(), "days": days,
             "owner": owner, "name": config.name_of(), "entries": entries,
             "counts": {k: sum(1 for e in entries if e["kind"] == k) for k in KINDS}, "bands": bands(entries),
-            "guard_refusals": guards, "expired": expired, "gates": held_by_gates(
+            "guard_refusals": guards, "expired": expired, "proposals": priorities.rows(g.nodes), "gates": held_by_gates(
                 g, today, gates.Resolver(getattr(project, "registry_dir", None), here=(project.name, g.nodes))),
             "rules": rules(project, owner), "notes": notes}
 
@@ -981,6 +986,9 @@ def render(data: dict, width: int = 118, outside: int = 0, legend: bool = True, 
     for t in (data.get("rules") or {}).get("uncovered", []):
         lines.append(f"  warning: the rules name {t!r} as {name}'s, and no category of brain.permissions (NEVER, "
                      "never:) finds it")
+    line = priorities.lane_line(data.get("proposals") or [], name)
+    if line:
+        lines.append(f"  {line}")
     line = gates_line(data.get("gates") or [])
     if line:
         lines.append(line)

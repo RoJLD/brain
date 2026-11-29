@@ -20,10 +20,13 @@ def test_item_add_takes_a_size_and_stamps_created(store, capsys):
     out = capsys.readouterr().out
     assert "size: none" not in out
     props = _nodes(store)["wi-sized"]["props"]
-    assert props == {"size": "M", "size_reason": "one option and its test", "created": date.today().isoformat()}
+    proposed = {"priority_proposed": "P3", "priority_proposed_by": "score",   # no --priority: one proposed
+                "priority_proposed_reason": "score 1 = value 1 (base 1) -> P3"}
+    assert props == {"size": "M", "size_reason": "one option and its test", "created": date.today().isoformat(),
+                     **proposed}
     assert cli.main(["--root", str(root), "item", "add", "wi-bare", "--title", "Bare"]) == 0
     assert "size: none; give one (brain item set wi-bare size=S|M|L|XL size_reason=...)" in capsys.readouterr().out
-    assert _nodes(store)["wi-bare"]["props"] == {"created": date.today().isoformat()}
+    assert _nodes(store)["wi-bare"]["props"] == {"created": date.today().isoformat(), **proposed}
 
 
 def test_item_add_refuses_a_size_without_its_reason_or_off_the_scale(store, capsys):

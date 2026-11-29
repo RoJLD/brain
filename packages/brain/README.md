@@ -646,6 +646,32 @@ cockpit's frontier takes the same order by default, sorts by score on demand, an
 the value and the score. Every number is a written setting of `brain.ranking` (`SCORE`, `VALUE`, `HIGH`), which
 `brain forecast` shares for its tie-breaks.
 
+**Priorities proposed, then validated** (`wi-brain-priority-proposal`). `brain item add` without `--priority` (and
+without a `priority_proposed` prop) proposes the new work item's priority at zero token, never applied: it writes
+`props.priority_proposed`, its `priority_proposed_reason` and `priority_proposed_by: score`, the mark of a proposal
+not validated. The score is `brain.ranking.propose`: the value above (what it delivers, a milestone moved, what it
+unblocks), plus 1.5 when it is placed in the current wave (0.5 in the next one), 2 for a stated deadline within 14 days
+(1 within 60; its own `due` or `deadline`, or a pending milestone's it is part of), 2 for the owner's words of urgency
+in its idea (`urgent`, `bloquant`, `critical`...; -0.5 for `later`, `plus tard`, `à réfléchir`...; the text in « » or
+“ ” when the idea quotes the owner), and its size (S 0.5, L -0.25, XL -0.5); a total of 4 or more proposes P1, 2 or more P2,
+less P3 (`PROPOSAL`, `LEVELS`, `WORDS`). A P0 is never scored, only inherited: the best validated priority of an open
+item that waits on it (`depends_on`, `gated_by`) wins when it is higher. `brain queue` and `brain next` end with the
+lane of the priorities proposed and not validated (their count by level, the first ones; `--json`: `proposals`), and
+`brain item priority` lists them in `brain next`'s order with their reasons. The owner validates by batches:
+`brain item priority ID... --accept` (as proposed), `ID --set P` (another level), `--all --accept`; each writes
+`props.priority` and `props.priority_validated` (« <owner>, <date>: P1 as proposed », or « P2 (proposed P1) »), the
+proposal kept beside it, so that how often the owner changes it can be counted (`brain forecast`'s keep rate reads the
+stamp). `brain sync` recomputes the score's proposals whose signals moved (`brain item priority --recompute [--write]`
+does it on demand) and never touches a validated priority (`props.priority`), nor a proposal another module wrote (the
+audit's, a lesson's). `brain item priority --backfill` reports what the score would propose for the open items whose
+priority carries no validation stamp, against the priority they hold, and writes nothing; with `--write`, it writes
+the score's proposal beside each priority it disagrees with (`priority_proposed`, its reason, `priority_proposed_by:
+backfill`) and never changes `props.priority`. The lane lists those as `P2->P3?` (the priority held, then the
+proposal): `--accept` takes the proposal, `--set P` keeps or picks a level, both stamping the validation (« ..., was
+P2 » or « kept against the proposal »), after which the item leaves the backfill. `brain sync` does not recompute a
+backfill's proposal: a new `--backfill --write` refreshes it, and takes it away where the score now agrees; an item
+carrying another module's proposal is left.
+
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or
 one's own pace), another project's item (`<project>:<id>`), a machine with its ready range, a Go/NoGo. `brain
