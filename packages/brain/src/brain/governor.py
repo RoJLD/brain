@@ -144,6 +144,16 @@ def _stat(f: Path):
 
 # --- configuration, cached ---------------------------------------------------------------------------------------
 
+def _whole(key: str, value) -> str:
+    """What is wrong with a :data:`WHOLE` key's value ('' when nothing): a whole number of 0 or more, test_workers
+    null too."""
+    if (value is None and key == "test_workers") or (isinstance(value, int) and not isinstance(value, bool)
+                                                      and value >= 0):
+        return ""
+    return (f"usage.guard.{key}: a whole number of 0 or more"
+            + (" (or null: the logical processors)" if key == "test_workers" else ""))
+
+
 def limits_of(data: dict | None) -> tuple[dict, list[str]]:
     """config.json's usage.guard over :data:`DEFAULTS`, and what is wrong in it (a value of the wrong type is left at
     its default)."""
@@ -159,12 +169,11 @@ def limits_of(data: dict | None) -> tuple[dict, list[str]]:
             errors += errs
             continue
         if key in WHOLE:
-            if (value is None and key == "test_workers") or (isinstance(value, int) and not isinstance(value, bool)
-                                                              and value >= 0):
-                out[key] = value
+            err = _whole(key, value)
+            if err:
+                errors.append(err)
             else:
-                errors.append(f"usage.guard.{key}: a whole number of 0 or more"
-                              + (" (or null: the logical processors)" if key == "test_workers" else ""))
+                out[key] = value
             continue
         want = type(DEFAULTS[key])
         ok = isinstance(value, bool) if want is bool else isinstance(value, str) if want is str else \

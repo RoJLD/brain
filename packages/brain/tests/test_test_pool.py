@@ -28,10 +28,12 @@ def _holder(workers: int, session: str = "local_other", pid: int | None = None, 
     return rec
 
 
-def _dead_pid() -> int:
+def _dead() -> dict:
+    """A process that ended: its pid and its start, read while its handle is still open (a pid Windows reuses since
+    is then told apart by its start)."""
     p = subprocess.Popen([sys.executable, "-c", "pass"])
-    p.wait()
-    return p.pid
+    p.wait(timeout=60)
+    return {"pid": p.pid, "pstart": filelock.proc_start(p.pid) or "1"}
 
 
 def test_a_run_counts_its_workers_from_its_n():
@@ -108,12 +110,28 @@ def test_no_slot_in_the_wait_is_a_timeout_that_names_the_holders():
 
 
 def test_a_holder_whose_pid_is_gone_is_reclaimed():
-    _holder(16, pid=_dead_pid(), name="dead")
+    _holder(16, **_dead(), name="dead")
     _holder(2, pstart="1", name="reused")   # this pid, but another process's start: reused since
     slot = testpool.take(8, 16, wait=0)
     assert slot.workers == 8 and {h.get("token") for h in slot.reclaimed} >= {"dead"}
     assert not (testpool.folder() / "dead.json").exists()
     slot.release()
+
+
+def test_a_holder_that_could_not_be_removed_is_marked_released_and_reclaimed(monkeypatch):
+    slot = testpool.take(4, 16)
+    path = slot.path
+    real = filelock.retry
+
+    def refuse(fn, *args):
+        if getattr(fn, "__name__", "") == "unlink":
+            raise PermissionError("in use")
+        return real(fn, *args)
+    with monkeypatch.context() as m:
+        m.setattr(filelock, "retry", refuse)
+        slot.release()
+    assert path.exists() and json.loads(path.read_text(encoding="utf-8"))["released"] is True
+    assert testpool.holders() == [] and not path.exists()   # the next reader reclaims it
 
 
 def test_no_pool_or_an_unusable_one_runs_without_a_slot(monkeypatch):
@@ -177,6 +195,23 @@ def test_brain_test_waits_its_slot_wait_then_says_who_holds_the_pool(lab, capsys
     assert "brain test: waiting for 2 test worker(s)" in err and "(brain test --slots; --slot-wait waits longer)" in err
 
 
+def test_brain_test_counts_a_n_given_in_pytests_own_arguments(lab, capsys):
+    _holder(5)
+    assert lab("--", "-x", "-n", "6") == 0
+    assert lab.runs == [{"workers": "3", "held": 8}]   # counted 6, shrunk to the 3 free
+    assert lab("--", "--numprocesses=2") == 0 and lab.runs[-1] == {"workers": "2", "held": 7}
+    import argparse
+    args = argparse.Namespace(workers="", pytest_args=["--", "-n4", "-q"])
+    assert test_cmd._extra(args) == ["-q"] and args.workers == "4"
+
+
+def test_brain_test_json_says_a_slot_that_never_freed(lab, capsys):
+    _holder(8)
+    assert lab("-n", "2", "--slot-wait", "0.1", "--json") == 124
+    out = json.loads(capsys.readouterr().out)
+    assert (out["ran"], out["rc"], out["slot"]) == (0, 124, None) and "no test slot of 2 worker(s)" in out["error"]
+
+
 def test_brain_test_verdict_counts_the_wait_in_its_deadline(lab, capsys):
     _holder(8)
     assert lab("--verdict", "--deadline", "0.2", "--json") == 124
@@ -187,7 +222,7 @@ def test_brain_test_verdict_counts_the_wait_in_its_deadline(lab, capsys):
 
 def test_brain_test_slots_says_who_holds_each_slot(lab, capsys):
     _holder(3, session="local_a", name="a")
-    _holder(2, pid=_dead_pid(), name="gone")
+    _holder(2, **_dead(), name="gone")
     assert cli.main(["test", "--slots"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("test workers: 3 of 8 held, 5 free (usage.guard.test_workers; ")

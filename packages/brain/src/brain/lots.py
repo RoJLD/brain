@@ -51,6 +51,7 @@ and, while a place is free, the startable quick wins outside the wave that would
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -475,19 +476,31 @@ def rounds_of(lots: list[Lot], units: dict[str, Unit], at_once: int) -> list[lis
     return out
 
 
-def _test_caps(lim: dict, workers: int | None) -> tuple[int, int, int | None, int | None]:
-    """(the pool's workers, a lot's workers, the lots the pool holds at once, the lots it holds now): None for both
-    counts when there is no pool (usage.guard.test_workers 0)."""
+def _test_caps(lim: dict, workers: int | None) -> tuple[int, int, int | None, int | None, int]:
+    """(the pool's workers, a lot's workers, the lots the pool holds at once, the lots that can start now, the workers
+    free now): None for both counts when there is no pool (usage.guard.test_workers 0)."""
     from . import testpool
     pool = testpool.total(lim)
     per = max(int(workers), 1) if workers is not None else LOT_WORKERS
     if pool <= 0:
-        return pool, per, None, None
+        return pool, per, None, None, 0
     try:
         free = max(pool - testpool.held(testpool.holders()), 0)
     except Exception:   # noqa: BLE001 - a lock folder that cannot be read: the pool counts free
         free = pool
-    return pool, per, max(pool // per, 1), free // per
+    eff = min(per, pool)   # a lot asking more than the pool is capped to it (brain.testpool.take)
+    start = math.ceil(eff / 2)   # a lot starts with half its workers or more (take's shrink rule)
+    now = free // eff + (1 if free % eff >= start else 0)
+    return pool, per, max(pool // eff, 1), now, free
+
+
+def _binding(sessions: int, app: int, guard: int, verify: int, verified: str, starts: int,
+             streams: int | None) -> tuple[int, str]:
+    """(the lots a round holds, the cap that binds, in words): the smallest of the caps."""
+    named = [(sessions, f"the {'app' if app <= guard else 'guard'}'s {min(app, guard)} working sessions less the "
+                        "master's"), (verify, verified), (max(starts, 1), f"the {starts} sessions one owner message starts")]
+    named += [(streams, "the streams of one master (usage.guard.wave_quota)")] if streams else []
+    return min(named, key=lambda x: x[0])
 
 
 def caps_in_force(root: Path | None, project: str, at_once: int | None = None, workers: int | None = None) -> dict:
@@ -506,7 +519,7 @@ def caps_in_force(root: Path | None, project: str, at_once: int | None = None, w
     starts = int(lim.get("app_starts_per_message", governor.DEFAULTS["app_starts_per_message"]))
     children = min(guard, app) - 1        # the master's own session counts in the cap
     sessions = max(children, 1)           # a plan still has a round of one; ``now`` says none can start
-    pool, per, by_pool, free_now = _test_caps(lim, workers)
+    pool, per, by_pool, free_now, free = _test_caps(lim, workers)
     verify = max(int(at_once), 1) if at_once is not None else by_pool if by_pool is not None else AT_ONCE
     try:
         mem = governor.memory_info()
@@ -519,19 +532,15 @@ def caps_in_force(root: Path | None, project: str, at_once: int | None = None, w
     level, advice = quota_answer(quota.load_status(), datetime.now(timezone.utc))
     wq = lim.get("wave_quota") if lim.get("enabled", True) else None
     streams = int(wq["max_streams"]) if wq and wq.get("max_streams") else None
-    named = [(sessions, f"the {'app' if app <= guard else 'guard'}'s {min(app, guard)} working sessions less the "
-                        "master's"),
-             (verify, "the PRs verified at once (--at-once)" if at_once is not None else
-              f"the test-worker pool, {pool} workers at {per} a lot" if by_pool is not None else
-              "the PRs verified at once"),
-             (max(starts, 1), f"the {starts} sessions one owner message starts")]
-    named += [(streams, "the streams of one master (usage.guard.wave_quota)")] if streams else []
-    lots, by = min(named, key=lambda x: x[0])
+    verified = ("the PRs verified at once (--at-once)" if at_once is not None else
+                f"the test-worker pool, {pool} workers at {per} a lot" if by_pool is not None else
+                "the PRs verified at once")
+    lots, by = _binding(sessions, app, guard, verify, verified, starts, streams)
     why_now = ("the memory guard refuses a new session" if refused else "the quota forecast says none" if
                level == "none" else "no session beside the master's" if children < 1 else "")
     now = 0 if why_now else lots
     if free_now is not None and at_once is None and free_now < now:
-        now, why_now = free_now, f"the test-worker pool has {free_now * per} of {pool} workers free now"
+        now, why_now = free_now, f"the test-worker pool has {free} of {pool} workers free now"
     return {"at_once": lots, "sessions": sessions, "verify": verify, "memory": memory, "memory_refuses": bool(refused),
             "sessions_left": max(children, 0), "quota": level, "quota_advice": advice, "now": now,
             "max_streams": streams, "streams": None, "by": by, "why_now": why_now, "app_working": app,
@@ -690,6 +699,8 @@ def waiting(lots: list[Lot], units: dict[str, Unit], caps: dict) -> None:
         before = sorted({of[d] for i in lot.items for d in units[i].after if d in of and of[d] != lot.n})
         if before:
             lot.waits = "after lot " + ", ".join(map(str, before))
+        elif lot.broad and lot.round > 1:
+            lot.waits = "a broad lot: alone and last"
         elif lot.round > 1:
             lot.waits = f"{caps['at_once']} lot(s) a round: {caps.get('by') or 'the caps in force'}"
         elif k >= caps["now"]:
@@ -794,8 +805,15 @@ def close_advice(release: str, kept: dict) -> str:
 def render(wp: WavePlan) -> list[str]:
     c = wp.caps
     lines = [f"Wave {wp.wave} ({wp.wid}): {len(wp.units)} open item(s) in {len(wp.lots)} lot(s) over "
-             f"{len(wp.rounds)} round(s) (zero token; brain wave plan)",
-             f"At most {c['at_once']} lot(s) a round, by {c.get('by') or 'the caps in force'}: the smaller of the "
+             f"{len(wp.rounds)} round(s) (zero token; brain wave plan)", *_caps_lines(c)]
+    if c.get("streams"):
+        lines.append(f"Streams that fit now: {c['streams']['line']}")
+    return _render_tail(wp, lines)
+
+
+def _caps_lines(c: dict) -> list[str]:
+    """The plan's two lines on its caps: what sizes a round (the cap that binds first), what the guards say now."""
+    return [f"At most {c['at_once']} lot(s) a round, by {c.get('by') or 'the caps in force'}: the smaller of the "
              f"app's working sessions ({c.get('app_working', '?')}, usage.guard.app_working) and the guard's sessions "
              f"cap ({c.get('guard_sessions', '?')}) less the master's ({c['sessions']}), "
              + (f"the test-worker pool ({c['test_workers']} workers, usage.guard.test_workers, at {c['lot_workers']} "
@@ -803,13 +821,19 @@ def render(wp: WavePlan) -> list[str]:
              + (f", the PRs verified at once ({c['verify']}, --at-once)" if c.get("verify") != c.get("by_pool") else "")
              + f", the starts of one owner message ({c.get('starts', '?')}, usage.guard.app_starts_per_message)"
              + (f", the streams of one master ({c['max_streams']}, usage.guard.wave_quota)"
-                if c.get("max_streams") else ""),
-             f"Now: memory guard {c['memory']}; quota: {c['quota_advice']}"
-             + ("; the sessions cap leaves no session beside the master's" if not c["sessions_left"] else "")
-             + ("; no lot can start now" if not c["now"] else f"; {c['now']} lot(s) can start now"
-                if c["now"] < c["at_once"] else "")]
-    if c.get("streams"):
-        lines.append(f"Streams that fit now: {c['streams']['line']}")
+                if c.get("max_streams") else ""), _now_line(c)]
+
+
+def _now_line(c: dict) -> str:
+    """What the guards and the test workers free let start now."""
+    return (f"Now: memory guard {c['memory']}; quota: {c['quota_advice']}"
+            + ("; the sessions cap leaves no session beside the master's" if not c["sessions_left"] else "")
+            + ("; no lot can start now" if not c["now"] else f"; {c['now']} lot(s) can start now"
+               if c["now"] < c["at_once"] else ""))
+
+
+def _render_tail(wp: WavePlan, lines: list[str]) -> list[str]:
+    """The plan after its head: merged items, the quick-win slot, the rounds, the lots that wait, the conflicts."""
     lines += merged_lines(wp)
     line = waves.slot_line(wp.slot, wp.wid)
     if line:

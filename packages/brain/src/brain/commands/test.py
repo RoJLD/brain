@@ -76,7 +76,7 @@ def early(args) -> int:
             _print_json(sel.to_json())
         return 0
     tests = sel.suite if args.strict and not sel.complete else sorted(sel.tests)
-    extra = [a for a in (args.pytest_args or []) if a != "--"]
+    extra = _extra(args)
     if not tests:
         _report(args, sel, tests, 0)
         return 0
@@ -84,11 +84,35 @@ def early(args) -> int:
         slot = _take(args, top, SLOT_WAIT if args.slot_wait is None else args.slot_wait, _say)
     except _NoSlot as exc:
         print(f"brain test: {exc}", file=sys.stderr)
+        targeted.record(sel, "strict" if args.strict else "shadow", 0, 124)
+        if args.json:
+            _print_json({**sel.to_json(), "ran": 0, "rc": 124, "slot": None, "error": str(exc)})
         return 124
     with slot:
         rc = targeted.run(top, tests, args.python, _workers(args, slot), extra, quiet_stdout=args.json)
     _report(args, sel, tests, rc, slot)
     return rc
+
+
+def _extra(args) -> list[str]:
+    """pytest's own arguments, a -n among them (-n N, -nN, --numprocesses N or =N) taken out into ``args.workers``
+    (the last one wins, as in pytest): the pool counts the workers pytest really starts."""
+    out, given, items, i = [], None, [a for a in (args.pytest_args or []) if a != "--"], 0
+    while i < len(items):
+        a = items[i]
+        if a in ("-n", "--numprocesses") and i + 1 < len(items):
+            given, i = items[i + 1], i + 2
+            continue
+        if a.startswith("--numprocesses="):
+            given = a.split("=", 1)[1]
+        elif a.startswith("-n") and len(a) > 2 and not a.startswith("--"):
+            given = a[2:]
+        else:
+            out.append(a)
+        i += 1
+    if given is not None:
+        args.workers, args.pytest_args = given, out
+    return out
 
 
 class _NoSlot(Exception):
@@ -155,36 +179,38 @@ def _flags(args) -> None:
         raise SystemExit("brain test: --verdict runs the tests; --list runs nothing")
 
 
+def _logged_in_slot(args, top: Path, tests: list[str], log: Path, deadline: float, extra: list[str]):
+    """--verdict's run: its workers taken from the pool within the deadline (the messages in the log), then pytest
+    within what is left of it: (rc, stopped, the slot or None, why it never ran: '' when it did)."""
+    from .. import targeted
+
+    def say(line: str) -> None:
+        with log.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"brain test: {line}\n")
+    try:
+        slot = _take(args, top, deadline if args.slot_wait is None else min(args.slot_wait, deadline), say)
+    except _NoSlot as exc:
+        say(str(exc))
+        return 124, True, None, f"waited for a test slot: {exc}"
+    with slot:
+        rc, stopped = targeted.run_logged(top, tests, log, max(1.0, deadline - slot.waited), args.python,
+                                          _workers(args, slot), extra, said=deadline)
+    return rc, stopped, slot, ""
+
+
 def _verdict(args, sel, top: Path) -> int:
     """--verdict: the selection and pytest's whole output in a log file, the run blocking until the deadline, three
     lines out (brain.verdict.test_lines)."""
     from .. import targeted, verdict
     tests = sel.suite if args.strict and not sel.complete else sorted(sel.tests)
-    extra = [a for a in (args.pytest_args or []) if a != "--"]
+    extra = _extra(args)
     deadline = DEADLINE if args.deadline is None else args.deadline
     log = Path(args.log).resolve() if args.log else \
         verdict.run_folder("test", f"{top.name}-{sel.head[:8]}") / "pytest.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("\n".join(targeted.lines(sel, limit=10 ** 6)) + "\n", encoding="utf-8", newline="\n")
-    slot, waited = None, ""
-    if tests:
-        def say(line: str) -> None:
-            with log.open("a", encoding="utf-8", newline="\n") as f:
-                f.write(f"brain test: {line}\n")
-        wait = deadline if args.slot_wait is None else min(args.slot_wait, deadline)
-        try:
-            slot = _take(args, top, wait, say)
-        except _NoSlot as exc:
-            say(str(exc))
-            waited = f"waited for a test slot: {exc}"
-    if waited:
-        rc, stopped = 124, True
-    elif slot is not None:
-        with slot:
-            rc, stopped = targeted.run_logged(top, tests, log, max(1.0, deadline - slot.waited), args.python,
-                                              _workers(args, slot), extra, said=deadline)
-    else:
-        rc, stopped = 0, False
+    rc, stopped, slot, waited = _logged_in_slot(args, top, tests, log, deadline, extra) if tests \
+        else (0, False, None, "")
     led = targeted.record(sel, "strict" if args.strict else "shadow", len(tests), rc)
     widened = not sel.complete and not args.strict
     with log.open("a", encoding="utf-8", newline="\n") as f:
@@ -192,9 +218,9 @@ def _verdict(args, sel, top: Path) -> int:
                                           if widened else "") + "\n")
     summary = verdict.pytest_summary(log.read_text(encoding="utf-8", errors="replace"))
     again, rerun = _next(args, top, tests, summary)
+    slept = int(slot.waited) if slot is not None else 0
     notes = [n for n in ("widened: the CI runs the whole suite" if widened else "",
-                         waited or (f"{int(slot.waited)} s waited for a test slot"
-                                    if slot is not None and slot.waited >= 1 else "")) if n]
+                         waited or (f"{slept} s waited for a test slot" if slept else "")) if n]
     lines = verdict.test_lines(rc, stopped, deadline, summary, log, len(tests),
                                again if stopped else rerun, "brain gate (or git push)", "; ".join(notes))
     if args.json:
@@ -235,7 +261,7 @@ def _again(args) -> str:
     parts += [f"--python {q(args.python)}"] if args.python else []
     parts += [f"-n {q(args.workers)}"] if args.workers else []
     parts.append("--verdict")
-    extra = [a for a in (args.pytest_args or []) if a != "--"]
+    extra = _extra(args)
     parts += ["--", *map(q, extra)] if extra else []
     return " ".join(parts)
 

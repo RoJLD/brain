@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from brain import cli, governor, lots, quota
+from brain import cli, governor, lots, quota, testpool
 
 SCHEMA = (
     "node_types: [WorkItem, Milestone, Feature]\n"
@@ -107,7 +107,6 @@ def test_the_caps_in_force_size_the_rounds_and_the_guards_say_now(root, monkeypa
     wp = _plan(root, wave="1.1.0")
     # the app's working sessions under the guard's cap, less the master's; the machine's test pool over a lot's workers
     assert wp.caps["sessions"] == min(governor.DEFAULTS["sessions"], governor.DEFAULTS["app_working"]) - 1
-    from brain import testpool
     assert wp.caps["verify"] == max(testpool.logical() // lots.LOT_WORKERS, 1)
     assert wp.caps["at_once"] == min(wp.caps["sessions"], wp.caps["verify"]) and wp.caps["now"] == wp.caps["at_once"]
     monkeypatch.setattr(governor, "memory_info", lambda: {"committed": 99.0, "available_gb": 30.0})

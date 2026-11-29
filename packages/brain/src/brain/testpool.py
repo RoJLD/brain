@@ -79,8 +79,13 @@ class Slot:
         with contextlib.suppress(FileNotFoundError):
             try:
                 filelock.retry(self.path.unlink)
-            except OSError:
-                pass   # its pid ends with the run: the next taker reclaims it
+            except OSError:   # a file Windows will not delete now: marked released, the next taker removes it
+                with contextlib.suppress(OSError):
+                    rec = _read(self.path)
+                    if rec:
+                        tmp = self.path.with_name(f".{self.path.stem}.released.tmp")
+                        tmp.write_text(json.dumps({**rec, "released": True}) + "\n", encoding="utf-8")
+                        filelock.retry(os.replace, tmp, self.path)
         self.path = None
 
     def to_json(self) -> dict:
@@ -160,7 +165,7 @@ def _stale(holder: dict, f: Path) -> bool:
         except OSError:
             return False
     pid = holder.get("pid")
-    if not isinstance(pid, int) or isinstance(pid, bool):
+    if holder.get("released") or not isinstance(pid, int) or isinstance(pid, bool):
         return True
     return not filelock.pid_alive(pid, str(holder.get("pstart") or ""))
 
@@ -215,12 +220,12 @@ def _record(token: str, workers: int, want: int, what: str) -> dict:
             "token": token}
 
 
-def _claim(d: Path, want: int, floor: int, size: int, what: str, reclaimed: list[dict]) -> tuple[Path | None, int,
-                                                                                                    list[dict]]:
+def _claim(d: Path, want: int, floor: int, size: int, what: str, reclaimed: list[dict],
+           claim_wait: float = CLAIM_WAIT) -> tuple[Path | None, int, list[dict]]:
     """Under the claim lock: (the holder file written, its workers, the live holders) or (None, 0, the holders)."""
     lock = filelock.Lock(CLAIM, CLAIM_TTL, folder=d.parent, what="the test pool's claim")
     try:
-        lock.acquire(wait=CLAIM_WAIT)
+        lock.acquire(wait=max(0.0, min(CLAIM_WAIT, claim_wait)))
     except filelock.Held:
         return None, 0, holders(d)
     try:
@@ -239,6 +244,25 @@ def _claim(d: Path, want: int, floor: int, size: int, what: str, reclaimed: list
         lock.release()
 
 
+def _unusable(d: Path) -> str:
+    """Why the pool's folder cannot hold the lock ('' when it can, created): a network share, a folder not writable."""
+    try:
+        if filelock.on_network(d.parent):
+            raise filelock.LockError(f"{d.parent} is on a network share or a WSL or FUSE mount")
+        d.mkdir(parents=True, exist_ok=True)
+    except (OSError, filelock.LockError) as exc:
+        return f"the pool cannot be used here ({exc}): no slot taken"
+    return ""
+
+
+def _say_waiting(say, want: int, floor: int, size: int, hs: list[dict]) -> None:
+    """A waiting run's message: what it waits for, the pool, and who holds each slot."""
+    say(f"waiting for {floor if floor < want else want} test worker(s)"
+        + (f" ({want} asked, at least {floor} to start)" if floor < want else "") + "; " + lines(size, hs)[0])
+    for h in hs:
+        say(f"  {describe(h)}")
+
+
 def take(want: int, size: int, *, wait: float | None = None, what: str = "", shrink: bool = True, say=None,
          where: Path | None = None, clock=time.monotonic, sleep=time.sleep) -> Slot:
     """``want`` workers from a pool of ``size``: a :class:`Slot` once they (or, with ``shrink``, at least half of
@@ -250,18 +274,16 @@ def take(want: int, size: int, *, wait: float | None = None, what: str = "", shr
     asked, want = want, min(want, size)
     floor = max(1, math.ceil(want / 2)) if shrink else want
     d = where or folder()
-    try:
-        if filelock.on_network(d.parent):
-            raise filelock.LockError(f"{d.parent} is on a network share or a WSL or FUSE mount")
-        d.mkdir(parents=True, exist_ok=True)
-    except (OSError, filelock.LockError) as exc:
-        return Slot(None, asked, asked, size, note=f"the pool cannot be used here ({exc}): no slot taken")
+    unusable = _unusable(d)
+    if unusable:
+        return Slot(None, asked, asked, size, note=unusable)
     start = clock()
     reclaimed: list[dict] = []
     seen, last_said = None, None
     while True:
         try:
-            path, n, hs = _claim(d, want, floor, size, what, reclaimed)
+            left = CLAIM_WAIT if wait is None else wait - (clock() - start)
+            path, n, hs = _claim(d, want, floor, size, what, reclaimed, left)
         except (OSError, filelock.LockError) as exc:
             return Slot(None, asked, asked, size, note=f"the pool cannot be used here ({exc}): no slot taken")
         waited = clock() - start
@@ -271,10 +293,7 @@ def take(want: int, size: int, *, wait: float | None = None, what: str = "", shr
             raise Timeout(want, size, hs, waited)
         keys = [(h.get("token"), _workers(h)) for h in hs]
         if say is not None and (keys != seen or last_said is None or clock() - last_said >= SAY_EVERY):
-            say(f"waiting for {floor if floor < want else want} test worker(s)"
-                + (f" ({want} asked, at least {floor} to start)" if floor < want else "") + "; " + lines(size, hs)[0])
-            for h in hs:
-                say(f"  {describe(h)}")
+            _say_waiting(say, want, floor, size, hs)
             seen, last_said = keys, clock()
         pause = POLL if wait is None else max(0.0, min(POLL, wait - waited))
         sleep(pause)

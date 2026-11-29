@@ -6,8 +6,28 @@ and each lot that waits. Fixtures only: the wave of test_wave_plan."""
 import json
 import os
 
-from brain import cli, filelock, governor, lots, testpool
-from test_wave_plan import _plan, root  # noqa: F401 - the wave's store, a fixture
+import pytest
+from brain import cli, filelock, governor, lots, quota, testpool
+from test_wave_plan import EDGES, NODES, SCHEMA
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    store = tmp_path / "root" / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "edges").mkdir()
+    (store / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    (store / "edges.yaml").write_text("", encoding="utf-8")
+    (store / "nodes" / "work.yaml").write_text(NODES, encoding="utf-8", newline="\n")
+    (store / "edges" / "work.yaml").write_text(EDGES, encoding="utf-8", newline="\n")
+    # the machine's memory and the quota forecast are this test's, not the machine's running it
+    monkeypatch.setattr(governor, "memory_info", lambda: {"committed": 40.0, "available_gb": 30.0})
+    monkeypatch.setattr(quota, "load_status", lambda: {})
+    return tmp_path / "root"
+
+
+def _plan(root, **kw):
+    return lots.plan(root / "notes" / "graph", root, **kw)
 
 
 def _limits(monkeypatch, **kw):
@@ -75,6 +95,27 @@ def test_the_starts_of_one_message_and_a_pool_of_zero(root, monkeypatch):
     _limits(monkeypatch, test_workers=16, app_working=1)
     c = _plan(root, wave="1.1.0").caps
     assert c["sessions_left"] == 0 and c["now"] == 0 and c["why_now"] == "no session beside the master's"
+
+
+def test_a_pool_smaller_than_a_lots_workers_still_starts_a_lot(root, monkeypatch):
+    _limits(monkeypatch, test_workers=3)   # a small runner: a lot is capped to the pool, as brain test caps it
+    c = _plan(root, wave="1.1.0").caps
+    assert (c["by_pool"], c["at_once"], c["now"], c["why_now"]) == (1, 1, 1, "")
+    _limits(monkeypatch, test_workers=16)
+    _hold(14)   # 2 free: half of a lot's 4, enough for one to start shrunk
+    assert _plan(root, wave="1.1.0").caps["now"] == 1
+    _hold(15)
+    c = _plan(root, wave="1.1.0").caps
+    assert c["now"] == 0 and c["why_now"] == "the test-worker pool has 1 of 16 workers free now"
+
+
+def test_a_broad_lot_waits_as_broad_not_for_a_cap():
+    units = {"wi-a": lots.Unit("wi-a", "", "todo", "P1", ["a.py"]),
+             "wi-big": lots.Unit("wi-big", "", "todo", "P2", ["b.py"], broad=True)}
+    found = [lots.Lot(1, ["wi-a"], ["a.py"], [], 0, True, round=1),
+             lots.Lot(2, ["wi-big"], ["b.py"], [], 0, True, round=2, broad=True)]
+    lots.waiting(found, units, {"at_once": 4, "now": 4, "by": "x"})
+    assert (found[0].waits, found[1].waits) == ("", "a broad lot: alone and last")
 
 
 def test_the_default_pool_is_the_logical_processors(root, monkeypatch):
