@@ -49,7 +49,7 @@ import shlex
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import config, detail, net, paths, projects, tidy
@@ -294,13 +294,18 @@ def prs_of(r: RepoRef) -> tuple[dict[str, dict], str]:
         rows = json.loads(res.stdout or "[]")
     except ValueError:
         return {}, "gh pr list: not JSON"
+    return latest_prs(rows if isinstance(rows, list) else []), ""
+
+
+def latest_prs(rows: list) -> dict[str, dict]:
+    """{head branch: its latest PR {number, state, url, head}} of gh pr list's rows; a malformed row is skipped."""
     out: dict[str, dict] = {}
-    for p in rows if isinstance(rows, list) else []:
-        if isinstance(p, dict) and p.get("headRefName") and isinstance(p.get("number"), int):
-            if p["number"] > out.get(p["headRefName"], {}).get("number", 0):
-                out[p["headRefName"]] = {"number": p["number"], "state": str(p.get("state") or "").lower(),
-                                         "url": str(p.get("url") or ""), "head": str(p.get("headRefOid") or "")}
-    return out, ""
+    for p in rows:
+        ok = isinstance(p, dict) and p.get("headRefName") and isinstance(p.get("number"), int)
+        if ok and p["number"] > out.get(p["headRefName"], {}).get("number", 0):
+            out[p["headRefName"]] = {"number": p["number"], "state": str(p.get("state") or "").lower(),
+                                     "url": str(p.get("url") or ""), "head": str(p.get("headRefOid") or "")}
+    return out
 
 
 def row(r: RepoRef, days: int, *, prs: bool = False, now: float | None = None) -> dict:
@@ -311,18 +316,25 @@ def row(r: RepoRef, days: int, *, prs: bool = False, now: float | None = None) -
     if r.error:
         return {**d, "error": r.error}
     found, unmerged, total = hanging(r, days, now)
-    note = ""
+    note, squashed = "", 0
     if prs and found:
         table, note = prs_of(r)
-        squashed = [h for h in found if (table.get(h.branch) or {}).get("state") == "merged"
-                    and table[h.branch].get("head") == h.sha]
-        for h in found:
-            h.pr = {k: v for k, v in table.get(h.branch, {}).items() if k != "head"}
-        # a squash or rebase merge leaves no ancestry: a tip on the head its merged PR had is merged all the same
-        found = [h for h in found if h not in squashed]
-        unmerged -= len(squashed)
-    return {**d, "total": total, "unmerged": unmerged, "hanging": [asdict(h) for h in found], "pr_note": note,
-            "prs_read": bool(prs and found and not note)}
+        found, squashed = with_prs(found, table)
+    return {**d, "total": total, "unmerged": unmerged - squashed, "hanging": [asdict(h) for h in found],
+            "pr_note": note, "prs_read": bool(prs and found and not note)}
+
+
+def with_prs(found: list[Hanging], table: dict[str, dict]) -> tuple[list[Hanging], int]:
+    """(``found`` with each one's latest PR, less those whose tip is the head their merged PR had: a squash or rebase
+    merge leaves no ancestry, the branch is merged all the same; how many were left out)."""
+    keep = []
+    for h in found:
+        pr = table.get(h.branch) or {}
+        if pr.get("state") == "merged" and pr.get("head") == h.sha:
+            continue
+        h.pr = {k: v for k, v in pr.items() if k != "head"}
+        keep.append(h)
+    return keep, len(found) - len(keep)
 
 
 def rows(scope: list[projects.Project], cfg: config.Config | None = None, *, prs: bool = False,
@@ -537,35 +549,35 @@ def archive(repo: str, slug: str, repo_name: str, pairs: list[tuple[str, str]], 
     pol = policy(slug, cfg)
     day = day or today()
     lines: list[str] = []
-    ready: list[tuple[str, str]] = []
-    if pol.mode == "bundle":
-        for b, sha in pairs:
-            ok, msg = _bundle(repo, slug, repo_name, b, sha, refs, pol, day)
-            lines.append(msg)
-            if ok:
-                ready.append((b, sha))
-    else:
-        ready = list(pairs)
+    ready: list[tuple[str, str]] = list(pairs)
+    if pol.mode == "bundle":   # the files first: a branch whose bundle failed is not deleted
+        made = [(b, sha, *_bundle(repo, slug, repo_name, b, sha, refs, pol, day)) for b, sha in pairs]
+        lines += [msg for _, _, _, msg in made]
+        ready = [(b, sha) for b, sha, ok, _ in made if ok]
+    if pol.mode != "ref" and not delete:
+        return lines, [b for b, _ in ready]   # a bundle kept, nothing to push
     done: list[str] = []
     for i in range(0, len(ready), PUSH_CHUNK):
         chunk = ready[i:i + PUSH_CHUNK]
-        specs = [f"{sha}:{archive_ref(b, day)}" for b, sha in chunk] if pol.mode == "ref" else []
-        leases = [f"--force-with-lease=refs/heads/{b}:{sha}" for b, sha in chunk] if delete else []
-        specs += [f":refs/heads/{b}" for b, _ in chunk] if delete else []
-        if not specs:
-            done += [b for b, _ in chunk]
-            continue
-        missing = [b for b, sha in chunk if pol.mode == "ref" and not _has_commit(repo, sha)]
-        if missing:
-            _git(repo, "fetch", "-q", "origin", *[f"refs/heads/{b}" for b in missing], timeout=300)
-        ok, msg = tidy._run(repo, "push", "--atomic", "--no-verify", *leases, "origin", *specs)
-        what = " and ".join(([f"archived to {NAMESPACE}/{day}/"] if pol.mode == "ref" else [])
-                            + (["deleted"] if delete else []))
-        lines.append(f"{what} {len(chunk)} branch(es) of origin" if ok else
-                     f"failed: git push --atomic origin ({len(chunk)} branches, nothing changed): {msg}")
-        if ok:
-            done += [b for b, _ in chunk]
+        ok, line = _push(repo, chunk, ref=pol.mode == "ref", delete=delete, day=day)
+        lines.append(line)
+        done += [b for b, _ in chunk] if ok else []
     return lines, done
+
+
+def _push(repo: str, chunk: list[tuple[str, str]], *, ref: bool, delete: bool, day: str) -> tuple[bool, str]:
+    """One atomic push of ``chunk``: each archive ref (``ref``) and each deletion (``delete``) leased on its tip;
+    all or nothing. The commits an archive ref needs are fetched first when missing here."""
+    specs = [f"{sha}:{archive_ref(b, day)}" for b, sha in chunk] if ref else []
+    leases = [f"--force-with-lease=refs/heads/{b}:{sha}" for b, sha in chunk] if delete else []
+    specs += [f":refs/heads/{b}" for b, _ in chunk] if delete else []
+    missing = [b for b, sha in chunk if ref and not _has_commit(repo, sha)]
+    if missing:
+        _git(repo, "fetch", "-q", "origin", *[f"refs/heads/{b}" for b in missing], timeout=300)
+    ok, msg = tidy._run(repo, "push", "--atomic", "--no-verify", *leases, "origin", *specs)
+    what = " and ".join(([f"archived to {NAMESPACE}/{day}/"] if ref else []) + (["deleted"] if delete else []))
+    return ok, (f"{what} {len(chunk)} branch(es) of origin" if ok else
+                f"failed: git push --atomic origin ({len(chunk)} branches, nothing changed): {msg}")
 
 
 def _bundle(repo: str, slug: str, repo_name: str, branch: str, sha: str, refs: list[str], pol: Policy,
@@ -606,40 +618,57 @@ def archived(r: RepoRef, cfg: config.Config | None = None, *, now: datetime | No
     """(the archives of ``r``: origin's refs/archive/* and the policy's bundles, oldest first; why some could not be
     read). Each with its class, retention and expiry."""
     pol = policy(r.slug, cfg)
-    now = now or datetime.now(timezone.utc)
-    out: list[Archived] = []
-    note = ""
-    try:
-        res = _git(r.path, "ls-remote", "origin", f"{NAMESPACE}/*")
-        if res.returncode:
-            err = (res.stderr or "").strip().splitlines()
-            note = f"git ls-remote failed ({err[-1] if err else res.returncode})"
-        for line in res.stdout.splitlines():
-            sha, _, name = line.partition("\t")
-            parts = name.removeprefix(NAMESPACE + "/").split("/", 1)
-            if len(parts) == 2 and DAY.match(parts[0]):
-                out.append(Archived(parts[1], parts[0], sha, "ref", name))
-    except (OSError, subprocess.SubprocessError) as exc:
-        note = f"git ls-remote failed ({type(exc).__name__})"
-    base = _store_dir(pol, r.slug, r.name)
-    if base.is_dir():
-        for day_dir in sorted(d for d in base.iterdir() if d.is_dir() and DAY.match(d.name)):
-            for f in sorted(day_dir.rglob("*")):
-                if f.suffix not in (".bundle", ".sha") or not f.is_file():
-                    continue
-                branch = f.relative_to(day_dir).with_suffix("").as_posix()
-                sha = f.read_text(encoding="utf-8").strip() if f.suffix == ".sha" else _bundle_sha(f)
-                out.append(Archived(branch, day_dir.name, sha, "bundle", f.as_posix()))
+    out, note = _remote_archives(r.path)
+    out += _bundle_archives(_store_dir(pol, r.slug, r.name))
     for a in out:
-        merged = (a.where.endswith(".sha") or (_has_commit(r.path, a.sha) and held_by_default(r.path, a.sha, r.refs)))
-        a.cls = branch_class(a.branch, merged)
-        a.keep = pol.keep(a.cls)
-        if a.keep:
-            end = datetime.strptime(a.day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() + a.keep * 86400
-            a.expires = datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%d")
-            a.expired = now.timestamp() >= end
+        _classify(a, r, pol, now or datetime.now(timezone.utc))
     out.sort(key=lambda a: (a.day, a.branch))
     return out, note
+
+
+def _remote_archives(repo: str) -> tuple[list[Archived], str]:
+    """origin's refs/archive/<day>/<branch>, read now (git ls-remote); why not."""
+    try:
+        res = _git(repo, "ls-remote", "origin", f"{NAMESPACE}/*")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [], f"git ls-remote failed ({type(exc).__name__})"
+    err = (res.stderr or "").strip().splitlines()
+    note = f"git ls-remote failed ({err[-1] if err else res.returncode})" if res.returncode else ""
+    out = []
+    for line in res.stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        parts = name.removeprefix(NAMESPACE + "/").split("/", 1)
+        if len(parts) == 2 and DAY.match(parts[0]):
+            out.append(Archived(parts[1], parts[0], sha, "ref", name))
+    return out, note
+
+
+def _bundle_archives(base: Path) -> list[Archived]:
+    """The bundles and .sha files under ``base``/<day>/<branch>."""
+    if not base.is_dir():
+        return []
+    out = []
+    for day_dir in sorted(d for d in base.iterdir() if d.is_dir() and DAY.match(d.name)):
+        for f in sorted(x for x in day_dir.rglob("*") if x.suffix in (".bundle", ".sha") and x.is_file()):
+            sha = f.read_text(encoding="utf-8").strip() if f.suffix == ".sha" else _bundle_sha(f)
+            out.append(Archived(f.relative_to(day_dir).with_suffix("").as_posix(), day_dir.name, sha, "bundle",
+                                f.as_posix()))
+    return out
+
+
+def _classify(a: Archived, r: RepoRef, pol: Policy, now: datetime) -> None:
+    """Its class (a .sha file was merged when written), retention and expiry; a day that is no date never expires."""
+    merged = a.where.endswith(".sha") or (_has_commit(r.path, a.sha) and held_by_default(r.path, a.sha, r.refs))
+    a.cls = branch_class(a.branch, merged)
+    a.keep = pol.keep(a.cls)
+    try:
+        start = datetime.strptime(a.day, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return
+    if a.keep:
+        end = start + timedelta(days=a.keep)
+        a.expires = end.strftime("%Y-%m-%d")
+        a.expired = now >= end
 
 
 def _bundle_sha(f: Path) -> str:
@@ -761,15 +790,18 @@ def archive_command(r: RepoRef, names: list[str], *, delete: bool, env: dict | N
     ``--delete``, then delete them from origin, the owner's gesture (outside a session's shell only)."""
     if r.error:
         return [f"{r.name}: {r.error}"]
-    if delete:
-        why = detail.refused(env)
-        if why:
-            run = ["brain", "branches", "archive", *(scope_args or ["--project", r.project]), "--repo", r.name,
-                   "--delete", *names]
-            q = ["brain", "queue", "add", "--kind", "action", "--title", f"Archive and delete {len(names)} branch(es) "
-                 f"of {r.name}", "--what", f"{' '.join(run)}: each archived (config.json branches.archive), then "
-                 "deleted from origin", "--command", " ".join(run), "--item", "wi-brain-repo-auto-delete-branches"]
-            return [f"nothing archived or deleted: {why}; put it to {config.owner_of()}: {shlex.join(q)}"]
+    why = detail.refused(env) if delete else ""
+    if why:
+        run = ["brain", "branches", "archive", *(scope_args or ["--project", r.project]), "--repo", r.name,
+               "--delete", *names]
+        q = ["brain", "queue", "add", "--kind", "action", "--title", f"Archive and delete {len(names)} branch(es) "
+             f"of {r.name}", "--what", f"{' '.join(run)}: each archived (config.json branches.archive), then "
+             "deleted from origin", "--command", " ".join(run), "--item", "wi-brain-repo-auto-delete-branches"]
+        return [f"nothing archived or deleted: {why}; put it to {config.owner_of()}: {shlex.join(q)}"]
+    return _archive_named(r, names, delete)
+
+
+def _archive_named(r: RepoRef, names: list[str], delete: bool) -> list[str]:
     heads, why = remote_heads(r.path)
     if why:
         return [f"failed: {why}"]

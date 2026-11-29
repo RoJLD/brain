@@ -6,6 +6,7 @@ before a remote branch is deleted (wi-brain-repo-auto-delete-branches).
 
 import io
 import json
+import os
 import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -65,7 +66,7 @@ def commit(repo, name, days_ago: int = 0):
         when = (datetime.now(timezone.utc) - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%S+0000")
         env = {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", name], check=True, capture_output=True,
-                   env={**__import__("os").environ, **GIT_ENV, **env})
+                   env={**os.environ, **GIT_ENV, **env}, timeout=60)
     return run_git(repo, "rev-parse", "HEAD").strip()
 
 
@@ -442,3 +443,30 @@ def test_config_json_accepts_the_new_keys_and_refuses_a_bad_value(tmp_path, monk
     with_config(tmp_path, monkeypatch, {"archive": {"mode": "zip", "retention_days": {"merged": "never"}}})
     errors = "\n".join(config.check())
     assert "mode" in errors and "merged" in errors
+
+
+def test_gh_answering_garbage_or_timing_out_names_no_pr(repo, monkeypatch):
+    branch(repo, "feat/old", days_ago=30, push=True)
+    monkeypatch.setattr(branches, "slug_of", lambda path: "acme/demo")
+    monkeypatch.setattr(branches, "_gh", lambda args, cwd: subprocess.CompletedProcess(args, 0, "<html>", ""))
+    assert branches.rows([projects.get("demo")], prs=True)[0]["pr_note"] == "gh pr list: not JSON"
+
+    def slow(args, cwd):
+        raise subprocess.TimeoutExpired(args, 60)
+    monkeypatch.setattr(branches, "_gh", slow)
+    (d,) = branches.rows([projects.get("demo")], prs=True)
+    assert d["pr_note"] == "gh did not answer (TimeoutExpired)" and [h["branch"] for h in d["hanging"]] == ["feat/old"]
+    assert branches.latest_prs([{"number": "3", "headRefName": "x"}, None, {"headRefName": "y"},
+                                {"number": 2, "headRefName": "z", "state": "OPEN"}]) == {
+        "z": {"number": 2, "state": "open", "url": "", "head": ""}}
+
+
+def test_an_archive_whose_day_is_no_date_never_expires(repo, tmp_path, monkeypatch):
+    store = tmp_path / "bundles"
+    with_config(tmp_path, monkeypatch, {"archive": {"mode": "bundle", "store": str(store)}})
+    sha = branch(repo, "feat/m", push=True, merge=True)
+    odd = store / "main" / "2020-13-45" / "feat" / "m.sha"
+    odd.parent.mkdir(parents=True)
+    odd.write_text(sha + "\n", encoding="utf-8")
+    (a,) = branches.archived(demo_repo())[0]
+    assert (a.day, a.expired, a.expires) == ("2020-13-45", False, "")

@@ -53,11 +53,7 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     names = [n for n in args.stacks if n not in (codeindex.CHECK, branches.CHECK,
                                                  *(m.CHECK for m in MACHINE_CHECKS))]
     rc = stacks.main("health", names, args.all, root, project=project) if names or not args.stacks else 0
-    for mod in MACHINE_CHECKS:
-        if mod.CHECK in args.stacks or args.all:
-            rc = max(rc, mod.health(config.load(root), named=mod.CHECK in args.stacks))
-    if branches.CHECK in args.stacks or args.all:   # the unmerged idle branches (wi-brain-branch-health)
-        rc = max(rc, branches.health(root, project=project, named=branches.CHECK in args.stacks))
+    rc = max(rc, _machine(args, root, project))
     if not (codeindex.CHECK in args.stacks or args.all or (project and not args.stacks)):
         return rc
     try:
@@ -65,6 +61,18 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     except codeindex.CodeIndexError as exc:
         print(f"brain health: {exc}", file=sys.stderr)
         return 2
+
+
+def _machine(args, root: Path | None, project: str | None) -> int:
+    """The machine's own checks named or under --all, then the registry's unmerged idle branches (brain.branches,
+    wi-brain-branch-health; --project: that project's): the worst exit code."""
+    rc = 0
+    for mod in MACHINE_CHECKS:
+        if mod.CHECK in args.stacks or args.all:
+            rc = max(rc, mod.health(config.load(root), named=mod.CHECK in args.stacks))
+    if branches.CHECK in args.stacks or args.all:
+        rc = max(rc, branches.health(root, project=project, named=branches.CHECK in args.stacks))
+    return rc
 
 
 def register(sub, ctx) -> None:

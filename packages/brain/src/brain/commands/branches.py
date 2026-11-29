@@ -61,64 +61,78 @@ def _one(args, root: Path) -> branches.RepoRef:
     return refs[0]
 
 
-def cmd_branches(args, root: Path) -> int:
-    """``brain branches``: the unmerged idle branches, or one of its subcommands (brain.branches)."""
-    sub = args.branches_cmd
-    cfg = config.load(root)
-    if sub is None:
-        data = branches.rows(_scope(args, root), cfg, prs=True)
-        if args.json:
-            print(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True))
-        else:
-            print("\n".join(branches.render(data)))
+def _failed(lines: list[str]) -> int:
+    return 1 if any(ln.startswith("failed") for ln in lines) else 0
+
+
+def _health(args, root: Path, cfg) -> int:
+    data = branches.rows(_scope(args, root), cfg, prs=True)
+    print(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) if args.json
+          else "\n".join(branches.render(data)))
+    return 0
+
+
+def _settings(args, root: Path, cfg) -> int:
+    plan = branches.settings_plan(_scope(args, root), cfg)
+    if args.json and not args.apply:
+        print(json.dumps(plan, ensure_ascii=False, indent=1, sort_keys=True))
         return 0
-    if sub == "settings":
-        plan = branches.settings_plan(_scope(args, root), cfg)
-        if args.json and not args.apply:
-            print(json.dumps(plan, ensure_ascii=False, indent=1, sort_keys=True))
-            return 0
-        print("delete_branch_on_merge (config.json branches.delete_on_merge):")
-        print("\n".join(branches.render_settings(plan)) or "  no GitHub repo in this scope")
-        if not args.apply:
-            n = sum(1 for d in plan if d["action"] == "set")
-            print(f"settings: dry run, nothing changed: {n} to set; brain branches settings --apply sets them "
-                  f"({config.owner_of()}'s, from their terminal or the queue)")
-            return 1 if any(d["action"] == "error" for d in plan) else 0
+    print("delete_branch_on_merge (config.json branches.delete_on_merge):")
+    print("\n".join(branches.render_settings(plan)) or "  no GitHub repo in this scope")
+    if args.apply:
         lines = branches.settings_apply(plan, _scope_args(args))
         print("\n".join(f"  {ln}" for ln in lines))
-        return 1 if any(ln.startswith("failed") for ln in lines) else 0
-    if sub in ("archived", "prune"):
-        failed = False
-        out = []
-        for r in _repos(args, root):
-            items, note = branches.archived(r, cfg) if not r.error else ([], "")
-            if args.json:
-                out.append({"project": r.project, "repo": r.name, "slug": r.slug, "error": r.error, "note": note,
-                            "archives": [asdict(a) for a in items]})
-                continue
-            if sub == "prune":
-                items = [a for a in items if a.expired]
-            print("\n".join(branches.render_archived(r, items, note)))
-            if sub == "prune" and getattr(args, "apply", False):
-                lines = branches.prune(r, items, scope_args=_scope_args(args), cfg=cfg)
-                failed = failed or any(ln.startswith("failed") for ln in lines)
-                print("\n".join(f"  {ln}" for ln in lines) or "  nothing to prune")
+        return _failed(lines)
+    n = sum(1 for d in plan if d["action"] == "set")
+    print(f"settings: dry run, nothing changed: {n} to set; brain branches settings --apply sets them "
+          f"({config.owner_of()}'s, from their terminal or the queue)")
+    return 1 if any(d["action"] == "error" for d in plan) else 0
+
+
+def _archived(args, root: Path, cfg) -> int:
+    """archived, and prune: the expired ones, deleted with --apply."""
+    prune, apply = args.branches_cmd == "prune", getattr(args, "apply", False)
+    lines: list[str] = []
+    out = []
+    for r in _repos(args, root):
+        items, note = branches.archived(r, cfg) if not r.error else ([], "")
         if args.json:
-            print(json.dumps(out, ensure_ascii=False, indent=1, sort_keys=True))
-        elif sub == "prune" and not args.apply:
-            print("prune: dry run, nothing deleted; brain branches prune --apply deletes the expired archives "
-                  f"({config.owner_of()}'s, from their terminal or the queue)")
-        return 1 if failed else 0
-    if sub == "archive":
-        lines = branches.archive_command(_one(args, root), args.branch, delete=args.delete,
-                                         scope_args=_scope_args(args))
-        print("\n".join(lines))
-        return 1 if any(ln.startswith("failed") for ln in lines) else 0
-    if sub == "restore":
-        ok, msg = branches.restore(_one(args, root), args.branch, args.date, cfg)
-        print(msg, file=sys.stdout if ok else sys.stderr)
-        return 0 if ok else 1
-    raise SystemExit(f"brain branches: unknown subcommand {sub}")
+            out.append({"project": r.project, "repo": r.name, "slug": r.slug, "error": r.error, "note": note,
+                        "archives": [asdict(a) for a in items]})
+            continue
+        items = [a for a in items if a.expired] if prune else items
+        print("\n".join(branches.render_archived(r, items, note)))
+        if prune and apply:
+            done = branches.prune(r, items, scope_args=_scope_args(args), cfg=cfg)
+            lines += done
+            print("\n".join(f"  {ln}" for ln in done) or "  nothing to prune")
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False, indent=1, sort_keys=True))
+    elif prune and not apply:
+        print("prune: dry run, nothing deleted; brain branches prune --apply deletes the expired archives "
+              f"({config.owner_of()}'s, from their terminal or the queue)")
+    return _failed(lines)
+
+
+def _archive(args, root: Path, cfg) -> int:
+    lines = branches.archive_command(_one(args, root), args.branch, delete=args.delete, scope_args=_scope_args(args))
+    print("\n".join(lines))
+    return _failed(lines)
+
+
+def _restore(args, root: Path, cfg) -> int:
+    ok, msg = branches.restore(_one(args, root), args.branch, args.date, cfg)
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
+HANDLERS = {None: _health, "settings": _settings, "archived": _archived, "prune": _archived, "archive": _archive,
+            "restore": _restore}
+
+
+def cmd_branches(args, root: Path) -> int:
+    """``brain branches``: the unmerged idle branches, or one of its subcommands (brain.branches)."""
+    return HANDLERS[args.branches_cmd](args, root, config.load(root))
 
 
 def register(sub, ctx) -> None:
