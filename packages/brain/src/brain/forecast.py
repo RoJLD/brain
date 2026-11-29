@@ -283,14 +283,16 @@ def action_gates(ddrs: list[dict]) -> tuple[dict[str, list[str]], list[float]]:
 
 
 def keep_rate(work: list[dict]) -> dict:
-    """The share of proposals the owner kept: an item validated (props.validated) or done with a proposed priority only,
+    """The share of proposals the owner kept: an item validated (props.validated, or props.priority_validated) or done
+    with a proposed priority only,
     against one dropped without a validation; (kept + 1) / (resolved + 2), so that no count gives 0 or 1."""
     kept = dropped = 0
     for n in work:
         p = n.get("props") or {}
-        if p.get("validated") or (n.get("status") == "done" and p.get("priority_proposed") and not p.get("priority")):
+        stamped = p.get("validated") or p.get("priority_validated")   # brain item priority's stamp counts too
+        if stamped or (n.get("status") == "done" and p.get("priority_proposed") and not p.get("priority")):
             kept += 1
-        elif n.get("status") == "dropped" and not p.get("validated"):
+        elif n.get("status") == "dropped" and not stamped:
             dropped += 1
     return {"kept": kept, "dropped": dropped, "rate": round((kept + 1) / (kept + dropped + 2), 4)}
 

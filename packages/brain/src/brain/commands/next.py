@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import lots, nextrelease, waves
+from .. import lots, nextrelease, priorities, waves
 from ._common import _project, _repos, _store
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -27,7 +27,8 @@ USAGE = """\
                  first PR that tipped it and why (release_check --preview of the engine checkout's origin/main,
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
                  git only) count done, said in one line, those still holding work kept open; the lots without the
-                 hot files by history (brain wave plan reads them)
+                 hot files by history (brain wave plan reads them); last, the lane of the priorities proposed and
+                 not validated (by level, the first ones: brain item priority validates them; --json: proposals)
 """
 
 
@@ -63,16 +64,18 @@ def cmd_next(args, root: Path) -> int:
     rep = waves.next_report(lots.as_done(pl, merged[1]))
     wp = _lots(args, root, store, rep, merged)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
+    lane = priorities.rows(pl.nodes, pl.ranker)   # the priorities proposed, to validate (wi-brain-priority-proposal)
     if args.json:
-        print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None},
-                         indent=2, ensure_ascii=False))
+        print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
+                                "proposals": lane}, indent=2, ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
         if rep["current"] is not None:   # under the current wave's head
             out[1:1] = [f"  {line}" for line in nextrelease.lines(fc, rep["current"]["release"])
                         + _merged_line(merged[0])]
         at = next((k for k, line in enumerate(out) if line.startswith("Next:")), len(out))
-        print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:]))   # the current wave's, before the next
+        line = priorities.lane_line(lane, rep["owner"])
+        print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])))
     return 0
 
 

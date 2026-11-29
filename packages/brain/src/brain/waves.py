@@ -677,7 +677,9 @@ def _row(plan: Plan, nid: str) -> dict:
     came, now = plan.carried_in(nid), plan.wave_of(nid)
     moved = bool(p.get("carried_to"))
     return {"id": nid, "title": str(n.get("title") or ""), "status": plan.status(nid),
-            "priority": str(p.get("priority") or ""), "waits_on_owner": plan.owner_waits(nid),
+            "priority": str(p.get("priority") or "") or (f"{str(p['priority_proposed']).rstrip('?')}?"
+                                                         if p.get("priority_proposed") else ""),
+            "waits_on_owner": plan.owner_waits(nid),
             "after": plan.blockers(nid), "carried_from": plan.label(came) if came else "",
             "carried_to": (plan.label(now) if now else str(p["carried_to"])) if moved else "",
             "rank": plan.ranker.score(nid).as_dict()}
