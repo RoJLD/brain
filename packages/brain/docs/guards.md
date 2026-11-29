@@ -1032,6 +1032,17 @@ lab: {root: ../lab, usage: {brainstorms: 1, sessions: 4}}
 
 `brain config --check` and `brain check --all` report a value of the wrong shape (it is left at its default).
 
+Three keys of `usage.guard` are read by other commands, not by this hook (since 0.7.2; whole numbers of 0 or more, each
+optional):
+
+- `test_workers` (absent or `null`: the machine's logical processors; `0`: no pool): the machine's test-worker pool,
+  which `brain test` (and `brain gate` and `brain ship` through it) takes its `-n` from and `brain wave plan` sizes a
+  round by ([`tests-graph.md`](tests-graph.md), « The machine's test-worker pool »);
+- `app_working` (5) and `app_starts_per_message` (10): the desktop app's working sessions at once and the sessions one
+  owner message starts, which the engine cannot read; `brain wave plan` sizes a round by the smaller of `app_working`
+  and `sessions`, less the coordinator's own session, and by `app_starts_per_message`. When the app changes its limits,
+  the owner changes these two.
+
 ### Reading it
 
 ```bash
