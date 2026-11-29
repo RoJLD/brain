@@ -50,8 +50,9 @@ The view names the owner by their display name (config.json ``identity.display_n
 brain.config.name_of), while ``--by`` and the records keep the owner's id.
 
 Under the entries, the lane of the priorities proposed and not validated (wi-brain-priority-proposal: an item's
-``props.priority_proposed`` without ``props.priority``, brain.priorities.rows): their count by level and the first
-ones, validated by batches with ``brain item priority``; the data's ``proposals``.
+``props.priority_proposed`` without ``props.priority``, or a backfill's proposal beside a priority no validation
+stamps, shown ``P2->P3?``; brain.ranking.proposed_only, brain.priorities.rows): their count by level and the first
+ones (by the level proposed), validated by batches with ``brain item priority``; the data's ``proposals``.
 
 Then the gates written on the project's open nodes (``props.gate``, brain.gates) each count what they
 hold, downstream included: « hardware gpu-box holds 3 milestone(s) » (wi-brain-forecast-gates).
