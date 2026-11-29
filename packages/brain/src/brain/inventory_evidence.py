@@ -124,38 +124,58 @@ def tests_reach(rf: RepoFacts, ev: Evidence, idx: "Index") -> Reach:
     tests = sorted(ev.per_test)
     named: dict[str, set] = {}
     direct: dict[str, int] = {}
-
-    def hit(path: str, i: int) -> None:
-        direct[path] = direct.get(path, 0) | 1 << i
-
     for i, t in enumerate(tests):
         imps, dotted, _ = ev.per_test[t]
         mine = named.setdefault(t, set())
-        for mod, names in imps:
-            explicit = [f"{mod}.{n}" for n in names if f"{mod}.{n}" in idx.modules]
-            if not explicit:
-                parts = mod.split(".")
-                explicit = next(([".".join(parts[:k])] for k in range(len(parts), 0, -1)
-                                 if ".".join(parts[:k]) in idx.modules), [])
-            mine.update(idx.modules[d][1] for d in explicit if idx.modules[d][0] == name)
-            for d in _resolve_import(mod, 0, names, "", idx):
-                if idx.modules[d][0] == name:
-                    hit(idx.modules[d][1], i)
-        for tok in dotted:   # -m p.mod, run_module('p.mod')
-            parts = tok.split(".")
-            for k in range(len(parts), 1, -1):
-                got = idx.modules.get(".".join(parts[:k]))
-                if got and got[0] == name:
-                    mine.add(got[1])
-                    hit(got[1], i)
-                    break
+        for path in _test_imports(imps, name, idx, mine) + _test_runs(dotted, name, idx, mine):
+            direct[path] = direct.get(path, 0) | 1 << i
     succ = {p: {q for (r, q), _ in _py_edges((name, p), rf, idx, "*") if r == name and q != p}
             for p in rf.modules.values()}
+    return Reach(tests, named, _near(direct, succ), _far(direct, succ))
+
+
+def _test_imports(imps: list, name: str, idx: "Index", mine: set) -> list[str]:
+    """The module paths of repo ``name`` a test's imports load (each import resolved as the production closure
+    does); ``mine`` gets the modules each import names: its explicit submodules, else its longest known prefix."""
+    hits: list[str] = []
+    for mod, names in imps:
+        explicit = [f"{mod}.{n}" for n in names if f"{mod}.{n}" in idx.modules]
+        if not explicit:
+            parts = mod.split(".")
+            explicit = next(([".".join(parts[:k])] for k in range(len(parts), 0, -1)
+                             if ".".join(parts[:k]) in idx.modules), [])
+        mine.update(idx.modules[d][1] for d in explicit if idx.modules[d][0] == name)
+        hits += [idx.modules[d][1] for d in _resolve_import(mod, 0, names, "", idx) if idx.modules[d][0] == name]
+    return hits
+
+
+def _test_runs(dotted: list, name: str, idx: "Index", mine: set) -> list[str]:
+    """The module paths of repo ``name`` a test runs by their dotted name (-m p.mod, run_module('p.mod')): the
+    longest prefix of two parts or more that is a module; each also added to ``mine``."""
+    hits: list[str] = []
+    for tok in dotted:
+        parts = tok.split(".")
+        for k in range(len(parts), 1, -1):
+            got = idx.modules.get(".".join(parts[:k]))
+            if got and got[0] == name:
+                mine.add(got[1])
+                hits.append(got[1])
+                break
+    return hits
+
+
+def _near(direct: dict[str, int], succ: dict[str, set]) -> dict[str, int]:
+    """Module path -> the tests that import it or a module that imports it (one step)."""
     near = dict(direct)
     for p, outs in succ.items():
         if direct.get(p):
             for q in outs:
                 near[q] = near.get(q, 0) | direct[p]
+    return near
+
+
+def _far(direct: dict[str, int], succ: dict[str, set]) -> dict[str, int]:
+    """Module path -> the tests whose import closure reaches it (the masks spread until nothing changes)."""
     far = dict(direct)
     work = deque(far)
     while work:
@@ -165,7 +185,7 @@ def tests_reach(rf: RepoFacts, ev: Evidence, idx: "Index") -> Reach:
             if old | far[p] != old:
                 far[q] = old | far[p]
                 work.append(q)
-    return Reach(tests, named, near, far)
+    return far
 
 
 def _confirmed(t: str, u: Unit, reach: Reach | None, strict: bool) -> bool:

@@ -143,12 +143,8 @@ def _statements(lines: list[str]) -> list[str]:
     return out + ([" ".join(buf)] if buf else [])
 
 
-def run_mentions(text: str) -> list[str]:
-    """The script file names a Python test runs: in a statement that starts a process (subprocess, os.system, runpy,
-    powershell, pwsh, bash) or calls a function of the test whose body starts one, or bound to a name such a
-    statement uses (directly or through other names); never in a comment, a docstring, a fixture string or a CodeRef
-    id."""
-    lines = [_code_part(ln) for ln in TRIPLE.sub("''", text).splitlines()]
+def _runners(lines: list[str]) -> set[str]:
+    """The functions of a test whose body starts a process: a def whose indented body has a line RUN matches."""
     runners = set()
     for i, ln in enumerate(lines):
         m = DEF.match(ln)
@@ -161,12 +157,12 @@ def run_mentions(text: str) -> list[str]:
             if RUN.search(nxt):
                 runners.add(m.group(2))
                 break
-    call = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(runners)))})\(") if runners else None
+    return runners
 
-    def runs(ln: str) -> bool:
-        return bool(RUN.search(ln) or (call and call.search(ln)))
 
-    stmts = _statements(lines)
+def _run_names(stmts: list[str], runs) -> set:
+    """The names the statements that start a process (``runs``) use, and the names those are bound from, three
+    assignments deep."""
     names: set = set()
     for ln in stmts:
         if runs(ln):
@@ -177,6 +173,23 @@ def run_mentions(text: str) -> list[str]:
         if not grew:
             break
         names |= grew
+    return names
+
+
+def run_mentions(text: str) -> list[str]:
+    """The script file names a Python test runs: in a statement that starts a process (subprocess, os.system, runpy,
+    powershell, pwsh, bash) or calls a function of the test whose body starts one, or bound to a name such a
+    statement uses (directly or through other names); never in a comment, a docstring, a fixture string or a CodeRef
+    id."""
+    lines = [_code_part(ln) for ln in TRIPLE.sub("''", text).splitlines()]
+    runners = _runners(lines)
+    call = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(runners)))})\(") if runners else None
+
+    def runs(ln: str) -> bool:
+        return bool(RUN.search(ln) or (call and call.search(ln)))
+
+    stmts = _statements(lines)
+    names = _run_names(stmts, runs)
     out = []
     for ln in stmts:
         toks = [m.group(1) for m in FILE_REF.finditer(ln) if not re.search(r"code:[\w.-]+:$", ln[:m.start()])]
