@@ -24,7 +24,8 @@ export BRAIN_HOOK_VERSION=$brain_version
 selftime_bash() {
   [ "${BRAIN_SELFTIME:-1}" = "0" ] && return 0
   [ -n "$brain_t0" ] || return 0
-  local t1=$EPOCHREALTIME us0 us1 d at0 at1 dir task=${1//[\"\\]/} cat=${3//[\"\\]/}
+  local t1=$EPOCHREALTIME us0 us1 d at0 at1 dir task=${1//[\"\\]/} cat=${3:-}
+  cat=${cat//[\"\\]/}  # ${3:-}: an unset third argument under set -u (inject-rules.sh and the other callers pass two)
   [ -n "$cat" ] && cat=",\"category\":\"$cat\""
   us0=${brain_t0//[.,]/} us1=${t1//[.,]/}
   d=$((10#$us1 - 10#$us0))

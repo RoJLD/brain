@@ -4,12 +4,14 @@ category, with the slow runs and why, the timeout kills from the transcripts, an
 
 import io
 import json
+import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from test_selftime import _hook, _lines, _valid
+from test_selftime import HOOKS, _bash, _hook, _lines, _valid
 
 from brain import guards, hooktiming, perf, schema, selftime
 from brain.commands import perf as perf_cmd
@@ -104,6 +106,19 @@ def test_another_bash_hook_names_none(on):
     assert _hook("budget.sh", {"tool_name": "Read"}).returncode == 0
     (ev,) = _lines(on, "exec-bash-*.jsonl")
     assert "category" not in _valid(ev)
+
+
+def test_a_caller_under_set_u_passes_no_category(on):
+    # inject-rules.sh runs under set -u and calls selftime_bash with two arguments: an unset $3 must not fail it
+    bash = _bash()
+    if not bash:
+        pytest.skip("no bash")
+    env = {k: v for k, v in os.environ.items() if k != "BRAIN_SELFTIME"}
+    script = f'set -u; . "{(HOOKS / "common.sh").as_posix()}"; selftime_bash "hook rules" 0'
+    out = subprocess.run([bash, "-c", script], capture_output=True, text=True, env=env, timeout=60)
+    assert out.returncode == 0 and "unbound" not in out.stderr, out.stderr
+    (ev,) = _lines(on, "exec-bash-*.jsonl")
+    assert _valid(ev)["task"] == "hook rules" and "category" not in ev
 
 
 # --- brain.selftime's tag and step ---
