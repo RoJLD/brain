@@ -25,13 +25,15 @@ USAGE = """\
                  (nor a priority_proposed prop), a WorkItem gets its priority proposed at zero token, not validated:
                  props.priority_proposed, its reason and priority_proposed_by score (brain.ranking.propose)
   brain item set ID key=value...   size=S|M|L|XL size_reason=... sizes an item (any case)
-  brain item priority [ID... (--accept | --set P) | --all --accept | --recompute [--write] | --backfill] [--by WHO]
-                 [--json]   the priorities proposed and not validated, ranked as brain next ranks (with their
-                 reasons: the value, the wave, a deadline, {owner}'s words, the size, a validated priority waiting on
-                 it); --accept validates each as proposed, --set P at another level (props.priority and
+  brain item priority [ID... (--accept | --set P) | --all --accept | --recompute [--write] | --backfill [--write]]
+                 [--by WHO] [--json]   the priorities proposed and not validated, ranked as brain next ranks (with
+                 their reasons: the value, the wave, a deadline, {owner}'s words, the size, a validated priority waiting
+                 on it); --accept validates each as proposed, --set P at another level (props.priority and
                  props.priority_validated, the proposal kept beside it); --recompute: the score's proposals that
                  moved (brain sync writes them; a validated priority is never touched); --backfill: what the score
-                 would propose for the open items whose priority carries no validation, counted, nothing written
+                 would propose for the open items whose priority carries no validation, counted; with --write, its
+                 proposal written beside each priority it disagrees with (priority_proposed_by backfill, shown P2->P3?
+                 in the lane), props.priority never changed, a backfill's proposal the score now agrees with taken away
   brain item close ID (--pr "repo #N" | --evidence TEXT...) [--outcome TEXT] [--status done|dropped]   --pr
                  is required for an item that takes a clause whose evidence is a PR (a software item: its
                  props.typology, else its project's lifecycle.typologies, else no typology declared); any other closes
@@ -164,7 +166,8 @@ def _after_add(args, store: Path, node: dict) -> None:
 def cmd_priority(args, root: Path) -> int:
     """``brain item priority``: the proposals' lane, their validation, the recompute, the backfill's report."""
     store = _store(args, root)
-    refused = ("--write needs --recompute" if args.write and not args.recompute
+    refused = ("--write needs --recompute or --backfill" if args.write and not (args.recompute or args.backfill)
+               else "--recompute and --backfill are apart" if args.recompute and args.backfill
                else "--accept and --set validate; --recompute and --backfill are apart"
                if (args.accept or args.set) and (args.recompute or args.backfill)
                else "ID... and --all need --accept or --set" if (args.ids or args.all) and not (args.accept or args.set)
@@ -197,15 +200,20 @@ def cmd_priority(args, root: Path) -> int:
                                                        else "; --write writes them" if moved else ""))
             return 0
         if args.backfill:
-            rep = priorities.backfill(store)
+            rep = priorities.backfill(store, write=args.write)
             if args.json:
                 _print_json(rep)
                 return 0
-            print(f"backfill (nothing written): {rep['items']} open item(s) whose priority carries no validation; "
-                  f"the score agrees on {rep['same']}; it would propose "
+            print(f"backfill ({'written' if args.write else 'nothing written'}): {rep['items']} open item(s) whose "
+                  f"priority carries no validation; the score agrees on {rep['same']}; it would propose "
                   + (", ".join(f"{k} {v}" for k, v in rep["proposed"].items()) or "nothing"))
             for pair, n in rep["pairs"].items():
                 print(f"  {pair}: {n}")
+            verb = ("" if args.write else "would be ")
+            print(f"proposals beside the priority held: {len(rep['written'])} {verb}written, {len(rep['removed'])} "
+                  f"{verb}taken away (the score agrees now)" + ("" if args.write else "; --write writes them")
+                  + ("; brain item priority lists them for --accept or --set P" if args.write and rep["written"]
+                     else ""))
             return 0
     except priorities.PriorityError as exc:
         print(f"brain: {exc}", file=sys.stderr)
@@ -217,7 +225,7 @@ def cmd_priority(args, root: Path) -> int:
     print(f"{len(rows)} priorit{'y' if len(rows) == 1 else 'ies'} proposed, to validate by {config.name_of()}, in "
           "brain next's order" if rows else f"no priority proposed waits on {config.name_of()}")
     for r in rows:
-        print(f"  {r['proposed']}? {r['id']} [{r['status']}] {r['title'][:70]}")
+        print(f"  {priorities.mark(r)} {r['id']} [{r['status']}] {r['title'][:70]}")
         if r["reason"]:
             print(f"        {r['reason']}")
     if rows:
@@ -325,9 +333,11 @@ def register(sub, ctx) -> None:
     pr.add_argument("--set", type=str.upper, choices=list(ranking.PRIORITY), help="validate at this level instead")
     pr.add_argument("--all", action="store_true", help="with --accept: every proposal the list shows")
     pr.add_argument("--recompute", action="store_true", help="the score's proposals whose signals moved")
-    pr.add_argument("--write", action="store_true", help="with --recompute: write them (brain sync does)")
+    pr.add_argument("--write", action="store_true", help="with --recompute: write them (brain sync does); with "
+                                                         "--backfill: the proposals beside the priorities the score "
+                                                         "disagrees with (props.priority never changed)")
     pr.add_argument("--backfill", action="store_true", help="what the score would propose for the open items whose "
-                                                            "priority carries no validation; nothing written")
+                                                            "priority carries no validation; written only with --write")
     pr.add_argument("--by", help="who validates (default: the owner, config.json identity.owner)")
     pr.add_argument("--json", action="store_true", help="the rows, the moves or the report, as JSON")
     ln = it.add_parser("link", help="append an edge: brain item link FROM TYPE TO")
