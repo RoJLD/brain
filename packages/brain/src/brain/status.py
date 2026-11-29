@@ -245,7 +245,7 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
         found = alerts.of_project(p, stacks_rows=rows("stacks"), index_rows=rows("code_index"),
                                   audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None,
                                   sched=sched, watched=watched, checkout_rows=rows("checkouts"),
-                                  last_open=(last.get(p.name) or {}).get("open"))
+                                  last_open=(last.get(p.name) or {}).get("open"), branch_rows=rows("branches"))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))
@@ -283,15 +283,17 @@ def collect(p: projects.Project, *, quick: bool = False, stack_reg: dict | None 
 
 
 def probed(p: projects.Project, stack_reg, index, checkouts: alerts.Checkouts | None = None) -> dict:
-    """{stacks, code_index, checkouts}: each state of ``p``'s stacks and code index repos (an Exception stands for a
-    registry error) and its main checkouts (brain.alerts.checkout_rows, in the run's ``checkouts`` scope: each read
-    once, carried by one project); ``stack_reg`` and ``index`` as ``_probes`` reads them. brain status, brain alerts
-    and the cockpit's probe all read them here."""
+    """{stacks, code_index, checkouts, branches}: each state of ``p``'s stacks and code index repos (an Exception
+    stands for a registry error), its main checkouts (brain.alerts.checkout_rows, in the run's ``checkouts`` scope:
+    each read once, carried by one project) and its repos' unmerged idle branches (brain.alerts.branch_rows, the same
+    scope); ``stack_reg`` and ``index`` as ``_probes`` reads them. brain status, brain alerts and the cockpit's probe
+    all read them here."""
     return {"stacks": ({"error": str(stack_reg)} if isinstance(stack_reg, Exception)
                        else stacks_of(p, stack_reg or {})),
             "code_index": ({"error": str(index)} if isinstance(index, Exception)
                            else code_index_of(p, *index) if index and index[0] else []),
-            "checkouts": alerts.checkout_rows(p, checkouts)}   # a dirty main checkout (wi-brain-main-checkout-clean)
+            "checkouts": alerts.checkout_rows(p, checkouts),   # a dirty main checkout (wi-brain-main-checkout-clean)
+            "branches": alerts.branch_rows(p, checkouts)}     # work left hanging (wi-brain-branch-health)
 
 
 def _probes(root: Path | None, quick: bool) -> tuple:

@@ -22,7 +22,9 @@ USAGE = """\
                         delete with it (a .env, local data, outputs; caches and virtual environments aside) is kept and
                         its files named, unless --include-ignored, which removes it with them (the plan names them);
                         --remote --apply deletes the remote ones (git push origin --delete) only outside a Claude Code
-                        session, where it prints the brain queue add that puts the exact command to {owner}; --json:
+                        session, where it prints the brain queue add that puts the exact command to {owner}, each read
+                        again and archived in the same atomic push (config.json branches.archive: a ref
+                        refs/archive/<date>/<branch> by default; brain branches restore puts it back); --json:
                         the plan. Without --apply, two commands apply part of it on their own: brain refresh, the
                         merged-and-clean part, while config.json tidy.auto is on (the default; --no-tidy skips it
                         once), and brain close --write, the PR's head branch and its worktrees with no idle rule; both

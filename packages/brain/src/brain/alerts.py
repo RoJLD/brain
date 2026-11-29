@@ -38,6 +38,11 @@ through the notification channels (brain.notify) per level. Every source is read
              left in a main checkout trips the next pull or merge there (wi-brain-main-checkout-clean). Probed by
              ``brain alerts``, ``brain status`` and the cockpit's probe (brain.status.probed), never with
              ``--quick``.
+  branch     each repo of the project with branches NOT merged into its default branch and idle config.json
+             ``branches.idle_days`` (14) days or more (brain.branches, wi-brain-branch-health): warn, key
+             ``branches:<repo>``, naming the oldest with their last commit (and their PR in ``brain alerts``, one gh
+             call per such repo); git's refs as last fetched, no network otherwise. A repo several projects span is
+             carried by the first of the run, as a checkout is. Probed where the checkouts are, never with ``--quick``.
 
 A task alerts after MISSED (2) missed passes (the owner, 2026-10-30: a 15-minute task after 30 minutes), its own
 ``missed:`` otherwise: a pass is missed when no run started within the cadence plus a grace (a tenth of it, 1 to 15
@@ -94,7 +99,7 @@ ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS
 MONTHS = 2            # the event files read: this month's and the one before
 SHOWN = 3             # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
-           "checkout")
+           "checkout", "branch")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
 CHECKOUT_SHOWN = 3        # the files a dirty checkout's alert names
 MASTER_HOURS = 6      # a master the session tree does not know: its watch state written this recently is a live one's
@@ -938,6 +943,8 @@ class Checkouts:
     owners: dict[str, str] = field(default_factory=dict)    # a checkout's key -> the project whose root it is
     carrier: dict[str, str] = field(default_factory=dict)   # -> the project of this run that carries it
     read: dict[str, tuple] = field(default_factory=dict)    # -> _porcelain's answer
+    branch_carrier: dict[str, str] = field(default_factory=dict)   # a repo's folder -> the project carrying its branches
+    prs: bool = False   # name each hanging branch's PR (one gh call per repo where some hang): brain alerts, not status
 
 
 def _ckey(path: str | Path) -> str:
@@ -1042,6 +1049,33 @@ def _dirty(cfg: Config, row: dict, starts: dict[str, dict]) -> Alert:
                  f"belongs in a worktree (git status there, then restore or move it){by}")
 
 
+def branch_rows(p: projects.Project, scope: Checkouts | None = None) -> list[dict]:
+    """``p``'s repos' unmerged idle branches (brain.branches.project_rows), each repo carried by one project of the
+    run's ``scope``; its ``prs`` says whether to name their PRs."""
+    from . import branches
+    scope = scope if scope is not None else Checkouts()
+    return branches.project_rows(p, scope.branch_carrier, prs=scope.prs)
+
+
+def branch_alerts(cfg: Config, rows) -> list[Alert]:
+    """A repo with branches not merged into its default branch and idle N days or more: a warn (a project's
+    ``levels: {branch: ...}``), key ``branches:<repo>``, the oldest named with their last commit and PR. ``rows``:
+    :func:`branch_rows`, None when not probed; a row that could not be read raises none."""
+    from . import branches
+    out = []
+    for d in rows or []:
+        hang = d.get("hanging") or []
+        if d.get("error") or not hang:
+            continue
+        shown = ", ".join(branches.describe(h, with_pr=bool(d.get("prs_read"))) for h in hang[:SHOWN])
+        more = f" and {len(hang) - SHOWN} more" if len(hang) > SHOWN else ""
+        out.append(Alert(cfg.project, f"branches:{d['repo']}", cfg.levels.get("branch") or "warn", "branch",
+                         d["repo"], f"{len(hang)} branch(es) of {d['repo']} not merged into {d['default']} and idle "
+                         f"{d['days']} days or more ({d['unmerged']} unmerged of {d['total']}): {shown}{more}: "
+                         "finish, archive or delete them (brain health branches lists them; brain branches archive)"))
+    return out
+
+
 # --- one project ---
 
 def _sorted(alerts: list[Alert]) -> list[Alert]:
@@ -1050,7 +1084,7 @@ def _sorted(alerts: list[Alert]) -> list[Alert]:
 
 def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                watched: set[str] | None = None, now: datetime | None = None, probe_rows=None,
-               checkout_rows=None, last_open: dict | None = None) -> list[Alert]:
+               checkout_rows=None, last_open: dict | None = None, branch_rows=None) -> list[Alert]:
     """The open alerts of ``p`` from what was measured (brain.status's stacks, code index, audit and main checkout
     rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when not read) and, for the brain's
     own project, the dependency probes' rows (None: their last run, brain.depprobes.last). ``last_open``: the
@@ -1066,6 +1100,7 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
     out += event_alerts(cfg, events, now)
     out += file_alerts(cfg, p.root, now)
     out += checkout_alerts(cfg, checkout_rows, last_open=last_open)
+    out += branch_alerts(cfg, branch_rows)
     if carries_engine(p):
         out += engine_alerts(cfg, now)
         out += hook_timeout_alerts(cfg, now)
@@ -1104,6 +1139,8 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     sched = {} if quick else read_scheduler(status._alert_configs(projs))
     last = state_load()
     scope = None if quick else checkouts(root)   # each main checkout read once, carried by one project
+    if scope is not None:
+        scope.prs = True   # the hanging branches' PRs named (brain status leaves them out: no network there)
     out = []
     for p in projs:
         d = {"project": p.name, "found": p.root.is_dir()}

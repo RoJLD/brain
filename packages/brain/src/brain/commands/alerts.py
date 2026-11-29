@@ -19,7 +19,8 @@ USAGE = """\
                  the open alerts of each project, at zero token: the scheduler's tasks (missed passes against their
                  cadence, 2 before an alert; killed, failed, disabled, silent), the exec ledger, watched stacks, the
                  code index, the audit debt above the written view, the project's alert events and files, its repos'
-                 main checkouts holding modified or untracked files (git status), and on
+                 main checkouts holding modified or untracked files (git status), its repos' branches not merged
+                 and idle config.json branches.idle_days days or more with their PR (brain branches), and on
                  the brain's own project this machine's dependency probes, run by the pass (brain probes; brain
                  status shows them in the project's section); --quick: the files and events only, the probes' last
                  run; --fail-on: exit 1 when one is open at that level or above; --notify: the pass a scheduled

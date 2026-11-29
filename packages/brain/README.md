@@ -1667,6 +1667,44 @@ the pass already sends a failed one again, nor the quiet mode's summary, which s
 how many wait. The outbox's API (`brain.outbox.put`, `drop`, `supersede`, `replay`) takes other kinds of calls as
 their callers come (the shareboard, the telemetry reports).
 
+## Branches: health, delete at merge, archive
+
+`brain tidy` removes what is merged; three things it does not do live in `brain.branches` (since 0.7.2), each set by
+config.json's `branches` section, every key optional:
+
+- **The health indicator.** The raw branch total says nothing: hundreds of merged branches pile up while the code host
+  keeps them. The signal is the branches NOT merged into their repo's default branch whose last commit is
+  `branches.idle_days` (14) days old or more: work left hanging. `brain health branches` (also under `--all`) and
+  `brain branches [--project P | --all] [--json]` list them per repo with their last commit and PR (one `gh pr list`
+  per repo where some hang; a branch whose tip is the head its merged PR had counts as merged: a squash leaves no
+  ancestry), reading git's refs as last fetched. `brain alerts` and `brain status` carry one alert per such repo
+  (source `branch`, key `branches:<repo>`, warn unless the project's `alerts: levels: {branch: ...}`; the PRs are
+  named by `brain alerts` only, `brain status` stays off the network).
+- **Delete at merge.** `branches.delete_on_merge` maps an owner (its registry repos) or an `owner/name` (that repo,
+  over its owner) to true or false: the code host's `delete_branch_on_merge`. `brain branches settings` is the plan
+  (`gh api`, read only), `--apply` sets each difference with `gh api -X PATCH`: a repository setting, the owner's
+  gesture, run only outside a Claude Code session; in one it prints the `brain queue add` that puts the command to
+  them. A repo it does not name is left as it is.
+- **The archive.** Before the engine deletes a remote branch (`brain tidy --remote --apply`, `brain branches archive
+  --delete`), `branches.archive` keeps it: `mode` `ref` (the default), a ref `refs/archive/<YYYY-MM-DD>/<branch>` on
+  origin written in the same atomic push that deletes the branch, its tip leased (a branch that moved since is kept);
+  `bundle`, a git bundle under `store` (default `<BRAIN_HOME>/archive`, `<owner>/<name>/<date>/<branch>.bundle`) of
+  the commits the default branch does not hold, or a `.sha` file when it holds them all; or `none`.
+  `retention_days` is per class, `merged` (30), `unmerged` (365) and `memory` (a memory sync branch, 30), days or
+  `"forever"`; `repos: {owner/name: {...}}` overrides them for one repo. `brain branches archived` lists the archives
+  and when each expires, `brain branches prune` the expired ones and `--apply` deletes them (the owner's, as above),
+  `brain branches restore BRANCH [--date D]` puts one back on origin (refused when the branch is there). A head
+  branch deleted at merge, or a PR's head the engine closes or merges, keeps `refs/pull/<N>/head` on the code host:
+  that PR's own archive. The archive matters most for an unmerged or PR-less branch.
+
+```json
+"branches": {
+  "idle_days": 14,
+  "delete_on_merge": {"acme": true, "acme/sandbox": false},
+  "archive": {"mode": "ref", "retention_days": {"merged": 30, "unmerged": 365, "memory": 30}}
+}
+```
+
 ## Quiet mode
 
 `brain quiet --for 2h` silences the notifications below `critical` for that long (90m, 2h, 1d; at most 7d); a

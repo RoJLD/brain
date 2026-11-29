@@ -24,7 +24,9 @@ For each repo of the project (its ``repos:``, root and production checkouts, eac
   than the default, main, master and the head of an open PR (gh, when it answers). Deleting them (``git push origin
   --delete``) is the owner's: ``--remote --apply`` runs it only outside a Claude Code session's shell (CLAUDECODE
   unset: their terminal, their Apply); in a session it prints the ``brain queue add`` that puts the exact command to
-  them.
+  them. Each is read again before (one whose tip the default branch no longer holds is kept), then archived per
+  config.json ``branches.archive`` in the same atomic push that deletes it (brain.branches: a ref
+  ``refs/archive/<date>/<branch>`` on origin by default, a bundle, or none; ``brain branches restore`` puts it back).
 
 Never an unmerged branch, a dirty or locked worktree, the main worktree, --force or -D. :func:`hygiene` is the line
 brain check and brain refresh print (local only, no network).
@@ -647,14 +649,8 @@ def apply_remote(rp: RepoPlan, env: dict | None = None) -> list[str]:
     if why:
         return [f"remote: {len(rp.remote or [])} merged branch(es) left: {why}; put it to "
                 f"{config.owner_of()}: {shlex.join(queue_command(rp))}"]
-    lines = []
-    names = list(rp.remote or [])
-    for i in range(0, len(names), PUSH_CHUNK):
-        chunk = names[i:i + PUSH_CHUNK]
-        ok, msg = _run(rp.path, "push", "origin", "--delete", *chunk)
-        lines.append(f"deleted {len(chunk)} remote branch(es) of origin" if ok else
-                     f"failed: git push origin --delete ({len(chunk)} branches): {msg}")
-    return lines
+    from . import branches   # the archive step first (config.json branches.archive), then the deletion
+    return branches.delete_remote(rp.path, list(rp.remote or []), default_branch(rp.path)[1])
 
 
 # --- views -------------------------------------------------------------------------------------------------------
@@ -692,7 +688,9 @@ def render(rp: RepoPlan, *, remote: bool = False) -> list[str]:
         out.append(f"remote: {len(names)} merged branch(es) of origin" + (f" ({rp.remote_note})" if rp.remote_note
                                                                           else ""))
         if names:
+            from . import branches
             out += _wrap("  delete ", names)
+            out.append(f"  {branches.plan_note(branches.slug_of(rp.path))}")
     return out
 
 

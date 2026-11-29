@@ -317,8 +317,12 @@ def test_remote_merged_branches_are_the_owners_to_delete(repo, tmp_path, monkeyp
     assert "feat/a" in remote_heads(repo)
     monkeypatch.delenv("CLAUDECODE")   # the owner's terminal
     assert tidy.main([demo()], remote=True, apply=True) == 0
-    assert "deleted 1 remote branch(es) of origin" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "archived first: refs/archive/" in out   # the plan says what the archive step keeps (brain.branches)
+    assert "and deleted 1 branch(es) of origin" in out
     assert remote_heads(repo) == {"main", "feat/pr", "claude/live", "feat/b"}
+    assert any(ln.endswith("/feat/a") and "refs/archive/" in ln
+               for ln in run_git(repo, "ls-remote", "origin", "refs/archive/*").splitlines())
 
 
 def test_without_remote_nothing_is_read_from_origin(repo, monkeypatch):
