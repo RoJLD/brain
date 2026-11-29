@@ -79,7 +79,9 @@ GUARD = "usage"
 DEFAULTS = {"enabled": True, "warn": 80.0, "critical": 95.0, "sessions": 8, "brainstorms": 2, "memory": 97.0,
             "memory_available_gb": 0.0, "memory_free_gb": 0.0, "wave_hours": 4.0, "session_hour_usd": 14.0, "session_hour_measured": False,
             "fresh_minutes": 60, "live_minutes": 30,
-            "brainstorm_hours": 12, "brainstorm_title": r"^\W*brainstorm\b", "wave_quota": None}
+            "brainstorm_hours": 12, "brainstorm_title": r"^\W*brainstorm\b", "wave_quota": None,
+            "test_workers": None, "app_working": 5, "app_starts_per_message": 10}
+WHOLE = ("test_workers", "app_working", "app_starts_per_message")   # read by brain test and brain wave plan only
 LOWER_ONLY = ("sessions", "brainstorms")   # what a project's usage: may lower for itself, never raise
 SESSION_TOOL = re.compile(r"^mcp__.+__start_session$")
 AGENT_TOOLS = ("Agent", "Task")
@@ -139,6 +141,14 @@ def _stat(f: Path):
 
 # --- configuration, cached ---------------------------------------------------------------------------------------
 
+def _whole(key: str, value) -> str:
+    """What is wrong with a :data:`WHOLE` key ('' when nothing): a whole number of 0 or more, test_workers null too."""
+    null = key == "test_workers"
+    ok = (value is None and null) or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
+    return "" if ok else f"usage.guard.{key}: a whole number of 0 or more" + (" (or null: the logical processors)"
+                                                                             if null else "")
+
+
 def limits_of(data: dict | None) -> tuple[dict, list[str]]:
     """config.json's usage.guard over :data:`DEFAULTS`, and what is wrong in it (a value of the wrong type is left at
     its default)."""
@@ -152,6 +162,13 @@ def limits_of(data: dict | None) -> tuple[dict, list[str]]:
             from . import wavegate
             out[key], errs = wavegate.config_of(value)
             errors += errs
+            continue
+        if key in WHOLE:
+            err = _whole(key, value)
+            if err:
+                errors.append(err)
+            else:
+                out[key] = value
             continue
         want = type(DEFAULTS[key])
         ok = isinstance(value, bool) if want is bool else isinstance(value, str) if want is str else \

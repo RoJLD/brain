@@ -375,10 +375,11 @@ def run(top: Path, tests: list[str], python: str = "", workers: str = "", extra:
 
 
 def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: str = "", workers: str = "",
-               extra: list[str] | None = None) -> tuple[int, bool]:
+               extra: list[str] | None = None, said: float | None = None) -> tuple[int, bool]:
     """pytest on ``tests``, its whole output (stdout and stderr) appended to ``log``, every pytest configuration's run
     within ``deadline`` seconds in all: (the worst exit code, :func:`exit_code`; whether the deadline stopped it). At
-    the deadline the running pytest's process tree is stopped (its xdist workers too) and 124 is the exit code."""
+    the deadline the running pytest's process tree is stopped (its xdist workers too) and 124 is the exit code.
+    ``said``: the deadline the log names (the run's whole one, when a wait for a test slot spent part of it)."""
     import time
 
     end = time.monotonic() + max(1.0, float(deadline))
@@ -402,7 +403,8 @@ def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: 
                 rc = proc.wait(timeout=left)
             except subprocess.TimeoutExpired:
                 _stop(proc)
-                out.write(f"\n--- stopped at the deadline ({int(deadline)} s): its process tree killed ---\n")
+                out.write(f"\n--- stopped at the deadline ({int(deadline if said is None else said)} s): its process "
+                          "tree killed ---\n")
                 return 124, True
             except BaseException:   # an interrupt (Ctrl+C, a kill of brain): pytest in its own group would outlive it
                 _stop(proc)

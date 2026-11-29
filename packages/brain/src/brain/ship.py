@@ -25,7 +25,7 @@ twice or more).
      once and the store checked (``brain refresh --offline``, else ``brain check`` when nothing was merged); after a
      merge, ``brain merge-check`` (nothing of main lost);
   3. the targeted tests, ``brain test --changed <remote>/<base> --strict`` (a selection the evidence cannot answer
-     runs the whole suite);
+     runs the whole suite; its workers taken from the machine's test pool, brain.testpool);
   4. after a catch-up, the new head is gated like any head: for a public repo the public check stamps it before the
      push (``brain check --public --history``), it is pushed to the PR's branch, its CI is awaited (green, or the PR
      fails; none for a repo that declares no CI), and the merge gate runs on it with no check waived but a no-CI
@@ -36,7 +36,7 @@ twice or more).
 
   A PR that fails a step, or whose step raises, is marked failed with its reason and the merger goes on with the
   next. Every ``--batch`` PRs merged in a repo onto one base (5 by default), the full suite runs once on that base
-  as it is then; when it fails, a bisection over the batch's merges finds the first one it fails from, confirmed
+  as it is then (one worker of the machine's test pool held while it runs, brain.testpool); when it fails, a bisection over the batch's merges finds the first one it fails from, confirmed
   (it fails again there and passes on its parent): that PR is the culprit; a failure that does not reproduce is
   flaky, one already there before the PR is main's own. Then the base is marked red and the run stops: main is
   never reverted by the merger, that is its owner's call. Every other pending batch is tested before the run ends
@@ -66,7 +66,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import filelock, paths, stateio
+from . import filelock, paths, stateio, testpool
 
 FOLDER = "ship"
 QUEUE = "queue.json"
@@ -806,12 +806,18 @@ class Merger:
                 return "error", f"the suite could not be listed: {exc}"
             if not cmds:
                 return "pass", "no test suite"
-            for cwd, cmd in cmds:
-                r = self.runner(cmd, cwd, SUITE_TIMEOUT, env=self._env(scratch))
-                if r.rc in (124, 127):
-                    return "error", r.why()
-                if r.rc not in (0, 5):
-                    return "fail", r.why()
+            try:   # one process, one worker of the machine's test pool (brain.testpool), held while it runs
+                slot = testpool.take(1, testpool.configured(str(top)), wait=SUITE_TIMEOUT / 2,
+                                     what=f"brain ship: the full suite at {sha[:8]}", say=self.say)
+            except testpool.Timeout as exc:
+                return "error", f"the full suite waited for a test slot: {exc}"
+            with slot:
+                for cwd, cmd in cmds:
+                    r = self.runner(cmd, cwd, SUITE_TIMEOUT, env=self._env(scratch))
+                    if r.rc in (124, 127):
+                        return "error", r.why()
+                    if r.rc not in (0, 5):
+                        return "fail", r.why()
             return "pass", f"{len(cmds)} pytest run(s) green"
         finally:
             self._remove(top, scratch)
