@@ -4379,7 +4379,7 @@ def _step(name: str, t0: float) -> None:
     selftime.step(name, time.perf_counter() - t0)
 
 
-def _tag(payload: dict) -> None:
+def _tag_category(payload: dict) -> None:
     """The run's category from its payload (category), where refusals returns before its own tag (the floor unreadable
     or not locked); never raises."""
     try:
@@ -4415,12 +4415,12 @@ def refusals(payload: dict, strict: bool = False):
         _step("config", t)
     except Exception as exc:   # the floor cannot be known (brain_home refused, say): the guard fails closed
         _log("floor", exc)
-        _tag(payload)   # before the yield: main stops at the first refusal
+        _tag_category(payload)   # before the yield: main stops at the first refusal
         yield ("floor", "error", f"the guard could not read config.json, which says whether the locked floor is on "
                                  f"({type(exc).__name__}), so it refuses", None)
         return
     if unlocked:   # floor only, or a lock that no longer holds: the session could rewrite what the guard reads
-        _tag(payload)
+        _tag_category(payload)
         yield ("floor", "lock", f"the floor is not locked: {unlocked}; every call is refused until "
                                 f"{config.owner_of()} runs brain floor lock (its plan prints the elevated command)",
                None)
