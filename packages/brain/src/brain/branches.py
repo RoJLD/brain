@@ -409,11 +409,13 @@ def health(root: Path | None = None, *, project: str | None = None, named: bool 
     data = rows(scope, cfg, prs=True, now=now)
     hang = [d for d in data if d.get("hanging")]
     n = sum(len(d["hanging"]) for d in hang)
+    if not n and not named:
+        return 0   # --all, not named: silent when nothing hangs, as the machine's other checks
     unmerged = sum(d.get("unmerged", 0) for d in data)
     total = sum(d.get("total", 0) for d in data)
     say(f"{CHECK} {'OK' if not n else 'warning'} ({n} branch(es) not merged and idle {idle_days(cfg)} days or more "
         f"in {len(hang)} of {len(data)} repo(s); {unmerged} unmerged of {total} branches)")
-    for line in render([d for d in data if d.get("hanging") or d.get("error")]):
+    for line in render([d for d in data if d.get("hanging") or (named and d.get("error"))]):
         say(f"  {line}")
     return 0
 

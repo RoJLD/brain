@@ -13,8 +13,8 @@ from pathlib import Path
 from .. import branches, config
 from ._common import _scope
 
-ORDER = 292   # its place in brain --help's list of commands (brain.commands), after tidy
-USAGE_ORDER = 141   # its usage lines' place in brain --help's epilog, after tidy's
+ORDER = 294   # its place in brain --help's list of commands (brain.commands), after tidy
+USAGE_ORDER = 143   # its usage lines' place in brain --help's epilog, after tidy's
 USAGE = """\
   brain branches [--project P | --all] [--json]   at zero token, each repo's branches NOT merged into its default
                         branch and idle config.json branches.idle_days (14) days or more, with their last commit and
