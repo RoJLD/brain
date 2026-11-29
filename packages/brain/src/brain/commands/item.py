@@ -6,7 +6,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .. import config, crossstore, graph, milestones, projects, reads, typologies
+from .. import config, crossstore, graph, milestones, priorities, projects, ranking, reads, typologies
 from ._common import _kv, _print_json, _project, _read_stores, _store
 
 ORDER = 20   # its place in brain --help's list of commands (brain.commands)
@@ -21,8 +21,17 @@ USAGE = """\
                  [--after ID]... [--milestone M] [--adr A] [--prop k=v]...   without --milestone, prints the
                  milestone the signals suggest; a WorkItem is stamped props.created (today) and should carry a size,
                  the writing session's judgement (S under ~0.3 h of active time, M ~0.8 h, L ~2 h, XL beyond: to
-                 split); brain check warns on an open item written without one (brain.sizing)
+                 split); brain check warns on an open item written without one (brain.sizing); without --priority
+                 (nor a priority_proposed prop), a WorkItem gets its priority proposed at zero token, not validated:
+                 props.priority_proposed, its reason and priority_proposed_by score (brain.ranking.propose)
   brain item set ID key=value...   size=S|M|L|XL size_reason=... sizes an item (any case)
+  brain item priority [ID... (--accept | --set P) | --all --accept | --recompute [--write] | --backfill] [--by WHO]
+                 [--json]   the priorities proposed and not validated, ranked as brain next ranks (with their
+                 reasons: the value, the wave, a deadline, {owner}'s words, the size, a validated priority waiting on
+                 it); --accept validates each as proposed, --set P at another level (props.priority and
+                 props.priority_validated, the proposal kept beside it); --recompute: the score's proposals that
+                 moved (brain sync writes them; a validated priority is never touched); --backfill: what the score
+                 would propose for the open items whose priority carries no validation, counted, nothing written
   brain item close ID (--pr "repo #N" | --evidence TEXT...) [--outcome TEXT] [--status done|dropped]   --pr
                  is required for an item that takes a clause whose evidence is a PR (a software item: its
                  props.typology, else its project's lifecycle.typologies, else no typology declared); any other closes
@@ -138,13 +147,71 @@ def cmd_clauses(args, root: Path) -> int:
 
 
 def _after_add(args, store: Path, node: dict) -> None:
-    """A new WorkItem's hints: the line that sizes it when it has no size, the milestone the signals suggest."""
+    """A new WorkItem's hints: the line that sizes it when it has no size, the milestone the signals suggest; then
+    its priority proposed when it was given none (brain.priorities.propose_new), after its edges are written."""
     props = node.get("props") or {}
     if not props.get("size"):
         print(f"size: none; give one (brain item set {node['id']} size=S|M|L|XL size_reason=...): S under ~0.3 h of "
               "active time, M ~0.8 h, L ~2 h, XL beyond (to split)")
     if not args.milestone and milestones.PROPOSED not in props:
         _print_suggestion(store, node["id"])
+    pr = priorities.propose_new(store, node["id"])
+    if pr is not None:
+        print(f"priority: none given; proposed {pr.priority}? ({pr.reason()}); not validated: {config.name_of()} "
+              f"validates it with brain item priority {node['id']} --accept (or --set P)")
+
+
+def cmd_priority(args, root: Path) -> int:
+    """``brain item priority``: the proposals' lane, their validation, the recompute, the backfill's report."""
+    store = _store(args, root)
+    try:
+        if args.accept or args.set:
+            ids = [r["id"] for r in priorities.lane(store)] if args.all else list(args.ids)
+            if not ids:
+                print("brain: no item named (ID... or --all)", file=sys.stderr)
+                return 2
+            done = priorities.validate(store, ids, by=args.by or config.owner_of(), level=args.set or "")
+            for nid, pri, stamp in done:
+                print(f"validated: {nid} {pri} ({stamp})")
+            print(f"{len(done)} validated; then brain sync and brain check")
+            return 0
+        if args.recompute:
+            moved = priorities.recompute(store, write=args.write)
+            if args.json:
+                _print_json([{"id": nid, "was": was, **pr.as_dict()} for nid, was, pr in moved])
+                return 0
+            for nid, was, pr in moved:
+                print(f"{nid}: {was or '-'}? -> {pr.priority}? ({pr.reason()})")
+            print(f"{len(moved)} proposal(s) moved" + ("; written" if args.write and moved
+                                                       else "; --write writes them" if moved else ""))
+            return 0
+        if args.backfill:
+            rep = priorities.backfill(store)
+            if args.json:
+                _print_json(rep)
+                return 0
+            print(f"backfill (nothing written): {rep['items']} open item(s) whose priority carries no validation; "
+                  f"the score agrees on {rep['same']}; it would propose "
+                  + (", ".join(f"{k} {v}" for k, v in rep["proposed"].items()) or "nothing"))
+            for pair, n in rep["pairs"].items():
+                print(f"  {pair}: {n}")
+            return 0
+    except priorities.PriorityError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    rows = priorities.lane(store)
+    if args.json:
+        _print_json(rows)
+        return 0
+    print(f"{len(rows)} priorit{'y' if len(rows) == 1 else 'ies'} proposed, to validate by {config.name_of()}, in "
+          "brain next's order" if rows else f"no priority proposed waits on {config.name_of()}")
+    for r in rows:
+        print(f"  {r['proposed']}? {r['id']} [{r['status']}] {r['title'][:70]}")
+        if r["reason"]:
+            print(f"        {r['reason']}")
+    if rows:
+        print("  validate: brain item priority ID... --accept (as proposed) | ID --set P | --all --accept")
+    return 0
 
 
 def _add_props(args) -> dict:
@@ -239,6 +306,19 @@ def register(sub, ctx) -> None:
     st = it.add_parser("set")
     st.add_argument("id")
     st.add_argument("assign", nargs="+", help="status=doing, title=..., props.<k>=... or <k>=... (empty removes)")
+    pr = it.add_parser("priority", help="the priorities proposed and not validated, for a batch validation "
+                                        "(--accept, --set P), the recompute and the backfill's report "
+                                        "(wi-brain-priority-proposal)")
+    pr.add_argument("ids", nargs="*", metavar="ID")
+    pr.add_argument("--accept", action="store_true", help="validate each item's proposal as it stands")
+    pr.add_argument("--set", type=str.upper, choices=list(ranking.PRIORITY), help="validate at this level instead")
+    pr.add_argument("--all", action="store_true", help="with --accept: every proposal the list shows")
+    pr.add_argument("--recompute", action="store_true", help="the score's proposals whose signals moved")
+    pr.add_argument("--write", action="store_true", help="with --recompute: write them (brain sync does)")
+    pr.add_argument("--backfill", action="store_true", help="what the score would propose for the open items whose "
+                                                            "priority carries no validation; nothing written")
+    pr.add_argument("--by", help="who validates (default: the owner, config.json identity.owner)")
+    pr.add_argument("--json", action="store_true", help="the rows, the moves or the report, as JSON")
     ln = it.add_parser("link", help="append an edge: brain item link FROM TYPE TO")
     ln.add_argument("id", metavar="from")
     ln.add_argument("type", help="edge type: depends_on, part_of, specified_by, decided_by, delivers...")
@@ -259,4 +339,4 @@ def register(sub, ctx) -> None:
 
 
 def run(args, root: Path) -> int:
-    return {"show": cmd_show, "clauses": cmd_clauses}.get(args.item_cmd, cmd_item)(args, root)
+    return {"show": cmd_show, "clauses": cmd_clauses, "priority": cmd_priority}.get(args.item_cmd, cmd_item)(args, root)
