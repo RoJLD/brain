@@ -16,7 +16,8 @@ from pathlib import Path
 
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
                 gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, ownerwaits, permissions,
-                pins, placement, presets, projects, public, readme, records, reference, render, scopes, sizing, skew, specs,
+                pins, placement, presets, priorities, projects, public, readme, records, reference, render, scopes,
+                sizing, skew, specs,
                 stacks, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
 from ._common import _now, _on_main, _project, _queue_changed, _repos, _scope, _store_label
@@ -270,7 +271,20 @@ def _sync_graph(args, project: projects.Project, root: Path, store: Path, layout
         if not repos and not owner:   # a project that spans no repo: its features are named by the root's PRs
             repos = [(projects._repo_folder(root).lower(), root)]
         features.sync_prs(store, repos)
+    _recompute_priorities(store)
     return graph.research_graph(root, store, *layout, "sync", "--write")
+
+
+def _recompute_priorities(store: Path) -> None:
+    """The score's priority proposals whose signals moved, written (brain.priorities.recompute,
+    wi-brain-priority-proposal); a validated priority is never touched. Said in one line when any moved."""
+    if "WorkItem" not in (graph.load_schema(store).get("node_types") or []):
+        return
+    moved = priorities.recompute(store, write=True)
+    if moved:
+        shown = ", ".join(f"{nid} {was or '-'}?->{pr.priority}?" for nid, was, pr in moved[:5])
+        print(f"priorities: {len(moved)} proposal(s) recomputed, their signals moved: {shown}"
+              + (", ..." if len(moved) > 5 else "") + " (brain item priority lists them)")
 
 
 def _graph_views(args, root: Path, store: Path) -> int:
