@@ -178,9 +178,21 @@
     },
     "branches": {
       "type": "object", "additionalProperties": false,
-      "description": "The branch names the branches guard lets a session create in the registry's repos (brain.guards): git checkout -b, git switch -c, git worktree add -b, git branch NAME, gh pr create's head; main and master always pass.",
+      "description": "The registry's branches: the names the branches guard lets a session create in its repos (brain.guards: git checkout -b, git switch -c, git worktree add -b, git branch NAME, gh pr create's head; main and master always pass), the health indicator's threshold, the code host's delete-at-merge setting and the archive kept before a remote branch is deleted (brain.branches, brain branches; since 0.7.2). Each key optional.",
       "properties": {
-        "allowed": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._/<>-]*$"}, "description": "Each entry a prefix ending in / (feat/: feat/<slug>) or a pattern whose <slug> (lowercase letters, digits, '.', '_', '-'), <host> and <date> (YYYY-MM-DD) stand for one part; default the engine's list (brain.guards.BRANCHES)."}
+        "allowed": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._/<>-]*$"}, "description": "Each entry a prefix ending in / (feat/: feat/<slug>) or a pattern whose <slug> (lowercase letters, digits, '.', '_', '-'), <host> and <date> (YYYY-MM-DD) stand for one part; default the engine's list (brain.guards.BRANCHES)."},
+        "idle_days": {"type": "integer", "minimum": 1, "default": 14, "description": "The branch health indicator (brain health branches, brain branches, brain alerts' source branch): a branch NOT merged into its repo's default branch whose last commit is this many days old or more is work left hanging, named with its last commit and PR. Default 14."},
+        "delete_on_merge": {"type": "object", "additionalProperties": {"type": "boolean"}, "description": "The code host's delete_branch_on_merge for the registry's GitHub repos: {owner: bool} for every registry repo of that owner, {owner/name: bool} for one repo (over its owner's entry; any case). brain branches settings plans it (gh api, read only), --apply sets each difference, the owner's gesture (outside a Claude Code session only). A repo it names neither by itself nor by its owner is left as it is. Default: none named."},
+        "archive": {
+          "type": "object", "additionalProperties": false,
+          "description": "The archive step before the engine deletes a remote branch (brain tidy --remote --apply, brain branches archive --delete): what is kept, for how long; brain branches archived lists the archives, prune deletes the expired ones (the owner's), restore puts one back. A deletion of a PR's head (GitHub's delete at merge) leaves refs/pull/<N>/head on the code host instead. Default: mode ref, retention merged 30, unmerged 365, memory 30 days.",
+          "properties": {
+            "mode": {"enum": ["ref", "bundle", "none"], "description": "ref (the default): a ref refs/archive/<YYYY-MM-DD>/<branch> on origin, pushed in the atomic push that deletes the branch; bundle: a git bundle <store>/<owner>/<name>/<YYYY-MM-DD>/<branch>.bundle of the commits the default branch does not hold (a .sha file when it holds them all); none: nothing kept."},
+            "store": {"type": "string", "minLength": 1, "description": "The bundles' folder (mode bundle): absolute, ~, or relative to this file's folder; default <BRAIN_HOME>/archive."},
+            "retention_days": {"$ref": "#/$defs/branch_retention"},
+            "repos": {"type": "object", "description": "{owner/name: {mode, store, retention_days}} over the above for one repo (any case).", "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {"mode": {"enum": ["ref", "bundle", "none"]}, "store": {"type": "string", "minLength": 1}, "retention_days": {"$ref": "#/$defs/branch_retention"}}}}
+          }
+        }
       }
     },
     "tidy": {
@@ -474,6 +486,11 @@
     }
   },
   "$defs": {
-    "terms": {"type": "array", "items": {"type": "string", "minLength": 2}}
+    "terms": {"type": "array", "items": {"type": "string", "minLength": 2}},
+    "branch_retention": {"type": "object", "additionalProperties": false, "description": "How long an archive is kept, per branch class: a number of days (1 or more) or \"forever\".", "properties": {
+      "merged": {"type": ["integer", "string"], "minimum": 1, "pattern": "^forever$", "description": "A branch whose tip the default branch holds; default 30."},
+      "unmerged": {"type": ["integer", "string"], "minimum": 1, "pattern": "^forever$", "description": "A branch whose tip the default branch does not hold; default 365."},
+      "memory": {"type": ["integer", "string"], "minimum": 1, "pattern": "^forever$", "description": "A memory sync branch (memory/...); default 30."}
+    }}
   }
 }

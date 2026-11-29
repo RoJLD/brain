@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import codeindex, config, ipchealth, projects, sessionarchive, spool, stacks, vault
+from .. import branches, codeindex, config, ipchealth, projects, sessionarchive, spool, stacks, vault
 from ._common import root_of
 
 ORDER = 340   # its place in brain --help's list of commands (brain.commands)
@@ -33,7 +33,10 @@ USAGE = """\
                                   Brain's local services bind loopback and require the machine's token, their
                                   containers run as a user (brain.ipchealth): the token file, the MCP server's 401
                                   without it, each container's published ports (FAIL beyond loopback) and user (a
-                                  warning as root), OFF where none runs
+                                  warning as root), OFF where none runs; the name branches (or --all):
+                                  each registry repo's branches not merged into its default branch and idle
+                                  config.json branches.idle_days (14) days or more, with their last commit and PR
+                                  (brain.branches; --project P: P's repos), a warning, never a failure
 """
 
 # The machine's own checks, each named by its CHECK and run with --all: health(cfg, named=...) -> exit code.
@@ -45,12 +48,12 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     project with --project), then the code index when code-index is named, with --all, or with --project alone, and
     the vault's canaries when vault is named or with --all, the spool's last push when spool is named or with
     --all, the session archive's last run when session-archive is named or with --all, the local services'
-    loopback and token when ipc is named or with --all."""
-    names = [n for n in args.stacks if n not in (codeindex.CHECK, *(m.CHECK for m in MACHINE_CHECKS))]
+    loopback and token when ipc is named or with --all, the unmerged idle branches (brain.branches) when branches is
+    named or with --all."""
+    names = [n for n in args.stacks if n not in (codeindex.CHECK, branches.CHECK,
+                                                 *(m.CHECK for m in MACHINE_CHECKS))]
     rc = stacks.main("health", names, args.all, root, project=project) if names or not args.stacks else 0
-    for mod in MACHINE_CHECKS:
-        if mod.CHECK in args.stacks or args.all:
-            rc = max(rc, mod.health(config.load(root), named=mod.CHECK in args.stacks))
+    rc = max(rc, _machine(args, root, project))
     if not (codeindex.CHECK in args.stacks or args.all or (project and not args.stacks)):
         return rc
     try:
@@ -58,6 +61,18 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     except codeindex.CodeIndexError as exc:
         print(f"brain health: {exc}", file=sys.stderr)
         return 2
+
+
+def _machine(args, root: Path | None, project: str | None) -> int:
+    """The machine's own checks named or under --all, then the registry's unmerged idle branches (brain.branches,
+    wi-brain-branch-health; --project: that project's): the worst exit code."""
+    rc = 0
+    for mod in MACHINE_CHECKS:
+        if mod.CHECK in args.stacks or args.all:
+            rc = max(rc, mod.health(config.load(root), named=mod.CHECK in args.stacks))
+    if branches.CHECK in args.stacks or args.all:
+        rc = max(rc, branches.health(root, project=project, named=branches.CHECK in args.stacks))
+    return rc
 
 
 def register(sub, ctx) -> None:

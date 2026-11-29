@@ -111,6 +111,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `release` | `$BRAIN_HOME/release` | sealed | derived | this machine's last `brain release verify` (`verified.json`) and its checks' logs |
 | `formats` | `$BRAIN_HOME/formats` | sealed | derived | the projects' format checks' last pass or fail, keyed by the hashes of their command and files (`brain formats check`) |
 | `backup` | `$BRAIN_HOME/backup` | sealed | truth-local | copies taken before a write-back: a work tree's settings files and a brain's `config.json` before `brain migrate --apply` (`<project>-<key>/<folder>`, the last 10 each) |
+| `archive` | `$BRAIN_HOME/archive` | sealed | truth-local | the branch archives' bundles when `config.json` `branches.archive.mode` is `bundle` and names no store (`brain.branches`: `<owner>/<name>`, else the repo's name, then `<date>/<branch>.bundle` or `.sha`), kept until the owner's `brain branches prune --apply` past their retention |
 | `migrate` | `$BRAIN_HOME/migrate` | sealed | log | the applied-steps log of `brain migrate --apply` (`applied.jsonl`: each step applied to a file, its versions and its backup) |
 | `spool` | `$BRAIN_HOME/spool` | sealed | truth-local | the sealed copies waiting to leave the machine and their index (`brain spool push`) |
 | `session-archive` | `$BRAIN_HOME/session-archive` | sealed | truth-local | the session archive's index by session record, and its staged copies while a run seals them (`brain session-archive`) |
