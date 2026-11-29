@@ -193,6 +193,10 @@ ENGINE_STORES = {
     "backup": Known("$BRAIN_HOME/backup", "sealed", "truth-local",
                      "copies before a write-back: a work tree's settings files and a brain's config.json before brain "
                      "migrate --apply, <project>-<key>/<folder>, 10 each"),
+    "archive": Known("$BRAIN_HOME/archive", "sealed", "truth-local",
+                     "the branch archives' bundles when config.json branches.archive.mode is bundle and names no store "
+                     "(brain.branches: <owner>/<name>, else the repo's name, then <date>/<branch>.bundle or .sha), "
+                     "until the owner's brain branches prune --apply past their retention"),
     "migrate": Known("$BRAIN_HOME/migrate", "sealed", "log",
                      "the applied-steps log of brain migrate --apply: each step applied to a file, its versions and "
                      "its backup"),
