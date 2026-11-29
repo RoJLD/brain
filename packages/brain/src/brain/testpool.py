@@ -289,11 +289,11 @@ def take(want: int, size: int, *, wait: float | None = None, what: str = "", shr
         waited = clock() - start
         if path is not None:
             return Slot(path, n, asked, size, waited, reclaimed)
-        if wait is not None and waited >= wait:
-            raise Timeout(want, size, hs, waited)
-        keys = [(h.get("token"), _workers(h)) for h in hs]
+        keys = [(h.get("token"), _workers(h)) for h in hs]   # said first: a wait that ends at once says it too
         if say is not None and (keys != seen or last_said is None or clock() - last_said >= SAY_EVERY):
             _say_waiting(say, want, floor, size, hs)
             seen, last_said = keys, clock()
+        if wait is not None and waited >= wait:
+            raise Timeout(want, size, hs, waited)
         pause = POLL if wait is None else max(0.0, min(POLL, wait - waited))
         sleep(pause)
