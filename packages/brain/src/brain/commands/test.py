@@ -15,7 +15,7 @@ PHASE = "early"   # its handlers: early only, before any root is resolved (brain
 USAGE_ORDER = 191
 USAGE = """\
   brain test --changed [BASE] [--repo-dir D] [--map FILE] [--inert GLOB]... [--list] [--json] [--strict]
-             [--python PY] [-n N] [--verdict [--deadline S] [--log FILE]] [-- PYTEST ARGS]
+             [--python PY] [-n N] [--slot-wait S] [--verdict [--deadline S] [--log FILE]] [-- PYTEST ARGS]
                         the targeted tests: the test modules the change from merge-base(HEAD, BASE or the default
                         branch) to the working tree touches, by the coverage map (<store>/coverage/<repo>.json, brain
                         coverage --write), run first; missing, stale or incomplete evidence (no map, a file coverage
@@ -27,9 +27,17 @@ USAGE = """\
                         pytest.log, or --log), the run blocks until it ends or its deadline (--deadline seconds, 540
                         by default: under a shell tool's ten minutes; its process tree stopped then, exit 124), and
                         three lines come out: PASSED, FAILED or TIMEOUT with pytest's counts and the log, the failed
-                        tests' ids, the next command
+                        tests' ids, the next command. The machine's test-worker pool (config.json
+                        usage.guard.test_workers, default the logical processors; brain.testpool): the run takes its
+                        -n workers (none: one) from <BRAIN_HOME>/locks/tests before pytest starts, starts with half of
+                        them or more when fewer are free (its -n lowered), else waits and says who holds each slot
+                        (session, pid, start); a holder whose pid is gone is reclaimed. --slot-wait: the wait at most
+                        (1800 s by default; with --verdict the wait counts in the deadline), then exit 124
+  brain test --slots [--json]
+                        the pool and who holds each slot (session, pid, start, workers, what), the stale ones reclaimed
 """
 DEADLINE = 540.0   # --verdict's default deadline, in seconds: under the ten minutes a session's shell tool waits
+SLOT_WAIT = 1800.0  # the wait for a test slot at most, in seconds: half of brain gate's and brain ship's test step
 
 
 def _map(args, p, c, registered) -> dict | None:
@@ -55,6 +63,8 @@ def _selection(args):
 def early(args) -> int:
     """brain test --changed (brain.targeted): the selection printed, then run (shadow mode, or --strict)."""
     from .. import targeted
+    if args.slots:
+        return _slots(args)
     _flags(args)
     sel, top = _selection(args)
     if args.verdict:
@@ -67,15 +77,76 @@ def early(args) -> int:
         return 0
     tests = sel.suite if args.strict and not sel.complete else sorted(sel.tests)
     extra = [a for a in (args.pytest_args or []) if a != "--"]
-    rc = targeted.run(top, tests, args.python, args.workers, extra, quiet_stdout=args.json) if tests else 0
-    _report(args, sel, tests, rc)
+    if not tests:
+        _report(args, sel, tests, 0)
+        return 0
+    try:
+        slot = _take(args, top, SLOT_WAIT if args.slot_wait is None else args.slot_wait, _say)
+    except _NoSlot as exc:
+        print(f"brain test: {exc}", file=sys.stderr)
+        return 124
+    with slot:
+        rc = targeted.run(top, tests, args.python, _workers(args, slot), extra, quiet_stdout=args.json)
+    _report(args, sel, tests, rc, slot)
     return rc
+
+
+class _NoSlot(Exception):
+    """No test slot freed before the wait ended (brain.testpool.Timeout, said with who holds the pool)."""
+
+
+def _say(line: str) -> None:
+    print(f"brain test: {line}", file=sys.stderr, flush=True)
+
+
+def _take(args, top: Path, wait: float, say):
+    """The run's workers taken from the machine's pool (brain.testpool), the slot said; :class:`_NoSlot` when none
+    freed in ``wait`` seconds."""
+    from .. import testpool
+    size = testpool.configured(str(top))
+    try:
+        slot = testpool.take(testpool.wanted(args.workers), size, wait=wait, say=say,
+                             what=f"brain test in {top.name}")
+    except testpool.Timeout as exc:
+        raise _NoSlot("; ".join([str(exc), *(testpool.describe(h) for h in exc.holders)])
+                      + " (brain test --slots; --slot-wait waits longer)") from None
+    if slot.note:
+        say(slot.note)
+    else:
+        say(f"{slot.workers} test worker(s) of the pool's {slot.total} taken"
+            + (f" (asked {slot.wanted}: -n {slot.workers})" if slot.workers != slot.wanted else "")
+            + (f" after {int(slot.waited)} s" if slot.waited >= 1 else "")
+            + (f"; {len(slot.reclaimed)} stale holder(s) reclaimed" if slot.reclaimed else ""))
+    return slot
+
+
+def _workers(args, slot) -> str:
+    """The -n pytest gets: the one asked, or the slot's when the pool gave fewer (or capped it)."""
+    if slot.path is None or slot.workers == slot.wanted:
+        return args.workers
+    return str(slot.workers)
+
+
+def _slots(args) -> int:
+    """brain test --slots: the pool and who holds each slot."""
+    from .. import testpool
+    size = testpool.configured(str(Path(args.repo_dir or ".").resolve()))
+    reclaimed: list[dict] = []
+    hs = testpool.holders(reclaimed=reclaimed)
+    if args.json:
+        _print_json({"total": size, "held": testpool.held(hs), "free": max(size - testpool.held(hs), 0),
+                     "holders": hs, "reclaimed": len(reclaimed), "folder": testpool.folder().as_posix()})
+        return 0
+    print("\n".join(testpool.lines(size, hs)))
+    if reclaimed:
+        print(f"  {len(reclaimed)} stale holder(s) reclaimed (their pid gone)")
+    return 0
 
 
 def _flags(args) -> None:
     """The flags that go together, or a SystemExit that says which."""
     if args.changed is None:
-        raise SystemExit("brain test: --changed (the only selection there is)")
+        raise SystemExit("brain test: --changed (the only selection there is), or --slots")
     if args.deadline is not None and not args.verdict:
         raise SystemExit("brain test: --deadline goes with --verdict")
     if args.log and not args.verdict:
@@ -95,8 +166,25 @@ def _verdict(args, sel, top: Path) -> int:
         verdict.run_folder("test", f"{top.name}-{sel.head[:8]}") / "pytest.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("\n".join(targeted.lines(sel, limit=10 ** 6)) + "\n", encoding="utf-8", newline="\n")
-    rc, stopped = targeted.run_logged(top, tests, log, deadline, args.python, args.workers, extra) if tests \
-        else (0, False)
+    slot, waited = None, ""
+    if tests:
+        def say(line: str) -> None:
+            with log.open("a", encoding="utf-8", newline="\n") as f:
+                f.write(f"brain test: {line}\n")
+        wait = deadline if args.slot_wait is None else min(args.slot_wait, deadline)
+        try:
+            slot = _take(args, top, wait, say)
+        except _NoSlot as exc:
+            say(str(exc))
+            waited = f"waited for a test slot: {exc}"
+    if waited:
+        rc, stopped = 124, True
+    elif slot is not None:
+        with slot:
+            rc, stopped = targeted.run_logged(top, tests, log, max(1.0, deadline - slot.waited), args.python,
+                                              _workers(args, slot), extra, said=deadline)
+    else:
+        rc, stopped = 0, False
     led = targeted.record(sel, "strict" if args.strict else "shadow", len(tests), rc)
     widened = not sel.complete and not args.strict
     with log.open("a", encoding="utf-8", newline="\n") as f:
@@ -104,12 +192,15 @@ def _verdict(args, sel, top: Path) -> int:
                                           if widened else "") + "\n")
     summary = verdict.pytest_summary(log.read_text(encoding="utf-8", errors="replace"))
     again, rerun = _next(args, top, tests, summary)
+    notes = [n for n in ("widened: the CI runs the whole suite" if widened else "",
+                         waited or (f"{int(slot.waited)} s waited for a test slot"
+                                    if slot is not None and slot.waited >= 1 else "")) if n]
     lines = verdict.test_lines(rc, stopped, deadline, summary, log, len(tests),
-                               again if stopped else rerun, "brain gate (or git push)",
-                               "widened: the CI runs the whole suite" if widened else "")
+                               again if stopped else rerun, "brain gate (or git push)", "; ".join(notes))
     if args.json:
         _print_json({**sel.to_json(), "ran": len(tests), "rc": rc, "stopped": stopped, "log": log.as_posix(),
-                     "counts": summary.counts, "failed": summary.failed, "verdict": lines})
+                     "counts": summary.counts, "failed": summary.failed, "verdict": lines,
+                     "slot": slot.to_json() if slot is not None else None})
     else:
         print("\n".join(lines))
     return rc
@@ -149,7 +240,7 @@ def _again(args) -> str:
     return " ".join(parts)
 
 
-def _report(args, sel, tests: list[str], rc: int) -> None:
+def _report(args, sel, tests: list[str], rc: int, slot=None) -> None:
     """The run's line in the shadow ledger, and what it means."""
     from .. import targeted
     led = targeted.record(sel, "strict" if args.strict else "shadow", len(tests), rc)
@@ -159,7 +250,8 @@ def _report(args, sel, tests: list[str], rc: int) -> None:
         print(f"brain test: shadow mode: the whole suite is the answer; the CI runs it before the merge "
               f"(--strict runs it here); recorded in {led}", file=sys.stderr)
     if args.json:
-        _print_json({**sel.to_json(), "ran": len(tests), "rc": rc})
+        _print_json({**sel.to_json(), "ran": len(tests), "rc": rc,
+                     "slot": slot.to_json() if slot is not None else None})
 
 
 def register(sub, ctx) -> None:
@@ -182,6 +274,11 @@ def register(sub, ctx) -> None:
     t.add_argument("--deadline", type=_seconds, metavar="S",
                    help=f"--verdict: stop the run after S seconds (default {int(DEADLINE)}), exit 124")
     t.add_argument("--log", metavar="FILE", help="--verdict: the log file (default: <temp>/brain-test/<run>/pytest.log)")
+    t.add_argument("--slot-wait", type=_seconds, metavar="S",
+                   help=f"the wait for the machine's test workers at most (default {int(SLOT_WAIT)} s; with --verdict "
+                        "it counts in the deadline), then exit 124")
+    t.add_argument("--slots", action="store_true",
+                   help="the machine's test-worker pool and who holds each slot (session, pid, start), run nothing")
     t.add_argument("pytest_args", nargs="*", metavar="-- PYTEST ARGS", help="passed to pytest")
 
 

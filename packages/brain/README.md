@@ -583,7 +583,11 @@ measures `test.coverage`, `feature.tests` reports a feature no test covers, and 
 coverage. `brain test --changed` runs the test modules a change touches by that summary first (shadow mode: missing
 or stale evidence widens the answer to the whole suite, which the CI runs before the merge); `--verdict` keeps
 pytest's whole output in a log file, blocks until the run ends or its `--deadline`, and says three lines (PASSED,
-FAILED or TIMEOUT with the counts and the log, the failed tests' ids, the next command). The rules:
+FAILED or TIMEOUT with the counts and the log, the failed tests' ids, the next command). The suites running at once
+on one machine take their `-n` workers from one pool (config.json `usage.guard.test_workers`, default the logical
+processors; `brain.testpool`): a run waits when the pool is full, or starts with half of what it asked or more, and
+says who holds each slot (session, pid, start); `brain test --slots` lists them, and a holder whose pid is gone is
+reclaimed. `brain gate` and `brain ship` take theirs through `brain test`. The rules:
 [docs/tests-graph.md](docs/tests-graph.md).
 
 ### The module map
@@ -698,7 +702,7 @@ append-only logs keep naming it; a NEW that is another wave's former id is refus
 release a value names (`0.2.9 (decided ...)` is 0.2.9) from `--from` on, the earlier releases (already tagged) listed
 and left out, the other values (letters, free text) listed for the owner to place.
 
-`brain wave plan [X.Y.Z] [--at-once N] [--hot NAME]... [--include-merged | --no-merged] [--json]` composes a wave's
+`brain wave plan [X.Y.Z] [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]` composes a wave's
 lots at zero token (default: the current wave; `brain.lots`). First, the items merged but not closed count as done:
 `brain wave close-merged`'s mapping (`brain.closemerged.overlay`, git only: the PRs merged in the project's repos since
 the last tag before the wave's release, each mapped to its items by the changelog fragment it adds or an item id in its
@@ -723,8 +727,14 @@ a repo, `brain.lots.history_hot`; listed « Hot by history »), are counted apar
 origin/main before the push. A lot over 8 items, or whose longest `depends_on` chain is over 3, is split: the links
 through its most shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »). A broad
 item (more than 30 strong entries, or a repo's standing debt item: `props.audit_repo` or `props.standing`) is a lot of
-its own, in the last round when nothing waits on it. A lot that holds another's prerequisite comes a round earlier, the lots that unblock the most first, at most the sessions cap in force less the
-master's and `N` PRs verified at once (3) a round. It prints the rounds, the predicted conflicts, the possible ones, the lots split,
+its own, in the last round when nothing waits on it. A lot that holds another's prerequisite comes a round earlier, the lots that unblock the most first. A round holds
+at most: the smaller of the desktop app's working sessions (`usage.guard.app_working`, 5: the engine cannot read the
+app's limits) and the sessions cap in force, less the master's; the lots the machine's test-worker pool holds at once
+(`usage.guard.test_workers`, default the logical processors, over the workers a lot uses, `--workers N`, 4), or `N`
+PRs verified at once (`--at-once`); the sessions one owner message starts (`usage.guard.app_starts_per_message`, 10).
+The plan names the cap that binds and each lot that waits, with why (« Lots that wait »): the lots that hold its
+prerequisites, a round's cap, or in the first round what lets fewer start now (the guards, the test workers free now).
+It prints the rounds, the predicted conflicts, the possible ones, the lots split,
 the hot files shared and the items with no known surface (each a lot of its own, unchecked), with what the memory guard and the last quota
 forecast say now; it refuses nothing. While `usage.guard.wave_quota` is set, a round holds at most its `max_streams`
 lots, and the plan says how many streams fit now: this session's live streams under `max_streams`, and the first

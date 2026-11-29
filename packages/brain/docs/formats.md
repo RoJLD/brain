@@ -231,7 +231,11 @@ exclusive lock on `exec.lock` in its folder, a last line left without its newlin
 runtime's append is a seek then a write, so two writers without the lock lose and mix lines); a signal that
 arrives during the write waits for its end (`brain.shutdown.critical`), as it does during `stateio.write_atomic`. The single-instance
 locks (the interactive cockpit, the alerts pass) are `<BRAIN_HOME>/locks/<name>.lock`, with the holder's pid and start in
-`<name>.json` beside it (machine-local, never synced). `brain.stateio.rotate_log` runs before a line is appended: a log last written
+`<name>.json` beside it (machine-local, never synced). The machine's test-worker pool (brain.testpool) keeps one
+holder file per running suite, `<BRAIN_HOME>/locks/tests/<token>.json` (`format` 1: `pid`, `pstart`, `session`,
+`host`, `workers`, `wanted`, `started`, `what`, `token`; an unknown key is kept and ignored), written under
+`locks/tests-claim.lock` and removed when the run ends; a holder whose pid is gone is reclaimed (machine-local, never
+synced). `brain.stateio.rotate_log` runs before a line is appended: a log last written
 in an earlier month (UTC) moves aside as `<stem>-<YYYY-MM><suffix>`, one past 1 MB the same way under this month
 (`-<n>` when that name is taken), then the monthly files past the class's retention go (`prune_months`). Hooks rotate
 at the same time without a lock: the move never replaces an existing file (a rename that refuses one on Windows, a
