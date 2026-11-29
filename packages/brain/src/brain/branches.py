@@ -344,7 +344,7 @@ def rows(scope: list[projects.Project], cfg: config.Config | None = None, *, prs
 
 
 def project_rows(p: projects.Project, carrier: dict[str, str], *, prs: bool = False,
-                 cfg: config.Config | None = None) -> list[dict]:
+                 cfg: config.Config | None = None, owners: dict[str, str] | None = None) -> list[dict]:
     """``p``'s repos that ``p`` carries in one run (``carrier``: a repo's common git folder -> the project of the run
     that carries it, the first to ask): brain status's and brain alerts' probe, so that a repo several projects span is
     one alert. Never raises: a failure is a row's error."""
@@ -356,7 +356,7 @@ def project_rows(p: projects.Project, carrier: dict[str, str], *, prs: bool = Fa
         return [{"project": p.name, "repo": p.name, "path": "", "error": f"cannot list its repos: {exc}"}]
     for r in refs:
         key = os.path.normcase(os.path.normpath(r.path))
-        if carrier.setdefault(key, p.name) != p.name:
+        if carrier.setdefault(key, (owners or {}).get(key) or p.name) != p.name:   # the repo's own project first
             continue
         out.append(row(r, days, prs=prs))
     return out
@@ -463,13 +463,15 @@ def settings_queue(scope_args: list[str]) -> list[str]:
 
 def settings_apply(plan: list[dict], scope_args: list[str], env: dict | None = None) -> list[str]:
     todo = [d for d in plan if d["action"] == "set"]
+    errors = [f"failed: {d['slug']}: {d['note']} (its setting could not be read: left as it is)"
+              for d in plan if d["action"] == "error"]
     if not todo:
-        return ["nothing to set"]
+        return errors or ["nothing to set"]
     why = detail.refused(env)
     if why:
         return [f"{len(todo)} repo setting(s) left: {why}; put it to {config.owner_of()}: "
-                f"{shlex.join(settings_queue(scope_args))}"]
-    lines = []
+                f"{shlex.join(settings_queue(scope_args))}"] + errors
+    lines = list(errors)
     for d in todo:
         try:
             res = _gh(["api", "-X", "PATCH", f"repos/{d['slug']}", "-F",
@@ -540,7 +542,8 @@ def plan_note(slug: str, cfg: config.Config | None = None) -> str:
     where = (f"{NAMESPACE}/{today()}/<branch> on origin" if pol.mode == "ref"
              else f"a bundle in {Path(pol.store).as_posix()}")
     keep = pol.keep("merged")
-    return f"archived first: {where}, kept {f'{keep} days' if keep else 'forever'} (merged; brain branches restore)"
+    return (f"archived first: {where}, " + (f"prunable after {keep} days (brain branches prune --apply, by hand)"
+                                            if keep else "kept forever") + "; brain branches restore puts one back")
 
 
 def archive(repo: str, slug: str, repo_name: str, pairs: list[tuple[str, str]], refs: list[str], *,
@@ -562,6 +565,12 @@ def archive(repo: str, slug: str, repo_name: str, pairs: list[tuple[str, str]], 
     for i in range(0, len(ready), PUSH_CHUNK):
         chunk = ready[i:i + PUSH_CHUNK]
         ok, line = _push(repo, chunk, ref=pol.mode == "ref", delete=delete, day=day)
+        if not ok and len(chunk) > 1:   # one refused ref (a lease, an archive ref there already) holds no other back
+            for one in chunk:
+                ok1, line1 = _push(repo, [one], ref=pol.mode == "ref", delete=delete, day=day)
+                lines.append(line1 if ok1 else f"{line1} [{one[0]}]")
+                done += [one[0]] if ok1 else []
+            continue
         lines.append(line)
         done += [b for b, _ in chunk] if ok else []
     return lines, done
@@ -576,7 +585,7 @@ def _push(repo: str, chunk: list[tuple[str, str]], *, ref: bool, delete: bool, d
     missing = [b for b, sha in chunk if ref and not _has_commit(repo, sha)]
     if missing:
         _git(repo, "fetch", "-q", "origin", *[f"refs/heads/{b}" for b in missing], timeout=300)
-    ok, msg = tidy._run(repo, "push", "--atomic", "--no-verify", *leases, "origin", *specs)
+    ok, msg = tidy._run(repo, "push", "--atomic", *leases, "origin", *specs)
     what = " and ".join(([f"archived to {NAMESPACE}/{day}/"] if ref else []) + (["deleted"] if delete else []))
     return ok, (f"{what} {len(chunk)} branch(es) of origin" if ok else
                 f"failed: git push --atomic origin ({len(chunk)} branches, nothing changed): {msg}")
@@ -712,7 +721,7 @@ def prune(r: RepoRef, items: list[Archived], env: dict | None = None, scope_args
     refs = [a.where for a in gone if a.kind == "ref"]
     for i in range(0, len(refs), PUSH_CHUNK):
         chunk = refs[i:i + PUSH_CHUNK]
-        ok, msg = tidy._run(r.path, "push", "--no-verify", "origin", "--delete", *chunk)
+        ok, msg = tidy._run(r.path, "push", "origin", "--delete", *chunk)
         lines.append(f"pruned {len(chunk)} archive ref(s) of origin" if ok else f"failed: prune refs: {msg}")
     for a in gone:
         if a.kind != "bundle":
@@ -756,14 +765,15 @@ def restore(r: RepoRef, branch: str, day: str | None = None, cfg: config.Config 
         ok, msg = _has_commit(r.path, a.sha), f"its commit {a.sha[:8]} is not here (git fetch origin first)"
     if not ok:
         return False, f"cannot read the archive {a.where}: {msg}"
-    ok, msg = tidy._run(r.path, "push", "--no-verify", "origin", f"{a.sha}:refs/heads/{branch}")
+    ok, msg = tidy._run(r.path, "push", "origin", f"{a.sha}:refs/heads/{branch}")
     if not ok:
         return False, f"git push origin {branch} failed: {msg}"
     _git(r.path, "fetch", "-q", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}")
     return True, f"restored {branch} on origin at {a.sha[:8]} from {a.where}"
 
 
-def delete_remote(rp_path: str, names: list[str], refs: list[str], cfg: config.Config | None = None) -> list[str]:
+def delete_remote(rp_path: str, names: list[str], refs: list[str], cfg: config.Config | None = None,
+                  repo_name: str = "") -> list[str]:
     """brain tidy --remote --apply's deletion: origin's branches ``names`` read again now (a branch whose tip the
     default branch no longer holds is kept), each archived per the policy, then deleted. The caller checks the gesture
     (brain.detail.refused)."""
@@ -782,7 +792,7 @@ def delete_remote(rp_path: str, names: list[str], refs: list[str], cfg: config.C
     if not pairs:
         return lines or ["nothing to delete on origin"]
     slug = slug_of(rp_path)
-    out, _ = archive(rp_path, slug, Path(rp_path).name.lower(), pairs, refs, delete=True, cfg=cfg)
+    out, _ = archive(rp_path, slug, repo_name or Path(rp_path).name.lower(), pairs, refs, delete=True, cfg=cfg)
     return lines + out
 
 

@@ -292,7 +292,8 @@ def test_policy_layers_a_repos_entry_over_the_archive_section(tmp_path, monkeypa
     with_config(tmp_path, monkeypatch, {})
     pol = branches.policy("acme/demo")
     assert pol.mode == "ref" and pol.retention == branches.RETENTION
-    assert pol.store.name == "archive"   # <BRAIN_HOME>/archive
+    from brain import paths
+    assert pol.store == paths.brain_home() / "archive"   # the tests' BRAIN_HOME, never the real one
 
 
 def test_tidy_remote_archives_each_branch_in_the_push_that_deletes_it(repo, capsys):
@@ -470,3 +471,73 @@ def test_an_archive_whose_day_is_no_date_never_expires(repo, tmp_path, monkeypat
     odd.write_text(sha + "\n", encoding="utf-8")
     (a,) = branches.archived(demo_repo())[0]
     assert (a.day, a.expired, a.expires) == ("2020-13-45", False, "")
+
+
+def test_the_flags_parse_before_or_after_the_subcommand(repo, capsys):
+    p = cli.build_parser()
+    assert p.parse_args(["branches", "--all", "prune", "--apply"]).all is True
+    assert p.parse_args(["branches", "--json", "archived"]).json is True
+    assert p.parse_args(["branches", "prune", "--all"]).all is True
+    assert p.parse_args(["branches", "settings"]).all is False
+    branch(repo, "feat/old", days_ago=30, push=True)
+    assert cli.main(["branches", "--project", "demo", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["hanging"][0]["branch"] == "feat/old"
+
+
+def test_settings_apply_fails_when_a_setting_could_not_be_read(repo, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(branches, "slug_of", lambda path: "acme/demo")
+    with_config(tmp_path, monkeypatch, {"delete_on_merge": {"acme": True}})
+
+    def slow(args, cwd):
+        raise subprocess.TimeoutExpired(args, 60)
+    monkeypatch.setattr(branches, "_gh", slow)
+    (d,) = branches.settings_plan([projects.get("demo")])
+    assert d["action"] == "error" and d["note"] == "gh api failed (TimeoutExpired)"
+    monkeypatch.setattr(branches, "_gh", lambda args, cwd: subprocess.CompletedProcess(args, 0, "<html>", ""))
+    assert cli.main(["--project", "demo", "branches", "settings", "--apply"]) == 1
+    assert "failed: acme/demo: gh api repos/acme/demo: <html> (its setting could not be read" in capsys.readouterr().out
+
+
+def test_failures_exit_non_zero(repo, tmp_path, monkeypatch, capsys):
+    assert cli.main(["--project", "demo", "branches", "restore", "feat/none"]) == 1
+    assert "no archive of feat/none in main" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="no repo nope in this scope"):
+        cli.main(["--project", "demo", "branches", "archive", "--repo", "nope", "x"])
+    sha = branch(repo, "feat/x", push=True)
+    r = demo_repo()
+    run_git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))   # origin unreachable
+    assert branches.delete_remote(r.path, ["feat/x"], r.refs)[0].startswith("failed: git ls-remote failed")
+    assert cli.main(["--project", "demo", "branches", "archive", "feat/x"]) == 1
+    assert sha
+
+
+def test_health_under_all_is_silent_when_nothing_hangs(repo):
+    out = io.StringIO()
+    assert branches.health(out=out, named=False) == 0 and out.getvalue() == ""
+    branch(repo, "feat/old", days_ago=30, push=True)
+    assert branches.health(out=out, named=False) == 0 and out.getvalue().startswith("branches warning (1 branch(es)")
+
+
+def test_the_run_scope_names_the_prs_so_status_and_alerts_agree_on_a_squash(repo, monkeypatch):
+    branch(repo, "feat/old", days_ago=30, push=True)
+    squashed = branch(repo, "feat/squashed", days_ago=30, push=True)
+    monkeypatch.setattr(branches, "slug_of", lambda path: "acme/demo")
+    p = projects.get("demo")
+    rows = alerts.branch_rows(p, alerts.Checkouts(prs=False))   # PRs not asked: gh is not called (the fixture fails)
+    assert len(rows[0]["hanging"]) == 2 and not rows[0]["prs_read"]
+    monkeypatch.setattr(branches, "_gh", gh_prs([
+        {"number": 4, "headRefName": "feat/old", "state": "OPEN"},
+        {"number": 5, "headRefName": "feat/squashed", "headRefOid": squashed, "state": "MERGED"}]))
+    (a,) = [x for x in alerts.of_project(p, branch_rows=alerts.branch_rows(p, alerts.Checkouts()))
+            if x.source == "branch"]                            # brain status's and brain alerts' scope alike
+    assert a.message.startswith("1 branch(es)") and "PR #4 open" in a.message
+
+
+def test_one_refused_ref_holds_no_other_branch_back(repo):
+    a = branch(repo, "feat/a", push=True)
+    b = branch(repo, "feat/b", push=True)
+    run_git(repo, "push", "-q", "origin", f"{b}:refs/archive/{TODAY}/feat/a")   # feat/a's archive ref, not a's tip
+    r = demo_repo()
+    lines, done = branches.archive(r.path, "", r.name, [("feat/a", a), ("feat/b", b)], r.refs, delete=True)
+    assert done == ["feat/b"] and set(heads(repo)) == {"main", "feat/a"}
+    assert any(ln.startswith("failed") and ln.endswith("[feat/a]") for ln in lines)

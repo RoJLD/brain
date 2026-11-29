@@ -1704,8 +1704,9 @@ config.json's `branches` section, every key optional:
   `brain branches [--project P | --all] [--json]` list them per repo with their last commit and PR (one `gh pr list`
   per repo where some hang; a branch whose tip is the head its merged PR had counts as merged: a squash leaves no
   ancestry), reading git's refs as last fetched. `brain alerts` and `brain status` carry one alert per such repo
-  (source `branch`, key `branches:<repo>`, warn unless the project's `alerts: levels: {branch: ...}`; the PRs are
-  named by `brain alerts` only, `brain status` stays off the network).
+  (source `branch`, key `branches:<repo>`, warn unless the project's `alerts: levels: {branch: ...}`, a key to
+  declare only once every machine and CI run 0.7.2: an older engine refuses an unknown source; both read the PRs, one
+  `gh pr list` per repo where some hang, so a squash-merged branch is merged in both).
 - **Delete at merge.** `branches.delete_on_merge` maps an owner (its registry repos) or an `owner/name` (that repo,
   over its owner) to true or false: the code host's `delete_branch_on_merge`. `brain branches settings` is the plan
   (`gh api`, read only), `--apply` sets each difference with `gh api -X PATCH`: a repository setting, the owner's

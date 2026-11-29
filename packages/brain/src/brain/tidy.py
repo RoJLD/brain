@@ -650,7 +650,7 @@ def apply_remote(rp: RepoPlan, env: dict | None = None) -> list[str]:
         return [f"remote: {len(rp.remote or [])} merged branch(es) left: {why}; put it to "
                 f"{config.owner_of()}: {shlex.join(queue_command(rp))}"]
     from . import branches   # the archive step first (config.json branches.archive), then the deletion
-    return branches.delete_remote(rp.path, list(rp.remote or []), default_branch(rp.path)[1])
+    return branches.delete_remote(rp.path, list(rp.remote or []), default_branch(rp.path)[1], repo_name=rp.name)
 
 
 # --- views -------------------------------------------------------------------------------------------------------

@@ -40,9 +40,9 @@ through the notification channels (brain.notify) per level. Every source is read
              ``--quick``.
   branch     each repo of the project with branches NOT merged into its default branch and idle config.json
              ``branches.idle_days`` (14) days or more (brain.branches, wi-brain-branch-health): warn, key
-             ``branches:<repo>``, naming the oldest with their last commit (and their PR in ``brain alerts``, one gh
-             call per such repo); git's refs as last fetched, no network otherwise. A repo several projects span is
-             carried by the first of the run, as a checkout is. Probed where the checkouts are, never with ``--quick``.
+             ``branches:<repo>``, naming the oldest with their last commit and their PR (one gh call per such
+             repo); git's refs as last fetched, no network otherwise. A repo several projects span is carried by the
+             project whose root it is, else the first of the run, as a checkout is. Probed where the checkouts are, never with ``--quick``.
 
 A task alerts after MISSED (2) missed passes (the owner, 2026-10-30: a 15-minute task after 30 minutes), its own
 ``missed:`` otherwise: a pass is missed when no run started within the cadence plus a grace (a tenth of it, 1 to 15
@@ -944,7 +944,8 @@ class Checkouts:
     carrier: dict[str, str] = field(default_factory=dict)   # -> the project of this run that carries it
     read: dict[str, tuple] = field(default_factory=dict)    # -> _porcelain's answer
     branch_carrier: dict[str, str] = field(default_factory=dict)   # a repo's folder -> the project carrying its branches
-    prs: bool = False   # name each hanging branch's PR (one gh call per repo where some hang): brain alerts, not status
+    prs: bool = True    # read the hanging branches' PRs (one gh call per repo where some hang): a squash-merged branch
+                        # is merged in brain status and the cockpit as in brain alerts
 
 
 def _ckey(path: str | Path) -> str:
@@ -1054,7 +1055,8 @@ def branch_rows(p: projects.Project, scope: Checkouts | None = None) -> list[dic
     run's ``scope``; its ``prs`` says whether to name their PRs."""
     from . import branches
     scope = scope if scope is not None else Checkouts()
-    return branches.project_rows(p, scope.branch_carrier, prs=scope.prs)
+    owners = {os.path.normcase(os.path.normpath(k)): v for k, v in scope.owners.items()}
+    return branches.project_rows(p, scope.branch_carrier, prs=scope.prs, owners=owners)
 
 
 def branch_alerts(cfg: Config, rows) -> list[Alert]:
@@ -1139,8 +1141,6 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     sched = {} if quick else read_scheduler(status._alert_configs(projs))
     last = state_load()
     scope = None if quick else checkouts(root)   # each main checkout read once, carried by one project
-    if scope is not None:
-        scope.prs = True   # the hanging branches' PRs named (brain status leaves them out: no network there)
     out = []
     for p in projs:
         d = {"project": p.name, "found": p.root.is_dir()}

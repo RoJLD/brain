@@ -5,6 +5,7 @@ delete-at-merge setting (a plan, then the owner's --apply), and the archives kep
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from dataclasses import asdict
@@ -24,13 +25,14 @@ USAGE = """\
                         config.json branches.delete_on_merge ({owner: bool, owner/name: bool}, a repo's entry over its
                         owner's): the plan (gh api, read only), then --apply sets each difference (gh api -X PATCH),
                         {owner}'s gesture: outside a Claude Code session only, where it prints the brain queue add
-  brain branches archived [--project P | --all] [--json]   the archives kept before a deletion (config.json
+  brain branches archived [--project P | --all] [--repo R] [--json]   the archives kept before a deletion (config.json
                         branches.archive: refs/archive/<date>/<branch> on origin, or bundles in its store), each with
                         its class (merged, unmerged, memory), its retention and when it expires
   brain branches archive BRANCH... [--project P] [--repo R] [--delete]   archive origin's named branches per the
                         policy (merged or not); --delete then deletes them from origin in the same atomic push, the
                         tip leased ({owner}'s: outside a session only)
-  brain branches prune [--project P | --all] [--apply]   the archives past their retention, then --apply deletes them
+  brain branches prune [--project P | --all] [--repo R] [--apply]   the archives past their retention, then --apply
+                        deletes them (--json: every archive with its expiry, nothing deleted)
                         (origin's refs, the bundles' files; {owner}'s: outside a session only)
   brain branches restore BRANCH [--project P] [--repo R] [--date YYYY-MM-DD]   put a branch back on origin from its
                         latest archive (or that day's); refused when origin has the branch already
@@ -139,19 +141,20 @@ def register(sub, ctx) -> None:
     who = ctx.who
     br = sub.add_parser("branches", help="each repo's unmerged idle branches; the code host's delete-at-merge "
                                          "setting (plan, then --apply); the archives kept before a deletion")
+    br.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
     br.add_argument("--all", action="store_true", help="every project of the registry")
     br.add_argument("--json", action="store_true", help="the rows as JSON")
     bs = br.add_subparsers(dest="branches_cmd")
     st = bs.add_parser("settings", help="delete_branch_on_merge per config.json branches.delete_on_merge: the plan, "
                                         f"then --apply ({who}'s, outside a Claude Code session)")
-    st.add_argument("--all", action="store_true", help="every project of the registry")
+    st.add_argument("--all", action="store_true", default=argparse.SUPPRESS, help="every project of the registry")
     st.add_argument("--apply", action="store_true", help=f"set each difference with gh api -X PATCH ({who}'s)")
-    st.add_argument("--json", action="store_true", help="the plan as JSON (no --apply)")
+    st.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="the plan as JSON (no --apply)")
     ad = bs.add_parser("archived", help="the archives (refs/archive/<date>/<branch> on origin, bundles) and when "
                                         "each expires")
-    ad.add_argument("--all", action="store_true", help="every project of the registry")
+    ad.add_argument("--all", action="store_true", default=argparse.SUPPRESS, help="every project of the registry")
     ad.add_argument("--repo", help="one repo of the project, by name")
-    ad.add_argument("--json", action="store_true", help="the archives as JSON")
+    ad.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="the archives as JSON")
     ar = bs.add_parser("archive", help="archive origin's named branches per config.json branches.archive; --delete "
                                        f"then deletes them ({who}'s)")
     ar.add_argument("branch", nargs="+", metavar="BRANCH")
@@ -159,10 +162,10 @@ def register(sub, ctx) -> None:
     ar.add_argument("--delete", action="store_true", help="then delete them from origin, their tips leased "
                                                           f"({who}'s, outside a Claude Code session)")
     pr = bs.add_parser("prune", help=f"the archives past their retention, then --apply deletes them ({who}'s)")
-    pr.add_argument("--all", action="store_true", help="every project of the registry")
+    pr.add_argument("--all", action="store_true", default=argparse.SUPPRESS, help="every project of the registry")
     pr.add_argument("--repo", help="one repo of the project, by name")
     pr.add_argument("--apply", action="store_true", help=f"delete them ({who}'s, outside a Claude Code session)")
-    pr.add_argument("--json", action="store_true", help="the archives as JSON (no deletion)")
+    pr.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="the archives as JSON (no deletion)")
     rs = bs.add_parser("restore", help="put a branch back on origin from its latest archive")
     rs.add_argument("branch", metavar="BRANCH")
     rs.add_argument("--repo", help="the repo, by name, when the project spans several")
