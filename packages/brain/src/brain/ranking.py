@@ -17,7 +17,7 @@ shows each score's parts; the cockpit's frontier sorts by it and shows the size,
   token, never applied: ``props.priority_proposed`` with its ``priority_proposed_reason``, marked
   ``priority_proposed_by: score``. The total adds to the value above (what it delivers, a milestone moved, what it
   unblocks) the wave it is placed in (``PROPOSAL["wave"]``), the nearest stated deadline (its own ``due`` or
-  ``deadline``, or a milestone's it is part of), the owner's own words in its idea (``WORDS``: the text in quotes
+  ``deadline``, or a pending milestone's it is part of), the owner's own words in its idea (``WORDS``: the text in quotes
   when there is some) and its size; ``LEVELS`` turn the total into P1 to P3. A P0 is never scored: it is only
   inherited, like any validated priority of an open item that waits on it (the proposal is at least that). The
   owner validates it (``brain item priority``: ``props.priority`` and ``props.priority_validated``); brain sync
@@ -177,7 +177,7 @@ WORDS = {   # matched whole, in any case; a low phrase is read first (« pas urg
     "high": ("urgent", "urgence", "asap", "au plus vite", "tout de suite", "bloquant", "blocking", "blocker",
              "critique", "critical", "prioritaire", "important", "must"),
 }
-QUOTED = re.compile(r"«([^»]*)»|“([^”]*)”|\"([^\"]*)\"")
+QUOTED = re.compile(r"«([^»]*)»|“([^”]*)”")   # the owner quoted; ASCII quotes are a session's (commands, titles)
 
 
 @dataclass(frozen=True)
@@ -257,7 +257,8 @@ def propose(plan, nid: str, today: date, current: str = "", following: str = "")
     if where:
         facts["wave"] = f"{wave}, {where}"
     dues = [(d, src) for d, src in [(_due(p), nid)] + [(_due(_props(plan.nodes.get(m) or {})), m)
-                                                       for m in plan.parents.get(nid, ())] if d]
+                                                       for m in plan.parents.get(nid, ())
+                                                       if (plan.nodes.get(m) or {}).get("status") == "pending"] if d]
     parts["deadline"] = 0.0
     if dues:
         due, src = min(dues)

@@ -10,4 +10,4 @@ section: Added
   (`props.priority` and `props.priority_validated`, the proposal kept beside it), recomputes them, and reports what a
   backfill would propose without writing it. `brain sync` recomputes the score's proposals whose signals moved and
   never touches a validated priority; `brain forecast`'s keep rate counts the validation stamp; `brain next`'s rows
-  show a proposed priority as `P2?`.
+  and the plan view (`plan_graph.md`) show a proposed priority as `P2?`.

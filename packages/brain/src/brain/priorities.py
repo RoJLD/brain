@@ -59,13 +59,14 @@ def _sets(pr: ranking.Proposal) -> list[str]:
 
 
 def propose_new(store: Path, nid: str, today: date | None = None) -> ranking.Proposal | None:
-    """Write the score's proposal on a work item that carries no priority, validated or proposed; None when it
-    carries one (nothing written)."""
+    """Write the score's proposal on an open work item that carries no priority, validated or proposed; None when it
+    carries one or is closed (nothing written)."""
     found = graph.node_index(store, generated=False).get(nid)
     if found is None:
         raise PriorityError(f"{nid}: unknown node")
     p = _props(found[1])
-    if found[1].get("type") != "WorkItem" or p.get("priority") or p.get("priority_proposed"):
+    if (found[1].get("type") != "WorkItem" or found[1].get("status") not in ranking.OPEN or p.get("priority")
+            or p.get("priority_proposed")):
         return None
     pr = proposal(store, nid, today)
     graph.set_item(store, nid, _sets(pr))

@@ -647,9 +647,9 @@ without a `priority_proposed` prop) proposes the new work item's priority at zer
 `props.priority_proposed`, its `priority_proposed_reason` and `priority_proposed_by: score`, the mark of a proposal
 not validated. The score is `brain.ranking.propose`: the value above (what it delivers, a milestone moved, what it
 unblocks), plus 1.5 when it is placed in the current wave (0.5 in the next one), 2 for a stated deadline within 14 days
-(1 within 60; its own `due` or `deadline`, or a milestone's it is part of), 2 for the owner's words of urgency in its
-idea (`urgent`, `bloquant`, `critical`...; -0.5 for `later`, `plus tard`, `à réfléchir`...; the text in quotes when
-the idea quotes the owner), and its size (S 0.5, L -0.25, XL -0.5); a total of 4 or more proposes P1, 2 or more P2,
+(1 within 60; its own `due` or `deadline`, or a pending milestone's it is part of), 2 for the owner's words of urgency
+in its idea (`urgent`, `bloquant`, `critical`...; -0.5 for `later`, `plus tard`, `à réfléchir`...; the text in « » or
+“ ” when the idea quotes the owner), and its size (S 0.5, L -0.25, XL -0.5); a total of 4 or more proposes P1, 2 or more P2,
 less P3 (`PROPOSAL`, `LEVELS`, `WORDS`). A P0 is never scored, only inherited: the best validated priority of an open
 item that waits on it (`depends_on`, `gated_by`) wins when it is higher. `brain queue` and `brain next` end with the
 lane of the priorities proposed and not validated (their count by level, the first ones; `--json`: `proposals`), and

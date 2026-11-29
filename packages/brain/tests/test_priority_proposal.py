@@ -21,6 +21,8 @@ NODES = {n["id"]: n for n in [
     _node("feat-hi", "Feature", "have", value="high"),
     _node("ms-road", "Milestone", "pending"),
     _node("ms-soon", "Milestone", "pending", deadline="2026-12-05"),
+    _node("ms-old", "Milestone", "reached", deadline="2026-10-01"),
+    _node("wi-under-old"),
     _node("wave-1.0.0", "Milestone", "pending", kind="wave", release="1.0.0"),
     _node("wave-1.1.0", "Milestone", "pending", kind="wave", release="1.1.0"),
     _node("wi-plain"),
@@ -42,6 +44,7 @@ EDGES = [
     {"from": "wi-valuable", "to": "ms-road", "type": "part_of"},
     {"from": "wi-under-soon", "to": "ms-soon", "type": "part_of"},
     {"from": "wi-p0", "to": "wi-blocker", "type": "depends_on"},
+    {"from": "wi-under-old", "to": "ms-old", "type": "part_of"},
 ]
 
 
@@ -73,6 +76,7 @@ def test_the_owners_words_and_a_deadline_count():
     assert (due.priority, due.parts["deadline"], due.facts["deadline"]) == ("P2", 2.0, "due 2026-12-10")
     soon = _propose("wi-under-soon")   # its milestone's deadline, 6 days left
     assert soon.facts["deadline"] == "due 2026-12-05, ms-soon's"
+    assert _propose("wi-under-old").parts["deadline"] == 0.0   # a reached milestone's past deadline counts no more
 
 
 def test_a_validated_priority_waiting_on_it_is_inherited():
@@ -87,6 +91,8 @@ def test_owner_words_reads_the_quotes_and_both_kinds_cancel():
     assert ranking.owner_words({"idea_2026_11_02": "urgent, maybe"}) == ("", ["urgent", "maybe"])
     assert ranking.owner_words({"idea": "unimportant"}) == ("", [])   # matched whole
     assert ranking.owner_words({"theme": "urgent"}) == ("", [])        # only the idea is the owner's words
+    assert ranking.owner_words({"idea": 'c\'est urgent, see "brain next"'}) == ("high", ["urgent"])   # ASCII quotes:
+    # a session's command, not the owner's words
 
 
 def test_proposed_only_lists_open_items_without_a_validated_priority():
@@ -142,6 +148,13 @@ def test_accept_all_checks_every_item_before_writing(store, capsys):
     assert _cli(root, "item", "priority", "--all", "--accept") == 0
     assert "2 validated" in capsys.readouterr().out
     assert _props(store, "wi-b")["priority"] == "P3"
+    assert _cli(root, "item", "priority", "--all", "--accept") == 0   # nothing left: said, not an error
+    assert "nothing to validate" in capsys.readouterr().out
+    assert _cli(root, "item", "priority", "--write") == 2
+    assert "--write needs --recompute" in capsys.readouterr().err
+    assert _cli(root, "item", "priority", "wi-a") == 2   # an id alone validates nothing
+    assert _cli(root, "item", "add", "wi-closed", "--title", "C", "--status", "done") == 0
+    assert "priority_proposed" not in _props(store, "wi-closed")   # a closed item gets no proposal
 
 
 def test_recompute_follows_the_signals_and_never_touches_a_validated_priority(store, capsys):

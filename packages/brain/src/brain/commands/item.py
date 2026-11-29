@@ -164,9 +164,20 @@ def _after_add(args, store: Path, node: dict) -> None:
 def cmd_priority(args, root: Path) -> int:
     """``brain item priority``: the proposals' lane, their validation, the recompute, the backfill's report."""
     store = _store(args, root)
+    refused = ("--write needs --recompute" if args.write and not args.recompute
+               else "--accept and --set validate; --recompute and --backfill are apart"
+               if (args.accept or args.set) and (args.recompute or args.backfill)
+               else "ID... and --all need --accept or --set" if (args.ids or args.all) and not (args.accept or args.set)
+               else "")
+    if refused:
+        print(f"brain: {refused}", file=sys.stderr)
+        return 2
     try:
         if args.accept or args.set:
             ids = [r["id"] for r in priorities.lane(store)] if args.all else list(args.ids)
+            if not ids and args.all:
+                print(f"no priority proposed waits on {config.name_of()}: nothing to validate")
+                return 0
             if not ids:
                 print("brain: no item named (ID... or --all)", file=sys.stderr)
                 return 2
