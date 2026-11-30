@@ -380,7 +380,7 @@ def test_check_view_accepts_a_second_render_and_public_strict_is_off_by_default(
         assert not features.public_strict()
 
 
-def test_audit_compares_each_repo_with_its_own_render(fstore, public_clone):
+def test_audit_compares_each_repo_with_its_own_render(fstore, public_clone, monkeypatch):
     _seed_split(fstore)
     store = {f"notes/graph/{p.relative_to(fstore).as_posix()}": p.read_text(encoding="utf-8")
              for p in fstore.rglob("*.yaml")}
@@ -410,7 +410,13 @@ def test_audit_compares_each_repo_with_its_own_render(fstore, public_clone):
     # rendered from lab's store: a render whose rows moved since lags (P2, the release renders it again), not P0
     res = measure(public_view + "| a row since |\n")
     assert _found(res, "sib")[("features.md", "FEATURES.md")] == "P2"
-    assert "behind its Feature rows" in next(f["why"] for f in res["repos"][1]["findings"] if f["check"] == "features.md")
+    assert "behind its render" in next(f["why"] for f in res["repos"][1]["findings"] if f["check"] == "features.md")
+    orig = features.render
+    with monkeypatch.context() as mp:   # a coverage snapshot refreshed since sib's file was rendered: still passes
+        mp.setattr(features, "render", lambda *a, **k: orig(*a, **k) + "| **x** `feat-x` | have | 96.1 % covered |\n")
+        stale_figures = public_view + "| **x** `feat-x` | have | 12 % covered |\n"
+        assert ("features.md", "FEATURES.md") not in _found(measure(stale_figures), "sib")
+        assert _found(measure(stale_figures + "| y |\n"), "sib")[("features.md", "FEATURES.md")] == "P2"
     assert "--repo sib --out <a worktree of sib>/FEATURES.md --write (the public render)" in fix_of(res, "sib")
     assert _found(measure("# my features\n"), "sib")[("features.md", "FEATURES.md")] == "P0"   # not generated
     assert _found(measure(None), "sib")[("features.md", "FEATURES.md")] == "P2"     # missing, not production
@@ -426,6 +432,11 @@ def test_lag_view_masks_the_coverage_figures_and_keeps_a_render_of_the_wrong_kin
     full = f"# Features\n\n{features.MARKER} (run by `brain sync`)\n\n| f | 96.1 % covered; `t` |\n"
     pub = f"# Features\n\n{features.MARKER} {features.PUBLIC_MARK} neutral\n\n| f | 96.1 % covered; `t` |\n"
     assert features.masked("| 7 % covered | 96.1 % covered |") == "| N % covered | N % covered |"
+    titled = "| **Tests 50 % covered** `f` | have | 50 % covered; `t` |"   # a title's figure is not the cell's
+    assert features.masked(titled) == "| **Tests 50 % covered** `f` | have | N % covered; `t` |"
+    assert features.lag_view(full + titled.replace("50", "60", 1), full + titled) == features.LAGS
+    quoted = full + "| **About (a public render: x)** `f` |\n"                     # the kind is the intro's
+    assert features.lag_view(quoted, pub) == "stale" and features.lag_view(quoted + "| g |\n", quoted) == features.LAGS
     assert features.lag_view(full.replace("96.1", "84"), full) == ""                     # the figures only
     assert features.lag_view(full.replace("\r", "").replace("\n", "\r\n").replace("96.1", "100"), full) == ""
     assert features.lag_view(full + "| g |  |\n", full) == features.LAGS               # a row since

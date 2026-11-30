@@ -400,8 +400,9 @@ def check_view(text: str | None, want: str, also: str | None = None) -> str:
     return "" if text in (want, also) else ("not generated" if MARKER not in text else "stale")
 
 
-FIGURES = re.compile(r"\d+(?:\.\d+)? % covered")   # a Tests cell's coverage figure (_tests_cell)
-LAGS = "behind its Feature rows"
+# a Tests cell's coverage figure (_tests_cell): at the cell's start, before the tests (;) or the cell's end
+FIGURES = re.compile(r"(?<=\| )\d+(?:\.\d+)? % covered(?=; | \|)")
+LAGS = "behind its render (its Feature rows changed since it was rendered, or it was edited)"
 PUBLIC_MARK = "(a public render:"   # in the public render's intro only (_intro): which kind of render a file is
 
 
@@ -410,15 +411,22 @@ def masked(text: str) -> str:
     return FIGURES.sub("N % covered", text.replace("\r\n", "\n"))
 
 
+def _public_kind(text: str) -> bool:
+    """Whether a render is the public one: its intro (the first three lines) carries PUBLIC_MARK; a feature's title
+    further down that quotes it does not count."""
+    return PUBLIC_MARK in "\n".join(text.replace("\r\n", "\n").split("\n")[:3])
+
+
 def lag_view(text: str, want: str, also: str | None = None) -> str:
     """For a FEATURES.md rendered from another repo's store, which the release renders again: '' when ``text`` is
     ``want`` (or ``also``) but for the coverage figures; LAGS when it is a render of a kind the check accepts (public
-    or full) whose Feature rows changed since; 'stale' for a render of a kind it does not accept (a full render where
-    only the public one passes). Call it on a file :func:`check_view` found stale."""
+    or full) that differs beyond them (its Feature rows changed since, or a hand edit: the two look alike); 'stale'
+    for a render of a kind it does not accept (a full render where only the public one passes). Call it on a file
+    :func:`check_view` found stale."""
     accepted = [want] + ([also] if also is not None else [])
     if masked(text) in [masked(x) for x in accepted]:
         return ""
-    return LAGS if (PUBLIC_MARK in text) in {PUBLIC_MARK in x for x in accepted} else "stale"
+    return LAGS if _public_kind(text) in {_public_kind(x) for x in accepted} else "stale"
 
 
 PUBLIC_STRICT = "public_strict"   # config.json features.public_strict: the owner's opt-in

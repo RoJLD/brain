@@ -449,7 +449,8 @@ repo's; another repo's is rendered into a checkout of it, then committed there b
 file with its own render, its fix naming the command for that repo. The store's own repo is compared exactly (`brain
 sync` renders it); another repo's file, whose render is a PR of its own and which a release renders again (`brain
 release prepare`), is compared with its coverage figures masked (`N % covered`): a refreshed coverage snapshot
-leaves it passing, and a file behind its Feature rows is P2 (it lags) rather than P0. A file that is not generated,
+leaves it passing, and a file that differs beyond them is P2 (behind its Feature rows, or edited by hand: the two look
+alike) rather than P0. A file that is not generated,
 or is a render of a kind its check does not accept, stays P0 (ruleset 14). A checkout that is a clone of a public repo (one
 of its git remotes is in `config.json` `public.repos`) gets the public render: a feature's `public_title` and
 `public_id` props stand for a title or an id that names the owner or a private project (`brain features set <id>
