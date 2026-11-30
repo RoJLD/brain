@@ -34,7 +34,7 @@ USAGE = """\
                         projects' formats: and migrations: declarations; --formats then runs their check: commands
                         (brain formats check, opt-in: never on a plain brain check). The stale worktrees and merged
                         branches line (brain tidy) is read from the last measure, cached with its age by brain tidy,
-                        refresh's tidy, the alerts pass (when 6 h old) and --hygiene, which measures it now; older
+                        refresh's tidy, the alerts pass (one project per pass, a line 6 h old) and --hygiene, which measures it now; older
                         than a day it says stale, never measured it says so: a plain check runs no git scan for it
   brain check --public [--repo DIR] [--remote NAME] [--history] [--engine] [--json]   before a push to a public repo
                         (config.json public.repos), at zero token: no denied term (public.deny, and the names derived

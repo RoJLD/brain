@@ -724,6 +724,7 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
             lines = apply_repo(rp, remote=remote, env=env)
             if any(ln.startswith("failed") for ln in lines):
                 failed = True
+            if not _all_done(lines):
                 failed_in.add(rp.project)
             print("\n".join(f"  {ln}" for ln in lines) or "  nothing to remove")
             left.append(replace(rp, steps=[s for s in rp.steps if not s.remove]))
@@ -776,7 +777,7 @@ def auto(p: projects.Project) -> list[str]:
             part = merged_part(rp)
             if not rp.error and part.steps:
                 done = apply_repo(part)
-                failed = failed or any(ln.startswith("failed") for ln in done)
+                failed = failed or not _all_done(done)
                 lines += [f"{rp.name}: {ln}" for ln in done]
                 rp = replace(rp, steps=[s for s in rp.steps if s not in part.steps])
             left.append(rp)
@@ -787,6 +788,12 @@ def auto(p: projects.Project) -> list[str]:
 
 
 # --- the hygiene line, cached (wi-brain-check-hygiene-cache) ------------------------------------------------------
+
+def _all_done(lines: list[str]) -> bool:
+    """Whether an apply removed every step it was given: a ``failed`` line, or a ``kept`` one (its re-check just
+    before the removal refused it), leaves something whose count the cache cannot tell."""
+    return not any(ln.startswith(("failed", "kept")) for ln in lines)
+
 
 HYGIENE_KEYS = ("worktrees", "branches", "pruned")
 HYGIENE_V = 1
@@ -801,10 +808,19 @@ def hygiene_file(project: str) -> Path:
     return paths.brain_home() / "cache" / "hygiene" / f"{safe}.json"
 
 
-def hygiene_write(project: str, n: dict, now: float | None = None) -> None:
-    """Cache ``project``'s hygiene counts with when they were measured (derived, local: losing the file costs one
-    measure). A file that cannot be written is left: brain check then says the line is not measured, or stale."""
-    rec = {"v": HYGIENE_V, "project": project, "at": time.time() if now is None else now,
+def hygiene_root(p: projects.Project) -> str:
+    """What a cached line was measured for besides the project's name: the main checkout of its root (a worktree
+    of the brain and its main checkout are one), else its root; two brains sharing a BRAIN_HOME with a project of the
+    same name each keep their own line."""
+    main = paths.main_checkout(p.root) if p.root.is_dir() else None
+    return os.path.normcase(os.path.abspath(str(main or p.root)))
+
+
+def hygiene_write(project: str, n: dict, now: float | None = None, root: str = "") -> None:
+    """Cache ``project``'s hygiene counts with when they were measured and for which ``root``
+    (:func:`hygiene_root`; derived, local: losing the file costs one measure). A file that cannot be written is left:
+    brain check then says the line is not measured, or stale."""
+    rec = {"v": HYGIENE_V, "project": project, "root": root, "at": time.time() if now is None else now,
            **{k: int(n.get(k) or 0) for k in HYGIENE_KEYS}}
     try:
         from .stateio import write_atomic
@@ -830,18 +846,20 @@ def hygiene_after(scope: list[projects.Project], plans: list[RepoPlan], failed: 
         if p.name in failed:
             hygiene_drop(p.name)
         else:
-            hygiene_write(p.name, _hygiene_counts([rp for rp in plans if rp.project == p.name]))
+            hygiene_write(p.name, _hygiene_counts([rp for rp in plans if rp.project == p.name]),
+                          root=hygiene_root(p))
 
 
-def hygiene_read(project: str, now: float | None = None) -> tuple[dict, float] | None:
+def hygiene_read(project: str, now: float | None = None, root: str | None = None) -> tuple[dict, float] | None:
     """(counts, age in seconds) of ``project``'s cached hygiene line, or None: no file, unreadable, another
-    version, another project's, the wrong shape, or dated in the future beyond HYGIENE_SKEW_S."""
+    version, another project's (or, given ``root``, measured for another checkout), the wrong shape, or dated in the
+    future beyond HYGIENE_SKEW_S."""
     try:
         rec = json.loads(hygiene_file(project).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(rec, dict) or type(rec.get("v")) is not int or rec["v"] != HYGIENE_V \
-            or rec.get("project") != project:
+            or rec.get("project") != project or (root is not None and rec.get("root") != root):
         return None
     at = rec.get("at")
     n = {k: rec.get(k) for k in HYGIENE_KEYS}
@@ -869,7 +887,7 @@ def _hygiene_counts(plans: list[RepoPlan]) -> dict:
 def hygiene_measure(p: projects.Project) -> dict:
     """``p``'s hygiene counts measured now (git, ~4 calls per worktree) and cached. Raises what plan raises."""
     n = _hygiene_counts(plan([p]))
-    hygiene_write(p.name, n)
+    hygiene_write(p.name, n, root=hygiene_root(p))
     return n
 
 
@@ -886,7 +904,7 @@ def hygiene(p: projects.Project, *, fresh: bool = False, now: float | None = Non
             return _hygiene_text(hygiene_measure(p))
         except Exception as exc:  # a hygiene line never fails a check
             return f"warning: brain tidy could not plan: {exc}"
-    got = hygiene_read(p.name, now)
+    got = hygiene_read(p.name, now, hygiene_root(p))
     if got is None:
         return "tidy: the worktree hygiene is not measured on this machine yet: brain check --hygiene (or brain tidy)"
     n, age = got
@@ -898,15 +916,25 @@ def hygiene(p: projects.Project, *, fresh: bool = False, now: float | None = Non
 
 
 def hygiene_refresh(scope: list[projects.Project], now: float | None = None) -> list[str]:
-    """The alerts pass's part: each project of ``scope`` on this machine whose cached line is missing or older than
-    HYGIENE_REFRESH_S measured again; one line per project that failed. Never raises."""
-    out = []
-    for p in scope:
-        got = hygiene_read(p.name, now) if p.root.is_dir() else None
-        if not p.root.is_dir() or (got is not None and got[1] < HYGIENE_REFRESH_S):
-            continue
+    """The alerts pass's part: ONE project of ``scope`` on this machine whose cached line is missing or older than
+    HYGIENE_REFRESH_S measured again, the missing first, then the oldest (a scan of ~99 worktrees takes ~45 s, and the
+    scheduled pass has its time limit: every project at once might never finish); a line when it failed. Never
+    raises."""
+    due = []
+    for i, p in enumerate(scope):
         try:
-            hygiene_measure(p)
-        except Exception as exc:  # noqa: BLE001 - one project's scan never stops the pass
-            out.append(f"{p.name}: the hygiene line could not be measured: {exc}")
-    return out
+            if not p.root.is_dir():
+                continue
+            got = hygiene_read(p.name, now, hygiene_root(p))
+        except Exception:  # noqa: BLE001 - a project that cannot be read is not due
+            continue
+        if got is None or got[1] >= HYGIENE_REFRESH_S:
+            due.append((float("inf") if got is None else got[1], -i, p))
+    if not due:
+        return []
+    p = max(due, key=lambda d: (d[0], d[1]))[2]
+    try:
+        hygiene_measure(p)
+    except Exception as exc:  # noqa: BLE001 - the scan never stops the pass
+        return [f"{p.name}: the hygiene line could not be measured: {exc}"]
+    return []

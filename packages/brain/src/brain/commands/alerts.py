@@ -29,8 +29,8 @@ USAGE = """\
                  the changes in $BRAIN_HOME/alerts (--dry-run: what it would send, nothing recorded); without its
                  channel's variable ($BRAIN_NTFY_TOPIC) it sends nothing and says so in one line; one pass at a
                  time per machine: a second one, while the first runs, is skipped (exit 0, one line on stderr);
-                 the pass (not --quick) also measures again each project's stale worktrees and merged branches line
-                 cached 6 h ago or more, the one brain check reads (brain tidy)
+                 the pass (not --quick) also measures again one project's stale worktrees and merged branches line
+                 (never measured first, then the oldest cached 6 h ago or more), the one brain check reads (brain tidy)
   brain alerts raise KEY [MESSAGE|-|@FILE] --level L [--task T] [--source S] [--code C] [--link URL]
   brain alerts resolve KEY [MESSAGE] [--level L]   a project's alert event (kind alert of the event schema) in
                  $BRAIN_HOME/ledger/alert-<yyyy-mm>.jsonl, what its writers call instead of a tracked alerts file
