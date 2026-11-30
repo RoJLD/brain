@@ -1162,11 +1162,45 @@ It shows per hook and category the runs, mean, p50, p95, p99 and max, the runs o
 `--kills`, a read of every transcript of the period); then the slow runs, slowest first, with their largest steps and
 the part no step accounts for (a wait for a processor or a disk under load, mostly: the prefilter alone, bash with no
 process started, reached 14 s). `--propose` computes a soft deadline per guard category: its p99 times 2, rounded
-up, within 5 to 30 s, for a category of 30 runs or more, with the runs it would have cut and the fail mode its leak
-risk asks (closed for `shell:commit`, `shell:push` and `remote-control`, the card for `archive`, open elsewhere),
-printed as the `config.json` shape it would take (`guards.deadlines`, `guards.deadline_fail`). No engine reads that
-key yet: the harness gives one timeout per hook entry, and how a per-category budget is enforced (the guard's own
-deadline, or hook entries split by their `if` conditions) is the owner's decision.
+up, within 5 to 27 s (the guard's ceiling, below), for a category of 30 runs or more, with the runs it would have cut
+and the fail mode its leak risk asks (closed for `shell:commit`, `shell:push` and `remote-control`, the card for
+`archive`, open elsewhere), printed as the `config.json` shape it would take (`guards.deadlines`,
+`guards.deadline_fail`), which the guard reads (« Soft deadline by category »).
+
+## Soft deadline by category
+
+The owner chose on 2026-11-29 (built by wi-brain-guard-soft-deadline) that the guard enforces a deadline per category itself, inside its one 30 s harness
+entry: only the guard can fail closed, a harness kill always lets the call through. `hooks.json` is unchanged.
+
+- **The clock** starts at guard.sh's first line (`BRAIN_HOOK_T0`, as the exec event's start), since Claude Code's
+  timeout runs from there. `brain.guards.main` judges the call in a worker thread and waits for it no longer than the
+  call's deadline; it re-reads the deadline once the worker knows the category (a shell call's is known after its
+  parse; until then the longest shell deadline holds, and a call not parsed in time counts as a commit).
+- **The deadlines**: `config.json guards.deadlines`, by category (`brain.guards.CATEGORIES`), else the engine's:
+  shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 25 s; `shell:git` and `shell:gh` fall back on
+  shell, `read`, `archive` and `remote-control` on tool. A value is held within 1 and 27 s.
+- **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
+  - closed for `shell:commit` and `shell:push`, whose secrets and public checks did not finish, and for a session's
+    Remote Control or permission mode: refused, « out of time, retry » (the next run is usually faster);
+  - ask for `archive_session`: the owner's card;
+  - open for every other call: it goes through, as a harness kill lets it, without waiting the 30 s.
+
+  `guards.deadline_fail` (by category or family: `open`, `ask`, `closed`) tightens a category, never loosens one: a
+  commit or a push always fails closed.
+- **The trace**: the guards ledger gets a line (guard `deadline`, check the category, decision `denied`, `asked` or
+  `passed`), the exec event keeps its category and gets the step `out-of-time` (the deadline that passed), and
+  `brain perf --categories` lists the run. guard.py then leaves at once, without waiting for the worker.
+- **guard.sh's backstop**: what the thread cannot bound (the interpreter's start, the imports, a stuck process) is
+  stopped by guard.sh at `BRAIN_GUARD_KILL_S` (28 s) after its first line, past the Python's 27 s ceiling and under
+  the harness's 30 s. A complete line the Python already wrote stands; otherwise guard.sh decides by the same fail
+  modes (a shell command that names git and commit or push, and a session's security settings, refused; archive the
+  card; the rest nothing) and writes its exec event with the category `out-of-time`. The Python runs in a process
+  substitution read with `read -t`: ~15 ms over a plain run on Windows.
+
+Cost on the hot path, measured in process (60-80 runs, alternating with main): an edit or a shell call within the
+noise (~1 ms: one more config.json read, a thread), a Read 2 ms. The values are recomputed after a week of 0.7.2
+events with `brain perf --categories --propose`; the ADR is revisited if the retries on commit or push exceed a few a
+week.
 
 ## Troubleshooting
 

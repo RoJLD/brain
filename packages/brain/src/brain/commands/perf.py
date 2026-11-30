@@ -45,7 +45,8 @@ def register(sub, ctx) -> None:
                                                          "under its tool call's category (reads every transcript of "
                                                          "the period)")
     pf.add_argument("--propose", action="store_true", help="with --categories: a soft deadline per guard category, "
-                                                           "p99 x 2 within 5-30 s, as config.json would hold it")
+                                                           "p99 x 2 within 5-27 s, as config.json guards.deadlines "
+                                                           "would hold it (the guard reads it)")
     pf.add_argument("--usage", action="store_true", help="command adoption instead: the CLI registry crossed with "
                                                          "the engine's exec ledger, the transcripts and the features "
                                                          "(brain.adoption)")

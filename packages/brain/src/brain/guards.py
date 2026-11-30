@@ -146,11 +146,25 @@ shell:push, shell:commit, shell:git, shell:gh, shell; guard.sh's own runs prefil
 the notes, the parts of 10 ms or more. :func:`category` gives the same from a payload alone, so brain perf
 --categories (brain.hooktiming) also files the runs Claude Code killed at the timeout, which write no event, from the
 transcript's tool call.
+
+Soft deadline by category (wi-brain-guard-soft-deadline, the owner's decision of 2026-11-29): Claude Code kills a guard at its hooks.json timeout (30 s), and a killed guard lets the call through unchecked.
+So :func:`main` judges the call in a worker thread and waits for it no longer than the call's deadline, counted from
+guard.sh's first line (BRAIN_HOOK_T0): config.json ``guards.deadlines`` by category, else DEADLINES (shell 17 s, edit
+5 s, tool 6 s, shell:commit and shell:push 25 s; shell:git and shell:gh read shell's, read, archive and remote-control
+tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. Out of time, the category's fail mode decides (DEADLINE_FAIL):
+closed for shell:commit and shell:push (refused: out of time, retry; the secrets and public checks did not finish) and
+for a session's security settings, ask for archive_session (the owner's card), open for every other call (it goes
+through, as a harness kill lets it); ``guards.deadline_fail`` may tighten a category (open to ask to closed), never
+loosen one. A shell call not yet parsed when its time runs out counts as a commit. The run is recorded in the guards
+ledger (guard ``deadline``, check its category) and its exec event gets the step ``out-of-time`` (its deadline).
+guard.sh adds the backstop for what the thread cannot bound (the interpreter's start, the imports): it stops the
+Python at 28 s and decides the same way.
 """
 
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import re
@@ -159,6 +173,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -4313,12 +4328,13 @@ def check_merge_stale(cmds: list[tuple[list[str], str]]) -> str | None:
 # --- the hook ----------------------------------------------------------------------------------------------------
 
 # The paths a call takes through the guard, its exec event's category (wi-brain-guard-timing-by-category): guard.sh's
-# own runs (prefilter: bash alone, no Python; cannot-run: no Python that imports brain), then guard.py's by tool, and a
+# own runs (prefilter: bash alone, no Python; cannot-run: no Python that imports brain; out-of-time: the Python stopped
+# at guard.sh's backstop), then guard.py's by tool, and a
 # shell call's by what it runs, the heaviest first: shell:push (the public stamp, the stale merge, the private-text
 # advice: git reads of the pushed commits), shell:commit (the secrets, markers and public checks on the staged index),
 # shell:git (another git that changes: the production and branch checks), shell:gh, shell (the parse and the tables).
-CATEGORIES = ("prefilter", "cannot-run", "edit", "read", "tool", "remote-control", "archive", "shell", "shell:gh",
-              "shell:git", "shell:commit", "shell:push")
+CATEGORIES = ("prefilter", "cannot-run", "out-of-time", "edit", "read", "tool", "remote-control", "archive", "shell",
+              "shell:gh", "shell:git", "shell:commit", "shell:push")
 SHELL_CATEGORIES = ("shell", "shell:gh", "shell:git", "shell:commit", "shell:push")   # by rank
 
 
@@ -4383,9 +4399,184 @@ def _tag_category(payload: dict) -> None:
     """The run's category from its payload (category), where refusals returns before its own tag (the floor unreadable
     or not locked); never raises."""
     try:
-        selftime.tag(category(payload))
+        _mark(category(payload))
     except Exception:  # noqa: BLE001 - a label never breaks the guard
         pass
+
+
+def _mark(cat: str) -> None:
+    """The run's category, given once the guard knows the path the call takes: its exec event's (brain.selftime.tag)
+    and its soft deadline's (the worker's _Clock, which main waits on; the first wins for both)."""
+    selftime.tag(cat)
+    clock = getattr(_local, "clock", None)
+    if clock is not None:
+        clock.mark(cat)
+
+
+# The soft deadline per category (the module docstring): seconds from guard.sh's first line, under the harness's 30 s
+DEADLINES = {"shell": 17.0, "edit": 5.0, "tool": 6.0, "shell:commit": 25.0, "shell:push": 25.0}
+DEADLINE_MIN_S = 1.0
+DEADLINE_MAX_S = 27.0    # under guard.sh's backstop (BRAIN_GUARD_KILL_S, 28 s) and hooks.json's timeout (30 s)
+# What a category does out of time; any other is open. brain perf --categories --propose prints the same
+# (brain.hooktiming); config.json guards.deadline_fail only tightens it (FAIL_RANK).
+DEADLINE_FAIL = {"shell:commit": "closed", "shell:push": "closed", "remote-control": "closed", "archive": "ask"}
+FAIL_RANK = {"open": 0, "ask": 1, "closed": 2}
+RECORD_WAIT_S = 1.0      # out of time, the guards ledger's line is waited for this long at most (its lock: 5 s)
+OUT_OF_TIME = False      # set by main when the deadline passed: guard.py then leaves without waiting for the worker
+_local = threading.local()   # the worker thread's _Clock (refusals' tags reach it through _mark)
+
+
+def _family(cat: str) -> str:
+    """The category whose deadline and fail mode ``cat`` falls back on: shell for a shell call's, else tool."""
+    return "shell" if cat.startswith("shell") else "tool"
+
+
+def _conf(guards_cfg: dict, key: str) -> dict:
+    v = guards_cfg.get(key) if isinstance(guards_cfg, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def deadline(cat: str, guards_cfg: dict | None = None) -> float:
+    """The soft deadline of the category ``cat`` in seconds: config.json guards.deadlines[cat], else DEADLINES[cat],
+    else the same for its family (_family); within DEADLINE_MIN_S and DEADLINE_MAX_S. A value that is not a positive
+    number is skipped."""
+    conf = _conf(guards_cfg or {}, "deadlines")
+    for key in dict.fromkeys((cat, _family(cat))):
+        for table in (conf, DEADLINES):
+            v = table.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                return float(min(max(v, DEADLINE_MIN_S), DEADLINE_MAX_S))
+    return DEADLINES["tool"]
+
+
+def _is_shell(payload: dict) -> bool:
+    tool = str(payload.get("tool_name") or "")
+    return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
+
+
+def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = None) -> str:
+    """What a call does when its deadline passes: closed (refused), ask (the owner's card) or open (it goes through).
+    Closed for a call not read yet, a session's security settings and a shell call not parsed yet (it may be a
+    commit); else DEADLINE_FAIL's, tightened (never loosened) by config.json guards.deadline_fail for the category or
+    its family."""
+    if not isinstance(payload, dict):
+        return "closed"
+    tool = str(payload.get("tool_name") or "")
+    inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    if RC_TOOL.match(tool) or session_setting(tool, inp):
+        return "closed"
+    if not cat:
+        return "closed" if _is_shell(payload) else "open"
+    mode = DEADLINE_FAIL.get(cat, "open")
+    conf = _conf(guards_cfg or {}, "deadline_fail")
+    for key in dict.fromkeys((cat, _family(cat))):
+        if FAIL_RANK.get(conf.get(key), -1) > FAIL_RANK[mode]:
+            mode = conf[key]
+    return mode
+
+
+class _Clock:
+    """One guard run's soft deadline: when it started (guard.sh's first line, else now), the payload and category
+    its worker found, the worker's output and whether it is done. main waits on it (wait); the worker tells it
+    (publish, mark, run's end)."""
+
+    def __init__(self, guards_cfg: dict):
+        self.start = selftime.hook_t0() or time.time()
+        self.conf = guards_cfg
+        self.payload: dict | None = None
+        self.category: str | None = None
+        self.done = False
+        self.out = io.StringIO()
+        self._cond = threading.Condition()
+
+    def run(self, stdin) -> None:
+        _local.clock = self
+        try:
+            _judge(stdin, self.out)
+        finally:
+            with self._cond:
+                self.done = True
+                self._cond.notify_all()
+
+    def publish(self, payload: dict) -> None:
+        """The call read; a call that is not a shell call has its category from its tool alone."""
+        try:
+            cat = None if _is_shell(payload) else category(payload)
+        except Exception:  # noqa: BLE001 - a label never breaks the guard (fail_mode reads the tool again)
+            cat = None
+        with self._cond:
+            self.payload = payload
+            self.category = self.category or cat
+            self._cond.notify_all()
+
+    def mark(self, cat: str) -> None:
+        with self._cond:
+            if not self.category and cat:
+                self.category = cat
+                self._cond.notify_all()
+
+    def limit(self) -> float:
+        """The deadline as known now: the category's; a shell call not parsed yet, the longest of the shell's; a call
+        not read yet, DEADLINE_MAX_S."""
+        if self.category:
+            return deadline(self.category, self.conf)
+        if self.payload is not None and _is_shell(self.payload):
+            return max(deadline(c, self.conf) for c in SHELL_CATEGORIES)
+        return DEADLINE_MAX_S
+
+    def wait(self) -> bool:
+        """Whether the worker finished within the deadline (re-read each time the worker says more)."""
+        with self._cond:
+            while not self.done:
+                left = self.start + self.limit() - time.time()
+                if left <= 0:
+                    return False
+                self._cond.wait(left)
+            return True
+
+
+def _out_of_time(clock: _Clock, cfg, stdout) -> int:
+    """The decision of a call whose deadline passed, by its fail mode: a refusal, the owner's card or nothing (the call
+    goes through); then the guards ledger's line (waited RECORD_WAIT_S at most) and the exec event's step."""
+    global OUT_OF_TIME
+    OUT_OF_TIME = True
+    with clock._cond:
+        cat, payload, limit = clock.category, clock.payload, clock.limit()
+    mode = fail_mode(cat, payload, clock.conf)
+    try:
+        plugin, owner = config.claude(cfg)["plugin"], config.owner(cfg)
+    except Exception:  # noqa: BLE001
+        plugin, owner = "brain", "the owner"
+    what = cat or ("shell" if isinstance(payload, dict) and _is_shell(payload) else "unread")
+    took = f"its checks of this {what} call took more than its {limit:g} s deadline (config.json guards.deadlines)"
+    if mode == "closed":
+        reason = (f"{plugin} guard: out of time, retry: {took}, and a {what} call is not let through unchecked. Retry "
+                  "it: the next run is usually faster (brain perf --categories shows the slow runs).")
+        _emit(stdout, "deny", reason)
+    elif mode == "ask":
+        reason = f"{plugin} guard: out of time: {took}, so the call is left to {owner}'s approval."
+        _emit(stdout, "ask", reason)
+    else:
+        reason = f"{plugin} guard: out of time: {took}; the call goes through unchecked, as a harness kill would."
+    try:
+        (stdout or sys.stdout).flush()
+    except Exception:  # noqa: BLE001
+        pass
+    selftime.step("out-of-time", limit)
+    if isinstance(payload, dict):
+        rec = threading.Thread(target=_record_quietly, args=(payload, "deadline", what,
+                                                              {"closed": "denied", "ask": "asked"}.get(mode, "passed"),
+                                                              reason), daemon=True)
+        rec.start()
+        rec.join(RECORD_WAIT_S)
+    return 0
+
+
+def _record_quietly(payload: dict, guard: str, check: str, decision: str, reason: str) -> None:
+    try:
+        _record(payload, guard, check, decision, reason)
+    except Exception as exc:  # noqa: BLE001
+        _log(guard, exc)
 
 
 def refusals(payload: dict, strict: bool = False):
@@ -4402,7 +4593,7 @@ def refusals(payload: dict, strict: bool = False):
         cwd = _path(inp["cwd"], cwd) if isinstance(inp.get("cwd"), str) and inp["cwd"] else cwd
     from . import tokenguard   # the machine's IPC token (wi-brain-ipc-token-read-guard); it imports this module
     if tool in tokenguard.READ_TOOLS:   # Read and Grep: the token check alone, before the floor (which never sees them)
-        selftime.tag("read")
+        _mark("read")
         yield from _token(lambda: tokenguard.check(tool, inp, cwd), strict)   # on under its key, the MCP server's too
         return
     t = time.perf_counter()
@@ -4432,7 +4623,7 @@ def refusals(payload: dict, strict: bool = False):
     else:
         floorguard = None
     if tool in EDIT_TOOLS:
-        selftime.tag("edit")
+        _mark("edit")
         t = time.perf_counter()
         reason = None if only else check_production(tool, inp, [], cwd)
         _step("production:edit", t)
@@ -4452,7 +4643,7 @@ def refusals(payload: dict, strict: bool = False):
         yield from _token(lambda: tokenguard.check(tool, inp, cwd), strict)   # under its key, whatever the floor
         return
     if SCHEDULED_TOOL.match(tool) or session_setting(tool, inp):
-        selftime.tag("tool")
+        _mark("tool")
         t = time.perf_counter()
         hit = check_owner(tool, inp, [], cwd)
         _step("owner", t)
@@ -4461,13 +4652,13 @@ def refusals(payload: dict, strict: bool = False):
         return
     command = (inp.get("command") or "") if tool in SHELL_TOOLS else ""
     if not command:
-        selftime.tag("shell" if tool in SHELL_TOOLS else "tool")
+        _mark("shell" if tool in SHELL_TOOLS else "tool")
         return
     powershell = tool == "PowerShell"
     t = time.perf_counter()
     cmds = calls(command, cwd, powershell)
     _step("parse", t)
-    selftime.tag(shell_category(cmds))
+    _mark(shell_category(cmds))
     shell = "ps" if powershell else "bash"
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
                                                                         anchor and anchor.file)),
@@ -4648,14 +4839,40 @@ def request_title(request: dict) -> str:
 
 
 def main(stdin=None, stdout=None) -> int:
+    """The PreToolUse hook: the call on ``stdin`` judged (_judge) in a worker thread within its soft deadline (the
+    module docstring); its output, or out of time the category's fail mode (_out_of_time), on ``stdout``. Never
+    raises; 0."""
+    global OUT_OF_TIME
+    OUT_OF_TIME = False
+    try:
+        cfg = config.load()   # the deadlines; an unreadable config.json leaves the defaults (the worker judges it)
+        guards_cfg = cfg.get("guards") or {}
+    except Exception:  # noqa: BLE001
+        cfg, guards_cfg = None, {}
+    clock = _Clock(guards_cfg if isinstance(guards_cfg, dict) else {})
+    try:
+        threading.Thread(target=clock.run, args=(stdin,), name="brain-guard", daemon=True).start()
+    except Exception:  # noqa: BLE001 - no thread to be had: judged here, unbounded, as before
+        return _judge(stdin, stdout)
+    if clock.wait():
+        (stdout or sys.stdout).write(clock.out.getvalue())
+        return 0
+    return _out_of_time(clock, cfg, stdout)
+
+
+def _judge(stdin=None, stdout=None) -> int:
+    """The call judged: its refusal, card or notes on ``stdout`` (main's worker buffer). Never raises."""
     payload = None
     try:
         payload = midsession.read_payload(stdin)   # UTF-8 bytes, whatever the console's codepage
+        clock = getattr(_local, "clock", None)
+        if clock is not None:
+            clock.publish(payload)
         ok = allowed()
         mode = payload.get("permission_mode")
         rc_why, case, rc_level = "", None, None
         if RC_TOOL.match(str(payload.get("tool_name") or "")):
-            selftime.tag("remote-control")
+            _mark("remote-control")
             try:
                 t = time.perf_counter()
                 case, rc_why = remote_control(payload)
@@ -4677,7 +4894,7 @@ def main(stdin=None, stdout=None) -> int:
         is_archive, archive_case, archive_why = ARCHIVE_TOOL.match(str(payload.get("tool_name") or "")), None, ""
         arc_level = None
         if is_archive:
-            selftime.tag("archive")
+            _mark("archive")
             try:
                 t = time.perf_counter()
                 archive_case, archive_why = archive(payload)

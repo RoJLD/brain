@@ -6,6 +6,9 @@
 # call goes through, except where a leak is possible (COMPAT-4, wi-brain-guards-fail-closed): when no Python is found,
 # or the one found cannot run guard.py (it cannot import brain: a broken or missing venv), a shell command that names
 # git and commit or push is refused (commits_or_pushes), the reason naming the fix (brain update, the installer).
+# The Python judges within a soft deadline per category (brain/guards.py, wi-brain-guard-soft-deadline); this script
+# stops it at BRAIN_GUARD_KILL_S (28 s), before hooks.json's 30 s kill lets the call through, and decides by the same
+# fail modes (run_guard, out_of_time).
 
 # needs_python KIND JSON: whether the guards have anything to read. A shell command that names neither gh, nor git
 # but to read (git [-C DIR | --no-pager | -P] SUB, SUB in brain/guards.py's GIT_READS, without --output or a pager
@@ -142,6 +145,57 @@ session_tool() {
   fi
 }
 
+# out_of_time KIND JSON SECONDS: the backstop's decision when guard.py did not finish in time (run_guard), the fail
+# modes of brain/guards.py's soft deadlines (DEADLINE_FAIL, wi-brain-guard-soft-deadline): a session's Remote Control
+# and permission mode, and a shell command that names git and commit or push (commits_or_pushes), are refused (out of
+# time, retry); archive_session asks the owner's card; any other call gets nothing and goes through, as a harness kill
+# lets it. One JSON line on stdout, or nothing.
+out_of_time() {
+  local settings='"tool_name"[[:space:]]*:[[:space:]]*"mcp__[^"]*__set_(remote_control|session_permission_mode)"'
+  local archive='"tool_name"[[:space:]]*:[[:space:]]*"mcp__ccd_session_mgmt__archive_session"'
+  local took="the guard did not finish within ${3}s (guard.sh's backstop, BRAIN_GUARD_KILL_S)"
+  if [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
+  elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || commits_or_pushes "$1" "$2"; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
+  fi
+  return 0
+}
+
+# run_guard KIND: guard.py on the hook's JSON ($input), its output printed and its status returned; stopped at the
+# backstop (wi-brain-guard-soft-deadline): BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
+# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 27 s), for
+# what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
+# (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
+# Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).
+timed_out=
+run_guard() {
+  local fd pid out= st left t kill_s=${BRAIN_GUARD_KILL_S:-28}
+  [[ $kill_s =~ ^[0-9]+$ ]] || kill_s=28
+  : "${brain_t0:=$EPOCHREALTIME}"  # set by common.sh; its own start when common.sh could not be read
+  if ! exec {fd}< <(exec 2>/dev/null; BRAIN_HOOK_T0=$brain_t0 exec "$brain_py" -X utf8 -I "$root/hooks/guard.py" "$1" <<<"$input"); then
+    BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/guard.py" "$1" <<<"$input" 2>/dev/null  # unbounded, as before
+    return
+  fi
+  pid=$!
+  left=${EPOCHREALTIME//[.,]/}
+  left=$((kill_s * 1000000 - (10#$left - 10#${brain_t0//[.,]/})))
+  [ "$left" -gt 1000 ] || left=1000
+  printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
+  IFS= read -r -d '' -t "$t" -u "$fd" out
+  st=$?
+  if [ "$st" -gt 128 ]; then
+    timed_out=1
+    kill "$pid" 2>/dev/null  # not waited for: the decision goes out now
+    exec {fd}<&-
+    if [[ $out == *$'\n' ]]; then printf '%s' "$out"; else out_of_time "$1" "$input" "$kill_s"; fi
+    return 0
+  fi
+  exec {fd}<&-
+  printf '%s' "$out"
+  wait "$pid"
+}
+
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 # A locked machine (brain floor lock) runs the guard's system copy from Claude Code's managed settings, whose
 # allowManagedHooksOnly keeps this plugin hook from running at all; where they are not in force (an HKLM policy or
@@ -183,7 +237,11 @@ may_run() {
   ! floor_on
 }
 brain_py=
-brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && may_run && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/guard.py" "${1:-}" <<<"$input" 2>/dev/null && exit 0
+if brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && may_run; then
+  run_guard "${1:-}" && { [ -n "$timed_out" ] && selftime_bash "hook guard ${1:-} [out of time]" 0 out-of-time; exit 0; }
+else
+  false
+fi
 rc=$?  # the failed step's status: Python's own when it ran (a run killed under it, which bash outlived, is not 1)
 [ "$rc" -gt 0 ] 2>/dev/null || rc=1
 # here no Python was found, or the one found failed: guard.py's main never fails, so it could not import brain
