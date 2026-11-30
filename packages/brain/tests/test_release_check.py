@@ -1281,7 +1281,7 @@ def test_1_0_0_itself_is_judged_by_the_policy_before_1_0(repo, capsys):
 
 def test_the_release_page_writes_the_policy_after_1_0():
     page = (ROOT / "docs" / "release.md").read_text(encoding="utf-8")
-    after = page.split("### After 1.0", 1)[1].split("\n### ", 1)[0].split("\n## ", 1)[0]
+    after = " ".join(page.split("### After 1.0", 1)[1].split("\n### ", 1)[0].split("\n## ", 1)[0].split())
     for needed in ("ROAD-5", "`X.0.0`", "`X.Y.0`", "`X.Y.Z`", "node type", "optional key", "new format",
                    "brain schema diff", "errs towards a major", "PyYAML"):
         assert needed in after, needed
