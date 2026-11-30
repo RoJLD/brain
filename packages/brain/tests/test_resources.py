@@ -511,6 +511,55 @@ def test_with_psutil_a_hooks_cli_is_its_own_row_and_never_takes_its_parents_sess
     assert sum(p["tokens_today"] for p in doc["projects"]) == 5000 + 700   # each session's tokens once
 
 
+class FakePsutilMap(FakePsutil):
+    """A psutil with the one-snapshot parent map (wi-brain-resources-ppid-snapshot): with it, process_iter is never
+    asked a process's ppid; a map that fails falls back to asking each one."""
+
+    def __init__(self, procs, parents=None, fails=False):
+        super().__init__(procs)
+        self.parents = {p.pid: p.info["ppid"] for p in procs} if parents is None else parents
+        self.fails = fails
+
+    def _ppid_map(self):
+        if self.fails:
+            raise OSError("no snapshot")
+        return dict(self.parents)
+
+    def process_iter(self, attrs):
+        assert attrs == (["pid", "ppid", "name"] if self.fails else ["pid", "name"])
+        return iter(self.procs)
+
+
+def _shape(ps):
+    table, children = resources._table(ps)
+    return {pid: (t["ppid"], t["name"]) for pid, t in table.items()}, {k: sorted(v) for k, v in children.items()}
+
+
+def test_the_process_tree_reads_one_parent_map_as_it_read_each_process(tmp_path):
+    procs = _machine(tmp_path)
+    assert _shape(FakePsutilMap(procs)) == _shape(FakePsutil(procs))
+    assert _shape(FakePsutilMap(procs, fails=True)) == _shape(FakePsutil(procs))   # the fallback
+
+
+def test_the_parent_map_is_what_the_tree_is_built_from(tmp_path):
+    procs = _machine(tmp_path)
+    parents = {p.pid: p.info["ppid"] for p in procs if p.pid != 13}   # 13 started after the map
+    parents[11] = 1   # the map's answer wins over a ppid the process would give
+    table, children = _shape(FakePsutilMap(procs, parents=parents))
+    assert table[13] == (None, "python.exe") and 13 not in children.get(12, [])
+    assert 11 in children[1] and 11 not in children.get(10, [])
+
+
+def test_a_psutil_without_the_map_or_with_a_strange_one_asks_each_process(tmp_path):
+    assert resources._parents(FakePsutil([])) is None
+
+    class Odd(FakePsutil):
+        def _ppid_map(self):
+            return [(1, 0)]   # not a mapping
+    assert resources._parents(Odd([])) is None
+    assert resources._parents(FakePsutilMap([], parents={4: 1})) == {4: 1}
+
+
 def test_a_cli_whose_folder_two_sessions_hold_or_whose_flags_only_fork_is_said_unknown():
     a = {"cliSessionId": CLI_A, "cwd": "/w/x"}
     b = {"cliSessionId": CLI_B, "cwd": "/w/x"}

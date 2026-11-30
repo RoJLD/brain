@@ -657,13 +657,31 @@ def scoped(doc: dict, project: str) -> dict:
             "containers": {**cont, "rows": [c for c in cont.get("rows", []) if c.get("project") == project]}}
 
 
+def _parents(ps) -> dict[int, int] | None:
+    """Every process's parent from one snapshot ({pid: ppid}, psutil's ``_ppid_map``: 0.025 s for 520 processes on
+    Windows, where asking each process its ppid took 11 s; wi-brain-resources-ppid-snapshot), or None when this
+    psutil has none or it fails: then each process is asked."""
+    fn = getattr(ps, "_ppid_map", None)
+    if not callable(fn):
+        return None
+    try:
+        got = fn()
+    except Exception:  # noqa: BLE001 - a private helper of psutil's: any failure falls back to asking each process
+        return None
+    return got if isinstance(got, dict) else None
+
+
 def _table(ps) -> tuple[dict[int, dict], dict[int, list[int]]]:
-    """Every process ({pid: {p, ppid, name}}) and each one's children, from one process_iter."""
+    """Every process ({pid: {p, ppid, name}}) and each one's children, from one process_iter and one parent map
+    (:func:`_parents`; without it, process_iter asks each process its ppid). A process started after the map has
+    no parent here, as one whose ppid cannot be read."""
+    parents = _parents(ps)
     table: dict[int, dict] = {}
-    for p in ps.process_iter(["pid", "ppid", "name"]):
+    for p in ps.process_iter(["pid", "name"] if parents is not None else ["pid", "ppid", "name"]):
         info = p.info
         if info.get("pid") is not None:
-            table[info["pid"]] = {"p": p, "ppid": info.get("ppid"), "name": str(info.get("name") or "")}
+            ppid = parents.get(info["pid"]) if parents is not None else info.get("ppid")
+            table[info["pid"]] = {"p": p, "ppid": ppid, "name": str(info.get("name") or "")}
     children: dict[int, list[int]] = collections.defaultdict(list)
     for pid, t in table.items():
         if t["ppid"] in table and t["ppid"] != pid:

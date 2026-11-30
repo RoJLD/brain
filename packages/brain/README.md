@@ -24,7 +24,9 @@ What it does, every command reading files and git, never a model:
   part of `brain tidy`'s plan: the stale worktrees on a merged branch, the merged local branches, never origin's, an
   unmerged branch, a dirty, locked or leased worktree, one holding files git ignores and would delete with it (a
   `.env`, data: named; `brain tidy --apply` keeps it too, `--include-ignored` removes it with them) or the current
-  folder; `--no-tidy` skips it once), and written
+  folder; `--no-tidy` skips it once; check's line of the stale worktrees and merged branches is read from the last
+  measure, cached with its age by `brain tidy`, this tidy, the alerts pass and `brain check --hygiene`, which
+  measures it now: a check runs no git scan for it and says when the line is a day old or not measured), and written
   once on the default branch after each merge by one writer (`brain views --write`;
   a branch need not commit them, the default branch's check warns of a stale one, fails under `config.json`
   `views.strict`: [`docs/views.md`](docs/views.md));
@@ -1852,6 +1854,8 @@ brain --project lab resources        # that project's sessions and containers
   that spent tokens today without a live CLI here is listed too. The median CLI tree is « one more session ».
 - **the brain commands and the suites** running, each once (a brain command's launcher and the venv's Python under
   it, a pytest run and its xdist workers: the top process holds the tree).
+- the process tree comes from one snapshot of every process's parent (psutil's `_ppid_map`: 0.03 s for 550
+  processes on Windows, where asking each one took 8 to 11 s), else each process is asked its parent.
 - **the containers**: `docker stats --no-stream`, bounded to 8 s, each container tied to the stack that declares it
   (its `index.container`; for a stack whose start runs `docker compose ... up`, its Compose project: `-p`, the
   `name:` of its `-f` files or of its folder's compose file, else its folder's name, then a bundle component's

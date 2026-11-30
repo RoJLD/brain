@@ -32,7 +32,10 @@ USAGE = """\
                         --all, a warning in a brain's own root without it); at a root several projects share, each
                         one's stores (the root's own checks are its owner's). The registry's check judges the
                         projects' formats: and migrations: declarations; --formats then runs their check: commands
-                        (brain formats check, opt-in: never on a plain brain check)
+                        (brain formats check, opt-in: never on a plain brain check). The stale worktrees and merged
+                        branches line (brain tidy) is read from the last measure, cached with its age by brain tidy,
+                        refresh's tidy, the alerts pass (when 6 h old) and --hygiene, which measures it now; older
+                        than a day it says stale, never measured it says so: a plain check runs no git scan for it
   brain check --public [--repo DIR] [--remote NAME] [--history] [--engine] [--json]   before a push to a public repo
                         (config.json public.repos), at zero token: no denied term (public.deny, and the names derived
                         from the brain's registries: public.derive, brain.denylist), secret, e-mail or home
@@ -89,6 +92,10 @@ def register(sub, ctx) -> None:
                                                        "the edges between stores (one to an id in no store: an error)")
     ck.add_argument("--formats", action="store_true", help="then run the projects' format checks (projects.yaml "
                                                            "formats: check:, as brain formats check does): opt-in")
+    ck.add_argument("--hygiene", action="store_true", help="measure the stale worktrees and merged branches line "
+                                                           "now (brain tidy's git scan) and cache it; without it, "
+                                                           "the line cached by brain tidy, refresh, a check "
+                                                           "--hygiene or the alerts pass, with its age")
     ck.add_argument("--public", action="store_true", help="before a push to a public repo: no private term, secret, "
                                                           "personal data, data file or domain pattern (brain.public)")
     ck.add_argument("--repo", help="--public: the checkout to check (default: --root, else the current folder)")

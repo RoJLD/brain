@@ -28,7 +28,9 @@ USAGE = """\
                  ones at info) and records
                  the changes in $BRAIN_HOME/alerts (--dry-run: what it would send, nothing recorded); without its
                  channel's variable ($BRAIN_NTFY_TOPIC) it sends nothing and says so in one line; one pass at a
-                 time per machine: a second one, while the first runs, is skipped (exit 0, one line on stderr)
+                 time per machine: a second one, while the first runs, is skipped (exit 0, one line on stderr);
+                 the pass (not --quick) also measures again each project's stale worktrees and merged branches line
+                 cached 6 h ago or more, the one brain check reads (brain tidy)
   brain alerts raise KEY [MESSAGE|-|@FILE] --level L [--task T] [--source S] [--code C] [--link URL]
   brain alerts resolve KEY [MESSAGE] [--level L]   a project's alert event (kind alert of the event schema) in
                  $BRAIN_HOME/ledger/alert-<yyyy-mm>.jsonl, what its writers call instead of a tracked alerts file
@@ -68,6 +70,10 @@ def cmd_alerts(args, root: Path) -> int:
 def _report(args, root: Path, scope: list) -> int:
     data = alerts.run(scope, quick=args.quick, root=root)
     sent = alerts.notify_pass(data, {p.name: p for p in scope}, dry_run=args.dry_run) if args.notify else None
+    if args.notify and not args.dry_run and not args.quick:   # brain check's hygiene line (wi-brain-check-hygiene-cache)
+        from .. import tidy   # here: the scheduled pass alone needs it
+        for line in tidy.hygiene_refresh(scope):
+            print(f"warning: {line}", file=sys.stderr)
     if args.json:
         print(json.dumps({**data, **({"notify": sent} if sent is not None else {})}, ensure_ascii=False, indent=1,
                          sort_keys=True))

@@ -129,15 +129,27 @@ def _people(cfg: config.Config) -> list[str]:
     return out
 
 
+_TOP: dict[str, Path] = {}   # folder -> the top of its checkout, for this process (wi-brain-git-toplevel-memo)
+
+
 def _top(d: Path) -> Path | None:
-    """The top folder of the git checkout ``d`` is in, or None (not a repo, git missing)."""
+    """The top folder of the git checkout ``d`` is in, or None (not a repo, git missing). An answer is kept for the
+    process, as brain.paths.main_checkout keeps its own (brain check asked git 50 times for the same few folders);
+    None is not, so a repo made later is seen."""
+    import os
     import subprocess
+    key = os.path.normcase(os.path.abspath(str(d)))
+    if key in _TOP:
+        return _TOP[key]
     try:
         out = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                              timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
-    return Path(out).resolve() if out else None
+    if not out:
+        return None
+    _TOP[key] = Path(out).resolve()
+    return _TOP[key]
 
 
 def _own_root(root: Path, cfg: config.Config) -> bool:
