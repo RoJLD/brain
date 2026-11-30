@@ -67,7 +67,7 @@ store of its own linked by `<project>:<id>` references). The catalogue holds the
 | Layer | Types | Mode |
 |---|---|---|
 | `work` | WorkItem, Milestone, Spec | written |
-| `decisions` | ADR | generated (the ADR log) |
+| `decisions` (v2) | ADR, Assumption | generated (the ADR log); the premises written (`rests_on`, `revisit_when`, `affects`: `brain decision premise`, `packages/brain/docs/premises.md`) |
 | `records` | DDR, Session, Action | generated (`brain sync`, records/) |
 | `lessons` | Lesson | written |
 | `ideas` | Idea | written |
@@ -98,6 +98,7 @@ layers open to any typology at any stage.
 research_graph layers                                   # the catalogue; * marks the --store's layers
 research_graph layers show research                     # one layer: types, edges and endpoints, commands, checks
 research_graph layers compose records research --owner "Your name"   # the schema.yaml they make
+research_graph --store notes/graph layers upgrade decisions          # a layer moved to the catalogue's version: a plan
 research_graph --store notes/graph layers add research  # the plan: a diff of schema.yaml
 research_graph --store notes/graph layers add research --write
 research_graph --store notes/graph layers propose --typology research --stage explore
@@ -164,7 +165,7 @@ with it.
 | Command | What it does |
 |---|---|
 | `init [--owner NAME] [--examples] [--layers A,B]` | A new store from the templates (above); `--layers` composes its schema from the catalogue's layers. |
-| `layers [show NAME \| compose NAMES \| add NAMES [--write] \| propose --typology T --stage S]` | Graph templates as layers (above): the catalogue and the store's layers, one layer, a composed schema, adding layers by a plan, the layers a stage proposes. `--json` on the list and `show`. |
+| `layers [show NAME \| compose NAMES \| add NAMES [--write] \| upgrade NAMES [--write] \| propose --typology T --stage S]` | Graph templates as layers (above): the catalogue and the store's layers, one layer, a composed schema, adding layers by a plan, upgrading a layer the store holds to the catalogue's version by a plan (what the newer version adds, appended; the store's own types in it kept; nothing removed), the layers a stage proposes. `--json` on the list and `show`. |
 | `build` | Load and validate the store (with its overlays). |
 | `check [--repo-path NAME=PATH ...]` | Coverage (a node per dated heading of the decision logs, anchors that resolve), wiring, code-layer structure and edge endpoints (when the schema declares them); advisories (consistency, stale generated views). An anchor of another repo's node resolves in the checkout `--repo-path` gives for it; without one it is not checked (an advisory). Exit 1 on a problem. |
 | `sync [--write]` | Derive decision stubs from `notes/decisions.md` (ADR) and `notes/scientific_decisions.md` (SDR), experiment, hypothesis, verdict, sweep and exploration stubs from `experiments/` and `results/`, and the lineage edges; print them, or write `nodes/_generated_*.yaml` and the auto-derived block of `edges.yaml`. |

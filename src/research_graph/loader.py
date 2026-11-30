@@ -7,7 +7,7 @@ from pathlib import Path
 import networkx as nx
 import yaml
 
-from . import yamlio
+from . import premises, yamlio
 from .model import FOREIGN
 from .schema import Schema, load_schema
 
@@ -78,12 +78,24 @@ def _add_edges(g: nx.DiGraph, raw_edges: list, schema: Schema, seen: set[str], f
             continue
         s, d, et = re_.get("from"), re_.get("to"), re_.get("type")
         problems = _edge_problems(s, d, et, schema, seen, foreign)
+        missing = [f"{end} {nid!r}" for end, nid in (("source", s), ("target", d)) if nid not in seen
+                   and nid not in foreign]
+        if premises.is_premise(et) and et in schema.edge_types and problems and missing:
+            # a premise whose end is gone (a regenerated node): set aside, refused by check by name (premises)
+            premises.set_aside(g, s, d, et, re_.get("props"), missing)
+            continue
         errors += problems
         if problems:
             continue
         for end in (s, d):
             if end not in seen and end not in g:
                 _foreign_node(g, end, foreign[end])
+        if premises.is_premise(et):   # kept in the table; in the DiGraph only when its pair is free
+            premises.record(g, s, d, et, re_.get("props", {}))
+            continue
+        if g.has_edge(s, d) and premises.is_premise(g.edges[s, d]["type"]):
+            g.add_edge(s, d, type=et, props=re_.get("props", {}))   # the premise stays in its table
+            continue
         if g.has_edge(s, d):
             # A DiGraph keeps one edge per node pair: the later edge replaces the earlier one.
             g.graph.setdefault("collapsed_edges", []).append(

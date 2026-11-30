@@ -23,6 +23,8 @@ from pathlib import Path
 from . import notes
 
 GENERATED_PREFIX = "_generated_"
+# the decision premises (the decisions layer v2, research_graph.premises): they do not take a node pair's one edge
+PREMISE_EDGES = ("rests_on", "revisit_when", "affects")
 NODE_KEYS = ("id", "type", "status", "title", "level", "repo", "anchor", "props")
 _PLAIN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-/]*$")
 _RESERVED = {"true", "false", "yes", "no", "on", "off", "null", "y", "n"}
@@ -177,6 +179,8 @@ def _open_list(text: str) -> str:
 
 def _write_checked(path: Path, text: str, expect: list, nl: str = "\n") -> None:
     got = load_yaml(text)
+    if got is None and expect == []:   # the last entry removed: a file of comments only reads as an empty list
+        got = []
     if got != expect:
         raise GraphError(f"{path}: the edit would change more than the target node; nothing written")
     notes.write(path, text, nl)
@@ -293,7 +297,8 @@ def _check_ends(index: dict, src: str, dst: str, pending, foreign) -> None:
 def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/work.yaml",
          today: str | None = None, pending: set[str] | frozenset = frozenset(), via: str = "brain item link",
          props: dict | None = None, foreign: dict | frozenset = frozenset()) -> dict:
-    """Append one edge between two existing nodes, unless the pair is already linked (one edge per pair).
+    """Append one edge between two existing nodes, unless the pair is already linked (one edge per pair; a premise
+    edge, :data:`PREMISE_EDGES`, neither takes the pair nor is refused by another type on it: brain.premises).
     ``pending``: ids the next sync generates (an ADR just appended to its log), accepted as endpoints. ``props``: the
     edge's props (an enforced_by edge's scope). ``foreign``: other stores' ids (brain.crossstore.registry_ids),
     accepted as one end, the other being the store's own."""
@@ -303,7 +308,7 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
     files = [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]
     for f in files:
         for e in load_yaml_list(f):
-            if isinstance(e, dict) and (e.get("from"), e.get("to")) == (src, dst):
+            if isinstance(e, dict) and (e.get("from"), e.get("to")) == (src, dst) and _same_slot(e.get("type"), etype):
                 raise GraphError(f"{src} -> {dst}: already linked ({e.get('type')}) in {f.name}")
     edge = {"from": src, "to": dst, "type": etype}
     if props:
@@ -312,14 +317,23 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
     return edge
 
 
-def unlink(store: Path, src: str, dst: str) -> tuple[dict, Path]:
+def _same_slot(have, want) -> bool:
+    """Two edge types that compete for a node pair's one edge: two non-premise types, or the same premise type."""
+    if have in PREMISE_EDGES or want in PREMISE_EDGES:
+        return have == want
+    return True
+
+
+def unlink(store: Path, src: str, dst: str, etype: str | None = None) -> tuple[dict, Path]:
     """Remove the curated edge between two nodes (one edge per pair; a generated file is never edited), and the
-    ``# <day>: <id> (<command>)`` line above it when nothing else is left under that line. (edge, its file)."""
+    ``# <day>: <id> (<command>)`` line above it when nothing else is left under that line. (edge, its file).
+    ``etype``: that type's edge only; without it, the pair's one edge (never a premise: brain decision premise rm)."""
     files = [store / "edges.yaml", *sorted(f for f in (store / "edges").glob("*.yaml")
                                            if not f.name.startswith("_generated"))]
     for f in files:
         before = load_yaml_list(f)
-        found = [e for e in before if isinstance(e, dict) and (e.get("from"), e.get("to")) == (src, dst)]
+        found = [e for e in before if isinstance(e, dict) and (e.get("from"), e.get("to")) == (src, dst)
+                 and (e.get("type") == etype if etype else e.get("type") not in PREMISE_EDGES)]
         if not found:
             continue
         text, nl = _read(f)
@@ -333,7 +347,7 @@ def unlink(store: Path, src: str, dst: str) -> tuple[dict, Path]:
                 start -= 1
         _write_checked(f, "\n".join(lines[:start] + lines[end:]), [e for e in before if e is not found[0]], nl)
         return found[0], f
-    raise GraphError(f"{src} -> {dst}: no curated edge")
+    raise GraphError(f"{src} -> {dst}: no curated {etype + ' ' if etype else ''}edge")
 
 
 def set_item(store: Path, nid: str, assignments: list[str]) -> dict:
