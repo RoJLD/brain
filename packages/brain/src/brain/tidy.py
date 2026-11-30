@@ -29,7 +29,10 @@ For each repo of the project (its ``repos:``, root and production checkouts, eac
   ``refs/archive/<date>/<branch>`` on origin by default, a bundle, or none; ``brain branches restore`` puts it back).
 
 Never an unmerged branch, a dirty or locked worktree, the main worktree, --force or -D. :func:`hygiene` is the line
-brain check and brain refresh print (local only, no network).
+brain check and brain refresh print (local only, no network), read from the counts cached with their age in
+``<BRAIN_HOME>/cache/hygiene/<project>.json`` by brain tidy, refresh's tidy, the alerts pass (a line HYGIENE_REFRESH_S
+old) and ``brain check --hygiene``, which measures it now: a check never runs the scan on its own
+(wi-brain-check-hygiene-cache).
 
 Where work ends, tidy is applied, not only reported (wi-brain-tidy-at-close): brain close removes the PR's head branch
 and its worktrees (brain.closing; the PR's merge stands for the idle rule, every other refusal stays), and brain
@@ -46,6 +49,7 @@ merge is kept.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shlex
 import stat
@@ -709,15 +713,25 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
     the plan."""
     plans = plan(scope, remote=remote, keep_ignored=not include_ignored)
     if as_json and not apply:
+        if not include_ignored:
+            hygiene_after(scope, plans, set())
         print(json.dumps([asdict(rp) for rp in plans], ensure_ascii=False, indent=1))
         return 0
-    failed = False
+    failed, failed_in, left = False, set(), []
     for rp in plans:
         print("\n".join(render(rp, remote=remote)))
         if apply and not rp.error:
             lines = apply_repo(rp, remote=remote, env=env)
-            failed = failed or any(ln.startswith("failed") for ln in lines)
+            if any(ln.startswith("failed") for ln in lines):
+                failed = True
+            if not _all_done(lines):
+                failed_in.add(rp.project)
             print("\n".join(f"  {ln}" for ln in lines) or "  nothing to remove")
+            left.append(replace(rp, steps=[s for s in rp.steps if not s.remove]))
+        else:
+            left.append(rp)
+    if not include_ignored:   # the plan brain check's line counts (with --include-ignored, another plan)
+        hygiene_after(scope, left, failed_in)
     n = counts(plans)
     total = (f"{n['worktrees']} stale worktree(s), {n['branches']} merged branch(es)"
              + (f", {n['pruned']} worktree(s) to prune" if n["pruned"] else "")
@@ -758,26 +772,169 @@ def auto(p: projects.Project) -> list[str]:
     A failure is a line: it never fails the refresh."""
     lines: list[str] = []
     try:
+        left, failed = [], False
         for rp in plan([p], keep_ignored=True) if p.root.is_dir() else []:
             part = merged_part(rp)
             if not rp.error and part.steps:
-                lines += [f"{rp.name}: {ln}" for ln in apply_repo(part)]
+                done = apply_repo(part)
+                failed = failed or not _all_done(done)
+                lines += [f"{rp.name}: {ln}" for ln in done]
+                rp = replace(rp, steps=[s for s in rp.steps if s not in part.steps])
+            left.append(rp)
+        hygiene_after([p], left, {p.name} if failed else set())   # the line brain refresh's check reads next
     except Exception as exc:  # an optional step never stops the refresh
         lines.append(f"warning: tidy (tidy.auto) stopped: {exc}")
     return lines
 
 
-def hygiene(p: projects.Project) -> str | None:
-    """The hygiene pass's line (brain check, brain refresh): what brain tidy would remove locally in ``p``'s repos,
-    None when nothing (or no git repo)."""
+# --- the hygiene line, cached (wi-brain-check-hygiene-cache) ------------------------------------------------------
+
+def _all_done(lines: list[str]) -> bool:
+    """Whether an apply removed every step it was given: a ``failed`` line, or a ``kept`` one (its re-check just
+    before the removal refused it), leaves something whose count the cache cannot tell."""
+    return not any(ln.startswith(("failed", "kept")) for ln in lines)
+
+
+HYGIENE_KEYS = ("worktrees", "branches", "pruned")
+HYGIENE_V = 1
+HYGIENE_FRESH_S = 24 * 3600     # brain check prints a cached line this young as it is, with its age
+HYGIENE_REFRESH_S = 6 * 3600    # the alerts pass measures a project's again once its line is this old
+HYGIENE_SKEW_S = 300            # a line dated later than now by more than this is not trusted (a clock moved back)
+
+
+def hygiene_file(project: str) -> Path:
+    """``<BRAIN_HOME>/cache/hygiene/<project>.json``: the last measured counts of one project's hygiene line."""
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in project).strip(".") or "_"
+    return paths.brain_home() / "cache" / "hygiene" / f"{safe}.json"
+
+
+def hygiene_root(p: projects.Project) -> str:
+    """What a cached line was measured for besides the project's name: the main checkout of its root (a worktree
+    of the brain and its main checkout are one), else its root; two brains sharing a BRAIN_HOME with a project of the
+    same name each keep their own line."""
+    main = paths.main_checkout(p.root) if p.root.is_dir() else None
+    return os.path.normcase(os.path.abspath(str(main or p.root)))
+
+
+def hygiene_write(project: str, n: dict, now: float | None = None, root: str = "") -> None:
+    """Cache ``project``'s hygiene counts with when they were measured and for which ``root``
+    (:func:`hygiene_root`; derived, local: losing the file costs one measure). A file that cannot be written is left:
+    brain check then says the line is not measured, or stale."""
+    rec = {"v": HYGIENE_V, "project": project, "root": root, "at": time.time() if now is None else now,
+           **{k: int(n.get(k) or 0) for k in HYGIENE_KEYS}}
     try:
-        plans = plan([p]) if p.root.is_dir() else []
-    except Exception as exc:  # a hygiene line never fails a check
-        return f"warning: brain tidy could not plan: {exc}"
-    n = counts(plans)
-    if not (n["worktrees"] or n["branches"] or n["pruned"]):
+        from .stateio import write_atomic
+        write_atomic(hygiene_file(project), json.dumps(rec, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
+def hygiene_drop(project: str) -> None:
+    """Forget ``project``'s cached line (an apply that failed part way: what is left is not known)."""
+    try:
+        hygiene_file(project).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def hygiene_after(scope: list[projects.Project], plans: list[RepoPlan], failed: set[str]) -> None:
+    """Cache each project's line from the plans just made (brain tidy, refresh's tidy), steps already applied left
+    out: the counts left to remove; a project in ``failed`` (an apply step failed) is forgotten instead."""
+    for p in scope:
+        if not p.root.is_dir():
+            continue
+        if p.name in failed:
+            hygiene_drop(p.name)
+        else:
+            hygiene_write(p.name, _hygiene_counts([rp for rp in plans if rp.project == p.name]),
+                          root=hygiene_root(p))
+
+
+def hygiene_read(project: str, now: float | None = None, root: str | None = None) -> tuple[dict, float] | None:
+    """(counts, age in seconds) of ``project``'s cached hygiene line, or None: no file, unreadable, another
+    version, another project's (or, given ``root``, measured for another checkout), the wrong shape, or dated in the
+    future beyond HYGIENE_SKEW_S."""
+    try:
+        rec = json.loads(hygiene_file(project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or type(rec.get("v")) is not int or rec["v"] != HYGIENE_V \
+            or rec.get("project") != project or (root is not None and rec.get("root") != root):
+        return None
+    at = rec.get("at")
+    n = {k: rec.get(k) for k in HYGIENE_KEYS}
+    if (type(at) not in (int, float) or not math.isfinite(at)
+            or any(type(v) is not int or v < 0 for v in n.values())):
+        return None
+    age = (time.time() if now is None else now) - at
+    return (n, max(age, 0.0)) if age >= -HYGIENE_SKEW_S else None
+
+
+def _hygiene_text(n: dict) -> str | None:
+    if not any(n.get(k) for k in HYGIENE_KEYS):
         return None
     parts = [f"{n['worktrees']} stale worktree(s)" if n["worktrees"] else "",
              f"{n['branches']} merged branch(es)" if n["branches"] else "",
              f"{n['pruned']} worktree(s) to prune" if n["pruned"] else ""]
     return f"warning: tidy: {', '.join(x for x in parts if x)} to remove: brain tidy (the list), then --apply"
+
+
+def _hygiene_counts(plans: list[RepoPlan]) -> dict:
+    n = counts(plans)
+    return {k: n[k] for k in HYGIENE_KEYS}
+
+
+def hygiene_measure(p: projects.Project) -> dict:
+    """``p``'s hygiene counts measured now (git, ~4 calls per worktree) and cached. Raises what plan raises."""
+    n = _hygiene_counts(plan([p]))
+    hygiene_write(p.name, n, root=hygiene_root(p))
+    return n
+
+
+def hygiene(p: projects.Project, *, fresh: bool = False, now: float | None = None) -> str | None:
+    """The hygiene line of brain check (and of sync and refresh, which run its passes): what brain tidy would remove
+    locally in ``p``'s repos, None when nothing (or no folder). Read from the cache brain tidy, brain refresh's
+    tidy, brain check --hygiene and the alerts pass write, with its age; ``fresh`` (--hygiene) measures it now. A
+    line older than HYGIENE_FRESH_S says it is stale, and none measured says so: a check never runs tidy's git scan
+    on its own (370 git calls over ~99 worktrees, 40 % of a check)."""
+    if not p.root.is_dir():
+        return None
+    if fresh:
+        try:
+            return _hygiene_text(hygiene_measure(p))
+        except Exception as exc:  # a hygiene line never fails a check
+            return f"warning: brain tidy could not plan: {exc}"
+    got = hygiene_read(p.name, now, hygiene_root(p))
+    if got is None:
+        return "tidy: the worktree hygiene is not measured on this machine yet: brain check --hygiene (or brain tidy)"
+    n, age = got
+    when = f"measured {f'{age / 60:.0f} min' if age < 3600 else _ago(0, age)} ago"
+    text = _hygiene_text(n)
+    if age <= HYGIENE_FRESH_S:
+        return f"{text} ({when})" if text else None
+    return f"{text or 'tidy: nothing to remove'} ({when}, stale: brain check --hygiene measures it again)"
+
+
+def hygiene_refresh(scope: list[projects.Project], now: float | None = None) -> list[str]:
+    """The alerts pass's part: ONE project of ``scope`` on this machine whose cached line is missing or older than
+    HYGIENE_REFRESH_S measured again, the missing first, then the oldest (a scan of ~99 worktrees takes ~45 s, and the
+    scheduled pass has its time limit: every project at once might never finish); a line when it failed. Never
+    raises."""
+    due = []
+    for i, p in enumerate(scope):
+        try:
+            if not p.root.is_dir():
+                continue
+            got = hygiene_read(p.name, now, hygiene_root(p))
+        except Exception:  # noqa: BLE001 - a project that cannot be read is not due
+            continue
+        if got is None or got[1] >= HYGIENE_REFRESH_S:
+            due.append((float("inf") if got is None else got[1], -i, p))
+    if not due:
+        return []
+    p = max(due, key=lambda d: (d[0], d[1]))[2]
+    try:
+        hygiene_measure(p)
+    except Exception as exc:  # noqa: BLE001 - the scan never stops the pass
+        return [f"{p.name}: the hygiene line could not be measured: {exc}"]
+    return []

@@ -618,3 +618,23 @@ def test_a_project_cloned_elsewhere_leaves_its_stacks_unchecked_here(fresh, tmp_
     capsys.readouterr()
     assert cli.main(["--root", str(fresh), "refresh"]) == 0
     assert "warning: stacks of project far: its root is not on this machine" in capsys.readouterr().out
+
+
+def test_check_reads_the_hygiene_line_and_measures_it_only_with_hygiene(fresh, monkeypatch, capsys):
+    """wi-brain-check-hygiene-cache: a plain check runs no git scan of brain tidy's; --hygiene measures and caches."""
+    from brain import tidy
+    assert cli.main(["init", str(fresh), "--owner", "Ada", "--apply"]) == 0
+    monkeypatch.setattr(tidy, "plan", lambda *a, **k: pytest.fail("a plain check scanned the worktrees"))
+    capsys.readouterr()
+    assert cli.main(["--root", str(fresh), "check"]) == 0
+    assert ("tidy: the worktree hygiene is not measured on this machine yet: brain check --hygiene (or brain tidy)"
+            in capsys.readouterr().out)
+    monkeypatch.setattr(tidy, "plan", lambda scope, **k: [tidy.RepoPlan("brain", "brain", str(fresh), False,
+                                                                        steps=[tidy.Step("worktree", "w", True, "")])])
+    assert cli.main(["--root", str(fresh), "check", "--hygiene"]) == 0
+    assert "warning: tidy: 1 stale worktree(s) to remove: brain tidy (the list), then --apply\n" in \
+        capsys.readouterr().out
+    monkeypatch.setattr(tidy, "plan", lambda *a, **k: pytest.fail("a plain check scanned the worktrees"))
+    assert cli.main(["--root", str(fresh), "check"]) == 0
+    assert "warning: tidy: 1 stale worktree(s) to remove: brain tidy (the list), then --apply (measured 0 min ago)" \
+        in capsys.readouterr().out

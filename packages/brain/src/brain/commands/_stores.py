@@ -425,7 +425,8 @@ def _check_store(args, root: Path, store: Path) -> int:
     rc = gate_rc or rc
     for line in render.keep_current(root, project.name, fix=False):   # a stale AGENTS.md: brain sync
         print(f"warning: {line}")
-    line = tidy.hygiene(project)   # stale worktrees and merged branches: brain tidy
+    # stale worktrees and merged branches (brain tidy): the cached line, measured now with check --hygiene
+    line = tidy.hygiene(project, fresh=bool(getattr(args, "hygiene", False)))
     if line:
         print(line)
     given = [a for n, p in sorted(roots.items()) for a in ("--repo-path", f"{n}={p}")]
