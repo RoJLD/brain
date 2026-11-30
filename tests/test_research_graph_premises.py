@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from research_graph import layers, premises
 from research_graph.cli import main
 from research_graph.loader import ValidationError, load_store
