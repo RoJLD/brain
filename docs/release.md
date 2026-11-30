@@ -79,11 +79,12 @@ answer of 2026-11-17):
 `release-check` refuses a patch that holds a registered schema changed at all since `vP` (grown by an optional key, a
 new format, a node type included: a minor's), and a patch or a minor that holds a schema that narrows or an Upgrade
 step beyond the standard ones (a major's). It tells a narrowing from an addition with the engine's own comparison, the
-one `brain schema diff` prints (brain.schemadiff, this checkout's): the JSON Schemas and the stores' `schema.yaml`
-by their meaning, the templates `brain init` writes once (a `template.yaml`, a boundary, the standards, the
-`gitattributes`) by their lines, a line removed or changed narrowing. What it cannot compare narrows: a store's
-`schema.yaml` without PyYAML (CI's job installs it), a schema that does not parse; the comparison errs towards a
-major after 1.0, as it errs towards a minor before. A `Compat:` line (`brain schema diff`) resolves a narrowing for
+one `brain schema diff` prints (brain.schemadiff, the installed engine's, else this checkout's): the JSON Schemas and
+the stores' `schema.yaml` by their meaning, the templates `brain init` writes once (a `template.yaml`, a boundary, the
+standards, the `gitattributes`) by their lines, a line removed or changed narrowing (a comment aside); a schema
+renamed narrows, whatever `SCHEMAS` names now. What it cannot compare narrows: a store's `schema.yaml` without PyYAML
+(CI's job installs it), a schema that does not parse; the comparison errs towards a major after 1.0, as it errs
+towards a minor before. A `Compat:` line (`brain schema diff`) resolves a narrowing for
 the scout, never for the number: a narrowing resolved by a migration or an ADR is still a major's.
 
 The rest of the policy holds unchanged: the theme, the fix that cannot wait (a patch from `release/X.Y`), the cadence,

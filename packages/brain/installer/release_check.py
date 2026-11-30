@@ -18,9 +18,9 @@ changelog fragments are checked (below). On a version PR, it fails when:
   standard steps (:data:`STANDARD_STEPS`, by the bold title that opens the step). Such a release is a minor one.
   From a tag 1.0.0 or later (:func:`stable`; « After 1.0 », ROAD-5), an additive change is a minor and a change that
   breaks a brain a major: a patch fails on a registered schema that changed at all (grown by an optional key, a new
-  format, a node type included), a patch or a minor on a schema that narrows (:func:`narrowings`, by the engine's
-  brain.schemadiff, this checkout's; the templates ``brain init`` writes once by their lines) or an Upgrade step
-  beyond the standard ones;
+  format, a node type included), a patch or a minor on a schema that narrows (:func:`narrowings`, by
+  brain.schemadiff, the installed engine's or this checkout's; the templates ``brain init`` writes once by their
+  lines) or an Upgrade step beyond the standard ones;
 - either CHANGELOG's section repeats an entry an earlier section of it released: a fix that cannot wait, released from
   ``release/X.Y``, and left in main's ``## Unreleased`` when that branch merged back (by its text; a « No change »
   line and the ``### Upgrade`` steps repeat by design and are not compared);
@@ -465,17 +465,19 @@ def narrowings(repo: Path, tag: str, path: str, ref: str = "") -> list[str]:
     file, an optional key, a node type, a status, a value: a minor's).
 
     The schemas the engine's ``brain schema diff`` compares (JSON Schemas, a store's ``schema.yaml``) are judged by
-    its narrowings (brain.schemadiff, this checkout's: :func:`_engine`); the templates ``brain init`` writes once
-    (a template.yaml, a boundary, standards, gitattributes) by their lines, since their meaning cannot be compared:
-    a line removed or changed narrows. A file removed or renamed narrows (its readers look it up by its path). What
-    cannot be compared (no PyYAML, no brain.schemadiff, a schema that does not parse) narrows too: the comparison
-    errs towards a major version, as it errs towards a minor one before 1.0."""
+    its narrowings (brain.schemadiff, the installed engine's, else this checkout's: :func:`_engine`); the templates
+    ``brain init`` writes once (a template.yaml, a boundary, standards, gitattributes) by their lines, since their
+    meaning cannot be compared: a line removed or changed narrows, a comment aside. A file removed or renamed
+    narrows (its readers look it up by its path; a rename found by git's rename detection, whatever SCHEMAS names
+    now). What cannot be compared (no PyYAML, no brain.schemadiff, a schema that does not parse) narrows too: the
+    comparison errs towards a major version, as it errs towards a minor one before 1.0."""
     if not exists(repo, path, ref):
         return [f"removed or renamed since {tag}"]
     try:
         before = git(repo, "show", f"{tag}:{path}")
     except CannotTell:
-        return []   # a file new to its format adds to it
+        old = renamed_from(repo, tag, path, ref)
+        return [f"renamed from {old} since {tag}"] if old else []   # else a file new to its format adds to it
     after = read(repo, path, ref)
     try:
         schemadiff = _engine(repo, "schemadiff")
@@ -486,10 +488,30 @@ def narrowings(repo: Path, tag: str, path: str, ref: str = "") -> list[str]:
             return ["cannot be compared without PyYAML (pip install pyyaml): the comparison errs towards a major "
                     "version"]
         return list(schemadiff.compare(path, before, after).narrowed)
-    old, new = before.splitlines(), after.splitlines()
-    gone = [line for line in old if line.strip() and line not in new]
+    old, new = _meant(before), _meant(after)
+    gone = [line for line in old if line not in new]
     return [f"a template brain init writes, with {len(gone)} line(s) removed or changed (first: {gone[0].strip()!r}):"
             f" its meaning cannot be compared, the comparison errs towards a major version"] if gone else []
+
+
+def _meant(text: str) -> list[str]:
+    """A template's lines that mean something: neither blank nor a comment (YAML's and gitattributes' ``#``)."""
+    return [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def renamed_from(repo: Path, tag: str, path: str, ref: str = "") -> str:
+    """The path at ``tag`` that ``path`` was renamed from in the working tree (or the commit ``ref``), by git's rename
+    detection over the whole tree; '' when it is not a rename. A schema whose SCHEMAS entry follows its rename is
+    diffed under its new name only, as a file new to its format: this tells it apart."""
+    try:
+        out = git(repo, "diff", "-M", "--name-status", tag, *([ref] if ref else []))
+    except CannotTell:
+        return ""
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0].startswith("R") and parts[2] == path:
+            return parts[1]
+    return ""
 
 
 def breaking_schemas(repo: Path, tag: str, moved: list[str], ref: str = "") -> dict[str, list[str]]:
@@ -680,12 +702,14 @@ def readable_store(store: Path) -> None:
         raise CannotTell(f"--store {store}: not a graph store (no nodes/)")
 
 
-def grown_lines(repo: Path, tag: str, grown: list[str], ref: str = "") -> list[str]:
+def grown_lines(repo: Path, tag: str, grown: list[str], ref: str = "", after_one: bool = False) -> list[str]:
     """What check says of the schema files that did not move: a new format's files on their own line, then the
-    schemas grown by optional keys only (both compatible with a patch)."""
+    schemas grown by optional keys only (both compatible with a patch; with ``after_one``, check's of a version the
+    policy after 1.0 judges, a minor's). The preview keeps the policy before 1.0
+    (wi-brain-release-preview-after-1-0)."""
     added = {path for name in new_formats(repo, tag, ref) for path in SCHEMAS[name]}
     new, optional = [p for p in grown if p in added], [p for p in grown if p not in added]
-    lines, fits = [], "a minor's after 1.0" if stable(tag) else "compatible with a patch"
+    lines, fits = [], "a minor's after 1.0" if after_one else "compatible with a patch"
     if new:
         lines.append(f"new schemas since {tag}, a new format or the first schema of one, no reader changed "
                      f"({fits}): {', '.join(new)}")
@@ -731,7 +755,7 @@ def check(repo: Path, tag: str, store: Path | None = None) -> tuple[list[str], l
     problems += [f"{p}: a fragment not compiled into ## {version} (python {BRAIN}/installer/changelog.py compile "
                  f"{version} --theme T --write)" for p in frag.pending(repo)]
     changed, grown = moved_schemas(repo, tag, changed_schemas(repo, tag))
-    said += grown_lines(repo, tag, grown)
+    said += grown_lines(repo, tag, grown, after_one=stable(tag))
     changelog = f"{BRAIN}/CHANGELOG.md"
     upgrade = upgrade_section(read(repo, changelog), version)
     if not changed:

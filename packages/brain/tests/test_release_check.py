@@ -1219,7 +1219,8 @@ def test_after_1_0_an_additive_change_is_a_minor(repo, capsys, version, passes, 
 ])
 def test_after_1_0_a_change_that_breaks_a_brain_is_a_major(repo, capsys, version, passes, what, path, text, why):
     stable_repo(repo)
-    release(repo, version, STANDARD_UPGRADE.replace("\nNothing to run", "4. **Edit config.json** by hand.\n\nNothing to run"))
+    step = "4. **Edit config.json** by hand.\n\nNothing to run"
+    release(repo, version, STANDARD_UPGRADE.replace("\nNothing to run", step))
     if text is None:
         (repo / path).unlink()
     else:
@@ -1229,7 +1230,8 @@ def test_after_1_0_a_change_that_breaks_a_brain_is_a_major(repo, capsys, version
     assert rc == (0 if passes else 1), out
     assert f"a registered schema that narrows since v1.0.0 (a major's): {path}: " in out and why in out
     if not passes:
-        assert f"{version} is a {release_check.bump('v1.0.0', version)} of v1.0.0 and registered schemas narrowed" in out
+        kind = release_check.bump("v1.0.0", version)
+        assert f"{version} is a {kind} of v1.0.0 and registered schemas narrowed" in out
         assert "a change that breaks a brain is a major version after 1.0" in out
         assert "asks more than the standard steps" in out and "**Edit config.json**" in out
 
@@ -1285,3 +1287,39 @@ def test_the_release_page_writes_the_policy_after_1_0():
     for needed in ("ROAD-5", "`X.0.0`", "`X.Y.0`", "`X.Y.Z`", "node type", "optional key", "new format",
                    "brain schema diff", "errs towards a major", "PyYAML"):
         assert needed in after, needed
+
+
+def test_after_1_0_a_comment_of_a_template_is_no_narrowing(repo):
+    stable_repo(repo)
+    write(repo, BOUNDARY, "# what stays local\nlocal: [notes]\nprivate: [secrets]\n")
+    commit(repo)
+    git(repo, "tag", "-f", "v1.0.0")
+    write(repo, BOUNDARY, "# what never leaves this machine\nlocal: [notes]\n\nprivate: [secrets]\n")
+    assert release_check.narrowings(repo, "v1.0.0", BOUNDARY) == []
+
+
+def test_after_1_0_a_schema_renamed_with_its_registry_narrows(repo, capsys):
+    """SCHEMAS follows the rename: the new path alone is diffed, as a file new to its format; git's rename detection
+    tells it apart, and its readers that look up the old path break (a major's)."""
+    renamed = "packages/brain/src/brain/schemas/record.schema.json"
+    stable_repo(repo)
+    release(repo, "1.1.0")
+    (repo / AR_SCHEMA).rename(repo / renamed)
+    commit(repo)
+    assert release_check.renamed_from(repo, "v1.0.0", renamed) == AR_SCHEMA
+    assert release_check.narrowings(repo, "v1.0.0", renamed) == [f"renamed from {AR_SCHEMA} since v1.0.0"]
+    write(repo, OTHER, "y = 1\n")
+    commit(repo)
+    assert release_check.renamed_from(repo, "v1.0.0", OTHER) == ""
+
+
+def test_the_preview_keeps_the_patch_wording_of_grown_schemas_after_1_0(repo):
+    """The preview still judges by the policy before 1.0 (wi-brain-release-preview-after-1-0): its grown line does not
+    say a minor's while its verdict says a patch."""
+    stable_repo(repo)
+    write(repo, CONFIG_SCHEMA, '{"properties": {"new": {"type": "number"}}}\n')
+    commit(repo)
+    preview = release_check.preview(repo, "v1.0.0")
+    assert not preview.minor
+    assert any("compatible with a patch" in line for line in preview.lines())
+    assert not any("a minor's after 1.0" in line for line in preview.lines())
