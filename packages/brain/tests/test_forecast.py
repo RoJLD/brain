@@ -61,6 +61,12 @@ def rows():
             row("s3", "2026-11-01", ["wi-h3"], 3.0, 20.0), row("s4", "2026-11-02", ["wi-h4"], 4.0, 40.0)]
 
 
+def _at_now(monkeypatch):
+    """The CLI tests run at ``NOW`` (the virtual clock, $BRAIN_NOW on the scratch home): the rows' days stay inside
+    the capacity window (``forecast.CAPACITY_DAYS``) whatever the real date, which made them fail from 2026-11-30."""
+    monkeypatch.setenv("BRAIN_NOW", NOW.isoformat())
+
+
 def ledger(project):
     rs = rows()
     for r in rs:
@@ -271,7 +277,8 @@ def test_the_status_line_reads_the_last_forecast_and_the_quota_degrades(project,
     assert forecast.quota_pace() == "quota pace unknown"
 
 
-def test_cli_forecast_and_the_monday_snapshot(project, capsys):
+def test_cli_forecast_and_the_monday_snapshot(project, capsys, monkeypatch):
+    _at_now(monkeypatch)
     saved = {f"p/{r['session_id']}.jsonl": r for r in rows()}
     for r in saved.values():
         r["folder"] = str(project.root)
@@ -458,7 +465,8 @@ def test_the_past_keeps_the_ledgers_first_session_and_done_day(project):
     assert past == {"wi-h1": {"first": "2026-10-30", "done": "2026-10-30", "hours": 1.0, "sessions": 1}}
 
 
-def test_cli_forecast_critical(project, capsys):
+def test_cli_forecast_critical(project, capsys, monkeypatch):
+    _at_now(monkeypatch)
     saved = {f"p/{r['session_id']}.jsonl": r for r in rows()}
     for r in saved.values():
         r["folder"] = str(project.root)
