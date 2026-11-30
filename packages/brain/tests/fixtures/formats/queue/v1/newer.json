@@ -1,0 +1,25 @@
+{
+ "v": 1,
+ "project": "brain",
+ "today": "2026-11-30",
+ "entries": [
+  {
+   "id": "ddr-2026-11-28-pick-a-colour",
+   "kind": "decision",
+   "title": "Pick a colour",
+   "minutes": 1,
+   "due": "",
+   "band": "week",
+   "score": 31.5,
+   "how": "brain decision answer ddr-2026-11-28-pick-a-colour <option>",
+   "held": [
+    {"id": "wi-paint-door", "type": "WorkItem", "priority": "P1", "p50": "2026-12-12", "p90": "2026-12-20"}
+   ],
+   "project": "brain",
+   "effort_band": "quick",
+   "options": [{"id": "teal", "label": "Teal"}, {"id": "red", "label": "Red"}]
+  }
+ ],
+ "counts": {"decision": 1, "action": 0, "permission": 0, "question": 0},
+ "snapshot_at": "2026-11-30T12:00:00Z"
+}

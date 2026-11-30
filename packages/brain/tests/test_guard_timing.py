@@ -328,7 +328,13 @@ def test_the_flags_go_together(brain_home, argv, capsys):
 
 def test_the_command_runs(brain_home, capsys):
     from brain import cli
-    _ledger(brain_home, [_ev("hook guard shell", 1.0, "shell", minutes=1)])
+    # the command reads the real clock: an event a minute before it, in that day's file (never NOW, a fixed date that
+    # falls out of --since 1d a day later)
+    now = datetime.now(timezone.utc)
+    ev = _ev("hook guard shell", 1.0, "shell", minutes=-(now - NOW).total_seconds() / 60 + 1)
+    d = brain_home / "ledger" / "engine"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"exec-{now:%Y-%m-%d}.jsonl").write_text(json.dumps(ev) + "\n", encoding="utf-8")
     assert cli.main(["perf", "--categories", "--propose", "--since", "1d"]) == 0
     out = capsys.readouterr().out
     assert "per category" in out and "proposed soft deadlines" in out

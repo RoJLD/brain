@@ -1255,6 +1255,31 @@ when an id is refused); with `--all` it takes full ids, each marked in the one p
 line in the morning batch (`brain decision batch --zen`) and in the cockpit's queue panel (`brain tui`); any default is reversed with `brain decision answer ID
 <option> --again`.
 
+### The queue as a contract, and the focus ledger
+
+`brain queue --json` is a contract for a program that reads the owner's queue, a focus timer's connector say
+(wi-brain-queue-json-contract): each project's document carries `v` (1) and each entry its `project`, and
+`schemas/queue.schema.json` names the keys that keep their name, type and meaning under that `v`: `id`, `kind`,
+`title`, `minutes`, `due` (a date a person stated, never a forecast), `band`, `score`, `item` (on an item prop's
+entry), `how`, `held[].p50` and `project`. With `--all` (or `--scope`) it prints a list of these documents, one per
+project. A reader ignores any other key: the TUI's own keys may change; an additive key keeps `v`, a rename, a
+removal, a retype or a new kind or band bumps it ([docs/formats.md](docs/formats.md#external-formats)).
+
+The way back is `brain focus record` (wi-brain-focus-record): a focus timer hands it one session outcome as a JSON
+object with its `event_id` (on stdin, or `@FILE`), and the engine appends it **once** to its focus ledger,
+`$BRAIN_HOME/ledger/focus/<yyyy-mm>.jsonl` (the month it is recorded), with `v` and `recorded_at` first and every other
+key of the outcome kept as given. A replay of the same `event_id` (an outbox flushed twice, a retry after a timeout)
+appends nothing and exits 0 (`duplicate`; `--json` prints `{"v", "event_id", "status", "file"}`), so the timer marks it
+delivered; an outcome that is not valid exits 1 and writes nothing. The line is one write under the folder's lock,
+synced; `index.json` beside the months lists the ids recorded, a derived file: each call first reads what the months
+hold past it, so an outcome appended by a call that died before writing the index is never appended twice. The
+engine closes nothing from an outcome (the owner's gesture stays theirs); what reads the ledger (active time per item,
+the queue's minutes calibrated) is a reader of its own.
+
+```bash
+echo '{"event_id": "0192f1c2-7a3b-7c4d-8e5f-0a1b2c3d4e5f", "task_id": "...", "outcome": "completed"}' | brain focus record --json
+```
+
 ## Parallel sessions
 
 Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](docs/merge-driver.md)):

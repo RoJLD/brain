@@ -284,7 +284,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     """Where each registered format lives in a brain (docs/formats.md), its files found there. ``template`` lives
     in a template's folder, not in a brain: the store plan reads the engine's, the rollback a newer one; ``status``
     is printed by brain doctor --json, ``docgraph`` read by brain docgraph, ``catalogue`` printed by brain catalogue
-    emit, ``notes`` (a note's front matter) lives in the notes home: none is stored (:data:`NOT_STORED`)."""
+    emit, ``notes`` (a note's front matter) lives in the notes home, ``queue`` is printed by brain queue --json: none
+    is stored (:data:`NOT_STORED`). ``focus`` is the focus ledger brain focus record appends to (since 0.7.2)."""
     def found(base: Path, pattern: str) -> list[Path]:
         return sorted(base.glob(pattern)) if base.is_dir() else []
     return {"ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
@@ -295,10 +296,11 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "standards": found(root, "standards/*.yaml"), "template": [], "status": [], "docgraph": [],
             "catalogue": [], "reference": found(root, "docs/reference.yaml"),
             "modules": found(root, "notes/graph/modules.yaml"), "notes": [],
-            "personas": found(root, "notes/graph/personas.yaml")}
+            "personas": found(root, "notes/graph/personas.yaml"),
+            "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": []}
 
 
-NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes")
+NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue")
 
 
 def formats() -> list[tuple[str, int]]:
@@ -574,6 +576,10 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     shutil.copyfile(fixture("modules", "older"), root / "notes" / "graph" / "modules.yaml")   # written by hand
     # the registry's presets (brain.presets, 0.7.0): an import writes them; an engine before 0.7.0 never reads them
     shutil.copyfile(fixture("personas", "older"), root / "notes" / "graph" / "personas.yaml")
+    # the focus ledger (brain.focus, 0.7.2): a focus timer's outcomes, appended by brain focus record; an engine
+    # before 0.7.2 never reads it
+    (home / ".brain" / "ledger" / "focus").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(fixture("focus", "older"), home / ".brain" / "ledger" / "focus" / "2026-11.jsonl")
     (root / "standards").mkdir(exist_ok=True)   # a local standards catalog (brain.standards): opt-in too
     shutil.copyfile(fixture("standards", "older"), root / "standards" / "local.yaml")
     with (root / "boundary.yaml").open("a", encoding="utf-8", newline="\n") as fh:    # the template has no rule
