@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/queue.schema.json",
+  "title": "The queue document, one project's queue of what waits on the owner",
+  "description": "What brain queue --json prints for one project (brain.queue.build; wi-brain-queue-json-contract): with --all or --scope, a list of these documents, one per project (the denials outside every registered project last, as the project '(other folders)'). A contract for a program that reads the owner's queue: the keys this schema names keep their name, type and meaning under v 1; any other key is the engine's own (the TUI's) and may change. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an additive key keeps v; a rename, a removal, a retype or a new value of kind or band bumps v. tests/fixtures/formats/queue/v1/ holds an older and a newer document.",
+  "type": "object",
+  "required": ["v", "project", "entries", "counts"],
+  "properties": {
+    "v": {"const": 1, "description": "The queue document's version (brain.queue.V)."},
+    "project": {"type": "string", "minLength": 1, "description": "The registered project's name; '(other folders)' for the denials outside every one."},
+    "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}, "description": "Ranked: the band (now, week, later), the owner's order, then the score."},
+    "counts": {
+      "type": "object",
+      "description": "The entries by kind.",
+      "properties": {
+        "decision": {"type": "integer", "minimum": 0},
+        "action": {"type": "integer", "minimum": 0},
+        "permission": {"type": "integer", "minimum": 0}
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["id", "kind", "title", "minutes", "due", "band", "score", "how", "held", "project"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "description": "Stable while the entry waits: a DDR id, <item id>:<prop>, <spec id>:<label>, a denial's perm-... or a guard refusal's guard-...."},
+        "kind": {"enum": ["decision", "action", "permission"]},
+        "title": {"type": "string"},
+        "minutes": {"type": "integer", "minimum": 1, "description": "The owner's effort, stated or estimated."},
+        "due": {"type": "string", "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$", "description": "The nearest deadline a person stated (the DDR's due, or a due or deadline prop of what it holds up), '' when none; never a forecast."},
+        "band": {"enum": ["now", "week", "later"]},
+        "score": {"type": "number", "description": "The engine's rank within the band (brain queue --explain), higher first."},
+        "item": {"type": "string", "minLength": 1, "description": "The item the entry was raised on (an item prop's entry); absent otherwise."},
+        "how": {"type": "string", "description": "What the owner does to clear it: the exact command when there is one."},
+        "held": {
+          "type": "array",
+          "description": "The open items and pending milestones it holds up, downstream included.",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "type": {"type": ["string", "null"]},
+              "priority": {"type": "string", "description": "P0 to P3, a trailing ? when only proposed; '' when none."},
+              "p50": {"type": "string", "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$", "description": "The p50 date of the milestone it delays (the last brain forecast), '' when unknown; absent without a forecast."}
+            }
+          }
+        },
+        "project": {"type": "string", "minLength": 1, "description": "The project the entry belongs to, as its document's project."}
+      }
+    }
+  }
+}

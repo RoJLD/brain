@@ -59,6 +59,11 @@ hold, downstream included: « hardware gpu-box holds 3 milestone(s) » (wi-brain
 
 ``build`` is the data function the TUI's panel calls (wi-brain-tui-cockpit); ``collect`` builds several projects with
 one transcript scan and returns the denials outside any registered project too.
+
+``brain queue --json`` prints that data, a contract for a program that reads the owner's queue
+(wi-brain-queue-json-contract): each project's document carries ``v`` (:data:`V`) and each entry its ``project``; the
+keys ``schemas/queue.schema.json`` names keep their name, type and meaning under that ``v``, and a reader ignores a key
+it does not know (docs/formats.md, « Out: the queue document »).
 """
 
 from __future__ import annotations
@@ -82,6 +87,9 @@ DAYS = 7
 OPEN = {"WorkItem": {"todo", "doing", "blocked"}, "Milestone": {"pending"}, "Spec": {"proposed", "active"}}
 ITEM_TYPES = ("WorkItem", "Milestone")
 OUTSIDE = "(other folders)"
+# The queue document's v (brain queue --json, schemas/queue.schema.json; wi-brain-queue-json-contract): a program reads
+# the keys the schema names and ignores the others; a rename, a removal or a change of meaning bumps it.
+V = 1
 
 # What only the owner may do: brain.permissions' never-grantable categories (keys, money, arming, visibility,
 # accounts, scheduled tasks or services, legal reading), extended by the personal brain's permissions.yaml (never:).
@@ -847,7 +855,9 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
     entries = rank(entries, g, fc, today, order_stamps() if owner_order is None else owner_order)
     if not fc:
         notes.append("no forecast saved: the slip and milestone terms are 0 (brain forecast)")
-    return {"project": project.name, "root": str(project.root), "today": today.isoformat(), "days": days,
+    for e in entries:
+        e["project"] = project.name
+    return {"v": V, "project": project.name, "root": str(project.root), "today": today.isoformat(), "days": days,
             "owner": owner, "name": config.name_of(), "entries": entries,
             "counts": {k: sum(1 for e in entries if e["kind"] == k) for k in KINDS}, "bands": bands(entries),
             "guard_refusals": guards, "expired": expired, "proposals": priorities.rows(g.nodes), "gates": held_by_gates(
@@ -906,8 +916,10 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
     rest = [_denial_entry(d, Graph(), today, config.name_of()) for d in scanned["denials"]
             if d["id"] not in carried and not place(d["cwds"][0] if d["cwds"] else "")]
     rest = rank([e for e in rest if e["kind"] in kinds], Graph(), {}, today, order_stamps())
+    for e in rest:
+        e["project"] = OUTSIDE
     if rest:
-        out.append({"project": OUTSIDE, "root": None, "today": today.isoformat(), "days": days, "owner": owner,
+        out.append({"v": V, "project": OUTSIDE, "root": None, "today": today.isoformat(), "days": days, "owner": owner,
                     "name": config.name_of(), "entries": rest,
                     "counts": {k: sum(1 for e in rest if e["kind"] == k) for k in KINDS}, "bands": bands(rest),
                     "guard_refusals": sum(1 for r in scanned["guards"] if not place(str(r.get("cwd") or ""))),

@@ -51,6 +51,7 @@ their default.
 | SR | `records/sr/<yyyy-mm>/<id>.yaml` | `v` (`sr.schema.json`) | a warning; rewrites keep it | refused; never overwritten (`brain record backfill` counts it `sr-refused`) |
 | AR | `records/ar/<yyyy-mm>.jsonl`, one line each | `v` per line (`ar.schema.json`) | a warning; the line is never rewritten | the line is skipped and counted (a warning; an error in strict mode) |
 | event | the ledger's `events` and ops error lines; the engine's exec events (`ledger/engine/`) | `v` per line (`event.schema.json`); an exec event's `category` and `steps` are optional since 0.7.2, still `v: 1` (wi-brain-guard-timing-by-category: an older engine reports them as unknown and reads the run; `brain perf` reads an event without them as untagged) | reported by `brain.schema.validate` | refused |
+| focus ledger line | `<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl`, one line per session outcome `brain focus record` appends, once per `event_id` (`brain.focus`, since 0.7.2); `index.json` beside them is derived | `v` per line (`focus.schema.json`): `v`, `event_id`, `recorded_at` the engine's, `task_id` typed when given, every other key the focus timer's | kept as given, never dropped: a reader takes the keys it knows; the schema allows any other key, so a timer's contract grows without a new `v` | a payload of a higher `v` is refused (exit 1, nothing written); a line of a higher `v` in the ledger still counts its `event_id` as recorded |
 | cost audit record | `<BRAIN_HOME>/usage/<project>/audits.jsonl`, one line per `brain cost audit --write` (`brain.auditrecord`) | `v` per line | kept: a reader takes the keys it knows (`at`, `since`, `until`, `sessions`, `cost`, `estimates`, `context`) | the series (`brain.auditrecord.series`: one line per window, its `since` and its end, `until` or the day of `at`, the last line winning) skips the line; `brain digest` names it by its `path` alone |
 | config.json | the brain's root | `v` (`config.schema.json`) | a note on stderr; the file is kept as written. Its `automation` section (since 0.7.0, [automation.md](automation.md#the-levels-configjsons-automation-section)) has a `v` of its own: a gesture id or a key of it this engine does not know is a note and ignored, a level it does not know reads `manual`; an older engine notes the whole section and keeps every default | refused (an `automation.v` above 1: every gesture reads `manual`, and `brain config --check` refuses it) |
 | automation.json | `<BRAIN_HOME>/automation.json`, the machine's levels, which may only lower config.json's (written by hand, never by the engine) | `v` (`brain.automation.SECTION_V`; absent reads 1) | a note of `brain automation explain`, the file kept as written | every gesture reads `manual` (fail closed), as for a file that cannot be read |
@@ -426,6 +427,27 @@ one) and holds the type of each key it names; removing or retyping one is a new 
 and no `brain` block (`newer`); `tests/test_probe.py` checks the probe's report against the schema and the fixture,
 and a consumer tests against the same two files.
 
+**Out: the queue document.** `brain queue --json` prints the owner's queue (`brain.queue.build`), a contract for a
+program that reads it (a focus timer's connector; wi-brain-queue-json-contract), published as
+`schemas/queue.schema.json` (registered in `SCHEMAS`, `queue`). One project's document carries `v` (`brain.queue.V`,
+1); with `--all` or `--scope` the output is a list of them, one per project. The schema names the keys a program
+reads, and they keep their name, type and meaning under `v` 1: the document's `v`, `project`, `entries` and `counts`;
+each entry's `id`, `kind`, `title`, `minutes`, `due` (a date a person stated, `''` when none, never a forecast),
+`band`, `score`, `item` (an item prop's entry only), `how`, `held` (with each held node's `p50` when a forecast is
+saved) and `project`. It allows a key it does not name at every level: the engine's other keys (the TUI's: `terms`,
+`band_why`, `unblocked`...) may change without notice, and a reader ignores what it does not know. An additive key
+keeps `v`; a rename, a removal, a retype or a new value of `kind` or `band` bumps it. Its fixtures,
+`tests/fixtures/formats/queue/v1/`, are the engine's document (`older`) and a newer one with keys of its own
+(`newer`); `tests/test_queue_contract.py` checks the real output of `brain queue --json` against the schema, and a
+reader against both files. A brain holds no file of it (the upgrade test's `NOT_STORED`).
+
+**In: a focus timer's session outcomes.** `brain focus record` takes one outcome as a JSON object (stdin or `@FILE`)
+and appends it once, by its `event_id`, to the focus ledger (the table above; `brain.focus`, wi-brain-focus-record):
+`v`, `event_id` and `recorded_at` (the engine's stamp, UTC, which picks the month file) first, then the timer's keys
+as given. The engine checks only what it names (`focus.schema.json`); the rest is the timer's own contract (its
+`schema_version`), kept for the ledger's readers. Its fixtures, `tests/fixtures/formats/focus/v1/`, are an older and
+a newer line; the upgrade test lays the older one into the brain home and the newer one over it.
+
 **Out and in: the documentation graph.** `docgraph/v1` ([docgraph.md](docgraph.md), wi-brain-docgraph-contract) is a
 documentation graph any program may emit and the Brain reads read only, published as `schemas/docgraph.schema.json`
 (registered in `SCHEMAS`, `docgraph`). Like the status document, it is versioned by its id (`schema: docgraph/v1`), not
@@ -469,7 +491,8 @@ old stores » below), never edited. `tests/test_formats_frozen.py` reads each on
 N reads with no note and no error. ar, config, ddr, event (the first lines of an exec ledger file), packs, projects,
 sr and template are frozen from v0.2.4 and v0.3.1, then the last tag's at each version PR; the formats no command
 writes (permissions, members, readme, reference, modules, standards, docgraph, catalogue) keep their hand-written pair
-only, and the status document too: `brain doctor --json` prints the machine's own inventory, which a public fixture
+only, as do the queue document (printed, never stored) and the focus ledger (`installer/freeze_store.py` runs no focus
+timer), and the status document too: `brain doctor --json` prints the machine's own inventory, which a public fixture
 never holds.
 
 ### The old stores

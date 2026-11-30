@@ -94,6 +94,8 @@ SCHEMAS = {
     "reference": (f"{SRC}/schemas/reference.schema.json",),   # a repo's docs/reference.yaml (brain.reference)
     "notes": (f"{SRC}/schemas/notes.schema.json",),   # a note's front matter in the notes home (brain.knowledge)
     "personas": (f"{SRC}/schemas/personas.schema.json",),   # a store's personas.yaml, its presets (brain.presets)
+    "queue": (f"{SRC}/schemas/queue.schema.json",),   # the queue document brain queue --json prints (brain.queue)
+    "focus": (f"{SRC}/schemas/focus.schema.json",),   # a line of the owner's focus ledger (brain.focus)
     "packs": (f"{SRC}/templates/generic/packs.yaml",),
     "projects": (f"{SRC}/templates/generic/projects.yaml",),
     "template": (f"{SRC}/templates/generic/template.yaml",
