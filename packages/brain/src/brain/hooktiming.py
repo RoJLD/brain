@@ -14,9 +14,11 @@ ledger of the period:
   it held (brain.guards.category on the transcript's tool_use of that id); a slow read (every transcript of the period),
   so asked for;
 - ``--propose``: a soft deadline per guard category, from the history: the p99 times MARGIN (2), rounded up, bounded
-  by FLOOR_S (5 s) and CEIL_S (30 s, the guard's harness timeout), for a category with MIN_RUNS (30) runs; with the
-  runs it would have cut, the kills, and the fail mode its leak risk asks (FAIL_MODES). A proposal printed as the
-  config.json shape it would take; nothing reads that key: the owner decides (the item's props.open).
+  by FLOOR_S (5 s) and CEIL_S (27 s, brain.guards.DEADLINE_MAX_S: under guard.sh's backstop and the harness's 30 s),
+  for a category with MIN_RUNS (30) runs; with the runs it would have cut, the kills, and the fail mode its leak risk
+  asks (FAIL_MODES, brain.guards.DEADLINE_FAIL). A proposal printed as the config.json shape it would take
+  (guards.deadlines and guards.deadline_fail, which the guard reads since wi-brain-guard-soft-deadline): the owner
+  decides whether to set it.
 
 An event written before 0.7.2 names no category: the guard's bash runs are filed as prefilter and cannot-run by their
 task's suffix, the others as ``untagged``.
@@ -35,15 +37,17 @@ from . import paths, perf
 
 SLOW_S = 10.0          # a run this slow or slower is listed with its steps
 MARGIN = 2.0           # the proposal: p99 x MARGIN
-FLOOR_S, CEIL_S = 5, 30   # bounded so (CEIL_S: the guards' harness timeout, hooks.json)
+FLOOR_S, CEIL_S = 5, 27   # bounded so (CEIL_S: brain.guards.DEADLINE_MAX_S, under the harness's 30 s)
 MIN_RUNS = 30          # runs a category needs for a proposal
 UNTAGGED = "untagged"
 SUFFIX = re.compile(r"\s+\[([^\]]+)\]$")   # a hook's bash run: "hook guard shell [bash]"
-SUFFIX_CATEGORY = {"bash": "prefilter", "cannot run": "cannot-run"}
+SUFFIX_CATEGORY = {"bash": "prefilter", "cannot run": "cannot-run", "out of time": "out-of-time"}
+BASH_RUNS = tuple(SUFFIX_CATEGORY.values())   # guard.sh's own runs: no deadline proposed for them
 GUARD = "hook guard "
 # What a guard category does when its deadline passes: closed where a leak is possible (a commit or a push the public
 # and secrets checks did not finish judging; a session's security settings), ask for archive_session (the owner's
-# card, as on an error), open elsewhere (the call goes through, as a harness kill does today).
+# card, as on an error), open elsewhere (the call goes through, as a harness kill does). brain.guards.DEADLINE_FAIL,
+# which the guard applies (tests/test_guard_deadline.py checks they agree).
 FAIL_MODES = {"shell:commit": "closed", "shell:push": "closed", "remote-control": "closed", "archive": "ask"}
 
 
@@ -103,11 +107,11 @@ def propose(rows: list[dict], runs: list[perf.Run]) -> dict:
     """A soft deadline per guard category (module docstring): {"deadlines": [...], "config": the config.json shape}."""
     out = []
     for row in rows:
-        if not row["hook"].startswith(GUARD.strip()) or row["category"] in ("prefilter", "cannot-run"):
+        if not row["hook"].startswith(GUARD.strip()) or row["category"] in BASH_RUNS:
             continue
         if row["runs"] < MIN_RUNS:
             out.append({**_key(row), "runs": row["runs"], "deadline_s": None,
-                        "why": f"fewer than {MIN_RUNS} runs: the harness timeout ({CEIL_S} s) stays"})
+                        "why": f"fewer than {MIN_RUNS} runs: the default deadline stays"})
             continue
         budget = min(CEIL_S, max(FLOOR_S, math.ceil(row["p99_s"] * MARGIN)))
         cut = sum(1 for r in runs if hook_of(r.task) == row["hook"] and category_of(r) == row["category"]
@@ -233,7 +237,7 @@ def render(rep: dict) -> list[str]:
                                f"{d['deadline_s']} s" if d["deadline_s"] is not None else d["why"],
                                d.get("cut", ""), d.get("killed", "") if rep["kills_read"] else "?", d.get("fail", "")]
                               for d in prop["deadlines"]], "llrrlrrl")
-        lines += ["", "as config.json would hold it (a proposal: nothing reads this key; the owner decides)",
+        lines += ["", "as config.json would hold it (a proposal: the guard reads these keys; the owner decides)",
                   *("  " + x for x in json.dumps(prop["config"], indent=1).splitlines())]
     return lines
 

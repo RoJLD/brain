@@ -57,9 +57,10 @@ def test_the_launchers_do_not_fork_before_python():
         code = re.sub(r"#.*", "", code)
         for fork in ("$(cat)", "command -v", "| BRAIN_HOOK_T0", '| "$', "$(cd "):
             assert fork not in code, (sh.name, fork)
-        if "brain_py" in code:
-            assert re.search(r'^brain_python [^\n]*&& BRAIN_HOOK_T0=\$brain_t0 "\$brain_py" -X utf8 -I ', code, re.M), \
-                sh.name
+        if "brain_py" in code:   # guard.sh runs it in run_guard's process substitution (wi-brain-guard-soft-deadline)
+            assert re.search(r'^brain_python [^\n]*&& BRAIN_HOOK_T0=\$brain_t0 "\$brain_py" -X utf8 -I ', code, re.M) or (
+                re.search(r'^brain_python [^\n]*&& may_run && run_guard ', code, re.M)
+                and 'BRAIN_HOOK_T0=$brain_t0 exec "$brain_py" -X utf8 -I ' in code), sh.name
 
 
 def test_no_hook_imports_urllib_request():

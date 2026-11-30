@@ -2464,8 +2464,15 @@ event names the path its call took (`category`: prefilter, cannot-run, edit, rea
 shell, shell:gh, shell:git, shell:commit, shell:push) and the seconds of its parts (`steps`: the start, the config
 read, the parse, each check, the ledger writes). The view gives per hook and category n, mean, p50, p95, p99 and max,
 the slow runs with why (their largest steps), `--kills` the timeout kills from the transcripts filed under their tool
-call's category, and `--propose` a soft deadline per guard category (p99 x 2 within 5-30 s, as `config.json` would hold
-it; nothing reads it yet). docs/guards.md, « Timing by category ».
+call's category, and `--propose` a soft deadline per guard category (p99 x 2 within 5-27 s, as `config.json` would hold
+it). docs/guards.md, « Timing by category ».
+
+**The guard's soft deadline per category** (`brain.guards`, since 0.7.2): the guard judges a call within its
+category's deadline, counted from guard.sh's first line (`config.json guards.deadlines`, else shell 17 s, edit 5 s,
+tool 6 s, commit and push 25 s), inside the one 30 s harness entry. Out of time, a commit, a push or a session's
+security setting is refused (out of time, retry), `archive_session` asks the owner's card, any other call goes
+through; `guards.deadline_fail` only tightens. guard.sh stops a Python still running at 28 s (`BRAIN_GUARD_KILL_S`) and
+decides the same way. docs/guards.md, « Soft deadline by category ».
 
 ```
 brain perf --engine [--since 7d] [--task guard] [--json]

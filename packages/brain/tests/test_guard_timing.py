@@ -258,7 +258,7 @@ def test_a_slow_run_says_why(brain_home):
 def test_the_proposal_is_bounded_and_fails_by_category(brain_home):
     events = [_ev("hook guard shell", 0.2, "shell") for _ in range(40)]           # p99 0.2 s: the floor, 5 s
     events += [_ev("hook guard shell", 9.0 if i == 39 else 1.0, "shell:push") for i in range(40)]   # p99 9 s: 18 s
-    events += [_ev("hook guard shell", 20.0, "shell:commit") for _ in range(40)]  # p99 20 s: the ceiling, 30 s
+    events += [_ev("hook guard shell", 20.0, "shell:commit") for _ in range(40)]  # p99 20 s: the ceiling, 27 s
     events += [_ev("hook guard edit", 0.1, "edit") for _ in range(3)]             # too few
     events += [_ev("hook guard shell [bash]", 0.01, None) for _ in range(40)]     # prefilter: no deadline
     _ledger(brain_home, events)
@@ -271,7 +271,7 @@ def test_the_proposal_is_bounded_and_fails_by_category(brain_home):
     assert got["shell:push"]["cut"] == 0
     assert got["shell:commit"]["deadline_s"] == hooktiming.CEIL_S and got["shell:commit"]["fail"] == "closed"
     assert got["edit"]["deadline_s"] is None and "prefilter" not in got
-    assert prop["config"] == {"guards": {"deadlines": {"shell": 5, "shell:push": 18, "shell:commit": 30},
+    assert prop["config"] == {"guards": {"deadlines": {"shell": 5, "shell:push": 18, "shell:commit": 27},
                                          "deadline_fail": {"shell:push": "closed", "shell:commit": "closed"}}}
 
 

@@ -173,6 +173,12 @@ def _hooked() -> bool:
     return bool(_stack) and _stack[-1].hook
 
 
+def hook_t0() -> float | None:
+    """The hook's bash start (BRAIN_HOOK_T0, epoch seconds) when it is set and recent, else None: what a hook's soft
+    deadline counts from (brain.guards, wi-brain-guard-soft-deadline), since Claude Code's timeout runs from there."""
+    return _hook_start(time.time())
+
+
 def _hook_start(now_epoch: float) -> float | None:
     raw = os.environ.get(T0_ENV, "").strip().replace(",", ".")
     try:
