@@ -302,6 +302,8 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
     ``pending``: ids the next sync generates (an ADR just appended to its log), accepted as endpoints. ``props``: the
     edge's props (an enforced_by edge's scope). ``foreign``: other stores' ids (brain.crossstore.registry_ids),
     accepted as one end, the other being the store's own."""
+    if etype in PREMISE_EDGES and via == "brain item link":   # the strict writer is brain.premises'
+        raise GraphError(f"{etype}: a premise, written by brain decision premise add (its vocabulary checked)")
     _check_ends(node_index(store), src, dst, pending, foreign)
     if etype not in (load_schema(store).get("edge_types") or []):
         raise GraphError(f"{etype}: not an edge type of {store / 'schema.yaml'}")

@@ -84,8 +84,7 @@ def test_add_list_show_and_remove_a_premise(lab, capsys):
     assert list(doc) == ["v", "node", "rests_on", "revisit_when", "affects", "rested_on_by", "revisited_by",
                          "affected_by"] and doc["v"] == 1
     assert doc["rests_on"][0]["end"] == {"id": "wi-now", "type": "WorkItem", "status": "todo", "title": "Now"}
-    assert doc["revisit_when"][0]["props"] == {"kind": "", "when": "done", "then": "JSON"} or \
-        doc["revisit_when"][0]["props"] == {"when": "done", "then": "JSON"}
+    assert doc["revisit_when"][0]["props"] == {"when": "done", "then": "JSON"}
     assert brain("decision", "premises", "wi-later") == 0
     assert f"<- revisit_when  {CUPS}" in capsys.readouterr().out
     assert brain("decision", "premise", "list", "--json") == 0
@@ -140,6 +139,9 @@ def test_an_assumption_is_made_once_and_shared(lab, capsys):
                  "people", "--holds", "one owner") == 0
     assert brain("decision", "premise", "add", MONDAYS, "--assume", "One person decides for the lab") == 0
     assert "reused asm-lab-one-person-decides-for-the-lab" in capsys.readouterr().out
+    assert brain("decision", "premise", "add", "wi-now", "--assume", "One person decides for the lab", "--class",
+                 "watchable") == 1 and "describe a new Assumption only" in capsys.readouterr().err
+    assert premises.assume(store, "My_Lab", "x y", today="2026-01-01")[0]["id"] == "asm-my-lab-x-y"
     node = graph.node_index(store)["asm-lab-one-person-decides-for-the-lab"][1]
     assert node["type"] == "Assumption" and node["status"] == "unknown"
     assert node["props"] == {"statement": "One person decides for the lab", "class": "judgement", "kind": "people"}

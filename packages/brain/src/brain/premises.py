@@ -263,9 +263,12 @@ def assume(store: Path, project: str, statement: str, *, slug: str = "", cls: st
     if not statement:
         raise PremiseError("--assume: the statement it assumes, in a sentence")
     slug = slug or slugify(statement)
-    if not v.slug_ok(slug) or not v.slug_ok(project.lower()):
+    if not v.slug_ok(slug):
         raise PremiseError(f"--slug {slug!r}: lower case letters, digits and '-'")
-    nid = v.assumption_id(project.lower(), slug)
+    nid = v.assumption_id(slugify(project, 64) or "project", slug)   # my_lab -> asm-my-lab-<slug>
+    if nid in graph.node_index(store) and (cls != "judgement" or kind or check or review_by or status != "unknown"):
+        raise PremiseError(f"{nid}: already made; --class, --kind, --check, --review-by and --status describe a new "
+                           "Assumption only (edit its node to change them)")
     index = graph.node_index(store)
     if nid in index:
         node = index[nid][1]
