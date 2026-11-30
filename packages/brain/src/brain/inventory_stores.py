@@ -80,16 +80,23 @@ def code_stores(repos: dict[str, RepoFacts], declared: list[tuple[str, str]]) ->
             continue
         st = Store(repo, rel, types)
         if st.code_layer:
-            files = sorted(p for p in tree.files if p.startswith(f"{rel}/nodes/") and p.endswith(".yaml"))
-            tree.prefetch(files)
-            for f in files:
-                text = tree.text(f) or ""
-                if "CodeRef" not in text and "Repo" not in text:
-                    continue
-                for n in _load_yaml(tree, f) or []:
-                    if isinstance(n, dict) and n.get("type") == "CodeRef":
-                        st.code_refs.append((str(n.get("id")), str(n.get("status", ""))))
-                    elif isinstance(n, dict) and n.get("type") == "Repo":
-                        st.repo_nodes.add(str(n.get("id")))
+            _read_code_layer(st, tree)
         out.append(st)
     return out
+
+
+def _read_code_layer(st: Store, tree: Tree) -> None:
+    """Fill a store's code_refs ((id, status) of each CodeRef node) and repo_nodes (the Repo ids) from its node
+    files; a file that names neither type is not parsed."""
+    rel = st.path
+    files = sorted(p for p in tree.files if p.startswith(f"{rel}/nodes/") and p.endswith(".yaml"))
+    tree.prefetch(files)
+    for f in files:
+        text = tree.text(f) or ""
+        if "CodeRef" not in text and "Repo" not in text:
+            continue
+        for n in _load_yaml(tree, f) or []:
+            if isinstance(n, dict) and n.get("type") == "CodeRef":
+                st.code_refs.append((str(n.get("id")), str(n.get("status", ""))))
+            elif isinstance(n, dict) and n.get("type") == "Repo":
+                st.repo_nodes.add(str(n.get("id")))

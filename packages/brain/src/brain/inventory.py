@@ -308,30 +308,48 @@ class Layout:
 def layout(tree: Tree, roots: list[str] | None = None) -> Layout:
     """Package roots: ``roots`` when given, else [tool.setuptools] package-dir / packages, packages.find where, src/,
     the top-level packages."""
-    scripts: dict[str, str] = {}
-    tops, found = None, None
-    if tree.has("pyproject.toml"):
-        if tomllib is None:
-            return Layout(None, why="pyproject.toml needs Python 3.11+ (tomllib)")
-        try:
-            data = tomllib.loads(tree.text("pyproject.toml") or "")
-        except tomllib.TOMLDecodeError as exc:
-            return Layout(None, why=f"pyproject.toml does not parse: {exc}")
-        scripts = {str(k): str(v) for k, v in ((data.get("project") or {}).get("scripts") or {}).items()}
-        st = (data.get("tool") or {}).get("setuptools") or {}
-        pdir, pk = st.get("package-dir") or {}, st.get("packages")
-        if isinstance(pdir, dict) and "" in pdir:
-            found = [_norm(pdir[""])]
-        if isinstance(pk, list):
-            tops, found = sorted({str(p).split(".")[0] for p in pk}), found or [""]
-        elif isinstance(pk, dict) and isinstance(pk.get("find"), dict):
-            found = found or [_norm(w) for w in pk["find"].get("where") or ["."]]
-            tops = [str(i).split(".")[0] for i in pk["find"].get("include") or []] or None
+    data, why = _pyproject(tree)
+    if data is None:
+        return Layout(None, why=why)
+    scripts = {str(k): str(v) for k, v in ((data.get("project") or {}).get("scripts") or {}).items()}
+    found, tops = _setuptools_roots((data.get("tool") or {}).get("setuptools") or {})
     if roots:   # given: they replace the discovered roots and their package filter
         found, tops = [_norm(r) for r in roots], None
     if not found:
         found = ["src"] if any(f.startswith("src/") and f.endswith(".py") for f in tree.files) else [""]
     return Layout(found, tops, scripts)
+
+
+def _pyproject(tree: Tree) -> tuple[dict | None, str]:
+    """(pyproject.toml's data, ''): {} when the repo has none; (None, why) when it cannot be read."""
+    if not tree.has("pyproject.toml"):
+        return {}, ""
+    if tomllib is None:
+        return None, "pyproject.toml needs Python 3.11+ (tomllib)"
+    try:
+        return tomllib.loads(tree.text("pyproject.toml") or ""), ""
+    except tomllib.TOMLDecodeError as exc:
+        return None, f"pyproject.toml does not parse: {exc}"
+
+
+def _setuptools_roots(st: dict) -> tuple[list[str] | None, list[str] | None]:
+    """(package roots, top-level package patterns) of a [tool.setuptools] table: package-dir's '' entry, then
+    packages (a list) or packages.find (where, include); None for what it does not say."""
+    pdir = st.get("package-dir") or {}
+    found = [_norm(pdir[""])] if isinstance(pdir, dict) and "" in pdir else None
+    return _packages(st.get("packages"), found)
+
+
+def _packages(pk, found: list[str] | None) -> tuple[list[str] | None, list[str] | None]:
+    """(roots, tops) from setuptools' ``packages``: a list names the top-level packages (the root '' unless
+    package-dir gave one); a find table gives its where (when package-dir did not) and its include patterns."""
+    if isinstance(pk, list):
+        return found or [""], sorted({str(p).split(".")[0] for p in pk})
+    if isinstance(pk, dict) and isinstance(pk.get("find"), dict):
+        find = pk["find"]
+        return (found or [_norm(w) for w in find.get("where") or ["."]],
+                [str(i).split(".")[0] for i in find.get("include") or []] or None)
+    return found, None
 
 
 def skipped(path: str) -> bool:
@@ -443,23 +461,42 @@ def collect(tree: Tree, name: str, lang: str = "py", roots: list[str] | None = N
     mods, pkgs = module_index(tree, lay) if lay.roots is not None else ({}, {})
     tests = sorted(p for p in tree.files if is_test(p))
     docs = sorted(p for p in tree.files if is_doc(p))
-    pjson = sorted(p for p in tree.files if p.endswith("package.json") and not skipped(p)
-                   and p.rsplit("/", 1)[-1] == "package.json")
     tree.prefetch([p for p in tree.files if wanted(p)])
 
     def reason(path: str) -> str:
         return next((r for g, r in (waive or {}).items() if fnmatch.fnmatchcase(path, g)), "")
 
-    units: list[Unit] = []
-    exempt, waived = [], []
-    root_of = {}
+    root_of = _roots_of(lay, mods)
+    units, exempt, waived = _module_units(tree, name, lang, mods, reason)
+    scripts, waived_scripts = _script_units(tree, name, set(mods.values()), reason)
+    console, commands, bin_of = _command_units(tree, name, lay, mods)
+    units += scripts + commands
+    if lang != "ts":
+        units += _main_units(tree, name, mods, set(console.values()), reason)
+    return RepoFacts(name, tree, lang, lay, mods, pkgs, units, exempt, waived + waived_scripts, tests, docs, console,
+                     root_of, bins=bin_of)
+
+
+def _roots_of(lay: Layout, mods: dict[str, str]) -> dict[str, str]:
+    """Module path -> the first package root (in the layout's order) it lies under."""
+    root_of: dict[str, str] = {}
     for root in lay.roots or []:
         for p in mods.values():
             if p.startswith(root + "/" if root else "") and p not in root_of:
                 root_of[p] = root
+    return root_of
+
+
+def _module_units(tree: Tree, name: str, lang: str, mods: dict[str, str], reason) \
+        -> tuple[list[Unit], list[str], list[tuple[str, str]]]:
+    """(units, exempt, waived) of the modules, by path: an ``__init__`` without a def or class left out, a waived
+    one with its reason, a trivial one (parsed, no def or class, 10 statements or fewer) exempt; none for ts."""
+    units: list[Unit] = []
+    exempt: list[str] = []
+    waived: list[tuple[str, str]] = []
+    if lang == "ts":
+        return units, exempt, waived
     for dotted, path in sorted(mods.items(), key=lambda kv: kv[1]):
-        if lang == "ts":
-            continue
         f = facts(tree, path)
         if path.endswith("/__init__.py") and not f.defs:
             continue
@@ -469,7 +506,14 @@ def collect(tree: Tree, name: str, lang: str = "py", roots: list[str] | None = N
             exempt.append(path)
         else:
             units.append(Unit(name, path, "module", dotted))
-    modpaths = set(mods.values())
+    return units, exempt, waived
+
+
+def _script_units(tree: Tree, name: str, modpaths: set[str], reason) -> tuple[list[Unit], list[tuple[str, str]]]:
+    """(units, waived) of the scripts: a script extension, or a .py under scripts/ or hooks/ that is not a module;
+    never under a skipped, test or docs folder, nor a test."""
+    units: list[Unit] = []
+    waived: list[tuple[str, str]] = []
     for path in sorted(tree.files):
         dirs = path.split("/")[:-1]
         if skipped(path) or in_tests(path) or is_test(path) or "docs" in dirs:
@@ -480,13 +524,35 @@ def collect(tree: Tree, name: str, lang: str = "py", roots: list[str] | None = N
                 waived.append((path, reason(path)))
             else:
                 units.append(Unit(name, path, "script", path.rsplit("/", 1)[-1]))
+    return units, waived
+
+
+def _command_units(tree: Tree, name: str, lay: Layout, mods: dict[str, str]) \
+        -> tuple[dict[str, str], list[Unit], dict[str, str]]:
+    """(console, units, bin_of) of the declared commands: pyproject's console scripts (-> their module), then each
+    package.json bin (-> its file, bin_of -> that package.json)."""
     console: dict[str, str] = {}
+    units: list[Unit] = []
     for cname, target in sorted(lay.scripts.items()):
         mod = target.split(":")[0].strip()
         console[cname] = mod
         units.append(Unit(name, mods.get(mod, "pyproject.toml"), "command", cname))
     bin_of: dict[str, str] = {}
-    for pj in pjson:
+    for pj, bins in _package_bins(tree):
+        for cname, rel in bins:
+            path = _norm(posixpath.join(posixpath.dirname(pj), str(rel)))
+            console[str(cname)] = path
+            bin_of[str(cname)] = pj
+            units.append(Unit(name, path, "command", str(cname)))
+    return console, units, bin_of
+
+
+def _package_bins(tree: Tree) -> list[tuple[str, list]]:
+    """(package.json, its bin entries sorted) for each package.json that parses: a string bin is named after the
+    package (its scope dropped); a bin that is neither a string nor a table gives none."""
+    out: list[tuple[str, list]] = []
+    for pj in sorted(p for p in tree.files if p.endswith("package.json") and not skipped(p)
+                     and p.rsplit("/", 1)[-1] == "package.json"):
         try:
             data = json.loads(tree.text(pj) or "{}")
         except ValueError:
@@ -494,33 +560,41 @@ def collect(tree: Tree, name: str, lang: str = "py", roots: list[str] | None = N
         bins = data.get("bin") or {}
         if isinstance(bins, str):
             bins = {str(data.get("name", "")).split("/")[-1]: bins}
-        for cname, rel in sorted(bins.items()) if isinstance(bins, dict) else []:
-            path = _norm(posixpath.join(posixpath.dirname(pj), str(rel)))
-            console[str(cname)] = path
-            bin_of[str(cname)] = pj
-            units.append(Unit(name, path, "command", str(cname)))
-    targets = set(console.values())
-    if lang != "ts":
-        delegated = set()   # python -m pkg runs __main__.py, which runs pkg.cli: one command, not two
-        for dotted, path in mods.items():
-            if path.endswith("/__main__.py") and "." in dotted:
-                pkg = dotted.rsplit(".", 1)[0]
-                for mod, level, names, _ in facts(tree, path).imports:
-                    base = ".".join(pkg.split(".")[:len(pkg.split(".")) - level + 1]) if level else ""
-                    full = ".".join(x for x in (base, mod) if x)
-                    delegated.update(c for c in [f"{full}.{n}" for n in names] + [full]
-                                     if c in mods and c.startswith(pkg + ".") and c != dotted)
-        for dotted, path in sorted(mods.items(), key=lambda kv: kv[1]):
-            if dotted in targets or reason(path):
-                continue
-            if path.endswith("/__main__.py"):
-                pkg = dotted.rsplit(".", 1)[0] if "." in dotted else ""
-                if pkg and pkg not in targets:
-                    units.append(Unit(name, path, "command", pkg))
-            elif facts(tree, path).main_guard and dotted not in delegated:
-                units.append(Unit(name, path, "command", dotted))
-    return RepoFacts(name, tree, lang, lay, mods, pkgs, units, exempt, waived, tests, docs, console, root_of,
-                     bins=bin_of)
+        out.append((pj, sorted(bins.items()) if isinstance(bins, dict) else []))
+    return out
+
+
+def _delegated(tree: Tree, mods: dict[str, str]) -> set[str]:
+    """The modules of its package a package's ``__main__`` imports: python -m pkg runs __main__.py, which runs
+    pkg.cli: one command, not two."""
+    delegated: set[str] = set()
+    for dotted, path in mods.items():
+        if path.endswith("/__main__.py") and "." in dotted:
+            pkg = dotted.rsplit(".", 1)[0]
+            for mod, level, names, _ in facts(tree, path).imports:
+                base = ".".join(pkg.split(".")[:len(pkg.split(".")) - level + 1]) if level else ""
+                full = ".".join(x for x in (base, mod) if x)
+                delegated.update(c for c in [f"{full}.{n}" for n in names] + [full]
+                                 if c in mods and c.startswith(pkg + ".") and c != dotted)
+    return delegated
+
+
+def _main_units(tree: Tree, name: str, mods: dict[str, str], targets: set[str], reason) -> list[Unit]:
+    """The commands the modules are by themselves, by path: a package's ``__main__`` (python -m pkg) unless a
+    console script runs the package, a module with a ``__main__`` guard unless its package's __main__ runs it; never
+    a console script's target or a waived module."""
+    delegated = _delegated(tree, mods)
+    units: list[Unit] = []
+    for dotted, path in sorted(mods.items(), key=lambda kv: kv[1]):
+        if dotted in targets or reason(path):
+            continue
+        if path.endswith("/__main__.py"):
+            pkg = dotted.rsplit(".", 1)[0] if "." in dotted else ""
+            if pkg and pkg not in targets:
+                units.append(Unit(name, path, "command", pkg))
+        elif facts(tree, path).main_guard and dotted not in delegated:
+            units.append(Unit(name, path, "command", dotted))
+    return units
 
 
 def make_targets(tree: Tree) -> dict[str, set]:
