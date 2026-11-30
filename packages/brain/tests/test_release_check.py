@@ -1140,3 +1140,148 @@ def test_no_format_is_new_when_the_tags_registry_cannot_be_read(repo):
     finally:
         release_check.SCHEMAS.clear()
         release_check.SCHEMAS.update(old)
+
+
+# After 1.0 (ROAD-5, the owner's answer of 2026-11-17, wi-brain-release-policy-after-1-0): an additive change is a
+# minor, a change that breaks a brain is a major
+
+AR_SCHEMA = "packages/brain/src/brain/schemas/ar.schema.json"
+BOUNDARY = "packages/brain/src/brain/templates/generic/boundary.yaml"
+
+
+def stable_repo(repo: Path) -> None:
+    """The fixture moved on to a tag v1.0.0 (its brain frozen), with a node type, a record schema and a template that
+    brain init writes once."""
+    versions(repo, "1.0.0")
+    changelogs(repo, "1.0.0")
+    frozen(repo, "v1.0.0")
+    write(repo, STORE_SCHEMA, "node_types: [WorkItem]\n")
+    write(repo, AR_SCHEMA, '{"properties": {}}\n')
+    write(repo, BOUNDARY, "local: [notes]\nprivate: [secrets]\n")
+    commit(repo)
+    git(repo, "tag", "v1.0.0")
+
+
+def release(repo: Path, version: str, body: str = STANDARD_UPGRADE) -> None:
+    versions(repo, version)
+    changelogs(repo, version, body)
+
+
+@pytest.mark.parametrize("tag, version, kind", [
+    ("v1.0.0", "1.0.1", "patch"),
+    ("v1.0.0", "1.1.0", "minor"),
+    ("v1.2.3", "1.3.0", "minor"),
+    ("v1.2.3", "2.0.0", "major"),
+    ("v0.7.1", "1.0.0", "major"),
+    ("v1.0.0", "1.0.0", ""),
+    ("v1.1.0", "1.0.5", ""),
+    ("v1.0.0", "1.1.0rc1", ""),
+])
+def test_bump_says_which_number_a_version_moves(tag, version, kind):
+    assert release_check.bump(tag, version) == kind
+
+
+@pytest.mark.parametrize("tag, judged", [("v1.0.0", True), ("v2.3.4", True), ("v0.7.1", False), ("main", False)])
+def test_the_policy_after_1_0_judges_the_versions_of_a_tag_1_0_or_later(tag, judged):
+    assert release_check.stable(tag) is judged
+
+
+@pytest.mark.parametrize("version, passes", [("1.0.1", False), ("1.1.0", True)])
+@pytest.mark.parametrize("what, path, text", [
+    ("an optional key", CONFIG_SCHEMA, '{"properties": {"new": {"type": "number"}}}\n'),
+    ("a node type", STORE_SCHEMA, "node_types: [WorkItem, Lesson]\n"),
+    ("an optional record key", AR_SCHEMA, '{"properties": {"new": {}}}\n'),
+    ("a template line", BOUNDARY, "local: [notes]\nprivate: [secrets]\nshared: [docs]\n"),
+])
+def test_after_1_0_an_additive_change_is_a_minor(repo, capsys, version, passes, what, path, text):
+    """ROAD-5: a new node type, an optional key or a new format is a minor; before 1.0 an optional config key was a
+    patch's (test_an_optional_config_key_is_compatible_with_a_patch) and an optional record key a minor's
+    (test_an_optional_record_key_still_moves_the_format)."""
+    stable_repo(repo)
+    release(repo, version)
+    write(repo, path, text)
+    commit(repo)
+    rc, out = run(repo, capsys)
+    assert rc == (0 if passes else 1), out
+    assert "judged by the policy after 1.0" in out
+    assert "narrows" not in out
+    if not passes:
+        assert (f"1.0.1 is a patch of v1.0.0 and registered schemas grew since v1.0.0 ({path}): an additive change "
+                f"(an optional key, a node type, a new format) is a minor version after 1.0") in out
+
+
+@pytest.mark.parametrize("version, passes", [("1.0.1", False), ("1.1.0", False), ("2.0.0", True)])
+@pytest.mark.parametrize("what, path, text, why", [
+    ("a required key", CONFIG_SCHEMA, MOVED, "newly required"),
+    ("a node type removed", STORE_SCHEMA, "node_types: []\n", "node_types: WorkItem removed"),
+    ("a template line changed", BOUNDARY, "local: [notes]\nprivate: []\n", "1 line(s) removed or changed"),
+    ("a schema removed", AR_SCHEMA, None, "removed or renamed since v1.0.0"),
+])
+def test_after_1_0_a_change_that_breaks_a_brain_is_a_major(repo, capsys, version, passes, what, path, text, why):
+    stable_repo(repo)
+    release(repo, version, STANDARD_UPGRADE.replace("\nNothing to run", "4. **Edit config.json** by hand.\n\nNothing to run"))
+    if text is None:
+        (repo / path).unlink()
+    else:
+        write(repo, path, text)
+    commit(repo)
+    rc, out = run(repo, capsys)
+    assert rc == (0 if passes else 1), out
+    assert f"a registered schema that narrows since v1.0.0 (a major's): {path}: " in out and why in out
+    if not passes:
+        assert f"{version} is a {release_check.bump('v1.0.0', version)} of v1.0.0 and registered schemas narrowed" in out
+        assert "a change that breaks a brain is a major version after 1.0" in out
+        assert "asks more than the standard steps" in out and "**Edit config.json**" in out
+
+
+@pytest.mark.parametrize("version, passes", [("1.0.1", False), ("1.1.0", False), ("2.0.0", True)])
+def test_after_1_0_an_upgrade_step_beyond_the_standard_ones_is_a_major(repo, capsys, version, passes):
+    stable_repo(repo)
+    release(repo, version, STANDARD_UPGRADE.replace("\nNothing to run", "4. **Run brain sync**.\n\nNothing to run"))
+    write(repo, OTHER, "x = 2\n")
+    commit(repo)
+    rc, out = run(repo, capsys)
+    assert rc == (0 if passes else 1), out
+    if not passes:
+        assert "a change an owner must act on breaks a brain until they do, a major version after 1.0" in out
+
+
+def test_after_1_0_a_patch_of_fixes_alone_passes(repo, capsys):
+    stable_repo(repo)
+    release(repo, "1.0.1")
+    write(repo, OTHER, "x = 2\n")
+    commit(repo)
+    rc, out = run(repo, capsys)
+    assert rc == 0, out
+    assert "a patch of v1.0.0, judged by the policy after 1.0" in out
+
+
+def test_after_1_0_a_store_schema_errs_towards_a_major_without_pyyaml(repo, capsys, monkeypatch):
+    """What cannot be compared narrows: the comparison errs towards a major after 1.0, as before 1.0 towards a
+    minor."""
+    stable_repo(repo)
+    release(repo, "1.1.0")
+    write(repo, STORE_SCHEMA, "node_types: [WorkItem, Lesson]\n")
+    commit(repo)
+    monkeypatch.setattr(release_check, "_yaml", lambda: False)
+    rc, out = run(repo, capsys)
+    assert rc == 1, out
+    assert "cannot be compared without PyYAML (pip install pyyaml)" in out
+
+
+def test_1_0_0_itself_is_judged_by_the_policy_before_1_0(repo, capsys):
+    """1.0.0, cut from a 0.Y tag, moves the first number: it may hold anything, as any minor before 1.0."""
+    release(repo, "1.0.0", STANDARD_UPGRADE.replace("\nNothing to run", "4. **Edit config.json**.\n\nNothing to run"))
+    write(repo, CONFIG_SCHEMA, MOVED)
+    commit(repo)
+    rc, out = run(repo, capsys)
+    assert rc == 0, out
+    assert "judged by the policy after 1.0" not in out
+
+
+def test_the_release_page_writes_the_policy_after_1_0():
+    page = (ROOT / "docs" / "release.md").read_text(encoding="utf-8")
+    after = page.split("### After 1.0", 1)[1].split("\n### ", 1)[0].split("\n## ", 1)[0]
+    for needed in ("ROAD-5", "`X.0.0`", "`X.Y.0`", "`X.Y.Z`", "node type", "optional key", "new format",
+                   "brain schema diff", "errs towards a major", "PyYAML"):
+        assert needed in after, needed

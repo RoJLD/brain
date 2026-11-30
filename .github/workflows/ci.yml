@@ -208,8 +208,10 @@ jobs:
     # The version PR's check (docs/release.md; spec-brain-data-compat, gate item 6), before any tag: a registered schema
     # changed since the last tag with no ### Upgrade in this version's CHANGELOG section, or a place left at the old
     # version, a section with no theme, or a patch that breaks the version policy (a schema change, an Upgrade step
-    # beyond the standard ones). Any other pull request has only its changelog fragments checked (one malformed, a
-    # standard step two fragments ask). Standard library only: nothing to install.
+    # beyond the standard ones; from a tag 1.0.0 on, a patch with a schema that grew or a patch or minor with one that
+    # narrows: docs/release.md, « After 1.0 »). Any other pull request has only its changelog fragments checked (one
+    # malformed, a standard step two fragments ask). The standard library and PyYAML, which brain.schemadiff reads a
+    # store's schema.yaml with after 1.0 (without it, a schema.yaml change errs towards a major).
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -219,6 +221,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: pip install pyyaml
       - name: The version PR's Upgrade section and version
         run: python packages/brain/installer/release_check.py
 
