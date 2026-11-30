@@ -2,13 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "brain/schemas/focus.schema.json",
   "title": "A line of the owner's focus ledger: one session outcome",
-  "description": "One line of $BRAIN_HOME/ledger/focus/<yyyy-mm>.jsonl, as brain focus record appends it (brain.focus; wi-brain-focus-record): a focus timer's session outcome, recorded once by its event_id. v, event_id and recorded_at are the engine's; every other key is the timer's, kept as given: a key this schema does not name is allowed and a reader ignores it, so a timer's contract may grow without a new v. A rename, a removal or a retype of a key named here bumps v. tests/fixtures/formats/focus/v1/ holds an older and a newer line.",
+  "description": "One line of $BRAIN_HOME/ledger/focus/<yyyy-mm>.jsonl, as brain focus record appends it (brain.focus; wi-brain-focus-record): a focus timer's session outcome, recorded once by its event_id. v, event_id and recorded_at are the engine's; the session's keys named here (session_id, task_id, external_ref, started_at, ended_at, minutes, outcome, device) are optional and typed when given; every other key is the timer's, kept as given: a key this schema does not name is allowed and a reader ignores it, so a timer's contract may grow without a new v. A rename, a removal or a retype of a key named here bumps v. tests/fixtures/formats/focus/v1/ holds an older and a newer line.",
   "type": "object",
   "required": ["v", "event_id", "recorded_at"],
   "properties": {
     "v": {"const": 1, "description": "The line's version (brain.focus.V)."},
     "event_id": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^\\S+$", "description": "The outcome's unique id, as the timer gives it (a UUID): an outcome is recorded once per event_id."},
     "recorded_at": {"type": "string", "format": "date-time", "description": "When the engine appended the line, UTC; it picks the month file."},
-    "task_id": {"type": "string", "minLength": 1, "description": "The timer's id of the task the session was on, when it gives one."}
+    "session_id": {"type": "string", "minLength": 1, "description": "The timer's id of the session."},
+    "task_id": {"type": "string", "minLength": 1, "description": "The timer's id of the task the session was on."},
+    "external_ref": {"type": "string", "minLength": 1, "description": "Where the task comes from, in the timer's grammar (a source prefix, then its ids: brain:<project>:<item or DDR id>)."},
+    "started_at": {"type": "string", "format": "date-time", "description": "When the session started."},
+    "ended_at": {"type": "string", "format": "date-time", "description": "When the session ended."},
+    "minutes": {"type": "number", "minimum": 0, "description": "The minutes the timer counted as focused."},
+    "outcome": {"type": "string", "minLength": 1, "description": "The timer's word for how the session ended (completed, abandoned...): free text, so a new word keeps v."},
+    "device": {"type": "string", "minLength": 1, "description": "The device the session ran on, as the timer names it."}
   }
 }

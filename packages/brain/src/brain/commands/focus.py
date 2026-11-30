@@ -10,6 +10,7 @@ from .. import focus
 
 ORDER = 442   # its place in brain --help's list of commands (brain.commands), after brain timed
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
+NO_PROJECT = {"focus"}   # its parsers that take no --project after them: the ledger is the machine's
 USAGE_ORDER = 495   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain focus record [- | @FILE] [--at T] [--json]   a focus timer's session outcome (one JSON object with its
@@ -39,6 +40,9 @@ def early(args) -> int:
         out = focus.record(focus.parse(_read(args.source)), at=args.at or "")
     except focus.FocusError as exc:
         print(f"brain: focus record: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:   # the ledger's folder not writable, a full disk: the timer retries; a replay is safe
+        print(f"brain: focus record: {exc.filename or ''} {exc.strerror or exc}".replace("  ", " "), file=sys.stderr)
         return 1
     if args.json:
         print(json.dumps(out, ensure_ascii=False))

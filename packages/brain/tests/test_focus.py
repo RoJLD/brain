@@ -16,7 +16,7 @@ from brain import cli, faults, focus, paths, schema
 FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "focus" / "v1"
 AT = "2026-11-30T12:00:00.000Z"
 OUTCOME = {"event_id": "0192f1c2-7a3b-7c4d-8e5f-0a1b2c3d4e5f", "task_id": "6f1c2a9e-1b2c-5d3e-8f40-123456789abc",
-           "outcome": "completed", "focused_ms": 1500000, "extra": {"device": "phone"}}
+           "outcome": "completed", "minutes": 25, "focused_ms": 1500000, "extra": {"device": "phone"}}
 
 
 def _ledger() -> Path:
@@ -32,7 +32,7 @@ def test_a_line_is_v_event_id_recorded_at_then_the_outcome_as_given():
     assert out == {"v": 1, "event_id": OUTCOME["event_id"], "status": "recorded",
                    "file": str(_ledger() / "2026-11.jsonl")}
     (line,) = _lines()
-    assert list(line) == ["v", "event_id", "recorded_at", "task_id", "outcome", "focused_ms", "extra"]
+    assert list(line) == ["v", "event_id", "recorded_at", "task_id", "outcome", "minutes", "focused_ms", "extra"]
     assert line == {"v": 1, "recorded_at": AT, **OUTCOME}            # an unknown key kept, never dropped
     assert schema.validate("focus", line, schema.STRICT) == ([], [])
     raw = (_ledger() / "2026-11.jsonl").read_text(encoding="utf-8")
@@ -121,6 +121,10 @@ def test_a_newer_lines_event_id_counts_as_recorded():
     ({"event_id": 7}, "focus.event_id: expected string, got int"),
     ({"event_id": "e", "v": 2}, "focus: v2 is written by brain >"),
     ({"event_id": "e", "task_id": 3}, "focus.task_id: expected string, got int"),
+    ({"event_id": "e", "minutes": -1}, "focus.minutes: below 0"),
+    ({"event_id": "e", "minutes": "25"}, "focus.minutes: expected number, got str"),
+    ({"event_id": "e", "started_at": "2026-11-30"}, "focus.started_at: '2026-11-30' is not a date-time"),
+    ({"event_id": "e", "outcome": ""}, "focus.outcome: shorter than 1"),
 ])
 def test_an_invalid_outcome_is_refused_and_nothing_written(payload, why):
     with pytest.raises(focus.FocusError, match=why.replace("(", r"\(").replace(")", r"\)")):
@@ -154,6 +158,18 @@ def test_the_cli_reads_stdin_or_a_file(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO("not json"))
     assert cli.main(["focus", "record"]) == 1
     assert "the outcome is not JSON" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stdin", io.StringIO('﻿{"event_id": "e", "minutes": NaN}'))
+    assert cli.main(["focus", "record"]) == 1
+    assert "NaN is not a JSON number" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({**OUTCOME, "event_id": "evt-full"})))
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device", "2026-11.jsonl")
+    append = focus._append
+    monkeypatch.setattr(focus, "_append", full)
+    assert cli.main(["focus", "record"]) == 1
+    assert "No space left on device" in capsys.readouterr().err
+    monkeypatch.setattr(focus, "_append", append)
     assert cli.main(["focus", "record", "outcome.json"]) == 1
     assert "give - (stdin) or @FILE" in capsys.readouterr().err
     assert cli.main(["focus"]) == 2

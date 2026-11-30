@@ -76,10 +76,15 @@ def line_of(payload, at: str = "") -> dict:
     return line
 
 
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not a JSON number")
+
+
 def parse(text: str) -> dict:
-    """One outcome from its JSON text; :class:`FocusError` when it is not JSON."""
+    """One outcome from its JSON text (a leading byte order mark dropped); :class:`FocusError` when it is not JSON,
+    NaN and Infinity included (the ledger's readers parse strict JSON)."""
     try:
-        return json.loads(text)
+        return json.loads(text.lstrip("﻿"), parse_constant=_no_constant)
     except ValueError as exc:
         raise FocusError(f"the outcome is not JSON: {exc}") from None
 
