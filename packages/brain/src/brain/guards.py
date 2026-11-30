@@ -4423,6 +4423,7 @@ DEADLINE_MAX_S = 27.0    # under guard.sh's backstop (BRAIN_GUARD_KILL_S, 28 s) 
 DEADLINE_FAIL = {"shell:commit": "closed", "shell:push": "closed", "remote-control": "closed", "archive": "ask"}
 FAIL_RANK = {"open": 0, "ask": 1, "closed": 2}
 RECORD_WAIT_S = 1.0      # out of time, the guards ledger's line is waited for this long at most (its lock: 5 s)
+OUT_OF_TIME_STEP = "out-of-time"   # the exec event's step of a run past its deadline: that deadline
 OUT_OF_TIME = False      # set by main when the deadline passed: guard.py then leaves without waiting for the worker
 _local = threading.local()   # the worker thread's _Clock (refusals' tags reach it through _mark)
 
@@ -4596,7 +4597,7 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
         (stdout or sys.stdout).flush()
     except Exception:  # noqa: BLE001
         pass
-    selftime.step("out-of-time", limit)
+    selftime.step(OUT_OF_TIME_STEP, limit)
     if isinstance(payload, dict):
         rec = threading.Thread(target=_record_quietly, args=(payload, "deadline", what,
                                                               {"closed": "denied", "ask": "asked"}.get(mode, "passed"),

@@ -246,11 +246,7 @@ may_run() {
   ! floor_on
 }
 brain_py=
-if brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && may_run; then
-  run_guard "${1:-}" && { [ -n "$timed_out" ] && selftime_bash "hook guard ${1:-} [out of time]" 0 out-of-time; exit 0; }
-else
-  false
-fi
+brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && may_run && run_guard "${1:-}" && { [ -n "$timed_out" ] && selftime_bash "hook guard ${1:-} [out of time]" 0 out-of-time; exit 0; }
 rc=$?  # the failed step's status: Python's own when it ran (a run killed under it, which bash outlived, is not 1)
 [ "$rc" -gt 0 ] 2>/dev/null || rc=1
 # here no Python was found, or the one found failed: guard.py's main never fails, so it could not import brain
