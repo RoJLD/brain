@@ -446,7 +446,11 @@ Each repo of a project has its own `FEATURES.md` at its root: the features whose
 set <id> repo=<repo>` moves one), from the Feature nodes of the brain's store. `brain sync` renders the store's own
 repo's; another repo's is rendered into a checkout of it, then committed there by its own PR (`brain features render
 --repo <repo> --out <checkout>/FEATURES.md --write`), and `brain audit` (check `features.md`) compares each repo's
-file with its own render, its fix naming the command for that repo. A checkout that is a clone of a public repo (one
+file with its own render, its fix naming the command for that repo. The store's own repo is compared exactly (`brain
+sync` renders it); another repo's file, whose render is a PR of its own and which a release renders again (`brain
+release prepare`), is compared with its coverage figures masked (`N % covered`): a refreshed coverage snapshot
+leaves it passing, and a file behind its Feature rows is P2 (it lags) rather than P0. A file that is not generated,
+or is a render of a kind its check does not accept, stays P0 (ruleset 14). A checkout that is a clone of a public repo (one
 of its git remotes is in `config.json` `public.repos`) gets the public render: a feature's `public_title` and
 `public_id` props stand for a title or an id that names the owner or a private project (`brain features set <id>
 public_title="..." public_id=feat-...`; the graph keeps both, `brain features show` prints them), and only the repo's

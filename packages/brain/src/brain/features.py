@@ -291,7 +291,7 @@ def _order(m: Model, ids: list[str]) -> list[tuple[str, int]]:
 
 def _intro(repo: str, store_label: str, public: bool) -> list[str]:
     if public:
-        source = (f"{MARKER} from the Feature nodes of the brain that tracks this repo (a public render: neutral "
+        source = (f"{MARKER} from the Feature nodes of the brain that tracks this repo {PUBLIC_MARK} neutral "
                   "titles, and only this repo's code, tests and docs; the brain's own records are not linked). Do not "
                   "edit: it is rendered again into a checkout of this repo (`brain features render --repo "
                   f"{repo} --out <checkout>/{VIEW} --write`).")
@@ -398,6 +398,27 @@ def check_view(text: str | None, want: str, also: str | None = None) -> str:
         return "missing"
     text = text.replace("\r\n", "\n")
     return "" if text in (want, also) else ("not generated" if MARKER not in text else "stale")
+
+
+FIGURES = re.compile(r"\d+(?:\.\d+)? % covered")   # a Tests cell's coverage figure (_tests_cell)
+LAGS = "behind its Feature rows"
+PUBLIC_MARK = "(a public render:"   # in the public render's intro only (_intro): which kind of render a file is
+
+
+def masked(text: str) -> str:
+    """A render with its coverage figures masked: two renders that differ only by the coverage snapshot are equal."""
+    return FIGURES.sub("N % covered", text.replace("\r\n", "\n"))
+
+
+def lag_view(text: str, want: str, also: str | None = None) -> str:
+    """For a FEATURES.md rendered from another repo's store, which the release renders again: '' when ``text`` is
+    ``want`` (or ``also``) but for the coverage figures; LAGS when it is a render of a kind the check accepts (public
+    or full) whose Feature rows changed since; 'stale' for a render of a kind it does not accept (a full render where
+    only the public one passes). Call it on a file :func:`check_view` found stale."""
+    accepted = [want] + ([also] if also is not None else [])
+    if masked(text) in [masked(x) for x in accepted]:
+        return ""
+    return LAGS if (PUBLIC_MARK in text) in {PUBLIC_MARK in x for x in accepted} else "stale"
 
 
 PUBLIC_STRICT = "public_strict"   # config.json features.public_strict: the owner's opt-in
