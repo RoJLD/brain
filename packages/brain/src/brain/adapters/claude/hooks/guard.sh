@@ -146,15 +146,21 @@ session_tool() {
 }
 
 # out_of_time KIND JSON SECONDS: the backstop's decision when guard.py did not finish in time (run_guard), the fail
-# modes of brain/guards.py's soft deadlines (DEADLINE_FAIL, wi-brain-guard-soft-deadline): a session's Remote Control
-# and permission mode, and a shell command that names git and commit or push (commits_or_pushes), are refused (out of
-# time, retry); archive_session asks the owner's card; any other call gets nothing and goes through, as a harness kill
-# lets it. One JSON line on stdout, or nothing.
+# modes of brain/guards.py's soft deadlines (DEADLINE_FAIL, wi-brain-guard-soft-deadline): while the locked floor is
+# on (floor_on), every call is refused; a session's Remote Control and permission mode, and a shell command that names
+# git and commit or push (commits_or_pushes), are refused (out of time, retry); archive_session asks the owner's card;
+# any other call gets nothing and goes through, as a harness kill lets it. config.json guards.deadline_fail is not
+# read here (bash reads no config but the floor's): a category it tightens fails closed at the Python's deadline only.
+# One JSON line on stdout, or nothing.
 out_of_time() {
-  local settings='"tool_name"[[:space:]]*:[[:space:]]*"mcp__[^"]*__set_(remote_control|session_permission_mode)"'
+  # every settings tool the guard's hook entry takes (hooks.json: set_setting too, whose security keys guards.py's
+  # session_setting reads; bash cannot tell its keys apart, so all are refused here)
+  local settings='"tool_name"[[:space:]]*:[[:space:]]*"mcp__[^"]*__set_(remote_control|session_permission_mode|setting)"'
   local archive='"tool_name"[[:space:]]*:[[:space:]]*"mcp__ccd_session_mgmt__archive_session"'
   local took="the guard did not finish within ${3}s (guard.sh's backstop, BRAIN_GUARD_KILL_S)"
-  if [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
+  if declare -F floor_on >/dev/null && floor_on; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and while the locked floor is on no call is let through unchecked. Retry it: the next run is usually faster."}}\n' "$took"
+  elif [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
   elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || commits_or_pushes "$1" "$2"; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
@@ -171,9 +177,12 @@ out_of_time() {
 timed_out=
 run_guard() {
   local fd pid out= st left t kill_s=${BRAIN_GUARD_KILL_S:-28}
-  [[ $kill_s =~ ^[0-9]+$ ]] || kill_s=28
+  [[ $kill_s =~ ^[0-9]{1,4}$ ]] && kill_s=$((10#$kill_s)) || kill_s=28  # 08 is decimal; 20 digits would overflow
+  ((kill_s >= 1 && kill_s <= 29)) || kill_s=28  # under hooks.json's 30 s; 0 would time every run out at once
   : "${brain_t0:=$EPOCHREALTIME}"  # set by common.sh; its own start when common.sh could not be read
-  if ! exec {fd}< <(exec 2>/dev/null; BRAIN_HOOK_T0=$brain_t0 exec "$brain_py" -X utf8 -I "$root/hooks/guard.py" "$1" <<<"$input"); then
+  # a bash before 4.4 (macOS's /bin/bash 3.2) has no {fd} redirection, nor wait on a process substitution, and no
+  # EPOCHREALTIME before 5.0: the Python runs unbounded there, as before
+  if ((BASH_VERSINFO[0] < 5)) || [ -z "$brain_t0" ] || ! exec {fd}< <(exec 2>/dev/null; BRAIN_HOOK_T0=$brain_t0 exec "$brain_py" -X utf8 -I "$root/hooks/guard.py" "$1" <<<"$input"); then
     BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/guard.py" "$1" <<<"$input" 2>/dev/null  # unbounded, as before
     return
   fi

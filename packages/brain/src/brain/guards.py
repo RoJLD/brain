@@ -4415,7 +4415,8 @@ def _mark(cat: str) -> None:
 
 # The soft deadline per category (the module docstring): seconds from guard.sh's first line, under the harness's 30 s
 DEADLINES = {"shell": 17.0, "edit": 5.0, "tool": 6.0, "shell:commit": 25.0, "shell:push": 25.0}
-DEADLINE_MIN_S = 1.0
+DEADLINE_MIN_S = 5.0     # a config.json value below is raised to it: no deadline that the start alone outruns, so
+#                          that a short one cannot open every call (brain perf --categories --propose's floor, 5 s)
 DEADLINE_MAX_S = 27.0    # under guard.sh's backstop (BRAIN_GUARD_KILL_S, 28 s) and hooks.json's timeout (30 s)
 # What a category does out of time; any other is open. brain perf --categories --propose prints the same
 # (brain.hooktiming); config.json guards.deadline_fail only tightens it (FAIL_RANK).
@@ -4454,12 +4455,13 @@ def _is_shell(payload: dict) -> bool:
     return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
 
 
-def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = None) -> str:
+def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = None, floor_state: str = "off") -> str:
     """What a call does when its deadline passes: closed (refused), ask (the owner's card) or open (it goes through).
-    Closed for a call not read yet, a session's security settings and a shell call not parsed yet (it may be a
-    commit); else DEADLINE_FAIL's, tightened (never loosened) by config.json guards.deadline_fail for the category or
-    its family."""
-    if not isinstance(payload, dict):
+    Closed while the locked floor is on or unknown (``floor_state``, _floor_state: a call the guard could not judge is
+    refused, as on its errors; the locked copy's own timer, brain.floorhook, refuses at 18 s), for a call not read yet,
+    a session's security settings and a shell call not parsed yet (it may be a commit); else DEADLINE_FAIL's,
+    tightened (never loosened) by config.json guards.deadline_fail for the category or its family."""
+    if floor_state != "off" or not isinstance(payload, dict):
         return "closed"
     tool = str(payload.get("tool_name") or "")
     inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
@@ -4470,8 +4472,9 @@ def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = N
     mode = DEADLINE_FAIL.get(cat, "open")
     conf = _conf(guards_cfg or {}, "deadline_fail")
     for key in dict.fromkeys((cat, _family(cat))):
-        if FAIL_RANK.get(conf.get(key), -1) > FAIL_RANK[mode]:
-            mode = conf[key]
+        v = conf.get(key)
+        if isinstance(v, str) and FAIL_RANK.get(v, -1) > FAIL_RANK[mode]:
+            mode = v
     return mode
 
 
@@ -4485,6 +4488,7 @@ class _Clock:
         self.conf = guards_cfg
         self.payload: dict | None = None
         self.category: str | None = None
+        self.refused: str | None = None   # the refusal the worker found, set before its ledger write
         self.done = False
         self.out = io.StringIO()
         self._cond = threading.Condition()
@@ -4537,12 +4541,39 @@ class _Clock:
 
 def _out_of_time(clock: _Clock, cfg, stdout) -> int:
     """The decision of a call whose deadline passed, by its fail mode: a refusal, the owner's card or nothing (the call
-    goes through); then the guards ledger's line (waited RECORD_WAIT_S at most) and the exec event's step."""
+    goes through); then the guards ledger's line (waited RECORD_WAIT_S at most) and the exec event's step. An error
+    on the way refuses the call."""
     global OUT_OF_TIME
     OUT_OF_TIME = True
+    try:
+        return _decide_out_of_time(clock, cfg, stdout)
+    except Exception as exc:  # noqa: BLE001 - out of time and unable to say why: refused, never let through
+        _log("deadline", exc)
+        return _emit(stdout, "deny", "brain guard: out of time, retry: the guard ran out of its deadline and could not "
+                                     "decide how to fail (ledger/errors.log), so it refuses.")
+
+
+def _floor_now(wait: float = RECORD_WAIT_S) -> str:
+    """_floor_state, waited ``wait`` seconds at most (config.json and the lock file read again): 'unknown' past it."""
+    got: list[str] = []
+    t = threading.Thread(target=lambda: got.append(_floor_state()), daemon=True)
+    t.start()
+    t.join(wait)
+    return got[0] if got else "unknown"
+
+
+def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     with clock._cond:
-        cat, payload, limit = clock.category, clock.payload, clock.limit()
-    mode = fail_mode(cat, payload, clock.conf)
+        cat, payload, limit, refused = clock.category, clock.payload, clock.limit(), clock.refused
+    written = clock.out.getvalue()
+    if written.endswith("\n"):   # the worker had answered, its ledger write or notes still running: its answer
+        (stdout or sys.stdout).write(written)
+        return 0
+    if refused:   # the worker had found a refusal and was writing it to the ledger: refused, as it decided
+        plugin = config.claude(cfg)["plugin"] if cfg is not None else "brain"
+        return _emit(stdout, "deny", f"{plugin} guard: {refused}.")
+    floor_state = _floor_now()
+    mode = fail_mode(cat, payload, clock.conf, floor_state)
     try:
         plugin, owner = config.claude(cfg)["plugin"], config.owner(cfg)
     except Exception:  # noqa: BLE001
@@ -4550,8 +4581,11 @@ def _out_of_time(clock: _Clock, cfg, stdout) -> int:
     what = cat or ("shell" if isinstance(payload, dict) and _is_shell(payload) else "unread")
     took = f"its checks of this {what} call took more than its {limit:g} s deadline (config.json guards.deadlines)"
     if mode == "closed":
-        reason = (f"{plugin} guard: out of time, retry: {took}, and a {what} call is not let through unchecked. Retry "
-                  "it: the next run is usually faster (brain perf --categories shows the slow runs).")
+        why = ("and while the locked floor is on (or config.json cannot be read) no call is let through unchecked"
+               if floor_state != "off" and fail_mode(cat, payload, clock.conf) != "closed"
+               else f"and a {what} call is not let through unchecked")
+        reason = (f"{plugin} guard: out of time, retry: {took}, {why}. Retry it: the next run is usually faster "
+                  "(brain perf --categories shows the slow runs).")
         _emit(stdout, "deny", reason)
     elif mode == "ask":
         reason = f"{plugin} guard: out of time: {took}, so the call is left to {owner}'s approval."
@@ -4926,6 +4960,9 @@ def _judge(stdin=None, stdout=None) -> int:
                 continue
             if rc_why and check == "security-settings":
                 reason += f" (none of the three exceptions: {rc_why})"
+            clock = getattr(_local, "clock", None)
+            if clock is not None:   # decided: a deadline passing during the ledger's write (its lock) still refuses
+                clock.refused = reason
             recorded = _record(payload, guard, check, "denied", reason, request)
             if request is not None:
                 tool = payload.get("tool_name") or ""

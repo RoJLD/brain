@@ -1169,8 +1169,9 @@ and the fail mode its leak risk asks (closed for `shell:commit`, `shell:push` an
 
 ## Soft deadline by category
 
-The owner chose on 2026-11-29 (built by wi-brain-guard-soft-deadline) that the guard enforces a deadline per category itself, inside its one 30 s harness
-entry: only the guard can fail closed, a harness kill always lets the call through. `hooks.json` is unchanged.
+The owner chose on 2026-11-29 (built by wi-brain-guard-soft-deadline) that the guard enforces a deadline per
+category itself, inside its one 30 s harness entry: only the guard can fail closed, a harness kill always lets the
+call through. `hooks.json` is unchanged.
 
 - **The clock** starts at guard.sh's first line (`BRAIN_HOOK_T0`, as the exec event's start), since Claude Code's
   timeout runs from there. `brain.guards.main` judges the call in a worker thread and waits for it no longer than the
@@ -1178,8 +1179,13 @@ entry: only the guard can fail closed, a harness kill always lets the call throu
   parse; until then the longest shell deadline holds, and a call not parsed in time counts as a commit).
 - **The deadlines**: `config.json guards.deadlines`, by category (`brain.guards.CATEGORIES`), else the engine's:
   shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 25 s; `shell:git` and `shell:gh` fall back on
-  shell, `read`, `archive` and `remote-control` on tool. A value is held within 1 and 27 s.
+  shell, `read`, `archive` and `remote-control` on tool. A value is held within 5 s (no deadline the interpreter's
+  start alone outruns, so that a short one cannot open every call) and 27 s.
+- **A refusal found in time stands**: the worker notes it before its ledger write (whose lock may wait), and an
+  answer it already wrote is printed as it is.
 - **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
+  - closed for every call while the locked floor is on or config.json cannot be read, as on the guard's errors (the
+    locked copy, `brain.floorhook`, refuses at 18 s anyway: an open fail at 5 s would get there first);
   - closed for `shell:commit` and `shell:push`, whose secrets and public checks did not finish, and for a session's
     Remote Control or permission mode: refused, « out of time, retry » (the next run is usually faster);
   - ask for `archive_session`: the owner's card;
@@ -1191,11 +1197,14 @@ entry: only the guard can fail closed, a harness kill always lets the call throu
   `passed`), the exec event keeps its category and gets the step `out-of-time` (the deadline that passed), and
   `brain perf --categories` lists the run. guard.py then leaves at once, without waiting for the worker.
 - **guard.sh's backstop**: what the thread cannot bound (the interpreter's start, the imports, a stuck process) is
-  stopped by guard.sh at `BRAIN_GUARD_KILL_S` (28 s) after its first line, past the Python's 27 s ceiling and under
-  the harness's 30 s. A complete line the Python already wrote stands; otherwise guard.sh decides by the same fail
-  modes (a shell command that names git and commit or push, and a session's security settings, refused; archive the
-  card; the rest nothing) and writes its exec event with the category `out-of-time`. The Python runs in a process
-  substitution read with `read -t`: ~15 ms over a plain run on Windows.
+  stopped by guard.sh at `BRAIN_GUARD_KILL_S` seconds (default 28, at most 29; the owner's environment, which the
+  floor keeps a session from setting) after its first line, past the Python's 27 s ceiling and under the harness's
+  30 s. A complete line the Python already wrote stands; otherwise guard.sh decides by the same fail modes (everything
+  refused while the floor is on; a shell command that names git and commit or push, and a session's settings tools,
+  refused; archive the card; the rest nothing) and writes its exec event with the category `out-of-time`. It reads
+  no `guards.deadline_fail`: a category that key tightens fails closed at the Python's deadline only. The Python runs
+  in a process substitution read with `read -t`: ~15 ms over a plain run on Windows; a bash before 5.0 (macOS's
+  `/bin/bash`) runs it unbounded, as before.
 
 Cost on the hot path, measured in process (60-80 runs, alternating with main): an edit or a shell call within the
 noise (~1 ms: one more config.json read, a thread), a Read 2 ms. The values are recomputed after a week of 0.7.2
