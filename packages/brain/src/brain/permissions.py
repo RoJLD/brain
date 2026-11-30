@@ -20,6 +20,11 @@ a title) and ``rules``, the file's last key, one flow mapping per line, which ``
 
   - {allow: "Shell(docker inspect *)", project: acme, why: "...", by: "<who>, <date>", from: perm-60c75cdd84}
 
+The projects a file names (a ``project`` or ``local`` rule, ``tenants.*.projects``, ``sessions.*.project``) are those
+of the registry beside it, its own brain's: a project brain with no ``permissions.yaml`` of its own falls back on the
+personal brain's, and checks its names against the personal registry, not its own (:func:`owner_names`); a name
+unknown there stays an error. The registry acted on still gives a context its project (render, show).
+
 A rule's level is what it names: nothing (global), ``profile``, ``machine``, ``tenant``, ``project``, ``project`` with
 ``machine`` (local), or ``session``. Its text is Claude Code's syntax (``Tool`` or ``Tool(specifier)``), the reference
 format the adapters translate; ``Shell(...)`` stands for both ``Bash(...)`` and ``PowerShell(...)``.
@@ -628,8 +633,16 @@ class Model:
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # read mode: a newer brain's keys, kept (brain.schema.tolerate)
     registry: dict = field(default_factory=dict)   # name -> projects.Project
+    # the projects the file's own brain registers, which its project, local, tenant and session entries name: a
+    # project brain that falls back on the personal brain's file checks them against the personal registry (None:
+    # the registry acted on, :func:`owner_names`)
+    names: set | None = None
     today: date = field(default_factory=date.today)
     statuses: dict | None = None                   # item id -> status, read from the stores when a rule has a while
+
+    def registered(self, name: str) -> bool:
+        """A project name the file may name: registered by the file's own brain."""
+        return name in (self.names if self.names is not None else self.registry)
 
     def section(self, name: str) -> dict:
         value = self.data.get(name)
@@ -753,7 +766,7 @@ def _entry_errors(entry, where: str, model: Model, decl: dict) -> tuple[Rule | N
     why = entry.get("why")
     if not isinstance(why, str) or len(why.strip()) < WHY_MIN:
         errors.append(f"{where}: why, a reason of {WHY_MIN} characters at least")
-    if lvl in ("project", "local") and str(entry["project"]) not in model.registry:
+    if lvl in ("project", "local") and not model.registered(str(entry["project"])):
         errors.append(f"{where}: project {entry['project']!r} is not registered (projects.yaml)")
     for key, section in (("profile", "profiles"), ("tenant", "tenants"), ("session", "sessions")):
         if entry.get(key) not in (None, "") and str(entry[key]) not in decl[section]:
@@ -844,7 +857,7 @@ def _sections_errors(model: Model) -> list[str]:
     seen: dict[str, str] = {}
     for t, entry in model.section("tenants").items():
         for p in _names(entry.get("projects")) if isinstance(entry, dict) else []:
-            if p not in model.registry:
+            if not model.registered(p):
                 errors.append(f"{FILE}: tenants.{t}.projects: {p!r} is not registered (projects.yaml)")
             if p in seen:
                 errors.append(f"{FILE}: project {p!r} is in two tenants ({seen[p]}, {t})")
@@ -854,7 +867,7 @@ def _sections_errors(model: Model) -> list[str]:
         if not isinstance(entry, dict):
             continue
         proj = entry.get("project")
-        if isinstance(proj, str) and proj and proj not in model.registry:
+        if isinstance(proj, str) and proj and not model.registered(proj):
             errors.append(f"{FILE}: sessions.{s}.project {proj!r} is not registered (projects.yaml)")
         chain, cur = [str(s)], _name(entry.get("parent"))
         while cur not in (None, ""):
@@ -889,12 +902,32 @@ def load(root: Path | None = None, *, path: Path | None = None, today: date | No
     """The hierarchy: allow-rules.txt, then permissions.yaml (``path``, else :func:`permissions_file`), checked. Loading
     never fails: what is wrong is in ``errors``."""
     f = path or permissions_file(root)
-    model = Model(f, engine_file(f), registry=projects.load(root), today=today or date.today())
+    model = Model(f, engine_file(f), registry=projects.load(root), names=owner_names(f, root),
+                  today=today or date.today())
     try:
         _load_into(model, f)
     except Exception as exc:   # a shape no check foresaw: reported, never raised
         model.errors.append(f"{FILE}: cannot be read as a hierarchy ({type(exc).__name__}: {exc})")
     return model
+
+
+def owner_names(f: Path | None, root: Path | None = None) -> set[str] | None:
+    """The projects registered by the brain that holds ``f`` (the registry beside it), when that is not the registry
+    acted on: a project brain with no permissions.yaml of its own falls back on the personal brain's, whose rules name
+    the personal brain's projects. None when ``f`` has no registry beside it or shares the one acted on."""
+    if f is None or not (Path(f).parent / projects.REGISTRY).is_file():
+        return None
+    acting, own = projects.registry_file(root), projects.registry_file(Path(f).parent)
+    if own is None or (acting is not None and _same_file(acting, own)):
+        return None
+    return set(projects.load(Path(f).parent))
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return Path(a) == Path(b)
 
 
 def _load_into(model: Model, f: Path | None) -> None:

@@ -279,6 +279,43 @@ def test_the_file_is_checked(tmp_path, monkeypatch):
     assert "rules is the file's last key (brain permissions grant appends to it)" in "\n".join(permissions.check())
 
 
+def test_a_project_brain_checks_the_personal_file_against_the_personal_registry(tmp_path, monkeypatch):
+    # a project brain with a registry and no permissions.yaml of its own falls back on the personal brain's (found by
+    # the pointer): the projects that file names are the personal brain's, unknown to the project brain's registry
+    personal, life = tmp_path / "personal", tmp_path / "life"
+    for d in (personal, life):
+        (d / "notes" / "graph").mkdir(parents=True)
+    (personal / "projects.yaml").write_text("mine: {root: .}\nother: {root: other}\n", encoding="utf-8")
+    (personal / permissions.FILE).write_text(
+        "v: 1\ntenants: {acme: {title: a client, projects: [other]}}\n"
+        "sessions: {review: {title: a review session, project: other}}\n"
+        "rules:\n" + _rules("allow: \"Bash(a)\", project: other", "allow: \"Bash(b)\", project: other, machine: BOX1",
+                            "allow: \"Bash(c)\", project: ghost"), encoding="utf-8")
+    (life / "projects.yaml").write_text("life: {root: .}\n", encoding="utf-8")
+    home = tmp_path / "brain-home"
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "personal.json").write_text(json.dumps({"root": str(personal)}), encoding="utf-8")
+    monkeypatch.delenv(permissions.ENV)
+    monkeypatch.setenv("COMPUTERNAME", "BOX1")
+    (personal / permissions.FILE).write_text((personal / permissions.FILE).read_text(encoding="utf-8").replace(
+        "v: 1\n", "v: 1\nmachines: {BOX1: {title: a workstation}}\n"), encoding="utf-8")
+    assert permissions.permissions_file(life) == personal / permissions.FILE
+    assert permissions.owner_names(personal / permissions.FILE, life) == {"mine", "other"}
+    assert permissions.owner_names(personal / permissions.FILE, personal) is None   # the brain's own registry
+    for root in (life, personal):   # the project brain reports what the personal brain reports, no more
+        errors = permissions.check(root, machine=False)
+        assert errors == ["permissions.yaml rules[2]: project 'ghost' is not registered (projects.yaml)"], root
+    # the registry acted on is still the project brain's: a context and a render read the project's own entry
+    assert set(permissions.load(life).registry) == {"life"}
+    # a file with no registry beside it ($BRAIN_PERMISSIONS elsewhere) is checked against the registry acted on
+    loose = tmp_path / "loose" / permissions.FILE
+    loose.parent.mkdir()
+    loose.write_text((personal / permissions.FILE).read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv(permissions.ENV, str(loose))
+    assert permissions.owner_names(loose, life) is None
+    assert "rules[0]: project 'other' is not registered" in "\n".join(permissions.check(life, machine=False))
+
+
 def test_a_newer_hierarchy_is_refused_and_a_newer_key_is_read(tmp_path, monkeypatch, capsys):
     """wi-brain-tolerant-reader: a higher v is refused whole ("brain update"); outside CI an unknown key is a note,
     and an allow rule that carries one is left out (the key may narrow it), a deny rule kept."""
