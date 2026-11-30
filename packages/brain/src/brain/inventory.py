@@ -399,27 +399,43 @@ def module_index(tree: Tree, lay: Layout) -> tuple[dict[str, str], dict[str, str
     mods: dict[str, str] = {}
     pkgs: dict[str, str] = {}
     for path in sorted(tree.files):
-        if not path.endswith(".py") or skipped(path) or in_tests(path) or path.endswith("/conftest.py") \
-                or is_test(path):
+        rel = _module_parts(tree, lay, path) if _indexable(path) else None
+        if rel is None:
             continue
-        for root in lay.roots or []:
-            pre = root + "/" if root else ""
-            if not path.startswith(pre):
-                continue
-            rel = path[len(pre):-3].split("/")
-            if (root == "" and (len(rel) < 2 or not tree.has(f"{rel[0]}/__init__.py"))) \
-                    or not all(IDENT.fullmatch(p) for p in rel) \
-                    or (lay.tops and not any(fnmatch.fnmatchcase(rel[0], t) for t in lay.tops)):
-                break
-            name = ".".join(rel[:-1] if rel[-1] == "__init__" else rel)
-            if rel[-1] == "__init__":
-                pkgs[name] = path
-            for i in range(1, len(rel)):
-                pkgs.setdefault(".".join(rel[:i]), "")
-            if name:
-                mods[name] = path
-            break
+        name = ".".join(rel[:-1] if rel[-1] == "__init__" else rel)
+        if rel[-1] == "__init__":
+            pkgs[name] = path
+        for i in range(1, len(rel)):
+            pkgs.setdefault(".".join(rel[:i]), "")
+        if name:
+            mods[name] = path
     return mods, pkgs
+
+
+def _indexable(path: str) -> bool:
+    """A .py file that may be a module: not skipped, not a test, not under a test folder, not a conftest.py."""
+    return not (not path.endswith(".py") or skipped(path) or in_tests(path) or path.endswith("/conftest.py")
+                or is_test(path))
+
+
+def _module_parts(tree: Tree, lay: Layout, path: str) -> list[str] | None:
+    """The dotted parts of ``path`` under the first package root it lies under (its extension dropped), or None:
+    under no root, or refused there (:func:`_refused`)."""
+    for root in lay.roots or []:
+        pre = root + "/" if root else ""
+        if not path.startswith(pre):
+            continue
+        rel = path[len(pre):-3].split("/")
+        return None if _refused(tree, lay, root, rel) else rel
+    return None
+
+
+def _refused(tree: Tree, lay: Layout, root: str, rel: list[str]) -> bool:
+    """Whether a file's parts under ``root`` make no module: at the repo root, a top-level file or a folder without
+    __init__.py; a part that is not an identifier; a top-level package the layout's patterns leave out."""
+    return bool((root == "" and (len(rel) < 2 or not tree.has(f"{rel[0]}/__init__.py")))
+                or not all(IDENT.fullmatch(p) for p in rel)
+                or (lay.tops and not any(fnmatch.fnmatchcase(rel[0], t) for t in lay.tops)))
 
 
 @dataclass

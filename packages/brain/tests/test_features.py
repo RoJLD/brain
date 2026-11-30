@@ -380,7 +380,7 @@ def test_check_view_accepts_a_second_render_and_public_strict_is_off_by_default(
         assert not features.public_strict()
 
 
-def test_audit_compares_each_repo_with_its_own_render(fstore, public_clone):
+def test_audit_compares_each_repo_with_its_own_render(fstore, public_clone, monkeypatch):
     _seed_split(fstore)
     store = {f"notes/graph/{p.relative_to(fstore).as_posix()}": p.read_text(encoding="utf-8")
              for p in fstore.rglob("*.yaml")}
@@ -407,12 +407,45 @@ def test_audit_compares_each_repo_with_its_own_render(fstore, public_clone):
     assert ("features.md", "FEATURES.md") not in _found(measure(None), "lab")     # lab's own: its render
     # the full render, what a public clone's file held before the public render: still passes by default
     assert ("features.md", "FEATURES.md") not in _found(measure(full_view), "sib")
-    res = measure(public_view + "x")                                                 # neither render: stale
-    assert _found(res, "sib")[("features.md", "FEATURES.md")] == "P0"
+    # rendered from lab's store: a render whose rows moved since lags (P2, the release renders it again), not P0
+    res = measure(public_view + "| a row since |\n")
+    assert _found(res, "sib")[("features.md", "FEATURES.md")] == "P2"
+    assert "behind its render" in next(f["why"] for f in res["repos"][1]["findings"] if f["check"] == "features.md")
+    orig = features.render
+    with monkeypatch.context() as mp:   # a coverage snapshot refreshed since sib's file was rendered: still passes
+        mp.setattr(features, "render", lambda *a, **k: orig(*a, **k) + "| **x** `feat-x` | have | 96.1 % covered |\n")
+        stale_figures = public_view + "| **x** `feat-x` | have | 12 % covered |\n"
+        assert ("features.md", "FEATURES.md") not in _found(measure(stale_figures), "sib")
+        assert _found(measure(stale_figures + "| y |\n"), "sib")[("features.md", "FEATURES.md")] == "P2"
     assert "--repo sib --out <a worktree of sib>/FEATURES.md --write (the public render)" in fix_of(res, "sib")
+    assert _found(measure("# my features\n"), "sib")[("features.md", "FEATURES.md")] == "P0"   # not generated
     assert _found(measure(None), "sib")[("features.md", "FEATURES.md")] == "P2"     # missing, not production
-    res = measure(public_view, lab_view=lab["FEATURES.md"] + "x")                    # the home repo's own fix
+    res = measure(public_view, lab_view=lab["FEATURES.md"] + "x")                    # the home repo: exact, P0
     assert fix_of(res, "lab") == "brain features render --write (run by brain sync), then commit it"
+    assert _found(res, "lab")[("features.md", "FEATURES.md")] == "P0"
+
+
+def test_lag_view_masks_the_coverage_figures_and_keeps_a_render_of_the_wrong_kind_stale():
+    """Engine debt batch 6 (the owner's answer of 2026-11-30): a FEATURES.md rendered from another repo's store passes
+    when only its coverage figures moved, lags when its Feature rows did, and stays stale when it is a render of a
+    kind the check does not accept (a full render where only the public one passes)."""
+    full = f"# Features\n\n{features.MARKER} (run by `brain sync`)\n\n| f | 96.1 % covered; `t` |\n"
+    pub = f"# Features\n\n{features.MARKER} {features.PUBLIC_MARK} neutral\n\n| f | 96.1 % covered; `t` |\n"
+    assert features.masked("| 7 % covered | 96.1 % covered |") == "| N % covered | N % covered |"
+    titled = "| **Tests 50 % covered** `f` | have | 50 % covered; `t` |"   # a title's figure is not the cell's
+    assert features.masked(titled) == "| **Tests 50 % covered** `f` | have | N % covered; `t` |"
+    assert features.lag_view(full + titled.replace("50", "60", 1), full + titled) == features.LAGS
+    quoted = full + "| **About (a public render: x)** `f` |\n"                     # the kind is the intro's
+    assert features.lag_view(quoted, pub) == "stale" and features.lag_view(quoted + "| g |\n", quoted) == features.LAGS
+    assert features.lag_view(full.replace("96.1", "84"), full) == ""                     # the figures only
+    assert features.lag_view(full.replace("\r", "").replace("\n", "\r\n").replace("96.1", "100"), full) == ""
+    assert features.lag_view(full + "| g |  |\n", full) == features.LAGS               # a row since
+    assert features.lag_view(pub.replace("96.1", "5"), pub, full) == ""                 # the public one, accepted
+    assert features.lag_view(full + "| g |  |\n", pub, full) == features.LAGS           # full accepted too: a lag
+    assert features.lag_view(full, pub) == "stale"                                      # strict: the wrong kind
+    assert features.lag_view(pub, full) == "stale"                                      # a public one where full is due
+    assert features.PUBLIC_MARK in features._intro("r", "notes/graph", True)[2]
+    assert features.PUBLIC_MARK not in "\n".join(features._intro("r", "notes/graph", False))
 
 
 def test_audit_holds_a_public_clone_to_the_public_render_only_when_the_owner_opts_in(fstore, public_clone,

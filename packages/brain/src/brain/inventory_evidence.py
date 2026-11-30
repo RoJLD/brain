@@ -53,37 +53,53 @@ def evidence(tree: Tree, tests: list[str], tops: set | None = None) -> Evidence:
     of its imports and names; a script counts as run only where the test starts a process with it."""
     ev = Evidence()
     for t in tests:
-        base = t.rsplit("/", 1)[-1]
-        if base.startswith("test_") and base.endswith(".py"):
-            parts = base[5:-3].split("_")
-            _add(ev.exact, base[5:-3], t)
-            for i in range(len(parts)):
-                _add(ev.names, "_".join(parts[i:]), t)
-        elif base.endswith(".Tests.ps1"):
-            _add(ev.exact, base[:-10], t)
+        _test_names(ev, t)
         raw = tree.text(t) or ""
         if not t.endswith(".py"):   # a Pester or shell test runs what it names
             text_tokens(raw, ev.dotted, ev.files, t, tops)
-            for tok in set(FILE_REF.findall(raw)):
-                for suf in _suffixes(tok):
-                    _add(ev.runs, suf, t)
+            _runs(ev, set(FILE_REF.findall(raw)), t)
             continue
         text = without_fixtures(raw)
-        imps = []
-        for mod, level, names in text_imports(text):
-            if level or not mod:
-                continue
-            imps.append((mod, names))
-            _add(ev.imports, mod, t)
-            for n in names:
-                _add(ev.imports, f"{mod}.{n}", t)
-                ev.from_names.setdefault(mod, {}).setdefault(n, set()).add(t)
+        imps = _test_imported(ev, text, t)
         text_tokens(text, ev.dotted, ev.files, t, tops)
-        for tok in set(run_mentions(raw)):
-            for suf in _suffixes(tok):
-                _add(ev.runs, suf, t)
+        _runs(ev, set(run_mentions(raw)), t)
         ev.per_test[t] = (imps, set(DOTTED.findall(text)), set(WORD.findall(raw.lower())))
     return ev
+
+
+def _test_names(ev: Evidence, t: str) -> None:
+    """A test's file name: test_<stem>.py gives its exact stem and every _-suffix of it as names; a Pester
+    <stem>.Tests.ps1 its exact stem."""
+    base = t.rsplit("/", 1)[-1]
+    if base.startswith("test_") and base.endswith(".py"):
+        parts = base[5:-3].split("_")
+        _add(ev.exact, base[5:-3], t)
+        for i in range(len(parts)):
+            _add(ev.names, "_".join(parts[i:]), t)
+    elif base.endswith(".Tests.ps1"):
+        _add(ev.exact, base[:-10], t)
+
+
+def _runs(ev: Evidence, toks: set, t: str) -> None:
+    """The script paths a test runs, each with its path suffixes."""
+    for tok in toks:
+        for suf in _suffixes(tok):
+            _add(ev.runs, suf, t)
+
+
+def _test_imported(ev: Evidence, text: str, t: str) -> list[tuple[str, list]]:
+    """A Python test's absolute imports, (module, names) each, recorded in ev.imports (the module and each
+    module.name) and ev.from_names; relative imports and bare ``from . import`` left out."""
+    imps = []
+    for mod, level, names in text_imports(text):
+        if level or not mod:
+            continue
+        imps.append((mod, names))
+        _add(ev.imports, mod, t)
+        for n in names:
+            _add(ev.imports, f"{mod}.{n}", t)
+            ev.from_names.setdefault(mod, {}).setdefault(n, set()).add(t)
+    return imps
 
 
 def stem(u: Unit) -> str:
@@ -215,6 +231,17 @@ def module_evidence(u: Unit, rf: RepoFacts, ev: Evidence, stems: dict[str, int],
     named = [t for t in sorted(ev.names.get(s, ())) if _confirmed(t, u, reach, ambiguous)]
     if named and not ambiguous:
         return "name", named
+    direct = _direct_evidence(u, rf, ev, rex)
+    if direct:
+        return direct
+    if named:
+        return "name (ambiguous stem)", named
+    return _reach_evidence(u, s, ev, reach)
+
+
+def _direct_evidence(u: Unit, rf: RepoFacts, ev: Evidence, rex: dict[str, set]) -> tuple[str, list[str]] | None:
+    """('import', tests), ('re-export', tests) or ('invocation', tests) of a module, the first that has a test;
+    None when none does."""
     if ev.imports.get(u.name):
         return "import", sorted(ev.imports[u.name])
     pkg = u.name.rsplit(".", 1)[0] if "." in u.name else ""
@@ -226,8 +253,12 @@ def module_evidence(u: Unit, rf: RepoFacts, ev: Evidence, stems: dict[str, int],
         | (ev.files.get(u.path[len(root) + 1:], set()) if root else set())
     if hits:
         return "invocation", sorted(hits)
-    if named:
-        return "name (ambiguous stem)", named
+    return None
+
+
+def _reach_evidence(u: Unit, s: str, ev: Evidence, reach: Reach | None) -> tuple[str, list[str]]:
+    """('indirect', tests) for the tests one import away that name the stem ``s``, else ('indirect (unnamed)',
+    tests) for those whose import closure reaches it; ('', []) when none, or with no reach."""
     if reach is not None:
         near = [t for t in reach.of(reach.near.get(u.path, 0)) if s.lower() in ev.per_test[t][2]]
         if near:
