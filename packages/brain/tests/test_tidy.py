@@ -333,11 +333,177 @@ def test_without_remote_nothing_is_read_from_origin(repo, monkeypatch):
 # --- the hygiene line, the command -------------------------------------------------------------------------------
 
 def test_the_hygiene_line(repo, tmp_path):
-    assert tidy.hygiene(demo()) is None
+    assert tidy.hygiene(demo(), fresh=True) is None
     merged(repo, "feat/a")
-    assert tidy.hygiene(demo()) == ("warning: tidy: 1 merged branch(es) to remove: brain tidy (the list), then "
-                                    "--apply")
+    assert tidy.hygiene(demo(), fresh=True) == ("warning: tidy: 1 merged branch(es) to remove: brain tidy (the "
+                                                "list), then --apply")
     assert tidy.hygiene(projects.Project("x", tmp_path / "nowhere")) is None
+    assert tidy.hygiene(projects.Project("x", tmp_path / "nowhere"), fresh=True) is None
+
+
+# --- the hygiene line, cached (wi-brain-check-hygiene-cache) -----------------------------------------------------
+
+def _no_scan(monkeypatch):
+    """Any git scan of tidy's fails the test (pytest.fail is not an Exception: no except swallows it)."""
+    monkeypatch.setattr(tidy, "plan", lambda *a, **k: pytest.fail("the hygiene line scanned the worktrees"))
+    monkeypatch.setattr(tidy, "_git", lambda *a, **k: pytest.fail("the hygiene line ran git"))
+
+
+def test_without_a_measure_the_line_says_so_and_runs_no_git(repo, monkeypatch):
+    _no_scan(monkeypatch)
+    assert tidy.hygiene(demo()) == ("tidy: the worktree hygiene is not measured on this machine yet: brain check "
+                                    "--hygiene (or brain tidy)")
+
+
+def test_a_measure_is_cached_and_read_with_its_age_without_git(repo, monkeypatch):
+    merged(repo, "feat/a")
+    t0 = time.time()
+    assert tidy.hygiene(demo(), fresh=True).startswith("warning: tidy: 1 merged branch(es)")
+    rec = json.loads(tidy.hygiene_file("demo").read_text(encoding="utf-8"))
+    assert rec["v"] == 1 and rec["project"] == "demo" and (rec["worktrees"], rec["branches"], rec["pruned"]) == (0, 1, 0)
+    assert rec["root"] == tidy.hygiene_root(demo()) == os.path.normcase(os.path.abspath(str(repo.resolve())))
+    assert t0 <= rec["at"] <= time.time()
+    _no_scan(monkeypatch)
+    assert tidy.hygiene(demo(), now=rec["at"] + 2 * 3600) == (
+        "warning: tidy: 1 merged branch(es) to remove: brain tidy (the list), then --apply (measured 2 h ago)")
+    assert tidy.hygiene(demo(), now=rec["at"] + 600).endswith("(measured 10 min ago)")
+
+
+def test_a_cached_line_older_than_a_day_says_it_is_stale(repo, monkeypatch):
+    _no_scan(monkeypatch)
+    now = time.time()
+    root = tidy.hygiene_root(demo())
+    tidy.hygiene_write("demo", {"worktrees": 3, "branches": 0, "pruned": 1}, now=now - 3 * 86400, root=root)
+    assert tidy.hygiene(demo(), now=now) == (
+        "warning: tidy: 3 stale worktree(s), 1 worktree(s) to prune to remove: brain tidy (the list), then --apply "
+        "(measured 3 days ago, stale: brain check --hygiene measures it again)")
+    tidy.hygiene_write("demo", {"worktrees": 0, "branches": 0, "pruned": 0}, now=now - 30 * 3600, root=root)
+    assert tidy.hygiene(demo(), now=now) == ("tidy: nothing to remove (measured 30 h ago, stale: brain check "
+                                             "--hygiene measures it again)")
+    tidy.hygiene_write("demo", {"worktrees": 0, "branches": 0, "pruned": 0}, now=now - 23 * 3600, root=root)
+    assert tidy.hygiene(demo(), now=now) is None   # fresh, nothing to remove: no line, as before
+
+
+@pytest.mark.parametrize("rec", [
+    "not json",
+    '["a list"]',
+    '{"v": 2, "project": "demo", "at": 1, "worktrees": 0, "branches": 0, "pruned": 0}',
+    '{"v": 1, "project": "other", "at": 1, "worktrees": 0, "branches": 0, "pruned": 0}',
+    '{"v": 1, "project": "demo", "at": "yesterday", "worktrees": 0, "branches": 0, "pruned": 0}',
+    '{"v": 1, "project": "demo", "at": 1, "worktrees": -1, "branches": 0, "pruned": 0}',
+    '{"v": 1, "project": "demo", "at": 1, "worktrees": true, "branches": 0, "pruned": 0}',
+    '{"v": 1, "project": "demo", "at": 1, "branches": 0, "pruned": 0}',
+    '{"v": true, "project": "demo", "at": 1, "worktrees": 0, "branches": 0, "pruned": 0}',
+    '{"v": 1, "project": "demo", "at": NaN, "worktrees": 0, "branches": 0, "pruned": 0}',
+    '{"v": 1, "project": "demo", "at": -Infinity, "worktrees": 0, "branches": 0, "pruned": 0}',
+])
+def test_a_cache_this_engine_cannot_trust_reads_as_not_measured(repo, monkeypatch, rec):
+    _no_scan(monkeypatch)
+    f = tidy.hygiene_file("demo")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(rec, encoding="utf-8")
+    assert tidy.hygiene_read("demo") is None
+    assert tidy.hygiene(demo()).startswith("tidy: the worktree hygiene is not measured")
+
+
+def test_a_line_measured_for_another_checkout_of_the_same_name_is_not_read(repo, monkeypatch):
+    """Two brains sharing a BRAIN_HOME, each with a project named demo: each keeps its own line."""
+    _no_scan(monkeypatch)
+    tidy.hygiene_write("demo", {"worktrees": 9}, root=os.path.normcase(os.path.abspath("/elsewhere/demo")))
+    assert tidy.hygiene_read("demo") is not None   # no root asked: the name alone
+    assert tidy.hygiene_read("demo", root=tidy.hygiene_root(demo())) is None
+    assert tidy.hygiene(demo()).startswith("tidy: the worktree hygiene is not measured")
+
+
+def test_a_line_dated_in_the_future_is_not_trusted_beyond_the_skew(repo):
+    now = time.time()
+    tidy.hygiene_write("demo", {"worktrees": 1}, now=now + 60)
+    assert tidy.hygiene_read("demo", now=now) == ({"worktrees": 1, "branches": 0, "pruned": 0}, 0.0)
+    tidy.hygiene_write("demo", {"worktrees": 1}, now=now + tidy.HYGIENE_SKEW_S + 60)
+    assert tidy.hygiene_read("demo", now=now) is None
+
+
+def test_the_cache_file_name_is_safe_for_any_project_name(brain_home):
+    assert tidy.hygiene_file("a/b\\..c").name == "a_b_..c.json"
+    assert tidy.hygiene_file("..").name == "_.json"
+    assert tidy.hygiene_file("demo").parent == brain_home / "cache" / "hygiene"
+
+
+def test_brain_tidy_caches_what_is_left_to_remove(repo, capsys):
+    merged(repo, "feat/a")
+    assert cli.main(["--project", "demo", "tidy"]) == 0   # the dry run: the plan's counts
+    assert tidy.hygiene_read("demo")[0] == {"worktrees": 0, "branches": 1, "pruned": 0}
+    tidy.hygiene_drop("demo")
+    assert cli.main(["--project", "demo", "tidy", "--json"]) == 0
+    assert tidy.hygiene_read("demo")[0]["branches"] == 1
+    assert cli.main(["--project", "demo", "tidy", "--apply"]) == 0   # removed: nothing is left
+    assert tidy.hygiene_read("demo")[0] == {"worktrees": 0, "branches": 0, "pruned": 0}
+
+
+def test_brain_tidy_include_ignored_leaves_the_cache_alone(repo, capsys):
+    tidy.hygiene_write("demo", {"worktrees": 7})
+    assert cli.main(["--project", "demo", "tidy", "--include-ignored"]) == 0
+    assert tidy.hygiene_read("demo")[0]["worktrees"] == 7
+
+
+def test_an_apply_that_fails_forgets_the_cached_line(repo, monkeypatch, capsys):
+    merged(repo, "feat/a")
+    tidy.hygiene_write("demo", {"branches": 1})
+    monkeypatch.setattr(tidy, "apply_repo", lambda rp, **k: ["failed  delete feat/a: no"])
+    assert cli.main(["--project", "demo", "tidy", "--apply"]) == 1
+    assert not tidy.hygiene_file("demo").exists()
+
+
+def test_an_apply_whose_recheck_kept_a_step_forgets_the_cached_line(repo, monkeypatch, capsys):
+    """apply_repo checks each step again just before removing it: a « kept » line leaves it there, so the counts
+    left are not known (both skeptics of the review: the cache said nothing was left)."""
+    merged(repo, "feat/a")
+    tidy.hygiene_write("demo", {"branches": 1})
+    monkeypatch.setattr(tidy, "apply_repo", lambda rp, **k: ["kept feat/a: its worktree stays"])
+    assert cli.main(["--project", "demo", "tidy", "--apply"]) == 0
+    assert not tidy.hygiene_file("demo").exists()
+    tidy.hygiene_write("demo", {"branches": 1})
+    monkeypatch.setattr(tidy, "merged_part", lambda rp: tidy.replace(rp, steps=list(rp.steps), remote=None))
+    assert tidy.auto(demo()) == ["main: kept feat/a: its worktree stays"]
+    assert not tidy.hygiene_file("demo").exists()
+
+
+def test_refreshs_tidy_caches_what_it_left(repo, monkeypatch):
+    merged(repo, "feat/a")
+    monkeypatch.setattr(tidy, "merged_part", lambda rp: tidy.replace(rp, steps=[]))   # applies nothing
+    assert tidy.auto(demo()) == []
+    assert tidy.hygiene_read("demo")[0]["branches"] == 1
+    monkeypatch.setattr(tidy, "merged_part", lambda rp: tidy.replace(rp, steps=list(rp.steps), remote=None))
+    assert tidy.auto(demo()) and tidy.hygiene_read("demo")[0] == {"worktrees": 0, "branches": 0, "pruned": 0}
+
+
+def test_the_alerts_pass_measures_a_line_six_hours_old_or_missing(repo, tmp_path, monkeypatch):
+    now = time.time()
+    calls = []
+    monkeypatch.setattr(tidy, "hygiene_measure", lambda p: calls.append(p.name) or {})
+    gone = projects.Project("gone", tmp_path / "nowhere")
+    root = tidy.hygiene_root(demo())
+    tidy.hygiene_write("demo", {}, now=now - 5 * 3600, root=root)
+    assert tidy.hygiene_refresh([demo(), gone], now=now) == [] and calls == []   # fresh enough; gone: not here
+    tidy.hygiene_write("demo", {}, now=now - 7 * 3600, root=root)
+    assert tidy.hygiene_refresh([demo(), gone], now=now) == [] and calls == ["demo"]
+    tidy.hygiene_drop("demo")
+    monkeypatch.setattr(tidy, "hygiene_measure", lambda p: (_ for _ in ()).throw(OSError("disk")))
+    assert tidy.hygiene_refresh([demo()], now=now) == ["demo: the hygiene line could not be measured: disk"]
+
+
+def test_the_alerts_pass_measures_one_project_the_missing_then_the_oldest(repo, tmp_path, monkeypatch):
+    """The scheduled pass has a time limit (10 min) and a scan of ~99 worktrees takes ~45 s: one project per pass."""
+    now = time.time()
+    calls = []
+    monkeypatch.setattr(tidy, "hygiene_measure", lambda p: calls.append(p.name) or {})
+    a, b, c = (projects.Project(n, tmp_path) for n in ("a", "b", "c"))
+    root = tidy.hygiene_root(a)
+    tidy.hygiene_write("a", {}, now=now - 7 * 3600, root=root)
+    tidy.hygiene_write("b", {}, now=now - 9 * 3600, root=root)
+    assert tidy.hygiene_refresh([a, b, c], now=now) == [] and calls == ["c"]   # never measured first
+    tidy.hygiene_write("c", {}, now=now, root=root)
+    assert tidy.hygiene_refresh([a, b, c], now=now) == [] and calls == ["c", "b"]   # then the oldest
 
 
 def test_the_command_plans_as_json_and_takes_all(repo, capsys):
@@ -498,7 +664,7 @@ def test_brain_tidy_apply_keeps_a_worktree_holding_ignored_files_unless_include_
     wt = _ignoring(repo, tmp_path)
     (s,) = one().of("worktree")   # the plan's default
     assert not s.remove and s.for_ignored and s.why == "it holds 1 ignored path(s) git would delete with it: .env"
-    assert tidy.hygiene(demo()) is None   # what --apply would remove: nothing
+    assert tidy.hygiene(demo(), fresh=True) is None   # what --apply would remove: nothing
     assert cli.main(["--project", "demo", "tidy", "--apply"]) == 0
     out = capsys.readouterr().out
     assert f"keep   {wt.as_posix()}: it holds 1 ignored path(s) git would delete with it: .env" in out

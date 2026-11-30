@@ -283,6 +283,7 @@ foreign one is never written here.
 | `forecast.load_latest` | `forecast/<project>/latest.json` | derived (local) | `{}` is right: rebuilt. Its layout is `forecast` (1), its method `code.model`: model 3 (0.7.0) adds `start`, `hours` and `critical` per item, `chain` per milestone and on `backlog` and `no_milestone`, and `past`, all additive: an older engine reads it without them, and the cockpit reads a model-2 file with its finish bands alone and no `crit.` |
 | `quota.load_status` | the quota forecast | derived (local) | `{}` is right: rebuilt |
 | `update._read_cache` | `update.json` | derived (local) | `{}` is right: the tags are asked again |
+| `tidy.hygiene_read` | `cache/hygiene/<project>.json` | derived (local) | none is right: brain check says the line is not measured; `v` 1, any other read as none, as is one whose `root` (the main checkout measured) is not the project's; written by `brain tidy`, refresh's tidy, the alerts pass and `brain check --hygiene` |
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
 | `outbox.put`, `outbox.replay` | `outbox/queue.json` | truth-local | through `brain.stateio`; a newer brain's is read-only (nothing queued, said) |
 | `ship.entries`, `ship.enqueue`, `ship.update`, `ship.set_red` | `ship/queue.json` | truth-local | through `brain.stateio`, each write under the lock `ship-queue.lock`; its `entries` and its `red` bases keep the keys they do not know |

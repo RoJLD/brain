@@ -213,3 +213,25 @@ def test_the_brains_own_root_gives_no_name_from_a_worktree_either(brain, tmp_pat
     names = {t for s, t in denylist.declared(cfg) if s == "projects"}
     assert "main-twin" not in names and "moonshot" in names
     assert "inner-proj" in names   # a subfolder of the brain's repo is another project: its name is derived
+
+
+def test_the_top_of_a_checkout_is_asked_of_git_once_per_folder(tmp_path, monkeypatch):
+    """wi-brain-git-toplevel-memo: brain check asked git the same few folders 50 times; a None (not a repo yet) is
+    asked again, so a repo made later is seen."""
+    import subprocess
+    from types import SimpleNamespace
+    calls = []
+    answer = {"out": ""}
+
+    def run(cmd, **kw):
+        calls.append(cmd[2])
+        return SimpleNamespace(stdout=answer["out"] + "\n")
+    monkeypatch.setattr(denylist, "_TOP", {})
+    monkeypatch.setattr(subprocess, "run", run)
+    d = tmp_path / "repo"
+    assert denylist._top(d) is None and denylist._top(d) is None and len(calls) == 2   # None is not kept
+    answer["out"] = str(d)
+    assert denylist._top(d) == d.resolve() and denylist._top(tmp_path / "repo" / ".") == d.resolve()
+    assert len(calls) == 3
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no git")))
+    assert denylist._top(tmp_path / "other") is None

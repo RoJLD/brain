@@ -10,7 +10,7 @@ from pathlib import Path
 from . import feature_coverage, features, graph, inventory, langs, links, projects, readme, standards
 from .mergedriver import HEAD_LINES
 
-RULESET = 13   # 2: doc.links and test.links measured (wi-brain-doc-test-links); 3: features.md and feature.links
+RULESET = 14   # 2: doc.links and test.links measured (wi-brain-doc-test-links); 3: features.md and feature.links
 #               (wi-brain-feature-matrix); 4: test.coverage measured (wi-brain-test-coverage) and feature.tests
 #               (wi-brain-test-links-auto); 5: cmd.registry (wi-brain-cli-registry); 6: feature.coverage, info in
 #               the full audit, NEW in the scout for an added command or module (wi-brain-audit-feature-coverage); 7: the scout's norm lints
@@ -25,7 +25,8 @@ RULESET = 13   # 2: doc.links and test.links measured (wi-brain-doc-test-links);
 #               (wi-brain-audit-unregistered-coderef)
 #               12: doc.dead-ref for a doc line naming a prefix config.json moved: says moved
 #               (wi-brain-moved-paths); 13: waive.stale, a repo's waive glob that matches no file of its tree
-#               (wi-brain-engine-debt, batch 2)
+#               (wi-brain-engine-debt, batch 2); 14: features.md on a repo rendered from another repo's store,
+#               the coverage figures masked and P2 when behind its Feature rows (wi-brain-engine-debt, batch 6)
 # the scout's calibration (wi-brain-scout-rule, design section 8: fewer than 10 % wrong per check; the numbers are in
 # the journal and on the item); a detection change that the numbers do not cover clears it until measured again
 CALIBRATED = ("2026-11-02 (83 flagged units checked by hand over brain audit --all and --diff on 50 merges, 2 wrong; "
@@ -81,7 +82,9 @@ CHECKS = {c.id: c for c in (
           "(no test imports, names or runs its code)"),
     # a generated view: the default branch's to hold fresh (brain check there, brain.views), never a branch's to fix
     Check("features.md", "P0", "never", "FEATURES.md is not the render of the graph (P0), or is missing (P1 on a "
-                                        "production repo, P2 elsewhere)"),
+                                        "production repo, P2 elsewhere); a repo rendered from another repo's store "
+                                        "is compared with its coverage figures masked, P2 when behind its Feature "
+                                        "rows"),
     Check("feature.links", "class", "new+left", "a module or script no feature is implemented by, or a have or "
                                                 "partial feature with no implemented_by"),
     # info in the full audit (its own section lists them), never counted: a shipped capability is listed, not a debt
@@ -228,21 +231,30 @@ NO_FEATURES = "no Feature type in the project's store"
 def features_md(ctx: dict) -> list[dict] | str:
     """features.md: the repo's root FEATURES.md is the render of the committed graph's Feature nodes whose repo it is:
     the public render when the repo's checkout is a clone of a public repo (brain.features.public_checkout), the full
-    render accepted too unless config.json features.public_strict (brain.features.also_accepted)."""
+    render accepted too unless config.json features.public_strict (brain.features.also_accepted). A repo rendered
+    from another repo's store (not the store's home: its render is its own PR, and the release renders it again)
+    is compared with the coverage figures masked, and a file behind its Feature rows is P2, not P0
+    (brain.features.lag_view); the home repo, which brain sync renders, is compared exactly."""
     fm, c = ctx.get("features"), ctx["cfg"]
     if fm is None:
         return NO_FEATURES
     t, name = ctx["rf"].tree, c.name
-    pub = name in ctx.get("fpublic", set())
-    why = features.check_view(t.text(features.VIEW) if t.has(features.VIEW) else None,
-                              features.render(fm, name, ctx["flabel"], public=pub),
-                              features.also_accepted(fm, name, ctx["flabel"], pub, ctx.get("fstrict", False)))
-    fix = ("brain features render --write (run by brain sync), then commit it" if name in ctx.get("fhome", {name})
+    pub, home = name in ctx.get("fpublic", set()), name in ctx.get("fhome", {name})
+    text = t.text(features.VIEW) if t.has(features.VIEW) else None
+    want = features.render(fm, name, ctx["flabel"], public=pub)
+    also = features.also_accepted(fm, name, ctx["flabel"], pub, ctx.get("fstrict", False))
+    why = features.check_view(text, want, also)
+    if why == "stale" and not home:
+        why = features.lag_view(text, want, also)
+    fix = ("brain features render --write (run by brain sync), then commit it" if home
            else f"from the brain's worktree, brain features render --repo {name} --out <a worktree of {name}>/"
                 f"{features.VIEW} --write{' (the public render)' if pub else ''}, then commit it there")
     if why == "missing":
         return [finding(name, "features.md", features.VIEW, "no FEATURES.md (the repo's feature matrix)", fix,
                         sev="P1" if c.production or c.entry is not None else "P2")]
+    if why == features.LAGS:
+        return [finding(name, "features.md", features.VIEW, f"FEATURES.md is {why}: rendered again at the next "
+                        "release (brain release prepare), or now", fix, sev="P2")]
     return [finding(name, "features.md", features.VIEW, f"FEATURES.md is {why}: it is not the render of the Feature "
                     "nodes", fix)] if why else []
 

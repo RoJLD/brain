@@ -138,14 +138,29 @@ def edges(node: tuple[str, str], repos: dict[str, RepoFacts], idx: Index, allowe
     rf = repos[repo]
     if path.endswith(".py"):
         return [(n, s) for n, s in _py_edges(node, rf, idx, allowed) if n != node]
-    out: list = []
     text = rf.tree.text(path) or ""
+    out = _dash_m_edges(text, idx) + _file_edges(text, node, rf) + _command_edges(text, idx)
+    return [(n, s) for n, s in out if n != node]
+
+
+def _dash_m_edges(text: str, idx: Index) -> list[tuple[tuple[str, str], object]]:
+    """``-m <dotted> [subcommand]`` in a text, for a dotted module of a known top-level package: (its file, the
+    subcommand named or ALL)."""
+    out: list = []
     tops = idx.top_packages()
     for d, sub in DASH_M_ARG.findall(text):
         if d.split(".")[0] in tops:
             hit = idx.module_file(d, main=True)
             if hit:
                 out.append((hit, frozenset([sub.replace("-", "_")]) if sub else ALL))
+    return out
+
+
+def _file_edges(text: str, node: tuple[str, str], rf: RepoFacts) -> list[tuple[tuple[str, str], object]]:
+    """Script and config file names in a text that resolve to files of the same repo: those whose path ends with
+    the name (else any of that base name), the ones beside the file first, else all of them when three or fewer."""
+    repo, path = node
+    out: list = []
     for tok in set(FILE_REF.findall(text)):
         tok = tok.replace("\\", "/")
         base = tok.rsplit("/", 1)[-1]
@@ -153,10 +168,14 @@ def edges(node: tuple[str, str], repos: dict[str, RepoFacts], idx: Index, allowe
             or rf.tree.by_base(base)
         here = [p for p in cands if posixpath.dirname(p) == posixpath.dirname(path)]
         out += [((repo, p), ALL) for p in (here or (cands if len(cands) <= 3 else []))]
-    for w in set(WORD.findall(text)) & set(idx.console):
-        if not IDENT.fullmatch(w) or f"{w}.exe" in text or command_at(text, w):
-            out.append((idx.console[w], ALL))
-    return [(n, s) for n, s in out if n != node]
+    return out
+
+
+def _command_edges(text: str, idx: Index) -> list[tuple[tuple[str, str], object]]:
+    """Command names in a text (console scripts, bins): a name that is not a plain word, or written ``<name>.exe``,
+    or a plain word where a command starts (:func:`command_at`)."""
+    return [(idx.console[w], ALL) for w in set(WORD.findall(text)) & set(idx.console)
+            if not IDENT.fullmatch(w) or f"{w}.exe" in text or command_at(text, w)]
 
 
 def command_at(text: str, name: str) -> bool:

@@ -618,3 +618,19 @@ def test_brain_alerts_and_brain_status_raise_it_and_the_pass_resolves_it_once_cl
     lines = notify_pass()
     assert lines[0] == "demo: resolved checkout:demo: delivered" and len(fake.posts) == 2
     assert fake.posts[-1][1]["title"].startswith("[demo info] resolved: main checkout ")
+
+
+def test_the_scheduled_pass_measures_the_hygiene_line_brain_check_reads(tmp_path, monkeypatch, capsys):
+    """wi-brain-check-hygiene-cache: the pass (--notify, not --quick nor --dry-run) refreshes each project's cached
+    stale-worktrees line; a failure is a line on stderr, never the pass's exit code."""
+    from brain import tidy
+    _project(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(alerts, "run", lambda scope, **k: {"projects": [], "quick": k.get("quick")})
+    monkeypatch.setattr(alerts, "notify_pass", lambda *a, **k: [])
+    monkeypatch.setattr(tidy, "hygiene_refresh", lambda scope: seen.append([p.name for p in scope]) or ["demo: no"])
+    assert cli.main(["alerts", "--project", "demo", "--notify"]) == 0
+    assert seen == [["demo"]] and "warning: demo: no" in capsys.readouterr().err
+    for args in (["--notify", "--quick"], ["--notify", "--dry-run"], []):
+        assert cli.main(["alerts", "--project", "demo", *args]) == 0
+    assert seen == [["demo"]]

@@ -36,7 +36,11 @@ def test_layouts_src_find_package_dir_flat_and_roots():
     lay = inventory.layout(t)
     assert lay.roots == [""] and set(inventory.module_index(t, lay)[0]) == {"pkg", "pkg.m"}
     assert inventory.layout(t, ["lib/"]).roots == ["lib"]
-    assert inventory.layout(mem({"pyproject.toml": "[project\n"})).roots is None   # unreadable: not measured
+    bad = inventory.layout(mem({"pyproject.toml": "[project\n"}))   # unreadable: not measured
+    assert bad.roots is None and bad.why.startswith("pyproject.toml does not parse: ")
+    lay = inventory.layout(mem({"pyproject.toml": '[tool.setuptools]\npackage-dir = {"" = "lib"}\n'
+                                                  '[tool.setuptools.packages.find]\nwhere = ["src"]\ninclude = ["q*"]\n'}))
+    assert (lay.roots, lay.tops) == (["lib"], ["q*"])   # package-dir wins over where; include still filters
 
 
 def test_units_exclusions_exemptions_waivers_and_commands():
@@ -60,6 +64,38 @@ def test_units_exclusions_exemptions_waivers_and_commands():
                   "script": {"scripts/run.ps1", "scripts/tool.py"}, "command": {"p", "p.job"}}
     assert rf.exempt == ["src/p/__main__.py"] and rf.waived == [("src/p/old.py", "kept for the 2026 replays")]
     assert {"tests/test_a.py", "tests/a.Tests.ps1"} <= set(rf.tests)
+
+
+def test_collect_steps_bins_delegation_waiver_order_and_ts():
+    """collect's steps (engine debt batch 6): a packages list without package-dir roots at the repo; a package.json
+    bin, a string one named after the package without its scope; python -m p running p.cli is one command; module
+    waivers before script waivers; a ts repo has no module units and no module commands, its bins kept."""
+    files = {
+        "pyproject.toml": '[project.scripts]\ntool = "p.tool:main"\n[tool.setuptools]\npackages = ["p"]\n',
+        "p/__init__.py": "", "p/tool.py": "def main(): pass\n",
+        "p/__main__.py": "from p.cli import main\nmain()\n",
+        "p/cli.py": "def main(): pass\n\nif __name__ == '__main__':\n    main()\n",
+        "p/job.py": "def run(): pass\n\nif __name__ == '__main__':\n    run()\n",
+        "p/old.py": "def f(): pass\n", "a/old.sh": "echo\n",   # sorts before p/old.py
+        "web/package.json": '{"name": "@acme/webtool", "bin": "bin/run.js"}',
+        "cli/package.json": '{"bin": {"zz": "z.js", "aa": "./a.js"}}', "bad/package.json": "{",
+        "num/package.json": '{"bin": 3}',   # neither a string nor a table: no command
+    }
+    waive = {"a/old.sh": "a script kept", "p/old.py": "a module kept"}
+    rf = inventory.collect(mem(files), "demo", waive=waive)
+    assert rf.layout.roots == [""] and rf.layout.tops == ["p"]
+    cmds = [(u.name, u.path) for u in rf.units if u.kind == "command"]
+    assert cmds == [("tool", "p/tool.py"), ("aa", "cli/a.js"), ("zz", "cli/z.js"), ("webtool", "web/bin/run.js"),
+                    ("p", "p/__main__.py"), ("p.job", "p/job.py")]   # p.cli runs through python -m p
+    assert rf.console == {"tool": "p.tool", "aa": "cli/a.js", "zz": "cli/z.js", "webtool": "web/bin/run.js"}
+    assert rf.bins == {"aa": "cli/package.json", "zz": "cli/package.json", "webtool": "web/package.json"}
+    assert rf.waived == [("p/old.py", "a module kept"), ("a/old.sh", "a script kept")]   # modules first
+    assert rf.exempt == ["p/__main__.py"]
+    assert rf.root_of == {p: "" for p in rf.modules.values()}
+    ts = inventory.collect(mem(files), "demo", lang="ts", waive=waive)
+    assert not [u for u in ts.units if u.kind == "module"] and ts.exempt == []
+    assert [u.name for u in ts.units if u.kind == "command"] == ["tool", "aa", "zz", "webtool"]
+    assert ts.waived == [("a/old.sh", "a script kept")]
 
 
 def test_docs_set_leaves_out_specs_plans_changelogs_and_journals():

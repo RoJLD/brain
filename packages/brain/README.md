@@ -24,7 +24,9 @@ What it does, every command reading files and git, never a model:
   part of `brain tidy`'s plan: the stale worktrees on a merged branch, the merged local branches, never origin's, an
   unmerged branch, a dirty, locked or leased worktree, one holding files git ignores and would delete with it (a
   `.env`, data: named; `brain tidy --apply` keeps it too, `--include-ignored` removes it with them) or the current
-  folder; `--no-tidy` skips it once), and written
+  folder; `--no-tidy` skips it once; check's line of the stale worktrees and merged branches is read from the last
+  measure, cached with its age by `brain tidy`, this tidy, the alerts pass and `brain check --hygiene`, which
+  measures it now: a check runs no git scan for it and says when the line is a day old or not measured), and written
   once on the default branch after each merge by one writer (`brain views --write`;
   a branch need not commit them, the default branch's check warns of a stale one, fails under `config.json`
   `views.strict`: [`docs/views.md`](docs/views.md));
@@ -446,7 +448,12 @@ Each repo of a project has its own `FEATURES.md` at its root: the features whose
 set <id> repo=<repo>` moves one), from the Feature nodes of the brain's store. `brain sync` renders the store's own
 repo's; another repo's is rendered into a checkout of it, then committed there by its own PR (`brain features render
 --repo <repo> --out <checkout>/FEATURES.md --write`), and `brain audit` (check `features.md`) compares each repo's
-file with its own render, its fix naming the command for that repo. A checkout that is a clone of a public repo (one
+file with its own render, its fix naming the command for that repo. The store's own repo is compared exactly (`brain
+sync` renders it); another repo's file, whose render is a PR of its own and which a release renders again (`brain
+release prepare`), is compared with its coverage figures masked (`N % covered`): a refreshed coverage snapshot
+leaves it passing, and a file that differs beyond them is P2 (behind its Feature rows, or edited by hand: the two look
+alike) rather than P0. A file that is not generated,
+or is a render of a kind its check does not accept, stays P0 (ruleset 14). A checkout that is a clone of a public repo (one
 of its git remotes is in `config.json` `public.repos`) gets the public render: a feature's `public_title` and
 `public_id` props stand for a title or an id that names the owner or a private project (`brain features set <id>
 public_title="..." public_id=feat-...`; the graph keeps both, `brain features show` prints them), and only the repo's
@@ -1852,6 +1859,8 @@ brain --project lab resources        # that project's sessions and containers
   that spent tokens today without a live CLI here is listed too. The median CLI tree is « one more session ».
 - **the brain commands and the suites** running, each once (a brain command's launcher and the venv's Python under
   it, a pytest run and its xdist workers: the top process holds the tree).
+- the process tree comes from one snapshot of every process's parent (psutil's `_ppid_map`: 0.03 s for 550
+  processes on Windows, where asking each one took 8 to 11 s), else each process is asked its parent.
 - **the containers**: `docker stats --no-stream`, bounded to 8 s, each container tied to the stack that declares it
   (its `index.container`; for a stack whose start runs `docker compose ... up`, its Compose project: `-p`, the
   `name:` of its `-f` files or of its folder's compose file, else its folder's name, then a bundle component's
