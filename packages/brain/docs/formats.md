@@ -70,6 +70,7 @@ their default.
 | template.yaml | a template's folder | `engine:` range | a note (in CI: refused), `extends` and `append` (wi-brain-project-templates) and `takes` (spec-brain-typology-packs E1 bis) included: a template that uses them names the engine that knows them in `engine:`; a graph's keys are strict: a graph's `layers` (wi-brain-graph-templates) is refused by an older engine, so a template that uses it names the engine that knows it in `engine:` | `engine:` is checked **first**: a template for a newer engine says "it needs brain >=X", not "unknown key(s)" |
 | graph layer | research_graph's `templates/layers/<name>.yaml` (the catalogue); a template's own `layers/<name>.yaml` | `version`, per layer, recorded in a store's `templates:` | refused (`research_graph layers` names the known keys) | - (a layer's version is compared by `brain template upgrade`, a later item) |
 | schema.yaml `templates:`, `endpoints:` | a store's `schema.yaml`, when composed from layers (`research_graph layers`) | none: the store's schema | both optional; an older engine ignores them (its `check` then verifies no endpoints) | - |
+| decision premises (the decisions layer v2) | a store's `edges/decisions.yaml` (`rests_on`, `revisit_when`, `affects`) and `nodes/assumptions.yaml` (`Assumption`), written by `brain decision premise add` and `brain adr new --rests-on --revisit-when` since 0.7.2 ([premises.md](premises.md)) | the layer's `version` (2; `research_graph layers upgrade decisions` moves a v1 store, a plan then `--write`); an Assumption's `check` its own (`v1:`) | an unknown `kind`, `when`, `effect` or `class`: kept, shown as `other`, never evaluated (an advisory of `research_graph check`); a check of a later version reads the Assumption `unknown`, never `broken`. An engine at v1 (0.7.1) loads the premises as plain edges, declared in the store's schema: on a pair another edge holds, the later edge in file order wins its DiGraph | a store whose `templates:` records decisions above 2: `layers upgrade` refuses it |
 | projects.yaml | the brain's root | none yet | a project key (`KEYS`; `standards` since 0.3.2, `parent`, `classes`, `formats` and `migrations` since 0.4.0, `lifecycle` since 0.4.1 (its `typologies` read: an older engine notes the key, refuses it in strict mode, so a registry declares it once every machine runs 0.4.1), its own keys and those of their entries a note too), a `repos:` key (`REPO_KEYS`; `tools` since 0.3.2, its slots, keys and formats a note too): a note, kept. `access` is a key that **narrows**: a brain that does not know it (0.2.8 and before) keeps the note (in CI: refused, so a brain repo whose CI runs 0.2.8 goes red) and reads an `access: read` entry as a full project, at the registry's root with the default store, journal and decision log, so such an entry lands in a registry only once every machine runs brain 0.3.0 or later. `aliases`, `label` and `status` (since 0.6.0, brain.projectids): an older engine notes them; `status` **narrows** too: an older engine reads a tombstone (a status other than `active`, holding no root) as a project at the registry's folder, sharing the owner's root and so refused for want of its own files when it comes after the owner's entry (listed first, it would take the root over: append a tombstone, never insert it above the project rooted at the registry's folder), so a tombstone lands in a registry only once every machine runs 0.6.0; a status this engine does not know is a note (strict, CI: an error) and the entry is never loaded | - |
 | scopes.yaml | beside config.json (config.json `scopes`, `$BRAIN_SCOPES`; [the README](../README.md#the-scope-tree)) | `v` | a container's unknown key: a note, kept (in strict mode, CI: `brain check --all` reports it); the keys the inheritance resolver will read (`rules`, `notify`, `quiet`, `capabilities`, `never`, `budgets`, `members`, `language`) are accepted as declared; a container's `aliases` is known since 0.6.0 (brain.projectids: an older engine notes it, and does not resolve it) | refused |
 
@@ -644,6 +645,54 @@ read at the next push, or by re-running the job), into the job's summary. `permi
 `brain.permissions`; `schemas/permissions.schema.json` describes them (wi-brain-permissions-schema), a test keeps the
 two in step, and the diff compares it like any schema. `brain.permissions` still reads the file itself: the schema
 refuses nothing at run time.
+
+## The contract registry
+
+A public contract is what a reader outside a change keeps reading across an upgrade or a rollback: a program, an
+older engine, a session's bash hooks. `brain.contracts` declares each one once, with its version, and holds every
+change to one to that version and a decision (wi-brain-contract-registry). The registry gathers what the formats'
+schemas (`brain.schema.SCHEMAS`), the migrations (`brain.migrations.FORMATS`) and the hook files already declared,
+and adds what nothing declared:
+
+| Kind | The contracts | Its version |
+|---|---|---|
+| `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects` and `template` |
+| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`) | the schema's `v`; `brain.status/v<N>` |
+| `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; a hook file's format line |
+
+Each version is read from its one source, never retyped. A `--json` output the table does not name is the engine's
+own: its flag is in the CLI's contract, its keys may change. One is declared, with a schema, a `v` and a contract test
+as for the queue (« Out: the queue document »), when a program outside the engine first reads it.
+
+`brain contracts` lists them. **The lock**, `src/brain/contracts.lock.json`, holds each contract's kind, version and
+the digest of its surface (a schema without its prose: `description`, `title`, `$comment`, `examples`; the keys a
+loader knows; the CLI's leaves and flags), and, for a contract with no schema file, the surface itself, so that a PR's
+diff of the lock names the flag or the key that moved. `brain contracts --write` writes it, never a hand;
+`tests/test_contracts.py` refuses a lock the code no longer matches, a schema or a migrated format left out of the
+registry, and a version that is not its source's.
+
+**The check**, `brain contracts check --against REF`, compares the engine repo's lock at `REF` with the working
+tree's. Every contract added, changed or removed needs a **Contract: line**, in the PR's body or a commit message since
+`REF`, that names it, the version it carries after the change and the ADR that decides it:
+
+```text
+Contract: queue v2 adr-2026-12-10-queue-v2              a contract with a version: the one in the tree after the change
+Contract: queue v1 adr-2026-12-10-queue-held-p90        an additive key: the version kept, the decision still named
+Contract: cli adr-2026-12-10-brain-x-renamed            a contract without a version: its ADR alone
+```
+
+An additive change (a flag or a command added, an optional key) names the ADR that already allows it, the one that
+declared the contract when its Scope says what may grow under its version (the queue's: an additive key keeps `v`); a
+change no ADR allows yet gets its own. A line whose version is not the tree's, or whose ADR is not an `adr-...` id,
+resolves nothing; a version that goes down is refused whatever the line says. Two branches that both move the lock
+conflict on it: take either side, then `brain contracts --write`. The check exits 1 on either, and on a lock that the running engine's code no longer
+matches when that engine is the tree's own (CI's editable install: a contract changed without `--write` is not
+missed); 2 when `REF` or the repo cannot be read, or the change deletes the lock. A `REF` with no lock (before the
+registry) has nothing to compare and passes. Rewording a contract's `where` is no change. It holds every change to a contract to a stated
+version and a decision; what the change narrows, and so whether it needs a new `v`, a migration or a major, stays
+the schema diff's (above) and the version policy's ([release.md](../../../docs/release.md), « After 1.0 »). CI's
+`contracts` job runs it on every pull request against its target's tip, with the PR's body as it was at the push, and
+fails the run on an unresolved change.
 
 ## The upgrade test (`compat-prev`)
 

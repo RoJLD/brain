@@ -6,7 +6,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import history, layers, priorities, query, report, yamlio
+from . import history, layers, premises, priorities, query, report, yamlio
 from .code_layer import FAILING, check_code_refs, orphan_code_refs, repo_heads, structure_errors
 from .export_gitnexus import build_payload, push
 from .init import init_store
@@ -210,6 +210,10 @@ def main(argv: list[str] | None = None) -> int:
     ladd.add_argument("--layer-file", action="append", default=[], metavar="PATH",
                       help="A layer of a file of its own (repeatable); name it in NAMES too.")
     ladd.add_argument("--write", action="store_true", help="Write the plan (refused while it has a problem).")
+    lup = lsub.add_parser("upgrade", help="Upgrade --store's layers to the catalogue's versions (what a newer "
+                                          "version adds, nothing removed): the plan (a diff), then --write.")
+    lup.add_argument("names", nargs="+")
+    lup.add_argument("--write", action="store_true", help="Write the plan (refused while it has a problem).")
     lprop = lsub.add_parser("propose", help="The layers a typology may take and a stage proposes that --store "
                                             "lacks, with the command that adds them.")
     lprop.add_argument("--typology", required=True, help="software, api-cli, ai-ml, infra, research, ...")
@@ -400,8 +404,10 @@ def main(argv: list[str] | None = None) -> int:
         problems = check_coverage(graph, args.repo_root, repos, args.decisions)
         problems += check_wiring(graph, args.repo_root)
         problems += structure_errors(graph)
-        problems += endpoint_errors(graph, load_schema(Path(args.store) / "schema.yaml"))
+        schema = load_schema(Path(args.store) / "schema.yaml")
+        problems += endpoint_errors(graph, schema) + premises.problems(graph, schema)
         advisories = check_consistency(graph) + orphan_code_refs(graph) + unchecked_anchors(graph, repos)
+        advisories += premises.advisories(graph)
         views = kanban_stale(graph, args.repo_root, args.views) + roadmap_stale(graph, args.repo_root, args.views)
         for adv in advisories + views:
             print(f"advisory: {adv}")
@@ -540,8 +546,24 @@ def _layers_add(args, have) -> int:
     return 0
 
 
+def _layers_upgrade(args, have) -> int:
+    plan = layers.upgrade_plan(args.store, args.names)
+    for line in plan.lines:
+        print(line)
+    print(plan.diff(), end="")
+    for p in plan.problems:
+        print(f"problem: {p}", file=sys.stderr)
+    if plan.problems or not plan.added:
+        return 1 if plan.problems else 0
+    if not args.write:
+        print("(plan only: --write writes it)")
+        return 0
+    print(f"wrote {layers.write(plan)}; next: research_graph check")
+    return 0
+
+
 LAYER_COMMANDS = {None: _layers_list, "show": _layers_show, "compose": _layers_compose, "propose": _layers_propose,
-                  "add": _layers_add}
+                  "add": _layers_add, "upgrade": _layers_upgrade}
 
 
 def _print_json(data) -> None:

@@ -399,6 +399,12 @@ and justified when the PR's `Compat:` line resolves it (`Compat: migration <id>`
 fixture, or `Compat: breaking <adr-id>`). `brain schema diff --against <tag>` prints the same over a tag's range
 ([`docs/formats.md`](docs/formats.md), « The schema diff »).
 
+Every public contract (each persisted format, the `--json` outputs a program reads, the CLI's commands and flags, the
+hook files) is declared once in `brain.contracts` with its version, and `brain contracts` lists them. A change to one
+moves its entry in `contracts.lock.json` (`brain contracts --write`), and `brain contracts check --against <ref>`
+(CI's `contracts` job) asks the PR for a `Contract: <id> v<N> adr-<id>` line naming the version it carries and the
+decision ([`docs/formats.md`](docs/formats.md), « The contract registry »).
+
 ### The table of moves
 
 When a path, a folder or a repo moves, write it once in config.json, the same day:
@@ -839,6 +845,11 @@ brain adr target [--needs] [--json]            # the one-way-door ADRs against t
                                                # (docs/adr-target.md: Scope, Target compatibility; advisory)
 brain adr revisit [--all] [--today D] [--json] # the ADRs whose Revisit if is already met or lapsed: a node closed,
                                                # a wave closed, a day past, a config key changed (docs/revisit.md)
+brain decision premise add NODE --rests-on ID | --revisit-when ID --when W | --affects ID --effect E | --assume S
+                                               # a premise of any decision-bearing node, as graph data
+                                               # (docs/premises.md); list [NODE] [--json]; rm NODE ID [--type T]
+brain decision premises NODE [--json]          # what NODE rests on, what would reopen it, what it affects, and
+                                               # what rests on it
 brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
                                                # generated, last commit), the catalogue's layers it lacks, the code
                                                # index, docgraph documents, the source files (docs/graphs.md)

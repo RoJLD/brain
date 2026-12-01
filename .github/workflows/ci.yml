@@ -204,6 +204,32 @@ jobs:
           # commits read for a Compat: line are this PR's
           printf '%s\n' "$PR_BODY" | brain schema diff --against "$BASE" --pr-body - | tee -a "$GITHUB_STEP_SUMMARY"
 
+  contracts:
+    # The contract registry's check (wi-brain-contract-registry; packages/brain/docs/formats.md, « The contract
+    # registry »): on every PR, each public contract (a persisted format, a --json output a program reads, the CLI's
+    # commands and flags, a hook file) whose entry in contracts.lock.json moved since its target's tip, and the
+    # Contract: line naming the version it carries and its ADR, in the PR body as it was at the push or its own
+    # commits. Fails the run on a change no line resolves, or a version that went down. The lock itself is kept in
+    # step with the code by the brain job's tests/test_contracts.py.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Does each changed contract carry its version and an ADR?
+        shell: bash
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          pip install -q -e . && pip install -q --no-deps -e packages/brain && pip install -q pyyaml
+          printf '%s\n' "$PR_BODY" | brain contracts check --against "$BASE" --pr-body - | tee -a "$GITHUB_STEP_SUMMARY"
+
   release-check:
     # The version PR's check (docs/release.md; spec-brain-data-compat, gate item 6), before any tag: a registered schema
     # changed since the last tag with no ### Upgrade in this version's CHANGELOG section, or a place left at the old

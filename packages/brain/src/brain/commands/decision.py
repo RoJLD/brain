@@ -7,7 +7,18 @@ import sys
 from pathlib import Path
 
 from .. import answerapply, answers, batch, config, decisions, defaults, graph, notes, notify, records, skew
-from ._common import _notify_project, _now, _on_main, _project, _queue_changed, _scope, _store, _text, _whole
+from ._common import (
+    _notify_project,
+    _now,
+    _on_main,
+    _print_json,
+    _project,
+    _queue_changed,
+    _scope,
+    _store,
+    _text,
+    _whole,
+)
 
 ORDER = 90   # its place in brain --help's list of commands (brain.commands)
 PHASE = "both"   # its handlers: early first, then run with the root (brain.commands)
@@ -51,12 +62,82 @@ USAGE = """\
                  first mentions the first code), then each acknowledged and archived; the plan, then --write
   brain decision archive [ID]... | view [--all] [--write [--force]] | announce
                  a --blocking ask is also sent through the notification channels (brain notify; --no-notify: not)
+  brain decision premise add NODE --rests-on ID [--kind K] [--holds V] [--since D]   a premise of any decision-bearing
+                 node (an ADR, a DDR, a spec, a rule, an item, a milestone, a feature, a lesson...): what it assumes
+                 (docs/premises.md); --revisit-when ID --when W [--then T]: what would reopen it (W: done, changed,
+                 above:N, below:N, after:DATE, wave-closed, published, judgement); --affects ID --effect E [--via V]
+                 from an ADR (E: invalidates, weakens, enables, confirms); --assume STATEMENT [--slug S] [--class
+                 checkable|watchable|judgement] [--check v1:...] [--review-by D] rests it on an Assumption node
+                 (asm-<project>-<slug>, made once, frozen); K: item, people, measure, outcome, dependency,
+                 technology, decision, config, calendar, doctrine; written to edges/decisions.yaml, then brain check
+  brain decision premise list [NODE] [--json] | rm NODE ID [--type T]   every premise (or a node's), or one removed
+  brain decision premises NODE [--json]   what NODE rests on, what would reopen it, what it affects, and the reverse:
+                 what rests on it, is revisited when it changes, or is affected by it (v 1 keys)
 """
 NO_PROJECT = {"announce"}   # its parsers that take no --project after them
 
 
+def cmd_premise(args, root: Path) -> int:
+    """``brain decision premise add|list|rm`` and ``brain decision premises NODE`` (brain.premises)."""
+    from .. import crossstore, premises
+    store = _store(args, root)
+    try:
+        if args.decision_cmd == "premises":
+            doc = premises.of(store, args.node)
+            _print_json(doc) if args.json else print("\n".join(premises.render(doc)))
+            return 0
+        if args.premise_cmd == "list":
+            doc = premises.listing(store, args.node or "")
+            _print_json(doc) if args.json else print("\n".join(premises.render_list(doc)))
+            return 0
+        if args.premise_cmd == "rm":
+            edge, f = premises.remove(store, args.node, args.target, args.type or "")
+            print(f"removed {edge['from']} -{edge['type']}-> {edge['to']} from {f.name}; then brain check")
+            return 0
+        return _premise_add(args, root, store, premises, crossstore)
+    except premises.PremiseError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"brain: {exc.filename or store}: {exc.strerror or exc}", file=sys.stderr)
+        return 1
+
+
+def _premise_add(args, root: Path, store: Path, premises, crossstore) -> int:
+    targets = [(t, v) for t, v in ((premises.REST, args.rests_on), (premises.REVISIT, args.revisit_when),
+                                   (premises.AFFECTS, args.affects), ("assume", args.assume)) if v]
+    if len(targets) != 1:
+        raise premises.PremiseError("premise add takes one of --rests-on, --revisit-when, --affects, --assume")
+    etype, target = targets[0]
+    given = {k: getattr(args, k) for k in ("kind", "holds", "since", "when", "then", "effect", "via")
+             if getattr(args, k) not in (None, "")}
+    own = [f"--{k.replace('_', '-')}" for k in ("slug", "cls", "check", "review_by", "status") if getattr(args, k)]
+    if own and etype != "assume":
+        raise premises.PremiseError(f"{', '.join(own).replace('--cls', '--class')}: an Assumption's, with --assume")
+    foreign = crossstore.registry_ids(root, store)
+    props = dict(given)
+    if etype == "assume":
+        project = _project(args, root).name
+        premises.ready(store, assumption=True)
+        if args.node not in graph.node_index(store) and args.node not in foreign:   # before the Assumption is made
+            raise premises.PremiseError(f"{args.node}: unknown node")
+        props.pop("kind", None)   # the Assumption's own kind
+        premises._strict_props(premises.REST, props)   # the edge's props, checked before the Assumption is made
+        node, made = premises.assume(store, project, _text(target), slug=args.slug or "",
+                                     cls=args.cls or "judgement", kind=args.kind or "", check=args.check or "",
+                                     review_by=args.review_by or "", status=args.status or "unknown",
+                                     today=args.date or "")
+        etype, target = premises.REST, node["id"]
+        print(f"{'made' if made else 'reused'} {node['id']} ({premises.NODES_FILE})")
+    edge = premises.add(store, args.node, etype, target, props, today=args.date or "", foreign=foreign)
+    print(f"premise {edge['from']} -{edge['type']}-> {edge['to']} written to {premises.FILE}; then brain check")
+    return 0
+
+
 def cmd_decision(args, root: Path) -> int:
     sub = args.decision_cmd
+    if sub in ("premise", "premises"):
+        return cmd_premise(args, root)
     try:
         if sub == "pending":
             return cmd_pending(args, root)
@@ -523,6 +604,48 @@ def register(sub, ctx) -> None:
     dv.add_argument("--all", action="store_true", help="every registered project's board, printed")
     dn = de.add_parser("announce", help="SessionStart hook: answers not integrated yet (hook JSON on stdin)")
     dn.add_argument("event", nargs="?", default="SessionStart")
+    _register_premises(de)
+
+
+def _register_premises(de) -> None:
+    """``brain decision premise add|list|rm`` and ``brain decision premises`` (brain.premises)."""
+    pm = de.add_parser("premise", help="the premises of a decision-bearing node: what it rests on, what would reopen "
+                                       "it, what an ADR affects (edges/decisions.yaml)").\
+        add_subparsers(dest="premise_cmd", required=True)
+    pa = pm.add_parser("add", help="add one premise to NODE: --rests-on, --revisit-when, --affects or --assume")
+    pa.add_argument("node", help="the decision-bearing node: an ADR, DDR, spec, rule, item, milestone, feature...")
+    pa.add_argument("--rests-on", metavar="ID", help="what the choice assumes: any node")
+    pa.add_argument("--revisit-when", metavar="ID", help="what would reopen it: any node (with --when)")
+    pa.add_argument("--affects", metavar="ID", help="what the ADR NODE does to a node (with --effect)")
+    pa.add_argument("--assume", metavar="STATEMENT", help="rest it on an Assumption: the premise in a sentence "
+                                                          "(@FILE, -); made once as asm-<project>-<slug>, reused after")
+    pa.add_argument("--kind", help="item, people, measure, outcome, dependency, technology, decision, config, "
+                                   "calendar, doctrine")
+    pa.add_argument("--holds", help="--rests-on, --assume: the value or state assumed")
+    pa.add_argument("--since", help="--rests-on, --assume: YYYY-MM-DD, since when it is assumed")
+    pa.add_argument("--when", help="--revisit-when: done, changed, above:N, below:N, after:DATE, wave-closed, "
+                                   "published, judgement")
+    pa.add_argument("--then", help="--revisit-when: the option to reconsider")
+    pa.add_argument("--effect", help="--affects: invalidates, weakens, enables, confirms")
+    pa.add_argument("--via", help="--affects: through what (a node id or a few words)")
+    pa.add_argument("--slug", help="--assume: the Assumption's slug (default: from the statement)")
+    pa.add_argument("--class", dest="cls", help="--assume: checkable, watchable, judgement (default judgement)")
+    pa.add_argument("--check", help="--assume: what tells it holds, v1:node ID in S,S | v1:config KEY == V | "
+                                    "v1:measure NAME < N | v1:date < YYYY-MM-DD | v1:visibility REPO == private")
+    pa.add_argument("--review-by", help="--assume: YYYY-MM-DD, a judgement's dated review")
+    pa.add_argument("--status", help="--assume: unknown (default), holds, weakened, broken")
+    pa.add_argument("--date", help="YYYY-MM-DD: the day of the edge's note (default: today)")
+    pl = pm.add_parser("list", help="every premise of the store, or those of NODE (either end)")
+    pl.add_argument("node", nargs="?")
+    pl.add_argument("--json", action="store_true", help="stable keys (v 1): v, node, premises, counts")
+    pr = pm.add_parser("rm", help="remove the premise NODE -> ID (an Assumption node is kept)")
+    pr.add_argument("node")
+    pr.add_argument("target")
+    pr.add_argument("--type", choices=["rests_on", "revisit_when", "affects"], help="when the pair has several")
+    ps = de.add_parser("premises", help="what NODE rests on, what would reopen it, what it affects, and the reverse")
+    ps.add_argument("node")
+    ps.add_argument("--json", action="store_true", help="stable keys (v 1): v, node, rests_on, revisit_when, "
+                                                        "affects, rested_on_by, revisited_by, affected_by")
 
 
 def early(args) -> int | None:

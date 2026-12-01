@@ -178,7 +178,8 @@ def test_adding_a_layer_keeps_the_schema_s_text_and_records_the_layers(tmp_path,
     assert all(ln in after.splitlines() for ln in kept)   # the owner's comments stay
     data = yaml.safe_load(after)
     assert data["owner"] == "Ada"
-    assert data["templates"] == [{"layer": n, "version": 1} for n in ("work", "decisions", "lessons", "research")]
+    assert data["templates"] == [{"layer": n, "version": layers.catalogue()[n].version}
+                                 for n in ("work", "decisions", "lessons", "research")]
     assert data["layers"]["research"] == list(layers.catalogue()["research"].node_types)
     assert "tests" in data["endpoints"] and "decided_by" not in data["endpoints"]
     capsys.readouterr()
@@ -191,8 +192,8 @@ def test_a_layer_whose_types_the_store_has_is_refused_and_nothing_written(tmp_pa
     store = _init(tmp_path / "me")
     shutil.copy(BRAIN_DEFAULT, store / "schema.yaml")
     text = (store / "schema.yaml").read_text(encoding="utf-8").replace("{owner_line}", "")
-    text = text.replace("  records: [DDR, Session, Action]\n", "").replace("  decisions: [ADR]\n",
-                                                                           "  decisions: [ADR, DDR, Session, Action]\n")
+    text = text.replace("  records: [DDR, Session, Action]\n", "").replace(
+        "  decisions: [ADR, Assumption]\n", "  decisions: [ADR, Assumption, DDR, Session, Action]\n")
     (store / "schema.yaml").write_text(text, encoding="utf-8")
     plan = layers.add_plan(store, ["records"])
     assert plan.problems and "type(s) DDR, Session, Action already in the store (layer decisions)" in plan.problems[0]
