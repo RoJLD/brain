@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -311,7 +312,9 @@ def test_captured_matches_the_exact_id_and_leaves_a_ddr_main_does_not_hold(origi
     monkeypatch.setattr(answers, "refresh", _refresh)
     caps = answers.unrecorded("s-1")
     assert {c["ddr"] for c in caps} == {new, "ddr-2026-11-01-plat-5-what-is-public"}
-    out = answers.record_captured(_project(root), caps, owner="Ada", wait=0, at=AT)
+    # recorded now, after the captures (stamped by the real clock): a recording is never older than its capture
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = answers.record_captured(_project(root), caps, owner="Ada", wait=0, at=now)
     assert out["recorded"] == ["ddr-2026-11-01-plat-5-what-is-public"] and out["missing"] == [new]
     assert "answer" not in yaml.safe_load(_main(bare, "records/ddr/ddr-2026-11-01-lone-question.yaml"))
     assert yaml.safe_load(_main(bare, "records/ddr/ddr-2026-11-01-plat-5-what-is-public.yaml"))["answer"]["choices"] \
