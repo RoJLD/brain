@@ -16,7 +16,9 @@ The engine's catalog is ``typologies.yaml`` beside this module (docs/typologies.
   clauses of the typology packs of an item's kinds (``typology_packs.yaml``, brain.typology_packs; the software
   pack's: a PR, a test, the docs in the same PR, the scout, the worktree), which an item takes by its typologies
   (:func:`item_typologies`, :meth:`Catalog.done_clauses`); a clause whose ``evidence`` is ``pr`` makes ``brain item
-  close`` require --pr (:func:`requires`).
+  close`` require --pr (:func:`requires`). An evidence this engine does not know (a later engine's kind, GP-1) is a
+  note in read mode and an error in strict mode (:func:`clauses_errors`); ``brain item close``, a writer, refuses an
+  item that takes such a clause (:meth:`Clause.known`).
 
 Ids are stable and English, never renamed nor reused. A brain renames the labels, and adds its own entries or
 sub-profiles, in config.json ``typologies`` (SCOPE-4's rule for a renamable catalogue, as ``scope_types``)::
@@ -80,6 +82,10 @@ class Clause:
     text: str
     typology: str = ""
     evidence: str = ""   # pr: brain item close requires --pr for an item that takes it
+
+    def known(self) -> bool:
+        """Its evidence is none or one this engine checks (:data:`EVIDENCE`); a later engine's kind is not."""
+        return not self.evidence or self.evidence in EVIDENCE
 
 
 @dataclass
@@ -371,22 +377,37 @@ def self_check() -> list[str]:
                if not _stage_ok(spec)]
     errors += [f"standards stage {k}: maps to {v!r}, no stage" for k, v in (data.get("standards_stages") or {}).items()
                if v not in stages]
-    errors += clauses_errors("done", data.get("done"), required=True)
+    errors += clauses_errors("done", data.get("done"), required=True, strict=True)
     return errors
 
 
-def clauses_errors(where: str, clauses, required: bool = False) -> list[str]:
-    """What a list of clauses of done breaks: each a mapping of id and text (evidence one of :data:`EVIDENCE`), an id
-    once (typologies.yaml's ``done``, a typology pack's)."""
+def clauses_errors(where: str, clauses, required: bool = False, strict: bool | None = None,
+                   notes: list[str] | None = None) -> list[str]:
+    """What a list of clauses of done breaks: each a mapping of id and text, its evidence (when given) a word, an id
+    once (typologies.yaml's ``done``, a typology pack's). An evidence that is not one of :data:`EVIDENCE` (a later
+    engine's kind, GP-1) is a note in read mode, the clause read, and an error in strict mode (CI, the engine's own
+    files: :func:`self_check`)."""
     if clauses is None and not required:
         return []
     if not (isinstance(clauses, list) and clauses):
         return [f"{where}: a list of clauses {{id, text, evidence}}"]
     ids = [c.get("id") for c in clauses if isinstance(c, dict)]
-    errors = [f"{where}: clause {c!r}: id and text, evidence one of {', '.join(EVIDENCE)}" for c in clauses
-              if not (isinstance(c, dict) and set(c) <= CLAUSE_KEYS and c.get("id") and c.get("text")
-                      and c.get("evidence", "pr") in EVIDENCE)]
+    errors = []
+    for c in clauses:
+        if not _clause_ok(c):
+            errors.append(f"{where}: clause {c!r}: id and text, evidence one of {', '.join(EVIDENCE)}")
+        elif c.get("evidence", "pr") not in EVIDENCE:
+            errors += schema.tolerate(f"{where}: clause {c['id']!r}: evidence {c['evidence']!r} is not known to this "
+                                      f"engine (it knows {', '.join(EVIDENCE)}; brain item close refuses an item "
+                                      "that takes it)", strict, notes)
     return errors + [f"{where}: clause {i!r} twice" for i in set(ids) if ids.count(i) > 1]
+
+
+def _clause_ok(c) -> bool:
+    """A clause's shape: a mapping of its keys, an id and a text, its evidence (when given) a word."""
+    ev = c.get("evidence", "pr") if isinstance(c, dict) else None
+    return (isinstance(c, dict) and set(c) <= CLAUSE_KEYS and bool(c.get("id")) and bool(c.get("text"))
+            and isinstance(ev, str) and bool(ev.strip()))
 
 
 def _entry_errors(eid, spec, seen: set[str]) -> list[str]:

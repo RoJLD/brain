@@ -32,6 +32,12 @@ registry) stay the owner's next steps, printed. A typology pack is never the cor
 typology is given to the projects named, never to every one (TYPO-6: node-local). The definition of done is the
 exception that keeps the rule before the packs: an item takes the clauses of its kinds' packs whether or not the brain
 took them (brain.typologies.Catalog.done_clauses), so no clause is dropped by a pack not yet applied.
+
+**Readers tolerate, writers refuse** (GP-1, ROAD-5): a gate given as a mapping (a later engine's ``{id, text,
+check}``) and a clause's evidence this engine does not know are a note in read mode, the gate read as its text
+(:func:`gate_text`), and an error in strict mode (CI, the engine's own packs: :func:`self_check`); a writer
+(:func:`apply`, ``brain item close``) refuses them whatever the mode (:func:`later_shapes`), so the gate shape and new
+evidence kinds can ship as minors.
 """
 
 from __future__ import annotations
@@ -92,6 +98,23 @@ def _strings(value) -> bool:
     return isinstance(value, list) and all(isinstance(x, str) and x.strip() for x in value)
 
 
+def gate_text(gate) -> str:
+    """A gate as this engine reads it: words as given; a mapping (a later engine's shape, GP-1's ``{id, text,
+    check}``) read as its known key, its ``text``, its other keys left; "" for what holds no words."""
+    if isinstance(gate, dict):
+        gate = gate.get("text")
+    return gate if isinstance(gate, str) and gate.strip() else ""
+
+
+def gates(spec) -> dict[str, list[str]]:
+    """A pack's gates by stage, each in words (:func:`gate_text`): what the listing and CLAUDE.md's section show; a
+    gate that holds no words left out (check() says why)."""
+    stages = spec.get("stages") if isinstance(spec, dict) else None
+    if not isinstance(stages, dict):
+        return {}
+    return {str(s): [t for t in map(gate_text, g) if t] if isinstance(g, list) else [] for s, g in stages.items()}
+
+
 @dataclass
 class _Checker:
     """One pack's parts checked: ``errors`` gathers the shape errors and, in strict mode, the unknown ids."""
@@ -128,12 +151,22 @@ class _Checker:
                      "engine catalog")
 
     def stages(self, cat) -> None:
+        """{stage: [a gate, in words]}; a gate given as a mapping (a later engine's shape, GP-1) a note in read mode,
+        read as its text (:func:`gate_text`), an error in strict mode."""
         stages = self.spec.get("stages")
         if stages is None:
             return
-        if not (isinstance(stages, dict) and all(_strings(v) for v in stages.values())):
+        if not (isinstance(stages, dict) and all(isinstance(v, list) and all(gate_text(g) for g in v)
+                                                 for v in stages.values())):
             self.errors.append(f"{self.where}: stages is {{stage: [a gate, in words]}}")
-        elif cat is not None:
+            return
+        for sid, given in stages.items():
+            for g in given:
+                if isinstance(g, dict):
+                    self.errors += schema.tolerate(
+                        f"{self.where}: stages: {sid}: gate {gate_text(g)!r} is a mapping ({', '.join(map(str, g))}), "
+                        f"a later engine's shape: read as its text", self.strict, self.notes)
+        if cat is not None:
             known = set(cat.stages) | set(cat.standards_stages) | _layer_stages()
             self.unknown("stages", [str(s) for s in stages], known, "stage")
 
@@ -172,10 +205,26 @@ def part_errors(where: str, spec: dict, strict: bool | None = None, notes: list[
     c.standards()
     c.stages(cat)
     if spec.get("done") is not None:
-        c.errors += typologies.clauses_errors(f"{where}: done", spec.get("done"))
+        c.errors += typologies.clauses_errors(f"{where}: done", spec.get("done"), strict=strict, notes=notes)
     c.texts("doors")
     c.texts("roles")
     return c.errors
+
+
+def later_shapes(where: str, spec: dict) -> list[str]:
+    """What a pack holds that a reader takes leniently and a writer refuses (GP-1): a gate given as a mapping, a
+    clause of done whose evidence this engine does not know; whatever the mode. A shape error is not one: the
+    source's check reports it, and :func:`apply` keeps its own rule for those."""
+    from . import typologies
+
+    def errors(strict: bool) -> list[str]:
+        c = _Checker(where, spec if isinstance(spec, dict) else {}, strict, [])
+        c.stages(None)
+        if c.spec.get("done") is not None:
+            c.errors += typologies.clauses_errors(f"{where}: done", c.spec.get("done"), strict=strict, notes=[])
+        return c.errors
+    shape = errors(False)
+    return [e for e in errors(True) if e not in shape]
 
 
 def _layer_names() -> set[str]:
@@ -295,13 +344,16 @@ def _row(pid: str, spec: dict, p=None, own: bool = False) -> dict:
 
 
 def _parts(spec: dict) -> dict:
-    """A pack's parts for the listing: a mapping part as given when it is one, a list part as given when it is a list
+    """A pack's parts for the listing: ``standards`` as given when it is a mapping, ``stages`` as this engine reads its
+    gates (:func:`gates`: a later engine's mapping gate as its text), a list part as given when it is a list
     of strings (doors, roles, done: of mappings), else empty (check() says why)."""
     out = {}
     for k in PARTS:
         v = spec.get(k)
-        if k in ("standards", "stages"):
+        if k == "standards":
             out[k] = v if isinstance(v, dict) else {}
+        elif k == "stages":
+            out[k] = gates(spec)
         elif k in ("done", "doors", "roles"):
             out[k] = [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
         else:
@@ -446,12 +498,18 @@ def _plan_pack(project: str, pr: Proposal, store: Path | None) -> list[str]:
 def apply(root: Path, project: str, props: list[Proposal]) -> list[str]:
     """packs.yaml with the steps written: a pack ``from: engine`` appended at the end of ``packs:`` for each ``add``
     (indented as its first pack), the project appended to the pack's own ``projects:`` for each ``extend``; comments
-    and line ends kept. The source is checked as it would be: an error it would add, or a check that fails, puts the
-    file back byte for byte and refuses (ValueError). Returns what was written, one line each."""
+    and line ends kept. A writer stays strict (GP-1): a pack it would write into whose gates or clauses this engine
+    reads only leniently (:func:`later_shapes`) is refused before anything is written. The source is checked as it
+    would be: an error it would add, or a check that fails, puts the file back byte for byte and refuses
+    (ValueError). Returns what was written, one line each."""
     from . import neutral
     f = neutral.folder(root) / neutral.PACKS
     if not f.is_file():
         raise ValueError(f"{f}: not found (brain init writes the neutral source)")
+    later = [e for pr in props if pr.step in ("add", "extend")
+             for e in later_shapes(f"{neutral.PACKS}: pack {pr.pack}", pr.spec)]
+    if later:
+        raise ValueError("a pack written by a later engine (brain update): " + "; ".join(later))
     original = f.read_bytes()
     text = original.decode("utf-8")
     eol = "\r\n" if "\r\n" in text else "\n"
