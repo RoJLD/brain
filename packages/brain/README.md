@@ -399,6 +399,12 @@ and justified when the PR's `Compat:` line resolves it (`Compat: migration <id>`
 fixture, or `Compat: breaking <adr-id>`). `brain schema diff --against <tag>` prints the same over a tag's range
 ([`docs/formats.md`](docs/formats.md), « The schema diff »).
 
+Every public contract (each persisted format, the `--json` outputs a program reads, the CLI's commands and flags, the
+hook files) is declared once in `brain.contracts` with its version, and `brain contracts` lists them. A change to one
+moves its entry in `contracts.lock.json` (`brain contracts --write`), and `brain contracts check --against <ref>`
+(CI's `contracts` job) asks the PR for a `Contract: <id> v<N> adr-<id>` line naming the version it carries and the
+decision ([`docs/formats.md`](docs/formats.md), « The contract registry »).
+
 ### The table of moves
 
 When a path, a folder or a repo moves, write it once in config.json, the same day:
