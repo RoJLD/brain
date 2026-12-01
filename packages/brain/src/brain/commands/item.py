@@ -153,7 +153,7 @@ def cmd_clauses(args, root: Path) -> int:
         return 1
     if args.json:
         _print_json({"id": args.id, "typologies": typs, "source": source, "fallback": why,
-                     "requires": sorted({c.evidence for c in clauses if c.evidence}),
+                     "requires": sorted({c.evidence for c in clauses if c.evidence and c.known()}),
                      "clauses": [{"id": c.id, "text": c.text, "typology": c.typology, "evidence": c.evidence}
                                  for c in clauses]})
         return 0

@@ -146,6 +146,18 @@ def test_apply_refuses_to_take_an_engine_pack_with_a_later_clause(brain, later_c
     assert (brain / "source" / "packs.yaml").read_text(encoding="utf-8") == PACKS
 
 
+def test_later_shapes_name_the_lenient_items_only_never_a_shape_error():
+    assert typology_packs.later_shapes("p", {"stages": {"build": "x"}, "done": [{"id": "x"}]}) == []
+    got = typology_packs.later_shapes("p", {"stages": {"build": [dict(LATER_GATE)]}, "done": [dict(LATER_CLAUSE)]})
+    assert len(got) == 2 and "is a mapping" in got[0] and "evidence 'render'" in got[1]
+
+
+def test_item_clauses_json_requires_only_what_this_engine_checks(brain, later_clause, read_mode, capsys):
+    assert cli.main(["--root", str(brain), "item", "clauses", "wi-one", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["requires"] == ["pr"] and any(c["evidence"] == "render" for c in data["clauses"])
+
+
 def test_brain_item_clauses_lists_a_later_clause_and_item_close_refuses_it(brain, later_clause, monkeypatch, capsys):
     root = str(brain)
     monkeypatch.setenv("BRAIN_STRICT", "0")

@@ -213,13 +213,18 @@ def part_errors(where: str, spec: dict, strict: bool | None = None, notes: list[
 
 def later_shapes(where: str, spec: dict) -> list[str]:
     """What a pack holds that a reader takes leniently and a writer refuses (GP-1): a gate given as a mapping, a
-    clause of done whose evidence this engine does not know; checked strict, whatever the mode."""
+    clause of done whose evidence this engine does not know; whatever the mode. A shape error is not one: the
+    source's check reports it, and :func:`apply` keeps its own rule for those."""
     from . import typologies
-    c = _Checker(where, spec if isinstance(spec, dict) else {}, True, None)
-    c.stages(None)
-    if c.spec.get("done") is not None:
-        c.errors += typologies.clauses_errors(f"{where}: done", c.spec.get("done"), strict=True)
-    return c.errors
+
+    def errors(strict: bool) -> list[str]:
+        c = _Checker(where, spec if isinstance(spec, dict) else {}, strict, [])
+        c.stages(None)
+        if c.spec.get("done") is not None:
+            c.errors += typologies.clauses_errors(f"{where}: done", c.spec.get("done"), strict=strict, notes=[])
+        return c.errors
+    shape = errors(False)
+    return [e for e in errors(True) if e not in shape]
 
 
 def _layer_names() -> set[str]:
