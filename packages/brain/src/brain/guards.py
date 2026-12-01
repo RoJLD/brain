@@ -4382,7 +4382,10 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
         return "a git push"
     if cat == "shell:commit":
         return "a git commit"
-    for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command):
+    for words, d, *_ in actions(cmds, "ps" if powershell else "bash", command=command):
+        parts = git_parts(words, d) if _prog(words[0]) == "git" else None   # nested: bash -c 'git push', sudo
+        if parts and (parts[1] == "push" or parts[1] == "commit" or (parts[1] in CONTINUES and "--continue" in parts[2])):
+            return "a git push" if parts[1] == "push" else "a git commit"
         g = gestures.match(words)
         if g is not None and (g.guard == "always" or gestures.strict()):
             return f"an owner's gesture ({g.name})"

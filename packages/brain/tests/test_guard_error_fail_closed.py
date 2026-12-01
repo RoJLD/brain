@@ -22,6 +22,8 @@ CALLS = [
     ("commit-all", "Bash", "git add -A && git commit -am x", "a git commit"),
     ("push", "Bash", "git push origin HEAD", "a git push"),
     ("push-powershell", "PowerShell", "git push origin main", "a git push"),
+    ("push-nested", "Bash", "bash -c 'git push origin HEAD'", "a git push"),
+    ("commit-wrapped", "Bash", "sudo git commit -m x", "a git commit"),
     ("gesture", "Bash", "brain usage allow --hours 2", "an owner's gesture (brain usage allow)"),
     ("gesture-wrapped", "Bash", "bash -c 'brain schedule install --apply'",
      "an owner's gesture (brain schedule install --apply)"),
