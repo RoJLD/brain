@@ -171,3 +171,23 @@ def test_nothing_unmeant_changes(old):
                  ["record", "check"]):
         assert brain(old, *args) == 0, args
     assert run_git(old, "status", "--porcelain") == ""
+
+
+def test_premises_read_an_old_store_and_its_upgrade_is_planned(old, capsys):
+    """wi-brain-decision-premises: a store a released engine wrote (the decisions layer v1, or none recorded) reads
+    as one with no premise, a write is refused with the way, the upgrade's plan writes nothing, and its write gives
+    a store that checks and takes a premise."""
+    store = old / "notes" / "graph"
+    assert brain(old, "decision", "premise", "list") == 0 and "0 premise(s)" in capsys.readouterr().out
+    assert brain(old, "decision", "premises", "wi-first") == 0 and "no premise" in capsys.readouterr().out
+    assert brain(old, "decision", "premise", "add", "wi-first", "--rests-on", "wi-second") == 1
+    assert "layers upgrade decisions" in capsys.readouterr().err
+    assert run_git(old, "status", "--porcelain") == ""
+    from research_graph import layers
+    plan = layers.upgrade_plan(store, ["decisions"])
+    assert not plan.problems, plan.problems
+    layers.write(plan)
+    assert brain(old, "decision", "premise", "add", "wi-first", "--rests-on", "wi-second", "--kind", "item") == 0
+    out = capsys.readouterr()
+    assert clean(out.out + out.err)
+    assert brain(old, "check") == 0, capsys.readouterr()

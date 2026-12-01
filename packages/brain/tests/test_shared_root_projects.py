@@ -428,10 +428,10 @@ def test_a_sharers_features_read_the_roots_merged_prs(tmp_path, monkeypatch, cap
     root = _root(tmp_path)
     store = root / "prog" / "graph"
     schema = (store / "schema.yaml").read_text(encoding="utf-8")
-    schema = schema.replace("node_types: [WorkItem, Milestone, Spec, ADR, Lesson]",
-                            "node_types: [WorkItem, Milestone, Spec, ADR, Lesson, Feature]")
-    schema = schema.replace("           resolved, regressed, archived]",
-                            "           resolved, regressed, archived, have, partial, planned, \"no\"]")
+    schema = schema.replace("node_types: [WorkItem, Milestone, Spec, ADR, Assumption, Lesson]",
+                            "node_types: [WorkItem, Milestone, Spec, ADR, Assumption, Lesson, Feature]")
+    schema = schema.replace("resolved, regressed, archived]",
+                            "resolved, regressed, archived, have, partial, planned, \"no\"]")
     schema = schema.replace("  lessons: [Lesson]\n", "  lessons: [Lesson]\n  features: [Feature]\n")
     schema = schema.replace("status_by_type:\n", "status_by_type:\n  Feature: [have, partial, planned, \"no\"]\n")
     (store / "schema.yaml").write_text(schema, encoding="utf-8")

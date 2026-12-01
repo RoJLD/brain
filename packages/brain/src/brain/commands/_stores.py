@@ -187,6 +187,9 @@ def _store_checks(project: projects.Project, root: Path, store: Path, stale: vie
     hard = lint.hard_rules(store)
     if hard and hard["edge_type"]:  # the hard-rule ratio; a soft rule is a warning, never an error
         print("\n".join(lint.render_hard(hard)))
+    from .. import premises   # the one-way doors that rest on no premise: an advisory (wi-brain-decision-premises)
+    for line in premises.check_lines(store, [p for p in (project.decision_logs or [project.decisions]) if p], root):
+        print(line)
     return rc
 
 

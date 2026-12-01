@@ -21,6 +21,8 @@ USAGE = """\
                  its Scope (what it covers, up to which wave or era) and its Target compatibility (each future need it
                  touches, COMPAT compatible, extension-point or to-review, and what it leaves open); one without the
                  other is written TODO (docs/adr-target.md)
+  brain adr new ... --rests-on ID[=HOLDS]... --revisit-when ID=WHEN...   its premises as graph edges (rests_on,
+                 revisit_when; docs/premises.md), from the new ADR to existing nodes, checked before the log is written
   brain adr pin ID [--touches PATH|CODEREF...] [--holds LINE] [--alias NAME] [--date D]   pin an ADR, an SDR or an
                  answered DDR to the code it governs, in pins.yaml beside the decision log (docs/pins.md): the
                  invariant it holds (one line, never edited: an override is a new ADR, brain adr new --reverses) and
@@ -31,7 +33,8 @@ USAGE = """\
                  pin-<8 hex of the ID's sha-256>)
   brain adr target [--needs] [--json]   the advisory target check of the one-way-door ADRs (decision.target-compat-
                  missing, decision.review-trigger-missing, decision.target-unreferenced: an open need of a module the
-                 ADR decides that its target compatibility does not cite); --needs: the register of future needs it
+                 ADR decides that its target compatibility does not cite; decision.premise-missing: one that rests on
+                 no premise, in a store with the decisions layer v2); --needs: the register of future needs it
                  reads (the planned features, the pending milestones with a trigger, the open items of later waves and
                  of the pending eras), computed from the graph; exit 0 (advisory)
   brain adr revisit [--all] [--today D] [--json]   the ADRs in force whose « Revisit if » is already met or lapsed,
@@ -77,6 +80,12 @@ def cmd_adr(args, root: Path) -> int:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
     store = _store(args, root)
+    from .. import premises
+    try:
+        rests, revisits = premises.parse_rests(args.rests_on), premises.parse_revisits(args.revisit_when)
+    except premises.PremiseError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 1
     try:
         if not (store / "schema.yaml").is_file():   # checked before anything is written, as every edge is
             raise graph.GraphError(f"{store}: no graph store here (no schema.yaml): brain init, or --store")
@@ -89,6 +98,10 @@ def cmd_adr(args, root: Path) -> int:
                 raise graph.GraphError(f"{target}: unknown node (--decides)")
         if args.decides or args.reverses:   # the edges' file, checked before the log is written
             graph.layer_file(store, args.edges_file)
+        planned = [(premises.REST, t, p) for t, p in rests] + [(premises.REVISIT, t, p) for t, p in revisits]
+        pending = {premises.PENDING_ADR}   # the new ADR's id, not known before the log is written
+        for etype, target, props in planned:   # every premise checked before the log is written
+            premises.check_add(store, premises.PENDING_ADR, etype, target, props, pending=pending)
         out = notes.adr_new(path, args.title or "", fields, day=args.date, reverses=args.reverses or "")
         edges = []
         if out["supersedes"]:
@@ -97,7 +110,10 @@ def cmd_adr(args, root: Path) -> int:
         for target in args.decides or []:
             edges.append(graph.link(store, target, "decided_by", out["id"], args.edges_file, pending={out["id"]},
                                     via="brain adr new"))
-    except (notes.NotesError, graph.GraphError) as exc:
+        for etype, target, props in planned:
+            edges.append(premises.add(store, out["id"], etype, target, props, today=args.date or "",
+                                      via="brain adr new", pending={out["id"]}))
+    except (notes.NotesError, graph.GraphError, premises.PremiseError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:   # a log or layer file that cannot be written: said, never a traceback
@@ -142,6 +158,9 @@ def cmd_target(args, root: Path) -> int:
     logs = [p for p in (project.decision_logs or [project.decisions]) if p]
     decs = targets.decisions(store, logs, root)
     found = targets.check(decs, needs)
+    from .. import premises   # a one-way door with no premise (decision.premise-missing, advisory)
+    found += [targets._finding("decision.premise-missing", d, "a one-way door that rests on no premise (brain decision "
+                               "premise add)") for d in premises.bare_doors(store, logs, root)]
     if args.json:
         _print_json({"decisions": len(decs), "needs": len(needs), "findings": found})
         return 0
@@ -193,6 +212,12 @@ def register(sub, ctx) -> None:
                     help="a one-way door: a future need it touches (a planned feature, a later item, a milestone) and "
                          "how it leaves it: compatible, extension-point or to-review (repeatable)")
     an.add_argument("--leaves-open", help="a one-way door: what it leaves open (never a later phase's design)")
+    an.add_argument("--rests-on", action="append", metavar="ID[=HOLDS]",
+                    help="a premise: a node the decision assumes, with the value or state assumed (repeatable; "
+                         "edges/decisions.yaml, docs/premises.md)")
+    an.add_argument("--revisit-when", action="append", metavar="ID=WHEN",
+                    help="a premise: a node whose change would reopen it, WHEN one of done, changed, above:N, below:N, "
+                         "after:DATE, wave-closed, published, judgement (repeatable)")
     an.add_argument("--date", help="YYYY-MM-DD (default: today)")
     an.add_argument("--file", help="the log (default: the project's, notes/decisions.md)")
     an.add_argument("--edges-file", default="edges/work.yaml")
