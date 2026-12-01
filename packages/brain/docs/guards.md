@@ -1069,7 +1069,7 @@ lab: {root: ../lab, usage: {brainstorms: 1, sessions: 4}}
 
 `brain config --check` and `brain check --all` report a value of the wrong shape (it is left at its default).
 
-Three keys of `usage.guard` are read by other commands, not by this hook (since 0.7.2; whole numbers of 0 or more, each
+Three keys of `usage.guard` are read by other commands, not by this hook (since 0.8.0; whole numbers of 0 or more, each
 optional):
 
 - `test_workers` (absent or `null`: the machine's logical processors; `0`: no pool): the machine's test-worker pool,
@@ -1173,7 +1173,7 @@ to the same guards ledger, the tool named `mcp:<name>`.
 The guard runs under one harness timeout per hook entry (30 s, `hooks.json`); a run Claude Code kills there lets
 its call through unchecked and writes no exec event (`brain alerts` raises `hook-timeout:guard-<kind>` from the
 transcripts). To see which calls are slow and why (wi-brain-guard-timing-by-category), each guard run's exec event
-(`brain.selftime`, `<BRAIN_HOME>/ledger/engine/exec-*.jsonl`) carries since 0.7.2:
+(`brain.selftime`, `<BRAIN_HOME>/ledger/engine/exec-*.jsonl`) carries since 0.8.0:
 
 - `category`: the path the call took (`brain.guards.CATEGORIES`). guard.sh's own runs: `prefilter` (bash alone, no
   Python started) and `cannot-run` (no Python that imports brain; its exit is Python's own status, so a run killed
@@ -1246,7 +1246,7 @@ call through. `hooks.json` is unchanged.
   `/bin/bash`) runs it unbounded, as before.
 
 Cost on the hot path, measured in process (60-80 runs, alternating with main): an edit or a shell call within the
-noise (~1 ms: one more config.json read, a thread), a Read 2 ms. The values are recomputed after a week of 0.7.2
+noise (~1 ms: one more config.json read, a thread), a Read 2 ms. The values are recomputed after a week of 0.8.0
 events with `brain perf --categories --propose`; the ADR is revisited if the retries on commit or push exceed a few a
 week.
 
