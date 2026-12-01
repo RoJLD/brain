@@ -186,6 +186,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `vault-device-init` | terminal | manual | manual | keys | `brain vault device init` |
 | `vault-device-forget-previous` | terminal | manual | manual | keys | `brain vault device forget-previous` |
 | `vault-reseal` | terminal | manual | manual | keys | `brain vault reseal --apply` |
+| `decrypt` | terminal | manual | manual | keys | `age -d`, `gpg -d`, `sops -d`, `sops decrypt`, `sops exec-env`, `sops exec-file`, `secret-tool lookup`, `secret-tool search`, `security find-generic-password -w`, `security find-internet-password -w`, `get-secret`, `get-storedcredential` (no agent decrypts: T05) |
 | `elevated` | elevated | manual | manual | elevated | `brain floor lock --apply`, `brain floor unlock --apply` |
 | `rules-text` | terminal | manual | manual | rules | |
 | `automation-raise` | terminal | manual | manual | raise | |

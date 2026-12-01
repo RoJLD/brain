@@ -38,7 +38,8 @@ USAGE = """\
                  refused below two recipients, for the only recovery key, or while a tenant or a scope names it
   brain vault reseal [STORE...] [--apply] [--identity FILE|-]   seal again, to their store's current recipients, the
                  sealed files that are not (a removed or replaced key, a new recipient): the plan, or --apply; opened
-                 with this machine's device key (then its previous one) or the key given (the owner's terminal only)
+                 with this machine's device key (then its previous one) or the key given (--apply and --identity: the
+                 owner's terminal only, refused in an agent session)
   brain vault device init [--name N] [--adapter age|gpg] [--rotate]   this machine's device key, created straight
                  into the OS keystore; prints its public half only; --rotate replaces it and keeps the previous one
                  until forget-previous (the owner's terminal only)
@@ -53,7 +54,7 @@ USAGE = """\
 
 def cmd_vault(args, root: Path) -> int:
     """``brain vault``: status, seal, canary, recipient add and remove, reseal, device init and forget-previous, open,
-    drill (brain.vault). Open, drill, device init and forget-previous, and a reseal with a key given are the owner's
+    drill (brain.vault). Open, drill, device init and forget-previous, and a reseal that applies or is given a key are the owner's
     acts: refused in an agent session. Exit 2 on a refusal."""
     cfg = config.load(root)
     try:
@@ -96,8 +97,8 @@ def cmd_vault(args, root: Path) -> int:
             print(f"written to {cfg.file}" if written else "plan only: run again with --write to add it")
             return 0
         if args.vault_cmd == "reseal":
-            if args.identity:
-                vault.human_only("brain vault reseal --identity")
+            if args.identity or args.apply:   # it decrypts each sealed file (T05): never in an agent session
+                vault.human_only("brain vault reseal --identity" if args.identity else "brain vault reseal --apply")
             plan = rotation.reseal(cfg, args.apply, args.stores or None, args.identity or "device")
             for p in plan:
                 state = ("done" if p.get("done") else f"error: {p['error']}" if p.get("error") else "to re-seal")
@@ -180,7 +181,8 @@ def register(sub, ctx) -> None:
     vre = va.add_parser("reseal", help="seal again, to their store's current recipients, the sealed files that are "
                                        "not (a plan, or --apply)")
     vre.add_argument("stores", nargs="*", metavar="STORE", help="only these stores")
-    vre.add_argument("--apply", action="store_true", help="re-seal them")
+    vre.add_argument("--apply", action="store_true", help="re-seal them (it decrypts each: the owner's terminal "
+                                                          "only)")
     vre.add_argument("--identity", help="a key file, or - to type or paste it, hidden (default: this machine's "
                                         "device key, then its previous one; the owner's terminal only)")
     vd = va.add_parser("device", help="this machine's device key").add_subparsers(dest="device_cmd", required=True)

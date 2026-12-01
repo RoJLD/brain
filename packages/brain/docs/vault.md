@@ -14,9 +14,11 @@ Three rules hold everywhere:
 
 - no private key in the repo, a hook, a scheduled task's command line or a log: only public recipients enter
   `config.json`; `brain vault recipient add` and `brain check --all` refuse anything private;
-- `brain vault open`, `drill` and `device init` refuse to run in an agent session (`CLAUDECODE`,
+- `brain vault open`, `drill`, `reseal --apply` and `device init` refuse to run in an agent session (`CLAUDECODE`,
   `CLAUDE_CODE_ENTRYPOINT` or `BRAIN_AGENT_SESSION` set): a session may seal, run the canary and read the health,
-  never decrypt or create a key;
+  never decrypt or create a key; the guard refuses them to a session's tool call before they run, and every other
+  program that decrypts (`age -d`, `gpg -d`, `sops -d`, the OS keystores' readers: docs/guards.md « No agent
+  decrypts », threat T05);
 - sealing is not scanning: whoever builds an archive scans it for secrets and leaves out the `resident` class first.
 
 ## Data classes
@@ -436,6 +438,8 @@ this machine keeps (`$BRAIN_HOME/vault/sealed/`) are sealed again to the new set
 brain vault reseal            # the plan: each file whose recipients are not its store's current ones
 brain vault reseal --apply    # open each with this machine's device key, seal it again, replace the old copy
 ```
+
+`--apply` decrypts each file: it is the owner's, in their own terminal, never an agent session's (T05).
 
 `brain vault status` lists those files ("to re-seal"), and `brain health vault` fails while a removed or replaced key
 still opens one. It only warns when a new recipient cannot open one yet. A copy already sent elsewhere (a remote, a

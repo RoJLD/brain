@@ -28,9 +28,10 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   gcloud and argocd logins, local users), scheduled (schtasks /create|/change|/delete, Register-ScheduledTask and
   its kin, brain schedule install --apply, services, crontab but -l, at, systemctl enable, Run keys, a file written
   where it starts on its own, the desktop app's scheduled-tasks tools), arming (--arm), installer (install.ps1 -Apply).
-  The engine's own gestures (brain usage allow, handover root, schedule install --apply, ipc otel-headers; under
-  config.json guards.owner_strict also vault open, drill, device init and forget-previous, reseal --apply, update,
-  uninstall --apply, queue apply) are brain.gestures' one list, judged first: one in a never-grantable category is an action the
+  The engine's own gestures (brain usage allow, handover root, schedule install --apply, ipc otel-headers; what
+  decrypts, T05: vault open, drill, reseal --apply, and other programs' age and gpg -d, sops's decrypting forms and
+  the OS keystores' readers; under config.json guards.owner_strict also vault device init and forget-previous,
+  update, uninstall --apply, queue apply) are brain.gestures' one list, judged first: one in a never-grantable category is an action the
   owner can queue, any other is refused naming the owner's terminal. A category the file does
   not declare is not guarded; money and legal have no command, only their deny rules. Under config.json
   guards.refuse_token_read (off by default), its check ``token`` (brain.tokenguard) refuses a Read, Grep, tool edit
@@ -134,10 +135,18 @@ guard:check pair (owner:installer, power:cluster) or ``all``, in Claude Code's o
 cannot set; the call passes and the ledger records it. Refusals and overrides go to
 ``<BRAIN_HOME>/ledger/guards-<month>.jsonl`` when the ledger exists (a request for the owner creates it), with the
 check that refused (edit, git, shell-write, an owner category, machine, node, wake, cluster, bot, download, plugin,
-skills, attribution, secrets, markers, public, commit, config, name; backslash for the heredoc warning). An internal
-error lets the call through and goes to ``ledger/errors.log``: a guard never breaks a session. Two exceptions fail
-closed: a session-settings call, where an error is a refusal (Remote Control's exceptions), and a commit or push the
-public and secrets checks cannot judge (the ``config`` check above, and guard.sh without a Python that imports brain).
+skills, attribution, secrets, markers, public, commit, config, name; backslash for the heredoc warning).
+
+An internal error (T29, wi-brain-guard-error-fail-closed) goes to ``ledger/errors.log`` and refuses what the floor and
+the owner-only registry protect (:func:`protected`): a git commit, a git push, a gesture of brain.gestures' registry
+(a strict one under guards.owner_strict only), a shell call the guard cannot read (it may be one), a session's
+security settings and the desktop app's scheduled-tasks tool; archive_session asks the owner's card; any other call
+goes through, logged in the guards ledger too (check ``error``, decision passed) where it exists. A check that raises
+refuses as its guard (check ``error``), which that guard's override lifts (``BRAIN_GUARD_ALLOW=secrets`` or
+``secrets:error``); an error outside the checks refuses as the guard itself, which no override lifts: the owner runs
+the call in their own terminal. While the locked floor is on (or unknown), every call is refused on an error. The
+same set fails closed out of time (below), at guard.sh's backstop and when guard.sh finds no Python that imports
+brain (its owner_gesture); the MCP server (brain.mcpguards) refuses on any error.
 
 Timing by category (wi-brain-guard-timing-by-category): each run's exec event (brain.selftime) names the path the call
 took, its ``category`` (CATEGORIES: edit, read, tool, remote-control, archive, and a shell call's by what it runs:
@@ -152,9 +161,10 @@ So :func:`main` judges the call in a worker thread and waits for it no longer th
 guard.sh's first line (BRAIN_HOOK_T0): config.json ``guards.deadlines`` by category, else DEADLINES (shell 17 s, edit
 5 s, tool 6 s, shell:commit and shell:push 25 s; shell:git and shell:gh read shell's, read, archive and remote-control
 tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. Out of time, the category's fail mode decides (DEADLINE_FAIL):
-closed for shell:commit and shell:push (refused: out of time, retry; the secrets and public checks did not finish) and
-for a session's security settings, ask for archive_session (the owner's card), open for every other call (it goes
-through, as a harness kill lets it); ``guards.deadline_fail`` may tighten a category (open to ask to closed), never
+closed for shell:commit and shell:push (refused: out of time, retry; the secrets and public checks did not finish),
+for an owner's gesture of the registry (:func:`protected`, found once the call is parsed), for a session's security
+settings and the desktop app's scheduled-tasks tool, ask for archive_session (the owner's card), open for every other
+call (it goes through, as a harness kill lets it); ``guards.deadline_fail`` may tighten a category (open to ask to closed), never
 loosen one. A shell call not yet parsed when its time runs out counts as a commit. The run is recorded in the guards
 ledger (guard ``deadline``, check its category) and its exec event gets the step ``out-of-time`` (its deadline).
 guard.sh adds the backstop for what the thread cannot bound (the interpreter's start, the imports): it stops the
@@ -4361,6 +4371,66 @@ def shell_category(cmds: list[tuple[list[str], str]]) -> str:
     return SHELL_CATEGORIES[rank]
 
 
+def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str:
+    """What the floor and the owner-only registry protect in a shell call (T29, wi-brain-guard-error-fail-closed), as
+    a refusal names it, else '': a push or a commit (shell_category), else a gesture of brain.gestures' registry
+    (a strict one under guards.owner_strict only) among its simple commands and those it runs (actions: wrappers,
+    launchers, nested shells, ssh). An internal error of the guard, and its deadline, refuse such a call; any other
+    goes through, logged. May raise: its caller counts a call it cannot read as protected."""
+    cat = shell_category(cmds)
+    if cat == "shell:push":
+        return "a git push"
+    if cat == "shell:commit":
+        return "a git commit"
+    for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command):
+        g = gestures.match(words)
+        if g is not None and (g.guard == "always" or gestures.strict()):
+            return f"an owner's gesture ({g.name})"
+    return ""
+
+
+UNREAD = "a shell call the guard could not read (it may commit, push or run an owner's gesture)"
+
+
+def _protected_call(payload: dict) -> str:
+    """protected for the call ``payload`` read again from scratch (the outer error path of _judge): a session's
+    security settings or the desktop app's scheduled-tasks tool, else a shell call's protected; UNREAD for a shell
+    call that cannot be read. Never raises."""
+    try:
+        tool = str(payload.get("tool_name") or "")
+        inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        if RC_TOOL.match(tool) or session_setting(tool, inp):
+            return "a session's Remote Control or permission mode"
+        if SCHEDULED_TOOL.match(tool):
+            return "a scheduled task (the desktop app's tool)"
+        if not _is_shell(payload):
+            return ""
+        command = inp.get("command") or ""
+        if not isinstance(command, str):
+            return UNREAD
+        if not command:
+            return ""
+        cwd = payload.get("cwd") or os.getcwd()
+        if TERMINAL_TOOL.match(tool) and isinstance(inp.get("cwd"), str) and inp["cwd"]:
+            cwd = _path(inp["cwd"], cwd)
+        powershell = tool == "PowerShell" or (bool(TERMINAL_TOOL.match(tool)) and terminal_shell() == "PowerShell")
+        return protected(calls(command, cwd, powershell), powershell, command)
+    except Exception as exc:  # noqa: BLE001 - what cannot be read may be a commit: protected
+        _log("protected", exc)
+        return UNREAD
+
+
+def _error_refusal(what: str, guard: str = "") -> str:
+    """The reason a call ``what`` (protected's) is refused on an internal error of ``guard`` ('' the guard itself)."""
+    who = f"the {guard} guard" if guard else "the guard"
+    try:
+        owner = config.owner_of()
+    except Exception:  # noqa: BLE001 - the reason never fails the refusal
+        owner = "the owner"
+    return (f"{who} failed on {what}, so it refuses (ledger/errors.log, T29): {owner} runs it in their own terminal, "
+            "or it is retried once the error is fixed")
+
+
 def category(payload: dict) -> str:
     """The category guard.py gives the call ``payload`` (a hook's JSON: tool_name, tool_input, cwd), without judging
     it: what brain perf --categories files a killed run under, from the transcript's tool call. The same as the run's
@@ -4413,6 +4483,13 @@ def _mark(cat: str) -> None:
         clock.mark(cat)
 
 
+def _protect(what: str) -> None:
+    """What the call is that its deadline refuses (protected), told to the worker's _Clock before its category."""
+    clock = getattr(_local, "clock", None)
+    if clock is not None:
+        clock.protect(what)
+
+
 # The soft deadline per category (the module docstring): seconds from guard.sh's first line, under the harness's 30 s
 DEADLINES = {"shell": 17.0, "edit": 5.0, "tool": 6.0, "shell:commit": 25.0, "shell:push": 25.0}
 DEADLINE_MIN_S = 5.0     # a config.json value below is raised to it: no deadline that the start alone outruns, so
@@ -4456,17 +4533,19 @@ def _is_shell(payload: dict) -> bool:
     return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
 
 
-def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = None, floor_state: str = "off") -> str:
+def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = None, floor_state: str = "off",
+              guarded: str = "") -> str:
     """What a call does when its deadline passes: closed (refused), ask (the owner's card) or open (it goes through).
     Closed while the locked floor is on or unknown (``floor_state``, _floor_state: a call the guard could not judge is
     refused, as on its errors; the locked copy's own timer, brain.floorhook, refuses at 18 s), for a call not read yet,
-    a session's security settings and a shell call not parsed yet (it may be a commit); else DEADLINE_FAIL's,
-    tightened (never loosened) by config.json guards.deadline_fail for the category or its family."""
-    if floor_state != "off" or not isinstance(payload, dict):
+    a session's security settings, the desktop app's scheduled-tasks tool, a shell call not parsed yet (it may be a
+    commit) and one the worker found protected (``guarded``: an owner's gesture, as on an internal error, T29); else
+    DEADLINE_FAIL's, tightened (never loosened) by config.json guards.deadline_fail for the category or its family."""
+    if floor_state != "off" or not isinstance(payload, dict) or guarded:
         return "closed"
     tool = str(payload.get("tool_name") or "")
     inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    if RC_TOOL.match(tool) or session_setting(tool, inp):
+    if RC_TOOL.match(tool) or session_setting(tool, inp) or SCHEDULED_TOOL.match(tool):
         return "closed"
     if not cat:
         return "closed" if _is_shell(payload) else "open"
@@ -4490,6 +4569,7 @@ class _Clock:
         self.payload: dict | None = None
         self.category: str | None = None
         self.refused: str | None = None   # the refusal the worker found, set before its ledger write
+        self.protected = ""   # what the call is that its deadline refuses (protected), set before its category
         self.done = False
         self.out = io.StringIO()
         self._cond = threading.Condition()
@@ -4513,6 +4593,10 @@ class _Clock:
             self.payload = payload
             self.category = self.category or cat
             self._cond.notify_all()
+
+    def protect(self, what: str) -> None:
+        with self._cond:
+            self.protected = self.protected or what
 
     def mark(self, cat: str) -> None:
         with self._cond:
@@ -4566,6 +4650,7 @@ def _floor_now(wait: float = RECORD_WAIT_S) -> str:
 def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     with clock._cond:
         cat, payload, limit, refused = clock.category, clock.payload, clock.limit(), clock.refused
+        guarded = clock.protected
     written = clock.out.getvalue()
     if written.endswith("\n"):   # the worker had answered, its ledger write or notes still running: its answer
         (stdout or sys.stdout).write(written)
@@ -4574,7 +4659,7 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
         plugin = config.claude(cfg)["plugin"] if cfg is not None else "brain"
         return _emit(stdout, "deny", f"{plugin} guard: {refused}.")
     floor_state = _floor_now()
-    mode = fail_mode(cat, payload, clock.conf, floor_state)
+    mode = fail_mode(cat, payload, clock.conf, floor_state, guarded)
     try:
         plugin, owner = config.claude(cfg)["plugin"], config.owner(cfg)
     except Exception:  # noqa: BLE001
@@ -4583,7 +4668,8 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     took = f"its checks of this {what} call took more than its {limit:g} s deadline (config.json guards.deadlines)"
     if mode == "closed":
         why = ("and while the locked floor is on (or config.json cannot be read) no call is let through unchecked"
-               if floor_state != "off" and fail_mode(cat, payload, clock.conf) != "closed"
+               if floor_state != "off" and fail_mode(cat, payload, clock.conf, guarded=guarded) != "closed"
+               else f"and {guarded} is not let through unchecked" if guarded
                else f"and a {what} call is not let through unchecked")
         reason = (f"{plugin} guard: out of time, retry: {took}, {why}. Retry it: the next run is usually faster "
                   "(brain perf --categories shows the slow runs).")
@@ -4693,6 +4779,12 @@ def refusals(payload: dict, strict: bool = False):
     t = time.perf_counter()
     cmds = calls(command, cwd, powershell)
     _step("parse", t)
+    try:   # what an internal error, and the deadline, refuse (T29): told to the clock before the category
+        guarded = protected(cmds, powershell, command)
+    except Exception as exc:  # noqa: BLE001 - a call the guard cannot classify may be a commit
+        _log("protected", exc)
+        guarded = UNREAD
+    _protect(guarded)
     _mark(shell_category(cmds))
     shell = "ps" if powershell else "bash"
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
@@ -4725,6 +4817,11 @@ def refusals(payload: dict, strict: bool = False):
             _log(guard, exc)
             if strict:   # the MCP server (brain.mcpguards): a check that cannot judge the call refuses it
                 yield guard, check or "error", f"the {guard} guard could not judge the call ({type(exc).__name__})", None
+            elif guarded:   # a commit, a push or an owner's gesture (T29): refused, the guard's override lifts it
+                yield guard, "error", _error_refusal(f"{guarded} ({type(exc).__name__})", guard), None
+            else:   # any other call goes on, its error logged (errors.log, and the guards ledger when it exists)
+                _record_quietly(payload, guard, "error", "passed", f"the {guard} guard failed "
+                                                                   f"({type(exc).__name__}); the call is not protected")
             continue
         _step(f"{guard}:{check}" if check else guard, t)
         if isinstance(out, str):
@@ -4964,18 +5061,26 @@ def _judge(stdin=None, stdout=None) -> int:
             clock = getattr(_local, "clock", None)
             if clock is not None:   # decided: a deadline passing during the ledger's write (its lock) still refuses
                 clock.refused = reason
-            recorded = _record(payload, guard, check, "denied", reason, request)
+            try:   # a refusal the ledger or config.json cannot take is still a refusal (T29)
+                recorded = _record(payload, guard, check, "denied", reason, request)
+            except Exception as exc:  # noqa: BLE001
+                _log(guard, exc)
+                recorded = False
             if request is not None:
                 tool = payload.get("tool_name") or ""
                 reason += queue_hint(request, recorded, terminal_shell() if TERMINAL_TOOL.match(tool) else tool)
-            cfg = config.load()
-            reason = f"{config.claude(cfg)['plugin']} guard: {reason}. " + (
-                f"No override: {check} is {config.owner(cfg)}'s alone, in the app." if check in UNLIFTED else
-                f"No override: the floor is locked; {config.owner(cfg)} lowers it with brain floor lock --lower or "
-                "removes it with brain floor unlock (both elevated, their plans print the command)."
-                if guard == "floor" and floor.read_lock() is not None else
-                f"Override ({config.owner(cfg)} only): {ALLOW_ENV}={guard} (or {guard}:{check}) in Claude Code's "
-                "environment.")
+            try:
+                cfg = config.load()
+                reason = f"{config.claude(cfg)['plugin']} guard: {reason}. " + (
+                    f"No override: {check} is {config.owner(cfg)}'s alone, in the app." if check in UNLIFTED else
+                    f"No override: the floor is locked; {config.owner(cfg)} lowers it with brain floor lock --lower "
+                    "or removes it with brain floor unlock (both elevated, their plans print the command)."
+                    if guard == "floor" and floor.read_lock() is not None else
+                    f"Override ({config.owner(cfg)} only): {ALLOW_ENV}={guard} (or {guard}:{check}) in Claude "
+                    "Code's environment.")
+            except Exception as exc:  # noqa: BLE001
+                _log(guard, exc)
+                reason = f"brain guard: {reason}."
             (stdout or sys.stdout).write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}) + "\n")
             return 0
@@ -5018,7 +5123,9 @@ def _judge(stdin=None, stdout=None) -> int:
             _log_error("guard", exc)
         except Exception:
             pass
-        try:   # but a session's security settings, and every call while the floor is on or unknown, fail closed
+        try:   # but what the floor and the owner-only registry protect fails closed (T29): every call while the floor
+            #      is on or unknown; a session's security settings, the scheduled-tasks tool, a commit, a push, an
+            #      owner's gesture and a shell call the guard cannot read; archive_session asks; any other goes on
             p = payload if isinstance(payload, dict) else {}
             if _floor_state() != "off":
                 (stdout or sys.stdout).write(json.dumps({"hookSpecificOutput": {
@@ -5036,6 +5143,15 @@ def _judge(stdin=None, stdout=None) -> int:
                     "permissionDecisionReason": "brain guard: archive_session passes without the owner's card only "
                                                 "inside its conditions at level auto; the guard failed, so the card asks "
                                                 "(ledger/errors.log)"}}) + "\n")
+            elif not p:   # no call read (as out of time: a call not read yet is refused)
+                _emit(stdout, "deny", f"brain guard: {_error_refusal(f'a call it could not read ({type(exc).__name__})')}.")
+            elif (what := _protected_call(p)):
+                reason = f"brain guard: {_error_refusal(f'{what} ({type(exc).__name__})')}."
+                _emit(stdout, "deny", reason)
+                _record_quietly(p, "guard", "error", "denied", reason)
+            else:
+                _record_quietly(p, "guard", "error", "passed", f"the guard failed ({type(exc).__name__}); the call is "
+                                                               "not protected")
         except Exception:
             pass
     return 0

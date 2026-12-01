@@ -1,9 +1,11 @@
 # Runbook: the session-settings, third-party and conflict-marker guards, and the usage governor
 
 Two PreToolUse hooks of the engine's Claude Code plugin keep the owner's say over how sessions run. Both are scripts,
-not rules: they decide before the call, at zero token, and never break a session (an error lets the call through and
-goes to `<BRAIN_HOME>/ledger/errors.log`, but for a session's Remote Control or permission mode, where it refuses,
-for the desktop app's `archive_session`, where it asks the owner's card, and for a commit or push the public and secrets checks cannot judge: see « The public and secrets checks fail
+not rules: they decide before the call, at zero token, and never break a session (an error goes to
+`<BRAIN_HOME>/ledger/errors.log` and lets the call through, but for what the floor and the owner-only registry
+protect, which it refuses: a git commit, a git push, an owner's gesture, a shell call the guard cannot read, a
+session's Remote Control or permission mode and the scheduled-tasks tool; the desktop app's `archive_session` asks the
+owner's card: see « An internal error fails closed on what is protected » and « The public and secrets checks fail
 closed »).
 
 | Hook | Tools | Decides |
@@ -33,17 +35,37 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain handover root` | override | refuses, whatever runs it | refuses (its own check) |
 | `brain schedule install --apply` | scheduled | refuses, queued for the owner | refuses (strict) |
 | `brain ipc otel-headers` | keys | refuses, whatever runs it, queued | runs: Claude Code's `otelHeadersHelper` calls it |
-| `brain vault open` | keys | refuses (strict), queued | refuses (its own check) |
-| `brain vault drill` | keys | refuses (strict), queued | refuses (its own check) |
+| `brain vault open` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
+| `brain vault drill` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault device init` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault device forget-previous` | keys | refuses (strict), queued | refuses (its own check) |
-| `brain vault reseal --apply` (or `--identity`) | keys | refuses (strict), queued | refuses (strict; `--identity`: its own check) |
+| `brain vault reseal --apply` (or `--identity`) | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain update` (but `--check`) | installer | refuses (strict) | refuses (its own check) |
 | `brain uninstall --apply` | installer | refuses (strict) | refuses (its own check) |
 | `brain queue apply` | actions | refuses (strict) | refuses (its own check) |
 | `brain release apply` | release | refuses (never queued: the installer needs the owner's terminal) | refuses (its own check, after the installer's plan) |
 | `brain release tag` | release | refuses (never queued: it needs the owner's terminal) | refuses (its own check, after its plan; `--json` too) |
 | `install.ps1 -Apply` | installer | refuses when permissions.yaml declares `installer` | not the engine's |
+| `age -d` (or `--decrypt`; `rage` too) | keys | refuses, queued (it decrypts: T05) | not the engine's |
+| `gpg -d` (or `--decrypt`, `--decrypt-files`, a prefix; `gpg2` too) | keys | refuses, queued (T05) | not the engine's |
+| `sops -d` (or `--decrypt`) | keys | refuses, queued (T05) | not the engine's |
+| `sops decrypt` | keys | refuses, queued (T05) | not the engine's |
+| `sops exec-env` | keys | refuses, queued (T05) | not the engine's |
+| `sops exec-file` | keys | refuses, queued (T05) | not the engine's |
+| `secret-tool lookup` | keys | refuses, queued (T05) | not the engine's |
+| `secret-tool search` | keys | refuses, queued (T05) | not the engine's |
+| `security find-generic-password -w` (or `-g`) | keys | refuses, queued (T05) | not the engine's |
+| `security find-internet-password -w` (or `-g`) | keys | refuses, queued (T05) | not the engine's |
+| `get-secret` (PowerShell's `Get-Secret`) | keys | refuses, queued (T05) | not the engine's |
+| `get-storedcredential` (PowerShell's `Get-StoredCredential`) | keys | refuses, queued (T05) | not the engine's |
+
+**No agent decrypts** (threat T05, wi-brain-no-agent-decrypt-test): every gesture that decrypts a sealed file or reads a
+stored secret is marked `decrypts` in the list and refused by the guard whatever `guards.owner_strict` says: the
+vault's `open`, `drill` and `reseal --apply` (which also refuse themselves in an agent's session), and the other
+programs above, matched on their name (its folder, `.exe` and alias dropped: `C:\Tools\gpg2.exe -d`), their words
+anywhere after it and one of their flags, through every wrapper, launcher and nested shell the owner guard reads.
+`brain vault canary` is not one: it opens only the nonce it has just sealed, never a sealed store.
+`tests/test_gestures.py` classifies every `brain vault` command, so a new one that decrypts fails until it is listed.
 
 A gesture's words follow `brain`'s own options (`--root`, `--project`, `--store`, or argparse's prefixes of them:
 `brain --proj x usage allow`), with options and their values allowed between them (`brain usage --hours 2 allow`),
@@ -80,7 +102,7 @@ the key too (off: it matches as 0.5.1 did).
 **The lock under the guard.** The gestures that act check the session themselves: `brain schedule install --apply`,
 `brain update`, `brain uninstall --apply`, `brain queue apply`, `brain release tag` and `apply`, `brain handover root` (and
 `brain tidy --remote --apply`, the cockpit's actions) refuse to run while `CLAUDECODE` is set (`brain.detail.refused`,
-`brain.gestures.lock_marker`), as 0.5.1 did, and so do `brain usage allow` and `brain vault reseal --apply` under
+`brain.gestures.lock_marker`), as 0.5.1 did, and so does `brain usage allow` under
 `guards.owner_strict` or `guards.gestures_wide` (the command line's gate, `brain.gestures.agent_session`: while
 `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `BRAIN_AGENT_SESSION` is set), whatever launched them (a script, `python -m
 runpy`, `xargs`, `find -exec`, inline code calling `schedule.install`); the guard's reading of the command line is the
@@ -101,13 +123,14 @@ value (`brain usage --json $x`), the arguments `xargs`, `find -exec` or `paralle
 by a heredoc or stdin (`python - <<EOF`). Inline code is matched by its words, a heuristic: a flag's prefix (`--ap`) or a positional `True` in a call is not read, and a code that names a gesture's words only to read it (`help(usage.allow)`) is refused under the key; the command's own check holds against the first two.
 
 **Strict** (config.json `guards.owner_strict: true`, off by default): the refusals 0.5.1 adds to what the guard let
-through before. At the guard: `brain vault reseal --apply`, and the gestures whose commands refuse themselves in an
-agent's session already (`vault open`, `drill`, `device init` and `forget-previous`, `update`, `uninstall --apply`,
+through before. At the guard: the gestures whose commands refuse themselves in an
+agent's session already (`vault device init` and `forget-previous`, `update`, `uninstall --apply`,
 `queue apply`: refused before they run, `brain update`'s plan included); at the command line, its own refusal of
-`brain usage allow`, `brain schedule install --apply` and `brain vault reseal --apply` in an agent's session (exit 2).
+`brain usage allow` and `brain schedule install --apply` in an agent's session (exit 2).
 Without it, the guard refuses what 0.5.0 refused (`usage allow`, `handover root`, `schedule install --apply`, `ipc
-otel-headers`), now however brain is run, and the release commands from the release that adds them (`release
-tag` and `apply`); each command keeps its own check.
+otel-headers`), now however brain is run, the release commands from the release that adds them (`release
+tag` and `apply`), and since T05 every gesture that decrypts (`vault open`, `drill`, `reseal --apply` and the other
+programs' above); each command keeps its own check.
 
 ## The locked floor
 
@@ -874,7 +897,21 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   missing or broken venv): « the guards cannot run ... brain update ». The SessionStart health says both: « The
   public and secrets guards refuse every git commit and git push: ... » and « The brain guards cannot run ».
   Override, the owner's: `BRAIN_GUARD_ALLOW=public:config` (not for guard.sh's refusal, which runs without Python).
-  Every other guard keeps letting the call through on an internal error.
+- **An internal error fails closed on what is protected** (threat T29, wi-brain-guard-error-fail-closed). A check
+  that raises, or the guard itself, goes to `ledger/errors.log` and refuses what the floor and the owner-only registry
+  protect (`brain.guards.protected`): a `git commit`, a `git push`, a gesture of `brain.gestures`' registry (a strict
+  one under `guards.owner_strict` only; the decrypting commands always), a shell call the guard cannot read (it may be
+  one), a session's Remote Control or permission mode, and the desktop app's scheduled-tasks tool; `archive_session`
+  asks the owner's card. Any other call goes through, logged in the guards ledger too where it exists (check `error`,
+  decision `passed`). A check that raises refuses as its guard (« the secrets guard failed on a git commit
+  (RuntimeError), so it refuses »), which that guard's override lifts (`BRAIN_GUARD_ALLOW=secrets` or
+  `secrets:error`, recorded `overridden`); an error outside the checks refuses as the guard itself, which no override
+  lifts: the owner runs the call in their own terminal. A refusal whose ledger write fails stays a refusal. The same
+  calls fail closed on every sibling path: out of time (the soft deadline, the worker's `protected` told to the clock),
+  at `guard.sh`'s backstop and when it finds no Python that imports brain (its `owner_gesture`, wider than the
+  guards: it only runs while they cannot judge), and on the MCP server (any error refuses). While the locked floor is
+  on, every call is refused on an error, as before. `tests/test_guard_error_fail_closed.py` makes each check raise on
+  each kind of call and checks that the four doors decide alike.
 - **A chained check and push**: the push guard judges the whole call before any part of it runs, so `brain check
   --public ... && git push` is refused although the check would pass; the refusal now says to run them in two calls
   (les-brain-guard-judges-chain-early). A `git add ... && git commit` in one call is fine: the commit guards read
@@ -1186,8 +1223,10 @@ call through. `hooks.json` is unchanged.
 - **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
   - closed for every call while the locked floor is on or config.json cannot be read, as on the guard's errors (the
     locked copy, `brain.floorhook`, refuses at 18 s anyway: an open fail at 5 s would get there first);
-  - closed for `shell:commit` and `shell:push`, whose secrets and public checks did not finish, and for a session's
-    Remote Control or permission mode: refused, « out of time, retry » (the next run is usually faster);
+  - closed for `shell:commit` and `shell:push`, whose secrets and public checks did not finish, for an owner's
+    gesture of the registry (the worker's `brain.guards.protected`, found once the call is parsed: as on an internal
+    error, T29), for a session's Remote Control or permission mode and for the scheduled-tasks tool: refused, « out
+    of time, retry » (the next run is usually faster);
   - ask for `archive_session`: the owner's card;
   - open for every other call: it goes through, as a harness kill lets it, without waiting the 30 s.
 
@@ -1216,8 +1255,12 @@ week.
 - **Every start is refused as stale**: a session reads get_usage, then notes each window it shows
   (`brain usage quota --observe 41 --resets 2026-11-09T12:00Z`). A machine that never notes a reading is not checked.
 - **The hook seems silent**: `brain perf --engine --task "hook governor"` shows each run's time and the errors it
-  caught (`ledger/errors.log` has their text); a missing Python lets every call through, but a git commit or git
-  push, which guard.sh refuses (« the guards cannot run »: `brain update`, or `install.ps1 -Apply`).
+  caught (`ledger/errors.log` has their text); a missing Python lets every call through, but a git commit, a git
+  push, an owner's gesture and the scheduled-tasks tool, which guard.sh refuses (« the guards cannot run »: `brain
+  update`, or `install.ps1 -Apply`).
+- **A commit or a gesture is refused with « the X guard failed on ... »**: a guard's internal error (T29);
+  `ledger/errors.log` has its traceback's line. Run the call in your own terminal, or lift that guard for the session
+  (`BRAIN_GUARD_ALLOW=X:error` in Claude Code's environment) until a fixed engine is installed.
 - **Every commit and push is refused with « cannot trust the configuration »**: `brain config --check` shows what is
   wrong in `config.json`; `brain config` shows which file was found and the personal brain `personal.json` names.
 - **A cap looks wrong**: `brain usage guard` shows the count and where it comes from (`app` or `records`).

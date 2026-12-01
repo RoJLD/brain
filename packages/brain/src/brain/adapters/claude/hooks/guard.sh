@@ -3,9 +3,11 @@
 # PowerShell) or edit (Edit, Write, MultiEdit, NotebookEdit). A refusal is one JSON line on stdout; nothing else is
 # printed. Uses $BRAIN_PYTHON, else the brain command's venv (<BRAIN_HOME>/venv: the installed engine), else python3,
 # else python, skipping the Windows Store stubs. It always exits 0, so a guard never breaks a session: on an error the
-# call goes through, except where a leak is possible (COMPAT-4, wi-brain-guards-fail-closed): when no Python is found,
-# or the one found cannot run guard.py (it cannot import brain: a broken or missing venv), a shell command that names
-# git and commit or push is refused (commits_or_pushes), the reason naming the fix (brain update, the installer).
+# call goes through, except where a leak is possible (COMPAT-4, wi-brain-guards-fail-closed; T29,
+# wi-brain-guard-error-fail-closed): when no Python is found, or the one found cannot run guard.py (it cannot import
+# brain: a broken or missing venv), a shell command that names git and commit or push (commits_or_pushes) or a gesture
+# of the owner-only registry (owner_gesture), and the desktop app's scheduled-tasks tool, are refused, the reason
+# naming the fix (brain update, the installer).
 # The Python judges within a soft deadline per category (brain/guards.py, wi-brain-guard-soft-deadline); this script
 # stops it at BRAIN_GUARD_KILL_S (28 s), before hooks.json's 30 s kill lets the call through, and decides by the same
 # fail modes (run_guard, out_of_time).
@@ -45,7 +47,9 @@ needs_python() {
   local writers="$before"'(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|chgrp|sort|curl|perl|ruby|awk|gawk|dd|tar|bsdtar|unzip|patch|wget|find|xargs|py|node|bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|iex|invoke-expression|set-content|add-content|clear-content|out-file|tee-object|export-csv|export-clixml|new-item|remove-item|rename-item|copy-item|move-item|start-transcript|expand-archive|compress-archive|invoke-webrequest|invoke-restmethod|sc|ac|clc|epcsv|ni|md|ri|rd|del|erase|rni|ren|cpi|copy|mi|move|iwr|irm|rename|mklink|xcopy|robocopy|setenvironmentvariable)([^A-Za-z0-9_-]|$)|python|\[(system\.)?io\.|\.(moveto|copyto|replace|delete|setaccesscontrol|setvalue|createsubkey|opensubkey|environment)[[:space:]]*\(|wscript\.shell|'"$before"'sed[^|;&]*[[:space:]]-(-in-place|[A-Za-z]*i)'
   # (.NET's [Environment]::SetEnvironmentVariable is a writer: it may set a variable the floor reads, FLOOR_ENV.)
   # The owner and power guards' programs (brain/guards.py: _owner_command, _power_command and their tables), the
-  # --arm flag, the owner's gestures (brain/gestures.py: usage allow, schedule install, vault open|drill|device|reseal,
+  # --arm flag, the programs that decrypt (age, rage, gpg, sops, secret-tool, security, Get-Secret,
+  # Get-StoredCredential: brain/gestures.py, T05), the owner's gestures (brain/gestures.py: usage allow, schedule
+  # install, vault open|drill|device|reseal,
   # queue apply, release tag and apply, brain's update and uninstall; tests/test_gestures.py checks each; a brain usage, schedule, vault or
   # queue or release command with a word the guard may not resolve, for guards.gestures_wide: brain schedule $x --apply), brain
   # handover and the chain root
@@ -55,7 +59,7 @@ needs_python() {
   # third-party guard's claude plugin and skills add (_kit_command; its downloaders and shells are in the lists
   # already): claude or skills, then plugin or add as a later word, whatever comes between (a quote after a quoted claude.exe, global
   # options such as --model opus, a line continuation).
-  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|new-service|set-service|remove-service|nssm|crontab|at|batch|atrm|systemctl|systemd-run|launchctl|reg|new-itemproperty|set-itemproperty|sp|install\.ps1|ssh-keygen|age-keygen|gpg2?|cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|security|secret-tool|docker|npm|pnpm|yarn|az|gcloud|aws|argocd|net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|setx|k3s|microk8s|kubectl|kubecolor|oc|helm|https?|xh|shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|stop-computer|restart-computer|init|telinit|loginctl|pmset|osascript|dbus-send|busctl|gdbus|rundll32|nircmd|wmic|invoke-cimmethod|invoke-wmimethod|bcdedit|efibootmgr|ipmitool|racadm|k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|sigma_node_power|forge_boot|pxe_router|telegram-send|tg|telegram|power|ssh|plink|start-process|saps|start|brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|--arm([^A-Za-z0-9_-]|$)|usage[^|;&]*allow([^A-Za-z0-9_-]|$)|handover([^A-Za-z0-9_-]|$)|midsession|auto_root|schedule[^|;&]*install([^A-Za-z0-9_-]|$)|vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|queue[^|;&]*apply([^A-Za-z0-9_-]|$)|release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|vault|queue|handover|update|uninstall|ipc|release)([^A-Za-z0-9_-]|$)|claudecode|claude_code_entrypoint|brain_agent_session|win32shutdown|setsuspendstate|exitwindowsex|initiatesystemshutdown|win32_operatingsystem|'"$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
+  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|new-service|set-service|remove-service|nssm|crontab|at|batch|atrm|systemctl|systemd-run|launchctl|reg|new-itemproperty|set-itemproperty|sp|install\.ps1|ssh-keygen|age-keygen|r?age|sops|get-secret|get-storedcredential|gpg2?|cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|security|secret-tool|docker|npm|pnpm|yarn|az|gcloud|aws|argocd|net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|setx|k3s|microk8s|kubectl|kubecolor|oc|helm|https?|xh|shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|stop-computer|restart-computer|init|telinit|loginctl|pmset|osascript|dbus-send|busctl|gdbus|rundll32|nircmd|wmic|invoke-cimmethod|invoke-wmimethod|bcdedit|efibootmgr|ipmitool|racadm|k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|sigma_node_power|forge_boot|pxe_router|telegram-send|tg|telegram|power|ssh|plink|start-process|saps|start|brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|--arm([^A-Za-z0-9_-]|$)|usage[^|;&]*allow([^A-Za-z0-9_-]|$)|handover([^A-Za-z0-9_-]|$)|midsession|auto_root|schedule[^|;&]*install([^A-Za-z0-9_-]|$)|vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|queue[^|;&]*apply([^A-Za-z0-9_-]|$)|release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|vault|queue|handover|update|uninstall|ipc|release)([^A-Za-z0-9_-]|$)|claudecode|claude_code_entrypoint|brain_agent_session|win32shutdown|setsuspendstate|exitwindowsex|initiatesystemshutdown|win32_operatingsystem|'"$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
   # node-clis.txt: line 1 the alternation, line 2 its format (brain.guards.NODE_CLI_FORMAT; none before 0.3.2): with
   # another format the pre-filter cannot read the CLIs, so the guards read the command
   local clis='' form='' cache="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/cache/node-clis.txt"
@@ -112,6 +116,42 @@ commits_or_pushes() {
   return $found
 }
 
+# owner_gesture KIND JSON: whether a shell command names a gesture of the owner-only registry (brain/gestures.py's
+# GESTURES: usage allow, handover root, schedule install --apply, ipc otel-headers, vault open, drill and reseal
+# --apply|--identity, release tag and apply, install.ps1 -Apply, and what decrypts, T05: age, rage, gpg and sops's
+# decrypting forms, secret-tool lookup and search, security find-*-password, Get-Secret, Get-StoredCredential; under config.json
+# guards.owner_strict also vault device init and forget-previous, brain update, uninstall --apply, queue apply): what
+# guard.py's protected refuses on an internal error or out of time (T29, wi-brain-guard-error-fail-closed), refused
+# here too when the Python cannot run or is stopped at the backstop. Read on the text and on it with quotes and
+# escapes dropped, any case; wider than the guards on purpose (it only ever runs while they cannot judge the call):
+# tests/test_guard_error_fail_closed.py checks it against every gesture of the registry.
+owner_gesture() {
+  [ "$1" = "shell" ] || return 1
+  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 plain found=1
+  [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
+  plain=${text//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
+  local e='([^A-Za-z0-9_-]|$)' b='(^|[^A-Za-z0-9_.-]|\\[nrt])' s='[^|;&]*'
+  local always="usage$s[^A-Za-z0-9_-]allow$e|handover$s[^A-Za-z0-9_-]root$e|schedule$s[^A-Za-z0-9_-]install$s[[:space:]]--a|otel-headers|vault$s[^A-Za-z0-9_-](open|drill)$e|vault$s[^A-Za-z0-9_-]reseal$s[[:space:]]--(a|i)|release$s[^A-Za-z0-9_-](tag|apply)$e|install\.ps1$s[[:space:]][-–—]a|${b}(r?age|gpg2?|sops)(\.exe)?([[:space:]]|\\\\[nrt])($s[[:space:]])?(-d|--decr[a-z-]*|decrypt|exec-env|exec-file)$e|secret-tool$s[[:space:]](lookup|search)$e|security$s[[:space:]]find-(generic|internet)-password|${b}get-(secret|storedcredential)$e"
+  local strict="vault$s[^A-Za-z0-9_-]device$s[^A-Za-z0-9_-](init|forget-previous)$e|${b}brain$s[^A-Za-z0-9_-](update$e|uninstall$s[[:space:]]--a)|queue$s[^A-Za-z0-9_-]apply$e"
+  shopt -s nocasematch
+  if [[ $text =~ $always || $plain =~ $always ]]; then
+    found=0
+  elif [[ $text =~ $strict || $plain =~ $strict ]] && declare -F brain_config >/dev/null &&
+       [ -n "$(floor_setting "$(brain_config "${root:-}")" owner_strict guards)" ]; then
+    found=0
+  fi
+  shopt -u nocasematch
+  return $found
+}
+
+# scheduled_tool KIND JSON: whether the call is the desktop app's scheduled-tasks tool (brain/guards.py's
+# SCHEDULED_TOOL: create or update), a scheduled task being the owner's alone: refused when the guards cannot judge it.
+scheduled_tool() {
+  [ "$1" = "tool" ] || return 1
+  local tool='"tool_name"[[:space:]]*:[[:space:]]*"mcp__[^"]*scheduled[-_]?tasks?__(create|update)_scheduled_task"'
+  [[ $2 =~ $tool ]]
+}
+
 # refuse_cannot_run WHY: the refusal of a commit or push while the guards cannot run, one JSON line on stdout.
 refuse_cannot_run() {
   local why=${1//\\/\\\\}
@@ -147,8 +187,9 @@ session_tool() {
 
 # out_of_time KIND JSON SECONDS: the backstop's decision when guard.py did not finish in time (run_guard), the fail
 # modes of brain/guards.py's soft deadlines (DEADLINE_FAIL, wi-brain-guard-soft-deadline): while the locked floor is
-# on (floor_on), every call is refused; a session's Remote Control and permission mode, and a shell command that names
-# git and commit or push (commits_or_pushes), are refused (out of time, retry); archive_session asks the owner's card;
+# on (floor_on), every call is refused; a session's Remote Control and permission mode, the scheduled-tasks tool, and a
+# shell command that names git and commit or push (commits_or_pushes) or an owner's gesture (owner_gesture, T29) are
+# refused (out of time, retry); archive_session asks the owner's card;
 # any other call gets nothing and goes through, as a harness kill lets it. config.json guards.deadline_fail is not
 # read here (bash reads no config but the floor's): a category it tightens fails closed at the Python's deadline only.
 # One JSON line on stdout, or nothing.
@@ -162,8 +203,9 @@ out_of_time() {
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and while the locked floor is on no call is let through unchecked. Retry it: the next run is usually faster."}}\n' "$took"
   elif [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
-  elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || commits_or_pushes "$1" "$2"; then
-    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
+  elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || scheduled_tool "$1" "$2" || commits_or_pushes "$1" "$2" ||
+       owner_gesture "$1" "$2"; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
   fi
   return 0
 }
@@ -257,5 +299,9 @@ why="no Python 3 found (BRAIN_PYTHON, <BRAIN_HOME>/venv, python3, python)"
 selftime_bash "hook guard ${1:-} [cannot run]" "$rc" cannot-run
 if floor_on; then refuse_floor "$why"; exit 0; fi
 session_tool "${1:-}" "$input" "$why" && exit 0
-commits_or_pushes "${1:-}" "$input" && refuse_cannot_run "$why"
+commits_or_pushes "${1:-}" "$input" && { refuse_cannot_run "$why"; exit 0; }
+if owner_gesture "${1:-}" "$input" || scheduled_tool "${1:-}" "$input"; then   # T29: the owner's, never unjudged
+  why=${why//\\/\\\\}; why=${why//\"/\\\"}
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so an owner'"'"'s gesture or a scheduled task is refused: run brain update (or the installer, install.ps1 -Apply), then retry, or run it in your own terminal."}}\n' "$why"
+fi
 exit 0

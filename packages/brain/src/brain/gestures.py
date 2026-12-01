@@ -7,7 +7,17 @@ list, and guard.sh's pre-filter, which must start Python for each.
 A gesture is a subcommand path of ``brain`` (``usage allow``), with the flags that make it the owner's (``--apply``;
 none: the subcommand itself) and the ones that make it a read again (``update --check``). A script (``install.ps1
 -Apply``) is listed for the record: the owner guard matches its PowerShell parameter prefixes itself
-(brain.guards.INSTALL_APPLY), and only when permissions.yaml declares its category.
+(brain.guards.INSTALL_APPLY), and only when permissions.yaml declares its category. Another program's gesture
+(``age -d``, ``secret-tool lookup``: :data:`PROGRAMS`) is matched by :func:`match` on the program's name (its folder,
+extension and alias dropped), its words anywhere after it, in order, and one of its flags.
+
+No agent session decrypts (threat T05, wi-brain-no-agent-decrypt-test): every gesture that decrypts a sealed file or
+reads a stored secret is marked ``decrypts`` and refused by the guard ``always``, whatever ``guards.owner_strict``
+says: brain vault open, drill and reseal --apply (it opens each sealed file with the device key), age and rage -d,
+gpg -d (any spelling of --decrypt), sops's decrypting forms, secret-tool lookup and search, macOS's security find-*-password
+with -w or -g, PowerShell's Get-Secret and Get-StoredCredential; brain vault open, drill and reseal --apply refuse
+themselves in an agent's session too. brain vault canary is not one: it opens only the nonce it has just sealed,
+never a sealed store (tests/test_gestures.py classifies every vault command).
 
 Each gesture says where it is refused:
 
@@ -60,6 +70,7 @@ class Gesture:
     loose: bool = False               # matched whatever runs it, its last word unresolved too ($x after ipc)
     guard: str = "always"             # always, or strict (guards.owner_strict)
     cli: str = "own"                  # own, gate (guards.owner_strict) or none
+    decrypts: bool = False            # it decrypts a sealed file or reads a stored secret (T05): guard always
 
     @property
     def name(self) -> str:
@@ -75,13 +86,13 @@ GESTURES: tuple[Gesture, ...] = (
             flags=("--apply",), cli="gate"),
     Gesture(("ipc", "otel-headers"), "keys", "it prints the machine's token (Claude Code's otelHeadersHelper runs "
             "it)", loose=True, cli="none"),
-    Gesture(("vault", "open"), "keys", "it decrypts a sealed store with a key", guard="strict"),
-    Gesture(("vault", "drill"), "keys", "it opens the recovery key's canary with that key", guard="strict"),
+    Gesture(("vault", "open"), "keys", "it decrypts a sealed store with a key", decrypts=True),
+    Gesture(("vault", "drill"), "keys", "it opens the recovery key's canary with that key", decrypts=True),
     Gesture(("vault", "device", "init"), "keys", "it creates this machine's device key", guard="strict"),
     Gesture(("vault", "device", "forget-previous"), "keys", "it deletes the previous device key from the keystore",
             guard="strict"),
     Gesture(("vault", "reseal"), "keys", "it decrypts every sealed file with the device key to seal it again",
-            flags=("--apply", "--identity"), guard="strict", cli="gate"),
+            flags=("--apply", "--identity"), decrypts=True),
     Gesture(("update",), "installer", "it installs a newer engine and moves the pin", unless=("--check",),
             guard="strict"),
     Gesture(("uninstall",), "installer", "it removes the brain from this machine", flags=("--apply",),
@@ -92,7 +103,35 @@ GESTURES: tuple[Gesture, ...] = (
             "hooks and engine"),
     Gesture((), "installer", "it writes the machine's settings, hooks and scheduled tasks", flags=("-Apply",),
             program="install.ps1", cli="none"),
+    # Other programs that decrypt a sealed file or read a stored secret (T05), matched on their name (match)
+    Gesture((), "keys", "it decrypts an age file with a private key", flags=("-d", "--decrypt"), program="age",
+            cli="none", decrypts=True),
+    Gesture((), "keys", "it decrypts a gpg file with a private key", flags=("-d", "--decrypt", "--decrypt-files"),
+            program="gpg", cli="none", decrypts=True),
+    Gesture((), "keys", "it decrypts a sops file with its keys", flags=("-d", "--decrypt"), program="sops",
+            cli="none", decrypts=True),
+    Gesture(("decrypt",), "keys", "it decrypts a sops file with its keys", program="sops", cli="none", decrypts=True),
+    Gesture(("exec-env",), "keys", "it decrypts a sops file into a command's environment", program="sops",
+            cli="none", decrypts=True),
+    Gesture(("exec-file",), "keys", "it decrypts a sops file for a command to read", program="sops", cli="none",
+            decrypts=True),
+    Gesture(("lookup",), "keys", "it prints a secret of the Secret Service keyring", program="secret-tool",
+            cli="none", decrypts=True),
+    Gesture(("search",), "keys", "it prints the secrets of the Secret Service items it finds", program="secret-tool",
+            cli="none", decrypts=True),
+    Gesture(("find-generic-password",), "keys", "it prints a password of the macOS keychain", flags=("-w", "-g"),
+            program="security", cli="none", decrypts=True),
+    Gesture(("find-internet-password",), "keys", "it prints a password of the macOS keychain", flags=("-w", "-g"),
+            program="security", cli="none", decrypts=True),
+    Gesture((), "keys", "it reads a secret of a PowerShell SecretManagement vault", program="get-secret",
+            cli="none", decrypts=True),
+    Gesture((), "keys", "it reads a credential of the Windows Credential Manager", program="get-storedcredential",
+            cli="none", decrypts=True),
 )
+# The other programs whose gestures match reads by name (no script: install.ps1 is the owner guard's), and the other
+# names they run under
+PROGRAMS = frozenset(g.program for g in GESTURES if g.program != "brain" and "." not in g.program)
+PROGRAM_ALIASES = {"rage": "age", "gpg2": "gpg"}
 
 
 # The automation catalogue (wi-brain-automation-catalogue, spec-brain-automation-levels S1): every recurring owner
@@ -200,6 +239,9 @@ CATALOGUE: tuple[Automation, ...] = (
                floor="keys", commands=("brain vault device forget-previous",)),
     Automation("vault-reseal", "seal every sealed file again", "terminal", "manual", "manual", floor="keys",
                commands=("brain vault reseal --apply",)),
+    Automation("decrypt", "decrypt a sealed file or read a stored secret with another program", "terminal", "manual",
+               "manual", floor="keys", commands=tuple(g.name for g in GESTURES if g.decrypts and g.program != "brain"),
+               note="no agent session decrypts (T05): age, gpg, sops and the OS keystores' readers"),
     Automation("elevated", "a gesture of the owner's elevated terminal (ACLs, takeown, the locked floor)",
                "elevated", "manual", "manual", floor="elevated",
                commands=("brain floor lock --apply", "brain floor unlock --apply")),
@@ -432,6 +474,9 @@ def match(words: list[str], wide: bool | None = None) -> Gesture | None:
     low = [w.lower() for w in words]
     if not low:
         return None
+    other = _program_gesture(low)
+    if other is not None:
+        return other
     at = runs_brain(low)
     cmd = _command(low, at + 1) if at >= 0 else []
     helped = _help(low)
@@ -447,6 +492,33 @@ def match(words: list[str], wide: bool | None = None) -> Gesture | None:
     if at < 0 and _unknown(low[0]):   # & $exe schedule install --apply: the program may be brain
         at, cmd = 0, _command(low, 1)
     return _find(low, cmd, at, helped, True) or _inline(low)
+
+
+def program_of(word: str) -> str:
+    """The program a simple command's first word runs, as :data:`PROGRAMS` names it: its folder, its Windows
+    extension, a PowerShell module's qualifier and an alias dropped (``C:\\Tools\\gpg2.exe``: gpg)."""
+    name = re.split(r"[\\/]", word.lower().strip("'\""))[-1]
+    name = re.sub(r"\.(?:exe|cmd|bat|com)$", "", name)
+    return PROGRAM_ALIASES.get(name, name)
+
+
+def _program_gesture(low: list[str]) -> Gesture | None:
+    """The gesture of another program (:data:`PROGRAMS`) the simple command ``low`` runs: its words anywhere after
+    the program, in order and together (``security -q find-generic-password``), and one of its flags (none: the
+    words alone)."""
+    prog = program_of(low[0])
+    if prog not in PROGRAMS:
+        return None
+    rest = low[1:]
+    for g in GESTURES:
+        if g.program != prog:
+            continue
+        n = len(g.words)
+        if n and not any(rest[i:i + n] == list(g.words) for i in range(len(rest) - n + 1)):
+            continue
+        if _fits(g, rest):
+            return g
+    return None
 
 
 def _find(low: list[str], cmd: list[str], at: int, helped: bool, wide: bool) -> Gesture | None:
