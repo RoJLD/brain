@@ -78,7 +78,8 @@ def test_every_ledger_writer_goes_through_the_lock(brain_home, spy):
                          {"brainstorm": True, "now": AT, "project": "p"})
     quiet.hold(notify.Message("demo", "error", "body", host="pc"), datetime(2026, 11, 12, tzinfo=timezone.utc))
     names = [name for name, _ in spy]
-    assert names == ["ar-2026-11.jsonl", "guards-2026-11.jsonl", "guards-2026-11.jsonl", "answers-2026-11.jsonl",
+    month = datetime.now(timezone.utc).strftime("%Y-%m")   # the guards' records are stamped by the real clock
+    assert names == ["ar-2026-11.jsonl", f"guards-{month}.jsonl", f"guards-{month}.jsonl", "answers-2026-11.jsonl",
                      "answers-2026-12.jsonl", "queue-2026-11.jsonl", "queue-2026-11.jsonl",
                      f"{detail.LOG}-2026-11.jsonl", "2026-11.jsonl", "starts.jsonl",
                      quiet.HELD]

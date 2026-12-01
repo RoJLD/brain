@@ -30,7 +30,9 @@ format whose files are renamed. A record schema (ar, ddr, sr, event) moves even 
 on other machines read the records this one writes. A new refusal of what passed stays a minor version: ship it off by
 default, behind a key the owner turns on, to keep a patch.
 
-From 1.0 on, the first number takes the middle one's place for a change that breaks a brain; that is decided at 1.0.
+From 1.0 on, the table above gives way to « After 1.0 » below (ROAD-5, the owner's answer of 2026-11-17): an
+additive change is a minor, a change that breaks a brain a major. 1.0.0 itself, cut from a `0.Y` tag, is a major
+and holds anything.
 
 - **Each release has a theme and says so**: the wave it was planned for, in the heading of its section of
   `packages/brain/CHANGELOG.md`, `## X.Y.Z — YYYY-MM-DD — theme`, and in its tag message. Work outside the theme
@@ -51,9 +53,10 @@ From 1.0 on, the first number takes the middle one's place for a change that bre
   does not number each standard step under its title, whose brain section heading names no theme after its date
   (punctuation alone is none), or whose section in either CHANGELOG repeats an
   entry an earlier section released (a fix that cannot wait, left in `## Unreleased` by the merge back; compared by
-  text, a « No change » line and the `### Upgrade` steps aside). It reads files and titles, not meanings: a step written
-  as prose, a change that newly refuses with no step for it, or a repeated entry reworded on the way, is the version
-  PR's author to catch, with « Read what changed » below.
+  text, a « No change » line and the `### Upgrade` steps aside). From a tag 1.0.0 or later it judges by « After
+  1.0 » instead. It reads files and titles, not meanings: a step written as prose, a change that newly refuses with
+  no step for it, or a repeated entry reworded on the way, is the version PR's author to catch, with « Read what
+  changed » below.
 
 Every release up to 0.2.7 predates this policy, and every one after 0.2.0 was cut as a patch, the ones that would now
 be minor versions included (0.2.5 and 0.2.6 above). 0.2.7 is the last release before this policy: its `### Upgrade`
@@ -61,6 +64,32 @@ had a step beyond the standard ones (step 4, a script that runs `brain --project
 patch (the maintainer's decision, 2026-11-09). The check would refuse its steps 2 and 3 as well: they are standard
 steps under their older titles, **Restart Claude Code's sessions** and **In each public repo's checkout**. The check
 runs against the tag before a version, so it never judges 0.2.7.
+
+### After 1.0
+
+From a tag 1.0.0 or later, which number moves is decided by what the release does to a brain (ROAD-5, the owner's
+answer of 2026-11-17):
+
+| The release holds | The number | Example |
+|---|---|---|
+| a change that breaks a brain: a registered schema that narrows (a key removed or newly required, a type, a status or a value removed, a bound tightened, a file removed or renamed), a numbered step of `### Upgrade` beyond the standard ones (a change an owner must act on breaks their brain until they do) | the first one, `X.0.0` | a node type removed from the store's `schema.yaml` |
+| an additive change: a new node type, edge type or status, an optional key of any format (records included), a new format, a template line added | the middle one, `X.Y.0` | an optional key of config.json, a patch's before 1.0 |
+| only what needs nothing and adds no format: fixes, and additions an owner gets by the standard steps alone | the last one, `X.Y.Z` | a fix of a crash |
+
+`release-check` refuses a patch that holds a registered schema changed at all since `vP` (grown by an optional key, a
+new format, a node type included: a minor's), and a patch or a minor that holds a schema that narrows or an Upgrade
+step beyond the standard ones (a major's). It tells a narrowing from an addition with the engine's own comparison, the
+one `brain schema diff` prints (brain.schemadiff, the installed engine's, else this checkout's): the JSON Schemas and
+the stores' `schema.yaml` by their meaning, the templates `brain init` writes once (a `template.yaml`, a boundary, the
+standards, the `gitattributes`) by their lines, a line removed or changed narrowing (a comment aside); a schema
+renamed narrows, whatever `SCHEMAS` names now. What it cannot compare narrows: a store's `schema.yaml` without PyYAML
+(CI's job installs it), a schema that does not parse; the comparison errs towards a major after 1.0, as it errs
+towards a minor before. A `Compat:` line (`brain schema diff`) resolves a narrowing for
+the scout, never for the number: a narrowing resolved by a migration or an ADR is still a major's.
+
+The rest of the policy holds unchanged: the theme, the fix that cannot wait (a patch from `release/X.Y`), the cadence,
+the standard steps. The release preview below still judges by the policy before 1.0 whatever the tag
+(wi-brain-release-preview-after-1-0).
 
 ### The standard steps
 

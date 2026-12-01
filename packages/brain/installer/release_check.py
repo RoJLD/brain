@@ -15,7 +15,12 @@ changelog fragments are checked (below). On a version PR, it fails when:
   of an owner and ``brain update`` prints;
 - the version policy (docs/release.md, « The version policy ») is broken by a patch, a version whose X.Y is the last
   tag's: a registered schema moved since that tag, or its ``### Upgrade`` numbers a step that is not one of the
-  standard steps (:data:`STANDARD_STEPS`, by the bold title that opens the step). Such a release is a minor one;
+  standard steps (:data:`STANDARD_STEPS`, by the bold title that opens the step). Such a release is a minor one.
+  From a tag 1.0.0 or later (:func:`stable`; « After 1.0 », ROAD-5), an additive change is a minor and a change that
+  breaks a brain a major: a patch fails on a registered schema that changed at all (grown by an optional key, a new
+  format, a node type included), a patch or a minor on a schema that narrows (:func:`narrowings`, by
+  brain.schemadiff, the installed engine's or this checkout's; the templates ``brain init`` writes once by their
+  lines) or an Upgrade step beyond the standard ones;
 - either CHANGELOG's section repeats an entry an earlier section of it released: a fix that cannot wait, released from
   ``release/X.Y``, and left in main's ``## Unreleased`` when that branch merged back (by its text; a « No change »
   line and the ``### Upgrade`` steps repeat by design and are not compared);
@@ -41,9 +46,12 @@ it and to the pending Upgrade fragments' steps beyond the standard ones; it says
 minor one and, with ``--base``, which of the reasons this branch carries, appends that to ``--summary`` (default
 $GITHUB_STEP_SUMMARY) and exits 0 whatever it says (2 when it cannot tell). ``--ref REF`` previews that commit
 instead of the working tree (read with git), ``--json`` prints it as data with the first commit that brought each
-reason (brain wave check and brain next read it: brain.nextrelease, wi-brain-wave-version-forecast).
+reason (brain wave check and brain next read it: brain.nextrelease, wi-brain-wave-version-forecast). The preview
+still applies the policy before 1.0 whatever the tag: it says patch or minor, never major
+(wi-brain-release-preview-after-1-0).
 
-Standard library only (``--store``'s check aside), and the working tree is what is read: the job runs before any
+Standard library only (``--store``'s check aside, and after 1.0 the narrowing of a store's ``schema.yaml``, which
+reads it with PyYAML and errs towards a major without it), and the working tree is what is read: the job runs before any
 install, and it can be run before committing. Exit 0 when it passes or there is nothing to check, 1 when it fails, 2
 when it cannot tell (no tag, no git, a --store that cannot be read: no ``nodes/``, YAML that does not parse, no
 PyYAML; on any PR, a version PR or not).
@@ -57,6 +65,7 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib
+import importlib.util
 import json
 import os
 import re
@@ -409,6 +418,109 @@ def is_patch(tag: str, version: str) -> bool:
     return (x, y) == (px, py) and z > pz
 
 
+def bump(tag: str, version: str) -> str:
+    """Which number ``version`` moves from ``tag``: ``major`` (X), ``minor`` (Y, X the same) or ``patch`` (Z, X.Y the
+    same); '' when either is not X.Y.Z or the version is not after the tag."""
+    now, before = TAG_RE.match(version), TAG_RE.match(tag)
+    if not (now and before):
+        return ""
+    (x, y, z), (px, py, pz) = map(int, now.groups()), map(int, before.groups())
+    if x > px:
+        return "major"
+    if x == px and y > py:
+        return "minor"
+    return "patch" if (x, y) == (px, py) and z > pz else ""
+
+
+def stable(tag: str) -> bool:
+    """Whether the version policy after 1.0 judges a version of ``tag`` (ROAD-5, the owner's answer of 2026-11-17):
+    the last tag is 1.0.0 or later. 1.0.0 itself, cut from a 0.Y tag, is judged by the policy before 1.0: a major
+    holds anything."""
+    match = TAG_RE.match(tag)
+    return bool(match) and int(match.group(1)) >= 1
+
+
+def _engine(repo: Path, name: str):
+    """The engine's module ``brain.<name>``: the installed engine's when it has it (CI installs this checkout), else
+    this checkout's source (``packages/brain/src`` and ``src`` for research_graph), added at the end of sys.path so
+    that an engine already imported is never shadowed by another ``src`` folder. ImportError when neither has it."""
+    try:
+        return importlib.import_module(f"brain.{name}")
+    except ImportError:
+        for src in (repo / "src", (repo / SRC).parent):
+            src = str(src.resolve())
+            if src not in sys.path:
+                sys.path.append(src)
+        return importlib.import_module(f"brain.{name}")
+
+
+def _yaml() -> bool:
+    """Whether PyYAML can be imported: brain.schemadiff reads a store's schema.yaml with it."""
+    return importlib.util.find_spec("yaml") is not None
+
+
+def narrowings(repo: Path, tag: str, path: str, ref: str = "") -> list[str]:
+    """What the registered schema file ``path`` refuses in the working tree (or the commit ``ref``) that it accepted
+    at ``tag``: the change that breaks a brain, after 1.0 a major version's (ROAD-5); [] when it only adds (a new
+    file, an optional key, a node type, a status, a value: a minor's).
+
+    The schemas the engine's ``brain schema diff`` compares (JSON Schemas, a store's ``schema.yaml``) are judged by
+    its narrowings (brain.schemadiff, the installed engine's, else this checkout's: :func:`_engine`); the templates
+    ``brain init`` writes once (a template.yaml, a boundary, standards, gitattributes) by their lines, since their
+    meaning cannot be compared: a line removed or changed narrows, a comment aside. A file removed or renamed
+    narrows (its readers look it up by its path; a rename found by git's rename detection, whatever SCHEMAS names
+    now). What cannot be compared (no PyYAML, no brain.schemadiff, a schema that does not parse) narrows too: the
+    comparison errs towards a major version, as it errs towards a minor one before 1.0."""
+    if not exists(repo, path, ref):
+        return [f"removed or renamed since {tag}"]
+    try:
+        before = git(repo, "show", f"{tag}:{path}")
+    except CannotTell:
+        old = renamed_from(repo, tag, path, ref)
+        return [f"renamed from {old} since {tag}"] if old else []   # else a file new to its format adds to it
+    after = read(repo, path, ref)
+    try:
+        schemadiff = _engine(repo, "schemadiff")
+    except ImportError as exc:
+        return [f"cannot be compared, no brain.schemadiff ({exc}): the comparison errs towards a major version"]
+    if schemadiff.is_schema(path):
+        if not path.lower().endswith(".json") and not _yaml():
+            return ["cannot be compared without PyYAML (pip install pyyaml): the comparison errs towards a major "
+                    "version"]
+        return list(schemadiff.compare(path, before, after).narrowed)
+    old, new = _meant(before), _meant(after)
+    gone = [line for line in old if line not in new]
+    return [f"a template brain init writes, with {len(gone)} line(s) removed or changed (first: {gone[0].strip()!r}):"
+            f" its meaning cannot be compared, the comparison errs towards a major version"] if gone else []
+
+
+def _meant(text: str) -> list[str]:
+    """A template's lines that mean something: neither blank nor a comment (YAML's and gitattributes' ``#``)."""
+    return [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def renamed_from(repo: Path, tag: str, path: str, ref: str = "") -> str:
+    """The path at ``tag`` that ``path`` was renamed from in the working tree (or the commit ``ref``), by git's rename
+    detection over the whole tree; '' when it is not a rename. A schema whose SCHEMAS entry follows its rename is
+    diffed under its new name only, as a file new to its format: this tells it apart."""
+    try:
+        out = git(repo, "diff", "-M", "--name-status", tag, *([ref] if ref else []))
+    except CannotTell:
+        return ""
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0].startswith("R") and parts[2] == path:
+            return parts[1]
+    return ""
+
+
+def breaking_schemas(repo: Path, tag: str, moved: list[str], ref: str = "") -> dict[str, list[str]]:
+    """The schemas of ``moved`` (:func:`moved_schemas`) that narrow since ``tag``, each with what it narrows
+    (:func:`narrowings`); the others only add, a minor's after 1.0."""
+    found = {path: narrowings(repo, tag, path, ref) for path in moved}
+    return {path: why for path, why in found.items() if why}
+
+
 def coherence(repo: Path, tag: str, version: str) -> list[str]:
     """What the version PR left behind: every place that says the version, and that it moves forward."""
     problems = []
@@ -437,8 +549,15 @@ def coherence(repo: Path, tag: str, version: str) -> list[str]:
     return problems
 
 
-def policy(tag: str, version: str, changed: list[str], upgrade: str | None) -> list[str]:
-    """What a patch may not hold (docs/release.md, « The version policy »); nothing for any other version."""
+def policy(tag: str, version: str, changed: list[str], upgrade: str | None, grown: list[str] | None = None,
+           breaking: dict[str, list[str]] | None = None) -> list[str]:
+    """What a version may not hold (docs/release.md, « The version policy »). Before 1.0, a patch: a schema that
+    moved (``changed``) or an Upgrade step beyond the standard ones; nothing for any other version. After 1.0
+    (:func:`stable`, ROAD-5), a patch nor a minor: a schema that narrows (``breaking``, :func:`breaking_schemas`)
+    or an Upgrade step beyond the standard ones, a major's; and a patch: a schema that only adds (``changed`` beside
+    ``breaking``, or ``grown``: an optional key, a new format), a minor's."""
+    if stable(tag):
+        return _policy_after_one(tag, version, changed, upgrade, grown or [], breaking or {})
     if not is_patch(tag, version):
         return []
     problems = []
@@ -451,6 +570,30 @@ def policy(tag: str, version: str, changed: list[str], upgrade: str | None) -> l
         problems.append(f"{rule} and its ### Upgrade asks more than the standard steps "
                         f"({', '.join(STANDARD_STEPS)}): {' | '.join(beyond)}; a change an owner must act on is a "
                         f"minor version, not a patch")
+    return problems
+
+
+def _policy_after_one(tag: str, version: str, changed: list[str], upgrade: str | None, grown: list[str],
+                      breaking: dict[str, list[str]]) -> list[str]:
+    """:func:`policy` from 1.0 on: an additive change is a minor, a change that breaks a brain is a major."""
+    kind = bump(tag, version)
+    if kind not in ("patch", "minor"):
+        return []
+    rule, problems = f"{version} is a {kind} of {tag}", []
+    if breaking:
+        what = "; ".join(f"{path}: {', '.join(why)}" for path, why in breaking.items())
+        problems.append(f"{rule} and registered schemas narrowed since {tag} ({what}): a change that breaks a brain "
+                        f"is a major version after 1.0 (docs/release.md, « After 1.0 »)")
+    beyond = steps_beyond_standard(upgrade or "")
+    if beyond:
+        problems.append(f"{rule} and its ### Upgrade asks more than the standard steps ({', '.join(STANDARD_STEPS)}): "
+                        f"{' | '.join(beyond)}; a change an owner must act on breaks a brain until they do, a major "
+                        f"version after 1.0 (docs/release.md, « After 1.0 »)")
+    added = [path for path in [*changed, *grown] if path not in breaking]
+    if kind == "patch" and added:
+        problems.append(f"{rule} and registered schemas grew since {tag} ({', '.join(added)}): an additive change (an "
+                        f"optional key, a node type, a new format) is a minor version after 1.0, not a patch "
+                        f"(docs/release.md, « After 1.0 »)")
     return problems
 
 
@@ -538,19 +681,8 @@ def closure_state(wave: str | None, found: list[str]) -> str:
 
 
 def _waves(repo: Path):
-    """brain.waves: the installed engine's when it has it (CI installs this checkout), else this checkout's source
-    (``packages/brain/src`` and ``src`` for research_graph), added at the end of sys.path so that an engine already
-    imported is never shadowed by another ``src`` folder."""
-    try:
-        from brain import waves
-        return waves
-    except ImportError:
-        for src in (repo / "src", (repo / SRC).parent):
-            src = str(src.resolve())
-            if src not in sys.path:
-                sys.path.append(src)
-        from brain import waves
-        return waves
+    """brain.waves, the installed engine's or this checkout's (:func:`_engine`)."""
+    return _engine(repo, "waves")
 
 
 def _read_by(repo: Path) -> str:
@@ -570,18 +702,36 @@ def readable_store(store: Path) -> None:
         raise CannotTell(f"--store {store}: not a graph store (no nodes/)")
 
 
-def grown_lines(repo: Path, tag: str, grown: list[str], ref: str = "") -> list[str]:
+def grown_lines(repo: Path, tag: str, grown: list[str], ref: str = "", after_one: bool = False) -> list[str]:
     """What check says of the schema files that did not move: a new format's files on their own line, then the
-    schemas grown by optional keys only (both compatible with a patch)."""
+    schemas grown by optional keys only (both compatible with a patch; with ``after_one``, check's of a version the
+    policy after 1.0 judges, a minor's). The preview keeps the policy before 1.0
+    (wi-brain-release-preview-after-1-0)."""
     added = {path for name in new_formats(repo, tag, ref) for path in SCHEMAS[name]}
     new, optional = [p for p in grown if p in added], [p for p in grown if p not in added]
-    lines = []
+    lines, fits = [], "a minor's after 1.0" if after_one else "compatible with a patch"
     if new:
         lines.append(f"new schemas since {tag}, a new format or the first schema of one, no reader changed "
-                     f"(compatible with a patch): {', '.join(new)}")
+                     f"({fits}): {', '.join(new)}")
     if optional:
-        lines.append(f"registered schemas grown by optional keys only since {tag} (compatible with a patch): "
+        lines.append(f"registered schemas grown by optional keys only since {tag} ({fits}): "
                      f"{', '.join(optional)}")
+    return lines
+
+
+def after_one_lines(tag: str, version: str, changed: list[str], grown: list[str],
+                    breaking: dict[str, list[str]]) -> list[str]:
+    """What check says of a version judged by the policy after 1.0 (:func:`stable`): which number it moves, and the
+    schemas that changed since ``tag`` split into those that only add (a minor's) and those that narrow (a
+    major's)."""
+    kind = bump(tag, version) or "version"
+    added = [path for path in [*changed, *grown] if path not in breaking]
+    lines = [f"a {kind} of {tag}, judged by the policy after 1.0: an additive change is a minor, a change that "
+             f"breaks a brain a major"]
+    if added:
+        lines.append(f"registered schemas that only add since {tag} (a minor's): {', '.join(added)}")
+    lines += [f"a registered schema that narrows since {tag} (a major's): {path}: {', '.join(why)}"
+              for path, why in breaking.items()]
     return lines
 
 
@@ -605,7 +755,7 @@ def check(repo: Path, tag: str, store: Path | None = None) -> tuple[list[str], l
     problems += [f"{p}: a fragment not compiled into ## {version} (python {BRAIN}/installer/changelog.py compile "
                  f"{version} --theme T --write)" for p in frag.pending(repo)]
     changed, grown = moved_schemas(repo, tag, changed_schemas(repo, tag))
-    said += grown_lines(repo, tag, grown)
+    said += grown_lines(repo, tag, grown, after_one=stable(tag))
     changelog = f"{BRAIN}/CHANGELOG.md"
     upgrade = upgrade_section(read(repo, changelog), version)
     if not changed:
@@ -618,9 +768,12 @@ def check(repo: Path, tag: str, store: Path | None = None) -> tuple[list[str], l
                             f"steps and what an owner does beyond them (docs/release.md, « The standard steps »)")
     problems += sections(repo, version, upgrade)
     problems += old_store(repo, tag)
-    if is_patch(tag, version):
+    breaking = breaking_schemas(repo, tag, changed) if stable(tag) else {}
+    if stable(tag):
+        said += after_one_lines(tag, version, changed, grown, breaking)
+    elif is_patch(tag, version):
         said.append(f"a patch of {tag}: it may hold no schema that moves and no Upgrade step beyond the standard ones")
-    problems += policy(tag, version, changed, upgrade)
+    problems += policy(tag, version, changed, upgrade, grown, breaking)
     if store is not None:
         wave, found = closure(repo, store, version, tag)
         said.append(f"the wave {version} in {store}{_read_by(repo)}: " + closure_state(wave, found))
