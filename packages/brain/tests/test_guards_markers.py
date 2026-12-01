@@ -208,7 +208,8 @@ def test_a_big_staged_file_never_hides_a_marker(repo, monkeypatch):
     run_git(repo, "add", "-A")
     with pytest.raises(guards.GuardError, match="not read whole"):
         guards.commit_markers(str(repo), [], False)
-    assert bash(repo, 'git commit -m "x"') is None   # an error lets the call through, logged
+    # an error on a commit refuses it (T29, wi-brain-guard-error-fail-closed), logged
+    assert "the markers guard failed on a git commit (GuardError)" in bash(repo, 'git commit -m "x"')
     assert "GuardError" in (paths.ledger_dir() / "errors.log").read_text(encoding="utf-8")
     run_git(repo, "reset", "-q")
     shutil.rmtree(repo / "data")
@@ -253,7 +254,8 @@ def test_a_git_that_cannot_tell_a_worktree_is_a_logged_error(repo, monkeypatch, 
     monkeypatch.setattr(guards, "_run", run)
     with pytest.raises(guards.GuardError, match="rev-parse"):
         guards.commit_markers(str(repo), [], False)
-    assert bash(repo, 'git commit -m "x"') is None   # an error lets the call through, logged
+    # an error on a commit refuses it (T29, wi-brain-guard-error-fail-closed), logged
+    assert "the markers guard failed on a git commit (GuardError)" in bash(repo, 'git commit -m "x"')
     assert "GuardError" in (paths.ledger_dir() / "errors.log").read_text(encoding="utf-8")
 
 

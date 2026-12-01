@@ -153,7 +153,11 @@ def test_powershell_git_changes_refused_in_production(plat, command):
     "cd {lab}/.claude/worktrees/wt && git checkout -b feat/y && git commit -m y && git push -u origin feat/y",
     "git -C {lab} commit --help",
 ])
-def test_reads_and_daily_coordinator_commands_allowed_in_production(plat, command):
+def test_reads_and_daily_coordinator_commands_allowed_in_production(plat, command, monkeypatch):
+    # the production guard alone: plat's checkouts are no real repos, so the checks that read git's index raise there,
+    # and an error on a commit or a push now refuses it (T29, tests/test_guard_error_fail_closed.py)
+    for name in ("check_markers", "check_secrets", "check_public_commit"):
+        monkeypatch.setattr(guards, name, lambda cmds: None)
     assert bash(plat, command.format(lab=(plat / "demo-lab").as_posix())) is None
 
 
@@ -611,13 +615,16 @@ def test_no_ledger_written_when_absent(plat, brain_home):
     assert not (brain_home / "ledger").exists()
 
 
-def test_internal_error_lets_the_call_through(plat, brain_home, monkeypatch):
+def test_internal_error_refuses_a_commit_and_lets_a_read_through(plat, brain_home, monkeypatch):
+    """T29 (wi-brain-guard-error-fail-closed): an internal error refuses what is protected, a commit here, and lets
+    any other call through, logged; tests/test_guard_error_fail_closed.py makes each check and each door fail."""
     def boom(p):
         raise RuntimeError("bad payload")
         yield
 
     monkeypatch.setattr(guards, "refusals", boom)
-    assert decide(payload("Bash", plat, command="git commit -m x")) is None
+    assert "the guard failed on a git commit (RuntimeError)" in decide(payload("Bash", plat, command="git commit -m x"))
+    assert decide(payload("Bash", plat, command="ls -la")) is None
     assert "guard: RuntimeError: bad payload" in (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
     assert guards.main(stdin=io.StringIO("not json"), stdout=io.StringIO()) == 0
 

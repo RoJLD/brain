@@ -125,7 +125,11 @@ CASES = [  # (id, tool, tool_input, the guards function made to hang, its decisi
     ("shell", "Bash", {"command": "ls -la"}, "check_branches", None),
     ("shell-git", "Bash", {"command": "git checkout -b topic"}, "check_branches", None),
     ("edit", "Write", {"file_path": "a.md", "content": "x"}, "check_owner", None),
-    ("scheduled-task", "mcp__scheduled-tasks__create_scheduled_task", {"taskId": "t"}, "check_owner", None),
+    # what the owner-only registry protects fails closed, as on an internal error (T29, wi-brain-guard-error-fail-closed)
+    ("scheduled-task", "mcp__scheduled-tasks__create_scheduled_task", {"taskId": "t"}, "check_owner", "deny"),
+    ("owner-gesture", "Bash", {"command": "brain usage allow --hours 2"}, "check_production", "deny"),
+    ("decrypt", "Bash", {"command": "age -d -i key.txt secrets.age"}, "check_production", "deny"),
+    ("strict-gesture-off", "Bash", {"command": "brain queue apply ddr-1"}, "check_production", None),
     ("permission-mode", "mcp__ccd_session_mgmt__set_session_permission_mode", {"mode": "bypassPermissions"},
      "check_owner", "deny"),
     ("remote-control", "mcp__ccd_session_mgmt__set_remote_control", {"enabled": True}, "remote_control", "deny"),
@@ -338,7 +342,10 @@ BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
     ("remote-control", "tool", "mcp__ccd_session_mgmt__set_remote_control", {"enabled": True}, "deny"),
     ("permission-mode", "tool", "mcp__ccd_session_mgmt__set_session_permission_mode", {"mode": "auto"}, "deny"),
     ("set-setting", "tool", "mcp__ccd_settings__set_setting", {"key": "remoteControl", "value": True}, "deny"),
-    ("scheduled-task", "tool", "mcp__scheduled-tasks__create_scheduled_task", {}, None),
+    ("scheduled-task", "tool", "mcp__scheduled-tasks__create_scheduled_task", {}, "deny"),   # T29
+    ("owner-gesture", "shell", "Bash", {"command": "brain usage allow --hours 2"}, "deny"),
+    ("decrypt", "shell", "PowerShell", {"command": "gpg --decrypt vault.gpg"}, "deny"),
+    ("strict-gesture-off", "shell", "Bash", {"command": "brain queue apply ddr-1"}, None),
 ]
 
 

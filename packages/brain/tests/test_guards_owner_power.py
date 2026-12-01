@@ -460,7 +460,7 @@ def test_owner_passes_reads_and_mentions(owner, command):
     ".\\install.ps1",
     "Get-ScheduledTask -TaskPath \\Demo\\",
     "Get-Service sshd",
-    "Get-Secret -Name x -AsPlainText:$false | Out-Null",
+    "Get-SecretInfo -Name x | Out-Null",   # Get-Secret reads the secret: refused since T05 (test_no_agent_decrypt)
     "Get-LocalUser",
     "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'",
     "sc 'notes.txt' 'text'",
