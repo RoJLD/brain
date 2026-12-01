@@ -656,9 +656,9 @@ and adds what nothing declared:
 
 | Kind | The contracts | Its version |
 |---|---|---|
-| `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects` and `template` |
+| `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects` and `template` |
 | `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`) | the schema's `v`; `brain.status/v<N>` |
-| `interface` | the CLI (`cli`: each command leaf, its positionals and its flags); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; a hook file's format line |
+| `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; a hook file's format line |
 
 Each version is read from its one source, never retyped. A `--json` output the table does not name is the engine's
 own: its flag is in the CLI's contract, its keys may change. One is declared, with a schema, a `v` and a contract test

@@ -137,3 +137,12 @@ def test_a_stale_lock_is_named(tmp_path):
     data["contracts"]["cli"]["digest"] = "0"
     lock.write_text(contracts.lock_text(data), encoding="utf-8")
     assert contracts.stale(lock) == ["cli"]
+
+
+def test_research_graph_cli_and_its_layers_are_contracts():
+    s = contracts.research_graph_surface()
+    assert "--write" in s["layers upgrade"] and "--store" in s[""]
+    import argparse
+    assert argparse.ArgumentParser.parse_args.__name__ == "parse_args"   # put back after the capture
+    layers = contracts.graph_layers()
+    assert layers["decisions"].startswith("v2 ") and set(layers) >= {"work", "decisions"}

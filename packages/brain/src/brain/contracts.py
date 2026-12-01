@@ -152,10 +152,9 @@ def _migrated(fmt: str) -> Callable[[], int]:
     return v
 
 
-def cli_surface() -> dict[str, list[str]]:
-    """Each leaf of ``brain``'s parser (``queue order``), its positionals (``<name>``) and its option strings;
-    ``""`` for the top level. Help, defaults and choices are left out: the names are what a script types."""
-    from . import cli
+def _walk(parser: argparse.ArgumentParser) -> dict[str, list[str]]:
+    """Each leaf of ``parser`` (``queue order``), its positionals (``<name>``) and its option strings; ``""`` for the
+    top level. Help, defaults and choices are left out: the names are what a script types."""
     out: dict[str, list[str]] = {}
 
     def walk(p: argparse.ArgumentParser, path: str) -> None:
@@ -172,7 +171,49 @@ def cli_surface() -> dict[str, list[str]]:
                 names.append(f"<{a.dest}>")
         out[path] = sorted(names)
 
-    walk(cli.build_parser(), "")
+    walk(parser, "")
+    return out
+
+
+def cli_surface() -> dict[str, list[str]]:
+    """``brain``'s commands, positionals and flags."""
+    from . import cli
+    return _walk(cli.build_parser())
+
+
+class _Parsed(Exception):
+    """Raised in place of parsing: the parser research_graph's main built, caught before it runs anything."""
+
+
+def research_graph_surface() -> dict[str, list[str]]:
+    """``research_graph``'s commands, positionals and flags: its main builds its parser inline, so the parser is
+    taken at its ``parse_args`` call, before any command runs."""
+    from research_graph import cli as rg
+    got: list[argparse.ArgumentParser] = []
+    parse = argparse.ArgumentParser.parse_args
+
+    def take(self, *args, **kwargs):
+        got.append(self)
+        raise _Parsed
+
+    argparse.ArgumentParser.parse_args = take
+    try:
+        rg.main([])
+    except _Parsed:
+        pass
+    finally:
+        argparse.ArgumentParser.parse_args = parse
+    return _walk(got[0])
+
+
+def graph_layers() -> dict[str, str]:
+    """research_graph's layer catalogue: each layer's version and the digest of its file, so a layer changed without
+    its version moving shows too."""
+    from research_graph import layers, yamlio
+    out = {}
+    for name, layer in layers.catalogue().items():
+        data = yamlio.loads((layers.LAYERS / f"{name}.yaml").read_text(encoding="utf-8"))
+        out[name] = f"v{layer.version} {digest(data)}"
     return out
 
 
@@ -221,6 +262,10 @@ def _registry() -> tuple[Contract, ...]:
         Contract("hook-contract", "interface", "plugins/<plugin>/hooks/contract.txt",
                  _const_v("render", "HOOK_CONTRACT_FORMAT"), lambda: _const_line("render", "HOOK_CONTRACT_FORMAT")),
         Contract("cli", "interface", "brain's commands, their positionals and flags", _none, cli_surface),
+        Contract("research-graph-cli", "interface", "research_graph's commands, their positionals and flags", _none,
+                 research_graph_surface),
+        Contract("graph-layers", "format", "research_graph's layer catalogue (templates/layers/<name>.yaml, each "
+                 "with its version)", _none, graph_layers),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

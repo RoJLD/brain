@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "263d8093103919b1",
+   "digest": "979c565991826b0c",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -23,7 +23,7 @@
     "access": "",
     "access explain": "--client --json --lang --project --scope <person>",
     "adr": "",
-    "adr new": "--context --date --decides --decision --edges-file --file --leaves-open --migration --project --reverses --revisit --scope --target --trigger --why --why-not-script <title>",
+    "adr new": "--context --date --decides --decision --edges-file --file --leaves-open --migration --project --rests-on --reverses --revisit --revisit-when --scope --target --trigger --why --why-not-script <title>",
     "adr pin": "--alias --date --holds --project --touches <id>",
     "adr revisit": "--all --json --project --today",
     "adr show": "--json --project --titles <ref>",
@@ -73,6 +73,11 @@
     "decision batch": "--all --json --minutes --project --size --zen",
     "decision defaulted": "--all --apply --at --json --on-main --project --seen --session",
     "decision pending": "--all --json --kind --no-graph --project",
+    "decision premise": "",
+    "decision premise add": "--affects --assume --check --class --date --effect --holds --kind --project --rests-on --review-by --revisit-when --since --slug --status --then --via --when <node>",
+    "decision premise list": "--json --project <node>",
+    "decision premise rm": "--project --type <node> <target>",
+    "decision premises": "--json --project <node>",
     "decision view": "--all --force --project --write",
     "digest": "--all --budget --json --offline --project --scope --since --until --write",
     "docgraph": "",
@@ -357,6 +362,29 @@
    "v": 1,
    "where": "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"
   },
+  "graph-layers": {
+   "digest": "c20e1d2f95501d28",
+   "kind": "format",
+   "schema": "",
+   "surface": {
+    "code": "v1 6fc25f19b3695d56",
+    "data": "v1 0e2275f0a8214ed9",
+    "decisions": "v2 57ea2bb4bfd5b2b8",
+    "delivery": "v1 6755cce1639f247b",
+    "docs_tests": "v1 87257fcf086f55e6",
+    "features": "v1 f15307924426d2c0",
+    "fleet": "v1 b15cd247cc5efe3f",
+    "ideas": "v1 6d18d67565ce3ede",
+    "lessons": "v1 92dec2401d97c731",
+    "operations": "v1 b859eebfbcd798a4",
+    "records": "v1 75a86409f69566f1",
+    "research": "v1 34c6dd9a7bf06161",
+    "rules": "v1 70fe01eb89d21e5b",
+    "work": "v1 2eb3536036359741"
+   },
+   "v": null,
+   "where": "research_graph's layer catalogue (templates/layers/<name>.yaml, each with its version)"
+  },
   "hook-announce-mark": {
    "digest": "6816a0cf46287d39",
    "kind": "interface",
@@ -455,6 +483,49 @@
    "schema": "schemas/reference.schema.json",
    "v": 1,
    "where": "docs/reference.yaml"
+  },
+  "research-graph-cli": {
+   "digest": "0c2eb3ba8aa89ac1",
+   "kind": "interface",
+   "schema": "",
+   "surface": {
+    "": "--decisions --foreign-store --no-decisions --overlay --repo-root --store --views",
+    "asof": "--all --json --priority --prop --repo --rev --status --text <day>",
+    "blocked": "",
+    "build": "",
+    "check": "--repo-path",
+    "closed": "--json --no-git --since",
+    "code": "<node>",
+    "code-check": "--json --platform-root",
+    "decisions": "<node>",
+    "events": "--all-types --id --json --rev --since",
+    "export-gitnexus": "--layers --mode --name --out --push",
+    "frontier": "",
+    "gated": "",
+    "impact": "<node>",
+    "init": "--examples --layers --owner",
+    "item": "--json --no-git <node>",
+    "items": "--all --json --priority --prop --repo --since --status --text",
+    "kanban": "--out --write",
+    "layer": "<name>",
+    "layers": "--json",
+    "layers add": "--layer-file --write <names>",
+    "layers compose": "--layer-file --owner <names>",
+    "layers propose": "--stage --typology",
+    "layers show": "--json <name>",
+    "layers upgrade": "--write <names>",
+    "milestone": "<node>",
+    "pending": "--json",
+    "priorities": "",
+    "priorities apply": "--only --set --skip --write",
+    "priorities proposal": "--json",
+    "provenance": "<node>",
+    "roadmap": "--json --markdown --out --write",
+    "sync": "--write",
+    "work-frontier": ""
+   },
+   "v": null,
+   "where": "research_graph's commands, their positionals and flags"
   },
   "sr": {
    "digest": "e80eec003f5aa6a8",
@@ -621,7 +692,7 @@
    "where": "brain doctor --json (brain.status/v<N>)"
   },
   "store-schema": {
-   "digest": "b956395a6743ae7b",
+   "digest": "44cb20ab1c5744de",
    "kind": "format",
    "schema": "templates/schemas/default.yaml",
    "v": null,
