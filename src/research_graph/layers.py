@@ -647,3 +647,105 @@ def write(plan: Plan) -> Path:
     path.write_text(plan.after, encoding="utf-8", newline="\n")
     yamlio.clear()
     return path
+
+
+# --- upgrading a layer: a plan, then its write -------------------------------------------------------------------
+
+def _store_version(data: dict, name: str) -> int | None:
+    """The version of layer ``name`` a schema records (its ``templates:``), None when it records none."""
+    return next((v for n, v in _recorded(data) if n == name), None)
+
+
+def _upgrade_one(data: dict, la: Layer, plan: Plan) -> dict | None:
+    """What upgrading the store's layer ``la.name`` to the catalogue's adds, or None (up to date, or refused: said in
+    ``plan``). The store's own types in that layer stay; nothing is removed or renamed."""
+    mine = list((data.get("layers") or {}).get(la.name) or [])
+    recorded = _store_version(data, la.name)
+    if not mine and recorded is None:
+        plan.problems.append(f"layer {la.name}: not in the store: research_graph layers add {la.name}")
+        return None
+    if recorded is not None and recorded > la.version:
+        plan.problems.append(f"layer {la.name}: v{recorded} in the store, written by a later engine (this one knows "
+                             f"v{la.version}): upgrade the engine")
+        return None
+    new_types = [t for t in la.node_types if t not in mine]
+    clash = [t for t in new_types if t in (data.get("node_types") or [])]
+    if clash:
+        plan.problems.append(f"layer {la.name}: type(s) {', '.join(clash)} already in the store under another "
+                             "layer: move them by hand first (no node moves)")
+        return None
+    if not new_types and recorded in (None, la.version) and \
+            all(et in (data.get("edge_types") or []) for et in la.edges):
+        plan.lines.append(f"layer {la.name}: up to date (v{la.version})")
+        return None
+    return {"types": mine + new_types, "new": new_types, "from": recorded}
+
+
+def upgrade_plan(store: str | Path, names) -> Plan:
+    """What upgrading the store's layers ``names`` to the catalogue's versions writes in its schema.yaml: the types,
+    edges, statuses, statuses by type, required props and endpoints the newer version adds (appended, the store's
+    text kept), its entry of ``layers:`` grown (the store's own types in it kept) and its ``templates:`` version moved
+    when it records one. A layer version only ever adds (the format rule): nothing is removed or renamed."""
+    store = Path(store)
+    try:
+        before = (store / "schema.yaml").read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise LayerError(f"{store / 'schema.yaml'}: {exc}") from exc
+    plan = Plan(store, before, after=before)
+    data = yamlio.loads(before) or {}
+    cat = catalogue()
+    todo = []
+    for n in names:
+        if n not in cat:
+            raise LayerError(f"layer {n!r}: not in the catalogue ({', '.join(sorted(cat))})")
+        got = _upgrade_one(data, cat[n], plan)
+        if got:
+            todo.append((cat[n], got))
+    if not todo or plan.problems:
+        return plan
+    new = [la for la, _ in todo]
+    ends_for, left = _edge_split(data, new)
+    want = merged({k: v for k, v in data.items() if k != "templates"}, new, ends_for)
+    want.pop("templates", None)
+    for key in ("status_by_type", "required_props"):   # a type the store has keeps its own entry (never narrowed)
+        for t, v in (data.get(key) or {}).items():
+            want[key][t] = v
+    want["layers"] = {**(data.get("layers") or {}), **{la.name: got["types"] for la, got in todo}}
+    if "templates" in data:
+        moved = {la.name for la in new}
+        want["templates"] = [dict(t, version=cat[t["layer"]].version) if isinstance(t, dict)
+                             and t.get("layer") in moved else t for t in data["templates"]]
+    try:
+        # the layers' entries and the templates' versions are moved in place below, never appended
+        text = edited(before, {**data, "layers": want["layers"], "templates": want.get("templates")}, want)
+        lines = text.splitlines()
+        for la, got in todo:
+            _grow_entry(lines, "layers", la.name, got["types"])
+            if got["from"] is not None:
+                _move_version(lines, la.name, got["from"], la.version)
+        nl = "\r\n" if "\r\n" in before else "\n"
+        plan.after = nl.join(lines) + (nl if before.endswith("\n") else "")
+    except LayerError as exc:
+        plan.problems.append(f"{exc}: edit schema.yaml by hand; the composition is:\n" + render(want))
+        return plan
+    plan.added = [la.name for la in new]
+    for la, got in todo:
+        said = [f"type {t}" for t in got["new"]] + [f"edge {et}" for et in la.edges
+                                                     if et not in (data.get("edge_types") or [])]
+        was = f"v{got['from']}" if got["from"] is not None else "(no version recorded)"
+        plan.lines.append(f"upgrade layer {la.name} {was} -> v{la.version}: {', '.join(said) or 'statuses'}")
+    if left:
+        plan.lines.append(f"edge type(s) {', '.join(left)} already in the store without endpoints: left unchecked")
+    plan.problems += _rehearse(store, plan.after, want)
+    return plan
+
+
+def _move_version(lines: list[str], name: str, old: int, new: int) -> None:
+    """The ``templates:`` entry of layer ``name`` moved from version ``old`` to ``new``, in place."""
+    start, end = _block(lines, "templates") or (None, None)
+    pat = re.compile(rf"(\blayer:\s*{re.escape(name)}\s*,\s*version:\s*){old}\b")
+    for k in range(start + 1, end) if start is not None else ():
+        if pat.search(lines[k]):
+            lines[k] = pat.sub(rf"\g<1>{new}", lines[k])
+            return
+    raise LayerError(f"schema.yaml: templates: no {{layer: {name}, version: {old}}} line")
