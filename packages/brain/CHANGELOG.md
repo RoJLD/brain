@@ -20,8 +20,8 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
 2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered. Until then a session keeps
    0.7.1's `guard.sh`: no backstop at 28 s (a guard that outruns `hooks.json`'s 30 s timeout is killed and its call
    goes through unchecked, a commit or a push included), and a `guard.sh` that finds no Python importing brain refuses
-   only a commit or a push, letting an owner's gesture, a program that decrypts and the desktop app's scheduled-tasks
-   tool through (« Changes »).
+   only a commit, a push and a session's Remote Control or permission mode (every call under a locked floor), letting
+   an owner's gesture, a program that decrypts and the desktop app's scheduled-tasks tool through (« Changes »).
 3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
    old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`: each local
    checkout of `public.repos` in the registry); by hand, `brain check --public --history` in a checkout they skipped
@@ -112,8 +112,8 @@ Changes).
   the event schema, still `v: 1`. `brain perf --categories [--kills] [--propose]` (`brain.hooktiming`) shows per hook
   and category n, mean, p50, p95, p99 and max, the slow runs with their largest steps, the timeout kills from the
   transcripts filed under the category of the tool call they held (`brain.guards.category`), and a soft deadline per
-  guard category (p99 x 2 within 5-30 s, as `config.json` would hold it: nothing reads it yet, the owner decides how a
-  per-category budget is enforced). guard.sh's cannot-run event records Python's own exit status.
+  guard category (p99 x 2 within 5-27 s, as `config.json` `guards.deadlines` holds it, which the guard's soft deadline
+  above reads). guard.sh's cannot-run event records Python's own exit status.
 - `brain item priority --backfill --write` (`wi-brain-priority-proposal`, the owner's answer B): the score's proposal
   written beside each open priority it disagrees with that carries no validation stamp (`priority_proposed`, its
   reason, `priority_proposed_by: backfill`), `props.priority` never changed, an item carrying another module's proposal
