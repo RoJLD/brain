@@ -684,8 +684,10 @@ An additive change (a flag or a command added, an optional key) names the ADR th
 declared the contract when its Scope says what may grow under its version (the queue's: an additive key keeps `v`); a
 change no ADR allows yet gets its own. A line whose version is not the tree's, or whose ADR is not an `adr-...` id,
 resolves nothing; a version that goes down is refused whatever the line says. Two branches that both move the lock
-conflict on it: take either side, then `brain contracts --write`. The check exits 1 on either, 2 when `REF` or the repo cannot be read; a `REF`
-with no lock (before the registry) has nothing to compare and passes. It holds every change to a contract to a stated
+conflict on it: take either side, then `brain contracts --write`. The check exits 1 on either, and on a lock that the running engine's code no longer
+matches when that engine is the tree's own (CI's editable install: a contract changed without `--write` is not
+missed); 2 when `REF` or the repo cannot be read, or the change deletes the lock. A `REF` with no lock (before the
+registry) has nothing to compare and passes. Rewording a contract's `where` is no change. It holds every change to a contract to a stated
 version and a decision; what the change narrows, and so whether it needs a new `v`, a migration or a major, stays
 the schema diff's (above) and the version policy's ([release.md](../../../docs/release.md), « After 1.0 »). CI's
 `contracts` job runs it on every pull request against its target's tip, with the PR's body as it was at the push, and

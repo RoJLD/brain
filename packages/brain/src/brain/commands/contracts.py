@@ -24,7 +24,8 @@ USAGE = """\
                  REF adds, changes or removes (the engine repo's lock at REF against the working tree's), and the
                  Contract: line that resolves it, in --pr-body or a commit message since REF: 'Contract: <id> v<N>
                  adr-<id>' (the version it carries after the change), 'Contract: <id> adr-<id>' for one without a
-                 version. Exit 1 on an unresolved change or a version that went down, 2 when REF or the repo cannot be
+                 version. Exit 1 on an unresolved change, a version that went down or a lock the running engine's
+                 code no longer matches, 2 when REF or the repo cannot be
                  read; a REF with no lock passes (docs/formats.md, « The contract registry »)
 """
 
@@ -63,18 +64,26 @@ def _check(args) -> int:
         return 2
     path = top / contracts.LOCK_PATH
     after = contracts.read_lock(path.read_text(encoding="utf-8")) if path.is_file() else None
+    if before is not None and after is None:
+        print(f"brain contracts check: no lock at {contracts.LOCK_PATH} in the working tree", file=sys.stderr)
+        return 2
+    # the engine running is this tree's (CI's editable install): its code must match the tree's lock, or a contract
+    # changed without its lock moving would pass unseen
+    stale = contracts.stale(path) if path.is_file() and path.resolve() == contracts.LOCK else []
     found = contracts.check(before, after, body)
     bad = [c for c in found if not c.resolved]
     if args.json:
         print(json.dumps({"against": args.against, "base": base, "lock_at_base": before is not None,
-                          "changes": [c.row() for c in found]}, ensure_ascii=False, indent=1, sort_keys=True))
-        return 1 if bad else 0
+                          "stale": stale, "changes": [c.row() for c in found]}, ensure_ascii=False, indent=1,
+                         sort_keys=True))
+        return 1 if bad or stale else 0
+    if stale:
+        print(f"brain contracts check: the lock is stale for {', '.join(stale)}: brain contracts --write, then a "
+              f"Contract: line for each", file=sys.stderr)
+        return 1
     if before is None:
         print(f"contracts {args.against}..worktree: no lock at {args.against} (before the registry): nothing to judge")
         return 0
-    if after is None:
-        print(f"brain contracts check: no lock at {contracts.LOCK_PATH} in the working tree", file=sys.stderr)
-        return 2
     for c in found:
         v = f"  (v{c.v[0]} -> v{c.v[1]})" if c.v[0] != c.v[1] else ""
         print(f"{c.change:<9}{c.id}{v}")

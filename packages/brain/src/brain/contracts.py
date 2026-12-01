@@ -320,6 +320,13 @@ def _version(entry: dict | None) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
+JUDGED = ("kind", "v", "schema", "digest")
+
+
+def _judged(entry: dict | None) -> tuple | None:
+    return None if entry is None else tuple(entry.get(k) for k in JUDGED)
+
+
 def check(before: dict | None, after: dict | None, body: str) -> list[Change]:
     """Each contract the change adds, changes or removes between two locks, resolved or not by its Contract: line
     (module docstring). ``before`` None (no lock at the base): nothing to judge."""
@@ -330,7 +337,7 @@ def check(before: dict | None, after: dict | None, body: str) -> list[Change]:
     out = []
     for cid in sorted(set(old) | set(new)):
         a, b = old.get(cid), new.get(cid)
-        if a == b:
+        if _judged(a) == _judged(b):   # where is prose: rewording it changes no reader
             continue
         c = Change(cid, "added" if a is None else "removed" if b is None else "changed", (_version(a), _version(b)),
                    detail=detail(a, b) if a and b else [])

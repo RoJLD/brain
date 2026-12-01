@@ -114,3 +114,26 @@ def test_the_command_reads_the_lock_at_ref_and_the_commit_messages(make_repo, ca
     rc = cli.main(["contracts", "check", "--against", "HEAD~1", "--repo-dir", str(repo)])
     assert rc == 0 and "none unresolved" in capsys.readouterr().out
     assert cli.main(["contracts", "check", "--against", "nope", "--repo-dir", str(repo)]) == 2
+
+
+def test_rewording_where_is_no_change():
+    assert contracts.check(_lock(queue=Q1), _lock(queue={**Q1, "where": "brain queue --json, reworded"}), "") == []
+
+
+def test_a_lock_deleted_by_the_change_is_refused_in_both_outputs(make_repo, capsys):
+    repo = make_repo("engine", {"README.md": "x\n"})
+    _write_lock(repo, _lock(queue=Q1))
+    make_repo.commit(repo, msg="the registry")
+    (repo / LOCK).unlink()
+    assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)]) == 2
+    assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo), "--json"]) == 2
+
+
+def test_a_stale_lock_is_named(tmp_path):
+    lock = tmp_path / "contracts.lock.json"
+    lock.write_text(contracts.lock_text(), encoding="utf-8")
+    assert contracts.stale(lock) == []
+    data = contracts.lock()
+    data["contracts"]["cli"]["digest"] = "0"
+    lock.write_text(contracts.lock_text(data), encoding="utf-8")
+    assert contracts.stale(lock) == ["cli"]
