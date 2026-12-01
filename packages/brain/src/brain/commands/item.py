@@ -6,7 +6,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .. import config, crossstore, graph, milestones, priorities, projects, ranking, reads, typologies
+from .. import config, crossstore, graph, milestones, priorities, projects, ranking, reads, schema, typologies
 from ._common import _kv, _print_json, _project, _read_stores, _store
 
 ORDER = 20   # its place in brain --help's list of commands (brain.commands)
@@ -37,11 +37,13 @@ USAGE = """\
   brain item close ID (--pr "repo #N" | --evidence TEXT...) [--outcome TEXT] [--status done|dropped]   --pr
                  is required for an item that takes a clause whose evidence is a PR (a software item: its
                  props.typology, else its project's lifecycle.typologies, else no typology declared); any other closes
-                 with --evidence (a render id, a document's version, a DDR...) (wi-brain-done-by-typology);
+                 with --evidence (a render id, a document's version, a DDR...) (wi-brain-done-by-typology); a done
+                 item that takes a clause whose evidence this engine does not know (a later engine's) is refused;
                  it prints the journal's line for brain journal add, its PR or its evidence; with --pr, the brain
                  close line that removes the PR's merged worktree and branch (it closes the rest in one command)
   brain item clauses ID [--json]   the item's definition of done: the generic sentence, then the clauses of its
-                 typologies (the software pack's: a PR, a test, the docs in the same PR, the scout, the worktree)
+                 typologies (the software pack's: a PR, a test, the docs in the same PR, the scout, the worktree); a
+                 clause whose evidence this engine does not know is listed with a note (strict mode, CI: an error)
   brain item link FROM TYPE TO [--prop k=v]...   an edge (with props: enforced_by's scope); one end may be another
                  store's id (a store of the registry: research_graph shows it with its store's label)
   brain item unlink FROM TO   remove the curated edge between two nodes (re-typing one: unlink, then link)
@@ -112,13 +114,21 @@ def _clauses_of(args, root: Path, store: Path) -> tuple[list[typologies.Clause],
 
 
 def _close_refused(args, root: Path, store: Path) -> str:
-    """Why ``brain item close`` refuses: neither --pr nor --evidence; a done item that takes a PR clause without
-    --pr. "" when it closes."""
+    """Why ``brain item close`` refuses: neither --pr nor --evidence; a done item that takes a clause whose evidence
+    this engine does not know (a writer stays strict, GP-1: --pr or --evidence may not prove it); a done item that
+    takes a PR clause without --pr. "" when it closes."""
     if not args.pr and not _evidence(args):
         return f"{args.id}: --pr \"repo #N\" or --evidence TEXT (what proves it is {args.status})"
-    if args.status != "done" or args.pr:
+    if args.status != "done":
         return ""
     clauses, typs, source, why = _clauses_of(args, root, store)
+    later = [c for c in clauses if not c.known()]
+    if later:
+        return (f"{args.id}: its {later[0].typology or 'generic'} clause « {later[0].text} » asks for evidence "
+                f"{later[0].evidence!r}, which this engine does not know (it knows {', '.join(typologies.EVIDENCE)}): "
+                "brain update, then close it")
+    if args.pr:
+        return ""
     need = [c for c in clauses if c.evidence == "pr"]
     if not need:
         return ""
@@ -128,11 +138,18 @@ def _close_refused(args, root: Path, store: Path) -> str:
 
 
 def cmd_clauses(args, root: Path) -> int:
-    """``brain item clauses``: the item's definition of done, generic then by typology."""
+    """``brain item clauses``: the item's definition of done, generic then by typology. A clause whose evidence this
+    engine does not know (a later engine's, GP-1) is listed with a note in read mode, an error in strict mode."""
     try:
         clauses, typs, source, why = _clauses_of(args, root, _store(args, root))
     except (graph.GraphError, typologies.CatalogError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    refused = [e for c in clauses if not c.known() for e in schema.tolerate(
+        f"{args.id}: clause {c.id!r} asks for evidence {c.evidence!r}, which this engine does not know (brain item "
+        "close refuses the item: brain update)")]
+    if refused:
+        print("\n".join(f"brain: {e}" for e in refused), file=sys.stderr)
         return 1
     if args.json:
         _print_json({"id": args.id, "typologies": typs, "source": source, "fallback": why,
@@ -144,7 +161,9 @@ def cmd_clauses(args, root: Path) -> int:
                                                         "lifecycle.typologies)"
     print(f"{args.id}: {head}" + (f"; {why}: software's clauses" if why else ""))
     for c in clauses:
-        print(f"  [{c.typology or 'generic'}] {c.id}: {c.text}" + ("  (brain item close --pr)" if c.evidence else ""))
+        mark = ("" if not c.evidence else "  (brain item close --pr)" if c.evidence == "pr"
+                else f"  (evidence {c.evidence}: not known to this engine)")
+        print(f"  [{c.typology or 'generic'}] {c.id}: {c.text}{mark}")
     return 0
 
 

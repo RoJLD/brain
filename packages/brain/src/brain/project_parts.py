@@ -231,8 +231,7 @@ def claude_section(cat: typologies.Catalog, kinds: list[str], stage: str, lifecy
         out += ["", f"### {md(spec.get('title') or pr.pack)} (pack {pr.pack})"]
         for key, head, text in JUDGEMENT:
             out += _list(head, [text(x) for x in spec.get(key) or [] if isinstance(x, dict)])
-        stages = spec.get("stages") if isinstance(spec.get("stages"), dict) else {}
-        out += _list("Gates by stage:", [f"{s}: {'; '.join(map(str, g or []))}" for s, g in stages.items()])
+        out += _list("Gates by stage:", [f"{s}: {'; '.join(g)}" for s, g in typology_packs.gates(spec).items()])
     return "\n".join(out) + "\n"
 
 

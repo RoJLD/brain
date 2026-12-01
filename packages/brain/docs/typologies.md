@@ -65,7 +65,7 @@ A typology pack bundles what a kind of project adds to the generic core (`brain.
 | `typologies` | ids of this catalog (an entry covers its sub-profiles) | `brain typologies propose` |
 | `layers` | the graph layers it brings (`research_graph layers`) | the plan: the layers a project's store lacks |
 | `standards` | `{catalogs, profiles}`: the engine's catalogs it reads, the profiles it opts a project in to | the plan: the profiles a project does not opt in to |
-| `stages` | `{stage: [a gate, in words]}`: its gates by lifecycle stage (the catalog's, or a layer's own) | listed (`brain typologies packs`) |
+| `stages` | `{stage: [a gate, in words]}`: its gates by lifecycle stage (the catalog's, or a layer's own); a later engine's mapping gate read as its `text` (below) | listed (`brain typologies packs`) |
 | `done` | its clauses of the definition of done (`{id, text, evidence}`) | `brain item clauses`, `brain item close`: the engine's packs' (a brain's own `done` is a note, not read yet) |
 | `doors` | its one-way doors, `{id, text}` | listed |
 | `roles` | its roles, `{id, text}` | listed |
@@ -75,6 +75,22 @@ A typology pack bundles what a kind of project adds to the generic core (`brain.
 A part's shape is checked by `brain check` (an error); an id this engine does not know (a typology, a layer, a
 profile, a catalog, a stage, a guard, a registry key) is a note in read mode and an error in strict mode (CI), so a
 pack written for a later engine is read by this one. A typology pack is never the core pack.
+
+**Readers tolerate, writers refuse** (`wi-brain-gp1-reader-leniency`, GP-1, ROAD-5), so that a later minor may give a
+gate another shape or add an evidence kind:
+
+- a gate given as a mapping (a later engine's `{id, text, check}`) is a note in read mode and read as its `text`, the
+  other keys left (`brain typologies packs` and `brain project new`'s CLAUDE.md section show the text); a gate that
+  holds no words (a mapping without a `text`, an empty string) is an error in either mode;
+- a clause of done whose `evidence` is a word this engine does not know (it knows `pr`) is a note in read mode: `brain
+  item clauses` lists it, marked « not known to this engine »;
+- both are errors in strict mode (CI) and in the engine's own files (`typology_packs.yaml`, `typologies.yaml`: their
+  self-check is strict);
+- the writers refuse them whatever the mode: `brain item close` refuses a done item that takes such a clause (neither
+  `--pr` nor `--evidence` can prove a kind it does not know: `brain update`), and `brain typologies propose --apply`
+  writes into no pack that holds such a gate or clause.
+
+On every known value (a gate in words, the evidence `pr`) the read and the strict modes give the same result.
 
 **The engine's packs.** The engine ships `software` and `research` (`src/brain/typology_packs.yaml`), the two real
 typologies of TYPO-1, and `hardware-cad`, written with the first hardware project (a physical or cyber-physical product:
