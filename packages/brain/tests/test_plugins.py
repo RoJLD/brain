@@ -198,3 +198,18 @@ def test_split_skips_brains_own_options():
         ["--root", "r", "--store=s"], "demo", ["x", "--root", "y"])
     assert plugins.split(["--help"]) is None and plugins.split([]) is None
     assert plugins.split(["--ro", "r", "--root=s", "demo"]) == (["--ro", "r", "--root=s"], "demo", [])
+
+
+def test_an_old_name_of_a_plugged_project_runs_its_plugin_with_a_notice(plugged, store, capsys):
+    """An alias (brain.projectids) of a plugged project names it: brain <alias> ... runs its plugin, said on stderr;
+    --project by its alias names the same project; a name that is neither stays argparse's error."""
+    text = plugged.read_text(encoding="utf-8")
+    plugged.write_text(text.replace("title: The demo,", "title: The demo, aliases: [old-demo],"), encoding="utf-8")
+    assert cli.main(["old-demo", "hello"]) == 0
+    got = capsys.readouterr()
+    assert "hello world from demo" in got.out
+    assert "brain old-demo: 'old-demo' is an alias of 'demo'" in got.err
+    assert cli.main(["--project", "old-demo", "demo", "hello"]) == 0   # the same project by its old name
+    assert "hello world from demo" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        cli.main(["no-such-name", "hello"])

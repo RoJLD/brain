@@ -325,3 +325,19 @@ def test_cli_timed_options_and_both_project_forms(brain_home):
     evs = _events(brain_home)
     assert [(e["task"], e["project"], e["version"]) for e in evs[:2]] == [("t1", "p1", "abc"), ("t2", "p2", "v1")]
     assert evs[2]["command"].endswith("-c pass")
+
+
+def test_brain_project_names_an_alias_by_its_id_silently(brain_home, tmp_path, monkeypatch, capsys):
+    """$BRAIN_PROJECT holding an old name (an alias, brain.projectids): the event is keyed by the project's id, and
+    nothing is printed (a hook's path); a name the registry does not know, or no registry, leaves it as given."""
+    reg = tmp_path / "projects.yaml"
+    reg.write_text("alpha: {root: ., aliases: [old-alpha]}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    monkeypatch.setenv("BRAIN_PROJECT", "old-alpha")
+    assert timing.project_for(tmp_path) == "alpha"
+    monkeypatch.setenv("BRAIN_PROJECT", "elsewhere")
+    assert timing.project_for(tmp_path) == "elsewhere"
+    assert capsys.readouterr().err == ""
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "missing.yaml"))
+    monkeypatch.setenv("BRAIN_PROJECT", "old-alpha")
+    assert timing.project_for(tmp_path) == "old-alpha"

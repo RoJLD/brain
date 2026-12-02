@@ -244,3 +244,16 @@ def test_the_checks_hold_quietly_on_the_fixtures():
         doc = json.loads((FIXTURES / f"{which}.json").read_text(encoding="utf-8"))
         for f in docjoin.run_checks(doc):
             assert f["id"] in docjoin.RUN and f["severity"] in docgraph.SEVERITIES and f["subjects"]
+
+
+def test_pin_by_an_old_name_writes_the_projects_id(tmp_path, monkeypatch, store, capsys):
+    """brain docgraph pin OLD: an alias of a read project (brain.projectids) pins under its id, with a notice."""
+    root = _registry(tmp_path, monkeypatch, store)
+    reg = tmp_path / "brain" / "projects.yaml"
+    reg.write_text(reg.read_text(encoding="utf-8") + "  aliases: [old-upstream]\n", encoding="utf-8")
+    up, sha = _clone(tmp_path, _doc([_n("criterion:S1-1", phase="S1")]))
+    assert cli.main(["--root", str(root), "docgraph", "pin", "old-upstream", "--from", str(up), "--ref", sha,
+                     "--file", "docs/docs-graph.json"]) == 0
+    got = capsys.readouterr()
+    assert "brain docgraph pin old-upstream: 'old-upstream' is an alias of 'upstream'" in got.err
+    assert (root / "docgraph" / "upstream.json").is_file() and not (root / "docgraph" / "old-upstream.json").exists()
