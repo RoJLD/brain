@@ -62,6 +62,47 @@ def test_the_banner_and_each_pack_s_delta_within_its_budget(brain):
                                 "text": "- merge by a pull request\n- a test for each change"}
 
 
+def test_the_text_stays_within_the_hook_cap_and_a_shared_file_is_injected_once(brain):
+    long = "".join(f"- {'x' * 300} {i}\n" for i in range(40))
+    (brain / "source" / "rules" / "packs" / "lab.md").write_text(long, encoding="utf-8")
+    (brain / "source" / "packs.yaml").write_text(
+        PACKS.replace("[rules/packs/software.md]", "[rules/packs/software.md, rules/packs/lab.md]"), encoding="utf-8")
+    text = workspace.session_text(brain)
+    assert len(text) <= workspace.HOOK_CAP and text.endswith("at the hook's 10,000-character cap: brain lint rules)")
+    rows = workspace.pack_rules(workspace.resolve(brain, projects.get("demo", brain)))
+    assert [r["files"] for r in rows] == [["rules/packs/software.md", "rules/packs/lab.md"], []]   # lab.md once
+    assert workspace.capped("short") == "short"
+    report = lint.lint([projects.get("demo", brain)])
+    assert report["sizes"][0]["workspace_chars"] > workspace.HOOK_CAP and lint.over_cap(report)
+    assert "of the 10,000-character hook cap OVER: cut" in "\n".join(lint.render(report))
+
+
+def test_a_missing_rules_file_is_named_by_the_lint(brain):
+    report = lint.lint([projects.get("demo", brain)])
+    lab = next(s for s in report["sizes"][0]["sources"] if s["kind"] == "pack" and s["owner"] == "lab")
+    assert lab["missing"] == ["rules/packs/gone.md"]
+    assert "missing: rules/packs/gone.md" in "\n".join(lint.render(report))
+
+
+def test_a_broken_engine_is_logged_an_engine_behind_is_silent(tmp_path, monkeypatch):
+    hooks = tmp_path / "plugin" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "workspace.py").write_bytes((PLUGIN / "hooks" / "workspace.py").read_bytes())
+    old = tmp_path / "old" / "brain"
+    old.mkdir(parents=True)
+    (old / "__init__.py").write_text("", encoding="utf-8")
+    (old / "workspace.py").write_text("import yaml_that_is_gone\n", encoding="utf-8")   # a broken dependency
+    (old / "capture.py").write_text("def _log_error(event, exc):\n    print('logged', event, exc.name)\n",
+                                    encoding="utf-8")
+    run = ("import runpy, sys; sys.path.insert(0, {old!r}); sys.argv = ['workspace.py', 'SessionStart']; "
+           "runpy.run_path({hook!r}, run_name='__main__')").format(old=str(old.parent), hook=str(hooks / "workspace.py"))
+    out = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", run], input=b"{}", capture_output=True, timeout=60)
+    assert out.returncode == 0 and out.stdout.decode().strip() == "logged workspace-start yaml_that_is_gone"
+    (old / "workspace.py").write_text("X = 1\n", encoding="utf-8")   # a brain.workspace with no hook_main: behind
+    out = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", run], input=b"{}", capture_output=True, timeout=60)
+    assert out.returncode == 0 and out.stdout == b""
+
+
 def test_a_session_in_a_subfolder_or_a_project_s_repo_gets_its_workspace_outside_none(brain, tmp_path):
     sub = brain / "src" / "deep"
     sub.mkdir(parents=True)

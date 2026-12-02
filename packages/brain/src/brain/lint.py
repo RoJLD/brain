@@ -117,6 +117,7 @@ class Source:
     text: str  # what reaches the context
     lines: int = 0   # a pack: its rules' lines, whole (the text holds at most its budget)
     budget: int = 0  # a pack: the lines the workspace hook injects at most (brain.workspace.PACK_RULE_LINES)
+    missing: list = field(default_factory=list)   # a pack: the rules files it names that cannot be read
 
     @property
     def chars(self) -> int:
@@ -334,7 +335,7 @@ def pack_sources(project: projects.Project) -> list[Source]:
     except Exception:  # noqa: BLE001 - a lint never fails on what it only counts
         return []
     return [Source("pack", r["pack"], ", ".join(r["files"]) or "-", project.root, r["text"], lines=r["count"],
-                   budget=r["budget"]) for r in rows]
+                   budget=r["budget"], missing=list(r["missing"])) for r in rows]
 
 
 # --- the graph: Rule nodes and enforced_by ---
@@ -553,12 +554,14 @@ def lint(scope: list[projects.Project]) -> dict:
                 row["cap"] = HOOK_CAP
                 row["share"] = round(s.chars / HOOK_CAP, 3)
             if s.kind == "pack":
-                row.update(lines=s.lines, budget=s.budget, over=s.lines > s.budget)
+                row.update(lines=s.lines, budget=s.budget, over=s.lines > s.budget, missing=s.missing)
             rows.append(row)
             if s.kind in ("hook", "claude-md", "pack"):
                 rule_sources[(s.owner, s.rel)] = s
         sizes.append({"project": p.name, "root": p.root.as_posix(), "sources": rows,
-                      "chars": sum(r["chars"] for r in rows), "tokens": sum(r["tokens"] for r in rows)})
+                      "chars": sum(r["chars"] for r in rows), "tokens": sum(r["tokens"] for r in rows),
+                      # the workspace hook's packs together, against the same cap (it cuts past it)
+                      "workspace_chars": sum(r["chars"] for r in rows if r["kind"] == "pack")})
     us = [u for s in rule_sources.values() for u in units(s.text, s.owner, s.rel)]
     hard = _hard_by_owner(owners)
     _map_rules(us, hard)
@@ -739,10 +742,15 @@ def render(report: dict) -> list[str]:
     for size in report["sizes"]:
         lines.append(f"injected per session in {size['project']}: ~{size['tokens']:,} tokens "
                      f"({size['chars']:,} characters)")
+        if size.get("workspace_chars"):
+            ws = size["workspace_chars"]
+            lines.append(f"  the workspace hook's packs: {ws:,} characters, {_pct(ws / HOOK_CAP)} of the "
+                         f"{HOOK_CAP:,}-character hook cap" + (" OVER: cut" if ws > HOOK_CAP else ""))
         for s in size["sources"]:
             cap = (f"  {_pct(s['share'])} of the {s['cap']:,}-character hook cap"
                    + (" OVER" if s["chars"] > s["cap"] else " (near)" if s["share"] >= CAP_WARN else "")
                    if s.get("cap") else f"  {s['lines']}/{s['budget']} lines" + (" OVER" if s["over"] else "")
+                   + (f"  missing: {', '.join(s['missing'])}" if s["missing"] else "")
                    if s["kind"] == "pack" else "")
             lines.append(f"  {s['kind']:<9} {s['owner'] + ':' + s['file']:<58} {s['chars']:>6,} ch ~{s['tokens']:>5,} tk"
                          f"{cap}")
@@ -791,4 +799,5 @@ def to_json(report: dict) -> dict:
 
 
 def over_cap(report: dict) -> bool:
-    return any(s.get("cap") and s["chars"] > s["cap"] for size in report["sizes"] for s in size["sources"])
+    return any(s.get("cap") and s["chars"] > s["cap"] for size in report["sizes"] for s in size["sources"]) or any(
+        size.get("workspace_chars", 0) > HOOK_CAP for size in report["sizes"])

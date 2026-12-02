@@ -13,8 +13,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
     from brain.workspace import hook_main
-except ImportError:  # an engine behind its hooks (sync-engine-ahead-of-pin): nothing rather than a wrong workspace
-    sys.exit(0)
+except ImportError as exc:
+    # an engine without brain.workspace or its hook_main is only behind; another missing module is a broken engine
+    if isinstance(exc, ModuleNotFoundError) and exc.name not in ("brain", "brain.workspace"):
+        try:
+            from brain.capture import _log_error
+            _log_error("workspace-start", exc)
+        except Exception:  # noqa: BLE001 - a hook never breaks a session start
+            pass
+    sys.exit(0)   # an engine behind its hooks (sync-engine-ahead-of-pin): nothing rather than a wrong workspace
 
 try:
     from brain.selftime import hook  # its exec event, and an error event for what it catches

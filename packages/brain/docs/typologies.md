@@ -200,8 +200,9 @@ or one of its repos holds the session's folder, or the main checkout of its work
 (resolved again when an input changed) and injects one banner line (`workspace: demo · cli · build · packs core,
 software`) and only the active packs' rule deltas: the rules files of the packs other than the core (whose rules
 `inject-rules.sh` injects), each pack's at most 40 lines (`brain.workspace.PACK_RULE_LINES`), the rest cut with a
-line that says how many. `brain lint rules` lists each pack's delta (`pack` rows: its lines against its budget,
-`OVER` past it). Outside every registered project it injects nothing, and a plugin copy ahead of its engine (no
+line that says how many, a file two packs name injected once, and the whole cut at the hook's 10,000-character cap
+with a line that says so. `brain lint rules` lists each pack's delta (`pack` rows: its lines against its budget,
+`OVER` past it, the rules files it cannot read) and the packs' total against the cap (exit 1 past it). Outside every registered project it injects nothing, and a plugin copy ahead of its engine (no
 `brain.workspace`) injects nothing rather than a wrong workspace. The guards do not switch on or off by the
 workspace: it carries the packs' `guards` part, and a workspace only adds or tightens (spec-brain-workspaces 2.3).
 

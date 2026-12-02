@@ -476,11 +476,17 @@ def session_project(cwd: str | Path) -> projects.Project | None:
 def pack_rules(doc: dict, budget: int = PACK_RULE_LINES) -> list[dict]:
     """The active packs' rule deltas (the rules entries that are not the core's), one row per pack in the document's
     order: {pack, files, missing, count (the text's lines), text (what is injected: at most ``budget`` lines),
-    budget, over}. A file that cannot be read adds nothing and is named in ``missing``."""
+    budget, over}. A file that cannot be read adds nothing and is named in ``missing``; a file two packs name is
+    injected once, under the first."""
     rows: dict[str, dict] = {}
+    seen: set[str] = set()
     for r in doc.get("rules") or []:
         if not isinstance(r, dict) or r.get("core") or not isinstance(r.get("path"), str):
             continue
+        key = os.path.normcase(os.path.normpath(r["path"]))
+        if key in seen:
+            continue
+        seen.add(key)
         why = str(r.get("from") or "")
         pack = why[len("pack "):] if why.startswith("pack ") else why or "?"
         row = rows.setdefault(pack, {"pack": pack, "files": [], "missing": [], "lines": [], "budget": budget})
@@ -515,7 +521,21 @@ def session_text(cwd: str | Path) -> str:
         if row["over"]:
             lines.append(f"(+{row['count'] - row['budget']} lines past the pack's budget of {row['budget']}: "
                          "brain lint rules)")
-    return "\n".join(lines)
+    return capped("\n".join(lines))
+
+
+HOOK_CAP = 10_000   # characters Claude Code keeps of a hook's additionalContext (brain.lint.HOOK_CAP)
+CUT_NOTE = "\n(the workspace's rules are cut here, at the hook's {cap:,}-character cap: brain lint rules)"
+
+
+def capped(text: str, cap: int = HOOK_CAP) -> str:
+    """``text`` within the hook's cap: cut at the last whole line that leaves room for a note that says so."""
+    if len(text) <= cap:
+        return text
+    note = CUT_NOTE.format(cap=cap)
+    head = text[:cap - len(note)]
+    head = head[:head.rfind("\n")] if "\n" in head else head
+    return head + note
 
 
 def hook_main(argv: list[str], stdin=None) -> int:
