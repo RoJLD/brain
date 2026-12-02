@@ -163,6 +163,37 @@ The lifecycle's stages (spec-brain-product-lifecycle LC-2): `explore`, `build`, 
 `scale` → `grow`. A layer may inject a stage of its own (research's `preregistration-backtest`): the layer's, not the
 catalog's.
 
+## The workspace
+
+What a session gets is the resolution of what the brain already declares, never a file of its own
+(`brain.workspace`, `wi-brain-workspace-explain`):
+
+```bash
+brain workspace explain [--project P] [--item I] [--agent A] [--machine M] [--refresh] [--json]
+```
+
+| Part | Where it comes from |
+|---|---|
+| `typologies` | the item's `props.typology` (it narrows the node), else the node's `lifecycle.typologies`; none: the core only |
+| `stage`, `profile` | the node's `lifecycle.stage` (none declared reads as `build`, today's behaviour) and `lifecycle.profile` |
+| `packs` | the packs of `source/packs.yaml` that apply: the core, a pack with no `projects` (every project), a pack whose `projects` names it; a typology pack only when its `typologies` meet the workspace's kinds. A typology pack the kinds meet but the brain has not taken is a note (`brain typologies propose`), never active; a kind the catalog does not know turns on no pack (a note), though its definition of done keeps the rule before the catalog |
+| `rules`, `guards`, `procedures`, `mcp` | the active packs' (a rules entry says whether it is the core's, which `inject-rules.sh` injects, or a pack's delta) |
+| `gates` | the active packs' gates at the stage (a standards stage read as its lifecycle stage) |
+| `standards` | the project's standards opt-in (`profile:`, `stage:`) and the active packs' (`catalog:`, `profile:`) |
+| `done` | the definition of done, as `brain item clauses` gives it |
+| `data_class` | the node's own `classes.floor` |
+| `class_floor`, `review`, `views` | no source declares them yet: the packs' stage overlay brings them |
+| `folder`, `machine`, `agent` | the project's root; `--machine`, `$BRAIN_MACHINE` or the host name; `--agent` (default `claude`), which picks the renderer, never the content (an agent without one is a parity gap) |
+
+Each part says where it came from. This is the first cut: the node's own axes, with no merge of its ancestors along
+the scope tree (the scope chain's tighten, stack and nearest, a node's `workspace:` block) — those come later under
+the same document, with another `cut`. A folder outside the registry resolves to today's session: the core and the
+packs for every project, stage `build`. The result is cached in `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json`
+with the sha256 of its inputs (the registry entry, the packs file, the engine's catalogs, the config's typologies, the
+item's props, the machine, the agent, the engine's version): `explain` reuses it while the hash holds and resolves
+again when one changes, or with `--refresh`. `--json` prints the `workspace/v1` document, a public contract
+([formats.md](formats.md#the-workspace-document)).
+
 ## A brain's labels and its own ids
 
 The engine's catalog is `src/brain/typologies.yaml` (`v: 1`). A brain renames its labels and adds its own ids in

@@ -247,6 +247,8 @@ def _registry() -> tuple[Contract, ...]:
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),
                  _schema_surface("catalogue"), "schemas/catalogue.schema.json"),
         _schema_contract("queue", "output", "brain queue --json"),
+        _schema_contract("workspace", "format", "<BRAIN_HOME>/cache/workspace/<project>[--<item>].json and brain "
+                         "workspace explain --json"),
         Contract("status", "output", "brain doctor --json (brain.status/v<N>)", _const_v("probe", "SCHEMA"),
                  _schema_surface("status"), "schemas/status.schema.json"),
         Contract("store-schema", "format", "a graph store's schema.yaml (as brain init writes it)", _none,

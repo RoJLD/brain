@@ -2106,6 +2106,18 @@ doors, roles, guards, registry keys): the engine ships `software`, `research` an
 [--apply]` plans what a project's typologies propose, never turned on silently
 ([docs/typologies.md](docs/typologies.md#typology-packs)).
 
+**The workspace.** What a session of a project gets is computed, never written (`brain.workspace`): `brain workspace
+explain [--project P] [--item I] [--agent A] [--machine M] [--refresh] [--json]` prints, at zero token, its
+typologies (an item's `props.typology` narrows the node's `lifecycle.typologies`), its stage (none declared reads as
+`build`), its profile, the active packs of `source/packs.yaml` (the core, the packs for every project, those naming
+it, and a typology pack only when its typologies meet the workspace's) and their rules, guards, procedures, MCP servers
+and gates at the stage, its standards, its definition of done, its data class floor, its folder, machine and agent,
+each with where it came from. This first cut reads the node's own axes; the ancestors' merge along the scope tree
+comes later. A folder outside the registry resolves to today's session (the core, stage build). The result is cached
+in `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` with the hash of its inputs, rebuilt when one changes; its
+`workspace/v1` document is a public contract ([docs/typologies.md](docs/typologies.md#the-workspace),
+[docs/formats.md](docs/formats.md#the-workspace-document)).
+
 **The deny list from the tree.** With `config.json` `public.deny_from_tree: true`, `public.deny.repos` gains, after the
 hand list, the name of every project whose class floor along its chain is `private` or stricter (a container's
 `classes: {floor: private}` covers its whole subtree, sub-projects, read-only projects and mounts included; a

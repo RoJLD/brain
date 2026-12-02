@@ -1,0 +1,37 @@
+{
+ "agent": {"from": "--agent; rendered by AGENTS.md and .agents/ (brain render --target agents)", "value": "cursor"},
+ "class_floor": {"from": "pack compliance, stage build", "value": "strategic"},
+ "cut": "node",
+ "data_class": {"from": "projects.yaml classes.floor (the node's own; its ancestors' floors: after 1.0)", "value": "private"},
+ "done": [
+  {"from": "the generic sentence", "id": "documented"},
+  {"from": "pack research", "id": "preregistered"}
+ ],
+ "engine": "0.9.0",
+ "folder": {"from": "projects.yaml root", "value": "/home/me/lab"},
+ "gates": [{"from": "pack research, stage build", "text": "each test pre-registered before its results are seen"}],
+ "guards": [{"from": "pack software", "id": "branches"}],
+ "inputs_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+ "item": "wi-study",
+ "machine": {"from": "$BRAIN_MACHINE", "value": "lab-2"},
+ "mcp": [{"from": "pack lab-tools", "id": "notebook"}],
+ "notes": ["typology pack software meets cli but is not taken for lab: brain typologies propose lab (TYPO-4: nothing turns on by itself)"],
+ "packs": [
+  {"from": "packs.yaml core: true (every session)", "id": "core"},
+  {"from": "packs.yaml projects [lab], typologies research", "id": "research"}
+ ],
+ "procedures": [{"from": "pack core", "id": "close-item"}],
+ "profile": {"from": "projects.yaml lifecycle.profile", "value": "research"},
+ "project": "lab",
+ "registered": true,
+ "review": {"from": "pack research, stage build", "value": "one skeptic"},
+ "rules": [
+  {"core": true, "from": "pack core", "id": "rules/global.md", "path": "/home/me/brain/source/rules/global.md"},
+  {"core": false, "from": "pack research", "id": "rules/packs/research.md", "path": "/home/me/brain/source/rules/packs/research.md"}
+ ],
+ "stage": {"from": "projects.yaml lifecycle.stage", "value": "build"},
+ "standards": [{"from": "projects.yaml standards.profiles", "id": "profile:research"}],
+ "typologies": {"from": "props.typology of wi-study (the item narrows the node, WS-2)", "value": ["research"]},
+ "v": 1,
+ "views": [{"from": "pack research", "id": "verdicts"}]
+}

@@ -284,8 +284,9 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     """Where each registered format lives in a brain (docs/formats.md), its files found there. ``template`` lives
     in a template's folder, not in a brain: the store plan reads the engine's, the rollback a newer one; ``status``
     is printed by brain doctor --json, ``docgraph`` read by brain docgraph, ``catalogue`` printed by brain catalogue
-    emit, ``notes`` (a note's front matter) lives in the notes home, ``queue`` is printed by brain queue --json: none
-    is stored (:data:`NOT_STORED`). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0)."""
+    emit, ``notes`` (a note's front matter) lives in the notes home, ``queue`` is printed by brain queue --json,
+    ``workspace`` is printed by brain workspace explain --json and cached, rebuilt at will: none is stored
+    (:data:`NOT_STORED`). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0)."""
     def found(base: Path, pattern: str) -> list[Path]:
         return sorted(base.glob(pattern)) if base.is_dir() else []
     return {"ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
@@ -297,10 +298,10 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "catalogue": [], "reference": found(root, "docs/reference.yaml"),
             "modules": found(root, "notes/graph/modules.yaml"), "notes": [],
             "personas": found(root, "notes/graph/personas.yaml"),
-            "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": []}
+            "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": []}
 
 
-NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue")
+NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace")
 
 
 def formats() -> list[tuple[str, int]]:

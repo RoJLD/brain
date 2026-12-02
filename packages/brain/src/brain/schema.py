@@ -25,7 +25,8 @@ from pathlib import Path
 
 KINDS = ("ddr", "sr", "ar")
 SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
-                     "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus")  # event: the
+                     "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
+                     "workspace")  # event: the
 # execution-time ledger and the ops error events (brain.timing); config: a personal brain's config.json
 # (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
 # a standards catalog (brain.standards); modules: an entry of a store's modules.yaml (brain.modules, brain.modulemap);
@@ -36,7 +37,9 @@ SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules
 # docs/reference.yaml, the prose of its technical reference (brain.reference, brain.arc42); notes: a note's front
 # matter in the owner's notes home (brain.knowledge); personas: a store's personas.yaml, the presets beside its
 # modules.yaml (brain.presets); queue: the queue document brain queue --json prints (brain.queue), a contract for a
-# program reading the owner's queue; focus: a line of the owner's focus ledger (brain.focus, brain focus record)
+# program reading the owner's queue; focus: a line of the owner's focus ledger (brain.focus, brain focus record);
+# workspace: what a session of a project gets with its provenance, brain workspace explain --json and its cache
+# (brain.workspace), read by the SessionStart hook
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
 
 STRICT, READ = "strict", "read"
