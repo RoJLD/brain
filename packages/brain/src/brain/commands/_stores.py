@@ -176,6 +176,7 @@ def _store_checks(project: projects.Project, root: Path, store: Path, stale: vie
     for line in ownerwaits.check_lines(store, root):   # a wait said in prose only (wi-brain-owner-waits-check)
         print(line)
     rc = _plan_checks(project, root, store, stale)
+    rc = _task_checks(project, root, store) or rc
     for line in _module_warnings(project, root, store, stale):   # every open item has its module (wi-brain-module-map)
         print(f"warning: {line}")
     for line in _docs_checks(project, root, store, stale):   # the docs to re-read (wi-brain-docs-graph)
@@ -191,6 +192,25 @@ def _store_checks(project: projects.Project, root: Path, store: Path, stale: vie
     for line in premises.check_lines(store, [p for p in (project.decision_logs or [project.decisions]) if p], root):
         print(line)
     return rc
+
+
+def _task_checks(project: projects.Project, root: Path, store: Path) -> int:
+    """The task fields of the store's tasks (brain.tasks, wi-brain-task-fields): an error (1) for a field outside its
+    grammar in strict mode (a note in read mode), a warning for an area off the project's lifecycle.areas. The
+    project's lifecycle counts only for its own stores."""
+    from .. import config, tasks, typologies
+    mine = store.resolve() in {s.resolve() for s in projects.stores_of(project)}
+    try:
+        cat = typologies.load(config.load(root))
+    except typologies.CatalogError as exc:
+        print(f"error: {exc}")
+        return 1
+    errors, warnings = tasks.check(store, cat, project.lifecycle if mine else None)
+    for line in errors:
+        print(f"error: {line}")
+    for line in warnings:
+        print(f"warning: {line}")
+    return 1 if errors else 0
 
 
 def _shared_line(project: projects.Project) -> str:

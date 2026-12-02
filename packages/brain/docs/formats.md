@@ -148,6 +148,57 @@ type, its fold and its per-store uniqueness):
   reads the store as before (it only does not resolve them); this engine reads every older store unchanged (no node
   had the prop). `brain wave rename` writes the old id there as well as in `renamed_from`, which stays the provenance.
 
+### Task fields (the store)
+
+A WorkItem or a Milestone that is its owner's task carries seven optional props (`brain.tasks`, wi-brain-task-fields,
+spec-brain-career-life 5.3; a one-way door of the store's format, decided by its ADR). They are props, so no file
+changes shape and no node type, edge type or status is added:
+
+```yaml
+- {id: wi-renew-passport, type: WorkItem, status: todo, title: "Renew the passport",
+   props: {typology: life, due: 2027-01-15, due_source: owner, scheduled: 2026-12-10, area: admin,
+           context: "@home", waiting_for: "the photo booth's prints"}}
+- {id: wi-water-plants-2026-12-07, type: WorkItem, status: todo, title: "Water the plants",
+   props: {typology: life, scheduled: 2026-12-07, every: "weekly:sun", recurs_from: wi-water-plants-2026-11-30}}
+```
+
+| Prop | Its grammar | Obsidian Tasks (Dataview fields) | RFC 5545 VTODO |
+|---|---|---|---|
+| `due` | a day `YYYY-MM-DD`, or a day and a time with its zone `YYYY-MM-DDTHH:MM[:SS]Z` or `+HH:MM` (a time without its zone is refused) | `[due:: 2027-01-15]` | `DUE;VALUE=DATE:20270115`, or `DUE:20270115T090000Z` |
+| `scheduled` | a day: when the owner plans to do it | `[scheduled:: 2026-12-10]` | no standard property: `X-BRAIN-SCHEDULED;VALUE=DATE:20261210` |
+| `start` | a day, or a day and a time with its zone: not before | `[start:: 2026-12-01]` | `DTSTART` |
+| `every` | `daily`, `weekly`, `monthly`, `yearly`; `weekly:mon[,thu...]`; `monthly:N` (1 to 31; a shorter month takes its last day); `every N days`, `weeks`, `months` or `years` | `[repeat:: every day]`, `every week on Monday, Thursday`, `every month on the 1st`, `every 3 days` | `RRULE:FREQ=DAILY`, `FREQ=WEEKLY;BYDAY=MO,TH`, `FREQ=MONTHLY;BYMONTHDAY=1`, `FREQ=DAILY;INTERVAL=3` |
+| `area` | an area id (lowercase letters, digits, `-`) | a tag, `#area/admin` | `CATEGORIES:admin` |
+| `context` | one or more `@words`, separated by spaces or commas | a tag, `#context/home` (a tag holds no `@`) | `CATEGORIES:@home` |
+| `waiting_for` | one line of free text, 200 characters at most | none: kept in the line's text | `STATUS:IN-PROCESS`, the text in `X-BRAIN-WAITING-FOR` |
+
+The item's own keys map too: its title is the line's text (`SUMMARY`); its status `todo`, `doing`, `blocked`, `done`
+and `dropped` is `- [ ]`, `- [/]`, `- [ ]` (blocked stays open), `- [x]` and `- [-]` (`NEEDS-ACTION`, `IN-PROCESS`,
+`NEEDS-ACTION`, `COMPLETED` with its `COMPLETED` time, `CANCELLED`); its priority P0 to P3 is `[priority:: highest]`,
+`high`, `medium`, `low` (`PRIORITY:1`, `3`, `5`, `7`); its id is VTODO's `UID`. An RRULE outside the subset (an
+`UNTIL`, a `COUNT`, an hourly `FREQ`, a `BYSETPOS`) has no `every`: an importer keeps the task without it and says so.
+The import and export themselves are a later item's (wi-brain-tasks-interop): this table is their contract.
+
+- **Where they are checked.** On a task: a WorkItem or a Milestone whose kinds take the owner's clause of done (the
+  `life` pack's, [typologies.md](typologies.md#the-definition-of-done-by-typology): its `props.typology`, else its
+  project's `lifecycle.typologies`), or one that carries `every`. A value outside its grammar is a note in read mode
+  and an error in strict mode (CI) of `brain check`. On any other node they are props as any other: a store that
+  used `start` or `context` with another meaning reads as it did. A project's own list of areas (LIFE-6's short
+  list) is a later item's: today an area is an id.
+- **`due` is the deadline's prop** ([gates.md](gates.md)): the forecast and the ranking read its day as before, and
+  `brain check` asks a due for its `due_source`; `brain task` writes `due_source: owner` beside the due it is given.
+- **A recurring task, once done, writes its next occurrence as a new item** (`brain task done`; no rewrite of
+  history): the same title, task fields, kinds and priority, the same `part_of` edges, `recurs_from` naming the item
+  done. Its first date of `due`, `scheduled`, `start` moves to the first day the rule gives after it that is after
+  today (a missed occurrence is skipped, never written), the others by as many days; a task with no date is scheduled
+  on the rule's first day after today. Its id is the task's, its trailing day replaced by the new one
+  (`wi-water-plants-2026-12-07`).
+- **Compatibility.** A later engine may widen a grammar (another recurrence, a field of its own): this engine notes a
+  value it does not read in read mode and keeps it, an error only in strict mode (CI); `brain task` writes none, and
+  `brain task done` refuses to write the next occurrence of a recurrence it does not read (`brain update`). An engine
+  before the fields keeps them as unknown props and reads the store as before (it only does not check them, and a
+  `due` with a time reads its day alike).
+
 ## Machine-local state: `brain.stateio`
 
 A **truth-local** file lives under `$BRAIN_HOME` on one machine, with no git behind it: losing it loses a record

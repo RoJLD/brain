@@ -44,6 +44,9 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain uninstall --apply` | installer | refuses (strict) | refuses (its own check) |
 | `brain queue apply` | actions | refuses (strict) | refuses (its own check) |
 | `brain release apply` | release | refuses (never queued: the installer needs the owner's terminal) | refuses (its own check, after the installer's plan) |
+| `brain task add` | tasks | refuses | refuses (its own check: an agent proposes a task by a pull request) |
+| `brain task done` | tasks | refuses | refuses (its own check: an agent never ticks a task) |
+| `brain task defer` | tasks | refuses | refuses (its own check: an agent never moves a task's dates) |
 | `brain release tag` | release | refuses (never queued: it needs the owner's terminal) | refuses (its own check, after its plan; `--json` too) |
 | `install.ps1 -Apply` | installer | refuses when permissions.yaml declares `installer` | not the engine's |
 | `age -d` (or `--decrypt`; `rage` too) | keys | refuses, queued (it decrypts: T05) | not the engine's |

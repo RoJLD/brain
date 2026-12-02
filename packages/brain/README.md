@@ -871,6 +871,18 @@ beside the PR), the digest's closed items, the items a lesson led to, `research_
 `pr ...`, and in its `--json` when there is one), and the journal's line that `brain item close` prints for `brain
 journal add`: `- ID STATUS (PR; evidence TEXT): outcome`. `brain item show` prints it with the other props.
 
+A task of the owner's own (an item of kind `life`, or one that recurs) carries the task fields: `due`, `scheduled`,
+`start`, `every`, `area`, `context` and `waiting_for` (`wi-brain-task-fields`; their grammar, their check by `brain
+check` and their mapping to Obsidian Tasks and VTODO are in [docs/formats.md](docs/formats.md), « Task fields »).
+`brain task` is the owner's short form, refused in an agent's session (an agent proposes a task by a pull request):
+
+```bash
+brain task add "Renew the passport" --due 2027-01-15 --area admin --context @home   # wi-renew-the-passport
+brain task add "Water the plants" --scheduled 2026-12-06 --every weekly:sun
+brain task done wi-water-plants --outcome "done"   # evidence owner; its next occurrence: wi-water-plants-2026-12-13
+brain task defer wi-renew-the-passport --to 2026-12-20   # its scheduled day; --start, --due move the others
+```
+
 Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest of the definition of done at zero
 token (brain.closing): from the PR as `gh pr view` gives it, the item closed done with the PR (after the refs its
 `props.pr` holds) and its merge's date, the PR's title as the outcome unless `--outcome`; the journal's line at the

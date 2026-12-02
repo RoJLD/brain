@@ -176,6 +176,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `usage-allow` | terminal | ask | manual | | `brain usage allow` |
 | `queue-apply` | terminal | ask | ask | | `brain queue apply` |
 | `uninstall` | terminal | manual | manual | | `brain uninstall --apply` |
+| `task-owner` | terminal | manual | manual | | `brain task add`, `brain task done`, `brain task defer` (an agent proposes a task by a pull request, never ticks, moves or drops one) |
 | `handover-root` | terminal | manual | manual | security-settings | `brain handover root` |
 | `remote-control` | harness | manual | manual | security-settings | |
 | `permission-mode` | harness | manual | manual | security-settings | |
