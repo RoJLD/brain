@@ -474,10 +474,16 @@ def add_aliases(store: Path, nid: str, names: list[str]) -> dict:
 
 
 def alias_references(store: Path, name: str, skip: str = "") -> list[str]:
-    """Where the store still names ``name`` (any case, as a whole token), but on node ``skip``: a hand-written node's
-    title or prop value (``<id> props.<key>``; a generated node's text is its source's, prose), an edge's end
-    (``<file>: <from> -> <to>``)."""
-    rx = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])", re.IGNORECASE)
+    """Where the store still names ``name`` in any spelling that resolves to it (case and separators folded, as a
+    whole token), but on node ``skip``: a hand-written node's title or prop value (``<id> props.<key>``; a generated
+    node's text is its source's, prose), an edge's end (``<file>: <from> -> <to>``). A longer name that starts with it
+    counts too (``wi-first-two`` for ``wi-first``): a refusal too many, never a dangling reference."""
+    from research_graph import aliases
+    key = aliases.fold(name)
+    rx = re.compile(rf"(?<![^\W_]){re.escape(key)}(?![^\W_])")   # bounded by what is no letter or digit
+
+    def names_it(value) -> bool:
+        return value is not None and bool(rx.search(aliases.fold(str(value))))
     out = []
     for nid, (_, node) in node_index(store, generated=False).items():
         if nid == skip:
@@ -485,17 +491,18 @@ def alias_references(store: Path, name: str, skip: str = "") -> list[str]:
         props = node.get("props") if isinstance(node.get("props"), dict) else {}
         out += [f"{nid} {where}" for where, value in [("title", node.get("title")),
                                                       *((f"props.{k}", v) for k, v in props.items())]
-                if value is not None and rx.search(str(value))]
+                if names_it(value)]
     for f in [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]:
         out += [f"{f.name}: {e.get('from')} -> {e.get('to')}" for e in load_yaml_list(f)
-                if isinstance(e, dict) and name in (e.get("from"), e.get("to"))]
+                if isinstance(e, dict) and key in (aliases.fold(str(e.get("from"))), aliases.fold(str(e.get("to"))))]
     return out
 
 
-def remove_alias(store: Path, nid: str, name: str, elsewhere: list[str] | tuple = ()) -> dict:
+def remove_alias(store: Path, nid: str, name: str, elsewhere=None) -> dict:
     """``name`` taken out of the node's props.aliases (any case and separators), refused while a reference still
-    resolves through it: the store's other nodes and edges (:func:`alias_references`) and ``elsewhere`` (what the
-    caller found outside the store: the DDRs that name it): a removed alias would break the links it protected."""
+    resolves through it: the store's other nodes and edges (:func:`alias_references`) and ``elsewhere(alias)``, the
+    alias as the node spells it (what the caller finds outside the store: the DDRs that name it): a removed alias
+    would break the links it protected."""
     from research_graph import aliases
     index = node_index(store)
     nid = canonical(store, nid, index)
@@ -505,7 +512,7 @@ def remove_alias(store: Path, nid: str, name: str, elsewhere: list[str] | tuple 
     match = [a for a in have if a == name] or [a for a in have if aliases.fold(a) == aliases.fold(name)]
     if not match:
         raise GraphError(f"{name}: not an alias of {nid}")
-    refs = alias_references(store, match[0], skip=nid) + list(elsewhere)
+    refs = alias_references(store, match[0], skip=nid) + (list(elsewhere(match[0])) if elsewhere else [])
     if refs:
         more = f" and {len(refs) - 5} more" if len(refs) > 5 else ""
         raise GraphError(f"{match[0]}: still names {nid} in {len(refs)} place(s) ({'; '.join(refs[:5])}{more}): "

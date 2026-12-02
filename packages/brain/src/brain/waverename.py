@@ -87,11 +87,17 @@ def _check_new(plan, old: str, new: str, store: Path) -> None:
         raise WaveError(f"{new}: already a node of {store}")
     taken = next((w for w in plan.waves if w != old and new in plan.former(w)), None)
     if taken:
-        raise WaveError(f"{new}: a former id of {taken} (props.renamed_from), which it still resolves to")
-    other = graph.answering(graph.node_index(store), new) - {old}
+        raise WaveError(f"{new}: a former id of {taken} (props.renamed_from or props.aliases), which it still "
+                        "resolves to")
+    index = graph.node_index(store)
+    other = graph.answering(index, new) - {old}
     if other:
         raise WaveError(f"{new}: {sorted(other)[0]} answers to this name already (its id or an alias, case and "
                         "separators folded)")
+    other = graph.answering(index, old) - {old}   # checked before anything is written: the old id becomes an alias
+    if other:
+        raise WaveError(f"{old}: {sorted(other)[0]} answers to its name too (case and separators folded), so it could "
+                        "not stay as the renamed wave's alias: give one of them an id of its own first")
 
 
 def rename(store: Path, ref: str, new: str = "", *, write: bool = False, today: str | None = None) -> Renaming:

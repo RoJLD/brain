@@ -62,7 +62,7 @@ def test_an_id_is_frozen_and_aliases_are_written_by_their_command(store, capsys)
 def test_rm_is_refused_while_a_node_an_edge_or_a_ddr_names_the_alias(store, capsys):
     root = _root(store)
     assert _run(capsys, root, "item", "alias", "add", "wi-one", "wi-first", "wi-uno")[0] == 0
-    assert _run(capsys, root, "item", "set", "wi-two", "related=wi-first, ms-x")[0] == 0
+    assert _run(capsys, root, "item", "set", "wi-two", "related=WI_First, ms-x")[0] == 0   # another spelling resolves
     rc, _, err = _run(capsys, root, "item", "alias", "rm", "wi-one", "wi-first")
     assert rc == 1 and "wi-first: still names wi-one in 1 place(s) (wi-two props.related)" in err
     assert _run(capsys, root, "item", "set", "wi-two", "related=wi-one, ms-x")[0] == 0
@@ -72,7 +72,7 @@ def test_rm_is_refused_while_a_node_an_edge_or_a_ddr_names_the_alias(store, caps
     assert rc == 1 and "work.yaml: wi-two -> wi-first" in err
     decisions.ask(root, title="Which name", question="Which name?", options=["A: a", "B: b"], why="a", at=AT,
                   items=["wi-uno"])
-    rc, _, err = _run(capsys, root, "item", "alias", "rm", "wi-one", "wi-uno")
+    rc, _, err = _run(capsys, root, "item", "alias", "rm", "wi-one", "WI_UNO")   # the DDR names it as the node does
     assert rc == 1 and "ddr-" in err and "(its links)" in err
     assert graph.node_index(store)["wi-one"][1]["props"]["aliases"] == ["wi-first", "wi-uno"]
 
@@ -92,8 +92,8 @@ def test_the_readers_resolve_an_alias_with_a_notice(store, capsys):
     assert _run(capsys, root, "item", "alias", "add", "wi-one", "wi-first")[0] == 0
     assert _run(capsys, root, "item", "alias", "add", "spec-x", "spec-ex")[0] == 0
     rc, out, err = _run(capsys, root, "item", "show", "WI-FIRST")
-    assert rc == 0 and out.startswith("wi-one  [WorkItem todo]") and "aliases: [" not in err
-    assert "note: 'WI-FIRST' is an alias of 'wi-one', the node's id (frozen): read as wi-one" in err
+    assert rc == 0 and out.startswith("wi-one  [WorkItem todo]")
+    assert err.count("note: 'WI-FIRST' is an alias of 'wi-one', the node's id (frozen): read as wi-one") == 1
     rc, out, err = _run(capsys, root, "adr", "show", "wi-first")
     assert rc == 0 and out.startswith("wi-one [WorkItem]: decided by 1 ADR(s)") and "is an alias of 'wi-one'" in err
     rc, out, err = _run(capsys, root, "spec", "show", "spec-ex", "--section", "2")

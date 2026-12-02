@@ -63,9 +63,10 @@ def holders(g: nx.DiGraph) -> dict[str, set[str]]:
     return out
 
 
-def answering(g: nx.DiGraph, ref: str) -> str | None:
-    """The one node of the store whose folded id or alias is ``ref`` folded; None when none or two are."""
-    found = holders(g).get(fold(ref)) or set()
+def answering(g: nx.DiGraph, ref: str, index: Mapping[str, set[str]] | None = None) -> str | None:
+    """The one node of the store whose folded id or alias is ``ref`` folded; None when none or two are. ``index``:
+    :func:`holders` of ``g`` when the caller has it (asked once per name otherwise)."""
+    found = (holders(g) if index is None else index).get(fold(ref)) or set()
     return next(iter(found)) if len(found) == 1 else None
 
 
@@ -78,9 +79,17 @@ def notice(ref: str, nid: str, doing: str = "read as") -> str:
     return f"note: {ref!r} is an alias of {nid!r}, the node's id (frozen): {doing} {nid}"
 
 
-def hint(g: nx.DiGraph, ref: str) -> str:
-    """For an unknown id an edge names: `` (an alias of X: an edge names the id)`` when ``ref`` resolves, else ''."""
-    nid = None if ref in g else answering(g, ref)
+def hint(g: nx.DiGraph, ref: str, memo: dict | None = None) -> str:
+    """For an unknown id an edge names: `` (an alias of X: an edge names the id)`` when ``ref`` resolves, else ''.
+    ``memo``: a dict the caller keeps for one load, where :func:`holders` is built once for all its unknown ends."""
+    if ref in g:
+        return ""
+    index = None
+    if memo is not None:
+        if "holders" not in memo:
+            memo["holders"] = holders(g)
+        index = memo["holders"]
+    nid = answering(g, ref, index)
     return f" (an alias of {nid!r}: an edge names the id)" if nid else ""
 
 

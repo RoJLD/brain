@@ -401,8 +401,8 @@ def cmd_alias(args, root: Path) -> int:
         if args.alias_cmd == "add":
             node = graph.add_aliases(store, args.id, args.names)
         else:
-            ddrs = [f"{d['id']} (its links)" for d in reads.ddrs_naming(root, args.name)]
-            node = graph.remove_alias(store, args.id, args.name, ddrs)
+            node = graph.remove_alias(store, args.id, args.name,   # the DDRs naming the alias as the node spells it
+                                      lambda alias: [f"{d['id']} (its links)" for d in reads.ddrs_naming(root, alias)])
     except graph.GraphError as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1

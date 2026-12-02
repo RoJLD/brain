@@ -58,12 +58,14 @@ def _foreign_node(g: nx.DiGraph, nid: str, entry: Mapping | str) -> None:
                **{FOREIGN: str(info.get("store") or "another store")})
 
 
-def _edge_problems(s, d, et, schema: Schema, seen: set[str], foreign: Mapping, g: nx.DiGraph) -> list[str]:
+def _edge_problems(s, d, et, schema: Schema, seen: set[str], foreign: Mapping, g: nx.DiGraph,
+                   memo: dict) -> list[str]:
     """What is wrong with one edge: its type, an end neither the store nor ``foreign`` holds (an alias's says which
-    id to write: an edge names ids, research_graph.aliases), no end of the store's."""
+    id to write: an edge names ids, research_graph.aliases; ``memo`` keeps its index for the load), no end of the
+    store's."""
     out = [] if et in schema.edge_types else [f"edge {s}->{d}: unknown type {et!r}"]
     ends = (("source", s), ("target", d))
-    out += [f"edge {s}->{d}: unknown {end} {nid!r}{aliases.hint(g, str(nid))}" for end, nid in ends
+    out += [f"edge {s}->{d}: unknown {end} {nid!r}{aliases.hint(g, str(nid), memo)}" for end, nid in ends
             if nid not in seen and nid not in foreign]
     if not out and s not in seen and d not in seen:
         out.append(f"edge {s}->{d}: both ends are other stores' nodes (an edge belongs to the store of one)")
@@ -74,12 +76,13 @@ def _add_edges(g: nx.DiGraph, raw_edges: list, schema: Schema, seen: set[str], f
                errors: list[str]) -> None:
     """The store's edges into ``g``. An endpoint the store does not hold is refused as unknown, unless ``foreign``
     holds it (another store's node: added once, see :func:`_foreign_node`); one end at least is the store's own."""
+    memo: dict = {}   # the alias index, built once on the first unknown end (aliases.hint)
     for re_ in raw_edges:
         if not isinstance(re_, dict):
             errors.append(f"edge entry is not a mapping: {re_!r}")
             continue
         s, d, et = re_.get("from"), re_.get("to"), re_.get("type")
-        problems = _edge_problems(s, d, et, schema, seen, foreign, g)
+        problems = _edge_problems(s, d, et, schema, seen, foreign, g, memo)
         missing = [f"{end} {nid!r}" for end, nid in (("source", s), ("target", d)) if nid not in seen
                    and nid not in foreign]
         if premises.is_premise(et) and et in schema.edge_types and problems and missing:
