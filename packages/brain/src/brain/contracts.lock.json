@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "93a3017b9dc39bff",
+   "digest": "c943d72dfc6d6414",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -325,7 +325,9 @@
     "wave placements": "--all --json --project <ids>",
     "wave plan": "--at-once --hot --include-merged --json --no-merged --project --workers <version>",
     "wave propose": "--against --all --at-once --from --items --json --no-merged --points --project --waves",
-    "wave rename": "--project --write <new> <wave>"
+    "wave rename": "--project --write <new> <wave>",
+    "workspace": "",
+    "workspace explain": "--agent --item --json --machine --project --refresh"
    },
    "v": null,
    "where": "brain's commands, their positionals and flags"
@@ -710,6 +712,13 @@
    },
    "v": null,
    "where": "a template's template.yaml"
+  },
+  "workspace": {
+   "digest": "62d1403f3eba87c9",
+   "kind": "format",
+   "schema": "schemas/workspace.schema.json",
+   "v": 1,
+   "where": "<BRAIN_HOME>/cache/workspace/<project>[--<item>].json and brain workspace explain --json"
   }
  },
  "v": 1

@@ -105,6 +105,8 @@ SCHEMAS = {
     "personas": (f"{SRC}/schemas/personas.schema.json",),   # a store's personas.yaml, its presets (brain.presets)
     "queue": (f"{SRC}/schemas/queue.schema.json",),   # the queue document brain queue --json prints (brain.queue)
     "focus": (f"{SRC}/schemas/focus.schema.json",),   # a line of the owner's focus ledger (brain.focus)
+    # the workspace document, brain workspace explain --json and its cache (brain.workspace)
+    "workspace": (f"{SRC}/schemas/workspace.schema.json",),
     "packs": (f"{SRC}/templates/generic/packs.yaml",),
     "projects": (f"{SRC}/templates/generic/projects.yaml",),
     "template": (f"{SRC}/templates/generic/template.yaml",
