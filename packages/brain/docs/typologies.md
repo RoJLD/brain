@@ -63,7 +63,9 @@ not its brain took the pack, so no clause is dropped by a pack not yet applied.
 task, never ticks one (spec-brain-career-life 5.7). `brain item close` refuses it, done or dropped, in an agent's
 session (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `BRAIN_AGENT_SESSION` set; under config.json
 `guards.gestures_session_markers`, any of the session's markers: `brain.gestures.agent_session`). An agent closes
-what is its own with its own evidence (a PR, a document, a DDR), never the owner's word.
+what is its own with its own evidence (a PR, a document, a DDR), never the owner's word, and does not drop
+an item that takes the owner's clause. The writers that close on a PR alone, `brain close ID --pr --write` and `brain
+wave close-merged --write`, leave such an item open and say so in their plan (`left to its owner`).
 
 ## Typology packs
 

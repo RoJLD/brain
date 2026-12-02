@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from .. import closing, features, graph, notes, paths
+from .. import closing, features, graph, notes, paths, projects
 from ._common import _print_json, _project, _repos, _store
 
 ORDER = 22   # its place in brain --help's list of commands (brain.commands)
@@ -59,7 +59,10 @@ def cmd_close(args, root: Path) -> int:
     store = _store(args, root)
     try:
         pr = closing.read_pr(name, repo_dir, number)
-        p = closing.plan(store, args.id, pr, repo_dir, outcome=args.outcome or "", do_tidy=not args.no_tidy)
+        project = _project(args, root)
+        own = store.resolve() in {s.resolve() for s in projects.stores_of(project)}
+        p = closing.plan(store, args.id, pr, repo_dir, outcome=args.outcome or "", do_tidy=not args.no_tidy,
+                         lifecycle=project.lifecycle if own else None)
     except (closing.CloseError, graph.GraphError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1

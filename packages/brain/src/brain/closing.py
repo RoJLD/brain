@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from . import closemerged, features, graph, milestones, notes, tidy
+from . import closemerged, features, graph, milestones, notes, tidy, typologies
 
 REF = re.compile(r"^\s*(?:(?P<repo>[\w.-]+)\s+)?#?(?P<n>\d+)\s*$")
 OPEN = ("todo", "doing", "blocked", "pending")   # an open member keeps its milestone from being reached
@@ -90,15 +90,16 @@ class Plan:
     tidy: tidy.RepoPlan | None = None
     tidy_note: str = ""
     problems: list[str] = field(default_factory=list)        # what refuses --write
+    owner: str = ""          # why a PR does not close it: the owner's clause (a life item), '' when none
 
     @property
     def closes(self) -> bool:
-        return self.status in OPEN
+        return self.status in OPEN and not self.owner
 
     def as_dict(self) -> dict:
         steps = [{"kind": s.kind, "target": s.target, "remove": s.remove, "why": s.why}
                  for s in (self.tidy.steps if self.tidy else [])]
-        return {"item": self.item, "status": self.status, "close": self.closes,
+        return {"item": self.item, "status": self.status, "close": self.closes, "owner": self.owner,
                 "pr": {"ref": self.pr.ref, "title": self.pr.title, "state": self.pr.state,
                        "merged": self.pr.merged_at, "head": self.pr.head},
                 "refs": self.refs, "outcome": self.outcome, "journal": self.line,
@@ -146,13 +147,17 @@ def read_pr(repo: str, repo_dir: Path, number: int, fetch=None) -> PR:
 
 
 def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str = "",
-         do_tidy: bool = True) -> Plan:
-    """What ``brain close`` does for ``item`` closed by ``pr`` (merged), the graph at ``store``."""
+         do_tidy: bool = True, lifecycle=None) -> Plan:
+    """What ``brain close`` does for ``item`` closed by ``pr`` (merged), the graph at ``store``; ``lifecycle``, its
+    project's when the store is that project's own. An item that takes the owner's clause (a life item) is left open
+    with a note: the rest (features, tidy) still runs."""
     index = graph.node_index(store, generated=False)
     node = index.get(item, (None, {}))[1] or {}
     p = Plan(item, str(node.get("status") or ""), pr)
     p.problems = _problems(item, node, pr)
     props = node.get("props") or {}
+    mark = typologies.owner_clause(props, lifecycle) if node and p.status in OPEN else None
+    p.owner = typologies.owner_note(item, mark) if mark else ""
     have = [x.strip() for x in str(props.get("pr") or "").split(",") if x.strip()]
     p.refs = ", ".join(dict.fromkeys([*have, pr.ref]))
     p.outcome = " ".join((outcome or pr.title).split())
@@ -298,6 +303,8 @@ def _plan_lines(p: Plan) -> list[str]:
     if p.closes:
         lines.append(f"to close: {p.item} --pr \"{p.refs}\" --outcome \"{p.outcome}\" ({p.pr.day or 'not merged'})")
         lines.append(f"journal: {p.line}")
+    elif p.owner:
+        lines.append(f"left to its owner: {p.owner}")
     elif p.status:
         lines.append(f"already {p.status}: {p.item} (left as it is; no journal line)")
     lines += [f"feature: {f} {old} -> {new}" for f, old, new in p.features]

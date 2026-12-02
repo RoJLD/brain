@@ -125,7 +125,8 @@ def _clauses_of(args, root: Path, store: Path) -> tuple[list[typologies.Clause],
 
 def _close_refused(args, root: Path, store: Path) -> str:
     """Why ``brain item close`` refuses: neither --pr nor --evidence; ``--evidence owner`` in an agent's session (the
-    owner's own mark, wi-brain-life-typology); a done item that takes a clause whose evidence this engine does not know
+    owner's own mark, wi-brain-life-typology); an item that takes an owner clause dropped in an agent's session; a done
+    item that takes a clause whose evidence this engine does not know
     (a writer stays strict, GP-1: --pr or --evidence may not prove it); a done item that takes an owner clause without
     ``--evidence owner`` (a PR does not prove it), or a PR clause without --pr. "" when it closes."""
     if not args.pr and not _evidence(args):
@@ -135,8 +136,11 @@ def _close_refused(args, root: Path, store: Path) -> str:
     if marker:
         return (f"{args.id}: --evidence {typologies.OWNER} is the owner's own mark, given in their own terminal: "
                 f"refused in an agent's session ({marker} is set); an agent proposes, the owner closes")
-    if args.status != "done":
-        return ""
+    if args.status != "done":   # dropped: an agent's session never drops the owner's item (a life goal, a task)
+        var = gestures.agent_session()
+        mine = [c for c in _clauses_of(args, root, store)[0] if c.evidence == typologies.OWNER] if var else []
+        return (f"{args.id}: its {mine[0].typology} clause « {mine[0].text} »: an agent's session does not drop it "
+                f"({var} is set); an agent proposes, the owner drops it in their own terminal") if mine else ""
     clauses, typs, source, why = _clauses_of(args, root, store)
     later = [c for c in clauses if not c.known()]
     if later:

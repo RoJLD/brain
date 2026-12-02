@@ -346,6 +346,20 @@ def requires(cat: Catalog, typs) -> list[Clause]:
     return [c for c in item_clauses(cat, typs) if c.evidence]
 
 
+def owner_clause(props: dict | None, lifecycle=None, cat: Catalog | None = None) -> Clause | None:
+    """The clause of done whose evidence is the owner's mark (:data:`OWNER`) that an item of ``props`` takes, by its
+    ``props.typology`` else ``lifecycle``'s typologies; None when it takes none. The writers that close an item on a
+    PR alone (brain close, brain wave close-merged) leave such an item to its owner (wi-brain-life-typology)."""
+    typs, _ = item_typologies(props, lifecycle)
+    return next((c for c in item_clauses(cat or engine(), typs) if c.evidence == OWNER), None)
+
+
+def owner_note(item: str, clause: Clause) -> str:
+    """Why a writer that closes on a PR leaves ``item`` open: its owner's clause, and the owner's command."""
+    return (f"{item}: its {clause.typology} clause « {clause.text} »: a PR does not close it; its owner does, in their "
+            f"own terminal (brain item close {item} --evidence {OWNER})")
+
+
 def describe(cat: Catalog, lang: str = "en") -> dict:
     """The catalog with stable keys: what ``brain typologies --json`` prints."""
     def one(t: Typology) -> dict:

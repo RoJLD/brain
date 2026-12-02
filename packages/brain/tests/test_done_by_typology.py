@@ -193,10 +193,14 @@ def test_an_agents_session_never_gives_the_owners_mark(brain, capsys, monkeypatc
         err = capsys.readouterr().err
         assert "refused in an agent's session" in err and f"{var} is set" in err
     assert graph.node_index(brain.store)["wi-one"][1]["status"] not in ("done", "dropped")
-    # its own evidence, never the owner's mark, closes what any kind closes so
-    assert _close(brain, "wi-one", "--status", "dropped", "--evidence", "superseded by wi-two") == 0
+    # nor drops the owner's item with its own evidence (an agent proposes, never drops a goal)
+    assert _close(brain, "wi-one", "--status", "dropped", "--evidence", "superseded by wi-two") == 2
+    assert "an agent's session does not drop it" in capsys.readouterr().err
+    # another kind's item it closes and drops with its own evidence, as before
     graph.set_item(brain.store, "wi-two", ["typology=strategy"])
-    assert _close(brain, "wi-two", "--evidence", "the memo v3") == 0
+    assert _close(brain, "wi-two", "--status", "dropped", "--evidence", "superseded") == 0
+    monkeypatch.delenv(var)
+    assert _close(brain, "wi-one", "--status", "dropped", "--evidence", "no longer wanted") == 0   # the owner's
 
 
 def test_brain_item_clauses_names_the_owners_mark(brain, capsys):
@@ -207,3 +211,19 @@ def test_brain_item_clauses_names_the_owners_mark(brain, capsys):
     assert "(brain item close --evidence owner, the owner's)" in out
     assert cli.main(["--root", str(brain.root), "item", "clauses", "wi-one", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["requires"] == ["owner"]
+
+
+def test_the_writers_that_close_on_a_pr_leave_a_life_item_to_its_owner(brain):
+    """brain close --pr --write and brain wave close-merged --write: a PR does not close an item that takes the owner's
+    clause; their plans leave it open, with why (the owner closes it with --evidence owner)."""
+    from brain import closemerged, closing
+    pr = closing.PR("demo", 5, "a PR that touches wi-one", state="MERGED", merged_at="2026-12-01T10:00:00Z")
+    p = closing.plan(brain.store, "wi-one", pr, None, do_tidy=False, lifecycle={"typologies": ["life"]})
+    assert not p.closes and "brain item close wi-one --evidence owner" in p.owner
+    assert any(line.startswith("left to its owner: wi-one") for line in closing._plan_lines(p))
+    assert closing.plan(brain.store, "wi-one", pr, None, do_tidy=False, lifecycle={"typologies": ["strategy"]}).closes
+    graph.set_item(brain.store, "wi-two", ["typology=career"])   # its own kind, whatever the project's
+    assert closing.plan(brain.store, "wi-two", pr, None, do_tidy=False).owner
+    out = closemerged.Plan("0.9.0", "wave-x", to_close={"wi-two": [], "wi-one": []})
+    assert "owner" in out.as_dict()
+

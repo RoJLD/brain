@@ -270,7 +270,10 @@ def _close_merged(args, root: Path, store: Path) -> int:
         print("brain wave close-merged: no repo to read (--repo-dir D, or the project's repos)", file=sys.stderr)
         return 1
     try:
-        p = closemerged.plan(store, repos, args.version, args.since or "", args.until or "", root)
+        project = _project(args, root)
+        own = store.resolve() in {s.resolve() for s in projects.stores_of(project)}
+        p = closemerged.plan(store, repos, args.version, args.since or "", args.until or "", root,
+                             lifecycle=project.lifecycle if own else None)
     except closemerged.CloseError as exc:
         print(f"brain wave close-merged: {exc}", file=sys.stderr)
         return 1
