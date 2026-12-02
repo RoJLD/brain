@@ -816,7 +816,7 @@ def _check_read_only(where: str, entry: dict) -> list[str]:
     errors = []
     extra = sorted(set(map(str, entry)) - READ_ONLY_KEYS)
     if extra:
-        errors.append(f"{where}: a read-only project holds title, access, parent, classes, its names and lineage only, not "
+        errors.append(f"{where}: a read-only project holds title, access, parent and classes only, not "
                       f"{', '.join(extra)} (each is a way to write or read into it)")
     if "title" in entry and not isinstance(entry["title"], str):
         errors.append(f"{where}: title is a string")
