@@ -161,7 +161,9 @@ jobs:
     # The release preview (wi-brain-release-preview; docs/release.md, « The release preview »): on every PR, the version
     # policy applied as if the next release were a patch of the last tag. It says whether that release would be a minor
     # one (a registered schema that moved, a pending Upgrade step beyond the standard ones) and which reasons this PR
-    # carries, in the job's summary. Advisory: it never fails the PR. Standard library only: nothing to install.
+    # carries, in the job's summary; from a tag 1.0.0 on, by « After 1.0 »: a minor or a major
+    # (wi-brain-release-preview-after-1-0). Advisory: it never fails the PR. The standard library and PyYAML, which
+    # brain.schemadiff reads a store's schema.yaml with after 1.0 (without it, a schema.yaml change errs towards a major).
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -172,6 +174,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: pip install pyyaml
       - name: Would the next release be a patch?
         run: python packages/brain/installer/release_check.py --preview --base "origin/${{ github.base_ref }}"
 
