@@ -2118,7 +2118,9 @@ each with where it came from. This first cut reads the node's own axes; the ance
 comes later. A folder outside the registry resolves to today's session (the core, stage build). The result is cached
 in `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` with the hash of its inputs, rebuilt when one changes; its
 `workspace/v1` document is a public contract ([docs/typologies.md](docs/typologies.md#the-workspace),
-[docs/formats.md](docs/formats.md#the-workspace-document)).
+[docs/formats.md](docs/formats.md#the-workspace-document)). At session start and subagent start, the `workspace.sh`
+hook injects one banner line and only the active packs' rule deltas (the core's stay `inject-rules.sh`'s), each pack's
+within 40 lines, which `brain lint rules` counts; nothing outside a registered project.
 
 **The deny list from the tree.** With `config.json` `public.deny_from_tree: true`, `public.deny.repos` gains, after the
 hand list, the name of every project whose class floor along its chain is `private` or stricter (a container's

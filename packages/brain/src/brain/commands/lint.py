@@ -17,7 +17,8 @@ USAGE_ORDER = 320   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain lint rules [--project P | --all] [--json] [--propose [--max N] [--dry-run]]
                  at zero token: the tokens injected per session (global rules against the 10,000-character hook cap,
-                 CLAUDE.md files, memory index, skill descriptions), duplicates between rule files, procedures
+                 CLAUDE.md files, memory index, skill descriptions, each active pack's rules delta against its
+                 line budget, brain.workspace), duplicates between rule files, procedures
                  (script candidates), rules a hook could check (guard candidates), the hard-rule ratio (enforced_by);
                  --propose files one DDR per candidate rule or pair, at most N (8) rules-lint DDRs pending at once;
                  exit 1 when the injected rules pass the hook cap

@@ -209,6 +209,18 @@ item's props, the machine, the agent, the engine's version): `explain` reuses it
 again when one changes, or with `--refresh`. `--json` prints the `workspace/v1` document, a public contract
 ([formats.md](formats.md#the-workspace-document)).
 
+**At session start** (`wi-brain-workspace-session-start`): the plugin's `workspace.sh` hook, run after
+`inject-rules.sh` on SessionStart and SubagentStart, finds the session's registered project (the deepest whose root
+or one of its repos holds the session's folder, or the main checkout of its worktree), reads its cached workspace
+(resolved again when an input changed) and injects one banner line (`workspace: demo · cli · build · packs core,
+software`) and only the active packs' rule deltas: the rules files of the packs other than the core (whose rules
+`inject-rules.sh` injects), each pack's at most 40 lines (`brain.workspace.PACK_RULE_LINES`), the rest cut with a
+line that says how many, a file two packs name injected once, and the whole cut at the hook's 10,000-character cap
+with a line that says so. `brain lint rules` lists each pack's delta (`pack` rows: its lines against its budget,
+`OVER` past it, the rules files it cannot read) and the packs' total against the cap (exit 1 past it). Outside every registered project it injects nothing, and a plugin copy ahead of its engine (no
+`brain.workspace`) injects nothing rather than a wrong workspace. The guards do not switch on or off by the
+workspace: it carries the packs' `guards` part, and a workspace only adds or tightens (spec-brain-workspaces 2.3).
+
 ## A brain's labels and its own ids
 
 The engine's catalog is `src/brain/typologies.yaml` (`v: 1`). A brain renames its labels and adds its own ids in
