@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "c943d72dfc6d6414",
+   "digest": "b99169c622438a64",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -287,6 +287,10 @@
     "standards show": "--json --project <id>",
     "status": "--all --json --project --quick --scope",
     "sync": "--all --force --offline --project",
+    "task": "",
+    "task add": "--area --context --due --every --id --json --milestone --priority --project --scheduled --start --waiting-for <title>",
+    "task defer": "--due --json --project --start --to <id>",
+    "task done": "--json --outcome --project <id>",
     "telemetry": "",
     "telemetry status": "--dir --json --stale-hours --timeout --url",
     "telemetry summary": "--days --dir --json --session --top",

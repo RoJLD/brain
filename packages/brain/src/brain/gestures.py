@@ -99,6 +99,9 @@ GESTURES: tuple[Gesture, ...] = (
             guard="strict"),
     Gesture(("queue", "apply"), "actions", "it runs an action the owner queued as theirs", guard="strict"),
     Gesture(("release", "tag"), "release", "it signs a release tag with the owner's key and pushes it"),
+    Gesture(("task", "add"), "tasks", "it writes a task of the owner's (an agent proposes one by a pull request)"),
+    Gesture(("task", "done"), "tasks", "it marks a task done with the owner's evidence (an agent never ticks one)"),
+    Gesture(("task", "defer"), "tasks", "it moves a task's dates (an agent never moves one)"),
     Gesture(("release", "apply"), "release", "it runs the brain's installer with -Apply: the machine's settings, "
             "hooks and engine"),
     Gesture((), "installer", "it writes the machine's settings, hooks and scheduled tasks", flags=("-Apply",),
@@ -215,6 +218,10 @@ CATALOGUE: tuple[Automation, ...] = (
                ("the action's exact command, shown, confirmed by the owner",), commands=("brain queue apply",)),
     Automation("uninstall", "remove the brain from this machine", "terminal", "manual", "manual",
                commands=("brain uninstall --apply",), note="not recurring: always typed"),
+    Automation("task-owner", "add, close or move a task of the owner's (brain task)", "terminal", "manual", "manual",
+               commands=("brain task add", "brain task done", "brain task defer"),
+               note="an agent proposes a task by a pull request, never ticks, moves or drops one "
+                    "(wi-brain-task-fields)"),
     # The floor (AUTO-1): shown locked, refused above manual whatever config.json says
     Automation("handover-root", "mark a coordinators' chain root", "terminal", "manual", "manual",
                floor="security-settings", commands=("brain handover root",),

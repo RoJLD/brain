@@ -156,7 +156,19 @@ OWN = {
     "brain queue apply": lambda env: detail.refused(env),
     "brain release tag": lambda env: detail.refused(env),   # brain.releasetag.main, after its plan
     "brain release apply": lambda env: detail.refused(env),   # brain.releaseapply.main, after the installer's plan
+    "brain task add": lambda env: _task(env),   # brain.commands.task.run, before it reads the store
+    "brain task done": lambda env: _task(env),
+    "brain task defer": lambda env: _task(env),
 }
+
+
+def _task(env):
+    with pytest.MonkeyPatch.context() as mp:
+        for var in gestures.AGENT_ENV:
+            mp.delenv(var, raising=False)
+        for k, v in env.items():
+            mp.setenv(k, v)
+        return gestures.agent_session()
 
 
 def _vault(env, what):
