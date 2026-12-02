@@ -724,7 +724,7 @@ def private_terms(cfg: config.Config) -> list[str]:
     terms: dict[str, str] = {}
     for name in private_nodes(tree):
         node = tree.nodes[name]
-        kept = projectids.tombstone_repo_names(node.data) if node.kind == "tombstone" else []   # names, never paths
+        kept = projectids.tombstone_repo_names(node.data, folders=True) if node.kind == "tombstone" else []   # names, never paths
         for t in [name, *projectids.other_names(node.data), *_repo_terms(every.get(name)), *kept]:
             terms.setdefault(t.lower(), t)
     return sorted((t for k, t in terms.items() if len(t) >= 2 and k not in public), key=str.lower)

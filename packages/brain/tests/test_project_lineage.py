@@ -124,6 +124,13 @@ def test_a_merge_chain_that_loops_is_refused(brain):
           "a-two: {status: merged, lineage: [{merged_into: a-one, at: 2026-12-03}]}\n")
     errors, _ = _check(brain.root)
     assert any("merged_into loops (a-one -> a-two -> a-one)" in e for e in errors), errors
+    assert len([e for e in errors if "merged_into loops" in e]) == 1   # one loop, one error
+
+
+def test_a_mount_or_a_notes_home_is_never_read_for_lineage(brain):
+    brain("alpha: {root: .}\nnotes: {kind: knowledge, root: ../notes, lineage: [{merged_into: nowhere}]}\n")
+    errors, _ = _check(brain.root)
+    assert not [e for e in errors if "lineage event" in e], errors   # its unknown key is brain.projects' to refuse
 
 
 # --- --project on a tombstone ---
@@ -165,9 +172,10 @@ def test_a_retired_private_projects_repo_names_stay_denied_and_unguarded(brain, 
             "public": {"deny": {"people": ["Ada"]}, "derive": ["projects"], "deny_from_tree": True}}
     (brain.root / config.FILE).write_text(json.dumps(data), encoding="utf-8")
     cfg = config.load(brain.root)
-    assert "lab-code" in scopes.private_terms(cfg)
+    brain(LAB.replace("parent: orchard", "parent: acme").replace("path: ../lab-code", "path: ../Lab-Folder"))
+    assert {"lab-code", "Lab-Folder"} <= set(scopes.private_terms(cfg))   # its name and its folder, as repos_of
     from brain import denylist
-    assert "lab-code" in denylist._projects(cfg)
+    assert {"lab-code", "Lab-Folder"} <= set(denylist._projects(cfg))
     assert not any(p.name == "old-lab" for p in projects.guarded())   # names, never a path a guard protects
     assert projectids.tombstone_repo_names({"repos": ["../x/Other-Code/", {"path": "y", "name": "named"}, 3]}) == \
         ["Other-Code", "named"]
@@ -232,6 +240,15 @@ def test_brain_sync_and_check_run_the_projects_graph(brain, capsys, monkeypatch)
     assert projectnodes.stale(brain.root, brain.store) == []
     brain(LAB + "seeds: {root: ../seeds}\n")
     assert projectnodes.stale(brain.root, brain.store) == ["nodes/_generated_projects.yaml"]
+
+
+def test_a_newer_brains_status_is_an_archived_node(brain):
+    """A tombstone status this engine does not know (a note) never writes a node status the schema refuses."""
+    _opt_in(brain.store)
+    brain(LAB + "later: {status: frozen-solid}\n")
+    by = {n["id"]: n for n in projectnodes.derive(brain.root, brain.store)[0]}
+    assert by["project-later"]["status"] == "archived"
+    assert by["project-later"]["props"]["status_declared"] == "frozen-solid"
 
 
 def test_only_the_declared_edge_types_are_written(brain):

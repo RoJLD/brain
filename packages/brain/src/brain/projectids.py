@@ -236,17 +236,23 @@ def lineage_check(registry: dict) -> tuple[list[str], list[str]]:
     warning, the Project nodes take the union)."""
     errors: list[str] = []
     warnings: list[str] = []
+    from . import projects   # here: brain.projects imports this module
     ids = {str(n) for n, e in registry.items() if e is None or isinstance(e, dict)}
     for nid, entry in registry.items():
         if not isinstance(entry, dict) or ("lineage" not in entry and not is_tombstone(entry)):
             continue
+        if projects.is_mount(entry) or projects.is_knowledge(entry):   # no lineage: brain.projects refuses the key
+            continue
         e, w = lineage_errors(f"project {nid}", str(nid), entry, ids)
         errors += e
         warnings += w
+    loops: set[frozenset] = set()
     for nid, entry in registry.items():
         if isinstance(entry, dict) and status(entry) == "merged" and merged_into(entry):
             live, chain = successor(str(nid), registry)
-            if not live and chain[-1] in chain[:-1]:
+            cycle = frozenset(chain[chain.index(chain[-1]):]) if not live and chain[-1] in chain[:-1] else None
+            if cycle and cycle not in loops:   # one error per loop, not per member
+                loops.add(cycle)
                 errors.append(f"project {nid}: merged_into loops ({' -> '.join(chain)}): a merge ends on a live "
                               "project")
     into = {(str(a), b) for a, e in registry.items() for ev in lineage(e) for b in targets(ev, "split_into")}
@@ -407,9 +413,10 @@ def tombstone_errors(where: str, entry: dict) -> list[str]:
     return errors
 
 
-def tombstone_repo_names(entry) -> list[str]:
-    """The names of the repos a tombstone spanned, as its ``repos:`` declared them (an entry's ``name``, else its
-    path's last folder), never resolved on disk: the deny feed and its Project node read them."""
+def tombstone_repo_names(entry, folders: bool = False) -> list[str]:
+    """The names of the repos an entry's ``repos:`` declares (an entry's ``name``, else its path's last folder),
+    never resolved on disk: its Project node reads them. ``folders``: each path's last folder too, beside its name
+    (the deny feeds: a private repo's folder is as private as its name, as brain.projects.repos_of gives both)."""
     out: list[str] = []
     declared = entry.get("repos") if isinstance(entry, dict) else None
     for e in declared if isinstance(declared, list) else []:
@@ -418,9 +425,10 @@ def tombstone_repo_names(entry) -> list[str]:
             continue
         name = e.get("name") if isinstance(e.get("name"), str) and e.get("name") else None
         path = e.get("path") if isinstance(e.get("path"), str) else ""
-        name = name or Path(path.replace("\\", "/").rstrip("/")).name
-        if name and name not in out:
-            out.append(name)
+        folder = Path(path.replace("\\", "/").rstrip("/")).name
+        for t in ([name or folder] + ([folder] if folders else [])):
+            if t and t not in out:
+                out.append(t)
     return out
 
 

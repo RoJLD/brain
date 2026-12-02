@@ -90,6 +90,9 @@ def derive(root: Path, store: Path) -> tuple[list[dict], list[dict]]:
         me = node_id(nid)
         st = projectids.status(entry) if n.kind == "tombstone" else n.status
         props: dict = {"kind": n.kind}
+        if st not in projectids.STATUSES:   # a newer brain's status (a note): archived, as declared in a prop
+            props["status_declared"] = st
+            st = "archived"
         if n.kind == "container" and n.type:
             props["scope_type"] = n.type
         if projectids.label(entry):
