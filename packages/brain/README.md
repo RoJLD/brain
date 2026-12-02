@@ -736,8 +736,9 @@ must be that release, and a store's first wave names it); `brain wave rename WAV
 `wave-X.Y.Z` once (default `wave-sN`): the YAML values that name it (its id, the edges' `from` and `to`, `carried_to`,
 `carried_via`) in the store's node and edge files, the generated ones too so that the store loads before `brain sync`
 (a comment or a free text is left), a default title « Wave X.Y.Z » made « Wave sN », a pending wave's `props.release`
-dropped (its release computed from then on), the old id kept in `props.renamed_from`, where it still resolves (the
-append-only logs keep naming it; a NEW that is another wave's former id is refused); and `brain wave import [--from X.Y.Z] [--write]` turns the items' free-text `props.wave` into waves: one per
+dropped (its release computed from then on), the old id kept in `props.renamed_from` (the provenance) and
+`props.aliases` (the node aliases below), where it still resolves (the append-only logs keep naming it; a NEW that is
+another wave's former id, or a name another node answers to, is refused); and `brain wave import [--from X.Y.Z] [--write]` turns the items' free-text `props.wave` into waves: one per
 release a value names (`0.2.9 (decided ...)` is 0.2.9) from `--from` on, the earlier releases (already tagged) listed
 and left out, the other values (letters, free text) listed for the owner to place.
 
@@ -1967,6 +1968,24 @@ folder) while the project's graph names a repo no registered one answers to (`co
 of a clone in another folder. A node id's slug (`wi-<slug>-...`) says where it was born, never where it lives: no
 command reads a project from an id. The keys need brain 0.6.0 on every machine: an older brain notes them as unknown
 (CI refuses them) and reads a tombstone as a project at the registry's folder.
+
+### Node aliases: a graph node's other names
+
+The same doctrine on a store's nodes (wi-brain-node-aliases; research_graph's `aliases`): a node's id is frozen once
+written (`brain item set ID id=...` is refused), and a name it had or that people type becomes an alias,
+`props.aliases`, on a node of any type. `brain item alias add ID NAME...` writes them, refusing a name another node of
+the store answers to (its id or an alias, case and separators folded: `Wave_0.3.4` is `wave-0-3-4`); `brain item alias
+rm ID NAME` takes one away only once nothing names it: another node's title or prop, an edge, a DDR's links (it lists
+them; write the id there first). Every `brain item` command, `brain adr show` and `brain spec show` given a node, and
+research_graph's node queries (`item`, `decisions`, `impact`, `milestone`, `code`, `provenance`), read an alias as its
+node's id with a note on stderr; two nodes answering to one name resolve to neither. An edge names the id: the loader
+refuses an edge to an alias and says which id to write, so a store stays readable by an engine before the aliases.
+`brain check` refuses an alias that folds to its own id, another node's id or another alias (docs/formats.md, « Node
+aliases »). One store at a time: an alias is never resolved in another store.
+
+```yaml
+- {id: wi-graph-export, type: WorkItem, status: todo, title: "...", props: {aliases: [wi-export-graph]}}
+```
 
 ### The notes home: `brain notes`
 

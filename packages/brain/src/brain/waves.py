@@ -13,8 +13,8 @@ A Milestone may carry ``props.kind``:
   one wave at most: the one it is ``part_of``, or, once that wave closed without it, the later wave its
   ``props.carried_to`` names (a wave id or its release). The edge to the first wave stays: it says where the item was
   planned. An item carried again keeps the waves it went through, in order, in ``props.carried_via`` (wave ids,
-  comma-separated). A wave renamed (brain wave rename) keeps its former ids in ``props.renamed_from``: they still
-  resolve.
+  comma-separated). A wave renamed (brain wave rename) keeps its former ids in ``props.renamed_from`` (provenance)
+  and ``props.aliases`` (the node aliases of research_graph.aliases): both still resolve.
 - ``era``: a milestone of milestones (members ``part_of`` it are milestones), whose exit is the Go/NoGo question
   (``props.exit``) put to the owner as a DDR once its milestones are reached; ``props.stage_to`` the stage change
   that exit may carry, ``props.serves`` a free label (the phase or tier of a wider plan it serves).
@@ -175,9 +175,13 @@ class Plan:
         return self.labels.get(wid, ("", ""))[1]
 
     def former(self, wid: str) -> list[str]:
-        """The ids a wave had before a rename (props.renamed_from)."""
-        found = FORMER_RE.findall(str(_props(self.nodes.get(wid) or {}).get("renamed_from") or ""))
-        return [i.strip() for ids in found for i in ids.split(",") if i.strip()]
+        """The other names of a wave: the ids it had before a rename (props.renamed_from), then its props.aliases
+        (wi-brain-node-aliases: brain wave rename writes the old id there too)."""
+        from research_graph import aliases
+        props = _props(self.nodes.get(wid) or {})
+        found = FORMER_RE.findall(str(props.get("renamed_from") or ""))
+        names = [i.strip() for ids in found for i in ids.split(",") if i.strip()]
+        return list(dict.fromkeys(names + aliases.of(props)))
 
     def next_seq(self) -> int:
         """The place of a new wave: one more than the last."""

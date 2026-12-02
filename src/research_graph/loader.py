@@ -7,7 +7,7 @@ from pathlib import Path
 import networkx as nx
 import yaml
 
-from . import premises, yamlio
+from . import aliases, premises, yamlio
 from .model import FOREIGN
 from .schema import Schema, load_schema
 
@@ -58,10 +58,12 @@ def _foreign_node(g: nx.DiGraph, nid: str, entry: Mapping | str) -> None:
                **{FOREIGN: str(info.get("store") or "another store")})
 
 
-def _edge_problems(s, d, et, schema: Schema, seen: set[str], foreign: Mapping) -> list[str]:
-    """What is wrong with one edge: its type, an end neither the store nor ``foreign`` holds, no end of the store's."""
+def _edge_problems(s, d, et, schema: Schema, seen: set[str], foreign: Mapping, g: nx.DiGraph) -> list[str]:
+    """What is wrong with one edge: its type, an end neither the store nor ``foreign`` holds (an alias's says which
+    id to write: an edge names ids, research_graph.aliases), no end of the store's."""
     out = [] if et in schema.edge_types else [f"edge {s}->{d}: unknown type {et!r}"]
-    out += [f"edge {s}->{d}: unknown {end} {nid!r}" for end, nid in (("source", s), ("target", d))
+    ends = (("source", s), ("target", d))
+    out += [f"edge {s}->{d}: unknown {end} {nid!r}{aliases.hint(g, str(nid))}" for end, nid in ends
             if nid not in seen and nid not in foreign]
     if not out and s not in seen and d not in seen:
         out.append(f"edge {s}->{d}: both ends are other stores' nodes (an edge belongs to the store of one)")
@@ -77,7 +79,7 @@ def _add_edges(g: nx.DiGraph, raw_edges: list, schema: Schema, seen: set[str], f
             errors.append(f"edge entry is not a mapping: {re_!r}")
             continue
         s, d, et = re_.get("from"), re_.get("to"), re_.get("type")
-        problems = _edge_problems(s, d, et, schema, seen, foreign)
+        problems = _edge_problems(s, d, et, schema, seen, foreign, g)
         missing = [f"{end} {nid!r}" for end, nid in (("source", s), ("target", d)) if nid not in seen
                    and nid not in foreign]
         if premises.is_premise(et) and et in schema.edge_types and problems and missing:

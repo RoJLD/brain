@@ -60,6 +60,20 @@ def test_a_second_rename_keeps_the_first_id(tmp_path):
     assert plan.resolve("wave-1.0.1") == "wave-later" and plan.resolve("wave-next") == "wave-later"
 
 
+def test_a_rename_leaves_the_old_ids_as_node_aliases(tmp_path, capsys):
+    """wi-brain-node-aliases: the old id goes to props.aliases too, where every reader of a node finds it, and a
+    second rename keeps the first one's; a new id another node answers to is refused."""
+    store = _write(tmp_path / "graph", JUMP_NODES, JUMP_EDGES)
+    waverename.rename(store, "wave-1.0.1", "wave-next", write=True, today="2030-01-01")
+    waverename.rename(store, "wave-next", "wave-later", write=True, today="2030-01-02")
+    assert _nodes(store)["wave-later"]["props"]["aliases"] == ["wave-1.0.1", "wave-next"]
+    assert graph.canonical(store, "Wave_1.0.1") == "wave-later"
+    assert "'Wave_1.0.1' is an alias of 'wave-later'" in capsys.readouterr().err
+    assert waves.load(store).resolve("wave-next") == "wave-later"
+    with pytest.raises(waves.WaveError, match="wave-later answers to this name already"):
+        waverename.rename(store, "wave-s3", "wave-1-0-1")   # folds to wave-later's alias wave-1.0.1
+
+
 @pytest.mark.parametrize("new, why", [("wave-1.x", "no dot"), ("Wave-S9", "no dot"), ("wave-s3", "already a node"),
                                       ("wave-first", "a former id of wave-s1")])
 def test_a_new_id_with_a_version_or_taken_is_refused(tmp_path, new, why):

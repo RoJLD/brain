@@ -1,7 +1,8 @@
 """``brain wave rename`` (wi-brain-wave-ids-decoupled, the owner's WAVES-5): a legacy wave ``wave-X.Y.Z`` renamed once
 to an id that carries no version (``wave-sN``, its place), its references rewritten in the store's node and edge files
 (the generated ones too, so the store loads before the next brain sync), its old id kept in ``props.renamed_from``
-where :meth:`brain.waves.Plan.resolve` still finds it.
+(the provenance: when and why) and in ``props.aliases`` (wi-brain-node-aliases), where :meth:`brain.waves.Plan.resolve`
+and every reader of a node (brain item show, research_graph's queries) still find it.
 
 Only YAML values are rewritten: an ``id``, an edge's ``from`` and ``to``, an item's ``carried_to`` and each id of its
 ``carried_via``; a comment or a free text that names the old id is left as written. A default title
@@ -87,6 +88,10 @@ def _check_new(plan, old: str, new: str, store: Path) -> None:
     taken = next((w for w in plan.waves if w != old and new in plan.former(w)), None)
     if taken:
         raise WaveError(f"{new}: a former id of {taken} (props.renamed_from), which it still resolves to")
+    other = graph.answering(graph.node_index(store), new) - {old}
+    if other:
+        raise WaveError(f"{new}: {sorted(other)[0]} answers to this name already (its id or an alias, case and "
+                        "separators folded)")
 
 
 def rename(store: Path, ref: str, new: str = "", *, write: bool = False, today: str | None = None) -> Renaming:
@@ -129,3 +134,4 @@ def _write(store: Path, plan, refs: dict[str, int], names: tuple[str, str, int],
     said = f"{old} (brain wave rename, {day})" + (f"; before: {before}" if before else "")
     graph.set_item(store, new, [f"props.seq={seq}", f"props.renamed_from={said}"]
                    + (["props.release="] if pending else []) + ([f"title={retitle}"] if retitle else []))
+    graph.add_aliases(store, new, [old])   # the node aliases (wi-brain-node-aliases): every reader resolves it
