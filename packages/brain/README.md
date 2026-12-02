@@ -878,8 +878,8 @@ check` and their mapping to Obsidian Tasks and VTODO are in [docs/formats.md](do
 
 ```bash
 brain task add "Renew the passport" --due 2027-01-15 --area admin --context @home   # wi-renew-the-passport
-brain task add "Water the plants" --scheduled 2026-12-06 --every weekly:sun
-brain task done wi-water-plants --outcome "done"   # evidence owner; its next occurrence: wi-water-plants-2026-12-13
+brain task add "Water the plants" --scheduled 2026-12-06 --every weekly:sun   # wi-water-the-plants
+brain task done wi-water-the-plants   # evidence owner; its next occurrence: wi-water-the-plants-2026-12-13
 brain task defer wi-renew-the-passport --to 2026-12-20   # its scheduled day; --start, --due move the others
 ```
 

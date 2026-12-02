@@ -158,8 +158,8 @@ changes shape and no node type, edge type or status is added:
 - {id: wi-renew-passport, type: WorkItem, status: todo, title: "Renew the passport",
    props: {typology: life, due: 2027-01-15, due_source: owner, scheduled: 2026-12-10, area: admin,
            context: "@home", waiting_for: "the photo booth's prints"}}
-- {id: wi-water-plants-2026-12-07, type: WorkItem, status: todo, title: "Water the plants",
-   props: {typology: life, scheduled: 2026-12-07, every: "weekly:sun", recurs_from: wi-water-plants-2026-11-30}}
+- {id: wi-water-plants-2026-12-06, type: WorkItem, status: todo, title: "Water the plants",
+   props: {typology: life, scheduled: 2026-12-06, every: "weekly:sun", recurs_from: wi-water-plants-2026-11-29}}
 ```
 
 | Prop | Its grammar | Obsidian Tasks (Dataview fields) | RFC 5545 VTODO |
@@ -190,9 +190,10 @@ The import and export themselves are a later item's (wi-brain-tasks-interop): th
 - **A recurring task, once done, writes its next occurrence as a new item** (`brain task done`; no rewrite of
   history): the same title, task fields, kinds and priority, the same `part_of` edges, `recurs_from` naming the item
   done. Its first date of `due`, `scheduled`, `start` moves to the first day the rule gives after it that is after
-  today (a missed occurrence is skipped, never written), the others by as many days; a task with no date is scheduled
+  today (a missed occurrence is skipped, never written; a plain `monthly` or `yearly` keeps its anchor's day of the
+  month, a shorter month taking its last day), the others by as many days; a task with no date is scheduled
   on the rule's first day after today. Its id is the task's, its trailing day replaced by the new one
-  (`wi-water-plants-2026-12-07`).
+  (`wi-water-plants-2026-12-06`).
 - **Compatibility.** A later engine may widen a grammar (another recurrence, a field of its own): this engine notes a
   value it does not read in read mode and keeps it, an error only in strict mode (CI); `brain task` writes none, and
   `brain task done` refuses to write the next occurrence of a recurrence it does not read (`brain update`). An engine

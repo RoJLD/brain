@@ -24,8 +24,8 @@ write the next occurrence of a recurrence it does not read. An unknown prop is k
 **Recurrence.** ``brain task done`` closes the task and writes its next occurrence as a new item (no rewrite of
 history): the same title, task fields and kinds, ``recurs_from`` naming the one done, the same ``part_of``
 milestones. Its dates move together: the first of ``due``, ``scheduled`` and ``start`` (the anchor) to the first day
-the rule gives after it that is after today (a missed occurrence is skipped, never written), the others by as many
-days; a task with no date is scheduled on the rule's first day after today. Its id is the task's, its trailing day
+the rule gives after it that is after today (a missed occurrence is skipped, never written; a plain monthly or
+yearly rule keeps the anchor's day of the month, a shorter month taking its last day), the others by as many days; a task with no date is scheduled on the rule's first day after today. Its id is the task's, its trailing day
 replaced by the new one.
 """
 
@@ -161,8 +161,10 @@ def parse_every(value) -> Rule:
                     "monthly:N, every N days|weeks|months|years")
 
 
-def next_day(rule: Rule, after: date) -> date:
-    """The first day after ``after`` that ``rule`` gives, ``after`` being one of its days (its phase)."""
+def next_day(rule: Rule, after: date, day: int = 0) -> date:
+    """The first day after ``after`` that ``rule`` gives, ``after`` being one of its days (its phase); ``day``, the
+    day of the month a plain monthly or yearly rule keeps (its anchor's: 31 stays 31 after a 30-day month), else
+    ``after``'s."""
     if rule.unit == "day":
         return after + timedelta(days=rule.interval)
     if rule.unit == "week":
@@ -180,7 +182,7 @@ def next_day(rule: Rule, after: date) -> date:
             return this
     y, m = divmod(after.month - 1 + months, 12)
     year, month = after.year + y, m + 1
-    want = rule.monthday or after.day
+    want = rule.monthday or day or after.day
     return date(year, month, min(want, calendar.monthrange(year, month)[1]))
 
 
@@ -243,10 +245,13 @@ def is_task(node: dict, cat: typologies.Catalog, lifecycle=None) -> bool:
 
 
 def owned(props: dict, cat: typologies.Catalog, lifecycle=None) -> bool:
-    """Whether an item of ``props`` takes the owner's clause of done (a life item, brain.typologies.OWNER), by its
-    ``props.typology``, else ``lifecycle``'s typologies."""
+    """Whether an item of ``props`` is the owner's to close: it takes the owner's clause of done (a life item,
+    brain.typologies.OWNER) and no clause a PR or a later engine's evidence proves, by its ``props.typology``, else
+    ``lifecycle``'s typologies (in a project of kinds software and life, an item that says no kind of its own is a
+    code item)."""
     typs, _ = typologies.item_typologies(props, lifecycle)
-    return any(c.evidence == typologies.OWNER for c in typologies.item_clauses(cat, typs))
+    kinds = {c.evidence for c in typologies.item_clauses(cat, typs) if c.evidence}
+    return kinds == {typologies.OWNER}
 
 
 def check(store: Path, cat: typologies.Catalog, lifecycle=None, strict: bool | None = None,
@@ -326,9 +331,9 @@ def occurrence(node: dict, index: dict, today: date) -> Occurrence | None:
     rule = parse_every(props["every"])
     anchor = next((k for k in DATES if day_of(props.get(k))), "")
     base = day_of(props[anchor]) if anchor else today
-    day = next_day(rule, base)
+    day = next_day(rule, base, base.day)
     while day <= today:   # the occurrences missed are skipped, never written
-        day = next_day(rule, day)
+        day = next_day(rule, day, base.day)
     out = {k: props[k] for k in FIELDS + KEPT if props.get(k) not in (None, "")}
     for k in DATES:
         if k in out:

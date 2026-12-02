@@ -266,3 +266,36 @@ def test_the_task_gestures_are_registered():
     assert a is not None and a.ceiling == "manual" and set(a.commands) == {"brain task add", "brain task done",
                                                                            "brain task defer"}
     assert schema is not None
+
+
+def test_a_plain_monthly_keeps_its_anchors_day_across_the_skipped_months():
+    node = {"id": "wi-rent-2026-10-31", "props": {"due": "2026-10-31", "every": "monthly"}}
+    assert tasks.occurrence(node, {}, date(2026, 12, 2)).props["due"] == "2026-12-31"   # not Dec 30 (via Nov 30)
+    node = {"id": "wi-x", "props": {"due": "2028-02-29", "every": "yearly"}}
+    assert tasks.occurrence(node, {}, date(2031, 3, 1)).props["due"] == "2032-02-29"
+
+
+def test_in_a_project_of_code_and_life_a_task_is_written_as_life_and_code_items_are_no_tasks(brain, capsys):
+    brain("  lifecycle: {typologies: [software, life]}\n")
+    assert _task(brain, "add", "Call the bank") == 0
+    assert _node(brain, "wi-call-the-bank")["props"]["typology"] == "life"
+    assert _task(brain, "done", "wi-call-the-bank") == 0
+    graph.set_item(brain.store, "wi-two", ["start=once the other lot is merged"])
+    assert tasks.check(brain.store, typologies.engine(), {"typologies": ["software", "life"]}, strict=True) == ([], [])
+
+
+def test_done_never_leaves_a_recurrence_half_written(brain, capsys):
+    assert _task(brain, "add", "Water the plants", "--scheduled", "2026-12-06", "--every", "weekly:sun") == 0
+    nid = "wi-water-the-plants"
+    edges = brain.store / "edges" / "work.yaml"
+    edges.write_text(edges.read_text(encoding="utf-8") + f"- {{from: {nid}, to: ms-x, type: part_of}}\n"
+                     f"- {{from: {nid}, to: ms-x, type: part_of}}\n- {{from: {nid}, to: ms-elsewhere, type: part_of}}\n",
+                     encoding="utf-8")
+    capsys.readouterr()
+    assert _task(brain, "done", nid, "--json") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["next"] and any("ms-elsewhere (another store's" in line for line in out["lines"])
+    new = out["next"]["id"]
+    links = [(e["type"], e["to"]) for e in __import__("brain").milestones.load(brain.store)[1] if e["from"] == new]
+    assert links == [("part_of", "ms-x")]
+

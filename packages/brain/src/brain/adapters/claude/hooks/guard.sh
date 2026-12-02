@@ -131,7 +131,7 @@ owner_gesture() {
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   plain=${text//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
   local e='([^A-Za-z0-9_-]|$)' b='(^|[^A-Za-z0-9_.-]|\\[nrt])' s='[^|;&]*'
-  local always="usage$s[^A-Za-z0-9_-]allow$e|handover$s[^A-Za-z0-9_-]root$e|schedule$s[^A-Za-z0-9_-]install$s[[:space:]]--a|otel-headers|vault$s[^A-Za-z0-9_-](open|drill)$e|vault$s[^A-Za-z0-9_-]reseal$s[[:space:]]--(a|i)|release$s[^A-Za-z0-9_-](tag|apply)$e|task$s[^A-Za-z0-9_-](add|done|defer)$e|install\.ps1$s[[:space:]][-–—]a|${b}(r?age|gpg2?|sops)(\.exe)?([[:space:]]|\\\\[nrt])($s[[:space:]])?(-d|--decr[a-z-]*|decrypt|exec-env|exec-file)$e|secret-tool$s[[:space:]](lookup|search)$e|security$s[[:space:]]find-(generic|internet)-password|${b}get-(secret|storedcredential)$e"
+  local always="usage$s[^A-Za-z0-9_-]allow$e|handover$s[^A-Za-z0-9_-]root$e|schedule$s[^A-Za-z0-9_-]install$s[[:space:]]--a|otel-headers|vault$s[^A-Za-z0-9_-](open|drill)$e|vault$s[^A-Za-z0-9_-]reseal$s[[:space:]]--(a|i)|release$s[^A-Za-z0-9_-](tag|apply)$e|${b}task$s[^A-Za-z0-9_-](add|done|defer)$e|install\.ps1$s[[:space:]][-–—]a|${b}(r?age|gpg2?|sops)(\.exe)?([[:space:]]|\\\\[nrt])($s[[:space:]])?(-d|--decr[a-z-]*|decrypt|exec-env|exec-file)$e|secret-tool$s[[:space:]](lookup|search)$e|security$s[[:space:]]find-(generic|internet)-password|${b}get-(secret|storedcredential)$e"
   local strict="vault$s[^A-Za-z0-9_-]device$s[^A-Za-z0-9_-](init|forget-previous)$e|${b}brain$s[^A-Za-z0-9_-](update$e|uninstall$s[[:space:]]--a)|queue$s[^A-Za-z0-9_-]apply$e"
   shopt -s nocasematch
   if [[ $text =~ $always || $plain =~ $always ]]; then

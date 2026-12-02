@@ -69,7 +69,7 @@ def _add(args, root: Path, store: Path) -> dict:
     props = tasks.given(due=args.due, scheduled=args.scheduled, start=args.start, every=args.every, area=args.area,
                         context=args.context, waiting_for=args.waiting_for)
     lifecycle = _lifecycle(args, root, store)
-    if not tasks.owned({}, _catalog(root), lifecycle):   # the owner's task takes the owner's clause of done
+    if not tasks.owned({}, _catalog(root), lifecycle):   # the owner's task: the owner's clause and no PR clause
         props = {"typology": "life", **props}
     if args.priority:
         props["priority"] = args.priority
@@ -107,18 +107,24 @@ def _done(args, root: Path, store: Path) -> dict:
                               "item close (brain item clauses lists them)")
     index = graph.node_index(store)
     nxt = tasks.occurrence(node, index, date.today())   # read before the close: a recurrence it cannot read refuses
+    # its part_of parents, resolved before anything is written: this store's own (curated or generated), each once;
+    # another store's is named, not copied (the close never leaves a recurrence half-written)
+    edges = [str(e["to"]) for e in milestones.load(store)[1] if e.get("from") == node["id"]
+             and e.get("type") == "part_of"]
+    parents = [t for t in dict.fromkeys(edges) if t in index]
+    elsewhere = [t for t in dict.fromkeys(edges) if t not in index]
     closed = graph.close_item(store, node["id"], "", args.outcome or "", evidence=[typologies.OWNER])
     lines = [f"done: {closed['id']}", f"journal line (brain journal add): {graph.close_line(closed)}"]
     out = {"id": closed["id"], "status": closed["status"], "next": None}
     if nxt is not None:
-        parents = [str(e["to"]) for e in milestones.load(store)[1] if e.get("from") == node["id"]
-                   and e.get("type") == "part_of"]
         new = graph.add_item(store, nxt.id, node.get("title") or nxt.id, props=nxt.props,
                              milestone=parents[0] if parents else "")
         for ms in parents[1:]:
             graph.link(store, new["id"], "part_of", ms)
         out["next"] = {"id": new["id"], "anchor": nxt.anchor, "day": nxt.day.isoformat(), "props": nxt.props}
         lines.append(f"next: {new['id']} ({nxt.anchor} {nxt.props[nxt.anchor]}), recurs_from {closed['id']}")
+        lines += [f"next: not part_of {t} (another store's: brain item link {new['id']} part_of {t})"
+                  for t in elsewhere]
     lines.append("then brain sync and brain check")
     return {**out, "lines": lines}
 
