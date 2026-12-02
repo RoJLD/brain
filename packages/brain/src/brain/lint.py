@@ -110,11 +110,13 @@ our who whom which what when where why how also only just here his her itself"""
 
 @dataclass
 class Source:
-    kind: str  # hook (injected by a hook, capped), claude-md, memory, skill
-    owner: str  # the project the text belongs to (user: ~/.claude)
-    rel: str  # relative to the owner's root (a skill: plugin:name)
+    kind: str  # hook (injected by a hook, capped), claude-md, memory, skill, pack (a pack's rules delta, budgeted)
+    owner: str  # the project the text belongs to (user: ~/.claude; a pack: its id)
+    rel: str  # relative to the owner's root (a skill: plugin:name; a pack: its rules files)
     path: Path
     text: str  # what reaches the context
+    lines: int = 0   # a pack: its rules' lines, whole (the text holds at most its budget)
+    budget: int = 0  # a pack: the lines the workspace hook injects at most (brain.workspace.PACK_RULE_LINES)
 
     @property
     def chars(self) -> int:
@@ -317,7 +319,22 @@ def sources(project: projects.Project, brain: projects.Project | None) -> list[S
         out += _skills(folder, f"{plugin}:", brain.name if brain else "brain", f"plugins/{plugin}/skills")
     out += _skills(user / "skills", "", "user", "~/.claude/skills")
     out += _skills(project.root / ".claude" / "skills", "", project.name, ".claude/skills")
-    return out
+    return out + pack_sources(project)
+
+
+def pack_sources(project: projects.Project) -> list[Source]:
+    """The active packs' rule deltas the workspace hook injects (brain.workspace.pack_rules), one source per pack:
+    its owner the pack, its text what is injected (within its line budget), its lines and budget on ``pack_lines``;
+    none for an unregistered folder or when the workspace cannot be resolved (brain workspace explain says why)."""
+    from . import workspace
+    if not project.registered:
+        return []
+    try:
+        rows = workspace.pack_rules(workspace.resolve(project.root, project))
+    except Exception:  # noqa: BLE001 - a lint never fails on what it only counts
+        return []
+    return [Source("pack", r["pack"], ", ".join(r["files"]) or "-", project.root, r["text"], lines=r["count"],
+                   budget=r["budget"]) for r in rows]
 
 
 # --- the graph: Rule nodes and enforced_by ---
@@ -535,8 +552,10 @@ def lint(scope: list[projects.Project]) -> dict:
             if s.kind == "hook":
                 row["cap"] = HOOK_CAP
                 row["share"] = round(s.chars / HOOK_CAP, 3)
+            if s.kind == "pack":
+                row.update(lines=s.lines, budget=s.budget, over=s.lines > s.budget)
             rows.append(row)
-            if s.kind in ("hook", "claude-md"):
+            if s.kind in ("hook", "claude-md", "pack"):
                 rule_sources[(s.owner, s.rel)] = s
         sizes.append({"project": p.name, "root": p.root.as_posix(), "sources": rows,
                       "chars": sum(r["chars"] for r in rows), "tokens": sum(r["tokens"] for r in rows)})
@@ -723,7 +742,8 @@ def render(report: dict) -> list[str]:
         for s in size["sources"]:
             cap = (f"  {_pct(s['share'])} of the {s['cap']:,}-character hook cap"
                    + (" OVER" if s["chars"] > s["cap"] else " (near)" if s["share"] >= CAP_WARN else "")
-                   if s.get("cap") else "")
+                   if s.get("cap") else f"  {s['lines']}/{s['budget']} lines" + (" OVER" if s["over"] else "")
+                   if s["kind"] == "pack" else "")
             lines.append(f"  {s['kind']:<9} {s['owner'] + ':' + s['file']:<58} {s['chars']:>6,} ch ~{s['tokens']:>5,} tk"
                          f"{cap}")
     for h in report["hard"]:
