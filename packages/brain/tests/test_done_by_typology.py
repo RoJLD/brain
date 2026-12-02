@@ -224,6 +224,15 @@ def test_the_writers_that_close_on_a_pr_leave_a_life_item_to_its_owner(brain):
     assert closing.plan(brain.store, "wi-one", pr, None, do_tidy=False, lifecycle={"typologies": ["strategy"]}).closes
     graph.set_item(brain.store, "wi-two", ["typology=career"])   # its own kind, whatever the project's
     assert closing.plan(brain.store, "wi-two", pr, None, do_tidy=False).owner
-    out = closemerged.Plan("0.9.0", "wave-x", to_close={"wi-two": [], "wi-one": []})
-    assert "owner" in out.as_dict()
+    # a brain's own sub-profile of life (config.json typologies) is the owner's too, given the brain's catalog
+    from brain import config
+    graph.set_item(brain.store, "wi-two", ["typology=health"])
+    cfg = config.Config(None, brain.root, {"v": 1, "typologies": {"health": {"en": "Health", "parent": "life"}}})
+    assert closing.plan(brain.store, "wi-two", pr, None, do_tidy=False, cat=typologies.load(cfg)).owner
+    assert closing.plan(brain.store, "wi-two", pr, None, do_tidy=False).closes   # the engine's alone: unknown id
+    # its milestone keeps it among its open items (no « no open item left » while the owner's item is open)
+    graph.link(brain.store, "wi-one", "part_of", "ms-x")
+    p = closing.plan(brain.store, "wi-one", pr, None, do_tidy=False, lifecycle={"typologies": ["life"]})
+    assert [m.open for m in p.milestones] == [["wi-one"]]
+    assert "owner" in closemerged.Plan("0.9.0", "wave-x").as_dict()
 

@@ -19,6 +19,7 @@ from .. import (
     placement,
     projects,
     propose,
+    typologies,
     waveclose,
     waveimport,
     waverename,
@@ -273,8 +274,8 @@ def _close_merged(args, root: Path, store: Path) -> int:
         project = _project(args, root)
         own = store.resolve() in {s.resolve() for s in projects.stores_of(project)}
         p = closemerged.plan(store, repos, args.version, args.since or "", args.until or "", root,
-                             lifecycle=project.lifecycle if own else None)
-    except closemerged.CloseError as exc:
+                             lifecycle=project.lifecycle if own else None, cat=typologies.load(config.load(root)))
+    except (closemerged.CloseError, typologies.CatalogError) as exc:
         print(f"brain wave close-merged: {exc}", file=sys.stderr)
         return 1
     if p.skipped:   # a repo not read: its items would read « no merged PR » and be carried or dropped next

@@ -147,16 +147,17 @@ def read_pr(repo: str, repo_dir: Path, number: int, fetch=None) -> PR:
 
 
 def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str = "",
-         do_tidy: bool = True, lifecycle=None) -> Plan:
+         do_tidy: bool = True, lifecycle=None, cat: typologies.Catalog | None = None) -> Plan:
     """What ``brain close`` does for ``item`` closed by ``pr`` (merged), the graph at ``store``; ``lifecycle``, its
-    project's when the store is that project's own. An item that takes the owner's clause (a life item) is left open
-    with a note: the rest (features, tidy) still runs."""
+    project's when the store is that project's own, and ``cat`` the brain's typology catalog (config.json's ids
+    too). An item that takes the owner's clause (a life item) is left open with a note: the rest (features, tidy)
+    still runs."""
     index = graph.node_index(store, generated=False)
     node = index.get(item, (None, {}))[1] or {}
     p = Plan(item, str(node.get("status") or ""), pr)
     p.problems = _problems(item, node, pr)
     props = node.get("props") or {}
-    mark = typologies.owner_clause(props, lifecycle) if node and p.status in OPEN else None
+    mark = typologies.owner_clause(props, lifecycle, cat) if node and p.status in OPEN else None
     p.owner = typologies.owner_note(item, mark) if mark else ""
     have = [x.strip() for x in str(props.get("pr") or "").split(",") if x.strip()]
     p.refs = ", ".join(dict.fromkeys([*have, pr.ref]))
@@ -221,7 +222,8 @@ def _milestones(p: Plan, store: Path) -> None:
         node = nodes[mid]
         if p.item not in ids or node.get("status") in ("reached", "dropped"):
             continue
-        left = sorted(i for i in dict.fromkeys(ids) if i != p.item and (nodes.get(i) or {}).get("status") in OPEN)
+        left = sorted(i for i in dict.fromkeys(ids) if (i != p.item or not p.closes)   # left to its owner: open
+                      and (nodes.get(i) or {}).get("status") in OPEN)
         trigger = " ".join(str((node.get("props") or {}).get("trigger") or "").split())
         p.milestones.append(Milestone(mid, str(node.get("title") or ""), trigger, left))
 
