@@ -61,7 +61,7 @@ fail the run green.
 | `compat-prev` | the upgrade test: the last tag writes every registered format, this checkout is installed over it and reads it, then the tag reads back what this checkout wrote | yes |
 | `harness-controls` | the upgrade test's negative controls, only when the harness, its fixtures or the workflows change | yes |
 | `brain-linux` | the `brain` command's suite on Linux | advisory |
-| `release-preview` | whether the next release would be a patch or a minor one, and why | advisory |
+| `release-preview` | whether the next release would be a patch or a minor one (from a tag 1.0.0 on, or a major), and why | advisory |
 | `schema-diff` | what the schemas this pull request touches narrow | advisory |
 
 Locally, from the repo's root:
