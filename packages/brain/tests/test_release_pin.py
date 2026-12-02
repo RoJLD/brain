@@ -133,6 +133,24 @@ def test_a_bad_tag_is_refused(brain, tag, error):
         release.pin_plan(brain, tag, opener=_opener, runner=_gh([]))
 
 
+def test_a_rollback_is_refused_with_the_runbook_s_anchor(brain):
+    """A tag before the pin sends the owner to docs/release.md « Rollback » by its anchor, and the section is there
+    with the steps the drill proved (wi-brain-rollback-runbook): its heading is the one GitHub slugs to #rollback."""
+    with pytest.raises(release.ReleaseError) as err:
+        release.pin_plan(brain, "v0.4.9", opener=_opener, runner=_gh([]))
+    assert str(err.value) == ("v0.4.9 is before the pin v0.5.0: a rollback is the owner's, by hand "
+                              "(docs/release.md#rollback)")
+    doc = Path(__file__).resolve().parents[3] / "docs" / "release.md"
+    if not doc.is_file():
+        pytest.skip("docs/release.md is not beside this package (an installed engine)")
+    text = doc.read_text(encoding="utf-8")
+    assert "## Rollback" in text.splitlines()
+    section = text.split("\n## Rollback\n", 1)[1].split("\n## ", 1)[0]
+    for step in ("brain release pin", "engine.pin", "`PIN`", "brain sync", "brain check", "brain record check",
+                 "brain release apply", "<BRAIN_HOME>/venv"):
+        assert step in section, step
+
+
 def test_no_classes_no_shim_an_unreadable_changelog_and_no_gh_are_said(brain):
     data = dict(CONFIG)
     data.pop("classes")

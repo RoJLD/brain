@@ -16,7 +16,8 @@ from pathlib import Path
 
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
                 gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, ownerwaits, permissions,
-                pins, placement, presets, priorities, projects, public, readme, records, reference, render, scopes,
+                pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
+                render, scopes,
                 sizing, skew, specs,
                 stacks, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
@@ -304,6 +305,14 @@ def _graph_views(args, root: Path, store: Path) -> int:
         except AuditError as exc:
             print(f"brain: links graph not written: {exc}", file=sys.stderr)
             return 1
+    project = _project(args, root)
+    if projectnodes.applies(project, store):   # the registry and the tree as Project nodes (brain.projectnodes)
+        try:
+            n, e = projectnodes.write(root, store)
+        except Exception as exc:  # noqa: BLE001 - a node file YAML cannot read (yaml.YAMLError, OSError): said
+            print(f"brain: projects graph not written: {exc}", file=sys.stderr)
+            return 1
+        print(f"projects graph: {n} node(s), {e} edge(s)")
     return 0
 
 
@@ -400,6 +409,12 @@ def _check_store(args, root: Path, store: Path) -> int:
                 stale.add(path)
         except AuditError as exc:
             print(f"warning: the links graph could not be checked: {exc}")
+    if projectnodes.applies(project, store):   # the Project nodes, from the registry and the tree
+        try:
+            for f in projectnodes.stale(root, store):
+                stale.add(_store_label(root, store / f), "brain sync")
+        except Exception as exc:  # noqa: BLE001 - a node file YAML cannot read: research_graph check reports it
+            print(f"warning: the projects graph could not be checked: {exc}")
     rc = _store_checks(project, root, store, stale) or rc
     readmes = _readme_checks(args, project, root, store)   # opt-in: a repo with readme.yaml (wi-brain-readme-sync)
     rc = (1 if readmes[0] else 0) or rc

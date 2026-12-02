@@ -213,3 +213,14 @@ def test_an_old_name_of_a_plugged_project_runs_its_plugin_with_a_notice(plugged,
     assert "hello world from demo" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         cli.main(["no-such-name", "hello"])
+
+
+def test_a_merged_projects_old_id_runs_its_targets_plugin_saying_it_merged(plugged, capsys):
+    """brain <old-id> ... on a merged tombstone (brain.projectids lineage) runs the target's plugin; the notice says
+    it was merged, never that it is an alias."""
+    with plugged.open("a", encoding="utf-8") as f:
+        f.write("old-demo: {status: merged, lineage: [{merged_into: demo, at: 2026-12-03}]}\n")
+    assert cli.main(["old-demo", "hello"]) == 0
+    got = capsys.readouterr()
+    assert "hello world from demo" in got.out
+    assert "'old-demo' was merged into 'demo'" in got.err and "alias" not in got.err
