@@ -67,17 +67,20 @@ def well_formed(data) -> bool:
     ``narrows``, a list, after 1.0) or an Upgrade step."""
     if not isinstance(data, dict) or data.get("kind") not in KINDS:
         return False
-    named = ("patch", "minor", "major") if data.get("kind") == "major" or "major" in data else ("patch", "minor")
+    named = KINDS if data.get("kind") == "major" or "major" in data else KINDS[:2]
     if not all(isinstance(data.get(k), str) and data.get(k) for k in named):
         return False
     reasons, tipped = data.get("reasons"), data.get("tipped_by")
-    if not isinstance(reasons, list) or not all(isinstance(r, dict) and isinstance(r.get("path"), str)
-                                                and r.get("kind") in ("schema", "upgrade")
-                                                and (isinstance(r.get("narrows"), list) or "narrows" not in r)
-                                                for r in reasons):
+    if not isinstance(reasons, list) or not all(_reason_formed(r) for r in reasons):
         return False
     return tipped is None or (isinstance(tipped, dict)
                               and all(isinstance(tipped.get(k), str) for k in ("sha", "subject")))
+
+
+def _reason_formed(r) -> bool:
+    """A reason :func:`lines` reads: a schema or an Upgrade step, with its path, and ``narrows`` a list when given."""
+    return (isinstance(r, dict) and isinstance(r.get("path"), str) and r.get("kind") in ("schema", "upgrade")
+            and (isinstance(r.get("narrows"), list) or "narrows" not in r))
 
 
 def _cached(repo: Path, key: str) -> dict | None:
@@ -175,18 +178,11 @@ def lines(fc: dict | None, release: str) -> list[str]:
         return []
     if "error" in fc:
         return [f"release forecast unknown: {fc['error']}"]
-    at = f"release_check --preview of {fc.get('ref') or '?'} at {fc.get('sha') or '?'}"
     kind = fc.get("kind") if fc.get("kind") in KINDS else "patch"
-    ships = fc.get(kind) or "?"
     planned = next(k for k in KINDS if fc.get(k) == release)   # concerns(): the wave is named for one of them
-    if KINDS.index(kind) < KINDS.index(planned):
-        return [f"release forecast: nothing pending makes a {planned} yet, the next release is the {kind} {ships}; "
-                f"wave {release} is planned as the {planned} ({at})"]
-    if kind == "patch":
-        return [f"release forecast: wave {release} ships as the patch {ships}, as planned ({at})"]
-    out = [f"release forecast: wave {release} ships as a {kind}, {ships}"
-           + (f", not the {planned} {release} it is named for: rename it before the version PR"
-              if kind != planned else ", as planned") + f" ({at})"]
+    out = [_head(fc, release, kind, planned)]
+    if kind == "patch" or KINDS.index(kind) < KINDS.index(planned):   # nothing tipped it beyond what is planned
+        return out
     tipped = fc.get("tipped_by")
     if tipped:
         pr = f" (PR #{tipped['pr']})" if tipped.get("pr") else ""
@@ -194,6 +190,21 @@ def lines(fc: dict | None, release: str) -> list[str]:
     for r in fc.get("reasons") or []:
         out.append(f"  {_reason(r)}")
     return out
+
+
+def _head(fc: dict, release: str, kind: str, planned: str) -> str:
+    """The forecast's first line: the wave ``release``, planned as the ``planned`` of the tag, against the ``kind``
+    the preview says."""
+    at = f"release_check --preview of {fc.get('ref') or '?'} at {fc.get('sha') or '?'}"
+    ships = fc.get(kind) or "?"
+    if KINDS.index(kind) < KINDS.index(planned):
+        return (f"release forecast: nothing pending makes a {planned} yet, the next release is the {kind} {ships}; "
+                f"wave {release} is planned as the {planned} ({at})")
+    if kind == "patch":
+        return f"release forecast: wave {release} ships as the patch {ships}, as planned ({at})"
+    renamed = (f", not the {planned} {release} it is named for: rename it before the version PR" if kind != planned
+               else ", as planned")
+    return f"release forecast: wave {release} ships as a {kind}, {ships}{renamed} ({at})"
 
 
 def _reason(r: dict) -> str:

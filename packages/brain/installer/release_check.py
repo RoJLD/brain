@@ -1055,11 +1055,7 @@ def preview(repo: Path, tag: str, base: str = "", ref: str = "") -> Preview:
     schemas that moved, as release-check compares them) and an Upgrade step beyond the standard ones a reason for a
     major; a narrowing counts from the first commit that narrowed it (wi-brain-release-preview-after-1-0)."""
     fragments = fragments_at(repo, ref)
-    moved, grown = moved_schemas(repo, tag, changed_schemas(repo, tag, ref), ref)
-    after_one = stable(tag)
-    breaking = breaking_schemas(repo, tag, moved, ref) if after_one else {}
-    if after_one:   # a schema that only grew is a minor's after 1.0: a reason, said on its own line, not a grown one
-        moved, grown = moved + grown, []
+    moved, grown, breaking = _schema_reasons(repo, tag, ref)
     standard = {_title(step) for step in STANDARD_STEPS}
     beyond = [(_rel(repo, f.path), line) for f in fragments if f.section == "Upgrade"
               for line in fragment_steps(f.body) if _step_title(line) not in standard]
@@ -1068,19 +1064,33 @@ def preview(repo: Path, tag: str, base: str = "", ref: str = "") -> Preview:
     if version_pr:   # the fragments are compiled: the version's ### Upgrade holds its steps
         log = f"{BRAIN}/CHANGELOG.md"
         beyond += [(log, line) for line in steps_beyond_standard(upgrade_section(read(repo, log, ref), version) or "")]
-    reasons, made = set(moved), {}
-    if after_one:   # a change is a minor's from its first commit; a narrowing a major's from the commit it narrowed at
-        for path in breaking:
-            made[path] = lambda sha, path=path: bool(narrowings(repo, tag, path, sha))
-    else:
-        for path in reasons & growing():   # grown by optional keys first is no reason: from the commit it moved at
-            made[path] = lambda sha, path=path: _moved_at(repo, tag, path, sha)
+    reasons, made = set(moved), _schema_made(repo, tag, moved, breaking)
     for path in {path for path, _ in beyond} - {f"{BRAIN}/CHANGELOG.md"}:   # a version PR's CHANGELOG: no first
         reasons.add(path)
         made[path] = lambda sha, path=path: _beyond_at(repo, path, sha, standard)
     return Preview(tag, moved, grown_lines(repo, tag, grown, ref), beyond, standard_step_copies(repo, fragments),
                    pr_files(repo, base) if base else None, version_pr, ref,
                    git(repo, "rev-parse", "--short", ref or "HEAD"), firsts(repo, tag, ref, reasons, made), breaking)
+
+
+def _schema_reasons(repo: Path, tag: str, ref: str = "") -> tuple[list[str], list[str], dict[str, list[str]]]:
+    """(moved, grown, breaking) for :class:`Preview`: before 1.0 :func:`moved_schemas`'s split and no breaking; from
+    a tag 1.0.0 on every changed schema is a reason (a schema that only grew is a minor's, said on its own line, not
+    a grown one), and those that narrow (:func:`breaking_schemas`, over the schemas that moved, as release-check
+    compares them) a major's."""
+    moved, grown = moved_schemas(repo, tag, changed_schemas(repo, tag, ref), ref)
+    if not stable(tag):
+        return moved, grown, {}
+    return moved + grown, [], breaking_schemas(repo, tag, moved, ref)
+
+
+def _schema_made(repo: Path, tag: str, moved: list[str], breaking: dict[str, list[str]]) -> dict:
+    """path -> the test of a commit that made that schema a reason (:func:`firsts`): from a tag 1.0.0 on, a narrowing
+    counts from the commit it narrowed at (an addition from its first commit); before 1.0, a schema that may grow
+    within a patch counts from the commit it moved at."""
+    if stable(tag):
+        return {path: (lambda sha, path=path: bool(narrowings(repo, tag, path, sha))) for path in breaking}
+    return {path: (lambda sha, path=path: _moved_at(repo, tag, path, sha)) for path in set(moved) & growing()}
 
 
 def _moved_at(repo: Path, tag: str, path: str, sha: str) -> bool:
