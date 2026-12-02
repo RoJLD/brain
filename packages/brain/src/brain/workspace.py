@@ -441,3 +441,95 @@ def explain_lines(doc: dict) -> list[str]:
     for n in doc.get("notes") or []:
         out.append(f"note: {n}")
     return out
+
+
+# --- at session start (wi-brain-workspace-session-start, spec-brain-workspaces 4.3) ---------------------------------
+
+PACK_RULE_LINES = 40   # a pack's rules injected at session start, lines at most (brain lint rules counts them)
+HOOK_EVENTS = ("SessionStart", "SubagentStart")
+
+
+def session_project(cwd: str | Path) -> projects.Project | None:
+    """The registered project a session in ``cwd`` works on: the deepest whose root, or one of its repos, holds
+    ``cwd`` or the main checkout of the worktree ``cwd`` is in; None outside every one (today's session: nothing to
+    add)."""
+    here = Path(cwd).resolve()
+    main = paths.main_checkout(here)
+    places = [here] + ([main.resolve()] if main and main.resolve() != here else [])
+    best, depth = None, -1
+    for p in projects.load().values():
+        roots = [p.root]
+        try:
+            roots += [r.path for r in projects.repos_of(p)]
+        except (projects.RepoError, ValueError, OSError):
+            pass
+        for r in roots:
+            r = Path(os.path.normpath(r))
+            if len(r.parts) > depth and any(f == r or r in f.parents for f in places):
+                best, depth = p, len(r.parts)
+    return best
+
+
+def pack_rules(doc: dict, budget: int = PACK_RULE_LINES) -> list[dict]:
+    """The active packs' rule deltas (the rules entries that are not the core's), one row per pack in the document's
+    order: {pack, files, missing, count (the text's lines), text (what is injected: at most ``budget`` lines),
+    budget, over}. A file that cannot be read adds nothing and is named in ``missing``."""
+    rows: dict[str, dict] = {}
+    for r in doc.get("rules") or []:
+        if not isinstance(r, dict) or r.get("core") or not isinstance(r.get("path"), str):
+            continue
+        why = str(r.get("from") or "")
+        pack = why[len("pack "):] if why.startswith("pack ") else why or "?"
+        row = rows.setdefault(pack, {"pack": pack, "files": [], "missing": [], "lines": [], "budget": budget})
+        try:
+            text = Path(r["path"]).read_text(encoding="utf-8").replace("\r", "").replace("\t", " ")
+        except (OSError, UnicodeDecodeError):
+            row["missing"].append(str(r.get("id")))
+            continue
+        row["files"].append(str(r.get("id")))
+        row["lines"] += text.rstrip("\n").split("\n") if text.strip() else []
+    out = []
+    for row in rows.values():
+        lines = row.pop("lines")
+        row.update(count=len(lines), over=len(lines) > budget, text="\n".join(lines[:budget]))
+        out.append(row)
+    return out
+
+
+def session_text(cwd: str | Path) -> str:
+    """What the SessionStart hook injects for a session in ``cwd``: one banner line, then each active pack's rule
+    delta within its line budget; "" outside every registered project (today's session is unchanged)."""
+    project = session_project(cwd)
+    if project is None:
+        return ""
+    doc, _ = cached(project.root, project)
+    lines = [f"{banner(doc)} (brain workspace explain says where each part comes from)"]
+    stage = _value(doc, "stage") or DEFAULT_STAGE
+    for row in pack_rules(doc):
+        if not row["text"]:
+            continue
+        lines += ["", f"## Rules of the pack {row['pack']} (stage {stage})", row["text"]]
+        if row["over"]:
+            lines.append(f"(+{row['count'] - row['budget']} lines past the pack's budget of {row['budget']}: "
+                         "brain lint rules)")
+    return "\n".join(lines)
+
+
+def hook_main(argv: list[str], stdin=None) -> int:
+    """SessionStart and SubagentStart hook (hooks/workspace.sh): the session's workspace as additionalContext. Never
+    fails: an error goes to <BRAIN_HOME>/ledger/errors.log and the session starts as today."""
+    try:
+        from . import midsession
+        data = midsession.read_payload(stdin)
+        text = session_text(data.get("cwd") or ".")
+        if text:
+            event = argv[0] if argv and argv[0] in HOOK_EVENTS else "SessionStart"
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
+                             ensure_ascii=True))
+    except BaseException as exc:  # noqa: BLE001 - a hook never breaks a session start, SystemExit included
+        try:
+            from .capture import _log_error
+            _log_error("workspace-start", exc)
+        except Exception:  # noqa: BLE001
+            pass
+    return 0
