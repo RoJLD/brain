@@ -128,6 +128,42 @@ def test_no_stage_reads_as_build_and_no_typology_is_the_core_with_the_rule_befor
     assert doc["data_class"]["value"] is None
 
 
+def test_an_unknown_typology_turns_on_no_pack_but_keeps_the_rule_before_the_catalog(brain):
+    (brain / "projects.yaml").write_text("demo:\n  root: .\n  lifecycle: {typologies: [strategy-x]}\n",
+                                         encoding="utf-8")
+    doc = workspace.resolve(brain, projects.get("demo", brain))
+    assert _ids(doc["packs"]) == ["core", "tools", "lab"] and doc["guards"] == []   # software is not turned on
+    assert any("strategy-x not in the typology catalog: no pack follows it" in n for n in doc["notes"])
+    assert not any("is taken for demo" in n for n in doc["notes"])   # a workspace of no known kind: no noise
+    assert "pr" in _ids(doc["done"])                                 # the definition of done keeps DONE-1
+
+
+def test_a_moved_source_resolves_again_and_a_failed_write_leaves_no_temp_file(brain, monkeypatch):
+    p = projects.get("demo", brain)
+    assert workspace.cached(brain, p)[1] == "resolved"
+    moved = brain / "neutral"
+    (brain / "source").rename(moved)
+    (brain / "config.json").write_text('{"v": 1, "source": "neutral"}', encoding="utf-8")
+    doc, how = workspace.cached(brain, p)
+    assert how == "resolved" and all("/neutral/rules/" in r["path"] for r in doc["rules"])
+
+    def refused(src, dst):
+        raise PermissionError("held by a reader")
+    monkeypatch.setattr(workspace.os, "replace", refused)
+    assert workspace.cached(brain, p, refresh=True)[1] == "resolved, not cached"
+    assert [f.name for f in workspace.cache_dir().iterdir()] == ["demo.json"]
+
+
+def test_a_broken_catalog_is_one_line_never_a_traceback(brain, monkeypatch, capsys):
+    from brain import typologies
+
+    def broken(cfg=None):
+        raise typologies.CatalogError("typologies.yaml: not readable")
+    monkeypatch.setattr(typologies, "load", broken)
+    assert cli.main(["--root", str(brain), "workspace", "explain", "--project", "demo", "--refresh", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "typologies.yaml: not readable (reinstall the engine)"
+
+
 def test_an_undeclared_project_resolves_to_today_s_session(brain, tmp_path):
     elsewhere = tmp_path / "loose"
     elsewhere.mkdir()

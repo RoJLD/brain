@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import graph, workspace
+from .. import graph, typologies, typology_packs, workspace
 from ._common import _project
 
 ORDER = 194   # its place in brain --help's list of commands (brain.commands), after brain graphs
@@ -27,6 +27,13 @@ def cmd_workspace(args, root: Path) -> int:
     project = _project(args, root)
     try:
         doc, source = workspace.cached(root, project, args.item, args.machine, args.agent, refresh=args.refresh)
+    except (typologies.CatalogError, typology_packs.PackError) as exc:   # a broken install, said in one line
+        exc = f"{exc} (reinstall the engine)"
+        if args.json:
+            print(json.dumps({"error": exc}, ensure_ascii=False))
+        else:
+            print(f"brain workspace explain: {exc}")
+        return 2
     except (workspace.WorkspaceError, graph.GraphError) as exc:
         if args.json:
             print(json.dumps({"error": str(exc)}, ensure_ascii=False))

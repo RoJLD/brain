@@ -176,7 +176,7 @@ brain workspace explain [--project P] [--item I] [--agent A] [--machine M] [--re
 |---|---|
 | `typologies` | the item's `props.typology` (it narrows the node), else the node's `lifecycle.typologies`; none: the core only |
 | `stage`, `profile` | the node's `lifecycle.stage` (none declared reads as `build`, today's behaviour) and `lifecycle.profile` |
-| `packs` | the packs of `source/packs.yaml` that apply: the core, a pack with no `projects` (every project), a pack whose `projects` names it; a typology pack only when its `typologies` meet the workspace's kinds. A typology pack the kinds meet but the brain has not taken is a note (`brain typologies propose`), never active |
+| `packs` | the packs of `source/packs.yaml` that apply: the core, a pack with no `projects` (every project), a pack whose `projects` names it; a typology pack only when its `typologies` meet the workspace's kinds. A typology pack the kinds meet but the brain has not taken is a note (`brain typologies propose`), never active; a kind the catalog does not know turns on no pack (a note), though its definition of done keeps the rule before the catalog |
 | `rules`, `guards`, `procedures`, `mcp` | the active packs' (a rules entry says whether it is the core's, which `inject-rules.sh` injects, or a pack's delta) |
 | `gates` | the active packs' gates at the stage (a standards stage read as its lifecycle stage) |
 | `standards` | the project's standards opt-in (`profile:`, `stage:`) and the active packs' (`catalog:`, `profile:`) |

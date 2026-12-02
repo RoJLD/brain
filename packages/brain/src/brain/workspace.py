@@ -200,8 +200,10 @@ def _pack(p: neutral.Pack, name: str, kinds: list[str], cat: typologies.Catalog)
     if meets:
         whom = f"projects [{name}]" if p.projects is not None else "every project"
         return f"packs.yaml {whom}, typologies {', '.join(meets)}", ""
-    return "", (f"pack {p.id} is taken for {name} but its typologies ({', '.join(typs)}) are not this workspace's "
-                f"({', '.join(kinds) or 'none'}): left out")
+    if not kinds:   # a workspace of no kind takes no typology pack: nothing to say about each one
+        return "", ""
+    return "", (f"pack {p.id} is taken for {name or 'this folder'} but its typologies ({', '.join(typs)}) are not "
+                f"this workspace's ({', '.join(kinds)}): left out")
 
 
 def _engine_packs() -> dict[str, dict]:
@@ -284,6 +286,8 @@ class _Ctx:
         self.data = inputs(root, project, self.entry, item or "", self.props, self.machine["value"],
                            self.agent["value"], self.packs_file)
         self.data["root"] = project.root.as_posix() if project else ""
+        # where the source is: a rules entry's path is built from it, so a moved source resolves again
+        self.data["source"] = self.packs_file.parent.as_posix() if self.packs_file else ""
         self.hash = inputs_hash(self.data)
 
 
@@ -302,8 +306,13 @@ def _resolve(ctx: _Ctx) -> dict:
 
     typs = _typologies(props, lifecycle, item or "")
     stage = _lifecycle_value(lifecycle, "stage", DEFAULT_STAGE)
-    kinds = typologies.effective(cat, typs["value"])[0] if typs["value"] else []
+    # the packs follow the declared kinds the catalog knows; the rule before the catalog (software for an unknown or
+    # missing kind) is the definition of done's alone (_done), never a pack turned on by a misspelling
+    kinds = [t for t in typs["value"] if cat.known(t)]
     active, notes = _active(src, name, kinds, cat)
+    unknown = [t for t in typs["value"] if not cat.known(t)]
+    if unknown:
+        notes.append(f"{', '.join(unknown)} not in the typology catalog: no pack follows it (brain typologies)")
     if src is None:
         notes.append("no neutral source (source/packs.yaml): no pack is active")
     if not registered:
@@ -362,13 +371,17 @@ def read_cache(f: Path) -> dict | None:
 
 def write_cache(f: Path, doc: dict) -> bool:
     """Write the document atomically (a temp file renamed); False when the folder cannot be written."""
+    tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(tmp, f)
         return True
     except OSError:
+        try:
+            tmp.unlink(missing_ok=True)   # a reader holding the target (Windows): no stray file left
+        except OSError:
+            pass
         return False
 
 
