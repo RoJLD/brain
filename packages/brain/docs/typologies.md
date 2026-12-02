@@ -14,7 +14,8 @@ brain typologies show cli --stage mvp [--json]          # one id: its entry and 
 ## Entries and sub-profiles
 
 An **entry** is a kind of project, with its column to the Vision's modules (`vision`): J1 the engineering studio,
-J2 research, J3 creation, K3 venture, K4 enterprise. A **sub-profile** is a narrower kind of one entry.
+J2 research, J3 creation, K1 life, K2 career, K3 venture, K4 enterprise. A **sub-profile** is a narrower kind of
+one entry.
 
 | Entry | Vision | Sub-profiles |
 |---|---|---|
@@ -26,6 +27,7 @@ J2 research, J3 creation, K3 venture, K4 enterprise. A **sub-profile** is a narr
 | `marketing` | K4 | |
 | `organisation` | K4 | |
 | `compliance` | K4 | |
+| `life` | K1, K2 | `career` |
 
 A sub-profile takes what its entry takes, plus what names it: a project of kind `cli` is proposed the layers open to
 `software` (`code`, `docs_tests`, `features`) and those open to `cli`, and meets the standards rows of profile
@@ -41,17 +43,27 @@ clauses of each entry an item's typologies belong to (a sub-profile takes its en
 - `software` (the software pack's): `pr` (merged by a pull request, after local verification), `test`,
   `same-pr-docs` (README, docs, CHANGELOG and the script's help in the same PR), `scout`, `worktree`;
 - `research`: `preregistered`, `verdict`, `reproducible`;
+- `hardware-cad`: `physical-evidence`, `failsafe-tested`, `design-checked`;
+- `life` (`wi-brain-life-typology`, a person's own life: its areas, goals and next actions): `owner-marks-done`,
+  whose evidence is `owner`: the owner marks the item done in their own terminal (`brain item close ID --evidence
+  owner`); a pull request does not prove it;
 - the other entries: the generic sentence only, until a real project of that kind writes its clauses.
 
 An item's typologies are its `props.typology` (an id, or ids separated by commas), else its project's
 `lifecycle.typologies` in `projects.yaml` (LC-1's key; its other keys are kept as declared). `brain item clauses ID`
 prints its clauses. `brain item close ID` takes `--pr "repo #N"` or `--evidence TEXT` (repeatable: a render id, a
-document's version, a DDR); `--pr` is required for a done item that takes a clause whose evidence is a PR, and for an
-item that declares no typology, or one the catalog does not know (a misspelling never drops a clause), as before the
-catalog (DONE-1). Only the store's own project's `lifecycle` counts (`--store` of another project's: the item's
-`props.typology` alone). A blank `--evidence` proves nothing. The clauses are the typology packs' (below, a pack's
-`done`); an item takes them by its kinds whether or not its brain took the pack, so no clause is dropped by a pack not
-yet applied.
+document's version, a DDR); `--pr` is required for a done item that takes a clause whose evidence is a PR, `--evidence
+owner` for one that takes a clause whose evidence is `owner`, and `--pr` for an item that declares no typology, or one
+the catalog does not know (a misspelling never drops a clause), as before the catalog (DONE-1). Only the store's own
+project's `lifecycle` counts (`--store` of another project's: the item's `props.typology` alone). A blank `--evidence`
+proves nothing. The clauses are the typology packs' (below, a pack's `done`); an item takes them by its kinds whether or
+not its brain took the pack, so no clause is dropped by a pack not yet applied.
+
+**The owner's mark.** `--evidence owner` (any case) says the owner closed the item themself: an agent proposes a
+task, never ticks one (spec-brain-career-life 5.7). `brain item close` refuses it, done or dropped, in an agent's
+session (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `BRAIN_AGENT_SESSION` set; under config.json
+`guards.gestures_session_markers`, any of the session's markers: `brain.gestures.agent_session`). An agent closes
+what is its own with its own evidence (a PR, a document, a DDR), never the owner's word.
 
 ## Typology packs
 
@@ -82,23 +94,24 @@ gate another shape or add an evidence kind:
 - a gate given as a mapping (a later engine's `{id, text, check}`) is a note in read mode and read as its `text`, the
   other keys left (`brain typologies packs` and `brain project new`'s CLAUDE.md section show the text); a gate that
   holds no words (a mapping without a `text`, an empty string) is an error in either mode;
-- a clause of done whose `evidence` is a word this engine does not know (it knows `pr`) is a note in read mode: `brain
-  item clauses` lists it, marked « not known to this engine »;
+- a clause of done whose `evidence` is a word this engine does not know (it knows `pr` and `owner`) is a note in read
+  mode: `brain item clauses` lists it, marked « not known to this engine »;
 - both are errors in strict mode (CI) and in the engine's own files (`typology_packs.yaml`, `typologies.yaml`: their
   self-check is strict);
 - the writers refuse them whatever the mode: `brain item close` refuses a done item that takes such a clause (neither
   `--pr` nor `--evidence` can prove a kind it does not know: `brain update`), and `brain typologies propose --apply`
   writes into no pack that holds such a gate or clause.
 
-On every known value (a gate in words, the evidence `pr`) the read and the strict modes give the same result.
+On every known value (a gate in words, the evidence `pr` or `owner`) the read and the strict modes give the same result.
 
 **The engine's packs.** The engine ships `software` and `research` (`src/brain/typology_packs.yaml`), the two real
 typologies of TYPO-1, and `hardware-cad`, written with the first hardware project (a physical or cyber-physical product:
 its clauses of done are a recorded hardware or simulated run, a tested failsafe and checked schematics; its one-way
-doors the hardware limits and the safety interlocks); the other kinds are named by the catalog and get their pack with
-a real project (STD-5). A project's own rules (a telemetry contract, a heartbeat's timeout) stay in its brain's
-`packs.yaml`, laid over the engine's. A brain
-takes one in its `packs.yaml` by its id with `from: engine`: the engine's parts, the brain's own keys laid over them
+doors the hardware limits and the safety interlocks), and `life`, a person's own life (its clause of done the owner's
+mark, its roles the owner who decides and the agent who proposes); the other kinds are named by the catalog and get
+their pack with a real project (STD-5). A project's own rules (a telemetry contract, a heartbeat's timeout) stay in its
+brain's `packs.yaml`, laid over the engine's. A brain takes one in its `packs.yaml` by its id with `from: engine`: the
+engine's parts, the brain's own keys laid over them
 key by key (the nearest wins: a list the brain gives replaces the engine's):
 
 ```yaml

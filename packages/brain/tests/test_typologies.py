@@ -13,7 +13,8 @@ from research_graph import layers as rg_layers
 
 # LC-1's typologies (spec-brain-product-lifecycle §3.1) and GT's addition (trading): the catalog maps them all
 LC1 = {"software", "api-cli", "ai-ml", "hardware", "infra", "research", "compliance", "organisation"}
-ENTRIES = ["software", "research", "hardware-cad", "creation", "strategy", "marketing", "organisation", "compliance"]
+ENTRIES = ["software", "research", "hardware-cad", "creation", "strategy", "marketing", "organisation", "compliance",
+           "life"]
 
 
 @pytest.fixture
@@ -41,7 +42,7 @@ def brain(store, monkeypatch):
 def test_the_engine_catalog_is_well_formed_and_its_entries_map_to_the_vision(cat):
     assert typologies.self_check() == []
     assert [t.id for t in cat.entries()] == ENTRIES
-    assert {v for t in cat.entries() for v in t.vision} == {"J1", "J2", "J3", "K3", "K4"}
+    assert {v for t in cat.entries() for v in t.vision} == {"J1", "J2", "J3", "K1", "K2", "K3", "K4"}
     for t in cat.typologies.values():
         assert t.labels.get("en") and t.labels.get("fr") and t.description, t.id
         assert not t.parent or cat.entry(t.parent) == t.parent, t.id   # one level: a sub-profile's parent is an entry

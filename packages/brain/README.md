@@ -863,7 +863,9 @@ An item closes with its evidence: `brain item close ID --pr "repo #N"` for a cod
 (`wi-brain-done-by-typology`): a generic sentence for every item (documented, verified, linked, integrated, recorded),
 then the clauses of its typologies ([docs/typologies.md](docs/typologies.md)): its `props.typology`, else its
 project's `lifecycle.typologies` in `projects.yaml`. `brain item clauses ID [--json]` prints them; `--pr` is required
-for an item that takes a PR clause (the software pack's), and for a project that declares no typology, as before.
+for an item that takes a PR clause (the software pack's), and for a project that declares no typology, as before;
+`--evidence owner` for an item of a person's own life (the `life` pack's clause: the owner marks it done, in their
+own terminal; an agent's session that gives it is refused, and a PR does not prove it).
 The evidence is shown where the PR is (`wi-brain-evidence-views`): the cockpit's item detail (an Evidence section
 beside the PR), the digest's closed items, the items a lesson led to, `research_graph closed` (`evidence ...` beside
 `pr ...`, and in its `--json` when there is one), and the journal's line that `brain item close` prints for `brain
@@ -1006,7 +1008,7 @@ another language replaces their steps and keeps the jobs.
 The profiles' names and the stages `--stage` selects are typology and stage ids, as are the graph layers'
 `lifecycle` ids (`research_graph layers`): they follow the typology catalog ([docs/typologies.md](docs/typologies.md),
 `brain typologies`), whose entries (`software`, `research`, `hardware-cad`, `creation`, `strategy`, `marketing`,
-`organisation`, `compliance`) each map to the Vision's modules; the profiles are sub-profiles of `software` (and
+`organisation`, `compliance`, `life`) each map to the Vision's modules; the profiles are sub-profiles of `software` (and
 `research` an entry), a sub-profile takes what its entry takes, and the standards' stages map to the layers'
 (`prototype` → `explore`, `mvp` → `build`, `v1` → `launch`, `scale` → `grow`). An id this engine does not know in a brain's `standards:` selection, written by a
 template of a later catalog, is tolerated: a note in read mode, an error only in strict mode (CI) (`--stage` itself

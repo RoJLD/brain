@@ -4,14 +4,15 @@
 #
 # Ids are stable and English, never renamed nor reused: a brain renames their labels and adds its own ids in
 # config.json `typologies`. An entry is a kind of project, with the Vision's modules it maps to (`vision`: J1 the
-# engineering studio, J2 research, J3 creation, K3 venture, K4 enterprise); a sub-profile is a narrower kind of one
-# entry and takes what its entry takes (a layer, a standards row or a pack named for the entry), plus what names it.
-# An id this engine does not know is a note in read mode, an error only in strict mode (CI).
+# engineering studio, J2 research, J3 creation, K1 life, K2 career, K3 venture, K4 enterprise); a sub-profile is a
+# narrower kind of one entry and takes what its entry takes (a layer, a standards row or a pack named for the entry),
+# plus what names it. An id this engine does not know is a note in read mode, an error only in strict mode (CI).
 v: 1
 # The definition of done in two layers (wi-brain-done-by-typology, spec-brain-typology-packs E2): the generic sentence,
 # every item's whatever its kind, then the clauses of the typology packs of its kinds (typology_packs.yaml, a pack's
 # `done`), which an item takes by its typology (its props.typology, else its project's lifecycle.typologies; a
-# sub-profile takes its entry's). A clause with `evidence: pr` makes brain item close require --pr.
+# sub-profile takes its entry's). A clause with `evidence: pr` makes brain item close require --pr, one with
+# `evidence: owner` --evidence owner, the owner's own mark (refused in an agent's session).
 done:
   - {id: documented, text: "documented: what it changes is said where its readers look (docs, runbook, notes)"}
   - {id: verified, text: "verified: checked as its kind checks (a test, a review, a measure), the check recorded"}
@@ -79,6 +80,14 @@ entries:
     fr: Conformité
     vision: [K4]
     description: "a compliance project: a gap analysis, then a certification"
+  life:
+    en: Life
+    fr: Vie
+    vision: [K1, K2]
+    description: "a person's own life: their areas, goals and next actions, which they decide and mark done themselves"
+    sub:
+      career: {en: Career, fr: Carrière,
+               description: "a person's working life: roles, skills, applications and the goals they set for it"}
 # The lifecycle's stages (spec-brain-product-lifecycle LC-2): `living` a product that loops, `finite` a project that
 # ends. A layer may inject a stage of its own (research's preregistration-backtest): the layer's, not the catalog's.
 stages:
