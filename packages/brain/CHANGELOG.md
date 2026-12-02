@@ -2,6 +2,264 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.8.0 — 2026-12-01 — wave s11: decisions layer v2 (decision premises), contract registry, release policy after 1.0, guards fail closed, branch health and delete-at-merge, guard timing, test semaphore, GP-1 reader leniency
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` and runs `brain sync`. A brain whose `config.json` declares
+   `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
+   commands this release adds are not there (`brain decision premise` and `premises`, `brain contracts`, `brain
+   branches`, `brain health branches`, `brain focus record`, `brain item priority`, `brain perf --categories`, `brain
+   test --slots`) and none of its optional keys is read. Do it on every machine and in the brain's CI before a brain
+   sets one of them (`config.json` `guards.deadlines` and `guards.deadline_fail`, `branches.idle_days`,
+   `branches.delete_on_merge` and `branches.archive`, `usage.guard.test_workers`, `usage.guard.app_working` and
+   `usage.guard.app_starts_per_message`; `projects.yaml` `alerts: levels: {branch: ...}`): an engine at 0.7.1 notes
+   the `config.json` keys, and its strict check (CI, `BRAIN_STRICT=1`) refuses a file that holds one; it refuses the
+   `projects.yaml` level in every mode, an unknown source (« Read by 0.8.0 only », under Changes).
+2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered. Until then a session keeps
+   0.7.1's `guard.sh`: no backstop at 28 s (a guard that outruns `hooks.json`'s 30 s timeout is killed and its call
+   goes through unchecked, a commit or a push included), and a `guard.sh` that finds no Python importing brain refuses
+   only a commit, a push and a session's Remote Control or permission mode (every call under a locked floor), letting
+   an owner's gesture, a program that decrypts and the desktop app's scheduled-tasks tool through (« Changes »).
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`: each local
+   checkout of `public.repos` in the registry); by hand, `brain check --public --history` in a checkout they skipped
+   (uncommitted work, named in their output) or outside the registry, before its next push.
+4. **A machine whose floor is locked: `brain floor lock --apply` again**, in the owner's elevated terminal, once step 1
+   installed this engine there (`brain floor status` says whether a lock is in force). A locked floor runs the copy of
+   the guard's code and hooks that the lock wrote, the engine it was locked with: until the lock is written again,
+   that machine's guard has none of this release's refusals (a guard's internal error, an agent session's
+   decryption: « Changes ») and no soft deadline per category. Restart the sessions after it (step 2). A machine with
+   no floor lock has nothing to do here.
+5. **Upgrade each store's decisions layer to v2**, once step 1 is done on every machine and in the brain's CI: in the
+   brain's root, `research_graph --store notes/graph layers upgrade decisions` (the plan: a diff of `schema.yaml`),
+   then the same with `--write`, then `brain sync` and `brain check`, merged by a PR of the brain; the same in a
+   project's own store (`research_graph` is in the engine's venv, `~/.brain/venv`). `brain init` and `research_graph
+   init` now write the decisions layer v2 (the `Assumption` type and its statuses, the `rests_on`, `revisit_when` and
+   `affects` edges), but a store keeps the `schema.yaml` it was made with: until it is upgraded, it reads as one with no
+   premise, `brain decision premise add` and `brain adr new --rests-on` or `--revisit-when` are refused (naming this
+   command), and `brain check` does not warn of the one-way-door ADRs that rest on no premise. The upgrade appends what
+   v2 adds, the file's text, comments and the store's own types kept, and loads the store with the result before it
+   writes. Not before every machine runs 0.8.0: an engine at 0.7.1 loads the premises as plain edges, one on a node
+   pair another edge holds collapses it (its « collapsed edge » advisory), and it runs none of the premises' checks.
+
+Nothing to run for the rest: `config.json`'s schema grew by optional keys only (with a `$defs` entry for the
+archive's retention, which the comparison counts as moved), `event.schema.json` by two optional fields of the exec
+events (`category`, `steps`), still `v: 1`, and `focus.schema.json` and `queue.schema.json` are new formats. This
+release is a minor one because the store's schema moved (step 5) and because it newly refuses what passed, with no key
+to turn it off: a guard's internal error refuses what the floor and the owner-only registry protect instead of letting
+every call through, an agent session's decryption is refused (`brain vault open`, `drill` and `reseal --apply`
+whatever `guards.owner_strict` says, and the programs the registry lists), and a commit, a push or a session's Remote
+Control or permission mode is refused once the guard's soft deadline passes, where a harness kill let it through
+(« Changes »). Everything else it adds keeps a default or is off until the owner sets it (« Optional », under
+Changes).
+
+### Added
+
+- **The branch health indicator** (`wi-brain-branch-health`): `brain health branches` (and `--all`), `brain
+  branches [--project P | --all] [--json]` and an alert per repo in `brain alerts` and `brain status` (source
+  `branch`, key `branches:<repo>`) name the branches NOT merged into the default branch whose last commit is
+  config.json `branches.idle_days` (default 14) days old or more, with their last commit and PR, instead of the raw
+  branch total; a branch whose tip is the head its merged PR had counts as merged (a squash leaves no ancestry).
+- `brain contracts`: the public-contract registry (`brain.contracts`). Every public contract is declared once with
+  its version, read from its one source: each persisted format (the record and file schemas, the store's
+  `schema.yaml`, `projects.yaml`'s and `template.yaml`'s keys, the machine-local state files of `brain.migrations`, research_graph's layer catalogue),
+  the `--json` outputs a program reads (`brain queue`, `brain doctor`), the commands, positionals and flags of `brain` and `research_graph`, and
+  the hook files bash reads. `contracts.lock.json` holds each one's version and the digest of its surface
+  (`brain contracts --write`; a test refuses a lock the code no longer matches), and `brain contracts check --against
+  REF` (CI's new `contracts` job) refuses a change to a contract with no `Contract: <id> v<N> adr-<id>` line naming the
+  version it carries and its ADR, and a version that goes down (`wi-brain-contract-registry`; docs/formats.md, « The
+  contract registry »).
+- Decision premises (`wi-brain-decision-premises`, docs/premises.md): `brain decision premise add NODE`
+  (`--rests-on ID [--kind K] [--holds V] [--since D]`, `--revisit-when ID --when W [--then T]`, `--affects ID
+  --effect E [--via V]` from an ADR, `--assume STATEMENT [--slug S] [--class C] [--check v1:...] [--review-by D]`:
+  an Assumption node `asm-<project>-<slug>`, made once and shared), `brain decision premise list [NODE] [--json]`,
+  `brain decision premise rm NODE ID [--type T]`, `brain decision premises NODE [--json]` (what a node rests on,
+  what would reopen it, what it affects, and the reverse; `--json` keys `v` 1) and `brain adr new --rests-on
+  ID[=HOLDS] --revisit-when ID=WHEN`, checked before the log is written. Any node that carries a choice may carry
+  them; the edges go to `edges/decisions.yaml`, the Assumptions to `nodes/assumptions.yaml`. A write is strict, a
+  read tolerant. `brain check` warns of the one-way-door ADRs that rest on no premise, and `brain adr target` names
+  each one (`decision.premise-missing`). `brain init` writes the decisions layer v2; a store made before reads as
+  one with no premise, and a write says the way (`research_graph layers upgrade decisions`).
+- `brain item link` and `brain item unlink`: a premise edge neither takes a node pair's one edge nor is removed by
+  `unlink`; removing a layer file's last edge no longer fails (« the edit would change more than the target
+  node »).
+- `brain focus record`: a focus timer's session outcome (one JSON object with its `event_id`, on stdin or `@FILE`)
+  appended once to the owner's focus ledger, `$BRAIN_HOME/ledger/focus/<yyyy-mm>.jsonl`, with `v` and `recorded_at`;
+  `session_id`, `task_id`, `external_ref`, `started_at`, `ended_at`, `minutes`, `outcome` and `device` optional and
+  typed, any other key kept as given; a replay of the same `event_id` appends nothing (`duplicate`, exit 0), even after
+  a call that died between its append and its index; `--json` for the connector; `schemas/focus.schema.json`
+  (`wi-brain-focus-record`).
+- The guard's soft deadline per category (`wi-brain-guard-soft-deadline`, the owner's option A of 2026-11-29):
+  Claude Code kills a guard at its 30 s `hooks.json` timeout and the call goes through unchecked, which 44 commits and
+  pushes did in 2026-11. The guard now judges in a worker thread and waits no longer than the call's deadline, counted
+  from guard.sh's first line: `config.json guards.deadlines` by category, else shell 17 s, edit 5 s, tool 6 s,
+  `shell:commit` and `shell:push` 25 s (within 5-27 s). Out of time, a commit or a push is refused (out of time,
+  retry), and so is a session's Remote Control or permission mode; `archive_session` asks the owner's card; every
+  other call goes through, as a harness kill lets it, except while the locked floor is on or unreadable, when every
+  call is refused (the locked copy's own 18 s timer would refuse it). A refusal the guard found before the deadline
+  stands. `guards.deadline_fail` may tighten a category (open, ask,
+  closed), never loosen one. The run goes to the guards ledger (guard `deadline`) and its exec event gets the step
+  `out-of-time`. guard.sh stops a Python still running at `BRAIN_GUARD_KILL_S` (28 s: its start and imports, which the
+  thread cannot bound) and decides the same way, recorded as the category `out-of-time`. `hooks.json` is unchanged.
+  `brain perf --categories --propose` bounds its proposal at 27 s, the guard's ceiling. Cost: within the noise for an
+  edit or a shell call (~1 ms in process, ~15 ms for guard.sh's process substitution on Windows).
+- The guard's time by category (`wi-brain-guard-timing-by-category`): each guard run's exec event names the path its
+  call took, `category` (prefilter, cannot-run, edit, read, tool, remote-control, archive, shell, shell:gh, shell:git,
+  shell:commit, shell:push; `brain.guards.CATEGORIES`), and the seconds of its parts of 10 ms or more, `steps` (the
+  start, the config read, the parse, each check as `guard:check`, the ledger writes, the notes): two optional fields of
+  the event schema, still `v: 1`. `brain perf --categories [--kills] [--propose]` (`brain.hooktiming`) shows per hook
+  and category n, mean, p50, p95, p99 and max, the slow runs with their largest steps, the timeout kills from the
+  transcripts filed under the category of the tool call they held (`brain.guards.category`), and a soft deadline per
+  guard category (p99 x 2 within 5-27 s, as `config.json` `guards.deadlines` holds it, which the guard's soft deadline
+  above reads). guard.sh's cannot-run event records Python's own exit status.
+- `brain item priority --backfill --write` (`wi-brain-priority-proposal`, the owner's answer B): the score's proposal
+  written beside each open priority it disagrees with that carries no validation stamp (`priority_proposed`, its
+  reason, `priority_proposed_by: backfill`), `props.priority` never changed, an item carrying another module's proposal
+  left; a backfill's proposal the score now agrees with is taken away. The lane of `brain queue`, `brain next` and
+  `brain item priority` lists them as `P2->P3?`; `--accept` and `--set P` validate them (the stamp says the level
+  replaced or kept), after which the item leaves the backfill. `brain sync` does not recompute them.
+- Priorities proposed, then validated (`wi-brain-priority-proposal`): `brain item add` without `--priority` proposes
+  the new work item's priority at zero token (`brain.ranking.propose`: the value `brain next` ranks by, the wave it is
+  placed in, the nearest stated deadline, the owner's words in its idea, its size; a validated priority of an open item
+  waiting on it is inherited, a P0 only so) and writes `props.priority_proposed`, `priority_proposed_reason` and
+  `priority_proposed_by: score`, never `props.priority`. `brain queue` and `brain next` end with the lane of the
+  proposals not validated (`--json`: `proposals`); `brain item priority [ID... (--accept | --set P) | --all --accept |
+  --recompute [--write] | --backfill] [--by WHO] [--json]` lists them, validates them by batches
+  (`props.priority` and `props.priority_validated`, the proposal kept beside it), recomputes them, and reports what a
+  backfill would propose without writing it. `brain sync` recomputes the score's proposals whose signals moved and
+  never touches a validated priority; `brain forecast`'s keep rate counts the validation stamp; `brain next`'s rows
+  and the plan view (`plan_graph.md`) show a proposed priority as `P2?`.
+- `brain queue --json` is a declared contract for a program that reads the owner's queue: each project's document
+  carries `v` (1) and each entry its `project`; `schemas/queue.schema.json` names the keys that keep their name, type
+  and meaning under that `v` (`id`, `kind`, `title`, `minutes`, `due`, `band`, `score`, `item`, `how`, `held[].p50`,
+  `project`), and a reader ignores any other key; fixtures, a contract test and docs/formats.md, « Out: the queue
+  document » (`wi-brain-queue-json-contract`).
+- **Delete at merge, and an archive before any remote branch deletion** (`wi-brain-repo-auto-delete-branches`):
+  config.json `branches.delete_on_merge` (`{owner: bool, owner/name: bool}`) is the code host's
+  `delete_branch_on_merge`, planned by `brain branches settings` (`gh api`, read only) and set by `--apply`, the
+  owner's gesture (outside a Claude Code session only; in one, the `brain queue add`). `branches.archive` keeps each
+  branch the engine deletes from origin (`brain tidy --remote --apply`, `brain branches archive --delete`): a ref
+  `refs/archive/<YYYY-MM-DD>/<branch>` on origin in the atomic push that deletes it (the default), a git bundle in a
+  store, or none, with a retention per class (`merged` 30 days, `unmerged` 365, `memory` 30, or `"forever"`) and per
+  repo; `brain branches archived | prune [--apply] | restore BRANCH` list, prune (the owner's) and restore them.
+- A test-worker pool for the machine: the suites running at once take their `-n` workers from one pool
+  (config.json `usage.guard.test_workers`, optional, default the logical processors, 0 for no pool) under
+  `<BRAIN_HOME>/locks/tests/`. `brain test` waits when the pool is full, or starts with half of what it asked or
+  more (its `-n` lowered), and says who holds each slot (session, pid, start); `--slot-wait S` ends the wait (exit
+  124), and with `--verdict` the wait counts in the deadline. `brain test --slots [--json]` lists the holders. A
+  holder whose pid is gone is reclaimed. `brain gate` and `brain ship` take their workers through `brain test`, and
+  `brain ship`'s full suite takes one (`wi-brain-test-semaphore`).
+
+### Fixes
+
+- A shell call the guard judges in Python no longer imports the stale-merge check's modules unless it pushes
+  (`wi-brain-guard-timing-by-category`): measured in-process, a plain shell call's `main()` went from 0.42 s to 0.23 s;
+  the step `merges:stale` of the new exec events showed it.
+- `brain check` and `brain permissions check` in a project brain with no `permissions.yaml` of its own (it falls back
+  on the personal brain's) no longer refuse the rules naming the personal brain's projects: the projects a
+  `permissions.yaml` names (a project or local rule, `tenants.*.projects`, `sessions.*.project`) are checked against the
+  registry beside it, its own brain's, and a name unknown there is still an error
+  (`wi-brain-permissions-project-brain`).
+
+### Changes
+
+- **Optional**: nothing to set; each key below is the owner's, by a PR of the brain once Upgrade step 1 is done on
+  every machine and in its CI (« Read by 0.8.0 only », below).
+  - Off until the owner sets it:
+    - `config.json` `branches.delete_on_merge` (none named by default): the code host's `delete_branch_on_merge`, per
+      owner (`{owner: bool}`, every registry repo of that owner) or per repo (`{owner/name: bool}`), planned by `brain
+      branches settings` (`gh api`, read only) and set by its `--apply`, the owner's gesture, outside a Claude Code
+      session only (`wi-brain-repo-auto-delete-branches`, « Added »).
+    - `config.json` `guards.deadline_fail` (none by default): what a guard category does once its soft deadline
+      passes, `open`, `ask` or `closed`, tightening the engine's, never loosening it: a commit or a push always fails
+      closed (`wi-brain-guard-soft-deadline`, « Added »).
+    - `projects.yaml` `alerts: levels: {branch: ...}`: the level of a project's branch health alert (source `branch`),
+      a warning without it (`wi-brain-branch-health`, « Added »).
+  - On by default, a key to tune it:
+    - `config.json` `guards.deadlines`: the guard's soft deadline per category, in seconds (5 to 27); without it the
+      guard applies its defaults (shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 25 s). After a week
+      of 0.8.0 events, `brain perf --categories --propose` prints values from the history
+      (`wi-brain-guard-soft-deadline`).
+    - `config.json` `branches.idle_days` (14): the age from which an unmerged branch is named by the health indicator;
+      `branches.archive` (mode `ref`; retention `merged` 30 days, `unmerged` 365, `memory` 30, or `"forever"`; per
+      repo under `repos`): what is kept before the engine deletes a remote branch, `bundle` or `none` for a remote that
+      refuses refs outside `refs/heads` (`wi-brain-repo-auto-delete-branches`).
+    - `config.json` `usage.guard.test_workers` (the logical processors; 0: no pool): the machine's test-worker pool
+      (`wi-brain-test-semaphore`); `usage.guard.app_working` (5) and `usage.guard.app_starts_per_message` (10): the
+      desktop app's caps that `brain wave plan` sizes a round by (`wi-brain-wave-plan-app-caps`).
+- **Read by 0.8.0 only**: an engine at 0.7.1 notes `config.json` `guards.deadlines` and `guards.deadline_fail`, the
+  `branches` keys `idle_days`, `delete_on_merge` and `archive`, and the three `usage.guard` keys above in read mode,
+  keeping its defaults, and its strict check (CI, `BRAIN_STRICT=1`) refuses a file that holds one; it refuses
+  `projects.yaml` `alerts: levels: {branch: ...}` in every mode (an unknown source). A brain sets one once every
+  machine and its CI run 0.8.0.
+- `brain audit`'s `features.md` check (ruleset 14) compares a repo whose FEATURES.md is rendered from another repo's
+  store with its coverage figures masked, and reports a file behind its Feature rows P2 (it lags: a release renders
+  it again) instead of P0; the store's own repo, which `brain sync` renders, is still compared exactly, and a file
+  that is not generated or is a render of a kind the check does not accept stays P0 (`wi-brain-engine-debt`, batch 6).
+- The inventory's complexity hotspots are split into steps, every new one at complexity 15 or under: `collect` (67
+  -> 9: the modules, the scripts, the declared commands and package.json bins, the modules' own commands), `layout`
+  (30 -> 13: pyproject.toml read, then setuptools' package-dir and packages), `tests_reach` (26 -> 7), `run_mentions`
+  (26 -> 10), `code_stores` (26 -> 13), `edges` (25 -> 7: the `-m` lines, the file names, the command names),
+  `module_index` (23 -> 8), `module_evidence` (18 -> 7: the direct vias, then the reach) and `evidence` (16 -> 4);
+  no function of the inventory is above 15 any more, and `brain audit --all --json` is byte-identical before and
+  after (`wi-brain-engine-debt`, batch 6).
+- Readers tolerate what a later minor may add to a typology pack (`wi-brain-gp1-reader-leniency`, GP-1,
+  docs/typologies.md « Readers tolerate, writers refuse »): a stage gate given as a mapping (`{id, text, check}`) is
+  a note in read mode, read as its text, and a clause of done whose `evidence` this engine does not know is a note
+  that `brain item clauses` lists; both stay errors in strict mode (CI) and in the engine's own files. The writers
+  refuse them whatever the mode: `brain item close` refuses a done item that takes such a clause (`brain update`),
+  and `brain typologies propose --apply` writes into no pack that holds one.
+- A guard's internal error no longer lets every call through (threat T29): it refuses what the floor and the
+  owner-only registry protect, a git commit, a git push, a gesture of `brain.gestures`' registry, a shell call the
+  guard cannot read, a session's security settings and the desktop app's scheduled-tasks tool (`brain.guards.protected`),
+  the reason naming the guard that failed; any other call goes through, logged in `ledger/errors.log` and in the
+  guards ledger (check `error`). A check's error is lifted by its guard's override (`BRAIN_GUARD_ALLOW=secrets:error`).
+  The soft deadline, `guard.sh`'s backstop and `guard.sh` without a Python that imports brain refuse the same calls
+  (an owner's gesture and the scheduled-tasks tool are now refused out of time too), and a refusal whose ledger write
+  fails stays a refusal (`wi-brain-guard-error-fail-closed`).
+- No agent session decrypts (threat T05): `brain vault open`, `drill` and `reseal --apply` are refused by the guard
+  whatever `guards.owner_strict` says, and `brain vault reseal --apply` refuses itself in an agent's session (exit 2)
+  as `open` and `drill` do; the owner-only registry lists the other programs that decrypt or print a stored secret,
+  refused the same way: `age`/`rage -d`, `gpg -d` (any spelling of `--decrypt`), `sops -d`, `decrypt`, `exec-env`
+  and `exec-file`, `secret-tool lookup` and `search`, `security find-*-password -w|-g`, `Get-Secret` and
+  `Get-StoredCredential` (a new automation catalogue id, `decrypt`, floor `keys`) (`wi-brain-no-agent-decrypt-test`).
+- **`brain check` no longer scans the worktrees for its hygiene line** (`wi-brain-check-hygiene-cache`): the « N
+  stale worktree(s), M merged branch(es) » line is read from the last measure, cached with its age in
+  `<BRAIN_HOME>/cache/hygiene/<project>.json` (derived, local: losing it costs one measure) by `brain tidy` (its plan,
+  or what an `--apply` left), `brain refresh`'s tidy, the alerts pass (`brain alerts --notify`: one project per pass,
+  never measured first, then the oldest line 6 h old or more, within the pass's time limit) and `brain check
+  --hygiene`, which measures it now. The record names the main checkout it was measured for (two brains sharing a
+  `BRAIN_HOME` keep their own); an `--apply` that failed or kept a step forgets it. A line older than a day says it is stale; none measured
+  says so (`brain check --hygiene` or `brain tidy`). That scan was 370 git calls over ~99 worktrees, about 40 % of a
+  check: on the owner's brain a quiet check went from 106 s and 504 git calls to 42 s and 78.
+- `denylist._own_root` keeps each folder's `git rev-parse --show-toplevel` for the process, as
+  `paths.main_checkout` does (`wi-brain-git-toplevel-memo`): 50 git calls of a check become 5.
+- `brain resources` and the cockpit's band read the process tree from one parent map (psutil's `_ppid_map`, with
+  `process_iter`'s ppid as the fallback) instead of asking each process its parent (`wi-brain-resources-ppid-snapshot`):
+  `brain resources` 16-18 s to 9.6 s, `--quick --json` 10-11 s to 3.6 s on 545 processes.
+- The version policy after 1.0 (ROAD-5, docs/release.md « After 1.0 »): from a tag 1.0.0 on, an additive change is a
+  minor and a change that breaks a brain a major. `release_check.py` refuses a patch whose registered schemas changed
+  at all (an optional key, a node type, a new format) and a patch or a minor with a schema that narrows (told by
+  brain.schemadiff, `brain schema diff`'s comparison; a template `brain init` writes once by its lines; what cannot
+  be compared errs towards a major) or an Upgrade step beyond the standard ones. Before 1.0 nothing changes; CI's
+  `release-check` job installs PyYAML (`wi-brain-release-policy-after-1-0`).
+- `brain tidy --remote --apply` reads each merged remote branch again before deleting it (one whose tip the default
+  branch no longer holds is kept) and archives it first, in the same atomic push, its tip leased: a ref
+  `refs/archive/<date>/<branch>` on origin unless config.json `branches.archive.mode` says `bundle` or `none`; its
+  plan says what the archive step keeps (`wi-brain-repo-auto-delete-branches`). A remote that refuses refs outside
+  `refs/heads` needs `mode: bundle` or `none`; a machine still on 0.7.1 deletes without the archive; the archives
+  stay until the owner's `brain branches prune --apply`. Declare `alerts: levels: {branch: ...}` in projects.yaml only
+  once every machine and CI run 0.8.0: an older engine refuses the unknown source.
+- `brain wave plan` sizes a round by the smaller of the desktop app's working sessions (config.json
+  `usage.guard.app_working`, optional, 5) and the guard's sessions cap, less the coordinator; by the machine's
+  test-worker pool over the workers a lot uses (`--workers N`, 4; `--at-once N` still names the PRs verified at once
+  instead); and by the sessions one owner message starts (`usage.guard.app_starts_per_message`, optional, 10). It
+  names the cap that binds and each lot that waits, with why (« Lots that wait »; `waits` in `--json`); `brain next`
+  marks the first round's lots that wait. On a 16-processor machine with the defaults a round holds 4 lots, where it
+  held 3 (`wi-brain-wave-plan-app-caps`).
+
 ## 0.7.1 — 2026-11-28 — hook timeouts and the merge gate per repo
 
 ### Upgrade

@@ -19,7 +19,7 @@ premises are graph data. **Writing is strict**: an unknown kind, when, effect or
 a check, a check this engine cannot read, are refused before anything is written. **Reading is tolerant**: what a
 later engine wrote is kept and shown as ``other`` (:func:`entry`).
 
-A store whose schema does not declare the v2 types (a store made before 0.7.2) reads as one with no premise; a write
+A store whose schema does not declare the v2 types (a store made before 0.8.0) reads as one with no premise; a write
 is refused with the way: ``research_graph --store S layers upgrade decisions`` (a plan, then ``--write``).
 
 The ``--json`` keys are a public contract (``v`` 1, keys only added): ``brain decision premises`` prints ``v, node,

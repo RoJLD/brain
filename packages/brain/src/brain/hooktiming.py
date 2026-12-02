@@ -20,7 +20,7 @@ ledger of the period:
   (guards.deadlines and guards.deadline_fail, which the guard reads since wi-brain-guard-soft-deadline): the owner
   decides whether to set it.
 
-An event written before 0.7.2 names no category: the guard's bash runs are filed as prefilter and cannot-run by their
+An event written before 0.8.0 names no category: the guard's bash runs are filed as prefilter and cannot-run by their
 task's suffix, the others as ``untagged``.
 """
 
@@ -58,7 +58,7 @@ def hook_of(task: str) -> str:
 
 
 def category_of(run: perf.Run) -> str:
-    """The run's category, else the one its task's suffix implies (an event before 0.7.2), else UNTAGGED."""
+    """The run's category, else the one its task's suffix implies (an event before 0.8.0), else UNTAGGED."""
     if run.category:
         return run.category
     m = SUFFIX.search(run.task)

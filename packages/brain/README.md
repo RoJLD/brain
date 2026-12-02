@@ -60,7 +60,7 @@ What it does, every command reading files and git, never a model:
 Python 3.10 or later. The command depends on PyYAML and on `research-graph` at the same tag.
 
 ```bash
-pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.7.1#subdirectory=packages/brain"
+pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.8.0#subdirectory=packages/brain"
 ```
 
 On Windows, `installer/install.ps1` does it in a venv of its own (`~/.brain/venv`, `BRAIN_HOME`), puts the `brain`
@@ -1748,7 +1748,7 @@ their callers come (the shareboard, the telemetry reports).
 
 ## Branches: health, delete at merge, archive
 
-`brain tidy` removes what is merged; three things it does not do live in `brain.branches` (since 0.7.2), each set by
+`brain tidy` removes what is merged; three things it does not do live in `brain.branches` (since 0.8.0), each set by
 config.json's `branches` section, every key optional:
 
 - **The health indicator.** The raw branch total says nothing: hundreds of merged branches pile up while the code host
@@ -1758,7 +1758,7 @@ config.json's `branches` section, every key optional:
   per repo where some hang; a branch whose tip is the head its merged PR had counts as merged: a squash leaves no
   ancestry), reading git's refs as last fetched. `brain alerts` and `brain status` carry one alert per such repo
   (source `branch`, key `branches:<repo>`, warn unless the project's `alerts: levels: {branch: ...}`, a key to
-  declare only once every machine and CI run 0.7.2: an older engine refuses an unknown source; both read the PRs, one
+  declare only once every machine and CI run 0.8.0: an older engine refuses an unknown source; both read the PRs, one
   `gh pr list` per repo where some hang, so a squash-merged branch is merged in both).
 - **Delete at merge.** `branches.delete_on_merge` maps an owner (its registry repos) or an `owner/name` (that repo,
   over its owner) to true or false: the code host's `delete_branch_on_merge`. `brain branches settings` is the plan
@@ -2495,7 +2495,7 @@ start notices; 10 s for the hooks that hold every prompt or call (midsession, bu
 trace of the rules injection (`<BRAIN_HOME>/session-rules/<session>.ok`, written by inject-rules once the rules are
 out) is told so at its first tool call by the budget watch, with where to read them.
 
-**The guard's time by category** (`brain perf --categories`, `brain.hooktiming`, since 0.7.2): each guard run's exec
+**The guard's time by category** (`brain perf --categories`, `brain.hooktiming`, since 0.8.0): each guard run's exec
 event names the path its call took (`category`: prefilter, cannot-run, edit, read, tool, remote-control, archive,
 shell, shell:gh, shell:git, shell:commit, shell:push) and the seconds of its parts (`steps`: the start, the config
 read, the parse, each check, the ledger writes). The view gives per hook and category n, mean, p50, p95, p99 and max,
@@ -2503,7 +2503,7 @@ the slow runs with why (their largest steps), `--kills` the timeout kills from t
 call's category, and `--propose` a soft deadline per guard category (p99 x 2 within 5-27 s, as `config.json` would hold
 it). docs/guards.md, « Timing by category ».
 
-**The guard's soft deadline per category** (`brain.guards`, since 0.7.2): the guard judges a call within its
+**The guard's soft deadline per category** (`brain.guards`, since 0.8.0): the guard judges a call within its
 category's deadline, counted from guard.sh's first line (`config.json guards.deadlines`, else shell 17 s, edit 5 s,
 tool 6 s, commit and push 25 s), inside the one 30 s harness entry. Out of time, a commit, a push or a session's
 security setting is refused (out of time, retry), `archive_session` asks the owner's card, any other call goes

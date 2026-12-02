@@ -1,7 +1,7 @@
 """The stranger test (wi-brain-stranger-install-test): install the brain from the public repo into a fresh venv, as
 someone who has never seen its author's machine would, then run the Lite scenario; its verdict is a pilot's go.
 
-    python stranger_test.py [--ref v0.7.1 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
+    python stranger_test.py [--ref v0.8.0 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
                             [--json] [--upgrade-from TAG|DIR [--fault NAME]]
 
 Standard library only, on Windows, Linux or macOS (a container: ``docker run --rm -v <this folder>:/t:ro python:3.12
@@ -285,7 +285,7 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     in a template's folder, not in a brain: the store plan reads the engine's, the rollback a newer one; ``status``
     is printed by brain doctor --json, ``docgraph`` read by brain docgraph, ``catalogue`` printed by brain catalogue
     emit, ``notes`` (a note's front matter) lives in the notes home, ``queue`` is printed by brain queue --json: none
-    is stored (:data:`NOT_STORED`). ``focus`` is the focus ledger brain focus record appends to (since 0.7.2)."""
+    is stored (:data:`NOT_STORED`). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0)."""
     def found(base: Path, pattern: str) -> list[Path]:
         return sorted(base.glob(pattern)) if base.is_dir() else []
     return {"ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
@@ -576,8 +576,8 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     shutil.copyfile(fixture("modules", "older"), root / "notes" / "graph" / "modules.yaml")   # written by hand
     # the registry's presets (brain.presets, 0.7.0): an import writes them; an engine before 0.7.0 never reads them
     shutil.copyfile(fixture("personas", "older"), root / "notes" / "graph" / "personas.yaml")
-    # the focus ledger (brain.focus, 0.7.2): a focus timer's outcomes, appended by brain focus record; an engine
-    # before 0.7.2 never reads it
+    # the focus ledger (brain.focus, 0.8.0): a focus timer's outcomes, appended by brain focus record; an engine
+    # before 0.8.0 never reads it
     (home / ".brain" / "ledger" / "focus").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(fixture("focus", "older"), home / ".brain" / "ledger" / "focus" / "2026-11.jsonl")
     (root / "standards").mkdir(exist_ok=True)   # a local standards catalog (brain.standards): opt-in too
@@ -722,7 +722,7 @@ def parse_deny(values: list[str]) -> list[tuple[str, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--ref", default="v0.7.1", help="the tag (or, with --pre-tag, the branch) to install")
+    ap.add_argument("--ref", default="v0.8.0", help="the tag (or, with --pre-tag, the branch) to install")
     ap.add_argument("--source", help="install this local checkout of the repo instead (a dry run of the harness)")
     ap.add_argument("--pre-tag", action="store_true", help="research-graph from --ref, then brain with --no-deps")
     ap.add_argument("--deny", action="append", default=[], help="category:term that must appear nowhere")
