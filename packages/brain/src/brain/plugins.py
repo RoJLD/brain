@@ -27,7 +27,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-from . import projects
+from . import projectids, projects
 
 GROUP = "brain.plugins"
 OPTIONS = ("--root", "--project", "--store")   # brain's options that take a value, before the command
@@ -95,8 +95,14 @@ def target(argv: list[str], commands) -> tuple[list[str], str, str, list[str]] |
         return None
     before, word, after = parts
     pre = _prefix(before)
+    root = Path(pre.root) if pre.root else None
     try:
-        plugged = declared(Path(pre.root) if pre.root else None)
+        plugged = declared(root)
+        if word not in plugged:   # an old name of a plugged project (brain.projectids): its id, with a notice
+            nid = projectids.canonical(word, root, quiet=True)
+            if nid != word and nid in plugged:
+                print(projectids.notice(word, nid, "brain"), file=sys.stderr)
+                word = nid
     except Exception:  # noqa: BLE001 - a registry that cannot be read leaves argparse's own error
         return None
     return (before, word, plugged[word], after) if word in plugged else None
@@ -114,7 +120,7 @@ def run(before: list[str], name: str, ref: str, after: list[str], ctx, resolve_r
     ``resolve_root(args) -> root`` is brain.cli's (the project's root, or the worktree of it run from)."""
     from . import selftime
     pre = _prefix(before)
-    if pre.project and pre.project != name:
+    if pre.project and projectids.canonical(pre.project, Path(pre.root) if pre.root else None, quiet=True) != name:
         print(f"brain: brain {name} runs project {name}'s plugin; --project {pre.project} names another",
               file=sys.stderr)
         return 2

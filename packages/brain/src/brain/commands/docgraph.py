@@ -11,7 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import __version__, docgraph, docjoin, docsgraph, targets
+from .. import __version__, docgraph, docjoin, docsgraph, projectids, targets
 
 ORDER = 47   # its place in brain --help's list of commands (brain.commands), after brain docs
 PHASE = "both"   # its handlers: early first, then run with the root (brain.commands)
@@ -100,7 +100,7 @@ def _emitted(args, root: Path) -> tuple[str, dict] | None:
 
 
 def _pin(args, root: Path) -> int:
-    out, errors, notes = docjoin.pin(root, args.project_name, Path(args.source).resolve(), args.ref, args.file)
+    out, errors, notes = docjoin.pin(root, projectids.canonical(args.project_name, root, what="brain docgraph pin"),Path(args.source).resolve(), args.ref, args.file)
     for n in notes:
         print(f"note: {n}")
     for e in errors:

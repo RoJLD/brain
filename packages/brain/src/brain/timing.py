@@ -190,9 +190,22 @@ def _project_of(cwd: str) -> str:
 
 
 def project_for(cwd: str | Path | None = None) -> str:
-    """$BRAIN_PROJECT, else the registered project whose root holds ``cwd`` (or its main checkout, for a worktree),
-    else the name of the repo's main checkout, else the folder's name."""
-    return os.environ.get("BRAIN_PROJECT") or _project_of(str(cwd or os.getcwd()))
+    """$BRAIN_PROJECT (an alias read as its project's id, silently: brain.projectids), else the registered project
+    whose root holds ``cwd`` (or its main checkout, for a worktree), else the name of the repo's main checkout, else
+    the folder's name."""
+    env = os.environ.get("BRAIN_PROJECT")
+    return _canonical_env(env, os.environ.get("BRAIN_PROJECTS") or "") if env else _project_of(str(cwd or os.getcwd()))
+
+
+@functools.lru_cache(maxsize=8)
+def _canonical_env(name: str, registry: str) -> str:   # registry: the cache's key, the file canonical() reads
+    """$BRAIN_PROJECT's id: an alias names its project, so an event is never keyed by an old name; the name as it is
+    when the registry cannot be read (a timing never fails its command)."""
+    try:
+        from . import projectids
+        return projectids.canonical(name, quiet=True) or name
+    except Exception:  # noqa: BLE001 - no registry, no PyYAML: the name as given
+        return name
 
 
 @functools.lru_cache(maxsize=32)

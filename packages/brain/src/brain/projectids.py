@@ -15,8 +15,9 @@ birth; its name is a label; the names it had are aliases that resolve to it; a p
   ledger: no command loads it (brain.projects); ``brain check --all`` refuses one that holds a live key. A status this
   engine does not know is a note (strict, CI: an error) and the entry is not loaded either: the key narrows. Its
   ``lineage`` (merged_into, split_into, became) is wi-brain-project-lineage's.
-- **An alias resolves with a notice**: ``--project OLD`` and a scope reference run as the project's id and say so on
-  stderr (:func:`canonical`); brain check --all refuses an alias that is another node's id or alias (:func:`check`).
+- **An alias resolves with a notice**: ``--project OLD``, a scope reference, a plugged project's verb
+  (``brain OLD ...``, brain.plugins) and ``brain docgraph pin OLD`` run as the project's id and say so on stderr
+  (:func:`canonical`); ``$BRAIN_PROJECT`` resolves one silently (brain.timing, a hook's path); brain check --all refuses an alias that is another node's id or alias (:func:`check`).
 - **Private stays private**: the aliases and the label of a private project join the deny terms with its key
   (brain.scopes.private_terms, brain.denylist).
 - **A node id is a birth mark** (ID-3): ``wi-<slug>-...`` says where an item was born, never where it lives; no code
@@ -118,9 +119,11 @@ def notice(alias: str, nid: str, what: str = "--project") -> str:
     return f"brain: note: {what} {alias}: {alias!r} is an alias of {nid!r} (the project's id, frozen): running as {nid}"
 
 
-def canonical(name: str | None, root: Path | None = None) -> str | None:
+def canonical(name: str | None, root: Path | None = None, *, what: str = "--project",
+              quiet: bool = False) -> str | None:
     """The registry key ``name`` names: itself when it is a key (or names nothing: the caller says so), else the id
-    its alias resolves to, with a notice on stderr."""
+    its alias resolves to, with a notice on stderr (``what`` names where it was typed; ``quiet``: none, for a reader
+    on a hook's path that must say nothing)."""
     if not name:
         return name
     from . import config, projects, scopes
@@ -133,7 +136,8 @@ def canonical(name: str | None, root: Path | None = None) -> str | None:
     nid = alias_map(reg, containers).get(name)
     if nid not in reg:   # no alias, or a container's (an alias two nodes declare resolves to none)
         return name
-    print(notice(name, nid), file=sys.stderr)
+    if not quiet:
+        print(notice(name, nid, what), file=sys.stderr)
     return nid
 
 

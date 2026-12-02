@@ -1938,8 +1938,10 @@ cover every project registered there, and `--store prog/graph` runs as the proje
 
 A project's key in `projects.yaml` is its **id**, frozen at birth (`brain.projectids`): records, ledgers,
 `BRAIN_HOME` files and `--project` lines name it for ever, so a rename changes its `title` (the one line saying what
-it is) or its `label` (a short display name), never the key. The names it had go to `aliases`, which `--project` and
-a scope reference (`--scope`, a path of ids) resolve to the id with a notice on stderr. A project that ends (merged,
+it is) or its `label` (a short display name), never the key. The names it had go to `aliases`, which `--project`,
+a scope reference (`--scope`, a path of ids), a plugged project's verb (`brain <alias> ...`) and `brain docgraph pin`
+resolve to the id with a notice on stderr; `$BRAIN_PROJECT` resolves one silently, so the timing events are keyed by
+the id. A project that ends (merged,
 split, turned into a process, retired) keeps its entry as a **tombstone**, `status: merged | split | became-process |
 archived`, holding `title`, `label`, `status`, `aliases`, `parent`, `classes` and `access` only: no command loads it
 (`--project` says it ended), `brain projects` lists it, and its id and aliases are never taken again.
