@@ -101,7 +101,7 @@ def target(argv: list[str], commands) -> tuple[list[str], str, str, list[str]] |
         if word not in plugged:   # an old name of a plugged project (brain.projectids): its id, with a notice
             nid = projectids.canonical(word, root, quiet=True)
             if nid != word and nid in plugged:
-                print(projectids.notice(word, nid, "brain"), file=sys.stderr)
+                projectids.canonical(word, root, what="brain")   # the notice that says why (an alias, a merge)
                 word = nid
     except Exception:  # noqa: BLE001 - a registry that cannot be read leaves argparse's own error
         return None

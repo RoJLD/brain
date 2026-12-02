@@ -28,7 +28,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from . import graph, waves
+from . import graph, typologies, waves
 
 MERGE = re.compile(r"^Merge pull request #(\d+) from \S+")
 SQUASH = re.compile(r"^(?P<title>.*\S)\s+\(#(?P<n>\d+)\)$")
@@ -82,6 +82,7 @@ class Plan:
     skipped: dict[str, str] = field(default_factory=dict)       # repo -> why it was not read
     earlier: dict[str, str] = field(default_factory=dict)       # item -> the props.pr it holds already
     kept: dict[str, str] = field(default_factory=dict)          # overlay only: merged, kept open -> why
+    owner: dict[str, str] = field(default_factory=dict)         # merged, left to its owner (a life item) -> why
 
     def as_dict(self) -> dict:
         def prs(xs):
@@ -90,7 +91,7 @@ class Plan:
                 "close": {i: prs(v) for i, v in self.to_close.items()},
                 "closed": {i: prs(v) for i, v in self.closed.items()}, "other": self.other,
                 "outside": self.outside, "unmapped": prs(self.unmapped), "reverted": self.reverted,
-                "stray": self.stray, "waiting": self.waiting, "skipped": self.skipped}
+                "stray": self.stray, "waiting": self.waiting, "skipped": self.skipped, "owner": self.owner}
 
 
 def _bare(title: str) -> str:
@@ -226,8 +227,10 @@ def _reverted(prs: list[MergedPR]) -> dict[int, MergedPR]:
 
 
 def plan(store: Path, repos: list[tuple[str, Path]], version: str, since: str = "", until: str = "",
-         root: Path | None = None) -> Plan:
-    """What close-merged does for the wave ``version`` (its release or its id) over ``repos`` ((name, checkout))."""
+         root: Path | None = None, lifecycle=None, cat: typologies.Catalog | None = None) -> Plan:
+    """What close-merged does for the wave ``version`` (its release or its id) over ``repos`` ((name, checkout));
+    ``lifecycle``, the project's when the store is its own, ``cat`` the brain's typology catalog. An open item that takes the owner's clause (a life item)
+    is never closed on its PRs: it goes to ``owner``, with why (wi-brain-life-typology)."""
     wp = waves.load(store, root)
     wid = wp.for_release(version)   # its label, or the current wave when the release jumped (wave ids decoupled)
     if wid is None:
@@ -236,9 +239,15 @@ def plan(store: Path, repos: list[tuple[str, Path]], version: str, since: str = 
     _read(out, repos, since, until)
     nodes = {k: n for k, n in wp.nodes.items() if n.get("type") == "WorkItem"}
     _map(out, wp, set(nodes))
+    for item in list(out.to_close):
+        mark = typologies.owner_clause(nodes[item].get("props") or {}, lifecycle, cat)
+        if mark:
+            out.owner[item] = typologies.owner_note(item, mark)
+            del out.to_close[item]
     members = set(wp.items_of(wid))
     out.outside = sorted(i for i in out.to_close if i not in members)
-    out.waiting = [i for i in wp.items_of(wid) if wp.status(i) in waves.OPEN and i not in out.to_close]
+    out.waiting = [i for i in wp.items_of(wid) if wp.status(i) in waves.OPEN and i not in out.to_close
+                   and i not in out.owner]   # merged and left to its owner: not « still to merge »
     out.earlier = {i: str((nodes[i].get("props") or {}).get("pr") or "") for i in out.to_close
                    if (nodes[i].get("props") or {}).get("pr")}
     return out
@@ -366,6 +375,8 @@ def render(p: Plan, written: bool) -> list[str]:
         lines.append(f"already closed: {item} ({', '.join(x.ref for x in prs)})")
     for item, status in p.other.items():
         lines.append(f"left as it is: {item} ({status})")
+    for item, why in p.owner.items():
+        lines.append(f"left to its owner: {why}")
     for pr, by in p.reverted.items():
         lines.append(f"reverted: {pr} by {by}: its items left out")
     for pr in p.unmapped:

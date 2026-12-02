@@ -5,7 +5,7 @@ from the profile template of its first kind that has one (``--template`` names a
 its registry entry: ``lifecycle: {typologies, stage}`` (brain item clauses reads its typologies).
 
 STD-5: code products and research first. A kind whose entry is neither ``software`` nor ``research`` (creation,
-strategy, marketing, hardware-cad, organisation, compliance) is named by the catalog but not offered yet: the plan
+strategy, marketing, hardware-cad, organisation, compliance, life) is named by the catalog but not offered yet: the plan
 says so and writes nothing.
 
 Slice 2 (wi-brain-project-wizard-tools, §8 questions 3 and 4):

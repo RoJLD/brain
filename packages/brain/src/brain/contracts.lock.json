@@ -460,11 +460,11 @@
    "where": "personas.yaml"
   },
   "projects": {
-   "digest": "e9ad0b03b7eba7c7",
+   "digest": "52292b7cc78c8540",
    "kind": "format",
    "schema": "",
    "surface": {
-    "KEYS": "access alerts aliases audit classes code_index decisions formats journal kind label ledgers lifecycle migrations notify overlays parent plugin production repos root schedules schedules_owner shared_ids software stacks standards status stores tenant title usage",
+    "KEYS": "access alerts aliases audit classes code_index decisions formats journal kind label ledgers lifecycle lineage migrations notify overlays parent plugin production repos root schedules schedules_owner shared_ids software stacks standards status stores tenant title usage",
     "REPO_KEYS": "entry item lang name path roots scout_limit tools waive"
    },
    "v": null,
