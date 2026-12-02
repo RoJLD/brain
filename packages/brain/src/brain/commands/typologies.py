@@ -16,12 +16,12 @@ ORDER = 192   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 222   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain typologies [--lang en|fr] [--json]   the typology catalog: the kinds of project (software, research,
-                 hardware-cad, creation, strategy, marketing, organisation, compliance), each with its column to the
-                 Vision's modules (J1...K4) and its sub-profiles (cli, service, trading...), the lifecycle's stages and
+                 hardware-cad, creation, strategy, marketing, organisation, compliance, life), each with its column to
+                 the Vision's modules (J1...K4) and its sub-profiles (cli, service, trading...), the lifecycle's stages and
                  the standards' stages mapped to them; config.json typologies renames labels and adds a brain's ids
   brain typologies show ID [--stage S] [--lang en|fr] [--json]   one id: its entry, labels and description; --stage
                  (a lifecycle or standards stage): the graph layers a project of that kind is proposed there
-  brain typologies packs [--json]   the typology packs: the engine's (software, research) and this brain's
+  brain typologies packs [--json]   the typology packs: the engine's (software, research, hardware-cad, life) and this brain's
                  (source/packs.yaml), each with its typologies and parts (layers, standards, stages, done, doors,
                  roles, guards, registry keys) and the projects that take it
   brain typologies propose PROJECT [--apply] [--json]   the packs the project's lifecycle.typologies meet: those it

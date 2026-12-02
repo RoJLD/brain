@@ -6,7 +6,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .. import config, crossstore, graph, milestones, priorities, projects, ranking, reads, schema, typologies
+from .. import (config, crossstore, gestures, graph, milestones, priorities, projects, ranking, reads, schema,
+                 typologies)
 from ._common import _kv, _print_json, _project, _read_stores, _store
 
 ORDER = 20   # its place in brain --help's list of commands (brain.commands)
@@ -36,8 +37,10 @@ USAGE = """\
                  in the lane), props.priority never changed, a backfill's proposal the score now agrees with taken away
   brain item close ID (--pr "repo #N" | --evidence TEXT...) [--outcome TEXT] [--status done|dropped]   --pr
                  is required for an item that takes a clause whose evidence is a PR (a software item: its
-                 props.typology, else its project's lifecycle.typologies, else no typology declared); any other closes
-                 with --evidence (a render id, a document's version, a DDR...) (wi-brain-done-by-typology); a done
+                 props.typology, else its project's lifecycle.typologies, else no typology declared); --evidence
+                 owner, the owner's own mark (refused in an agent's session), for one that takes an owner clause (a
+                 life item: wi-brain-life-typology); any other closes with --evidence (a render id, a document's
+                 version, a DDR...) (wi-brain-done-by-typology); a done
                  item that takes a clause whose evidence this engine does not know (a later engine's) is refused;
                  it prints the journal's line for brain journal add, its PR or its evidence; with --pr, the brain
                  close line that removes the PR's merged worktree and branch (it closes the rest in one command)
@@ -121,25 +124,37 @@ def _clauses_of(args, root: Path, store: Path) -> tuple[list[typologies.Clause],
 
 
 def _close_refused(args, root: Path, store: Path) -> str:
-    """Why ``brain item close`` refuses: neither --pr nor --evidence; a done item that takes a clause whose evidence
-    this engine does not know (a writer stays strict, GP-1: --pr or --evidence may not prove it); a done item that
-    takes a PR clause without --pr. "" when it closes."""
+    """Why ``brain item close`` refuses: neither --pr nor --evidence; ``--evidence owner`` in an agent's session (the
+    owner's own mark, wi-brain-life-typology); an item that takes an owner clause dropped in an agent's session; a done
+    item that takes a clause whose evidence this engine does not know
+    (a writer stays strict, GP-1: --pr or --evidence may not prove it); a done item that takes an owner clause without
+    ``--evidence owner`` (a PR does not prove it), or a PR clause without --pr. "" when it closes."""
     if not args.pr and not _evidence(args):
         return f"{args.id}: --pr \"repo #N\" or --evidence TEXT (what proves it is {args.status})"
-    if args.status != "done":
-        return ""
+    owned = typologies.OWNER in (e.lower() for e in _evidence(args))
+    marker = gestures.agent_session() if owned else ""
+    if marker:
+        return (f"{args.id}: --evidence {typologies.OWNER} is the owner's own mark, given in their own terminal: "
+                f"refused in an agent's session ({marker} is set); an agent proposes, the owner closes")
+    if args.status != "done":   # dropped: an agent's session never drops the owner's item (a life goal, a task)
+        var = gestures.agent_session()
+        mine = [c for c in _clauses_of(args, root, store)[0] if c.evidence == typologies.OWNER] if var else []
+        return (f"{args.id}: its {mine[0].typology} clause « {mine[0].text} »: an agent's session does not drop it "
+                f"({var} is set); an agent proposes, the owner drops it in their own terminal") if mine else ""
     clauses, typs, source, why = _clauses_of(args, root, store)
     later = [c for c in clauses if not c.known()]
     if later:
         return (f"{args.id}: its {later[0].typology or 'generic'} clause « {later[0].text} » asks for evidence "
                 f"{later[0].evidence!r}, which this engine does not know (it knows {', '.join(typologies.EVIDENCE)}): "
                 "brain update, then close it")
-    if args.pr:
-        return ""
-    need = [c for c in clauses if c.evidence == "pr"]
-    if not need:
-        return ""
     by = why or f"{', '.join(typs)} ({source})"
+    mine = [c for c in clauses if c.evidence == typologies.OWNER]
+    if mine and not owned:
+        return (f"{args.id}: its kind, {by}, takes {mine[0].typology}'s clause « {mine[0].text} »: --evidence "
+                f"{typologies.OWNER}, in the owner's own terminal (a pull request does not prove it)")
+    need = [c for c in clauses if c.evidence == "pr"]
+    if not need or args.pr:
+        return ""
     return (f"{args.id}: its kind, {by}, takes {need[0].typology}'s clause « {need[0].text} »: --pr \"repo #N\" "
             "(brain item clauses lists them; another kind closes with --evidence)")
 
@@ -169,6 +184,7 @@ def cmd_clauses(args, root: Path) -> int:
     print(f"{args.id}: {head}" + (f"; {why}: software's clauses" if why else ""))
     for c in clauses:
         mark = ("" if not c.evidence else "  (brain item close --pr)" if c.evidence == "pr"
+                else f"  (brain item close --evidence {c.evidence}, the owner's)" if c.evidence == typologies.OWNER
                 else f"  (evidence {c.evidence}: not known to this engine)")
         print(f"  [{c.typology or 'generic'}] {c.id}: {c.text}{mark}")
     return 0

@@ -4,8 +4,8 @@ of project, read by the graph layers' ``lifecycle`` ids, the project templates' 
 The engine's catalog is ``typologies.yaml`` beside this module (docs/typologies.md):
 
 - **entries**: the kinds of project (``software``, ``research``, ``hardware-cad``, ``creation``, ``strategy``,
-  ``marketing``, ``organisation``, ``compliance``), each with its labels (``en``, ``fr``), a description and its
-  column to the Vision's modules (``vision``: J1, J2, J3, K3, K4);
+  ``marketing``, ``organisation``, ``compliance``, ``life``), each with its labels (``en``, ``fr``), a description and
+  its column to the Vision's modules (``vision``: J1, J2, J3, K1, K2, K3, K4);
 - **sub-profiles**: a narrower kind of one entry (``cli`` of ``software``, ``trading`` of ``research``...). A
   sub-profile takes what its entry takes: a layer, a standards row or a pack named for the entry applies to it too,
   plus what names it (:meth:`Catalog.meets`);
@@ -16,7 +16,8 @@ The engine's catalog is ``typologies.yaml`` beside this module (docs/typologies.
   clauses of the typology packs of an item's kinds (``typology_packs.yaml``, brain.typology_packs; the software
   pack's: a PR, a test, the docs in the same PR, the scout, the worktree), which an item takes by its typologies
   (:func:`item_typologies`, :meth:`Catalog.done_clauses`); a clause whose ``evidence`` is ``pr`` makes ``brain item
-  close`` require --pr (:func:`requires`). An evidence this engine does not know (a later engine's kind, GP-1) is a
+  close`` require --pr (:func:`requires`), one whose ``evidence`` is ``owner`` (the life pack's) --evidence owner, the
+  owner's own mark, which an agent's session cannot give (wi-brain-life-typology). An evidence this engine does not know (a later engine's kind, GP-1) is a
   note in read mode and an error in strict mode (:func:`clauses_errors`); ``brain item close``, a writer, refuses an
   item that takes such a clause (:meth:`Clause.known`).
 
@@ -51,7 +52,8 @@ LANGS = ("en", "fr")
 VISION = re.compile(r"^[A-Z][0-9]+$")   # a module id of the Vision (J1, K4...)
 ENTRY_KEYS = {"en", "fr", "description", "vision", "sub"}
 CLAUSE_KEYS = {"id", "text", "evidence"}
-EVIDENCE = ("pr",)   # a clause's evidence brain item close requires: --pr
+EVIDENCE = ("pr", "owner")   # a clause's evidence brain item close requires: --pr, or --evidence owner
+OWNER = "owner"   # the owner's own mark: --evidence owner, refused in an agent's session (wi-brain-life-typology)
 SUB_KEYS = {"en", "fr", "description"}
 CONFIG_KEYS = {"en", "fr", "description", "vision", "parent"}
 STAGE_KEYS = {"en", "fr", "shapes"}
@@ -81,7 +83,7 @@ class Clause:
     id: str
     text: str
     typology: str = ""
-    evidence: str = ""   # pr: brain item close requires --pr for an item that takes it
+    evidence: str = ""   # pr: brain item close requires --pr for an item that takes it; owner: --evidence owner
 
     def known(self) -> bool:
         """Its evidence is none or one this engine checks (:data:`EVIDENCE`); a later engine's kind is not."""
@@ -340,8 +342,22 @@ def item_clauses(cat: Catalog, typs) -> list[Clause]:
 
 def requires(cat: Catalog, typs) -> list[Clause]:
     """The clauses whose evidence brain item close requires for an item of kinds ``typs`` (a ``pr`` clause:
-    --pr), :func:`effective`'s kinds: none declared or one unknown keeps the rule before the catalog (DONE-1)."""
+    --pr; an ``owner`` clause: --evidence owner), :func:`effective`'s kinds: none declared or one unknown keeps the rule before the catalog (DONE-1)."""
     return [c for c in item_clauses(cat, typs) if c.evidence]
+
+
+def owner_clause(props: dict | None, lifecycle=None, cat: Catalog | None = None) -> Clause | None:
+    """The clause of done whose evidence is the owner's mark (:data:`OWNER`) that an item of ``props`` takes, by its
+    ``props.typology`` else ``lifecycle``'s typologies; None when it takes none. The writers that close an item on a
+    PR alone (brain close, brain wave close-merged) leave such an item to its owner (wi-brain-life-typology)."""
+    typs, _ = item_typologies(props, lifecycle)
+    return next((c for c in item_clauses(cat or engine(), typs) if c.evidence == OWNER), None)
+
+
+def owner_note(item: str, clause: Clause) -> str:
+    """Why a writer that closes on a PR leaves ``item`` open: its owner's clause, and the owner's command."""
+    return (f"{item}: its {clause.typology} clause « {clause.text} »: a PR does not close it; its owner does, in their "
+            f"own terminal (brain item close {item} --evidence {OWNER})")
 
 
 def describe(cat: Catalog, lang: str = "en") -> dict:

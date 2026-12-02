@@ -49,7 +49,7 @@ def _run(root, *args) -> int:
 def test_the_engines_packs_are_software_and_research_and_carry_the_clauses_of_done():
     assert typology_packs.self_check() == []
     packs = typology_packs.engine()
-    assert set(packs) == {"software", "research", "hardware-cad"}
+    assert set(packs) == {"software", "research", "hardware-cad", "life"}
     assert packs["software"]["typologies"] == ["software"] and packs["research"]["typologies"] == ["research"]
     assert packs["hardware-cad"]["typologies"] == ["hardware-cad"]
     cat = typologies.engine()

@@ -82,3 +82,14 @@ packs:
     roles:
       - {id: hardware-engineer, text: "designs and validates the circuit, its pinout and its telemetry"}
       - {id: firmware-engineer, text: "writes the low-level drivers, the framing and the failsafe states"}
+  life:
+    title: Life
+    description: "a person's own life: areas, goals and next actions; the owner decides and marks each done"
+    typologies: [life]
+    done:
+      - {id: owner-marks-done, evidence: owner, text: "the owner marks it done, in their own terminal (brain item close
+          --evidence owner): no pull request proves it, and an agent proposes, never ticks"}
+    roles:
+      - {id: owner, text: "decides each task, its dates and its goal, and marks it done"}
+      - {id: agent, text: "proposes tasks and next actions (a pull request, an inbox note), never ticks, moves or
+          drops one"}
