@@ -151,6 +151,35 @@ def node_index(store: Path, generated: bool = True) -> dict[str, tuple[Path, dic
     return out
 
 
+def answering(index: dict, name: str) -> set[str]:
+    """The ids of ``index`` (:func:`node_index`) that answer to ``name``, by their id or an alias (props.aliases), case
+    and separators folded (research_graph.aliases)."""
+    from research_graph import aliases
+    key = aliases.fold(name)
+    if not key:
+        return set()
+    return {nid for nid, (_, node) in index.items()
+            if aliases.fold(nid) == key or key in {aliases.fold(a) for a in aliases.of(node.get("props"))}}
+
+
+def canonical(store: Path, ref: str, index: dict | None = None, doing: str = "written to") -> str:
+    """The id ``ref`` names in ``store``: itself when a node holds it, or when no node or two answer to it (the caller
+    says it is unknown); else the one node whose id or alias it is, case and separators folded, with a notice on stderr
+    (wi-brain-node-aliases: an id is frozen, the other names resolve to it)."""
+    if not ref:
+        return ref
+    index = node_index(store) if index is None else index
+    if ref in index:
+        return ref
+    found = answering(index, ref)
+    if len(found) != 1:
+        return ref
+    from research_graph import aliases
+    nid = next(iter(found))
+    print(f"brain: {aliases.notice(ref, nid, doing)}", file=sys.stderr)
+    return nid
+
+
 def _block(lines: list[str], nid: str) -> tuple[int, int]:
     """Line span [start, end) of a node's block: its ``- {id: <nid>`` line and the indented lines after it."""
     for i, line in enumerate(lines):
@@ -240,6 +269,10 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
     index = node_index(store)
     if nid in index:
         raise GraphError(f"{nid}: already exists in {index[nid][0].name}")
+    taken = answering(index, nid)
+    if taken:
+        raise GraphError(f"{nid}: {sorted(taken)[0]} answers to this name already (its id or an alias, case and "
+                         "separators folded): a name names one node")
     schema = load_schema(store)
     if node_type not in (schema.get("node_types") or []):
         raise GraphError(f"{node_type}: not a node type of {store / 'schema.yaml'}")
@@ -255,6 +288,8 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
                           + [(milestone, "part_of"), (adr, "decided_by")]):
         if not target:
             continue
+        if target not in foreign:
+            target = canonical(store, target, index)
         if target not in index and target not in foreign:
             raise GraphError(f"{target}: unknown node (edge {etype} from {nid})")
         edges.append({"from": nid, "to": target, "type": etype})
@@ -269,6 +304,8 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
 
 def _edit(store: Path, nid: str, change) -> dict:
     index = node_index(store, generated=False)
+    if nid not in index:   # an alias: its node's id (the whole store read only then)
+        nid = canonical(store, nid)
     if nid not in index:
         raise GraphError(f"{nid}: unknown node")
     f, node = index[nid]
@@ -304,7 +341,9 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
     accepted as one end, the other being the store's own."""
     if etype in PREMISE_EDGES and via == "brain item link":   # the strict writer is brain.premises'
         raise GraphError(f"{etype}: a premise, written by brain decision premise add (its vocabulary checked)")
-    _check_ends(node_index(store), src, dst, pending, foreign)
+    index = node_index(store)
+    src, dst = (end if end in pending or end in foreign else canonical(store, end, index) for end in (src, dst))
+    _check_ends(index, src, dst, pending, foreign)
     if etype not in (load_schema(store).get("edge_types") or []):
         raise GraphError(f"{etype}: not an edge type of {store / 'schema.yaml'}")
     files = [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]
@@ -329,7 +368,19 @@ def _same_slot(have, want) -> bool:
 def unlink(store: Path, src: str, dst: str, etype: str | None = None) -> tuple[dict, Path]:
     """Remove the curated edge between two nodes (one edge per pair; a generated file is never edited), and the
     ``# <day>: <id> (<command>)`` line above it when nothing else is left under that line. (edge, its file).
-    ``etype``: that type's edge only; without it, the pair's one edge (never a premise: brain decision premise rm)."""
+    ``etype``: that type's edge only; without it, the pair's one edge (never a premise: brain decision premise rm).
+    An end given by an alias is its node's id (the store's nodes read only when no edge has the ends as given)."""
+    try:
+        return _unlink(store, src, dst, etype)
+    except GraphError:
+        index = node_index(store)
+        ends = canonical(store, src, index), canonical(store, dst, index)
+        if ends == (src, dst):
+            raise
+        return _unlink(store, *ends, etype)
+
+
+def _unlink(store: Path, src: str, dst: str, etype: str | None) -> tuple[dict, Path]:
     files = [store / "edges.yaml", *sorted(f for f in (store / "edges").glob("*.yaml")
                                            if not f.name.startswith("_generated"))]
     for f in files:
@@ -365,6 +416,11 @@ def set_item(store: Path, nid: str, assignments: list[str]) -> dict:
                 raise GraphError(f"{a!r}: expected key=value")
             key, value = a.split("=", 1)
             key = key.strip()
+            if key == "id":
+                raise GraphError(f"{node['id']}: an id is frozen once written (wi-brain-node-aliases): keep it, and "
+                                 f"give the new name as an alias: brain item alias add {node['id']} NAME")
+            if key in ("aliases", "props.aliases"):
+                raise GraphError(f"{node['id']}: props.aliases is a list, written by brain item alias add|rm")
             if key in ("status", "title", "anchor", "type"):
                 node[key] = value
                 continue
@@ -380,6 +436,97 @@ def set_item(store: Path, nid: str, assignments: list[str]) -> dict:
                 node.pop("props")
         if sized:
             _check_size(node)
+    return _edit(store, nid, change)
+
+
+def add_aliases(store: Path, nid: str, names: list[str]) -> dict:
+    """``names`` appended to the node's props.aliases (wi-brain-node-aliases), each refused when it is malformed, its
+    own id, already its alias, or a name another node answers to (its id or an alias), case and separators folded."""
+    from research_graph import aliases
+    index = node_index(store)
+    nid = canonical(store, nid, index)
+    if nid not in index:
+        raise GraphError(f"{nid}: unknown node")
+
+    def change(node: dict) -> None:
+        props = node.setdefault("props", {})
+        have = props.get(aliases.KEY, [])
+        why = aliases.malformed(have)
+        if why:
+            raise GraphError(f"{nid}: {why}: fix it by hand first")
+        have = list(have)
+        for name in names:
+            why = aliases.malformed([name])
+            if why:
+                raise GraphError(f"{nid}: {why}")
+            key = aliases.fold(name)
+            if key == aliases.fold(nid):
+                raise GraphError(f"{nid}: alias {name!r} is its own id (case and separators folded)")
+            if key in {aliases.fold(a) for a in have}:
+                raise GraphError(f"{nid}: {name!r} is its alias already (case and separators folded)")
+            other = answering(index, name) - {nid}
+            if other:
+                raise GraphError(f"{name}: {sorted(other)[0]} answers to this name already (its id or an alias, case "
+                                 "and separators folded): a name names one node")
+            have.append(name)
+        props[aliases.KEY] = have
+    return _edit(store, nid, change)
+
+
+def alias_references(store: Path, name: str, skip: str = "") -> list[str]:
+    """Where the store still names ``name`` in any spelling that resolves to it (case and separators folded, as a
+    whole token), but on node ``skip``: a hand-written node's title or prop value (``<id> props.<key>``; a generated
+    node's text is its source's, prose), an edge's end (``<file>: <from> -> <to>``). A longer name that starts with it
+    counts too (``wi-first-two`` for ``wi-first``): a refusal too many, never a dangling reference."""
+    from research_graph import aliases
+    key = aliases.fold(name)
+    rx = re.compile(rf"(?<![^\W_]){re.escape(key)}(?![^\W_])")   # bounded by what is no letter or digit
+
+    def names_it(value) -> bool:
+        return value is not None and bool(rx.search(aliases.fold(str(value))))
+    out = []
+    for nid, (_, node) in node_index(store, generated=False).items():
+        if nid == skip:
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        out += [f"{nid} {where}" for where, value in [("title", node.get("title")),
+                                                      *((f"props.{k}", v) for k, v in props.items())]
+                if names_it(value)]
+    for f in [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]:
+        out += [f"{f.name}: {e.get('from')} -> {e.get('to')}" for e in load_yaml_list(f)
+                if isinstance(e, dict) and key in (aliases.fold(str(e.get("from"))), aliases.fold(str(e.get("to"))))]
+    return out
+
+
+def remove_alias(store: Path, nid: str, name: str, elsewhere=None) -> dict:
+    """``name`` taken out of the node's props.aliases (any case and separators), refused while a reference still
+    resolves through it: the store's other nodes and edges (:func:`alias_references`) and ``elsewhere(alias)``, the
+    alias as the node spells it (what the caller finds outside the store: the DDRs that name it): a removed alias
+    would break the links it protected."""
+    from research_graph import aliases
+    index = node_index(store)
+    nid = canonical(store, nid, index)
+    if nid not in index:
+        raise GraphError(f"{nid}: unknown node")
+    have = aliases.of(index[nid][1].get("props"))
+    match = [a for a in have if a == name] or [a for a in have if aliases.fold(a) == aliases.fold(name)]
+    if not match:
+        raise GraphError(f"{name}: not an alias of {nid}")
+    refs = alias_references(store, match[0], skip=nid) + (list(elsewhere(match[0])) if elsewhere else [])
+    if refs:
+        more = f" and {len(refs) - 5} more" if len(refs) > 5 else ""
+        raise GraphError(f"{match[0]}: still names {nid} in {len(refs)} place(s) ({'; '.join(refs[:5])}{more}): "
+                         "write the id there first, then remove the alias")
+
+    def change(node: dict) -> None:
+        props = node["props"]
+        rest = [a for a in props[aliases.KEY] if a != match[0]]
+        if rest:
+            props[aliases.KEY] = rest
+        else:
+            props.pop(aliases.KEY)
+        if not props:
+            node.pop("props")
     return _edit(store, nid, change)
 
 

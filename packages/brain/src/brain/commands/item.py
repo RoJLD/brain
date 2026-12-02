@@ -47,11 +47,18 @@ USAGE = """\
   brain item link FROM TYPE TO [--prop k=v]...   an edge (with props: enforced_by's scope); one end may be another
                  store's id (a store of the registry: research_graph shows it with its store's label)
   brain item unlink FROM TO   remove the curated edge between two nodes (re-typing one: unlink, then link)
+  brain item alias add ID NAME... | rm ID NAME   the other names a node answers to (props.aliases): a node's id is
+                 frozen once written (brain item set ID id=... is refused), so a changed name becomes an alias; add
+                 refuses a name another node answers to (its id or an alias, case and separators folded), rm one that
+                 a node, an edge or a DDR still names. Every brain item command, brain adr show and brain spec show
+                 read an alias as its node's id, with a notice; an edge names the id (brain check refuses an alias)
 """
 
 
 def cmd_item(args, root: Path) -> int:
     store = _store(args, root)
+    if args.item_cmd == "close":   # its clauses read by its id (set, link and unlink resolve an alias themselves)
+        args.id = graph.canonical(store, args.id)
     try:
         if args.item_cmd == "add":
             node = graph.add_item(store, args.id, args.title, node_type=args.type, status=args.status,
@@ -368,6 +375,15 @@ def register(sub, ctx) -> None:
     un = it.add_parser("unlink", help="remove the curated edge between two nodes: brain item unlink FROM TO")
     un.add_argument("id", metavar="from")
     un.add_argument("to")
+    al = it.add_parser("alias", help="the other names a node answers to (props.aliases; its id is frozen): add one, "
+                                     "or remove one nothing names any more").add_subparsers(dest="alias_cmd",
+                                                                                            required=True)
+    aa = al.add_parser("add", help="give the node other names: refused when another node answers to one")
+    aa.add_argument("id")
+    aa.add_argument("names", nargs="+", metavar="NAME")
+    ar = al.add_parser("rm", help="take a name away: refused while a node, an edge or a DDR still names it")
+    ar.add_argument("id")
+    ar.add_argument("name", metavar="NAME")
     cl = it.add_parser("close")
     cl.add_argument("id")
     cl.add_argument("--pr", help='e.g. "brain #13": required to close as done an item that takes a PR clause (brain '
@@ -378,5 +394,24 @@ def register(sub, ctx) -> None:
     cl.add_argument("--status", default="done", choices=["done", "dropped"])
 
 
+def cmd_alias(args, root: Path) -> int:
+    """``brain item alias add|rm``: the other names a node answers to (props.aliases, wi-brain-node-aliases)."""
+    store = _store(args, root)
+    try:
+        if args.alias_cmd == "add":
+            node = graph.add_aliases(store, args.id, args.names)
+        else:
+            node = graph.remove_alias(store, args.id, args.name,   # the DDRs naming the alias as the node spells it
+                                      lambda alias: [f"{d['id']} (its links)" for d in reads.ddrs_naming(root, alias)])
+    except graph.GraphError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    names = (node.get("props") or {}).get("aliases") or []
+    print(f"alias {args.alias_cmd}: {node['id']} answers to {', '.join(names) or 'its id only'}; then brain sync and "
+          "brain check")
+    return 0
+
+
 def run(args, root: Path) -> int:
-    return {"show": cmd_show, "clauses": cmd_clauses, "priority": cmd_priority}.get(args.item_cmd, cmd_item)(args, root)
+    return {"show": cmd_show, "clauses": cmd_clauses, "priority": cmd_priority,
+            "alias": cmd_alias}.get(args.item_cmd, cmd_item)(args, root)

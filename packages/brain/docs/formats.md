@@ -109,7 +109,7 @@ then the view merges as plain text and `boundary.yaml` reads it as `notes/**`; `
 | `props.kind` | Its members (`part_of` it) | Its props | brain check refuses |
 |---|---|---|---|
 | none | items and milestones, as before | `trigger`, `reached` | - |
-| `wave` | work items; it is itself `part_of` a milestone or an era (a warning without one) | `seq` (its place; the id `wave-sN`), `release: X.Y.Z` (a legacy or pinned release; else computed), `shipped_as: X.Y.Z` (written by `brain wave close`), `renamed_from` (`brain wave rename`), `week` (optional) | a `release` that is not `X.Y.Z`, a wave with no release (nothing before it to count from), two waves of one release, a member that is not a work item, an item `part_of` two waves, a `carried_to` that names no later wave, a `carried_via` that names no wave, a reached or dropped wave that still holds an open item |
+| `wave` | work items; it is itself `part_of` a milestone or an era (a warning without one) | `seq` (its place; the id `wave-sN`), `release: X.Y.Z` (a legacy or pinned release; else computed), `shipped_as: X.Y.Z` (written by `brain wave close`), `renamed_from` and `aliases` (`brain wave rename`), `week` (optional) | a `release` that is not `X.Y.Z`, a wave with no release (nothing before it to count from), two waves of one release, a member that is not a work item, an item `part_of` two waves, a `carried_to` that names no later wave, a `carried_via` that names no wave, a reached or dropped wave that still holds an open item |
 | `era` | milestones | `exit` (the Go/NoGo question, a DDR once its milestones are reached), `stage_to` and `serves` (optional, free labels) | a member that is not a milestone (a warning without `exit`, and once its exit is due) |
 
 An item's **`props.place`** (format v1, [placements.md](placements.md)) is where it may go among the waves: `;`
@@ -127,6 +127,26 @@ on a milestone is refused; a store with neither is not read for kinds at all, so
 refused nothing new. An engine that does not know the kinds (0.2.8 and before) reads a wave or an era as a plain
 milestone, and `props.carried_to` and `props.carried_via` as unknown props it keeps; no fixture guards that yet (a
 manual run of 0.2.8 on such a store passed).
+
+### Node aliases (the store)
+
+A node's id is frozen once written; the other names it answers to are **`props.aliases`**, a list of strings, on a
+node of any type (`research_graph.aliases`, wi-brain-node-aliases; a one-way door of the graph's schema: its name, its
+type, its fold and its per-store uniqueness):
+
+```yaml
+- {id: wi-graph-export, type: WorkItem, status: todo, title: "...", props: {aliases: [wi-export-graph, "graph export"]}}
+```
+
+- **The fold**, for uniqueness and lookup: case folded, each run of spaces, `-`, `_` or `.` one `-`, a leading or
+  trailing `-` dropped; `:` and `/` kept. `Wave_0.3.4` and `wave-0-3-4` are one name.
+- **The check** (`research_graph check`, so `brain check`): each alias one line, no surrounding space, at most 120
+  characters; none folds to its own id, another node's id (a generated one included) or another alias of the store.
+  Ids are never checked against each other (frozen as they are). One store at a time: another store's ids are its own.
+- **Edges name ids**: an edge that names an alias is refused at load like any unknown id, its message giving the id.
+- **Compatibility**: it is a prop, so no file changes shape. An engine before it keeps `aliases` as an unknown prop and
+  reads the store as before (it only does not resolve them); this engine reads every older store unchanged (no node
+  had the prop). `brain wave rename` writes the old id there as well as in `renamed_from`, which stays the provenance.
 
 ## Machine-local state: `brain.stateio`
 
