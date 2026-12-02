@@ -1313,13 +1313,13 @@ def test_after_1_0_a_schema_renamed_with_its_registry_narrows(repo, capsys):
     assert release_check.renamed_from(repo, "v1.0.0", OTHER) == ""
 
 
-def test_the_preview_keeps_the_patch_wording_of_grown_schemas_after_1_0(repo):
-    """The preview still judges by the policy before 1.0 (wi-brain-release-preview-after-1-0): its grown line does not
-    say a minor's while its verdict says a patch."""
+def test_the_preview_judges_a_grown_schema_a_minor_s_after_1_0(repo):
+    """The preview judges by « After 1.0 » too (wi-brain-release-preview-after-1-0; test_release_preview_after_1_0.py):
+    an optional config key, a patch's before 1.0, is a minor's reason, never said compatible with a patch."""
     stable_repo(repo)
     write(repo, CONFIG_SCHEMA, '{"properties": {"new": {"type": "number"}}}\n')
     commit(repo)
     preview = release_check.preview(repo, "v1.0.0")
-    assert not preview.minor
-    assert any("compatible with a patch" in line for line in preview.lines())
-    assert not any("a minor's after 1.0" in line for line in preview.lines())
+    assert preview.kind == "minor" and preview.release() == "1.1.0"
+    assert f"a registered schema that only adds since v1.0.0 (a minor's): {CONFIG_SCHEMA}" in preview.lines()
+    assert not any("compatible with a patch" in line for line in preview.lines())

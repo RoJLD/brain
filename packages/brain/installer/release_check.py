@@ -46,9 +46,9 @@ it and to the pending Upgrade fragments' steps beyond the standard ones; it says
 minor one and, with ``--base``, which of the reasons this branch carries, appends that to ``--summary`` (default
 $GITHUB_STEP_SUMMARY) and exits 0 whatever it says (2 when it cannot tell). ``--ref REF`` previews that commit
 instead of the working tree (read with git), ``--json`` prints it as data with the first commit that brought each
-reason (brain wave check and brain next read it: brain.nextrelease, wi-brain-wave-version-forecast). The preview
-still applies the policy before 1.0 whatever the tag: it says patch or minor, never major
-(wi-brain-release-preview-after-1-0).
+reason (brain wave check and brain next read it: brain.nextrelease, wi-brain-wave-version-forecast). From a tag
+1.0.0 on it judges by « After 1.0 », as release-check does: a schema that only adds makes a minor, one that narrows
+or an Upgrade step beyond the standard ones a major (``kind`` ``major``, wi-brain-release-preview-after-1-0).
 
 Standard library only (``--store``'s check aside, and after 1.0 the narrowing of a store's ``schema.yaml``, which
 reads it with PyYAML and errs towards a major without it), and the working tree is what is read: the job runs before any
@@ -705,8 +705,8 @@ def readable_store(store: Path) -> None:
 def grown_lines(repo: Path, tag: str, grown: list[str], ref: str = "", after_one: bool = False) -> list[str]:
     """What check says of the schema files that did not move: a new format's files on their own line, then the
     schemas grown by optional keys only (both compatible with a patch; with ``after_one``, check's of a version the
-    policy after 1.0 judges, a minor's). The preview keeps the policy before 1.0
-    (wi-brain-release-preview-after-1-0)."""
+    policy after 1.0 judges, a minor's). The preview after 1.0 names those schemas as reasons instead
+    (:class:`Preview`, wi-brain-release-preview-after-1-0)."""
     added = {path for name in new_formats(repo, tag, ref) for path in SCHEMAS[name]}
     new, optional = [p for p in grown if p in added], [p for p in grown if p not in added]
     lines, fits = [], "a minor's after 1.0" if after_one else "compatible with a patch"
@@ -836,6 +836,12 @@ def next_minor(tag: str) -> str:
     return f"{match.group(1)}.{int(match.group(2)) + 1}.0" if match else ""
 
 
+def next_major(tag: str) -> str:
+    """X+1.0.0 of the tag ``vX.Y.Z``, '' when it is not one."""
+    match = TAG_RE.match(tag)
+    return f"{int(match.group(1)) + 1}.0.0" if match else ""
+
+
 def pr_files(repo: Path, base: str) -> set[str]:
     """The files this branch changes since it left ``base``: committed, staged, unstaged and untracked ones (the
     preview can run before a commit)."""
@@ -845,46 +851,81 @@ def pr_files(repo: Path, base: str) -> set[str]:
     return {f for f in files if f}
 
 
+NEXT = {"patch": next_patch, "minor": next_minor, "major": next_major}
+
+
 class Preview:
-    """What the next release would be if it were cut now as a patch of ``tag`` (:func:`preview`)."""
+    """What the next release would be if it were cut now as a patch of ``tag`` (:func:`preview`).
+
+    Before 1.0 (the policy before 1.0) a patch or a minor: ``moved`` are the registered schemas whose format moved,
+    ``grown`` the lines of those that grew within a patch. From a tag 1.0.0 on (:func:`stable`, « After 1.0 ») a patch,
+    a minor or a major: ``moved`` are every registered schema changed since the tag, ``breaking`` those of them that
+    narrow (each with what it narrows: a major's), the others only add (a minor's), and an Upgrade step beyond the
+    standard ones is a major's (wi-brain-release-preview-after-1-0)."""
 
     def __init__(self, tag: str, moved: list[str], grown: list[str], beyond: list[tuple[str, str]],
                  copies: list[str], touched: set[str] | None, version_pr: bool, ref: str = "", sha: str = "",
-                 firsts: dict[str, dict] | None = None):
+                 firsts: dict[str, dict] | None = None, breaking: dict[str, list[str]] | None = None):
         self.tag, self.moved, self.grown, self.beyond, self.copies = tag, moved, grown, beyond, copies
         self.touched, self.version_pr = touched, version_pr
         # --ref: the commit previewed instead of the working tree; firsts: each reason's path -> the first commit
-        # since the tag that touched it ({sha, subject, pr, order}: :func:`firsts`)
+        # since the tag that made it a reason ({sha, subject, pr, order}: :func:`firsts`)
         self.ref, self.sha, self.firsts = ref, sha, firsts or {}
+        self.after_one, self.breaking = stable(tag), breaking or {}
 
-    def tipped_by(self) -> dict | None:
-        """The first commit since the tag that brought a reason for a minor release: the PR that tipped it (None for
-        a patch, or while no reason is committed yet)."""
-        if not self.minor:
-            return None
-        paths = set(self.moved) | {path for path, _ in self.beyond}
-        found = [self.firsts[p] for p in paths if p in self.firsts]
-        return min(found, key=lambda f: f["order"]) if found else None
+    @property
+    def kind(self) -> str:
+        """``patch``, ``minor`` or (from a tag 1.0.0 on) ``major``."""
+        if self.after_one and (self.breaking or self.beyond):
+            return "major"
+        return "minor" if self.moved or self.beyond else "patch"
 
     @property
     def minor(self) -> bool:
-        return bool(self.moved or self.beyond)
+        """Whether the next release is more than a patch (a minor, or after 1.0 a major)."""
+        return self.kind != "patch"
+
+    def release(self) -> str:
+        return NEXT[self.kind](self.tag)
+
+    def reasons(self) -> tuple[list[str], list[tuple[str, str]]]:
+        """(the schemas, the Upgrade steps) that make the release the kind it is: a major's (the schemas that
+        narrow, the steps) for a major, every moved schema and step for a minor, none for a patch."""
+        if self.kind == "major":
+            return [p for p in self.moved if p in self.breaking], self.beyond
+        if self.kind == "minor":
+            return self.moved, self.beyond
+        return [], []
+
+    def tipped_by(self) -> dict | None:
+        """The first commit since the tag that brought a reason for the kind it is: the PR that tipped it (None for
+        a patch, or while no reason is committed yet)."""
+        schemas, steps = self.reasons()
+        paths = set(schemas) | {path for path, _ in steps}
+        found = [self.firsts[p] for p in paths if p in self.firsts]
+        return min(found, key=lambda f: f["order"]) if found else None
 
     def mine(self) -> list[str]:
-        """The reasons for a minor release that this branch's own files carry ([] without ``--base``)."""
+        """The reasons for the kind it is that this branch's own files carry ([] without ``--base``)."""
         if self.touched is None:
             return []
-        return ([p for p in self.moved if p in self.touched]
-                + [f"{path}: {line}" for path, line in self.beyond if path in self.touched])
+        schemas, steps = self.reasons()
+        return ([p for p in schemas if p in self.touched]
+                + [f"{path}: {line}" for path, line in steps if path in self.touched])
 
     def verdict(self) -> str:
-        patch, minor = next_patch(self.tag), next_minor(self.tag)
-        if not self.minor:
+        patch, minor, kind = next_patch(self.tag), next_minor(self.tag), self.kind
+        if kind == "patch":
+            if self.after_one:
+                return (f"a patch, {patch}: nothing pending changes a registered schema or asks an Upgrade step "
+                        f"beyond the standard ones")
             return f"a patch, {patch}: nothing pending moves a format or asks an Upgrade step beyond the standard ones"
-        said = f"a minor, {minor}, not the patch {patch}"
+        said = (f"a major, {self.release()}, not the patch {patch} nor the minor {minor}" if kind == "major"
+                else f"a minor, {minor}, not the patch {patch}")
         if self.touched is None:
             return said
-        mine, total = len(self.mine()), len(self.moved) + len(self.beyond)
+        schemas, steps = self.reasons()
+        mine, total = len(self.mine()), len(schemas) + len(steps)
         if not mine:
             return f"{said}, already before this PR, which adds no reason"
         if mine == total:
@@ -893,6 +934,9 @@ class Preview:
 
     def lines(self) -> list[str]:
         out = [f"the next release after {self.tag}: {self.verdict()}"]
+        if self.after_one:
+            out.append("judged by the policy after 1.0: an additive change is a minor, a change that breaks a brain "
+                       "a major")
         if self.version_pr:
             out.append("a version PR: release-check judges it, this preview reads only the pending fragments")
         mine = set(self.mine())
@@ -900,40 +944,58 @@ class Preview:
         def ours(reason: str) -> str:
             return f"{reason} (this PR)" if reason in mine else reason
 
-        out += [f"a registered schema moved since {self.tag}: {ours(p)}" for p in self.moved] or \
-               [f"no registered schema moved since {self.tag}"]
+        if self.after_one:
+            out += [f"a registered schema that narrows since {self.tag} (a major's): {ours(p)}: "
+                    f"{', '.join(self.breaking[p])}" if p in self.breaking
+                    else f"a registered schema that only adds since {self.tag} (a minor's): {ours(p)}"
+                    for p in self.moved] or [f"no registered schema changed since {self.tag}"]
+        else:
+            out += [f"a registered schema moved since {self.tag}: {ours(p)}" for p in self.moved] or \
+                   [f"no registered schema moved since {self.tag}"]
         out += self.grown
-        out += [f"an Upgrade step beyond the standard ones: {ours(f'{path}: {line}')}"
+        major = " (a major's)" if self.after_one else ""
+        out += [f"an Upgrade step beyond the standard ones{major}: {ours(f'{path}: {line}')}"
                 for path, line in self.beyond] or ["no pending Upgrade step beyond the standard ones"]
         out += [f"a fragment copies a standard step: {c}" for c in self.copies]
         first = self.tipped_by()
         if first:
-            out.append(f"first tipped to a minor by {first['sha']} {first['subject']}")
+            out.append(f"first tipped to a {self.kind} by {first['sha']} {first['subject']}")
         return out
 
     def as_dict(self) -> dict:
         """The preview as data (``--json``; brain wave check and brain next read it, wi-brain-wave-version-forecast):
-        ``release`` is the version the next release would be, ``kind`` patch or minor, each reason with the first
-        commit that brought it."""
+        ``release`` is the version the next release would be, ``kind`` patch or minor (from a tag 1.0.0 on patch,
+        minor or major, with the key ``major`` and each schema's ``narrows``), each reason with the first commit that
+        brought it. Before 1.0 its keys are those of the preview before wi-brain-release-preview-after-1-0."""
         def public(got: dict | None) -> dict | None:
             return {k: v for k, v in got.items() if k != "order"} if got else None
 
-        return {"tag": self.tag, "ref": self.ref, "sha": self.sha, "kind": "minor" if self.minor else "patch",
-                "release": next_minor(self.tag) if self.minor else next_patch(self.tag),
-                "patch": next_patch(self.tag), "minor": next_minor(self.tag), "verdict": self.verdict(),
-                "version_pr": self.version_pr,
-                "reasons": [{"kind": "schema", "path": p, "first": public(self.firsts.get(p))} for p in self.moved]
-                + [{"kind": "upgrade", "path": path, "step": line, "first": public(self.firsts.get(path))}
-                   for path, line in self.beyond],
-                "tipped_by": public(self.tipped_by()), "lines": self.lines()}
+        def schema(p: str) -> dict:
+            said = {"kind": "schema", "path": p, "first": public(self.firsts.get(p))}
+            return said | ({"narrows": list(self.breaking.get(p, []))} if self.after_one else {})
+
+        data = {"tag": self.tag, "ref": self.ref, "sha": self.sha, "kind": self.kind, "release": self.release(),
+                "patch": next_patch(self.tag), "minor": next_minor(self.tag)}
+        if self.after_one:
+            data["major"] = next_major(self.tag)
+        return data | {"verdict": self.verdict(), "version_pr": self.version_pr,
+                       "reasons": [schema(p) for p in self.moved]
+                       + [{"kind": "upgrade", "path": path, "step": line, "first": public(self.firsts.get(path))}
+                          for path, line in self.beyond],
+                       "tipped_by": public(self.tipped_by()), "lines": self.lines()}
 
     def markdown(self) -> str:
-        head = "Minor" if self.minor else "Patch"
+        head = self.kind.capitalize()
         rest = self.lines()
         body = "\n".join(f"- {line}" for line in rest[1:])
+        if self.after_one:
+            policy = ("docs/release.md, « After 1.0 »; the number is the owner's decision at the version PR, where "
+                      "release-check refuses a patch or a minor that holds a major's reason")
+        else:
+            policy = ("docs/release.md, « The version policy »; a minor version is the owner's decision at the "
+                      "version PR")
         return (f"### Release preview: {head}\n\n{rest[0][0].upper()}{rest[0][1:]}.\n\n{body}\n\n"
-                f"Advisory: the policy is docs/release.md, « The version policy »; a minor version is the owner's "
-                f"decision at the version PR.\n")
+                f"Advisory: the policy is {policy}.\n")
 
 
 PR_RE = re.compile(r"^Merge pull request #(\d+)\b")
@@ -986,9 +1048,14 @@ def preview(repo: Path, tag: str, base: str = "", ref: str = "") -> Preview:
     (:func:`fragment_steps`), with the fragments that copy a standard step; ``base`` (the PR's target branch) names
     which reasons this branch's own files carry; ``ref`` (a commit, such as origin/main) is previewed instead of the
     working tree, read with git, the checkout left as it is (brain wave check and brain next,
-    wi-brain-wave-version-forecast)."""
+    wi-brain-wave-version-forecast).
+
+    From a tag 1.0.0 on (:func:`stable`) it judges by « After 1.0 », as :func:`policy` judges a version PR: every
+    registered schema changed since the tag is a reason for a minor, one that narrows (:func:`breaking_schemas`, the
+    schemas that moved, as release-check compares them) and an Upgrade step beyond the standard ones a reason for a
+    major; a narrowing counts from the first commit that narrowed it (wi-brain-release-preview-after-1-0)."""
     fragments = fragments_at(repo, ref)
-    moved, grown = moved_schemas(repo, tag, changed_schemas(repo, tag, ref), ref)
+    moved, grown, breaking = _schema_reasons(repo, tag, ref)
     standard = {_title(step) for step in STANDARD_STEPS}
     beyond = [(_rel(repo, f.path), line) for f in fragments if f.section == "Upgrade"
               for line in fragment_steps(f.body) if _step_title(line) not in standard]
@@ -997,15 +1064,33 @@ def preview(repo: Path, tag: str, base: str = "", ref: str = "") -> Preview:
     if version_pr:   # the fragments are compiled: the version's ### Upgrade holds its steps
         log = f"{BRAIN}/CHANGELOG.md"
         beyond += [(log, line) for line in steps_beyond_standard(upgrade_section(read(repo, log, ref), version) or "")]
-    reasons, made = set(moved), {}
-    for path in reasons & growing():   # grown by optional keys first is no reason: from the commit it moved at
-        made[path] = lambda sha, path=path: _moved_at(repo, tag, path, sha)
+    reasons, made = set(moved), _schema_made(repo, tag, moved, breaking)
     for path in {path for path, _ in beyond} - {f"{BRAIN}/CHANGELOG.md"}:   # a version PR's CHANGELOG: no first
         reasons.add(path)
         made[path] = lambda sha, path=path: _beyond_at(repo, path, sha, standard)
     return Preview(tag, moved, grown_lines(repo, tag, grown, ref), beyond, standard_step_copies(repo, fragments),
                    pr_files(repo, base) if base else None, version_pr, ref,
-                   git(repo, "rev-parse", "--short", ref or "HEAD"), firsts(repo, tag, ref, reasons, made))
+                   git(repo, "rev-parse", "--short", ref or "HEAD"), firsts(repo, tag, ref, reasons, made), breaking)
+
+
+def _schema_reasons(repo: Path, tag: str, ref: str = "") -> tuple[list[str], list[str], dict[str, list[str]]]:
+    """(moved, grown, breaking) for :class:`Preview`: before 1.0 :func:`moved_schemas`'s split and no breaking; from
+    a tag 1.0.0 on every changed schema is a reason (a schema that only grew is a minor's, said on its own line, not
+    a grown one), and those that narrow (:func:`breaking_schemas`, over the schemas that moved, as release-check
+    compares them) a major's."""
+    moved, grown = moved_schemas(repo, tag, changed_schemas(repo, tag, ref), ref)
+    if not stable(tag):
+        return moved, grown, {}
+    return moved + grown, [], breaking_schemas(repo, tag, moved, ref)
+
+
+def _schema_made(repo: Path, tag: str, moved: list[str], breaking: dict[str, list[str]]) -> dict:
+    """path -> the test of a commit that made that schema a reason (:func:`firsts`): from a tag 1.0.0 on, a narrowing
+    counts from the commit it narrowed at (an addition from its first commit); before 1.0, a schema that may grow
+    within a patch counts from the commit it moved at."""
+    if stable(tag):
+        return {path: (lambda sha, path=path: bool(narrowings(repo, tag, path, sha))) for path in breaking}
+    return {path: (lambda sha, path=path: _moved_at(repo, tag, path, sha)) for path in set(moved) & growing()}
 
 
 def _moved_at(repo: Path, tag: str, path: str, sha: str) -> bool:
@@ -1065,8 +1150,9 @@ def main(argv: list[str] | None = None) -> int:
                                                 "must be closed (brain wave close)")
     ap.add_argument("--preview", action="store_true",
                     help="the release preview, on any PR: would the next release be a patch of the last tag? Prints "
-                         "the schemas that moved, the pending Upgrade steps beyond the standard ones and the "
-                         "fragments that copy one; exit 0 whatever it says (docs/release.md, « The release preview »)")
+                         "the schemas that moved (from a tag 1.0.0 on: that changed, each a minor's or, when it "
+                         "narrows, a major's), the pending Upgrade steps beyond the standard ones and the fragments "
+                         "that copy one; exit 0 whatever it says (docs/release.md, « The release preview »)")
     ap.add_argument("--base", default="", help="with --preview: the PR's target (origin/main), to say which reasons "
                                                "this branch carries")
     ap.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY", ""),

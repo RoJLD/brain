@@ -56,7 +56,8 @@ USAGE = """\
                  up to 0.5.0), could have shipped as X.Y.Z (record it); --tag, the last release tag, tells it: the
                  wave labelled so shipped as itself, one reached after it ships as X.Y.Z; the line names the wave
                  checked, and how when it ships under another number; then the release
-                 forecast of a wave planned as the next patch or minor: a patch or a minor, the first PR that tipped
+                 forecast of a wave planned as the next patch or minor (from a tag 1.0.0 on, or major): which of
+                 them it ships as, the first PR that tipped
                  it and why (release_check --preview of the engine checkout's origin/main; advisory, the exit is the
                  closure rule's)
   brain wave import [--from X.Y.Z] [--write]   the items' free-text props.wave: a wave proposed per release it names

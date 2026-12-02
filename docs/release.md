@@ -88,7 +88,7 @@ towards a minor before. A `Compat:` line (`brain schema diff`) resolves a narrow
 the scout, never for the number: a narrowing resolved by a migration or an ADR is still a major's.
 
 The rest of the policy holds unchanged: the theme, the fix that cannot wait (a patch from `release/X.Y`), the cadence,
-the standard steps. The release preview below still judges by the policy before 1.0 whatever the tag
+the standard steps. The release preview below judges by this policy too from a tag 1.0.0 on
 (wi-brain-release-preview-after-1-0).
 
 ### The standard steps
@@ -128,16 +128,26 @@ this PR », or how many of them), naming each with « (this PR) », in the job's
 whatever it says (2 when it cannot tell: no tag), and a minor version stays the owner's decision at the version PR.
 Run it from a branch before pushing, committed or not. Making it a required check is a branch-protection setting.
 
+**From a tag 1.0.0 on** it judges by « After 1.0 », as `release-check` judges the version PR
+(wi-brain-release-preview-after-1-0): every registered schema changed since `vP` is a reason for a minor (« a
+registered schema that only adds », an optional key and a new format included), one that narrows (the same comparison
+as `release-check`, `brain.schemadiff`, which the job installs PyYAML for) and an Upgrade step beyond the standard ones
+a reason for a major (« a major, X+1.0.0, not the patch X.Y.Z+1 nor the minor X.Y+1.0 », its summary headed
+« Major »). Before it, its output is the same as before 1.0: « a patch » or « a minor », never a major (1.0.0 is the
+owner's to cut).
+
 `--ref REF` previews a commit instead of the working tree (read with git, the checkout left as it is), and `--json`
-prints the preview as data: the release it would be (`kind`, `release`, `patch`, `minor`), each reason with the first
-commit since the tag that brought it, and `tipped_by`, the first of them (with the merged PR's number when its subject
-names one). The brain reads it (wi-brain-wave-version-forecast): `brain next` under the current wave's head and
+prints the preview as data: the release it would be (`kind`, `release`, `patch`, `minor`; from a tag 1.0.0 on `kind`
+may be `major`, with the key `major`, and each schema reason has `narrows`, what it narrows, empty when it only adds),
+each reason with the first commit since the tag that brought it, and `tipped_by`, the first of those that make the
+release the kind it is (with the merged PR's number when its subject names one; a narrowing counts from the commit that
+narrowed it). The brain reads it (wi-brain-wave-version-forecast): `brain next` under the current wave's head and
 `brain wave check X.Y.Z` after the closure rule say whether the wave named for the next patch ships as that patch or
-as a minor, the PR that first tipped it and why, so that the version and the wave's name are decided before the
-version PR. They run the preview of the engine checkout's remote default branch as git last fetched it
-(`origin/HEAD`, else `origin/main`), with that commit's own two scripts (read with `git show` into a temporary
-folder), bounded to a minute; a project with no engine checkout gets no forecast, and one that cannot be read is said
-in one line. Advisory: neither command's exit changes.
+as a minor (after 1.0: the next patch, minor or major, as which of them), the PR that first tipped it and why, so that
+the version and the wave's name are decided before the version PR. They run the preview of the engine checkout's
+remote default branch as git last fetched it (`origin/HEAD`, else `origin/main`), with that commit's own two scripts
+(read with `git show` into a temporary folder), bounded to a minute; a project with no engine checkout gets no
+forecast, and one that cannot be read is said in one line. Advisory: neither command's exit changes.
 
 `release-check` itself refuses, on every PR, a standard step that the pending Upgrade fragments ask twice: one fragment
 holds the standard steps for the whole release, and a PR's fragment adds only its own step, never a copy of them
