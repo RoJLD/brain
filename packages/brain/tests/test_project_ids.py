@@ -208,7 +208,7 @@ def test_a_tombstone_is_never_loaded_and_says_why(brain, capsys):
     assert cli.main(["projects", "--json"]) == 0
     data = {d["name"]: d for d in json.loads(capsys.readouterr().out)["projects"]}
     assert data["old-lab"] == {"name": "old-lab", "title": "a lab merged into orchard", "access": "none",
-                               "status": "merged", "aliases": ["lab"], "label": "Lab"}
+                               "status": "merged", "aliases": ["lab"], "label": "Lab", "lineage": [], "fate": ""}
     assert cli.main(["projects"]) == 0
     assert "old-lab (tombstone, merged: the project ended, no command loads it)" in capsys.readouterr().out
 

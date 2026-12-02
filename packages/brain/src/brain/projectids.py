@@ -6,6 +6,12 @@ birth; its name is a label; the names it had are aliases that resolve to it; a p
   retired (the entry stays, as a tombstone). A rename changes ``title`` or ``label``, never the key: records, ledgers,
   ``BRAIN_HOME`` files and ``--project`` lines keep naming it. A key that is not kebab-case today is a warning, never an
   error: it is frozen as it is (``brain project add`` mints kebab-case ones only).
+- **Lineage** (wi-brain-project-lineage, ID-2): ``lineage``, a list of events, each one kind of
+  :data:`LINEAGE_KINDS` (``merged_into: <id>``, ``split_into: [<id>, ...]``, ``split_from: <id>``, ``became: <a
+  process, a procedure, a schedule>``) with its date ``at`` and its decision ``adr``: where a project went, event by
+  event, appended, never rewritten. A merged tombstone resolves: ``--project OLD`` runs as the project it was merged
+  into (followed through a chain), with a notice; a split, became-process or archived one is refused, its fate said
+  (:func:`fate`). brain.projectnodes turns the registry and its lineage into Project nodes.
 - **The identity keys** (``brain projects --keys``): ``aliases``, the names the project had or people type (a list of
   ids of the same grammar); ``label``, a short display name (``title`` stays the one line saying what it is);
   ``status``, ``active`` (the default) or the fate of a project that ended (:data:`STATUSES`: ``merged``, ``split``,
@@ -13,8 +19,9 @@ birth; its name is a label; the names it had are aliases that resolve to it; a p
 - **A tombstone** (a ``status`` other than ``active``): the entry of a project that ended, kept so that its id and
   aliases are never reused and an old record still resolves. It holds :data:`TOMBSTONE_KEYS` only, no root, store or
   ledger: no command loads it (brain.projects); ``brain check --all`` refuses one that holds a live key. A status this
-  engine does not know is a note (strict, CI: an error) and the entry is not loaded either: the key narrows. Its
-  ``lineage`` (merged_into, split_into, became) is wi-brain-project-lineage's.
+  engine does not know is a note (strict, CI: an error) and the entry is not loaded either: the key narrows. It
+  may keep the ``repos:`` it held, read for their names only (:func:`tombstone_repo_names`: the deny feeds, its
+  Project node), never resolved: no guard protects them.
 - **An alias resolves with a notice**: ``--project OLD``, a scope reference, a plugged project's verb
   (``brain OLD ...``, brain.plugins) and ``brain docgraph pin OLD`` run as the project's id and say so on stderr
   (:func:`canonical`); ``$BRAIN_PROJECT`` resolves one silently (brain.timing, a hook's path); brain check --all refuses an alias that is another node's id or alias (:func:`check`).
@@ -33,13 +40,23 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ID = re.compile(r"[a-z][a-z0-9-]{1,39}\Z")
 ACTIVE = "active"
 STATUSES = (ACTIVE, "merged", "split", "became-process", "archived")
-#: What a tombstone holds: its names, its place and its class (the deny feed reads it); access narrows, so it may stay.
-TOMBSTONE_KEYS = {"title", "label", "status", "aliases", "parent", "classes", "access"}
+#: What a tombstone holds: its names, its place and its class (the deny feed reads it); access narrows, so it may stay;
+#: its lineage (where it went); the repos it spanned, read for their names only (the deny feed, its Project node).
+TOMBSTONE_KEYS = {"title", "label", "status", "aliases", "parent", "classes", "access", "lineage", "repos"}
+#: The kinds of a lineage event (wi-brain-project-lineage): one per event, beside its date and its ADR.
+LINEAGE_KINDS = ("merged_into", "split_into", "split_from", "became")
+EVENT_KEYS = (*LINEAGE_KINDS, "at", "adr")
+#: The status a kind leaves on the entry that holds it: merged_into ends a project as merged, became as
+#: became-process; split_into and split_from leave either an active project or a split tombstone.
+KIND_STATUS = {"merged_into": ("merged",), "became": ("became-process",), "split_into": (ACTIVE, "split"),
+               "split_from": (ACTIVE, "split", "merged", "became-process", "archived")}
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 #: The identity keys every entry of the registry may hold, whatever its kind (a project, a read-only one, a mount, a
 #: notes home); ``status`` is a project's (a tombstone is one).
 NAME_KEYS = ("aliases", "label")
@@ -76,13 +93,177 @@ def is_tombstone(entry) -> bool:
 
 
 def why_unloaded(name: str, entry) -> str:
-    """What :func:`brain.projects.unloaded` says of a tombstone."""
+    """What :func:`brain.projects.unloaded` says of a tombstone: its status and its fate (:func:`fate`)."""
     st = status(entry)
     if st not in STATUSES:
         return (f"{name!r} is not loaded: its status {st!r} is not one this engine knows ({', '.join(STATUSES)}): "
                 "a newer brain's? it is read as a tombstone")
-    return (f"{name!r} is a tombstone (status {st}): the project ended; its id and aliases stay reserved and its "
-            "records keep naming it, but no command loads it")
+    went = fate(entry)
+    return (f"{name!r} is a tombstone (status {st}{': ' + went if went else ''}): the project ended; its id and "
+            "aliases stay reserved and its records keep naming it, but no command loads it")
+
+
+# --- lineage (wi-brain-project-lineage, spec-brain-project-ids ID-2): where a project went, event by event ---
+
+def lineage(entry) -> list[dict]:
+    """An entry's lineage events, in the order declared: ``lineage`` is a list of mappings, each one kind of
+    :data:`LINEAGE_KINDS` with its ``at`` (a date) and ``adr``. A single mapping is read as one event (a reader
+    tolerates it; :func:`lineage_errors` says the list is the form to write); anything else reads as none."""
+    value = entry.get("lineage") if isinstance(entry, dict) else None
+    if isinstance(value, dict):
+        value = [value]
+    events = [e for e in value if isinstance(e, dict)] if isinstance(value, list) else []
+    # YAML reads an unquoted 2026-12-03 as a date: the same event either way, its at a string
+    return [{**e, "at": e["at"].isoformat()} if isinstance(e.get("at"), date) else e for e in events]
+
+
+def targets(event: dict, kind: str) -> list[str]:
+    """The ids an event names under ``kind`` (split_into: a list; the others: one), as strings."""
+    value = event.get(kind)
+    values = value if isinstance(value, list) else [value] if value is not None else []
+    return [str(v) for v in values if isinstance(v, str) and v]
+
+
+def kind_of(event: dict) -> str:
+    """The event's kind: the first of :data:`LINEAGE_KINDS` it holds ('' for none)."""
+    return next((k for k in LINEAGE_KINDS if k in event), "")
+
+
+def fate(entry) -> str:
+    """One line on where a project went, from its lineage: « merged into X on D (adr) », « split into A, B »,
+    « split from X », « became P »; '' when it declares none."""
+    words = {"merged_into": "merged into", "split_into": "split into", "split_from": "split from",
+             "became": "became"}
+    out = []
+    for e in lineage(entry):
+        k = kind_of(e)
+        if not k:
+            continue
+        when = f" on {e['at']}" if isinstance(e.get("at"), str) else ""
+        adr = f" ({e['adr']})" if isinstance(e.get("adr"), str) else ""
+        out.append(f"{words[k]} {', '.join(targets(e, k))}{when}{adr}")
+    return "; ".join(out)
+
+
+def merged_into(entry) -> str:
+    """The id a merged tombstone went into: its last merged_into event's ('' for none)."""
+    got = [t for e in lineage(entry) for t in targets(e, "merged_into")]
+    return got[-1] if got else ""
+
+
+def successor(name: str, registry: dict) -> tuple[str, list[str]]:
+    """(the live project a merged tombstone ``name`` now is, the chain walked): merged_into followed while the target
+    is itself a merged tombstone; ('', chain) when the chain ends on no live project of the registry (a cycle, an
+    unknown id, a tombstone of another status): the caller refuses then."""
+    chain = [name]
+    while True:
+        entry = registry.get(chain[-1])
+        if not (isinstance(entry, dict) and is_tombstone(entry)):
+            return (chain[-1], chain) if entry is not None and len(chain) > 1 else ("", chain)
+        nxt = merged_into(entry) if status(entry) == "merged" else ""
+        if not nxt or nxt in chain:
+            return "", chain + ([nxt] if nxt else [])
+        chain.append(nxt)
+
+
+def lineage_errors(where: str, nid: str, entry: dict, ids: set[str]) -> tuple[list[str], list[str]]:
+    """(errors, warnings) of an entry's lineage: a list of mappings, each one known kind with its target(s) (ids of
+    the registry, never an alias: an id never moves; became names a process, a procedure or a schedule, free text of
+    one line), ``at`` a date, ``adr`` a string; the kind matching the entry's status (:data:`KIND_STATUS`). A single
+    mapping, an unknown kind or key is a note (strict, CI: an error): a newer brain's. A tombstone merged, split or
+    became-process with no event saying where it went is a warning (its Project node cannot say it)."""
+    from . import schema
+    errors: list[str] = []
+    warnings: list[str] = []
+    value = entry.get("lineage")
+    st = status(entry)
+    if value is None:
+        if st in ("merged", "split", "became-process"):
+            warnings.append(f"{where}: a tombstone {st} with no lineage: say where it went (lineage: [{{"
+                            f"{ {'merged': 'merged_into', 'split': 'split_into', 'became-process': 'became'}[st]}: "
+                            "..., at: YYYY-MM-DD, adr: ...}], brain projects --keys)")
+        return errors, warnings
+    if isinstance(value, dict):
+        errors += schema.tolerate(f"{where}: lineage is a list of events, not one mapping (read as one event)")
+    elif not isinstance(value, list) or not all(isinstance(e, dict) for e in value):
+        return [f"{where}: lineage is a list of events {{<kind>: ..., at, adr}} (kinds: {', '.join(LINEAGE_KINDS)})"], []
+    for i, e in enumerate(lineage(entry), 1):
+        at = f"{where}: lineage event {i}"
+        kinds = [k for k in LINEAGE_KINDS if k in e]
+        unknown = sorted(set(map(str, e)) - set(EVENT_KEYS))
+        if unknown:
+            errors += schema.tolerate(f"{at}: unknown key(s) {', '.join(unknown)} (kinds: {', '.join(LINEAGE_KINDS)})")
+        if len(kinds) != 1:
+            if kinds or not unknown:
+                errors.append(f"{at}: one kind per event, of {', '.join(LINEAGE_KINDS)} (holds "
+                              f"{', '.join(kinds) or 'none'})")
+            continue
+        k = kinds[0]
+        errors += _event_target_errors(at, nid, k, e.get(k), ids)
+        if st in STATUSES and st not in KIND_STATUS[k]:
+            errors.append(f"{at}: {k} on a project whose status is {st} (it goes with status "
+                          f"{' or '.join(KIND_STATUS[k])})")
+        if not isinstance(e.get("at"), str) or not DATE.match(e["at"]):
+            errors.append(f"{at}: at is the event's date, YYYY-MM-DD (quoted or not)")
+        if "adr" in e and (not isinstance(e["adr"], str) or not e["adr"].strip()):
+            errors.append(f"{at}: adr is the id of the decision that made it")
+    return errors, warnings
+
+
+def _event_target_errors(at: str, nid: str, kind: str, value, ids: set[str]) -> list[str]:
+    if kind == "became":
+        if not isinstance(value, str) or not value.strip() or "\n" in value:
+            return [f"{at}: became names what the project became, one line (a process, a procedure, a schedule)"]
+        return []
+    if kind == "split_into":
+        if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
+            return [f"{at}: split_into is a list of the projects' ids it split into"]
+    elif not isinstance(value, str):
+        return [f"{at}: {kind} is a project's id"]
+    out = []
+    for t in value if isinstance(value, list) else [value]:
+        if t == nid:
+            out.append(f"{at}: {kind} {t!r} is its own id")
+        elif t not in ids:
+            out.append(f"{at}: {kind} {t!r} is no project of the registry (an id, never an alias: an id never moves; "
+                       "a project that ended stays as a tombstone)")
+    return out
+
+
+def lineage_check(registry: dict) -> tuple[list[str], list[str]]:
+    """(errors, warnings) of the registry's lineage: each entry's (:func:`lineage_errors`), a merged_into chain that
+    loops, and a split's two sides that disagree (A split_into B while B is not split_from A, or the reverse: a
+    warning, the Project nodes take the union)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    from . import projects   # here: brain.projects imports this module
+    ids = {str(n) for n, e in registry.items() if e is None or isinstance(e, dict)}
+    for nid, entry in registry.items():
+        if not isinstance(entry, dict) or ("lineage" not in entry and not is_tombstone(entry)):
+            continue
+        if projects.is_mount(entry) or projects.is_knowledge(entry):   # no lineage: brain.projects refuses the key
+            continue
+        e, w = lineage_errors(f"project {nid}", str(nid), entry, ids)
+        errors += e
+        warnings += w
+    loops: set[frozenset] = set()
+    for nid, entry in registry.items():
+        if isinstance(entry, dict) and status(entry) == "merged" and merged_into(entry):
+            live, chain = successor(str(nid), registry)
+            cycle = frozenset(chain[chain.index(chain[-1]):]) if not live and chain[-1] in chain[:-1] else None
+            if cycle and cycle not in loops:   # one error per loop, not per member
+                loops.add(cycle)
+                errors.append(f"project {nid}: merged_into loops ({' -> '.join(chain)}): a merge ends on a live "
+                              "project")
+    into = {(str(a), b) for a, e in registry.items() for ev in lineage(e) for b in targets(ev, "split_into")}
+    frm = {(b, str(a)) for a, e in registry.items() for ev in lineage(e) for b in targets(ev, "split_from")}
+    for a, b in sorted(into - frm):
+        if b in ids:
+            warnings.append(f"project {a}: split into {b}, while {b} says no split_from {a} (add it to {b}'s lineage)")
+    for a, b in sorted(frm - into):
+        if a in ids:
+            warnings.append(f"project {b}: split from {a}, while {a} says no split_into {b} (add it to {a}'s lineage)")
+    return errors, warnings
 
 
 # --- the names in use: ids and aliases, across the registry and the scope tree ---
@@ -129,7 +310,7 @@ def canonical(name: str | None, root: Path | None = None, *, what: str = "--proj
     from . import config, projects, scopes
     reg = projects.raw(root)   # a registry that cannot be read raises here as in the command's own read
     if name in reg:
-        return name
+        return _merged(name, name, reg, what, quiet)
     containers = scopes.nodes_of(config.load(root))
     if name in containers:   # a container's id is never a project's alias
         return name
@@ -138,7 +319,23 @@ def canonical(name: str | None, root: Path | None = None, *, what: str = "--proj
         return name
     if not quiet:
         print(notice(name, nid, what), file=sys.stderr)
-    return nid
+    return _merged(nid, nid, reg, what, quiet)
+
+
+def _merged(typed: str, nid: str, reg: dict, what: str, quiet: bool) -> str:
+    """``nid``, or the live project a merged tombstone went into (:func:`successor`), with a notice: after a merge the
+    old id means its target (spec-brain-project-ids 4.2). Any other tombstone stays itself: the caller refuses it and
+    says its fate (a split has no one successor to guess)."""
+    entry = reg.get(nid)
+    if not (isinstance(entry, dict) and is_tombstone(entry) and status(entry) == "merged"):
+        return nid
+    live, chain = successor(nid, reg)
+    if not live:
+        return nid
+    if not quiet:
+        print(f"brain: note: {what} {typed}: {nid!r} was merged into {' then '.join(map(repr, chain[1:]))} "
+              f"({fate(entry)}): running as {live}", file=sys.stderr)
+    return live
 
 
 # --- the check (brain check --all, through brain.scopes.check) ---
@@ -166,7 +363,8 @@ def check(registry: dict, containers: dict) -> tuple[list[str], list[str]]:
             if "label" in entry and (not isinstance(entry["label"], str) or not entry["label"].strip()
                                      or "\n" in entry["label"]):
                 errors.append(f"{where}: label is one line of text (a short display name)")
-    return errors, warnings
+    lineage_errs, lineage_warns = lineage_check(registry)
+    return errors + lineage_errs, warnings + lineage_warns
 
 
 def _alias_errors(where: str, nid: str, entry: dict, holders: dict[str, str]) -> list[str]:
@@ -210,7 +408,28 @@ def tombstone_errors(where: str, entry: dict) -> list[str]:
         errors += schema.tolerate(f"{where}: status {st!r} is not one of {', '.join(STATUSES)}")
     if "title" in entry and not isinstance(entry["title"], str):
         errors.append(f"{where}: title is a string")
+    if "repos" in entry and not isinstance(entry["repos"], list):
+        errors.append(f"{where}: a tombstone's repos is the list it held (read for their names only)")
     return errors
+
+
+def tombstone_repo_names(entry, folders: bool = False) -> list[str]:
+    """The names of the repos an entry's ``repos:`` declares (an entry's ``name``, else its path's last folder),
+    never resolved on disk: its Project node reads them. ``folders``: each path's last folder too, beside its name
+    (the deny feeds: a private repo's folder is as private as its name, as brain.projects.repos_of gives both)."""
+    out: list[str] = []
+    declared = entry.get("repos") if isinstance(entry, dict) else None
+    for e in declared if isinstance(declared, list) else []:
+        e = {"path": e} if isinstance(e, str) else e
+        if not isinstance(e, dict):
+            continue
+        name = e.get("name") if isinstance(e.get("name"), str) and e.get("name") else None
+        path = e.get("path") if isinstance(e.get("path"), str) else ""
+        folder = Path(path.replace("\\", "/").rstrip("/")).name
+        for t in ([name or folder] + ([folder] if folders else [])):
+            if t and t not in out:
+                out.append(t)
+    return out
 
 
 # --- a repo's name: is its frozen id (folds wi-brain-repo-name-portable's warning) ---

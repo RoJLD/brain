@@ -13,8 +13,8 @@ USAGE = """\
   brain projects [--keys] [--json]   the registry resolved: each project's stores, journals, decision logs, ledgers,
                  repos, stacks, code index and plugin, the project whose root it shares, then the projects the brain
                  reads and never writes (access: read), then the tombstones (a project that ended: status merged,
-                 split, became-process or archived); each one's aliases and label; --keys: every key an entry may
-                 hold
+                 split, became-process or archived); each one's aliases, label and fate (its lineage: where it
+                 went); --keys: every key an entry may hold
 """
 
 
@@ -57,8 +57,8 @@ def cmd_projects(args, root: Path) -> int:
 
 
 def _names(d: dict) -> None:
-    """Its label and aliases, when it declares any (brain.projectids)."""
-    for key in ("label", "aliases"):
+    """Its label, aliases and fate (its lineage in a line), when it declares any (brain.projectids)."""
+    for key in ("label", "aliases", "fate"):
         value = ", ".join(d[key]) if isinstance(d[key], list) else d[key]
         if value:
             print("\n".join(status._row(key, value)))
