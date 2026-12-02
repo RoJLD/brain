@@ -28,7 +28,7 @@ folder (a pin branch's worktree), else the personal brain. The shim is written f
 atomically, each said as it is written: a failure between them is told, and a rerun plans what is left.
 
 - **pin**: ``config.json`` ``engine.pin`` moved to the tag (brain.update.rewrite_json: its keys, order, indent, line
-  endings and BOM kept); a tag before the pin is refused (a rollback is the owner's);
+  endings and BOM kept); a tag before the pin is refused (a rollback is the owner's: docs/release.md « Rollback »);
 - **stores**: for a brain that declares ``classes:``, the engine stores it leaves at their default
   (``brain classes --suggest``'s lines), added to ``classes.stores`` in the same write; they are this engine's, so the
   plan says when it is not the tag's;
@@ -323,7 +323,8 @@ def pin_plan(root: Path, tag: str, *, opener=None, runner: Runner = subprocess.r
     if not isinstance(prev, str) or not update.version_of(prev):
         raise ReleaseError(f"{cfg.file}: engine.pin is {prev!r}, not a release tag vX.Y.Z (set it by hand first)")
     if update.version_of(tag) < update.version_of(prev):
-        raise ReleaseError(f"{tag} is before the pin {prev}: a rollback is the owner's, by hand (docs/release.md)")
+        raise ReleaseError(f"{tag} is before the pin {prev}: a rollback is the owner's, by hand "
+                           "(docs/release.md#rollback)")
     p = PinPlan(root=cfg.root, file=cfg.file, prev=prev, tag=tag, engine=__version__)
     p.stores, p.stores_note = _missing_stores(cfg)
     _shim(p, cfg)
