@@ -167,8 +167,16 @@ KEYS = {
     "label": "a short display name (title stays the one line saying what it is); its key is its id, frozen at "
              "birth: a rename changes the title or the label, never the key (brain.projectids)",
     "status": "active (the default), or the fate of a project that ended: merged, split, became-process, archived; "
-              "an entry of another status is a tombstone of title, label, status, aliases, parent, classes and access "
-              "only, which no command loads, its id and aliases reserved for ever (brain.projectids)",
+              "an entry of another status is a tombstone of title, label, status, aliases, parent, classes, access, "
+              "lineage and repos (read for their names only: the deny feed, its Project node) only, which no "
+              "command loads, its id and aliases reserved for ever; --project on a merged one runs as the project "
+              "it was merged into, with a notice (brain.projectids)",
+    "lineage": "where the project went, a list of events, each one kind with its date and decision: {merged_into: "
+               "<id>, at: YYYY-MM-DD, adr: <adr id>}, {split_into: [<id>, ...], ...}, {split_from: <id>, ...}, "
+               "{became: <a process, procedure or schedule>, ...}; merged_into goes with status merged, became with "
+               "became-process, split_into with active (the original keeps its id) or split, split_from on the new "
+               "project; targets are registry ids, never aliases; brain sync's Project nodes (project-<id>) carry "
+               "it as edges (brain.projectids, brain.projectnodes)",
     "software": "the software pack's keys grouped (wi-brain-software-pack), {repos, audit, code_index, production}: each "
                 "as at the top level, where it stays accepted as an alias; a key given in both places is an error",
 }
@@ -181,7 +189,7 @@ LIFECYCLE_KEYS = ("typologies", "stage", "shape", "profile", "since", "paused") 
 LIFECYCLE_PROFILES = ("maker", "client", "startup", "internal", "open-source", "research")
 ACCESS = ("write", "read")
 # every entry may hold its names besides (brain.projectids.NAME_KEYS: aliases, label), whatever its kind
-READ_ONLY_KEYS = {"title", "access", "parent", "classes", *projectids.NAME_KEYS}
+READ_ONLY_KEYS = {"title", "access", "parent", "classes", "lineage", *projectids.NAME_KEYS}
 KNOWLEDGE = "knowledge"
 KNOWLEDGE_KEYS = {"title", "kind", "root", "parent", "classes", *projectids.NAME_KEYS}   # a notes home: the folder brain notes reads
 # the decision logs research_graph covers for a store given none (research_graph.validate.DEFAULT_DECISIONS; not
@@ -401,7 +409,10 @@ def guarded(root: Path | None = None) -> list[Project]:
     out = list(loaded.values()) + [p for p, _ in refused.values()]
     f = registry_file(root)
     for name, entry in raw(root).items():
-        if is_mount(entry) or not _skipped(entry) or not any(k in lifted(entry) for k in GUARDED_PATH_KEYS):
+        # a tombstone's repos: are names, never paths (brain.projectids.TOMBSTONE_KEYS): only its root or production
+        # (refused by check()) keep a guard on
+        keys = GUARDED_PATH_KEYS[:2] if is_tombstone(entry) else GUARDED_PATH_KEYS
+        if is_mount(entry) or not _skipped(entry) or not any(k in lifted(entry) for k in keys):
             continue
         try:
             out.append(_project(str(name), entry, _resolve_root(str(entry.get("root") or "."), f.parent)))
@@ -1187,9 +1198,11 @@ def describe(p: Project) -> dict:
 
 
 def _names(name: str, registry_dir: Path | None = None) -> dict:
-    """An entry's aliases and label as declared (brain.projectids), for brain projects."""
+    """An entry's aliases, label and lineage as declared (brain.projectids), for brain projects: ``lineage`` its
+    events as written (a single mapping read as one), ``fate`` the line that says them."""
     entry = raw(registry_dir).get(name)
-    return {"aliases": projectids.aliases(entry), "label": projectids.label(entry)}
+    return {"aliases": projectids.aliases(entry), "label": projectids.label(entry),
+            "lineage": projectids.lineage(entry), "fate": projectids.fate(entry)}
 
 
 def describe_read_only(r: ReadOnly, root: Path | None = None) -> dict:
