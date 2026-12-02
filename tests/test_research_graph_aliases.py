@@ -40,6 +40,23 @@ def test_the_fold_makes_case_and_separators_one(a, b):
     assert aliases.fold(a) == aliases.fold(b)
 
 
+def test_it_imports_with_the_standard_library_only():
+    """brain.waves reads props.aliases where only the standard library and PyYAML are (installer/release_check.py):
+    the module imports neither networkx nor research_graph.model, whose FOREIGN it mirrors."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from research_graph.model import FOREIGN
+    assert aliases.FOREIGN == FOREIGN
+    src = Path(aliases.__file__).parents[1]
+    code = (f"import sys; sys.path.insert(0, {str(src)!r})\nfrom research_graph import aliases\n"
+            "assert 'networkx' not in sys.modules and 'research_graph.model' not in sys.modules\n"
+            "print(aliases.of({'aliases': ['a', 3]}))")
+    r = subprocess.run([sys.executable, "-I", "-S", "-c", code], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and r.stdout.strip() == "['a']", r.stderr
+
+
 def test_the_fold_keeps_colons_and_slashes():
     assert aliases.fold("doc:brain:a/b.md") == "doc:brain:a/b-md"
     assert aliases.fold("a:b") != aliases.fold("a-b")

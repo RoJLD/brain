@@ -25,10 +25,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
-import networkx as nx
+if TYPE_CHECKING:   # the standard library only at import: brain.waves reads aliases where networkx is absent
+    import networkx as nx
 
-from .model import FOREIGN
+# model.FOREIGN, the attribute of another store's node (model imports networkx; a test holds the two equal)
+FOREIGN = "foreign"
 
 KEY = "aliases"
 MAX = 120
