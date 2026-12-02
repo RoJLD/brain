@@ -23,7 +23,8 @@ USAGE = """\
                  value over effort (WSJF: the value derived from the features delivered, a milestone moved and the
                  items unblocked, or props.value high|medium|low with props.value_reason; the effort from
                  props.size); --explain: each score's parts and the values {owner} set (brain.ranking); the
-                 release forecast: whether the current wave ships as the patch it is named for or as a minor, the
+                 release forecast: whether the current wave ships as the patch it is named for or as a minor (from a
+                 tag 1.0.0 on, or a major), the
                  first PR that tipped it and why (release_check --preview of the engine checkout's origin/main,
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
                  git only) count done, said in one line, those still holding work kept open; the lots without the

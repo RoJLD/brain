@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/workspace.schema.json",
+  "title": "The workspace document: what a session of a project gets, each part with its provenance",
+  "description": "What brain workspace explain --json prints and <BRAIN_HOME>/cache/workspace/<project>[--<item>].json holds (brain.workspace.resolve; wi-brain-workspace-explain, spec-brain-workspaces 4.2). Read by the SessionStart hook and, later, the guards, the MCP server and the cockpit. A scalar part is {value, from}; a list part a list of {id, from} (a gate's text instead of id), from saying where it came from (a projects.yaml key, a pack, a default). cut says which resolution made it: node, the node's own axes (the first cut, up to 1.0); the ancestors' merge (wi-brain-scope-inheritance) is a later cut under the same v. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an additive key keeps v; a rename, a removal, a retype or a new meaning bumps v. A reader that meets a v above its own reads nothing (the hook injects nothing rather than a wrong workspace). tests/fixtures/formats/workspace/v1/ holds an older and a newer document.",
+  "type": "object",
+  "required": ["v", "cut", "project", "registered", "item", "engine", "inputs_hash", "typologies", "stage", "profile",
+               "packs", "rules", "guards", "procedures", "mcp", "views", "gates", "standards", "done", "class_floor",
+               "review", "data_class", "folder", "machine", "agent", "notes"],
+  "properties": {
+    "v": {"const": 1, "description": "The workspace document's version (brain.workspace.V)."},
+    "cut": {"type": "string", "minLength": 1, "description": "The resolution that made it: node (the node's own axes, no ancestors' merge)."},
+    "project": {"type": "string", "description": "The registered project's id; the folder's name for an unregistered one."},
+    "registered": {"type": "boolean", "description": "false: a folder outside the registry, resolved to today's session (the core pack and the packs for every project, stage build)."},
+    "item": {"type": ["string", "null"], "description": "The item the session works on (its props.typology narrows the node's), null for the node alone."},
+    "engine": {"type": "string", "minLength": 1, "description": "The engine version that resolved it."},
+    "inputs_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "The sha256 of what the resolution read: a cache whose hash no longer matches is resolved again."},
+    "typologies": {"$ref": "#/$defs/scalar", "description": "value: the typology ids (a list, empty: the core only)."},
+    "stage": {"$ref": "#/$defs/scalar", "description": "value: the lifecycle stage (build when none is declared)."},
+    "profile": {"$ref": "#/$defs/scalar", "description": "value: the lifecycle profile, or null."},
+    "packs": {"$ref": "#/$defs/list", "description": "The active packs of the brain's neutral source, the core first."},
+    "rules": {"$ref": "#/$defs/list", "description": "The active packs' rules files (id: relative to the neutral source); path: the file on this machine; core: true for the core pack's (inject-rules.sh injects those), false for a pack's delta."},
+    "guards": {"$ref": "#/$defs/list", "description": "The guards the active packs turn on (brain.guards.GUARDS)."},
+    "procedures": {"$ref": "#/$defs/list", "description": "The active packs' procedures (skills)."},
+    "mcp": {"$ref": "#/$defs/list", "description": "The active packs' MCP servers."},
+    "views": {"$ref": "#/$defs/list", "description": "The active packs' views and cockpit panels (none before the packs declare them)."},
+    "gates": {"$ref": "#/$defs/list", "description": "The active packs' gates at the stage, each {text, from}."},
+    "standards": {"$ref": "#/$defs/list", "description": "The standards it follows: profile:<id>, stage:<id> (the project's opt-in) and catalog:<id> (a pack's)."},
+    "done": {"$ref": "#/$defs/list", "description": "The definition of done: the generic sentence's clauses, then its kinds' (brain item clauses)."},
+    "class_floor": {"$ref": "#/$defs/scalar", "description": "value: the task class floor (trivial, standard, strategic) or null."},
+    "review": {"$ref": "#/$defs/scalar", "description": "value: the review depth (none, self, one skeptic, two skeptics, independent) or null."},
+    "data_class": {"$ref": "#/$defs/scalar", "description": "value: the data class floor (DENY-1) or null."},
+    "folder": {"$ref": "#/$defs/scalar", "description": "value: the project's root, as a path with slashes."},
+    "machine": {"$ref": "#/$defs/scalar", "description": "value: the machine's name for the brain."},
+    "agent": {"$ref": "#/$defs/scalar", "description": "value: the agent it is rendered for (claude, cursor, grok...)."},
+    "notes": {"type": "array", "items": {"type": "string"}, "description": "What a person should know: a pack the kinds meet but not taken, a pack narrowed away, an unregistered folder."}
+  },
+  "$defs": {
+    "scalar": {
+      "type": "object",
+      "required": ["value", "from"],
+      "properties": {
+        "value": {"description": "The part's value: a string, a list of strings or null."},
+        "from": {"type": "string", "minLength": 1, "description": "Where it came from."}
+      }
+    },
+    "list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "description": "The entry's id (a pack, a file, a guard, a clause...)."},
+          "text": {"type": "string", "minLength": 1, "description": "A gate's words (a gate has no id)."},
+          "from": {"type": "string", "minLength": 1, "description": "Where it came from."},
+          "path": {"type": "string", "description": "A rules file's path on this machine."},
+          "core": {"type": "boolean", "description": "A rules file of the core pack."}
+        }
+      }
+    }
+  }
+}

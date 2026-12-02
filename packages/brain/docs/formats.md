@@ -514,6 +514,23 @@ keeps `v`; a rename, a removal, a retype or a new value of `kind` or `band` bump
 (`newer`); `tests/test_queue_contract.py` checks the real output of `brain queue --json` against the schema, and a
 reader against both files. A brain holds no file of it (the upgrade test's `NOT_STORED`).
 
+**Out: the workspace document.** `brain workspace explain --json` prints what a session of a project gets
+(`brain.workspace.resolve`, wi-brain-workspace-explain; [typologies.md](typologies.md#the-workspace)), and
+`<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` holds the same document for the SessionStart hook and, later,
+the guards, the MCP server and the cockpit: published as `schemas/workspace.schema.json` (registered in `SCHEMAS`,
+`workspace`, a `format` of the contract registry). It carries `v` (`brain.workspace.V`, 1), `cut` (`node`: the node's
+own axes, the first cut), `project`, `registered`, `item`, `engine` and `inputs_hash` (`sha256:` and the hash of what
+the resolution read: a cache whose hash no longer matches is resolved again). Each part is `{value, from}` (a scalar:
+`typologies`, `stage`, `profile`, `class_floor`, `review`, `data_class`, `folder`, `machine`, `agent`) or a list of
+`{id, from}` (`packs`, `rules`, `guards`, `procedures`, `mcp`, `views`, `standards`, `done`; a gate's `text` instead
+of `id` in `gates`; a rules entry adds `path`, the file on this machine, and `core`, true for the core pack's), `from`
+saying where it came from; `notes` are for a person. It allows a key it does not name at every level and a reader
+ignores it. An additive key keeps `v` (the ancestors' merge adds parts under a new `cut`); a rename, a removal, a
+retype or a new meaning bumps it, and a reader that meets a higher `v` reads nothing (the hook injects nothing rather
+than a wrong workspace). Its fixtures, `tests/fixtures/formats/workspace/v1/`, are a node's document with no typology
+(`older`) and one narrowed by an item with every part filled (`newer`); `tests/test_workspace.py` checks the real
+output against the schema. A brain holds no file of it: the cache is rebuilt at will (`NOT_STORED`).
+
 **In: a focus timer's session outcomes.** `brain focus record` takes one outcome as a JSON object (stdin or `@FILE`)
 and appends it once, by its `event_id`, to the focus ledger (the table above; `brain.focus`, wi-brain-focus-record):
 `v`, `event_id` and `recorded_at` (the engine's stamp, UTC, which picks the month file) first, then the timer's keys
@@ -729,7 +746,7 @@ and adds what nothing declared:
 | Kind | The contracts | Its version |
 |---|---|---|
 | `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects` and `template` |
-| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`) | the schema's `v`; `brain.status/v<N>` |
+| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>` |
 | `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; a hook file's format line |
 
 Each version is read from its one source, never retyped. A `--json` output the table does not name is the engine's
