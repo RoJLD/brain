@@ -6,7 +6,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import history, layers, premises, priorities, query, report, yamlio
+from . import aliases, history, layers, premises, priorities, query, report, yamlio
 from .code_layer import FAILING, check_code_refs, orphan_code_refs, repo_heads, structure_errors
 from .export_gitnexus import build_payload, push
 from .init import init_store
@@ -288,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     rg = LayeredGraph(graph)
+    _resolve_node(graph, args)
 
     if args.cmd in VIEWS:
         return VIEWS[args.cmd](graph, args)
@@ -405,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += check_wiring(graph, args.repo_root)
         problems += structure_errors(graph)
         schema = load_schema(Path(args.store) / "schema.yaml")
-        problems += endpoint_errors(graph, schema) + premises.problems(graph, schema)
+        problems += endpoint_errors(graph, schema) + premises.problems(graph, schema) + aliases.problems(graph)
         advisories = check_consistency(graph) + orphan_code_refs(graph) + unchecked_anchors(graph, repos)
         advisories += premises.advisories(graph)
         views = kanban_stale(graph, args.repo_root, args.views) + roadmap_stale(graph, args.repo_root, args.views)
@@ -743,6 +744,17 @@ def _priorities(graph, args) -> int:
     else:
         print(f"{len(changes)} priority(ies) to write (dry run: add --write to apply them)")
     return 0
+
+
+def _resolve_node(graph, args) -> None:
+    """A node query's ``node`` given by an alias (research_graph.aliases): the node's id, with a notice on stderr."""
+    ref = getattr(args, "node", None)
+    if not ref or ref in graph:
+        return
+    nid = aliases.resolve(graph, ref)
+    if nid:
+        print(aliases.notice(ref, nid), file=sys.stderr)
+        args.node = nid
 
 
 VIEWS = {"items": _items, "item": _item, "closed": _closed, "events": _events, "asof": _asof,

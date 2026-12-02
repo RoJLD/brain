@@ -141,6 +141,12 @@ notes/graph/
   edges.yaml           hand-written edges, then the block sync regenerates (# --- auto-derived ...)
 ```
 
+A node's id is frozen once written. The other names it answers to go to `props.aliases`, a list of strings, on a node
+of any type (`research_graph.aliases`): `check` refuses an alias that folds (case, and runs of spaces, `-`, `_`, `.`)
+to its own id, another node's id or another alias of the store; the node queries (`item`, `decisions`, `impact`,
+`milestone`, `code`, `provenance`) read an alias as its node's id with a note on stderr; an edge names the id (one that
+names an alias is refused, with the id to write).
+
 A node's `anchor` is `<path>#<fragment>`, the path relative to `--repo-root`. A node that stands for another repo's file
 (the `brain` command derives the Doc, Test and Workflow nodes of a project's other repos) says so with `repo: <name>`,
 which names a Repo node as a CodeRef's repo does: its path is relative to that repo's checkout.
@@ -167,7 +173,7 @@ with it.
 | `init [--owner NAME] [--examples] [--layers A,B]` | A new store from the templates (above); `--layers` composes its schema from the catalogue's layers. |
 | `layers [show NAME \| compose NAMES \| add NAMES [--write] \| upgrade NAMES [--write] \| propose --typology T --stage S]` | Graph templates as layers (above): the catalogue and the store's layers, one layer, a composed schema, adding layers by a plan, upgrading a layer the store holds to the catalogue's version by a plan (what the newer version adds, appended; the store's own types in it kept; nothing removed), the layers a stage proposes. `--json` on the list and `show`. |
 | `build` | Load and validate the store (with its overlays). |
-| `check [--repo-path NAME=PATH ...]` | Coverage (a node per dated heading of the decision logs, anchors that resolve), wiring, code-layer structure and edge endpoints (when the schema declares them); advisories (consistency, stale generated views). An anchor of another repo's node resolves in the checkout `--repo-path` gives for it; without one it is not checked (an advisory). Exit 1 on a problem. |
+| `check [--repo-path NAME=PATH ...]` | Coverage (a node per dated heading of the decision logs, anchors that resolve), wiring, code-layer structure, edge endpoints (when the schema declares them) and node aliases (above); advisories (consistency, stale generated views). An anchor of another repo's node resolves in the checkout `--repo-path` gives for it; without one it is not checked (an advisory). Exit 1 on a problem. |
 | `sync [--write]` | Derive decision stubs from `notes/decisions.md` (ADR) and `notes/scientific_decisions.md` (SDR), experiment, hypothesis, verdict, sweep and exploration stubs from `experiments/` and `results/`, and the lineage edges; print them, or write `nodes/_generated_*.yaml` and the auto-derived block of `edges.yaml`. |
 | `kanban [--write] [--out F]` | The work layer as a markdown board (`notes/kanban_graph.md`); `--write` also writes the roadmap. |
 | `roadmap [--write] [--json] [--markdown]` | Milestones: status, trigger, reached, the items that move each (`notes/roadmap_graph.md`). |

@@ -38,12 +38,24 @@ def load(root: Path, store: Path):
 
 
 def holder(root: Path, stores: list[Path], nid: str):
-    """(store, graph) of the first store that holds ``nid`` as its own node (not another store's)."""
+    """(store, graph, id) of the first store that holds ``nid`` as its own node (not another store's); else of the
+    first whose one node answers to it as an alias (research_graph.aliases: case and separators folded), its id with a
+    notice on stderr."""
+    import sys
+
+    from research_graph import aliases
     from research_graph.model import store_of
+    loaded = []
     for store in stores:
         g = load(root, store)
         if nid in g and not store_of(g, nid):
-            return store, g
+            return store, g, nid
+        loaded.append((store, g))
+    for store, g in loaded:
+        found = aliases.answering(g, nid)
+        if found:
+            print(f"brain: {aliases.notice(nid, found)}", file=sys.stderr)
+            return store, g, found
     raise ReadError(f"{nid}: no such node in {', '.join(s.as_posix() for s in stores) or 'no store'}")
 
 
@@ -73,7 +85,7 @@ def item(root: Path, stores: list[Path], nid: str, *, git: bool = True) -> tuple
     ``git``, or when git cannot read it: ``history_error``)."""
     from research_graph import history, query
     from research_graph.model import LayeredGraph
-    store, g = holder(root, stores, nid)
+    store, g, nid = holder(root, stores, nid)
     detail = query.show_item(g, nid, default_repo=root.resolve().name)
     detail["decisions"] = LayeredGraph(g).decisions(nid)
     detail["ddrs"] = ddrs_naming(root, nid)
@@ -242,7 +254,7 @@ def adr_show(project, root: Path, stores: list[Path], ref: str) -> dict:
         return {"ref": ref, "node": None, "adrs": hits, "inherited": []}
     from research_graph.model import LayeredGraph
     try:
-        _, g = holder(root, stores, ref)
+        _, g, ref = holder(root, stores, ref)
     except ReadError:
         logs_read = ", ".join(sorted({x["file"] for x in entries})) or "no decision log"
         raise ReadError(f"{ref}: no ADR of {logs_read} with this id or title, and no node of the project's "
@@ -275,19 +287,31 @@ def render_adrs(out: dict, titles: bool = False) -> list[str]:
 
 # --- specs ---
 
+def _node_entry(stores: list[Path], ref: str):
+    """(file, node) of ``ref`` in the first store that holds it as an id; else in the first where a node answers to
+    it as an alias (wi-brain-node-aliases), with a notice; None."""
+    indexes = [(store, graph.node_index(store)) for store in stores]
+    for _, ix in indexes:
+        if ref in ix:
+            return ix[ref]
+    for store, ix in indexes:
+        if len(graph.answering(ix, ref)) == 1:
+            return ix[graph.canonical(store, ref, ix, doing="read as")]
+    return None
+
+
 def spec_file(root: Path, stores: list[Path], ref: str) -> tuple[Path, str]:
     """(the spec's file, the section a Doc id names) of a Spec or Doc node id, a Doc id (doc:<repo>:<path>::<key>)
     or a path."""
     m = DOC_ID.match(ref)
     if m:
         return root / m.group(1), m.group(2) or ""
-    for store in stores:
-        hit = graph.node_index(store).get(ref)
-        if hit:
-            anchor = str(hit[1].get("anchor") or "")
-            if not anchor:
-                raise ReadError(f"{ref}: a {hit[1].get('type')} with no anchor (no file to read)")
-            return root / anchor.split("#", 1)[0], ""
+    hit = _node_entry(stores, ref)
+    if hit:
+        anchor = str(hit[1].get("anchor") or "")
+        if not anchor:
+            raise ReadError(f"{ref}: a {hit[1].get('type')} with no anchor (no file to read)")
+        return root / anchor.split("#", 1)[0], ""
     path = Path(ref) if Path(ref).is_absolute() else root / ref
     if path.is_file():
         return path, ""
