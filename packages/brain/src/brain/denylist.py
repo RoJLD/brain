@@ -181,6 +181,7 @@ def _projects(cfg: config.Config) -> list[str]:
     except Exception as exc:   # noqa: BLE001 - any failure to read the registry is a reason to refuse
         raise DeriveError(f"the projects registry cannot be read ({type(exc).__name__}: {exc})") from exc
     out = list(names) + [t for n in names for t in projectids.other_names(reg.get(n))]   # as private as its id
+    out += [t for n in projects.tombstones(cfg.root) for t in projectids.tombstone_repo_names(reg.get(n))]
     for p in every:
         try:
             out += [t for r in projects.repos_of(p) for t in (r.name, r.folder) if t]

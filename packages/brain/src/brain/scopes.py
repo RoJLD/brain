@@ -625,7 +625,8 @@ def _line(tree: Tree, nid: str, lang: str, link: bool, archived: bool = True) ->
     what = tree.label(n.type, lang) if n.type else "?"
     what += {"read": ", read only", "mount": ", mount", "knowledge": ", notes home"}.get(n.kind, "")
     if n.kind == "tombstone":
-        what += f", ended: {projectids.status(n.data)}"
+        went = projectids.fate(n.data)
+        what += f", ended: {projectids.status(n.data)}" + (f", {went}" if went else "")
     bits.append(f"({what})")
     under = len([x for x in tree.projects_under(nid, archived) if x != nid])
     if under:
@@ -722,7 +723,9 @@ def private_terms(cfg: config.Config) -> list[str]:
     public = {str(r).rsplit("/", 1)[-1].lower() for r in pub.get("repos") or [] if isinstance(r, str)}
     terms: dict[str, str] = {}
     for name in private_nodes(tree):
-        for t in [name, *projectids.other_names(tree.nodes[name].data), *_repo_terms(every.get(name))]:
+        node = tree.nodes[name]
+        kept = projectids.tombstone_repo_names(node.data) if node.kind == "tombstone" else []   # names, never paths
+        for t in [name, *projectids.other_names(node.data), *_repo_terms(every.get(name)), *kept]:
             terms.setdefault(t.lower(), t)
     return sorted((t for k, t in terms.items() if len(t) >= 2 and k not in public), key=str.lower)
 

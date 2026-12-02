@@ -1942,13 +1942,37 @@ a scope reference (`--scope`, a path of ids), a plugged project's verb (`brain <
 resolve to the id with a notice on stderr; `$BRAIN_PROJECT` resolves one silently, so the timing events are keyed by
 the id. A project that ends (merged,
 split, turned into a process, retired) keeps its entry as a **tombstone**, `status: merged | split | became-process |
-archived`, holding `title`, `label`, `status`, `aliases`, `parent`, `classes` and `access` only: no command loads it
-(`--project` says it ended), `brain projects` lists it, and its id and aliases are never taken again.
+archived`, holding `title`, `label`, `status`, `aliases`, `parent`, `classes`, `access`, `lineage` and `repos` (read
+for their names only) only: no command loads it, `brain projects` lists it with its fate, and its id and aliases are
+never taken again.
 
 ```yaml
 orchard: {root: ../orchard, title: the orchard's planner, label: Orchard, aliases: [old-orchard]}
-old-lab: {title: a lab merged into orchard, status: merged, aliases: [lab], parent: orchard}
+old-lab: {title: a lab merged into orchard, status: merged, aliases: [lab], parent: orchard,
+          repos: [{path: ../lab-code, name: lab-code}],
+          lineage: [{merged_into: orchard, at: 2026-12-03, adr: adr-2026-12-03-lab-merged}]}
+seeds: {root: ../seeds, lineage: [{split_from: orchard, at: 2026-12-04}]}
 ```
+
+**Lineage** (`wi-brain-project-lineage`) says where a project went, a list of events appended, never rewritten, each
+one kind with its date `at` and its decision `adr`: `merged_into: <id>` (with `status: merged`), `split_into: [<id>,
+...]` (on the original: `active` when it keeps its id, else `status: split`), `split_from: <id>` (on the new
+project), `became: <a process, a procedure or a schedule>` (with `status: became-process`). Targets are registry
+ids, never aliases. `--project` on a merged tombstone runs as the project it was merged into (a chain followed), with
+a notice; a split, became-process or archived one is refused, its fate said. `brain check --all` refuses an event of
+the wrong shape, an unknown target, a kind its status contradicts and a merge chain that loops; it warns when a
+tombstone merged, split or became-process says no lineage, and when a split's two sides disagree. A single mapping in
+place of the list, an unknown kind or key are notes (strict, CI: errors), so a later minor may add kinds.
+
+**Project nodes.** A store whose schema declares the type `Project` (the brain's own, the first of its stores that
+does) gets from `brain sync` one node per registry entry and scope-tree container, `project-<id>`, in
+`nodes/_generated_projects.yaml` and `edges/_generated_projects.yaml` (`brain.projectnodes`): status `active`, a
+container's `archived` or a tombstone's own, props `kind`, `label`, `aliases`, `fate`; edges `part_of` (its parent),
+`spans` (the store's Repo nodes of its repos), `merged_into`, `split_from` (from either side of a split), `became`
+(when the store holds that node; else a prop) and `decided_by` (each event's ADR the store holds), each only when the
+schema declares its type. A doc, an item or an ADR then links to `project-<id>`, and `brain item show project-<id>`
+says where it went; `brain check` says when the files are stale. To opt in, the schema adds the type `Project`, the
+statuses `merged`, `split` and `became-process`, and the edge types `spans`, `merged_into`, `split_from` and `became`.
 
 Ids and aliases are one namespace across the registry and `scopes.yaml` (a container takes `aliases` too):
 `brain check --all` refuses an alias that is another node's id or alias, its own id, not kebab-case from a letter (2
@@ -1961,14 +1985,16 @@ as an alias (off, such a name is still refused when it would add an error to `br
 private project's aliases and label are as private as its id: they join the deny terms the registry derives
 (`public.derive` `projects`) and those of the tree (`public.deny_from_tree`), and so do a tombstone's names; an entry
 the walk skips (a status or an access typo, a tombstone that still names its repos) keeps its repos' names there,
-so a typo never shrinks the list. A tombstone names no repo: when a private project ends, a repo name that differs
-from its id and aliases goes to `public.deny` by hand. A store's `project:` in `config.json` that names an alias
+so a typo never shrinks the list. A tombstone keeps the `repos:` it held for that: their names (a repo's `name:`,
+else its path's folder) stay in both deny feeds, never resolved on disk and never a path a guard protects. A store's `project:` in `config.json` that names an alias
 keeps its project's class floor and vault recipients. A repo's
 `name:` is its frozen id too: `brain check --all` warns when a project's repo has no `name:` (it is named after its
 folder) while the project's graph names a repo no registered one answers to (`code:`, `doc:`, `test:` ids), the sign
 of a clone in another folder. A node id's slug (`wi-<slug>-...`) says where it was born, never where it lives: no
 command reads a project from an id. The keys need brain 0.6.0 on every machine: an older brain notes them as unknown
-(CI refuses them) and reads a tombstone as a project at the registry's folder.
+(CI refuses them) and reads a tombstone as a project at the registry's folder. `lineage`, and `repos` on a tombstone,
+need the release that brings them on every machine: an older brain notes `lineage` on a live entry (CI refuses it)
+and refuses both on a tombstone as live keys.
 
 ### The notes home: `brain notes`
 
