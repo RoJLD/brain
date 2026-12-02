@@ -390,19 +390,15 @@ Tell anyone running a pilot of the tag, with the link to the section at that tag
 
 A tag is never moved and a mistake is a new version (« 3. The tag »), so a rollback is a stopgap: the brain goes back
 to the tag before, `vN-1`, until the fix is tagged. It is the owner's, by hand: `brain release pin` refuses a tag
-before the pin and points here. These are the steps the rollback drill proved on a real brain (wi-brain-rollback-drill,
-2026-12-01: v0.7.1 to v0.7.0 and back, every node, edge, record, ADR and journal line kept), with `vN` the pin and
-`vN-1` the tag to go back to:
+before the pin and points here. Steps 1 to 4 and 6 are those the rollback drill proved on a real brain
+(wi-brain-rollback-drill, 2026-12-01: v0.7.1 to v0.7.0 and back, every node, edge, record, ADR and journal line kept);
+step 5, the machines, was not part of it. `vN` is the pin, `vN-1` the tag to go back to, `$D` a folder of yours at a
+short path (on Windows, pip fails on long ones):
 
-1. **Check that `vN-1` reads what `vN` wrote.** CI's `compat-prev` proves it on every PR for the tag before
-   (`packages/brain/docs/formats.md`, « The upgrade test »), and `vN-1`'s own `brain check` and `brain record check`
-   on the brain, before anything moves, say it for this brain: they pass, `brain check` exiting 1 only on
-   `render claude: <n> differs` (the hooks `vN` rendered carry its `brain_version`). Further back than one tag, or across
-   a release whose `### Upgrade` has a step beyond the standard ones or whose schema narrowed, run the drill on a copy
-   of the brain first. With `engine.verify_tags` on, a tag that is not signed (every tag up to v0.3.1) is refused:
-   turn it off first.
-2. **Install `vN-1` beside the brain's own engine**: a venv at the tag, at a short path (on Windows, pip fails on long
-   ones), since `brain sync` refuses an engine other than the pin and the machine's own still runs `vN`:
+1. **Install `vN-1` beside the brain's own engine**, in a venv of its own: `brain sync` refuses an engine other than
+   the pin, and the machine's own engine still runs `vN`. With `engine.verify_tags` on, verify the tag in the clone
+   before installing it (`packages/brain/docs/identity.md`, « Signed releases »: the bootstrap's checks); a tag that is
+   not signed (every tag up to v0.3.1) is refused there: turn it off first.
 
    ```bash
    git clone -q --depth 1 --branch vN-1 https://github.com/RoJLD/brain "$D/src"
@@ -410,20 +406,33 @@ before the pin and points here. These are the steps the rollback drill proved on
    "$P" -m pip install -q "$D/src" && "$P" -m pip install -q --no-deps "$D/src/packages/brain" && "$P" -m pip install -q "pyyaml>=6"
    ```
 
+2. **Check that `vN-1` reads what `vN` wrote**, before anything moves: `$D/venv`'s `brain check` and `brain record
+   check` on the brain pass, `brain check` exiting 1 only on `render claude: <n> differs` (the hooks `vN` rendered
+   carry its `brain_version`). CI's `compat-prev` proves it on every PR for the tag before
+   (`packages/brain/docs/formats.md`, « The upgrade test »); further back than one tag, or across a release whose
+   `### Upgrade` has a step beyond the standard ones or whose schema narrowed, run the drill on a copy of the brain
+   first.
 3. **Move the pin back by hand**, in a branch of the planning brain (never its default branch): `engine.pin` in
    `config.json` to `vN-1`, and the adapter plugin's shim `PIN` line when the brain keeps one (`brain release pin`
    moves both forward; nothing moves them back).
 4. **Render and check with `vN-1`**: `brain sync` (the hooks rendered again under `vN-1`), then `brain check` and
    `brain record check`, all three with `$D/venv`'s `brain`; each must pass. Commit, open the PR with its ADR and
    journal entry, as for a pin, and merge it.
-5. **The machines**: a brain with an installer of its own, `brain release apply` (or the installer's `-Apply`), which
-   installs the engine at the pin, now `vN-1`. A brain from `brain init`: `brain update` installs only the latest tag,
-   so install `vN-1` into the brain's venv (`<BRAIN_HOME>/venv`) with the step 2 commands, then restart the sessions.
-   The public stamps are refreshed as after any install (the standard step **Refresh the public stamp**). The drill
-   ran the other steps in a venv at a short path; this one is the release's usual install, at an older pin.
+5. **The machines** (not drilled), then restart the sessions and refresh the public stamps as after any install (the
+   standard step **Refresh the public stamp**):
+   - a brain with an installer of its own: `brain release apply` (or the installer's `-Apply`), which installs the
+     engine at the pin, now `vN-1`, in place in `<BRAIN_HOME>/venv`;
+   - a brain from `brain init`: never `pip install` into `<BRAIN_HOME>/venv`, which `brain update` made a link to the
+     active slot, `<BRAIN_HOME>/venvs/vN` (`packages/brain/src/brain/slots.py`): `vN-1` would overwrite that slot. Its
+     update keeps the slots before it, so when `<BRAIN_HOME>/venvs/vN-1` is there, switch the link back to it, the
+     rename the update's watchdog makes (`"<BRAIN_HOME>/venvs/vN-1/Scripts/python" -I -c "from brain import slots;
+     slots.switch(slots.slot('vN-1'))"`, `bin/python` outside Windows); else run `$D/venv`'s `brain` until the fix.
+     Do not run `brain update` before the fix is tagged: it installs the latest tag, `vN` again.
 6. **The way forward**, once the fix is tagged: `brain release pin vN+1 --write` as for any release (« 4. The pin and
-   the machines »), from `vN-1`'s pin. Back to `vN` itself, when the rollback was a precaution, is the same command;
-   the drill read with `vN` everything `vN-1` wrote meanwhile.
+   the machines »), from `vN-1`'s pin, then each machine's usual install (`brain release apply`, or `brain update` for
+   a brain from `brain init`). Back to `vN` itself, when the rollback was a precaution, is the same command; the drill
+   read with `vN` everything `vN-1` wrote meanwhile.
+
 
 ## Where a release stands
 
