@@ -1,5 +1,6 @@
 """The release a wave will be (wi-brain-wave-version-forecast): ``brain wave check`` and ``brain next`` say whether the
-next release is a patch or a minor one, and why, from the release preview of the project's engine checkout
+next release is a patch or a minor one (from a tag 1.0.0 on, a patch, a minor or a major: docs/release.md « After
+1.0 », wi-brain-release-preview-after-1-0), and why, from the release preview of the project's engine checkout
 (``packages/brain/installer/release_check.py --preview --ref REF --json``), as soon as the first PR that tips it is
 merged, so the version and the wave's name are decided before the version PR.
 
@@ -9,8 +10,9 @@ merged, so the version and the wave's name are decided before the version PR.
   HEAD), read with git: the checkout's working tree and branch are left as they are, and nothing is fetched (the
   forecast says the commit it read; ``git fetch`` makes it current). The preview that runs is that commit's own
   (its two scripts read with ``git show`` into a temporary folder), never the working tree's copy.
-- **Which wave**: the wave whose release is the next patch or the next minor of the last tag; a later wave gets no
-  forecast.
+- **Which wave**: the wave whose release is the next patch or the next minor of the last tag, or from a tag 1.0.0 on
+  its next major (the preview says ``major`` only then: before 1.0, 1.0.0 is the owner's to cut); a later wave gets
+  no forecast.
 
 A commit already previewed is read from the cache store (``<BRAIN_HOME>/cache/release-forecast.json``, one entry per
 checkout, keyed by the commit's sha): ``brain next`` runs the preview once per fetch, not on every call.
@@ -33,6 +35,7 @@ SCRIPT = "packages/brain/installer/release_check.py"
 SCRIPTS = ("release_check.py", "changelog.py")   # the preview's files, beside each other (it imports changelog)
 TIMEOUT = 60.0
 REFS = ("origin/HEAD", "origin/main", "HEAD")
+KINDS = ("patch", "minor", "major")   # in the order of the number they move, the least first
 
 
 def _git(repo: Path, *args: str, timeout: float = 10.0) -> str:
@@ -58,14 +61,20 @@ def default_ref(repo: Path) -> str:
 
 
 def well_formed(data) -> bool:
-    """Whether a preview's JSON holds what :func:`lines` reads (a later engine's copy may rename a key)."""
-    if not isinstance(data, dict) or data.get("kind") not in ("patch", "minor"):
+    """Whether a preview's JSON holds what :func:`lines` reads (a later engine's copy may rename a key): a ``kind``
+    of :data:`KINDS`, the versions ``patch`` and ``minor`` (and ``major``, which a preview from a tag 1.0.0 on gives
+    and one before 1.0 or before wi-brain-release-preview-after-1-0 does not), each reason a schema (with its
+    ``narrows``, a list, after 1.0) or an Upgrade step."""
+    if not isinstance(data, dict) or data.get("kind") not in KINDS:
         return False
-    if not all(isinstance(data.get(k), str) and data.get(k) for k in ("patch", "minor")):
+    named = ("patch", "minor", "major") if data.get("kind") == "major" or "major" in data else ("patch", "minor")
+    if not all(isinstance(data.get(k), str) and data.get(k) for k in named):
         return False
     reasons, tipped = data.get("reasons"), data.get("tipped_by")
     if not isinstance(reasons, list) or not all(isinstance(r, dict) and isinstance(r.get("path"), str)
-                                                and r.get("kind") in ("schema", "upgrade") for r in reasons):
+                                                and r.get("kind") in ("schema", "upgrade")
+                                                and (isinstance(r.get("narrows"), list) or "narrows" not in r)
+                                                for r in reasons):
         return False
     return tipped is None or (isinstance(tipped, dict)
                               and all(isinstance(tipped.get(k), str) for k in ("sha", "subject")))
@@ -152,11 +161,11 @@ def forecast(repos: list[Path], ref: str = "", timeout: float = TIMEOUT) -> dict
 
 
 def concerns(fc: dict | None, release: str) -> bool:
-    """Whether the forecast speaks of the wave planned as ``release``: the next patch or the next minor of its tag
-    (an unknown forecast speaks of every wave: it says so once)."""
+    """Whether the forecast speaks of the wave planned as ``release``: the next patch, minor or (from a tag 1.0.0 on)
+    major of its tag (an unknown forecast speaks of every wave: it says so once)."""
     if not fc:
         return False
-    return "error" in fc or release in (fc.get("patch"), fc.get("minor"))
+    return "error" in fc or (bool(release) and release in (fc.get(k) for k in KINDS))
 
 
 def lines(fc: dict | None, release: str) -> list[str]:
@@ -167,21 +176,34 @@ def lines(fc: dict | None, release: str) -> list[str]:
     if "error" in fc:
         return [f"release forecast unknown: {fc['error']}"]
     at = f"release_check --preview of {fc.get('ref') or '?'} at {fc.get('sha') or '?'}"
-    if fc["kind"] == "patch":
-        if release == fc["patch"]:
-            return [f"release forecast: wave {release} ships as the patch {fc['patch']}, as planned ({at})"]
-        return [f"release forecast: nothing pending makes a minor yet, the next release is the patch {fc['patch']}; "
-                f"wave {release} is planned as the minor ({at})"]
-    out = [f"release forecast: wave {release} ships as a minor, {fc['minor']}"
-           + (f", not the patch {fc['patch']} it is named for: rename it before the version PR"
-              if release == fc["patch"] else ", as planned") + f" ({at})"]
+    kind = fc.get("kind") if fc.get("kind") in KINDS else "patch"
+    ships = fc.get(kind) or "?"
+    planned = next(k for k in KINDS if fc.get(k) == release)   # concerns(): the wave is named for one of them
+    if KINDS.index(kind) < KINDS.index(planned):
+        return [f"release forecast: nothing pending makes a {planned} yet, the next release is the {kind} {ships}; "
+                f"wave {release} is planned as the {planned} ({at})"]
+    if kind == "patch":
+        return [f"release forecast: wave {release} ships as the patch {ships}, as planned ({at})"]
+    out = [f"release forecast: wave {release} ships as a {kind}, {ships}"
+           + (f", not the {planned} {release} it is named for: rename it before the version PR"
+              if kind != planned else ", as planned") + f" ({at})"]
     tipped = fc.get("tipped_by")
     if tipped:
         pr = f" (PR #{tipped['pr']})" if tipped.get("pr") else ""
         out.append(f"  first tipped by {tipped.get('sha', '?')}{pr}: {tipped.get('subject', '')}")
     for r in fc.get("reasons") or []:
-        schema = r.get("kind") == "schema"
-        what = r.get("path", "?") if schema else f"{r.get('path', '?')}: {r.get('step', '')}"
-        label = "a registered schema moved" if schema else "an Upgrade step beyond the standard ones"
-        out.append(f"  {label}: {what}")
+        out.append(f"  {_reason(r)}")
     return out
+
+
+def _reason(r: dict) -> str:
+    """One reason's line: a schema that moved (before 1.0), only adds or narrows (after 1.0, its ``narrows``), or an
+    Upgrade step beyond the standard ones (a major's after 1.0)."""
+    if r.get("kind") != "schema":
+        return f"an Upgrade step beyond the standard ones: {r.get('path', '?')}: {r.get('step', '')}"
+    path, narrows = r.get("path", "?"), r.get("narrows")
+    if not isinstance(narrows, list):
+        return f"a registered schema moved: {path}"
+    if narrows:
+        return f"a registered schema narrows (a major's): {path}: {', '.join(str(n) for n in narrows)}"
+    return f"a registered schema only adds (a minor's): {path}"
