@@ -206,6 +206,11 @@ def _pack(p: neutral.Pack, name: str, kinds: list[str], cat: typologies.Catalog)
                 f"this workspace's ({', '.join(kinds)}): left out")
 
 
+def _unknown_kinds(cat: typologies.Catalog, typs) -> list[str]:
+    unknown = [t for t in typs if not cat.known(t)]
+    return [f"{', '.join(unknown)} not in the typology catalog: no pack follows it (brain typologies)"] if unknown else []
+
+
 def _engine_packs() -> dict[str, dict]:
     try:
         return typology_packs.engine()
@@ -310,9 +315,7 @@ def _resolve(ctx: _Ctx) -> dict:
     # missing kind) is the definition of done's alone (_done), never a pack turned on by a misspelling
     kinds = [t for t in typs["value"] if cat.known(t)]
     active, notes = _active(src, name, kinds, cat)
-    unknown = [t for t in typs["value"] if not cat.known(t)]
-    if unknown:
-        notes.append(f"{', '.join(unknown)} not in the typology catalog: no pack follows it (brain typologies)")
+    notes += _unknown_kinds(cat, typs["value"])
     if src is None:
         notes.append("no neutral source (source/packs.yaml): no pack is active")
     if not registered:
