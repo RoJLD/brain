@@ -1,0 +1,24 @@
+{
+  "description": "The settings contract of config.json (brain.configset; brain config list, get, set, unset): what config.schema.json cannot say of a key. A pattern names a dotted key and every key under it; * stands for one or more parts (probes.*.machines). Read by the engine, never written by a command.",
+  "owner_only": {
+    "description": "Keys brain config set and unset refuse: moved by a reviewed PR to config.json only, never by a command a session or an app can run.",
+    "keys": ["v", "identity.*", "floor.*", "guards.*", "secrets", "vault.*", "public.*", "classes.*", "automation.*",
+             "merge.*", "engine.pin", "engine.repo", "engine.min", "engine.verify_tags"]
+  },
+  "masked": {
+    "description": "Keys whose value names people, users, hosts, accounts, recipients, repos, headers or environment variables: brain config list and get show <masked> in their place, in text and JSON. A path key's absolute value (it names a home folder) is masked too.",
+    "keys": ["identity.owner", "identity.display_name", "identity.tenant", "public.repos", "public.deny",
+             "public.public_names", "public.allow", "public.refuse", "public.patterns", "hosts", "secrets",
+             "usage.accounts", "vault.recipients", "vault.tenants", "adapters.claude.source", "adapters.claude.sources",
+             "adapters.claude.telemetry.env", "engine.repo", "engine.clone", "knowledge.repo", "knowledge.path",
+             "rules_diff.restricted", "merge.repos", "branches.delete_on_merge", "branches.archive.repos",
+             "branches.archive.store", "probes", "inventory", "moved", "spool.remote", "classes",
+             "session_archive.resident", "power"]
+  },
+  "paths": {
+    "description": "Text keys that hold a path (kind path): relative to config.json's folder unless absolute or ~.",
+    "keys": ["registry", "source", "memory", "records", "scopes", "rules_diff.subjects", "engine.installer",
+             "engine.clone", "knowledge.path", "branches.archive.store", "spool.remote",
+             "inventory.nodes_file.checkout", "inventory.agent_json.path"]
+  }
+}
