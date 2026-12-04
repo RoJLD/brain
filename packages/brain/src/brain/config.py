@@ -322,6 +322,23 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
     errors = [e.replace("config", FILE, 1) for e in found]
     for u in unknown:
         schema.tolerate(u.replace("config", FILE, 1), strict=False, notes=notes)
+    errors += _path_errors(cfg)
+    ident = cfg.data.get("identity")
+    if isinstance(ident, dict) and isinstance(ident.get("owner"), str):
+        for store, who in store_owners(cfg).items():
+            if who != ident["owner"]:
+                errors.append(f"{FILE}: identity.owner {ident['owner']!r}, but {store}/schema.yaml says owner: {who}")
+    # what the schema cannot say of a probe: each kind's keys, durations, the program
+    from . import automation, depprobes, typologies
+    errors += depprobes.check(cfg)
+    errors += typologies.check(cfg)   # a brain's labels and own ids of the typology catalog
+    errors += automation.check(cfg)   # the automation levels: the floor, an id or level this engine does not know
+    return errors
+
+
+def _path_errors(cfg: Config) -> list[str]:
+    """The paths config.json declares that do not exist: :data:`PATH_KEYS`, each of rules, engine.installer."""
+    errors = []
     for key in PATH_KEYS:
         if key in cfg.data and isinstance(cfg.data[key], str) and not cfg.path(key).exists():
             errors.append(f"{FILE}: {key} {cfg.data[key]!r} does not exist")
@@ -333,16 +350,6 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
     installer = engine.get("installer") if isinstance(engine, dict) else None
     if isinstance(installer, str) and installer and not (cfg.root / installer).is_file():
         errors.append(f"{FILE}: engine.installer {installer!r} does not exist")
-    ident = cfg.data.get("identity")
-    if isinstance(ident, dict) and isinstance(ident.get("owner"), str):
-        for store, who in store_owners(cfg).items():
-            if who != ident["owner"]:
-                errors.append(f"{FILE}: identity.owner {ident['owner']!r}, but {store}/schema.yaml says owner: {who}")
-    # what the schema cannot say of a probe: each kind's keys, durations, the program
-    from . import automation, depprobes, typologies
-    errors += depprobes.check(cfg)
-    errors += typologies.check(cfg)   # a brain's labels and own ids of the typology catalog
-    errors += automation.check(cfg)   # the automation levels: the floor, an id or level this engine does not know
     return errors
 
 

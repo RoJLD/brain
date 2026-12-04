@@ -87,21 +87,27 @@ def _purpose(text: str) -> str:
     return first if len(first) <= 200 else first[:197].rstrip() + "..."
 
 
-def _setting(key: str, sub: dict) -> Setting:
+def _types(sub: dict) -> tuple:
+    """A key's JSON types, in the schema's order; a const's own type."""
     types = sub.get("type")
     types = tuple([types] if isinstance(types, str) else types or ())
-    if "const" in sub:
-        types = types or ({bool: "boolean", int: "integer", float: "number", str: "string"}.get(type(sub["const"]),
-                                                                                                "string"),)
+    if "const" in sub and not types:
+        types = ({bool: "boolean", int: "integer", float: "number"}.get(type(sub["const"]), "string"),)
+    return types
+
+
+def _kind(key: str, sub: dict, types: tuple) -> str:
     solid = [t for t in types if t != "null"]
     if "enum" in sub:
-        kind = "enum"
-    elif solid:
-        kind = _KINDS.get(solid[0], "text")
-    else:
-        kind = "object" if ("properties" in sub or "additionalProperties" in sub) else "text"
-    if kind == "text" and _matches(key, settings()["paths"]["keys"]):
-        kind = "path"
+        return "enum"
+    kind = _KINDS.get(solid[0], "text") if solid else \
+        "object" if ("properties" in sub or "additionalProperties" in sub) else "text"
+    return "path" if kind == "text" and _matches(key, settings()["paths"]["keys"]) else kind
+
+
+def _setting(key: str, sub: dict) -> Setting:
+    types = _types(sub)
+    kind = _kind(key, sub, types)
     allowed = list(sub["enum"]) if "enum" in sub else [sub["const"]] if "const" in sub else None
     default = sub["default"] if "default" in sub else copy.deepcopy(config.DEFAULTS.get(key))
     return Setting(key, kind, _purpose(sub.get("description", "")), default, allowed, types, owner_only(key),
