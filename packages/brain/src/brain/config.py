@@ -307,7 +307,12 @@ def check(root: Path | None = None) -> list[str]:
     """What is wrong in config.json: unreadable, the schema (brain.schema's validator), a declared path that does not
     exist, an owner other than its stores', the probes, the typologies and the automation levels (brain.automation.check:
     a floor gesture above manual). [] when there is no file (the defaults apply)."""
-    cfg = load(root)
+    return check_config(load(root))
+
+
+def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
+    """:func:`check` of a configuration already loaded, or built in memory (brain.configset checks config.json as a
+    change would leave it, before writing it); ``notes`` collects the read mode's notes instead of printing them."""
     if cfg.error:
         return [cfg.error] if cfg.file else []
     if cfg.file is None:
@@ -316,7 +321,7 @@ def check(root: Path | None = None) -> list[str]:
     found, unknown = schema.validate("config", cfg.data, schema.mode())
     errors = [e.replace("config", FILE, 1) for e in found]
     for u in unknown:
-        schema.tolerate(u.replace("config", FILE, 1), strict=False)
+        schema.tolerate(u.replace("config", FILE, 1), strict=False, notes=notes)
     for key in PATH_KEYS:
         if key in cfg.data and isinstance(cfg.data[key], str) and not cfg.path(key).exists():
             errors.append(f"{FILE}: {key} {cfg.data[key]!r} does not exist")
@@ -358,18 +363,24 @@ def describe(cfg: Config) -> dict:
             "allow": sorted(allowed(cfg)), "secrets": sorted(cfg.data.get("secrets") or {})}
 
 
-def keys() -> list[tuple[str, str]]:
-    """(key, what it holds) for every key of the schema, nested ones dotted: what brain config --keys prints."""
+def entries() -> list[tuple[str, dict]]:
+    """(key, its schema, a $ref resolved) for every key of the schema, nested ones dotted, in the schema's order: the
+    registry behind brain config --keys and brain config list (brain.configset)."""
     root = schema.load("config")
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, dict]] = []
 
     def walk(props: dict, prefix: str) -> None:
         for name, sub in props.items():
             if "$ref" in sub:
                 sub = {**schema._resolve(sub["$ref"], root), **{k: v for k, v in sub.items() if k != "$ref"}}
-            out.append((prefix + name, sub.get("description", "")))
+            out.append((prefix + name, sub))
             if isinstance(sub.get("properties"), dict):
                 walk(sub["properties"], f"{prefix}{name}.")
 
     walk(root["properties"], "")
     return out
+
+
+def keys() -> list[tuple[str, str]]:
+    """(key, what it holds) for every key of the schema, nested ones dotted: what brain config --keys prints."""
+    return [(k, sub.get("description", "")) for k, sub in entries()]
