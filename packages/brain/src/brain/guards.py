@@ -4567,7 +4567,12 @@ class _Clock:
     (publish, mark, run's end)."""
 
     def __init__(self, guards_cfg: dict):
-        self.start = selftime.hook_t0() or time.time()
+        # counted on perf_counter, monotonic and fine-grained: time.time() moves by 15.6 ms steps on Windows before
+        # Python 3.13 (a 2 s deadline given up 87 µs early, wi-brain-windows-ci-flakes) and with the wall clock;
+        # guard.sh's start (epoch seconds) is brought onto it once
+        now = time.perf_counter()
+        t0 = selftime.hook_t0()
+        self.start = now - max(0.0, time.time() - t0) if t0 is not None else now
         self.conf = guards_cfg
         self.payload: dict | None = None
         self.category: str | None = None
@@ -4620,7 +4625,7 @@ class _Clock:
         """Whether the worker finished within the deadline (re-read each time the worker says more)."""
         with self._cond:
             while not self.done:
-                left = self.start + self.limit() - time.time()
+                left = self.start + self.limit() - time.perf_counter()
                 if left <= 0:
                     return False
                 self._cond.wait(left)

@@ -1246,7 +1246,11 @@ call through. `hooks.json` is unchanged.
   refused; archive the card; the rest nothing) and writes its exec event with the category `out-of-time`. It reads
   no `guards.deadline_fail`: a category that key tightens fails closed at the Python's deadline only. The Python runs
   in a process substitution read with `read -t`: ~15 ms over a plain run on Windows; a bash before 5.0 (macOS's
-  `/bin/bash`) runs it unbounded, as before.
+  `/bin/bash`) runs it unbounded, as before. A Python still running 8 s before the backstop has the decision's reads
+  made then (the locked floor and `guards.owner_strict`, a subshell and `awk` each), so that past the backstop the
+  decision is builtins only: made after the kill, those forks took it seconds late on a loaded Windows machine,
+  past the harness's 30 s (wi-brain-windows-ci-flakes). The soft deadline itself counts on `time.perf_counter`
+  (guard.sh's start brought onto it once), not on the wall clock.
 
 Cost on the hot path, measured in process (60-80 runs, alternating with main): an edit or a shell call within the
 noise (~1 ms: one more config.json read, a thread), a Read 2 ms. The values are recomputed after a week of 0.8.0

@@ -154,6 +154,30 @@ def test_each_category_at_its_deadline(short, tmp_path, monkeypatch, release, to
         assert "out of time, retry" in hso["permissionDecisionReason"]
 
 
+class _SteppedClock:
+    """The time module with a wall clock that steps 1 s forward after its first read (an NTP correction; Windows'
+    time.time() before Python 3.13 also moves by 15.6 ms steps): what main's deadline must not count on."""
+
+    def __init__(self):
+        self.reads = 0
+
+    def time(self):
+        self.reads += 1
+        return time.time() + (1.0 if self.reads > 1 else 0.0)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def test_the_deadline_is_counted_on_a_monotonic_clock(short, tmp_path, monkeypatch, release):
+    """A 1 s step of the wall clock does not cut the deadline short (wi-brain-windows-ci-flakes: a 2 s deadline was
+    given up after 1.99991 s on Windows, its time.time() moving by 15.6 ms steps)."""
+    monkeypatch.setattr(guards, "time", _SteppedClock())
+    _slow(monkeypatch, release, "check_branches")
+    hso, took = _run(payload("Bash", tmp_path, command="git commit -m x"))
+    assert hso["permissionDecision"] == "deny" and SHORT <= took < SHORT + 6, took
+
+
 def test_in_time_the_worker_decides(short, tmp_path, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(guards, "check_branches", lambda cmds: "a branch name refused")
@@ -333,6 +357,11 @@ def _guard_sh(tmp_path, kind, p, body, *, nounset=False, selftime_on=False, kill
     return out.stdout, took
 
 
+# The fake Python's sleep past a 1 s backstop: what is left of a run stopped there is bash's start and, on a loaded
+# Windows runner, the forks of the decision's reads made before it (prime_decision), seconds each (9 s seen in all);
+# that the decision leaves at once past the backstop is test_the_decision_past_the_backstop_forks_nothing's.
+LONG = 30
+
 BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
     ("commit", "shell", "Bash", {"command": "git commit -m x"}, "deny"),
     ("push", "shell", "PowerShell", {"command": "git push origin HEAD"}, "deny"),
@@ -352,8 +381,8 @@ BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
 @pytest.mark.parametrize("nounset", [False, True], ids=["plain", "set-u"])
 @pytest.mark.parametrize("kind,tool,inp,decision", [b[1:] for b in BACKSTOP], ids=[b[0] for b in BACKSTOP])
 def test_guard_sh_stops_a_python_past_its_backstop(tmp_path, kind, tool, inp, decision, nounset):
-    out, took = _guard_sh(tmp_path, kind, payload(tool, tmp_path, **inp), "sleep 8", nounset=nounset)
-    assert took < 6, took   # the backstop, not the Python's 8 s
+    out, took = _guard_sh(tmp_path, kind, payload(tool, tmp_path, **inp), f"sleep {LONG}", nounset=nounset)
+    assert took < LONG - 10, took   # the backstop, not the Python's LONG s
     if decision is None:
         assert out == ""
     else:
@@ -365,8 +394,8 @@ def test_guard_sh_stops_a_python_past_its_backstop(tmp_path, kind, tool, inp, de
 def test_guard_sh_keeps_the_line_the_python_wrote_in_time(tmp_path, nounset):
     line = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"x"}}'
     p = payload("Bash", tmp_path, command="git checkout -b topic")
-    out, took = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'; sleep 8", nounset=nounset)
-    assert out == line + "\n" and took < 6   # its own decision stands, not bash's (which would pass this call)
+    out, took = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'; sleep {LONG}", nounset=nounset)
+    assert out == line + "\n" and took < LONG - 10   # its own decision stands, not bash's (which would pass this call)
     out, _ = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'", nounset=nounset)
     assert out == line + "\n"   # in time: printed as before
     out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), "exit 0",
@@ -393,6 +422,38 @@ def test_guard_sh_reads_its_backstop_safely(tmp_path, kill_s):
     out, took = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"),
                           f"sleep 1; printf '%s\\n' '{line}'", nounset=True, kill_s=kill_s)
     assert out == line + "\n"   # the Python's own answer after 1 s: no backstop fired early
+
+
+def test_the_decision_past_the_backstop_forks_nothing(tmp_path):
+    """The backstop's decision reads the locked floor and guards.owner_strict (a subshell and awk each): made after the
+    kill, those forks took it seconds past the backstop on a loaded Windows runner, past hooks.json's 30 s in real use
+    (the harness then lets the call through unjudged; wi-brain-windows-ci-flakes). They are made before it
+    (prime_decision): every awk starts before the backstop, and the floor's refusal still comes out."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    real = subprocess.run([sh, "-c", "command -v awk"], capture_output=True, text=True, timeout=60).stdout.strip()
+    assert real
+    shims, calls = tmp_path / "shims", tmp_path / "awk-calls"
+    shims.mkdir()
+    (shims / "awk").write_text(f'#!/bin/sh\ndate -u +%s.%N >> "{calls.as_posix()}"\nexec "{real}" "$@"\n',
+                               encoding="utf-8")
+    (shims / "awk").chmod(0o755)
+    f = tmp_path / "cfg" / "config.json"
+    f.parent.mkdir()
+    f.write_text(json.dumps({"v": 1, "floor": {"refuse": True}}), encoding="utf-8")
+    out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), f"sleep {LONG}",
+                       selftime_on=True, kill_s="8", BRAIN_CONFIG=str(f),
+                       PATH=str(shims) + os.pathsep + os.environ.get("PATH", ""))
+    hso = json.loads(out)["hookSpecificOutput"]
+    assert hso["permissionDecision"] == "deny" and "locked floor" in hso["permissionDecisionReason"]
+    (ev,) = [json.loads(x) for g in (tmp_path / "home" / "ledger" / "engine").glob("exec-bash-*.jsonl")
+             for x in g.read_text(encoding="utf-8").splitlines()]
+    from datetime import datetime
+    t0 = datetime.fromisoformat(ev["start"].replace("Z", "+00:00")).timestamp()
+    starts = [float(x) for x in calls.read_text(encoding="utf-8").split()]
+    assert len(starts) == 3   # the floor's refuse and only, guards.owner_strict
+    assert all(s < t0 + 8 for s in starts), [round(s - t0, 3) for s in starts]
 
 
 def test_guard_sh_records_its_out_of_time_run(tmp_path):

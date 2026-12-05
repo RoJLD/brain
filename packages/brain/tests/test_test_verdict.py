@@ -47,6 +47,21 @@ def test_a_green_run_says_three_lines_and_keeps_the_whole_log(lab, capsys):
     assert "1 of 4 test module(s) selected" in text and "1 passed" in text and "recorded in" in text
 
 
+def test_a_slow_claim_is_not_a_wait_for_a_slot(lab, capsys, monkeypatch):
+    """The pool's claim alone past 1 s (its lock and files on a loaded Windows runner) with every slot free: the green
+    run's first line says no wait (wi-brain-windows-ci-flakes)."""
+    from brain import testpool
+    real = testpool._claim
+
+    def slow(*a, **k):
+        time.sleep(1.1)
+        return real(*a, **k)
+    monkeypatch.setattr(testpool, "_claim", slow)
+    assert lab(PASS) == 0
+    first = _out(capsys)[0]
+    assert first.startswith("test: PASSED 1 passed (1 test module(s)); log: "), first
+
+
 def test_a_red_run_names_the_failed_tests_and_how_to_rerun_them(lab, capsys):
     assert lab(FAIL) == 1
     lines = _out(capsys)
