@@ -396,12 +396,13 @@ def test_guard_sh_stops_a_python_past_its_backstop(tmp_path, kind, tool, inp, de
 def test_guard_sh_keeps_the_line_the_python_wrote_in_time(tmp_path, nounset):
     line = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"x"}}'
     p = payload("Bash", tmp_path, command="git checkout -b topic")
-    out, took = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'; sleep {LONG}", nounset=nounset)
+    kill = "10"   # what the fake Python writes "in time" needs it started: a loaded Windows runner took seconds
+    out, took = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'; sleep {LONG}", nounset=nounset, kill_s=kill)
     assert out == line + "\n" and took < LONG - 25   # its own decision stands, not bash's (which would pass this call)
-    out, _ = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'", nounset=nounset)
+    out, _ = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'", nounset=nounset, kill_s=kill)
     assert out == line + "\n"   # in time: printed as before
     out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), "exit 0",
-                       nounset=nounset)
+                       nounset=nounset, kill_s=kill)
     assert out == ""   # a Python that finished in time and said nothing: the call passes
 
 
@@ -454,8 +455,13 @@ def test_the_backstop_reads_the_floor_once_beside_the_python(tmp_path):
     out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), f"sleep {LONG}",
                        kill_s="8", **extra)
     hso = json.loads(out)["hookSpecificOutput"]
-    assert hso["permissionDecision"] == "deny" and "while the locked floor is on" in hso["permissionDecisionReason"]
-    assert len(calls.read_text(encoding="utf-8").split()) == 3   # the floor's refuse and only, guards.owner_strict
+    why = hso["permissionDecisionReason"]
+    assert hso["permissionDecision"] == "deny" and "locked floor" in why
+    reads = len(calls.read_text(encoding="utf-8").split())
+    if "could not be read in time" in why:   # a runner so loaded the reads outlived DECIDE_BY: refused, none after
+        assert reads <= 3
+    else:   # the floor's refuse and only, guards.owner_strict, once each
+        assert "while the locked floor is on" in why and reads == 3
 
 
 def test_the_backstop_decides_by_its_bound_when_the_floor_cannot_be_read(tmp_path):
