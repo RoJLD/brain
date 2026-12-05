@@ -259,7 +259,7 @@ function Test-LockRequired([string]$tag) {
 }
 
 function Get-PinLock([string]$url, [string]$tag, [string]$commit) {
-    # The pin's dependency lock (packages/brain/locks), fetched alone at the tag (its blobs only for that folder) and
+    # The pin's dependency lock (packages/brain/locks), fetched alone at the tag (depth 1) and
     # copied into a temporary folder: status locked (dir, the commit it was read at), unlocked (no lock at a tag that
     # predates it) or refused (a locked release without it, a fetch that failed, or a tag that names another commit
     # than the verified one: why). $commit: the commit the verified tag names, '' when it was not verified.
@@ -273,7 +273,9 @@ function Get-PinLock([string]$url, [string]$tag, [string]$commit) {
         if ($LASTEXITCODE -ne 0) { $result.why = 'git init failed'; return $result }
         & git -C $tmp remote add origin $url 2>&1 | Out-Null
         $ref = "refs/tags/$tag"
-        $said = @(& git -c credential.helper= -C $tmp fetch --quiet --no-tags --depth 1 --filter=blob:none origin "+${ref}:${ref}" 2>&1 | ForEach-Object { "$_" })
+        # the whole tree at depth 1 (a few MB): a --filter=blob:none fetch by URL leaves no promisor to read the
+        # folder's blobs from at checkout
+        $said = @(& git -c credential.helper= -C $tmp fetch --quiet --no-tags --depth 1 origin "+${ref}:${ref}" 2>&1 | ForEach-Object { "$_" })
         if ($LASTEXITCODE -ne 0) {
             $result.why = "git fetch $tag failed (offline?): $($said | Select-Object -Last 1)"
             if (-not (Test-LockRequired $tag)) { $result.status = 'unlocked' }
