@@ -452,8 +452,8 @@ def test_the_decision_past_the_backstop_forks_nothing(tmp_path):
     from datetime import datetime
     t0 = datetime.fromisoformat(ev["start"].replace("Z", "+00:00")).timestamp()
     starts = [float(x) for x in calls.read_text(encoding="utf-8").split()]
-    assert len(starts) == 3   # the floor's refuse and only, guards.owner_strict
-    assert all(s < t0 + 8 for s in starts), [round(s - t0, 3) for s in starts]
+    assert starts and all(s < t0 + 8 for s in starts), [round(s - t0, 3) for s in starts]
+    assert len(starts) == 3   # the floor's refuse and only, guards.owner_strict: read once each
 
 
 def test_guard_sh_records_its_out_of_time_run(tmp_path):
