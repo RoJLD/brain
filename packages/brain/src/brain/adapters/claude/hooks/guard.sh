@@ -220,13 +220,26 @@ out_of_time() {
   return 0
 }
 
-# prime_decision KIND: out_of_time's reads done ahead, while the Python may still finish: the locked floor (floor_on)
-# and, for a shell call, guards.owner_strict (owner_strict_on), each a subshell and awk that a loaded Windows machine
-# takes seconds to fork (3.5 s seen); kept, so that past the backstop the decision is builtins only.
+# prime_decision KIND: out_of_time's reads started ahead, beside the Python, in a process substitution on run_guard's
+# $pf: the locked floor (floor_on) and, for a shell call, guards.owner_strict (owner_strict_on), each a subshell and
+# awk that a loaded Windows machine takes seconds to fork (3.5 s seen). One line, "FLOOR STRICT" (0 or 1 each).
 prime_decision() {
-  if declare -F floor_on >/dev/null; then floor_on; fi
-  if [ "$1" = "shell" ]; then owner_strict_on; fi
-  return 0
+  exec {pf}< <(exec 2>/dev/null; f=0 s=0
+    if declare -F floor_on >/dev/null && floor_on; then f=1; fi
+    if [ "$1" = "shell" ] && owner_strict_on; then s=1; fi
+    printf '%s %s\n' "$f" "$s") || pf=
+}
+
+# primed: prime_decision's answer kept (floor, owner_strict), builtins only, when it is there; when it is not yet,
+# out_of_time reads them itself, late but right, as before.
+primed() {
+  local f= s=
+  [ -n "${pf:-}" ] || return 0
+  IFS=' ' read -r -t 0.2 -u "$pf" f s
+  [[ $f == [01] ]] && floor=$f
+  [[ $s == [01] ]] && owner_strict=$s
+  exec {pf}<&-
+  pf=
 }
 
 # read_until SECONDS: the Python's output read until SECONDS after this script's first line (brain_t0; 1 ms at
@@ -248,13 +261,14 @@ read_until() {
 # what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
 # (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
 # Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).
-# A Python still running DECIDE_S (8) seconds before the backstop has out_of_time's reads done then (prime_decision):
-# made after the kill, their forks took the decision seconds past it on a loaded machine, past hooks.json's 30 s
-# (wi-brain-windows-ci-flakes), where the harness lets the call through unjudged.
+# A Python still running DECIDE_S (8) seconds before the backstop has out_of_time's reads started then, beside it
+# (prime_decision), the Python's output still read meanwhile: made after the kill, their forks took the decision
+# seconds past it on a loaded machine, past hooks.json's 30 s (wi-brain-windows-ci-flakes), where the harness lets
+# the call through unjudged.
 DECIDE_S=8
 timed_out=
 run_guard() {
-  local fd pid out= st=129 kill_s=${BRAIN_GUARD_KILL_S:-28}
+  local fd pf= pid out= st=129 kill_s=${BRAIN_GUARD_KILL_S:-28}
   [[ $kill_s =~ ^[0-9]{1,4}$ ]] && kill_s=$((10#$kill_s)) || kill_s=28  # 08 is decimal; 20 digits would overflow
   ((kill_s >= 1 && kill_s <= 29)) || kill_s=28  # under hooks.json's 30 s; 0 would time every run out at once
   : "${brain_t0:=$EPOCHREALTIME}"  # set by common.sh; its own start when common.sh could not be read
@@ -274,10 +288,12 @@ run_guard() {
     timed_out=1
     kill "$pid" 2>/dev/null  # not waited for: the decision goes out now
     exec {fd}<&-
-    if [[ $out == *$'\n' ]]; then printf '%s' "$out"; else out_of_time "$1" "$input" "$kill_s"; fi
+    if [[ $out == *$'\n' ]]; then printf '%s' "$out"; else primed; out_of_time "$1" "$input" "$kill_s"; fi
+    [ -z "$pf" ] || exec {pf}<&-
     return 0
   fi
   exec {fd}<&-
+  [ -z "$pf" ] || exec {pf}<&-
   printf '%s' "$out"
   wait "$pid"
 }
