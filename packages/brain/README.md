@@ -1932,6 +1932,26 @@ so. Nothing is stored: the present is in the cockpit, the history in the soverei
 The Brain's own token overhead (rules, hooks, skills and resume packs injected into sessions) is pending: it waits on
 the rule usage measure, plugged into `brain.resources.OVERHEAD_SOURCES`. Exit code 1 when the sample fails.
 
+### The machine sampled: brain sample
+
+`brain sample` (`brain.sample`, zero token) records the machine while something runs, so a session reads the peak
+its suite or its lot caused:
+
+```bash
+brain sample --for 10m --every 5s --out suite.jsonl   # one JSON line a sample, then the peaks on stdout
+brain sample --read suite.jsonl                       # the peaks of a recording (--json for a program)
+```
+
+Each line (`sample.schema.json`, v 1; docs/formats.md, « Out: the machine's samples ») holds the CPU and its busiest
+core, the committed and available memory, each fixed drive's free space, the disk and network I/O since the last
+sample, and one process snapshot: the top 5 processes by CPU and the top 5 by memory, each with its ancestors (pid,
+ppid, name, CPU %, MiB; names only, never a command line). On Windows the snapshot is one system call
+(`NtQuerySystemInformation`, ~0.02 s for 650 processes, where asking each process its CPU times took seconds);
+elsewhere psutil. A measure that cannot be read is left out, never 0. The peaks say when the CPU, the busiest core,
+the memory, the disk and the network peaked and which processes were on top of the CPU peak, then the sampler's own
+cost (~0.1 s a sample). `--every` is 1 s at least; Ctrl+C stops it and still prints the peaks (exit 130). The
+scheduled sampler (wi-brain-sample-tick) will run the same unit every minute into a machine ledger.
+
 ### Projects the brain only reads, projects that share a root
 
 An entry `access: read` in `projects.yaml` is a project the brain reads and never writes (its own sessions do): it

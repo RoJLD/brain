@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "b99169c622438a64",
+   "digest": "e2c05f5536d8ad56",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -255,6 +255,7 @@
     "review stamp": "--contested --findings --fixed --high --item --note --pr --project --repo --stream --wave <head>",
     "rules": "",
     "rules diff": "--global --json --machine-rules --notes --project --project-rules --restricted-notes --subjects",
+    "sample": "--every --for --json --out --read",
     "schedule": "",
     "schedule install": "--apply --json --project",
     "schedule list": "--json --project",
@@ -535,6 +536,13 @@
    },
    "v": null,
    "where": "research_graph's commands, their positionals and flags"
+  },
+  "sample": {
+   "digest": "b7f35aa1f90b158d",
+   "kind": "format",
+   "schema": "schemas/sample.schema.json",
+   "v": 1,
+   "where": "brain sample's lines (--out FILE)"
   },
   "sr": {
    "digest": "e80eec003f5aa6a8",
