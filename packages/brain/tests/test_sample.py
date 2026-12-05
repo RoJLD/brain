@@ -4,6 +4,7 @@ left out, never 0; process names only."""
 
 import json
 import os
+import time
 from collections import namedtuple
 from pathlib import Path
 
@@ -211,6 +212,7 @@ def test_the_fixtures():
 def test_a_real_sample_is_valid():
     rec = sample.Recorder()
     rec.prime()
+    time.sleep(0.2)   # an interval: Windows' monotonic clock ticks every ~16 ms, and every rate needs one
     line = _valid(rec.take())
     assert line["cpu"]["cores"] >= 1 and line["cost_ms"] > 0
     if "processes" in line:
