@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
 
+# T27: the token an action runs with reads the repo and nothing more (no job writes to it; the artifacts go through
+# the runner's own token); the supply-chain job refuses a workflow without this line.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

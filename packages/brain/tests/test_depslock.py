@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from brain import depslock, slots, update
 
 REPO = Path(__file__).resolve().parents[3]
@@ -47,7 +46,13 @@ def test_every_lock_is_hashed_for_every_platform_and_holds_the_build_backend():
 # --- the workflows ----------------------------------------------------------------------------------------------------
 
 def _wf(*lines: str) -> list[str]:
-    return depslock.check_workflow("ci.yml", "\n".join(["jobs:", "  t:", "    steps:", *lines]))
+    return depslock.check_workflow("ci.yml", "\n".join(["permissions:", "  contents: read", "jobs:", "  t:",
+                                                         "    steps:", *lines]))
+
+
+def test_a_workflow_that_leaves_its_tokens_rights_to_the_default_is_refused():
+    found = depslock.check_workflow("ci.yml", "jobs:\n  t:\n    permissions:\n      contents: read\n")
+    assert found == ["ci.yml: no top-level permissions: (contents: read, then what a job needs)"]
 
 
 def test_an_action_by_a_moving_tag_or_a_bare_sha_is_refused():
@@ -70,7 +75,11 @@ def test_an_action_by_a_moving_tag_or_a_bare_sha_is_refused():
     ("pip install --require-hashes -r requirements.txt", "outside packages/brain/locks"),
     ("pip install --require-hashes -r packages/brain/locks/ci.txt ruff", "beside the lock"),
     ("pip install --require-hashes -r packages/brain/locks/ci.txt --index-url https://example.org", "moves the index"),
-    ("pip install --no-deps pyyaml", "only this checkout's paths"),
+    ("pip install --no-deps pyyaml", "--no-deps with pyyaml: only ., packages/brain"),
+    ("pip install --no-deps ./dist/evil-1.0-py3-none-any.whl", "--no-deps with ./dist/evil"),
+    ("pip install --no-deps /tmp/x", "--no-deps with /tmp/x"),
+    ("pip install --require-hashes -r packages/brain/locks/../../../evil.txt", "outside packages/brain/locks"),
+    ("pip install --require-hashes -r packages/brain/locks/sub/evil.txt", "outside packages/brain/locks"),
     ("pip install -r packages/brain/locks/ci.txt", "unlocked"),
 ])
 def test_a_pip_install_outside_the_lock_is_refused(line, why):
@@ -82,6 +91,7 @@ def test_a_locked_install_and_this_checkouts_own_distributions_pass():
     assert _wf("        run: |",
                "          pip install --require-hashes -r packages/brain/locks/ci.txt",
                "          pip install -q --no-deps --no-build-isolation -e . -e packages/brain",
+               '          pip install --no-deps -e ".[test]" ./packages/brain/',
                "          python -m pip install --require-hashes -r packages/brain/locks/base.txt") == []
 
 

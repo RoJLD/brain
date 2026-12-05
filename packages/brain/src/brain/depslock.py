@@ -34,6 +34,7 @@ installed.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from pathlib import Path
@@ -42,6 +43,7 @@ LOCKS = "packages/brain/locks"          # from the repo's root
 WORKFLOWS = ".github/workflows"
 ENGINE_DISTS = ("brain", "research-graph")
 CI_TOOLS = ("ruff",)                    # installed by the CI beyond the extras
+OWN_PATHS = (".", "packages/brain")     # this checkout's distributions, the only --no-deps targets a workflow names
 GROUPS = ("base", "tui", "lint", "ci")
 LOCKED_SINCE = (0, 8, 2)                # the first release whose tag carries its lock
 RAW = "https://raw.githubusercontent.com/{repo}/{ref}/" + LOCKS + "/{group}.txt"
@@ -265,20 +267,23 @@ def pip_problem(args: list[str]) -> str:
     if flags & {"-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--trusted-host"}:
         return "moves the index"
     if "--require-hashes" in flags:
-        if not files or any(not f.replace("\\", "/").startswith(LOCKS + "/") for f in files):
+        if not files or any(posixpath.dirname(posixpath.normpath(f.replace("\\", "/"))) != LOCKS for f in files):
             return f"--require-hashes with a file outside {LOCKS}"
         return "" if not targets else f"installs {' '.join(targets)} beside the lock"
     if "--no-deps" in flags:
-        local = all(t.startswith((".", "/")) or t.startswith("packages/") or re.match(r"^[A-Za-z]:[\\/]", t)
-                    for t in targets)
-        return "" if targets and local else f"--no-deps with {' '.join(targets) or 'nothing'}: only this checkout's paths"
+        # this checkout's two distributions alone (an extra included): never a wheel or an archive fetched before
+        own = all(posixpath.normpath(re.sub(r"\[[^\]]*\]$", "", t.replace("\\", "/"))) in OWN_PATHS for t in targets)
+        return "" if targets and own else f"--no-deps with {' '.join(targets) or 'nothing'}: only {', '.join(OWN_PATHS)}"
     return f"unlocked: {' '.join(args) or '(nothing)'} (install a lock with --require-hashes)"
 
 
 def check_workflow(name: str, text: str) -> list[str]:
     """What is wrong with one workflow file: an action not pinned by a full commit sha with its tag in a comment, a
-    pip install not locked."""
+    pip install not locked, a workflow that leaves its token's rights to the repo's default (no top-level
+    ``permissions:``: an action that runs is handed whatever the setting gives)."""
     out = []
+    if not re.search(r"^permissions:", text, re.M):
+        out.append(f"{name}: no top-level permissions: (contents: read, then what a job needs)")
     for n, line in _run_lines(text):
         m = _USES.match(line)
         if m:
