@@ -13,16 +13,35 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install -e ".[test]"
+        # from the lock, by hash (wi-brain-dependency-lock, T27; packages/brain/locks): the test tools and ruff among
+        # them, then this checkout alone, built by the locked setuptools
+        run: |
+          pip install --require-hashes -r packages/brain/locks/ci.txt
+          pip install --no-deps --no-build-isolation -e .
       - name: Lint
-        run: pip install ruff && ruff check src tests
+        run: ruff check src tests
       - name: Tests (moved tests and golden outputs)
         run: pytest
+
+  supply-chain:
+    # T27 (wi-brain-dependency-lock; packages/brain/src/brain/depslock.py): every action pinned by a full commit sha
+    # with its tag in a comment, every pip install from a lock by hash or of this checkout alone (--no-deps), and the
+    # locks in step with both pyproject files (a dependency not locked, a pin outside its specifier, an entry with no
+    # sha256). The standard library only: nothing is installed before it runs. A lock or a pin that moves does so in
+    # a PR, by installer/deps_lock.py --refresh or a new sha, and this job reads it there.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Locked dependencies and pinned actions
+        run: python packages/brain/installer/deps_lock.py --check
 
   brain:
     # The brain command, from this checkout: research-graph installed editable first, so its git pin (the same tag)
@@ -32,16 +51,17 @@ jobs:
       matrix:
         python-version: ["3.10", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
+        # the lock's ci group, by hash (T27): the engine's dependencies, the tui extra (Textual at the major its tests
+        # are written against: locks/bounds.txt), pytest, pytest-xdist and pytest-cov; then both distributions of
+        # this checkout with --no-deps
         run: |
-          pip install -e .
-          pip install --no-deps -e packages/brain
-          pip install pyyaml pytest "pytest-xdist>=3.5" pytest-cov "tomli>=2; python_version < '3.11'"
-          pip install "textual>=8,<9" "psutil>=5.9"
+          pip install --require-hashes -r packages/brain/locks/ci.txt
+          pip install --no-deps --no-build-isolation -e . -e packages/brain
       - name: Tests
         # the tui extra's packages installed (packages/brain/pyproject.toml, tui): the cockpit's tests (test_tui*.py)
         # run, not skipped, and the coverage counts them; Textual pinned to the major its tests are written against.
@@ -57,7 +77,7 @@ jobs:
           ${{ matrix.python-version == '3.12' && '--cov=src --cov-context=test --cov-report=term:skip-covered --cov-fail-under=0' || '' }}
       - name: Coverage data
         if: matrix.python-version == '3.12'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-data
           path: packages/brain/coverage.data
@@ -70,16 +90,14 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Install
         run: |
-          pip install -e .
-          pip install --no-deps -e packages/brain
-          pip install pyyaml pytest "pytest-xdist>=3.5"
-          pip install "textual>=8,<9" "psutil>=5.9"
+          pip install --require-hashes -r packages/brain/locks/ci.txt
+          pip install --no-deps --no-build-isolation -e . -e packages/brain
       - name: Tests
         run: pytest packages/brain -p no:randomly -n auto -m "not docker"
       - name: Tests (docker)
@@ -93,10 +111,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: The last tag
@@ -109,12 +127,12 @@ jobs:
       - name: Upgrade from ${{ steps.prev.outputs.tag }}, then back
         shell: bash
         run: |
-          pip install pyyaml
+          pip install --require-hashes -r packages/brain/locks/base.txt
           python packages/brain/installer/stranger_test.py --source . --upgrade-from "${{ steps.prev.outputs.tag }}" \
             --work "$RUNNER_TEMP/compat-prev"
       - name: Report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: compat-prev-report
           path: ${{ runner.temp }}/compat-prev/report.json
@@ -128,10 +146,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Does this pull request touch the harness?
@@ -149,9 +167,8 @@ jobs:
         if: steps.touched.outputs.run == 'true'
         shell: bash
         run: |
-          pip install -e .
-          pip install --no-deps -e packages/brain
-          pip install pyyaml pytest "pytest-xdist>=3.5" "tomli>=2; python_version < '3.11'"
+          pip install --require-hashes -r packages/brain/locks/ci.txt
+          pip install --no-deps --no-build-isolation -e . -e packages/brain
       - name: Every fault a no-go, no fault a go
         if: steps.touched.outputs.run == 'true'
         working-directory: packages/brain
@@ -168,13 +185,13 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - run: pip install pyyaml
+      - run: pip install --require-hashes -r packages/brain/locks/base.txt
       - name: Would the next release be a patch?
         run: python packages/brain/installer/release_check.py --preview --base "origin/${{ github.base_ref }}"
 
@@ -189,10 +206,10 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: What do the schemas narrow?
@@ -202,7 +219,8 @@ jobs:
           BASE: origin/${{ github.base_ref }}
         run: |
           set -euo pipefail
-          pip install -q -e . && pip install -q --no-deps -e packages/brain && pip install -q pyyaml
+          pip install -q --require-hashes -r packages/brain/locks/base.txt
+          pip install -q --no-deps --no-build-isolation -e . -e packages/brain
           # HEAD is the PR merged into its target's tip ($BASE): the diff from $BASE is this PR's change alone, and the
           # commits read for a Compat: line are this PR's
           printf '%s\n' "$PR_BODY" | brain schema diff --against "$BASE" --pr-body - | tee -a "$GITHUB_STEP_SUMMARY"
@@ -217,10 +235,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Does each changed contract carry its version and an ADR?
@@ -230,7 +248,8 @@ jobs:
           BASE: origin/${{ github.base_ref }}
         run: |
           set -euo pipefail
-          pip install -q -e . && pip install -q --no-deps -e packages/brain && pip install -q pyyaml
+          pip install -q --require-hashes -r packages/brain/locks/base.txt
+          pip install -q --no-deps --no-build-isolation -e . -e packages/brain
           printf '%s\n' "$PR_BODY" | brain contracts check --against "$BASE" --pr-body - | tee -a "$GITHUB_STEP_SUMMARY"
 
   release-check:
@@ -244,13 +263,13 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - run: pip install pyyaml
+      - run: pip install --require-hashes -r packages/brain/locks/base.txt
       - name: The version PR's Upgrade section and version
         run: python packages/brain/installer/release_check.py
 
@@ -260,8 +279,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Tag matches both versions and the pin

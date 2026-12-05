@@ -1,0 +1,3 @@
+# The reviewed bounds every lock is resolved within (installer/deps_lock.py --refresh, -c): a major the engine's code
+# or tests are not written against stays out of the lock until a PR moves its bound here.
+textual>=8,<9

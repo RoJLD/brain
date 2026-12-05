@@ -33,6 +33,12 @@ tag), then the commits it recorded for brain and research-graph are compared wit
 between the check and the install is said. The plan says the verification either way; under config.json
 ``engine.verify_tags: true`` (the owner's opt-in, off by default) a tag not verified is refused.
 
+The install goes by the engine's dependency lock (brain.depslock, wi-brain-dependency-lock, threat T27): the lock
+files the tag carries (``packages/brain/locks``, read at the verified commit when the tag verified) are installed with
+``pip install --require-hashes``, then the engine's two distributions from git with ``--no-deps --no-build-isolation``,
+then ``pip check``. A tag before the first locked release carries none and is installed as before, said unlocked; from
+that release on (``depslock.LOCKED_SINCE``) a tag without its lock, or a lock that cannot be read, is refused.
+
 After the install, when config.json lists public repos, the new engine runs ``brain check --public --refresh``
 (brain.public.refresh, wi-brain-public-stamp-refresh): each local checkout of a public repo is checked with its
 history and stamped again, since the push guard refuses a stamp of another engine; one with uncommitted work is
@@ -62,7 +68,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, config, net, paths, tagsig
+from . import __version__, config, depslock, net, paths, tagsig
 
 ENGINE_REPO = "RoJLD/brain"   # where this package is published (brain.init.ENGINE_REPO): the default engine.repo
 CACHE = "update.json"         # <BRAIN_HOME>/update.json: the last tags read, and when
@@ -264,6 +270,63 @@ def spec(repo: str, tag: str, extra: list[str]) -> str:
     return f"{name} @ git+https://github.com/{repo}.git@{tag}#subdirectory=packages/brain"
 
 
+def read_lock(repo: str, ref: str, groups: list[str]) -> dict[str, str] | None:
+    """The lock files of ``groups`` at ``ref`` (brain.depslock.fetch; the tests' conftest makes it offline)."""
+    return depslock.fetch(repo, ref, groups)
+
+
+def lock(repo: str, tag: str, ref: str, extra: list[str], reader=None) -> dict:
+    """How the install takes its dependencies (T27): {status, groups, files, ref, why}. ``locked``: the files read at
+    ``ref``; ``unlocked``: the tag carries no lock and predates :data:`brain.depslock.LOCKED_SINCE`; ``refused``: a
+    locked release without its lock, or a lock that cannot be read (``why``)."""
+    groups = depslock.groups_for(extra)
+    out = {"status": "unlocked", "groups": groups, "files": None, "ref": ref, "why": ""}
+    try:
+        files = (reader or read_lock)(repo, ref, groups)
+    except Exception as exc:   # by design: the plan never raises; a locked release's lock unread refuses the install
+        if depslock.required(tag):
+            return {**out, "status": "refused", "why": f"its dependency lock could not be read ({exc})"}
+        return {**out, "why": f"{tag} predates the dependency lock and its lock could not be read ({exc}): its "
+                              "dependencies come from the index unchecked"}
+    if files is None:
+        if depslock.required(tag):
+            return {**out, "status": "refused", "why": f"{tag} carries no dependency lock ({depslock.LOCKS})"}
+        return {**out, "why": f"{tag} predates the dependency lock: its dependencies come from the index unchecked"}
+    return {**out, "status": "locked", "files": files}
+
+
+def lock_line(lk: dict | None) -> str:
+    """The plan's line for the dependencies."""
+    if not lk:
+        return ""
+    if lk["status"] == "locked":
+        return (f"lock     dependencies by hash from {depslock.LOCKS} at {lk['ref'][:12]} ({', '.join(lk['groups'])}: "
+                "pip --require-hashes), then the engine with --no-deps, then pip check")
+    return f"lock     {'refused' if lk['status'] == 'refused' else 'unlocked'}: {lk['why']}"
+
+
+def install_steps(p: dict, python: str, folder: Path) -> list[list[str]]:
+    """The pip commands of the plan's install into ``python``: the locked steps (its lock files written into
+    ``folder``), else the one plain pip install of the spec, as before the lock."""
+    lk = p.get("lock") or {}
+    if lk.get("status") != "locked":
+        return [[python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", p["spec"]]]
+    files = []
+    for group in lk["groups"]:
+        f = folder / f"{group}.txt"
+        f.write_text(lk["files"][group], encoding="utf-8")
+        files.append(str(f))
+    return depslock.steps(python, files, depslock.engine_specs(p["repo"], p["tag"], p.get("extras") or []))
+
+
+def step_name(cmd: list[str], spec: str) -> str:
+    """How a failed pip step is named: the plain install by its spec, as before the lock; a locked step by pip's
+    arguments."""
+    if cmd[-1] == spec:
+        return f'pip install "{spec}"'
+    return "pip " + " ".join(cmd[cmd.index("pip") + 1:] if "pip" in cmd else cmd)
+
+
 def launcher(py: Path) -> tuple[Path, Path] | None:
     """(the venv's launcher, the copy on the PATH) on Windows, where the installer copies it into <BRAIN_HOME>/bin;
     None elsewhere (~/.local/bin/brain is a link to the venv's, which pip replaces in place)."""
@@ -303,18 +366,20 @@ def sections(text: str, since: str, upto: str) -> list[str]:
     return out
 
 
-def plan(info: dict, root: Path | None = None, *, read_changelog=None, verify=None) -> dict:
+def plan(info: dict, root: Path | None = None, *, read_changelog=None, verify=None, read_lock=None) -> dict:
     """What brain update would do for ``info`` (:func:`check`): {installed, latest, tag, repo, changelog, python,
     spec, launcher, pin, signature, verify_tags, blocked}. ``blocked`` says why there is nothing to apply ('' when
     there is). ``signature`` is the tag's verification (brain.tagsig.verdict) when there is something to install:
     after the install the commits pip recorded are checked against it; one not verified is refused only under config.json
-    engine.verify_tags. ``verify`` (tests) stands for brain.tagsig.verify."""
+    engine.verify_tags. ``verify`` (tests) stands for brain.tagsig.verify. ``lock`` is how the dependencies install
+    (:func:`lock`; ``read_lock``, tests, stands for :func:`read_lock`): a refused one blocks the install."""
     installed, latest, repo = info["installed"], info.get("latest"), info["repo"]
     py = venv_python()
     out = {"installed": installed, "latest": latest, "tag": f"v{latest}" if latest else None, "repo": repo,
            "checked": info.get("checked"), "source": info.get("source"), "changelog": None, "python": str(py),
            "spec": None, "launcher": None, "pin": None, "signature": None, "verify_tags": False, "blocked": "",
-           "stamps": None, "slot": None, "base": None, "root": None, "migrations": pending_migrations(root)}
+           "stamps": None, "slot": None, "base": None, "root": None, "migrations": pending_migrations(root),
+           "lock": None, "extras": []}
     target = f"v{latest}" if info.get("newer") else f"v{installed}"
     pin = info.get("pin")
     editable = paths.installed_checkout()
@@ -342,7 +407,14 @@ def plan(info: dict, root: Path | None = None, *, read_changelog=None, verify=No
         out["blocked"] = f"refused: {tagsig.line(sig, True)}"
         out["pin"] = None   # never moved to a tag refused
         return out
-    out["spec"] = spec(repo, out["tag"], extras(py))
+    out["extras"] = extras(py)
+    ref = sig["commit"] if sig.get("status") == tagsig.VERIFIED and sig.get("commit") else out["tag"]
+    out["lock"] = lock(repo, out["tag"], ref, out["extras"], read_lock)
+    if out["lock"]["status"] == "refused":
+        out["blocked"] = f"refused: {out['lock']['why']} (T27)"
+        out["pin"] = None   # never moved to a tag refused
+        return out
+    out["spec"] = spec(repo, out["tag"], out["extras"])
     pair = launcher(py)
     out["launcher"] = [str(pair[0]), str(pair[1])] if pair else None
     out["stamps"] = _stamps_root(root)
@@ -446,6 +518,8 @@ def lines(p: dict) -> list[str]:
     steps = []
     if p.get("signature") and p.get("spec"):
         steps.append(f"verify   {tagsig.line(p['signature'], bool(p.get('verify_tags')))}")
+    if p.get("spec") and lock_line(p.get("lock")):
+        steps.append(lock_line(p["lock"]))
     if p.get("spec") and p.get("slot"):
         steps.append(f"install  brain {p['tag']} into {p['slot']}, beside brain {p['installed']} "
                      f"({p['base']} -m venv, then pip install \"{p['spec']}\")")
@@ -651,14 +725,18 @@ def _refresh_stamps(p: dict, runner) -> list[str]:
 def _in_place(p: dict, runner) -> tuple[bool, list[str]]:
     """The install over the active venv (a venv whose base interpreter is unknown): pip, the commits checked, the
     launcher swapped in. (failed, lines)."""
-    cmd = [p["python"], "-m", "pip", "install", "--quiet", "--disable-pip-version-check", p["spec"]]
-    try:
-        proc = runner(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return True, [f"pip install failed: {exc}"]
-    said = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    if proc.returncode != 0:
-        return True, [f"pip install \"{p['spec']}\" failed with exit code {proc.returncode}", *said.splitlines()[-20:]]
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="brain-lock-") as folder:
+        for cmd in install_steps(p, p["python"], Path(folder)):
+            try:
+                proc = runner(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError) as exc:
+                return True, [f"pip install failed: {exc}"]
+            said = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            if proc.returncode != 0:
+                return True, [f"{step_name(cmd, p['spec'])} failed with exit code {proc.returncode}",
+                              *said.splitlines()[-20:]]
     out = [f"installed brain {p['tag']} into {Path(p['python']).parent.parent}", *_moved_since_verified(p)]
     if out[-1].startswith("refused"):
         return True, out
@@ -687,7 +765,11 @@ def _blue_green(p: dict, runner) -> tuple[bool, list[str]]:
 
     dest, version, was = Path(p["slot"]), p["latest"], p["installed"]
     new_py = slots.python_of(dest)
-    said = slots.create(dest, Path(p["base"]), p["spec"], runner)
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="brain-lock-") as folder:
+        said = slots.create(dest, Path(p["base"]), p["spec"], runner,
+                            install=lambda py: install_steps(p, str(py), Path(folder)))
     if said:
         return True, [*said, f"kept     brain {was}: nothing switched"]
     out = [f"installed brain {p['tag']} into {dest}, beside brain {was}", *_moved_since_verified({**p,

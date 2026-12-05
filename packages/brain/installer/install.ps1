@@ -26,6 +26,12 @@
                    brain's bootstrap that clones the engine verifies the clone before running it; docs/identity.md);
                    config.json engine.verify_tags: true refuses a tag unsigned, signed by another key or that cannot be
                    verified (docs/release.md). -Engine installs what it names, unchecked.
+      lock         the dependencies by hash (wi-brain-dependency-lock, threat T27): the pin's packages/brain/locks,
+                   fetched at the commit the verified tag names, installed with pip --require-hashes (base, then each
+                   extra's file), then research-graph and brain from git with --no-deps --no-build-isolation, then pip
+                   check: pip refuses a file whose hash the lock does not hold. A tag before v0.8.2 carries no lock and
+                   installs as before, said unlocked; from v0.8.2 on, a tag without its lock is refused. -Engine is
+                   unlocked.
       pointer      <BRAIN_HOME>\personal.json, {"root": <the personal brain's main checkout>}: how the engine and its
                    hooks find the personal brain from anywhere ($env:BRAIN_PERSONAL overrides it)
       profile      this machine's profile (brain profile, alias brain doctor: Lite, Défaut, Recommandé,
@@ -244,6 +250,70 @@ function Get-OwnCommit([string]$dir) {
 }
 # --- end of the tag verification ---
 
+# --- the dependency lock (wi-brain-dependency-lock, threat T27; brain.depslock; tests/test_depslock.py runs it alone) ---
+$locked_since = [version]'0.8.2'   # brain.depslock.LOCKED_SINCE: the first release whose tag carries its lock
+function Test-LockRequired([string]$tag) {
+    # True when a release at $tag must carry its lock; a pin that is not a release tag is installed with one if it has it.
+    if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { return $false }
+    [version]$Matches[1] -ge $locked_since
+}
+
+function Get-PinLock([string]$url, [string]$tag, [string]$commit) {
+    # The pin's dependency lock (packages/brain/locks), fetched alone at the tag (its blobs only for that folder) and
+    # copied into a temporary folder: status locked (dir, the commit it was read at), unlocked (no lock at a tag that
+    # predates it) or refused (a locked release without it, a fetch that failed, or a tag that names another commit
+    # than the verified one: why). $commit: the commit the verified tag names, '' when it was not verified.
+    $ErrorActionPreference = 'Continue'
+    $result = [pscustomobject]@{ status = 'refused'; dir = ''; commit = ''; why = '' }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("brain-lockrepo-" + [guid]::NewGuid().ToString('N').Substring(0, 12))
+    $prompt = $env:GIT_TERMINAL_PROMPT
+    $env:GIT_TERMINAL_PROMPT = '0'   # a private or wrong engine.repo fails instead of asking for a password
+    try {
+        & git init --quiet $tmp 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { $result.why = 'git init failed'; return $result }
+        & git -C $tmp remote add origin $url 2>&1 | Out-Null
+        $ref = "refs/tags/$tag"
+        $said = @(& git -c credential.helper= -C $tmp fetch --quiet --no-tags --depth 1 --filter=blob:none origin "+${ref}:${ref}" 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) {
+            $result.why = "git fetch $tag failed (offline?): $($said | Select-Object -Last 1)"
+            if (-not (Test-LockRequired $tag)) { $result.status = 'unlocked' }
+            return $result
+        }
+        $result.commit = "$(& git -C $tmp rev-parse --verify "$ref^{commit}" 2>$null)".Trim()
+        if ($commit -and $result.commit -ne $commit) {
+            $result.why = "$tag names $($result.commit), not the verified ${commit}: the tag moved"
+            return $result
+        }
+        $said = @(& git -c credential.helper= -C $tmp checkout --quiet $result.commit -- packages/brain/locks 2>&1 | ForEach-Object { "$_" })
+        $src = Join-Path $tmp 'packages\brain\locks'
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $src 'base.txt'))) {
+            if (Test-LockRequired $tag) {
+                $result.why = "$tag carries no dependency lock (packages/brain/locks): $($said | Select-Object -Last 1)"
+            } else {
+                $result.status = 'unlocked'
+                $result.why = "$tag predates the dependency lock: its dependencies come from the index unchecked"
+            }
+            return $result
+        }
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("brain-lock-" + [guid]::NewGuid().ToString('N').Substring(0, 12))
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Copy-Item (Join-Path $src '*.txt') $dir
+        $result.status = 'locked'
+        $result.dir = $dir
+        return $result
+    } finally {
+        $env:GIT_TERMINAL_PROMPT = $prompt
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-LockGroups([string]$spec, [string]$dir) {
+    # The lock files an install of $spec reads: base, then each of its extras that has one (brain.depslock.groups_for).
+    $extras = if ($spec -match '^brain\[([^\]]+)\] @') { @($Matches[1] -split ',' | Sort-Object -Unique) } else { @() }
+    @('base') + @($extras | Where-Object { $_ -and $_ -notin 'base', 'ci' -and (Test-Path (Join-Path $dir "$_.txt")) })
+}
+# --- end of the dependency lock ---
+
 # The Claude steps: only for a personal brain whose config.json names its marketplace and rules.
 $names = if ($config -and $config.adapters) { $config.adapters.claude } else { $null }
 $claude_steps = $names -and $names.source -and $names.marketplace -and $names.plugin -and $config.rules
@@ -431,8 +501,27 @@ if ($windows) {
 
 function Install-Brain([string]$spec) {
     # pip writes notices to stderr: Windows PowerShell must not turn them into terminating errors. A new tag is a new
-    # version, so pip replaces the installed one (an editable install from a checkout included).
+    # version, so pip replaces the installed one (an editable install from a checkout included). With the pin's lock
+    # (T27): each of its files by hash, then the engine's two distributions from git with no dependency of their own
+    # and the locked setuptools as their build backend, then pip check; without one, the spec as before.
     $ErrorActionPreference = 'Continue'
+    if ($pin_lock -and $pin_lock.status -eq 'locked') {
+        foreach ($group in Get-LockGroups $spec $pin_lock.dir) {
+            $file = Join-Path $pin_lock.dir "$group.txt"
+            & $venv_python -m pip install --quiet --disable-pip-version-check --require-hashes -r $file
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { $ErrorActionPreference = 'Stop'; throw "pip install --require-hashes -r $file failed with exit code $code" }
+        }
+        $graph = "research-graph @ git+https://github.com/$engine_repo.git@$engine_pin"
+        & $venv_python -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation $graph $spec
+        $code = $LASTEXITCODE
+        if ($code -ne 0) { $ErrorActionPreference = 'Stop'; throw "pip install --no-deps $spec failed with exit code $code" }
+        $said = @(& $venv_python -m pip check 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($code -ne 0) { throw "pip check: a dependency the lock does not hold ($($said -join '; '))" }
+        return
+    }
     & $venv_python -m pip install --quiet --disable-pip-version-check $spec
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
@@ -565,6 +654,22 @@ if (-not $SkipCommand) {
             "verify   ${engine_pin}: not verified, $($sig.why) (not refused: config.json engine.verify_tags is off)"
         }
     }
+    # The pin's dependency lock (T27), read at the commit the verified tag names: refused when a locked release has
+    # none or it cannot be read, whatever engine.verify_tags says. -Engine installs what it names, unlocked.
+    $pin_lock = $null
+    if ($Engine) {
+        "lock     -Engine installs what it names: its dependencies come from the index unchecked"
+    } else {
+        $pin_lock = Get-PinLock "https://github.com/$engine_repo.git" $engine_pin $(if ($sig -and $sig.status -eq 'verified') { $sig.commit } else { '' })
+        if ($pin_lock.status -eq 'locked') {
+            "lock     ${engine_pin}: dependencies by hash from packages/brain/locks at $($pin_lock.commit.Substring(0, 12)) (pip --require-hashes), then the engine with --no-deps, then pip check"
+        } elseif ($pin_lock.status -eq 'unlocked') {
+            "lock     unlocked: $($pin_lock.why)"
+        } else {
+            "refuse   ${engine_pin}: $($pin_lock.why) (T27)"
+            if ($Apply) { throw "$engine_pin`: $($pin_lock.why): nothing installed (T27)" }
+        }
+    }
     if (Test-Path $venv_python) {
         "same     venv $venv"
     } else {
@@ -600,6 +705,7 @@ if (-not $SkipCommand) {
     } else {
         "profile  read once the brain command is installed (-Apply); the built-in base is default: Lite and the cockpit's tui"
     }
+    if ($pin_lock -and $pin_lock.dir) { Remove-Item -LiteralPath $pin_lock.dir -Recurse -Force -ErrorAction SilentlyContinue }
     # pip's Windows launcher holds the venv interpreter's absolute path: a copy runs from anywhere.
     "link     $launcher -> $bin"
     if ($Apply) {

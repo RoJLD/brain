@@ -188,6 +188,20 @@ holds the standard steps for the whole release, and a PR's fragment adds only it
   records it. The line names the wave it checked, and how when it ships under another number (`wave-s3 (1.0.2,
   closed as 1.1.0, a jump)`, `its props.shipped_as`, `reached after the last tag vP`). `brain next` then shows the
   next wave, the carried items first.
+- **The dependency lock is the release's** (wi-brain-dependency-lock, threat T27): the tag carries
+  `packages/brain/locks/<group>.txt` (`base`, one per extra, `ci`), which the installer and `brain update` install
+  with `pip install --require-hashes` before the engine itself (`--no-deps --no-build-isolation`); a tag from v0.8.2
+  on without it is refused on every machine. The lock moves only in a PR: `python
+  packages/brain/installer/deps_lock.py --refresh` (it needs uv: `uv pip compile --universal --generate-hashes`, one
+  lock for Windows and Linux, Python 3.10 and later; `--upgrade` moves every pin to its latest release) after a
+  change of either `pyproject.toml`'s dependencies or of `locks/bounds.txt`; the reviewer reads the pins that moved.
+  The CI's `supply-chain` job (`deps_lock.py --check`, the standard library alone) refuses a PR whose locks drifted
+  from the pyproject files (a dependency not locked, a pin outside its specifier, an entry with no sha256, two
+  versions of one package), a workflow step whose action is not pinned by a full commit sha with its tag in a comment
+  (`actions/checkout@<sha> # v4.4.0`), or a `pip install` that is neither a lock with `--require-hashes` nor this
+  checkout with `--no-deps`. To move an action: the new tag's commit (`gh api repos/<owner>/<action>/git/ref/tags/<tag>`,
+  dereferenced when the tag is annotated), its sha and tag in the same line, in a PR. A refresh before the version
+  PR (`--upgrade`) picks up the fixes released since; its diff is part of that PR's review.
 - `compat-prev` is green on main's latest PR: the upgrade test goes from the last tag to HEAD and back
   ([`packages/brain/docs/formats.md`](../packages/brain/docs/formats.md), « The upgrade test »).
 - **Read what changed**: `git log vP..origin/main` and `git diff --stat vP origin/main`. Look for what a brain that
