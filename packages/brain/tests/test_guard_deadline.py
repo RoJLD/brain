@@ -427,20 +427,16 @@ def test_guard_sh_reads_its_backstop_safely(tmp_path, kill_s):
     assert out == line + "\n"   # the Python's own answer after 1 s: no backstop fired early
 
 
-def _awk_shim(tmp_path, sh, before: str):
-    """PATH's awk replaced by a shim that runs ``before`` (sh) then the real awk, logging each call's start; a config
-    whose locked floor is on: (the extra environment for _guard_sh, the calls' log)."""
-    real = subprocess.run([sh, "-c", "command -v awk"], capture_output=True, text=True, timeout=60).stdout.strip()
-    assert real
-    shims, calls = tmp_path / "shims", tmp_path / "awk-calls"
-    shims.mkdir()
-    (shims / "awk").write_text(f'#!/bin/sh\ndate -u +%s.%N >> "{calls.as_posix()}"\n{before}\nexec "{real}" "$@"\n',
-                               encoding="utf-8")
-    (shims / "awk").chmod(0o755)
+def _awk_shim(tmp_path, before: str):
+    """guard.sh's awk made a bash function (BASH_ENV, which guard.sh's shell reads first and its subshells inherit;
+    not PATH, which a Windows runner's Git Bash did not take) that logs each call, runs ``before``, then the real awk;
+    a config whose locked floor is on: (the extra environment for _guard_sh, the calls' log)."""
+    calls, env = tmp_path / "awk-calls", tmp_path / "awk-env.sh"
+    env.write_text(f'awk() {{ echo call >> "{calls.as_posix()}"; {before}; command awk "$@"; }}\n', encoding="utf-8")
     f = tmp_path / "cfg" / "config.json"
     f.parent.mkdir()
     f.write_text(json.dumps({"v": 1, "floor": {"refuse": True}}), encoding="utf-8")
-    return {"BRAIN_CONFIG": str(f), "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "")}, calls
+    return {"BRAIN_CONFIG": str(f), "BASH_ENV": env.as_posix()}, calls
 
 
 def test_the_backstop_reads_the_floor_once_beside_the_python(tmp_path):
@@ -451,7 +447,7 @@ def test_the_backstop_reads_the_floor_once_beside_the_python(tmp_path):
     sh = _bash()
     if not sh:
         pytest.skip("no bash")
-    extra, calls = _awk_shim(tmp_path, sh, ":")
+    extra, calls = _awk_shim(tmp_path, ":")
     out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), f"sleep {LONG}",
                        kill_s="8", **extra)
     hso = json.loads(out)["hookSpecificOutput"]
@@ -471,7 +467,7 @@ def test_the_backstop_decides_by_its_bound_when_the_floor_cannot_be_read(tmp_pat
     sh = _bash()
     if not sh:
         pytest.skip("no bash")
-    extra, _ = _awk_shim(tmp_path, sh, "sleep 120")
+    extra, _ = _awk_shim(tmp_path, "sleep 120")
     out, took = _guard_sh(tmp_path, "edit", payload("Write", tmp_path, file_path="a.md", content="x"),
                           f"sleep {LONG}", **extra)
     hso = json.loads(out)["hookSpecificOutput"]
