@@ -35,6 +35,21 @@ more only; a hook run's ``start`` is its bash start to its Python's, the interpr
 hook's run only (``run(hook=True)``): a command's run, such as ``brain mcp serve`` which judges many tool calls through
 brain.guards, and the tests' direct calls get neither. They cost two clock reads.
 
+Every exec event also says who ran it and what it cost the machine (wi-brain-exec-event-enrich; the performance
+observatory's PO-3, « both now »), read once at the run's end by :func:`usage`, each key optional and still ``v: 1``:
+
+  session_id   the agent session it ran in (CLAUDE_CODE_SESSION_ID, else CLAUDE_SESSION_ID: the transcript's id, the
+               events ledger's ``session_id``); absent outside a session
+  ppid         the process that started it (a command's: its shell or the Windows launcher ``brain.exe``; a hook's:
+               its bash script, whose own parent is the session's CLI)
+  cpu_time_s   the CPU seconds of the run's own process, user plus system (``os.times``); its children are not
+               counted (Windows gives no children's time; a brain child writes its own event)
+  peak_rss_mb  the process's peak resident memory, MiB (Windows: the peak working set, GetProcessMemoryInfo through
+               ctypes, ~12 ms of import on a hook, counted in its ``usage`` step; POSIX: ``ru_maxrss``)
+
+A measure that cannot be read is left out, never written as 0: a reader takes a missing key as unknown (an older
+engine's events have none of them). ``duration_s`` stops before the read, as it stops before the write.
+
 When a month's first event starts a new file, the files older than KEEP_MONTHS months go. A hook's duration runs from
 its bash script's first line (``$EPOCHREALTIME``, passed in ``BRAIN_HOOK_T0``) to the end of its Python, so the
 interpreter's start is counted; bash's own start (~0.12 s on Windows) is not. ``BRAIN_SELFTIME=0`` turns the writing
@@ -58,6 +73,9 @@ T0_ENV = "BRAIN_HOOK_T0"  # the hook's bash start, epoch seconds ($EPOCHREALTIME
 T0_MAX_S = 600.0          # an older or future start is not this run's: the Python start is used
 STEP_MIN_S = 0.01         # a step under this is left out of the event: ~7,500 hook runs a day, the slow parts are read
 CATEGORY_MAX = 40         # a category's length at most (the schema's)
+SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")   # brain.sessions.SESSION_ENV: the transcript's id
+SESSION_MAX = 100         # a session id's length at most (the schema's)
+MIB = 1 << 20
 PACKAGE = __name__.rpartition(".")[0]
 
 _stack: list["run"] = []  # the runs being timed in this process, innermost last
@@ -173,6 +191,61 @@ def _hooked() -> bool:
     return bool(_stack) and _stack[-1].hook
 
 
+def usage() -> dict:
+    """This process's own measures for its exec event: ``session_id``, ``ppid``, ``cpu_time_s``, ``peak_rss_mb``
+    (the module's docstring), each left out when it cannot be read. Never raises."""
+    out: dict = {}
+    sid = next((v for k in SESSION_ENV if (v := os.environ.get(k, "").strip())), "")
+    if sid:
+        out["session_id"] = sid[:SESSION_MAX]
+    try:
+        ppid = os.getppid()
+        if ppid > 0:
+            out["ppid"] = ppid
+    except (OSError, AttributeError):
+        pass
+    try:
+        t = os.times()
+        out["cpu_time_s"] = round(max(t.user + t.system, 0.0), 3)
+    except (OSError, AttributeError):
+        pass
+    try:
+        peak = _peak_rss()
+    except Exception:  # noqa: BLE001 - a measure never breaks the event
+        peak = None
+    if peak:
+        out["peak_rss_mb"] = round(peak / MIB, 1)
+    return out
+
+
+def _peak_rss() -> int | None:
+    """The process's peak resident memory in bytes, or None. Windows: PeakWorkingSetSize of GetProcessMemoryInfo
+    (ctypes, imported here: the hooks import it nowhere else); POSIX: getrusage's ru_maxrss (KiB, bytes on macOS)."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):   # PROCESS_MEMORY_COUNTERS
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        *((n, ctypes.c_size_t) for n in (
+                            "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                            "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage",
+                            "PeakPagefileUsage"))]
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        get = k32.K32GetProcessMemoryInfo
+        get.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        get.restype = wintypes.BOOL
+        c = Counters()
+        c.cb = ctypes.sizeof(Counters)
+        return int(c.PeakWorkingSetSize) if get(k32.GetCurrentProcess(), ctypes.byref(c), c.cb) else None
+    import resource
+    import sys
+
+    peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return peak if sys.platform == "darwin" else peak * 1024
+
+
 def hook_t0() -> float | None:
     """The hook's bash start (BRAIN_HOOK_T0, epoch seconds) when it is set and recent, else None: what a hook's soft
     deadline counts from (brain.guards, wi-brain-guard-soft-deadline), since Claude Code's timeout runs from there."""
@@ -239,6 +312,10 @@ class run:
                 ev["error"] = why[:timing.ERROR_MAX]
             if self.category:
                 ev["category"] = self.category
+            t_read = time.perf_counter()
+            ev.update(usage())
+            if self.hook:
+                self.steps["usage"] = self.steps.get("usage", 0.0) + time.perf_counter() - t_read
             steps = {k[:CATEGORY_MAX]: round(v, 3) for k, v in self.steps.items() if v >= STEP_MIN_S}
             if steps:
                 ev["steps"] = steps
