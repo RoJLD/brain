@@ -134,7 +134,13 @@ def suite_jobs_without_textual(data: dict) -> list[str]:
 
 
 def _installs_textual(words: list[str]) -> bool:
-    return "install" in words and any(w.strip("'\"").startswith("textual") for w in words)
+    """Textual named on the line, or pinned by a requirement file it installs (the dependency lock, T27)."""
+    if "install" not in words:
+        return False
+    if any(w.strip("'\"").startswith("textual") for w in words):
+        return True
+    files = [REPO / words[i + 1].strip("'\"") for i, w in enumerate(words[:-1]) if w in ("-r", "--requirement")]
+    return any(f.is_file() and re.search(r"(?m)^textual==", f.read_text(encoding="utf-8")) for f in files)
 
 
 def _suite_before_textual(spec: dict) -> bool:
@@ -168,6 +174,9 @@ def test_a_suite_job_without_textual_is_named():
     suite = {"run": "pytest tests -n auto", "working-directory": "packages/brain"}
     assert suite_jobs_without_textual(job("pip install pyyaml pytest", suite)) == ["a"]
     assert suite_jobs_without_textual(job(install, suite)) == []
+    assert suite_jobs_without_textual(job("pip install --require-hashes -r packages/brain/locks/ci.txt", suite)) == []
+    assert suite_jobs_without_textual(job("pip install --require-hashes -r packages/brain/locks/base.txt",
+                                          suite)) == ["a"]   # a lock that does not pin Textual
     assert suite_jobs_without_textual(job("pip install pytest  # pip install textual", suite)) == ["a"]  # a comment
     assert suite_jobs_without_textual(job("# pip install textual", suite)) == ["a"]
     assert suite_jobs_without_textual(job(suite, install)) == ["a"]   # installed after the suite ran
