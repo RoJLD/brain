@@ -209,7 +209,9 @@ out_of_time() {
   local settings='"tool_name"[[:space:]]*:[[:space:]]*"mcp__[^"]*__set_(remote_control|session_permission_mode|setting)"'
   local archive='"tool_name"[[:space:]]*:[[:space:]]*"mcp__ccd_session_mgmt__archive_session"'
   local took="the guard did not finish within ${3}s (guard.sh's backstop, BRAIN_GUARD_KILL_S)"
-  if declare -F floor_on >/dev/null && floor_on; then
+  if [ "${floor:-}" = unknown ]; then   # primed: the floor's reads did not finish in time
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and the locked floor could not be read in time, so no call is let through unchecked. Retry it: the next run is usually faster."}}\n' "$took"
+  elif declare -F floor_on >/dev/null && floor_on; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and while the locked floor is on no call is let through unchecked. Retry it: the next run is usually faster."}}\n' "$took"
   elif [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
@@ -230,14 +232,20 @@ prime_decision() {
     printf '%s %s\n' "$f" "$s") || pf=
 }
 
-# primed: prime_decision's answer kept (floor, owner_strict), builtins only, when it is there; when it is not yet,
-# out_of_time reads them itself, late but right, as before.
+# primed: prime_decision's answer kept (floor, owner_strict), waited for until DECIDE_BY seconds after this script's
+# first line, a second under hooks.json's 30 s; not there by then, the floor is unknown and owner_strict on: everything
+# refused, as brain.guards.fail_mode does with a floor it cannot read, never a decision past the harness's kill (which
+# lets the call through unjudged).
+DECIDE_BY=29
 primed() {
-  local f= s=
+  local f= s= left t
   [ -n "${pf:-}" ] || return 0
-  IFS=' ' read -r -t 0.2 -u "$pf" f s
-  [[ $f == [01] ]] && floor=$f
-  [[ $s == [01] ]] && owner_strict=$s
+  left=${EPOCHREALTIME//[.,]/}
+  left=$((DECIDE_BY * 1000000 - (10#$left - 10#${brain_t0//[.,]/})))
+  [ "$left" -gt 1000 ] || left=1000
+  printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
+  IFS=' ' read -r -t "$t" -u "$pf" f s
+  if [[ $f == [01] && $s == [01] ]]; then floor=$f owner_strict=$s; else floor=unknown owner_strict=1; fi
   exec {pf}<&-
   pf=
 }

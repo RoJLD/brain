@@ -351,16 +351,18 @@ def _guard_sh(tmp_path, kind, p, body, *, nounset=False, selftime_on=False, kill
                BRAIN_PYTHON=fake.as_posix(), **extra)
     t = time.perf_counter()
     out = subprocess.run([sh, *(["-u"] if nounset else []), str(PLUGIN / "hooks" / "guard.sh"), kind],
-                         input=json.dumps(p), capture_output=True, text=True, env=env, timeout=60)
+                         input=json.dumps(p), capture_output=True, text=True, env=env, timeout=90)
     took = time.perf_counter() - t
     assert out.returncode == 0, out.stderr
     return out.stdout, took
 
 
 # The fake Python's sleep past a 1 s backstop: what is left of a run stopped there is bash's start and, on a loaded
-# Windows runner, the forks of the decision's reads made before it (prime_decision), seconds each (9 s seen in all);
-# that the decision leaves at once past the backstop is test_the_decision_past_the_backstop_forks_nothing's.
-LONG = 30
+# Windows runner, the decision's reads beside it (prime_decision), a subshell and awk each, seconds apiece (23 s seen
+# with the full suite running beside); the decision waits for them by DECIDE_BY (29 s) at most. That they are read
+# once, beside the Python, and that the bound holds are test_the_backstop_reads_the_floor_once_beside_the_python's
+# and test_the_backstop_decides_by_its_bound_when_the_floor_cannot_be_read's.
+LONG = 60
 
 BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
     ("commit", "shell", "Bash", {"command": "git commit -m x"}, "deny"),
@@ -382,7 +384,7 @@ BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
 @pytest.mark.parametrize("kind,tool,inp,decision", [b[1:] for b in BACKSTOP], ids=[b[0] for b in BACKSTOP])
 def test_guard_sh_stops_a_python_past_its_backstop(tmp_path, kind, tool, inp, decision, nounset):
     out, took = _guard_sh(tmp_path, kind, payload(tool, tmp_path, **inp), f"sleep {LONG}", nounset=nounset)
-    assert took < LONG - 10, took   # the backstop, not the Python's LONG s
+    assert took < LONG - 25, took   # the backstop, not the Python's LONG s
     if decision is None:
         assert out == ""
     else:
@@ -395,7 +397,7 @@ def test_guard_sh_keeps_the_line_the_python_wrote_in_time(tmp_path, nounset):
     line = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"x"}}'
     p = payload("Bash", tmp_path, command="git checkout -b topic")
     out, took = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'; sleep {LONG}", nounset=nounset)
-    assert out == line + "\n" and took < LONG - 10   # its own decision stands, not bash's (which would pass this call)
+    assert out == line + "\n" and took < LONG - 25   # its own decision stands, not bash's (which would pass this call)
     out, _ = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'", nounset=nounset)
     assert out == line + "\n"   # in time: printed as before
     out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), "exit 0",
@@ -424,36 +426,52 @@ def test_guard_sh_reads_its_backstop_safely(tmp_path, kill_s):
     assert out == line + "\n"   # the Python's own answer after 1 s: no backstop fired early
 
 
-def test_the_decision_past_the_backstop_forks_nothing(tmp_path):
-    """The backstop's decision reads the locked floor and guards.owner_strict (a subshell and awk each): made after the
-    kill, those forks took it seconds past the backstop on a loaded Windows runner, past hooks.json's 30 s in real use
-    (the harness then lets the call through unjudged; wi-brain-windows-ci-flakes). They are made before it
-    (prime_decision): every awk starts before the backstop, and the floor's refusal still comes out."""
-    sh = _bash()
-    if not sh:
-        pytest.skip("no bash")
+def _awk_shim(tmp_path, sh, before: str):
+    """PATH's awk replaced by a shim that runs ``before`` (sh) then the real awk, logging each call's start; a config
+    whose locked floor is on: (the extra environment for _guard_sh, the calls' log)."""
     real = subprocess.run([sh, "-c", "command -v awk"], capture_output=True, text=True, timeout=60).stdout.strip()
     assert real
     shims, calls = tmp_path / "shims", tmp_path / "awk-calls"
     shims.mkdir()
-    (shims / "awk").write_text(f'#!/bin/sh\ndate -u +%s.%N >> "{calls.as_posix()}"\nexec "{real}" "$@"\n',
+    (shims / "awk").write_text(f'#!/bin/sh\ndate -u +%s.%N >> "{calls.as_posix()}"\n{before}\nexec "{real}" "$@"\n',
                                encoding="utf-8")
     (shims / "awk").chmod(0o755)
     f = tmp_path / "cfg" / "config.json"
     f.parent.mkdir()
     f.write_text(json.dumps({"v": 1, "floor": {"refuse": True}}), encoding="utf-8")
+    return {"BRAIN_CONFIG": str(f), "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "")}, calls
+
+
+def test_the_backstop_reads_the_floor_once_beside_the_python(tmp_path):
+    """The backstop's decision reads the locked floor and guards.owner_strict (a subshell and awk each): made after the
+    kill, those forks took it seconds past the backstop on a loaded Windows runner, past hooks.json's 30 s in real use
+    (the harness then lets the call through unjudged; wi-brain-windows-ci-flakes). They run beside the Python
+    (prime_decision), once each, and the decision takes their answer: no read of its own after the kill."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    extra, calls = _awk_shim(tmp_path, sh, ":")
     out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), f"sleep {LONG}",
-                       selftime_on=True, kill_s="8", BRAIN_CONFIG=str(f),
-                       PATH=str(shims) + os.pathsep + os.environ.get("PATH", ""))
+                       kill_s="8", **extra)
     hso = json.loads(out)["hookSpecificOutput"]
-    assert hso["permissionDecision"] == "deny" and "locked floor" in hso["permissionDecisionReason"]
-    (ev,) = [json.loads(x) for g in (tmp_path / "home" / "ledger" / "engine").glob("exec-bash-*.jsonl")
-             for x in g.read_text(encoding="utf-8").splitlines()]
-    from datetime import datetime
-    t0 = datetime.fromisoformat(ev["start"].replace("Z", "+00:00")).timestamp()
-    starts = [float(x) for x in calls.read_text(encoding="utf-8").split()]
-    assert starts and all(s < t0 + 8 for s in starts), [round(s - t0, 3) for s in starts]
-    assert len(starts) == 3   # the floor's refuse and only, guards.owner_strict: read once each
+    assert hso["permissionDecision"] == "deny" and "while the locked floor is on" in hso["permissionDecisionReason"]
+    assert len(calls.read_text(encoding="utf-8").split()) == 3   # the floor's refuse and only, guards.owner_strict
+
+
+def test_the_backstop_decides_by_its_bound_when_the_floor_cannot_be_read(tmp_path):
+    """Reads that never finish (an awk that hangs): the decision still leaves by DECIDE_BY (29 s after guard.sh's
+    first line, under hooks.json's 30 s), refusing even an edit, as brain.guards.fail_mode does with a floor it
+    cannot read."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    extra, _ = _awk_shim(tmp_path, sh, "sleep 120")
+    out, took = _guard_sh(tmp_path, "edit", payload("Write", tmp_path, file_path="a.md", content="x"),
+                          f"sleep {LONG}", **extra)
+    hso = json.loads(out)["hookSpecificOutput"]
+    assert hso["permissionDecision"] == "deny" and "could not be read in time" in hso["permissionDecisionReason"]
+    assert 28 < took < LONG + 15, took
+
 
 
 def test_guard_sh_records_its_out_of_time_run(tmp_path):
