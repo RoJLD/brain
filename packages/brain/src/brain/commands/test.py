@@ -193,7 +193,7 @@ def _logged_in_slot(args, top: Path, tests: list[str], log: Path, deadline: floa
         say(str(exc))
         return 124, True, None, f"waited for a test slot: {exc}"
     with slot:
-        rc, stopped = targeted.run_logged(top, tests, log, max(1.0, deadline - slot.waited), args.python,
+        rc, stopped = targeted.run_logged(top, tests, log, max(1.0, deadline - slot.took), args.python,
                                           _workers(args, slot), extra, said=deadline)
     return rc, stopped, slot, ""
 

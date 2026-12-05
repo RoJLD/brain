@@ -154,6 +154,30 @@ def test_each_category_at_its_deadline(short, tmp_path, monkeypatch, release, to
         assert "out of time, retry" in hso["permissionDecisionReason"]
 
 
+class _SteppedClock:
+    """The time module with a wall clock that steps 1 s forward after its first read (an NTP correction; Windows'
+    time.time() before Python 3.13 also moves by 15.6 ms steps): what main's deadline must not count on."""
+
+    def __init__(self):
+        self.reads = 0
+
+    def time(self):
+        self.reads += 1
+        return time.time() + (1.0 if self.reads > 1 else 0.0)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def test_the_deadline_is_counted_on_a_monotonic_clock(short, tmp_path, monkeypatch, release):
+    """A 1 s step of the wall clock does not cut the deadline short (wi-brain-windows-ci-flakes: a 2 s deadline was
+    given up after 1.99991 s on Windows, its time.time() moving by 15.6 ms steps)."""
+    monkeypatch.setattr(guards, "time", _SteppedClock())
+    _slow(monkeypatch, release, "check_branches")
+    hso, took = _run(payload("Bash", tmp_path, command="git commit -m x"))
+    assert hso["permissionDecision"] == "deny" and SHORT <= took < SHORT + 6, took
+
+
 def test_in_time_the_worker_decides(short, tmp_path, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(guards, "check_branches", lambda cmds: "a branch name refused")
@@ -327,11 +351,18 @@ def _guard_sh(tmp_path, kind, p, body, *, nounset=False, selftime_on=False, kill
                BRAIN_PYTHON=fake.as_posix(), **extra)
     t = time.perf_counter()
     out = subprocess.run([sh, *(["-u"] if nounset else []), str(PLUGIN / "hooks" / "guard.sh"), kind],
-                         input=json.dumps(p), capture_output=True, text=True, env=env, timeout=60)
+                         input=json.dumps(p), capture_output=True, text=True, env=env, timeout=90)
     took = time.perf_counter() - t
     assert out.returncode == 0, out.stderr
     return out.stdout, took
 
+
+# The fake Python's sleep past a 1 s backstop: what is left of a run stopped there is bash's start and, on a loaded
+# Windows runner, the decision's reads beside it (prime_decision), a subshell and awk each, seconds apiece (23 s seen
+# with the full suite running beside); the decision waits for them by DECIDE_BY (29 s) at most. That they are read
+# once, beside the Python, and that the bound holds are test_the_backstop_reads_the_floor_once_beside_the_python's
+# and test_the_backstop_decides_by_its_bound_when_the_floor_cannot_be_read's.
+LONG = 60
 
 BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
     ("commit", "shell", "Bash", {"command": "git commit -m x"}, "deny"),
@@ -352,8 +383,8 @@ BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
 @pytest.mark.parametrize("nounset", [False, True], ids=["plain", "set-u"])
 @pytest.mark.parametrize("kind,tool,inp,decision", [b[1:] for b in BACKSTOP], ids=[b[0] for b in BACKSTOP])
 def test_guard_sh_stops_a_python_past_its_backstop(tmp_path, kind, tool, inp, decision, nounset):
-    out, took = _guard_sh(tmp_path, kind, payload(tool, tmp_path, **inp), "sleep 8", nounset=nounset)
-    assert took < 6, took   # the backstop, not the Python's 8 s
+    out, took = _guard_sh(tmp_path, kind, payload(tool, tmp_path, **inp), f"sleep {LONG}", nounset=nounset)
+    assert took < LONG - 25, took   # the backstop, not the Python's LONG s
     if decision is None:
         assert out == ""
     else:
@@ -365,12 +396,13 @@ def test_guard_sh_stops_a_python_past_its_backstop(tmp_path, kind, tool, inp, de
 def test_guard_sh_keeps_the_line_the_python_wrote_in_time(tmp_path, nounset):
     line = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"x"}}'
     p = payload("Bash", tmp_path, command="git checkout -b topic")
-    out, took = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'; sleep 8", nounset=nounset)
-    assert out == line + "\n" and took < 6   # its own decision stands, not bash's (which would pass this call)
-    out, _ = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'", nounset=nounset)
+    kill = "10"   # what the fake Python writes "in time" needs it started: a loaded Windows runner took seconds
+    out, took = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'; sleep {LONG}", nounset=nounset, kill_s=kill)
+    assert out == line + "\n" and took < LONG - 25   # its own decision stands, not bash's (which would pass this call)
+    out, _ = _guard_sh(tmp_path, "shell", p, f"printf '%s\\n' '{line}'", nounset=nounset, kill_s=kill)
     assert out == line + "\n"   # in time: printed as before
     out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), "exit 0",
-                       nounset=nounset)
+                       nounset=nounset, kill_s=kill)
     assert out == ""   # a Python that finished in time and said nothing: the call passes
 
 
@@ -393,6 +425,55 @@ def test_guard_sh_reads_its_backstop_safely(tmp_path, kill_s):
     out, took = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"),
                           f"sleep 1; printf '%s\\n' '{line}'", nounset=True, kill_s=kill_s)
     assert out == line + "\n"   # the Python's own answer after 1 s: no backstop fired early
+
+
+def _awk_shim(tmp_path, before: str):
+    """guard.sh's awk made a bash function (BASH_ENV, which guard.sh's shell reads first and its subshells inherit;
+    not PATH, which a Windows runner's Git Bash did not take) that logs each call, runs ``before``, then the real awk;
+    a config whose locked floor is on: (the extra environment for _guard_sh, the calls' log)."""
+    calls, env = tmp_path / "awk-calls", tmp_path / "awk-env.sh"
+    env.write_text(f'awk() {{ echo call >> "{calls.as_posix()}"; {before}; command awk "$@"; }}\n', encoding="utf-8")
+    f = tmp_path / "cfg" / "config.json"
+    f.parent.mkdir()
+    f.write_text(json.dumps({"v": 1, "floor": {"refuse": True}}), encoding="utf-8")
+    return {"BRAIN_CONFIG": str(f), "BASH_ENV": env.as_posix()}, calls
+
+
+def test_the_backstop_reads_the_floor_once_beside_the_python(tmp_path):
+    """The backstop's decision reads the locked floor and guards.owner_strict (a subshell and awk each): made after the
+    kill, those forks took it seconds past the backstop on a loaded Windows runner, past hooks.json's 30 s in real use
+    (the harness then lets the call through unjudged; wi-brain-windows-ci-flakes). They run beside the Python
+    (prime_decision), once each, and the decision takes their answer: no read of its own after the kill."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    extra, calls = _awk_shim(tmp_path, ":")
+    out, _ = _guard_sh(tmp_path, "shell", payload("Bash", tmp_path, command="git commit -m x"), f"sleep {LONG}",
+                       kill_s="8", **extra)
+    hso = json.loads(out)["hookSpecificOutput"]
+    why = hso["permissionDecisionReason"]
+    assert hso["permissionDecision"] == "deny" and "locked floor" in why
+    reads = len(calls.read_text(encoding="utf-8").split())
+    if "could not be read in time" in why:   # a runner so loaded the reads outlived DECIDE_BY: refused, none after
+        assert reads <= 3
+    else:   # the floor's refuse and only, guards.owner_strict, once each
+        assert "while the locked floor is on" in why and reads == 3
+
+
+def test_the_backstop_decides_by_its_bound_when_the_floor_cannot_be_read(tmp_path):
+    """Reads that never finish (an awk that hangs): the decision still leaves by DECIDE_BY (29 s after guard.sh's
+    first line, under hooks.json's 30 s), refusing even an edit, as brain.guards.fail_mode does with a floor it
+    cannot read."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    extra, _ = _awk_shim(tmp_path, "sleep 120")
+    out, took = _guard_sh(tmp_path, "edit", payload("Write", tmp_path, file_path="a.md", content="x"),
+                          f"sleep {LONG}", **extra)
+    hso = json.loads(out)["hookSpecificOutput"]
+    assert hso["permissionDecision"] == "deny" and "could not be read in time" in hso["permissionDecisionReason"]
+    assert 28 < took < LONG + 15, took
+
 
 
 def test_guard_sh_records_its_out_of_time_run(tmp_path):

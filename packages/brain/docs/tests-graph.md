@@ -197,7 +197,9 @@ brain test --changed --slot-wait 600    # wait 10 minutes at most for the worker
   slot, and tries again every 2 seconds, saying the holders again when they change and every minute. `--slot-wait S`
   ends the wait (1800 seconds by default, half of `brain gate`'s and `brain ship`'s test step), exit 124 with the
   holders named. With `--verdict` the wait counts in the deadline: a run that waited 100 s of its 540 gets 440 for
-  pytest, and a wait that reaches the deadline is a TIMEOUT that says it waited for a test slot.
+  pytest, and a wait that reaches the deadline is a TIMEOUT that says it waited for a test slot. The wait the verdict
+  says is the rounds that found no slot free, not the claim that took one (its lock and files, which a loaded Windows
+  machine may take a second over); the deadline counts both.
 - **Stale**: a holder whose pid is gone (a run killed before it could give its workers back), or is now another
   process, is reclaimed by the next taker or by `brain test --slots`; so is one its run marked `released` when Windows
   would not let it delete the file.
