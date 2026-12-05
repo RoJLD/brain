@@ -53,7 +53,7 @@ def refresh(root: Path, uv: str, upgrade: bool) -> int:
         if upgrade and group == "ci":
             cmd.append("--upgrade")
         print("refresh  " + " ".join(cmd[1:]))
-        done = subprocess.run(cmd, cwd=locks)
+        done = subprocess.run(cmd, cwd=locks, timeout=1800)
         if done.returncode != 0:
             print(f"refresh  uv pip compile {group} failed (exit {done.returncode})", file=sys.stderr)
             return 1

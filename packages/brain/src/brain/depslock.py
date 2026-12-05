@@ -114,41 +114,38 @@ def render_in(group: str, reqs: list[str]) -> str:
 
 # --- a lock file ---
 
-def parse(text: str) -> tuple[list[dict], list[str]]:
-    """The entries of a lock ({name, version, marker, hashes, line}) and what is wrong with it: an entry not pinned
-    by ``==``, one with no sha256, an editable or URL requirement, an option that moves the index."""
-    entries, problems = [], []
-    logical, cur = [], ""
+def _logical(text: str) -> list[str]:
+    """The lock's requirement lines, each joined across its continuations (``\\``), comments left out."""
+    joined = []
     for raw in text.splitlines():
-        line = raw.split(" #", 1)[0].rstrip() if not raw.lstrip().startswith("#") else ""
-        if not line.strip() and not cur:
-            continue
-        if line.endswith("\\"):
-            cur += line[:-1].strip() + " "
-            continue
-        cur += line.strip()
-        if cur.strip():
-            logical.append(cur.strip())
-        cur = ""
-    if cur.strip():
-        logical.append(cur.strip())
-    for entry in logical:
-        parts = entry.split(" --hash=")
-        head, hashes = parts[0].strip(), ["--hash=" + h.strip() for h in parts[1:]]
-        if head.startswith("-"):
-            problems.append(f"an option in the lock: {head.split()[0]} (the index and the sources are pip's own)")
-            continue
-        m = _PIN.match(head)
-        if not m or "://" in head or " @ " in head:
-            problems.append(f"not pinned by ==: {head}")
-            continue
-        good = [h for h in hashes if _HASH.search(h)]
-        if not good or len(good) != len(hashes):
-            problems.append(f"{m.group(1)}=={m.group(2)}: no sha256 for every file (--hash=sha256:<64 hex>)")
-            continue
-        entries.append({"name": norm(m.group(1)), "version": m.group(2), "marker": (m.group(3) or "").strip(),
-                        "hashes": [_HASH.search(h).group(1) for h in good]})
-    return entries, problems
+        line = "" if raw.lstrip().startswith("#") else raw.split(" #", 1)[0].rstrip()
+        if joined and joined[-1].endswith("\\"):
+            joined[-1] = joined[-1][:-1].rstrip() + " " + line.strip()
+        elif line.strip():
+            joined.append(line.strip())
+    return [j.rstrip("\\").strip() for j in joined if j.rstrip("\\").strip()]
+
+
+def _entry(line: str) -> tuple[dict | None, str]:
+    """One requirement line read: (its entry, '') or (None, what is wrong with it)."""
+    parts = line.split(" --hash=")
+    head, hashes = parts[0].strip(), ["--hash=" + h.strip() for h in parts[1:]]
+    if head.startswith("-"):
+        return None, f"an option in the lock: {head.split()[0]} (the index and the sources are pip's own)"
+    m = _PIN.match(head)
+    if not m or "://" in head or " @ " in head:
+        return None, f"not pinned by ==: {head}"
+    good = [_HASH.search(h).group(1) for h in hashes if _HASH.search(h)]
+    if not good or len(good) != len(hashes):
+        return None, f"{m.group(1)}=={m.group(2)}: no sha256 for every file (--hash=sha256:<64 hex>)"
+    return {"name": norm(m.group(1)), "version": m.group(2), "marker": (m.group(3) or "").strip(), "hashes": good}, ""
+
+
+def parse(text: str) -> tuple[list[dict], list[str]]:
+    """The entries of a lock ({name, version, marker, hashes}) and what is wrong with it: an entry not pinned by
+    ``==``, one with no sha256, an editable or URL requirement, an option that moves the index."""
+    read = [_entry(line) for line in _logical(text)]
+    return [e for e, _ in read if e], [why for _, why in read if why]
 
 
 def _packaging():
@@ -245,26 +242,34 @@ def _pip_calls(line: str) -> list[list[str]]:
     return calls
 
 
-def pip_problem(args: list[str]) -> str:
-    """'' when a pip install's arguments are locked: ``--require-hashes`` with requirement files from the locks and
-    nothing else to install, or ``--no-deps`` with only local paths (this checkout's distributions); else why not."""
-    flags_with_value = {"-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-i", "--index-url",
-                        "--extra-index-url", "-f", "--find-links", "--trusted-host"}
+_INDEX = {"-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--trusted-host"}
+_VALUED = {"-r", "--requirement", "-c", "--constraint", "-e", "--editable", *_INDEX}
+
+
+def _pip_args(args: list[str]) -> tuple[list[str], list[str], set[str]]:
+    """A pip install's arguments sorted: (its requirement files, what it installs, its flags)."""
     files, targets, flags = [], [], set()
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a in flags_with_value and i + 1 < len(args):
-            (files if a in ("-r", "--requirement") else targets if a in ("-e", "--editable") else []).append(args[i + 1])
+    it = iter(args)
+    for a in it:
+        if a in _VALUED:
+            value = next(it, "")
             flags.add(a)
-            i += 2
-            continue
-        if a.startswith("-"):
+            if a in ("-r", "--requirement"):
+                files.append(value)
+            elif a in ("-e", "--editable"):
+                targets.append(value)
+        elif a.startswith("-"):
             flags.add(a.split("=", 1)[0])
         else:
             targets.append(a)
-        i += 1
-    if flags & {"-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--trusted-host"}:
+    return files, targets, flags
+
+
+def pip_problem(args: list[str]) -> str:
+    """'' when a pip install's arguments are locked: ``--require-hashes`` with requirement files from the locks and
+    nothing else to install, or ``--no-deps`` with this checkout's distributions alone; else why not."""
+    files, targets, flags = _pip_args(args)
+    if flags & _INDEX:
         return "moves the index"
     if "--require-hashes" in flags:
         if not files or any(posixpath.dirname(posixpath.normpath(f.replace("\\", "/"))) != LOCKS for f in files):

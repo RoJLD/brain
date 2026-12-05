@@ -277,7 +277,7 @@ def _engine_repo(tmp_path) -> Path:
     repo.mkdir()
 
     def git(*args):
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, timeout=60)
     git("init", "-q")
     git("config", "user.email", "ada@example.org")
     git("config", "user.name", "Ada")
@@ -302,7 +302,7 @@ def _engine_repo(tmp_path) -> Path:
 def test_the_installer_fetches_the_pins_lock_and_refuses_a_locked_release_without_it(tmp_path):
     text = INSTALLER.read_text(encoding="utf-8-sig")
     repo = _engine_repo(tmp_path)
-    commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "v0.8.2^{commit}"], capture_output=True,
+    commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "v0.8.2^{commit}"], capture_output=True, timeout=60,
                             text=True).stdout.strip()
     funcs = "\n".join(_func(text, n) for n in ("Test-LockRequired", "Get-PinLock"))
     url = repo.as_uri()

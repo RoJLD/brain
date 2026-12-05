@@ -407,12 +407,7 @@ def plan(info: dict, root: Path | None = None, *, read_changelog=None, verify=No
         out["blocked"] = f"refused: {tagsig.line(sig, True)}"
         out["pin"] = None   # never moved to a tag refused
         return out
-    out["extras"] = extras(py)
-    ref = sig["commit"] if sig.get("status") == tagsig.VERIFIED and sig.get("commit") else out["tag"]
-    out["lock"] = lock(repo, out["tag"], ref, out["extras"], read_lock)
-    if out["lock"]["status"] == "refused":
-        out["blocked"] = f"refused: {out['lock']['why']} (T27)"
-        out["pin"] = None   # never moved to a tag refused
+    if _plan_lock(out, py, sig, read_lock):
         return out
     out["spec"] = spec(repo, out["tag"], out["extras"])
     pair = launcher(py)
@@ -431,6 +426,19 @@ def pending_migrations(root: Path | None = None) -> list[dict]:
                 for e in migrate.pending(root)]
     except Exception:   # a line of the plan, never a reason for the update to fail
         return []
+
+
+def _plan_lock(out: dict, py: Path, sig: dict, read_lock) -> bool:
+    """The plan's dependency lock (T27): the extras kept, the lock read at the commit the verified tag names (else at
+    the tag); True when it refuses the install (the plan blocked, its pin left)."""
+    out["extras"] = extras(py)
+    ref = sig["commit"] if sig.get("status") == tagsig.VERIFIED and sig.get("commit") else out["tag"]
+    out["lock"] = lock(out["repo"], out["tag"], ref, out["extras"], read_lock)
+    if out["lock"]["status"] != "refused":
+        return False
+    out["blocked"] = f"refused: {out['lock']['why']} (T27)"
+    out["pin"] = None   # never moved to a tag refused
+    return True
 
 
 def _plan_slot(out: dict, py: Path, root: Path | None) -> None:
