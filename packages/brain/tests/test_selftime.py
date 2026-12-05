@@ -89,12 +89,12 @@ def test_a_measure_not_readable_is_left_out_never_zero(on, monkeypatch):
 
 def test_the_read_is_a_hook_step_and_outside_the_duration(on, monkeypatch):
     def slow():
-        time.sleep(0.05)
+        time.sleep(0.3)   # well above a loaded runner's jitter
         return 50 * selftime.MIB
     monkeypatch.setattr(selftime, "_peak_rss", slow)
     with selftime.run("hook guard shell", hook=True, from_import=False) as r:
         pass
-    assert r.event["steps"]["usage"] >= 0.04 and r.event["duration_s"] < 0.04 and r.event["peak_rss_mb"] == 50.0
+    assert r.event["steps"]["usage"] >= 0.29 and r.event["duration_s"] < 0.25 and r.event["peak_rss_mb"] == 50.0
     with selftime.run("brain next", from_import=False) as c:
         pass
     assert "steps" not in c.event and c.event["peak_rss_mb"] == 50.0   # a command's run has no steps
