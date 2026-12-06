@@ -1829,6 +1829,32 @@ repo P's root is in (so a sub-session in a worktree never writes to the main che
 a cwd in another repo (a code repo of P, say) or a plain folder keeps the registry's root. Machine-local state (ledgers, sessions, the resume pack, the vault) lives in `BRAIN_HOME`
 (`~/.brain`), never in a repo.
 
+### Its settings: `brain config list | get | set | unset`
+
+`config.json`'s settings contract, the shape of the apps hub's `hub.ps1 config`, so that a settings app reads and
+writes the brain's settings only through the engine (`brain.configset`, `wi-brain-config-settings-contract`):
+
+- `brain config list [--json]`: every key of the contract (the keys of `schemas/config.schema.json`, as `--keys`
+  lists them), each with its `value` (as `config.json` holds it, null when it does not), `default`, `source`
+  (`config.json` or `default`), `kind` (bool, int, number, enum, path, text, list, object), `allowed` values (an
+  enum), its one-line `purpose`, and whether `set` may change it (`owner_only`, `settable`). A list or an object is
+  counted in text; a value that names a person, a user, a host, an account, a recipient, a repo, a header or a
+  variable is `<masked>` in text and JSON, and so is a path key's absolute value. `brain config get KEY [--json]`:
+  one key.
+- `brain config set KEY VALUE`: the plan, `from -> to`, nothing written. `--apply` types the value against the
+  contract (`true`/`false`, a whole number, a number, one of the allowed values, a text; `null` where the schema
+  allows it), checks the whole `config.json` as it would be (the check of `brain config --check`: a change that adds
+  an error is refused, one already there is a warning), writes the file at the value's place only, so its key order,
+  indentation, line endings, BOM and non-ASCII text stay as they were (a set then a set back gives the same bytes; a
+  key the file does not hold is added at the end of its object, in its layout, its missing parents made), then
+  appends `{time, action, key, from, to}` to `<BRAIN_HOME>/ledger/config-<yyyy-mm>.jsonl`, before printing anything.
+  `brain config unset KEY [--apply]` puts a key back to its default: removed, with the objects it leaves empty.
+- Only a scalar key (bool, int, number, enum, path, text) is settable; a list or an object is refused (edit
+  `config.json` by a PR). An owner-only key is refused by name: `v`, `identity.*`, `floor.*`, `guards.*`, `secrets`,
+  `vault.*`, `public.*`, `classes.*`, `automation.*`, `merge.*`, `engine.pin`, `engine.repo`, `engine.min` and
+  `engine.verify_tags` move by a reviewed PR only. The owner-only, masked and path keys are data, in
+  `schemas/config.settings.json`, beside the schema.
+
 ### This machine: its identity and its facts
 
 One name for the machine everywhere (`brain.machine`): `$BRAIN_MACHINE`, else the host name, lowercase and
