@@ -306,3 +306,55 @@ def test_docker_on_the_path_is_a_no_go_for_the_pilot_only(st, tmp_path, monkeypa
     monkeypatch.setattr(st.shutil, "which", lambda name, path=None: "docker" if name == "docker" else None)
     assert st.main(["--work", str(tmp_path / "a"), "--source", str(tmp_path)]) == 1
     assert st.main(["--work", str(tmp_path / "b"), "--source", str(tmp_path), "--upgrade-from", "v0.2.5"]) == 0
+
+
+def test_the_lock_is_read_as_the_installer_reads_it(st, tmp_path, monkeypatch):
+    """T27: the harness installs as the docs say, from the lock a ref carries; a release from v0.8.2 on without its
+    lock, or a lock that cannot be read, is a failed install, never an unlocked one."""
+    dl = st.depslock()
+    pinned = "pyyaml==6.0.4 \\\n    --hash=sha256:" + "a" * 64 + "\n"
+    assert dl.parse(pinned)[1] == []                                        # a lock the installer would read
+    answers = {"v0.8.0": None, "v0.8.2": None, "v0.8.3": {"base": pinned}, "feature": {"base": pinned}}
+
+    def fetch(repo, ref, groups, opener=None):
+        assert repo == "RoJLD/brain" and groups == ["base"]
+        if ref == "offline":
+            raise dl.Unreadable("no network")
+        return answers[ref]
+
+    monkeypatch.setattr(dl, "fetch", fetch)
+    assert st.lock_for(tmp_path, "v0.8.0", "", dl)[::2] == (None, True)        # before the lock: as before
+    assert st.lock_for(tmp_path, "v0.8.2", "", dl)[::2] == (None, False)       # a locked release without it
+    locks, line, ok = st.lock_for(tmp_path, "offline", "", dl)
+    assert (locks, ok) == (None, False) and "cannot be read" in line
+    for ref in ("v0.8.3", "feature"):
+        locks, line, ok = st.lock_for(tmp_path, ref, "", dl)
+        assert ok and "locked by hash" in line and Path(locks[0]).read_text(encoding="utf-8") == pinned
+    checkout = tmp_path / "checkout"
+    assert st.lock_for(tmp_path, "", str(checkout), dl)[::2] == (None, True)   # an old checkout: unlocked
+    (checkout / dl.LOCKS).mkdir(parents=True)
+    (checkout / dl.LOCKS / "base.txt").write_text(pinned, encoding="utf-8")
+    assert st.lock_for(tmp_path, "", str(checkout), dl)[0] == [str(checkout / dl.LOCKS / "base.txt")]
+
+
+def test_a_locked_install_is_by_hash_then_the_engine_without_its_deps(st, tmp_path, monkeypatch):
+    cmds = []
+    monkeypatch.setattr(st, "run", lambda cmd, env, cwd, stdin=None, timeout=600: (cmds.append(cmd), (0, ""))[1])
+    monkeypatch.setattr(st, "lock_for", lambda work, ref, source: (["L/base.txt"], "lock: locked by hash", True))
+    _, steps = st.install(tmp_path, "v0.8.3", "", False, over=True, step="upgrade")
+    assert [s["cmd"] for s in steps][0] == "lock: locked by hash" and all(s["ok"] for s in steps)
+    assert [c[3:] for c in cmds] == [
+        ["install", "-q", "--require-hashes", "-r", "L/base.txt"],
+        ["install", "-q", "--no-deps", "--no-build-isolation", "--force-reinstall",
+         f"research-graph @ git+{st.REPO}@v0.8.3", f"brain @ git+{st.REPO}@v0.8.3#subdirectory=packages/brain"],
+        ["check"]]
+    cmds.clear()
+    st.install(tmp_path, "", str(tmp_path), False, over=True)
+    assert cmds[1][-2:] == [str(tmp_path), str(tmp_path / "packages" / "brain")]
+    cmds.clear()
+    monkeypatch.setattr(st, "lock_for", lambda work, ref, source: (None, "lock: refused (T27)", False))
+    _, steps = st.install(tmp_path, "v0.8.2", "", False, over=True)
+    assert cmds == [] and [s["ok"] for s in steps] == [False]                   # refused: nothing installed
+    monkeypatch.setattr(st, "lock_for", lambda work, ref, source: (None, "lock: unlocked", True))
+    st.install(tmp_path, "v0.8.0", "", False, over=True)
+    assert not any("--require-hashes" in c for c in cmds)                       # an old tag: as before

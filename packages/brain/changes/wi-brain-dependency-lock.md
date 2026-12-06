@@ -5,7 +5,8 @@ section: Added
   Windows and Linux and Python 3.10 and later. `install.ps1 -Apply` and `brain update` (in place and into a slot) read
   the lock at the tag they install (at the commit its signature verified), install it with
   `pip install --require-hashes`, then research-graph and brain from git with `--no-deps --no-build-isolation`, then
-  run `pip check`; the plan says `lock     ...`. A tag before v0.8.2 carries none and installs as before, said
+  run `pip check`; the plan says `lock     ...`. The stranger test's harness (`installer/stranger_test.py`, which the
+  CI's `compat-prev` and `harness-controls` run) installs the same way, from the lock at its ref or of its checkout. A tag before v0.8.2 carries none and installs as before, said
   unlocked; from v0.8.2 on a tag without its lock is refused, whatever `engine.verify_tags` says. The CI's actions are
   pinned by commit sha with their tag in a comment, every CI install comes from the lock, and the new `supply-chain`
   job (`installer/deps_lock.py --check`, the standard library alone) refuses a PR that adds an unpinned action, a
