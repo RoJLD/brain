@@ -8,3 +8,6 @@ dist/
 .coverage
 .coverage.*
 coverage.data
+
+# Git Bash crash dumps (a bash that died under load writes one in its working directory)
+*.stackdump

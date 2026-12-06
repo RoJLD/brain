@@ -100,6 +100,24 @@ def test_a_full_pool_waits_says_who_holds_each_slot_then_takes_the_freed_one():
     slot.release()
 
 
+def test_the_claim_that_takes_a_slot_is_no_wait_for_one():
+    """A free pool whose claim is slow on its own (its lock and files on a loaded Windows runner): no wait is said,
+    though the whole take is counted (wi-brain-windows-ci-flakes: « 1 s waited for a test slot » on a green run)."""
+    ticks = iter(range(0, 1000, 5))   # each read of the clock 5 s after the last
+
+    slot = testpool.take(4, 16, clock=lambda: float(next(ticks)))
+    assert (slot.workers, slot.waited, slot.took) == (4, 0.0, 5.0)
+    slot.release()
+    _holder(16)
+    ticks = iter(range(0, 1000, 5))
+
+    def sleep(_):
+        (testpool.folder() / "held.json").unlink()   # the holder ends: the next round takes the slot
+    slot = testpool.take(4, 16, clock=lambda: float(next(ticks)), sleep=sleep)
+    assert slot.waited > 0 and slot.took > slot.waited   # a busy round is a wait; the claim that took it is not
+    slot.release()
+
+
 def test_no_slot_in_the_wait_is_a_timeout_that_names_the_holders():
     _holder(16)
     with pytest.raises(testpool.Timeout) as exc:
