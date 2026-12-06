@@ -11,8 +11,8 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
    `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
    commands this release adds are not there (`brain config list | get | set | unset`, `brain item alias`,
    `brain task`, `brain workspace explain`). Do it on every machine and in the brain's CI before a brain writes what
-   only 0.8.1 reads: a registry entry's `lineage` or a tombstone's `repos:`, the task fields on an item, the `life`
-   pack in `packs.yaml` (an older engine refuses each, the pack in read mode too).
+   only 0.8.1 reads: a registry entry's `lineage` or a tombstone's `repos:`, and the `life` pack in `packs.yaml` (an
+   older engine refuses each, the pack in read mode too).
 2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered: `guard.sh`'s backstop that
    reads the floor beside the Python and decides by 29 s (until then a loaded Windows machine can take the decision
    past `hooks.json`'s 30 s, where the call goes through unjudged), and the new SessionStart hook `workspace.sh` (the
