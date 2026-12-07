@@ -17,7 +17,9 @@ files it changed listed, committed with ``--commit``). Where it runs decides wha
 
 On a branch, ``brain views --unstage`` keeps the views out of a commit after ``git add`` (the working tree keeps them
 regenerated, for the branch's own checks), and ``brain views --reset`` puts them back at HEAD before a merge of the
-default branch (a local change to a file the merge brings would stop it). A branch that still commits its views keeps
+default branch (a local change to a file the merge brings would stop it, a view rewritten with other line endings
+included). ``brain gate`` does the first on a branch of a graph store (brain.gate) and names the second when the
+branch is behind its base. A branch that still commits its views keeps
 working: nothing refuses it, and the merge driver's view kind stays the fallback for its merges.
 """
 
@@ -83,6 +85,14 @@ def tracked(root: Path) -> list[str]:
 def changed(root: Path) -> list[str]:
     """The tracked views that differ from HEAD, in the index or the working tree."""
     return _views_of(root, _paths(_git(root, "diff", "--name-only", "--relative", "-z", "HEAD", "--")))
+
+
+def touched(root: Path) -> list[str]:
+    """The tracked views git would call changed: :func:`changed`, and those whose file only looks changed to git (a
+    view rewritten with LF line endings where ``core.autocrlf`` checked it out with CRLF: ``git diff HEAD`` compares
+    the content and lists nothing, ``git status`` and ``git merge`` read the file's size and stop on it)."""
+    stat = _paths(_git(root, "diff-files", "--name-only", "--relative", "-z"))
+    return sorted(set(changed(root)) | set(_views_of(root, stat)))
 
 
 def staged(root: Path) -> list[str]:
@@ -198,16 +208,19 @@ def unstage(root: Path) -> list[str]:
 
 def reset(root: Path) -> list[str]:
     """The tracked views put back at HEAD, in the index and the working tree (before ``git merge`` of the default
-    branch: a local change to a file it brings would stop the merge); ``brain sync`` writes them again after."""
-    views = changed(root)
-    old = set(_views_of(root, _paths(_git(root, "diff", "--name-only", "--relative", "-z", "--diff-filter=MDT",
-                                          "HEAD", "--"))))
+    branch: a local change to a file it brings would stop the merge, a line-ending-only rewrite included:
+    :func:`touched`); ``brain sync`` writes them again after."""
+    views = sorted(set(touched(root)) | set(staged(root)))
+    if not views:
+        return []
+    old = set(_paths(_git(root, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *views)))
     if old:   # in HEAD: back as HEAD has them
         actions.git(root, "checkout", "-q", "HEAD", "--", *sorted(old), timeout=60)
     new = [v for v in views if v not in old]
     if new:   # a view new to the branch, staged: unstaged, its file left untracked
         actions.git(root, "reset", "-q", "--", *new, timeout=60)
-    return [v for v in views if v not in changed(root)]
+    left = set(touched(root)) | set(staged(root))
+    return [v for v in views if v not in left]
 
 
 # --- the writer's side: what it changed, committed ---

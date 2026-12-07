@@ -58,6 +58,18 @@ git merge origin/main        # a local change to a file main brings would stop t
 brain refresh                # written again for this branch's checks
 ```
 
+`--reset` puts back a view git only sees as changed too: under `core.autocrlf` (Git for Windows) a view checked out
+with CRLF and rewritten by `brain sync` with LF is no change to `git diff HEAD`, yet `git status` lists it and
+`git merge` stops on it (« Your local changes ... would be overwritten »).
+
+`brain gate` does the first step by default on such a branch (a repo with a graph store, `notes/graph/schema.yaml`,
+on any branch but the default one; `wi-brain-lot-views-unstaged`): its clean step runs `brain views --unstage` when
+views are staged and fails on one still staged (`git reset -q -- <view>`), a view changed in the working tree only
+is not a change left out of HEAD, and its views step passes when `brain refresh` rewrote only views. It names the
+views the branch's commits change since the base (each one meets the default branch's next views in the merge
+driver), and tells a branch behind its base `brain views --reset && git merge <base>`. A repo with no graph store
+(the engine's, whose views are fixtures and docs) commits its views as any file.
+
 `brain views` lists the tracked views, where the checkout stands, those changed or staged here, and those the merge
 driver kept from one side (`--json`: `place`, `branch`, `default`, `tracked`, `changed`, `staged`, `merge_marks`).
 
