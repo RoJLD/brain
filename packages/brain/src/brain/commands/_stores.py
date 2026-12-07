@@ -4,8 +4,8 @@ registry's check, the marks the merge driver leaves (brain.commands).
 A project that shares its root with the one registered there first (brain.projects) gets its stores' passes only:
 research_graph with its layout (its views beside its store, its own decision logs), its specs, its features' statuses,
 its module map. The root's own passes are its owner's: the records and their view, the decision queue and the
-defaults, the rendered marketplace and AGENTS.md, the links graph and FEATURES.md, the public gate, the engine's skew,
-the session ids and the hygiene line."""
+defaults, the rendered marketplace and AGENTS.md, the links graph and FEATURES.md, the root's generated README (opt-in by
+its readme.yaml), the public gate, the engine's skew, the session ids and the hygiene line."""
 
 from __future__ import annotations
 
@@ -85,6 +85,33 @@ def _write_reference(project: projects.Project, root: Path, store: Path) -> None
             print(f"view: {reference.DIR} written ({len(changed)} file(s))")
         for p in kept:
             print(f"warning: {reference.DIR}/{p} is not generated: kept, not overwritten")
+
+
+def _write_readme(args, root: Path) -> None:
+    """The root's generated README (brain.readme) written again once its repo opted in (readme.yaml at the root), as
+    brain docs render --write writes it: its facts (the features, the graph's specs, ADRs and milestones, the quoted
+    commands' usage) move with the graph, and brain check holds it to the render on the default branch, so the one
+    writer (brain views --write runs this sync) keeps it fresh. The root's checkout only: another repo's README is
+    written in its own (brain docs render --repo). A hand-written README is never replaced (its first render is brain
+    docs render --write --force); a readme.yaml that breaks its schema writes nothing (brain check says why)."""
+    if not readme.applies(root):
+        return
+    from ._common import _root_repo
+    from .docs import facts_for   # here: brain.commands.docs imports this module's package
+    try:
+        spec = readme.load(root)
+        if readme.spec_errors(spec):
+            print(f"warning: {readme.FILE} breaks its schema: {readme.VIEW} not written (brain docs check)")
+            return
+        text = readme.render(spec, facts_for(args, root, _root_repo(args, root), root, config.load(root)), root)
+    except (readme.ReadmeError, graph.GraphError, OSError, ValueError) as exc:
+        print(f"warning: {readme.VIEW} not written: {exc} (brain docs check)")
+        return
+    said = readme.write(root, text)
+    if said == "written":
+        print(f"view: {readme.VIEW} written (from {readme.FILE})")
+    elif said != "unchanged":
+        print(f"warning: {readme.VIEW} {said}")
 
 
 def _plan_view(project: projects.Project, root: Path, store: Path) -> str:
@@ -350,6 +377,7 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
     _write_plan_view(project, root, store)
     _write_docs_view(project, root, store)   # after the links graph: its Doc nodes and documented_in edges
     _write_reference(project, root, store)
+    _write_readme(args, root)   # after FEATURES.md and the links graph: its recap and graph block read them
     if scopes.view_applies(root) and scopes.write_view(root):   # a brain's own root, once a tree is declared
         print(f"view: {scopes.VIEW} written")
     if ddrs:

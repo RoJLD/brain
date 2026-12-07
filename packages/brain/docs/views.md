@@ -217,6 +217,11 @@ pending milestones that its features and items (`props.repo`) link to. A clone o
 - `brain check` runs the same check for every repo of the project that holds `readme.yaml` (once, from the project's
   first store): an invalid `readme.yaml` or a gone command is an error; a stale `README.md` is a stale view, a warning
   on the default branch (an error under `views.strict`). A project with no `readme.yaml` is not read at all.
+- `brain sync`, so the one writer `brain views --write`, writes the root's `README.md` again with the other views once
+  it is generated: its facts move with the graph, which would leave the default branch's check failing under
+  `views.strict` with nothing to regenerate it. Never a hand-written one (said: its first render is `brain docs render
+  --write --force`), nor from a `readme.yaml` that breaks its schema; another repo's README is written in its own
+  checkout (`brain docs render --repo R --write`).
 - `--repo R` picks one repo of the project (every one with `readme.yaml` by default); `--dir PATH` reads and writes
   another checkout than the registered one: a worktree of `--repo`, else of the root's repo (another repo's worktree
   needs `--repo` too, or it gets the root repo's facts). A target with no `readme.yaml` is said not concerned, never
