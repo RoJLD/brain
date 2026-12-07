@@ -4315,6 +4315,43 @@ def check_branches(cmds: list[tuple[list[str], str]]) -> str | None:
     return None
 
 
+# --- one merger per repo across machines, central mode (wi-brain-ship-lock-repo) ----------------------------------
+
+def _merges_a_pr(words: list[str]) -> str:
+    """What merges a pull request in the gh command ``words`` (gh pr merge, gh api PUT on a pull's /merge), ''."""
+    from .merger import MERGE_API
+    args = words[1:]
+    if "--help" in args or "-h" in args:
+        return ""
+    pos = _first(args, ("-R", "--repo", "--hostname", "-X", "--method", "-f", "-F", "--field", "--raw-field",
+                        "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--cache"))
+    if pos[:2] == ["pr", "merge"]:
+        return "gh pr merge"
+    if pos[:2] == ["api", "graphql"] and any("mergepullrequest" in a.lower() for a in args):
+        return "gh api graphql mergePullRequest"
+    if pos[:1] != ["api"] or not any(MERGE_API.search(p.lstrip("/")) for p in pos[1:]):
+        return ""
+    up = [a.upper() for a in args]
+    put = any(a in ("-XPUT", "--METHOD=PUT") for a in up) or any(
+        a in ("-X", "--METHOD") and i + 1 < len(up) and up[i + 1] == "PUT" for i, a in enumerate(up))
+    return "gh api PUT .../pulls/N/merge" if put else ""
+
+
+def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
+    """A pull request merged on a machine that is not config.json ``merge.merger`` (brain.merger, central mode),
+    in the call or a command it runs (bash -c, a wrapper: :func:`actions`): refused, naming the ship request that
+    hands it to the merger; None everywhere else (no merger named, this machine is it, no merge in the call)."""
+    if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
+        return None   # the cheap test first: the nested reading only for a call that names gh
+    run = (words for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command))
+    what = next((w for words in run if _prog(words[0]) == "gh" for w in [_merges_a_pr(words)] if w), "")
+    if not what:
+        return None
+    from . import merger
+    why = merger.elsewhere()
+    return f"{what} refused: {why}" if why else None
+
+
 # --- a merge resolution made against a stale main (wi-brain-merge-stale-main-2) ----------------------------------
 
 def _tag(d: str, ref: str) -> bool:
@@ -4903,6 +4940,7 @@ def refusals(payload: dict, strict: bool = False):
                ("public", "boundary", lambda: check_boundary(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds)),
+               ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
     for guard, check, run in (*checks, *floor_checks):
         t = time.perf_counter()
