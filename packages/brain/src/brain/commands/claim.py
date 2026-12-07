@@ -23,7 +23,7 @@ USAGE = """\
                  (config.json coordination.claims, else on from two seats declared here): nothing claimed, said;
                  on, no seat or an unreachable remote is exit 2 (fail closed)
   brain claim [ITEM...] --renew | --release [--json]   push the lease forward, or release (each from the sha the ref
-                 holds); no ITEM: all of this seat's claims of the project
+                 holds; each this seat's); no ITEM: this session's own claims of the project
   brain claim ITEM... --break [--json]   take down a claim whose lease has run out (any seat's)
 """
 
@@ -42,7 +42,8 @@ def _print(args, verb: str, done: list[claims.Claim], why: str) -> None:
     if not done:
         print(f"brain claim: nothing to {verb}")
     for c in done:
-        print(f"{verb + 'd' if verb.endswith('e') else verb + 'ed'}  {c.project}/{c.item}  {c.seat}"
+        past = {"claim": "claimed", "renew": "renewed", "release": "released", "break": "broken"}[verb]
+        print(f"{past}  {c.project}/{c.item}  {c.seat}"
               + (f"  until {c.lease_until}" if verb in ("claim", "renew") else ""))
 
 
@@ -56,14 +57,13 @@ def _act(action: str, args, root: Path) -> list[claims.Claim]:
     lease = timedelta(hours=args.lease_hours)
     if action == "break":
         return claims.break_(st, project, args.items)
-    seat = claims.my_seat()
-    if action == "renew":
-        return claims.renew(st, project, args.items or None, seat=seat, lease=lease)
+    seat, session = claims.my_seat(), sessions.here(os.environ)["session"]
+    if action == "renew":   # no ITEM: this session's own claims
+        return claims.renew(st, project, args.items or None, seat=seat, lease=lease, session=session)
     if action == "release":
-        return claims.release(st, project, args.items or None, seat=seat)
+        return claims.release(st, project, args.items or None, seat=seat, session=session)
     _known(args.items, args, root)
-    return claims.take(st, project, args.items, seat=seat, lot=args.lot or "",
-                       session=sessions.here(os.environ)["session"],
+    return claims.take(st, project, args.items, seat=seat, lot=args.lot or "", session=session,
                        branch=_branch() if args.branch is None else args.branch, note=args.note or "", lease=lease)
 
 

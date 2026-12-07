@@ -477,7 +477,7 @@
       }
     },
     "coordination": {
-      "type": "object",
+      "type": "object", "additionalProperties": false,
       "description": "How several seats (machines, accounts, harnesses) share one brain (spec-brain-multi-seat, OW-4). Owner-only (brain config set refuses it).",
       "properties": {
         "claims": {"enum": ["on", "off"], "description": "Claims (brain claim, brain claims; brain.claims, wi-brain-claims): on, each claim a create-only ref refs/claims/<project>/<item> on the planning repo's remote, and a claim that cannot reach it fails closed; off, brain claim claims nothing. Unset: on once this machine declares a second seat (machine.json seats), off with one or none."}

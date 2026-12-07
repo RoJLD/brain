@@ -927,11 +927,22 @@ def _wildcard(refspec: str) -> bool:
 CLAIMS = re.compile(r"^(?:refs/)?claims/")   # a claim ref, as a refspec names it (git matches claims/x to refs/claims/x)
 
 
-def _claim_ref(refspec: str) -> bool:
-    """Whether a refspec writes under refs/claims/ (OW-3): its destination, else its source (a deletion's name, a
-    push with no destination); ``refs/claims/`` or ``claims/``, which git matches to the remote's refs/claims/."""
+CLAIM_SAMPLES = ("refs/claims/p/i", "claims/p/i")   # what a pattern's destination is matched against
+
+
+def _claim_ref(refspec: str, deleting: bool = False) -> bool:
+    """Whether a refspec writes under refs/claims/ (OW-3): its destination (``refs/claims/...``, or ``claims/...``,
+    which git matches to the remote's refs/claims/), a pattern whose destination covers it (``refs/*``, ``refs/c*``),
+    else, with no destination, its source when it names ``refs/claims/`` whole or is a deletion's name (a bare
+    ``claims/x`` pushed is the local branch of that name)."""
     src, colon, dst = refspec.lstrip("+").partition(":")
-    return bool(CLAIMS.match(dst if colon else src))
+    target = dst if colon else src
+    if "*" in target:
+        rx = re.compile("^" + ".*".join(re.escape(p) for p in target.split("*")) + "$")
+        return any(rx.match(s) for s in CLAIM_SAMPLES)
+    if colon or deleting:
+        return bool(CLAIMS.match(target))
+    return target.startswith("refs/claims/")
 
 
 def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tuple[str, str] | None:
@@ -941,12 +952,14 @@ def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tup
     default_refspecs), ``current`` the branch checked out (needs_current), the one HEAD, @ or no refspec sends. A
     negative refspec (``^x``) sends nothing."""
     refspecs = [r for r in refspecs if not r.startswith("^")]
-    return claim_refusal(refspecs) or _branch_refusal(refspecs, {long_option(f) for f in flags}, current)
+    flags = {long_option(f) for f in flags}
+    # main and force first: lifting floor:claims never lets a push that also writes main or forces a branch through
+    return _branch_refusal(refspecs, flags, current) or claim_refusal(refspecs, bool(flags & set(DELETE)))
 
 
-def claim_refusal(refspecs: list[str]) -> tuple[str, str] | None:
+def claim_refusal(refspecs: list[str], deleting: bool = False) -> tuple[str, str] | None:
     """(``claims``, what) for a push that writes under refs/claims/ (OW-3): only brain claim writes there."""
-    claim = next((r for r in refspecs if _claim_ref(r)), "")
+    claim = next((r for r in refspecs if _claim_ref(r, deleting)), "")
     return ("claims", f"a write of a claim ref ({claim}): brain claim writes refs/claims/, each a compare-and-swap "
                       "(brain claim ITEM, --renew, --release, --break)") if claim else None
 

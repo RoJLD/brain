@@ -120,7 +120,7 @@ def test_two_seats_racing_for_one_item_leave_one_winner(remote):
         try:
             results[name] = claims.take(st, "lab", ["wi-a"], seat=seat, session=name, now=T0)[0].sha
         except claims.ClaimError as exc:
-            results[name] = exc.code
+            results[name] = (exc.code, str(exc))
 
     threads = [threading.Thread(target=go, args=args) for args in (("a", a, A), ("b", b, B))]
     for t in threads:
@@ -128,7 +128,8 @@ def test_two_seats_racing_for_one_item_leave_one_winner(remote):
     for t in threads:
         t.join(60)
     winners = [v for v in results.values() if isinstance(v, str)]
-    assert len(winners) == 1 and sorted(v for v in results.values() if not isinstance(v, str)) == [1]
+    losers = [v for v in results.values() if not isinstance(v, str)]
+    assert len(winners) == 1 and [code for code, _ in losers] == [1], losers
     assert _remote_refs(bare) == {"refs/claims/lab/wi-a": winners[0]}
 
 
@@ -142,7 +143,7 @@ def test_renew_release_and_break_move_the_ref_from_the_sha_it_holds(remote):
     with pytest.raises(claims.ClaimError) as exc:
         claims.break_(b, "lab", ["wi-a"], now=T0 + timedelta(hours=5))   # still live
     assert "has not run out" in str(exc.value)
-    renewed = claims.renew(a, "lab", None, seat=A, now=T0 + timedelta(hours=5))[0]
+    renewed = claims.renew(a, "lab", None, seat=A, session=SID_A, now=T0 + timedelta(hours=5))[0]
     assert renewed.sha != first.sha and renewed.at == first.at and renewed.lease_until == "2026-12-07T21:00:00Z"
     assert _remote_refs(bare) == {"refs/claims/lab/wi-a": renewed.sha}
     with pytest.raises(claims.ClaimError):
@@ -150,7 +151,7 @@ def test_renew_release_and_break_move_the_ref_from_the_sha_it_holds(remote):
     broken = claims.break_(b, "lab", ["wi-a"], now=T0 + timedelta(hours=12))
     assert broken[0].sha == renewed.sha and _remote_refs(bare) == {}
     assert claims.take(b, "lab", ["wi-a"], seat=B, session=SID_B, now=T0 + timedelta(hours=12))
-    assert [c.item for c in claims.release(b, "lab", None, seat=B)] == ["wi-a"] and _remote_refs(bare) == {}
+    assert [c.item for c in claims.release(b, "lab", None, seat=B, session=SID_B)] == ["wi-a"] and _remote_refs(bare) == {}
     with pytest.raises(claims.ClaimError) as exc:
         claims.release(b, "lab", ["wi-a"], seat=B)
     assert "is not claimed" in str(exc.value)
@@ -308,8 +309,8 @@ def test_brain_claim_fails_closed_without_a_seat_or_a_remote(remote, seats, brai
 
 @pytest.mark.parametrize("refspecs, flags", [
     (["abc:refs/claims/lab/wi-a"], set()), ([":refs/claims/lab/wi-a"], set()), (["refs/claims/lab/wi-a"], {"--delete"}),
-    (["+abc:refs/claims/lab/wi-a"], set()), (["HEAD:claims/lab/wi-a"], set()), (["refs/claims/*:refs/claims/*"], set()),
-    (["abc:refs/claims/lab/wi-a"], {"--force-with-lease=refs/claims/lab/wi-a:"}),
+    (["HEAD:claims/lab/wi-a"], set()), (["refs/claims/*:refs/claims/*"], set()),
+    (["abc:refs/claims/lab/wi-a"], {"--prune"}),
 ])
 def test_the_floor_refuses_a_claim_ref_written_by_hand(refspecs, flags):
     from brain import floor
@@ -324,7 +325,142 @@ def test_the_guard_refuses_a_claim_push_typed_in_a_session(git_repo, tmp_path, m
     from test_guards import bash
     run_git(git_repo, "remote", "add", "origin", "https://code.example/ada/lab.git")
     config(tmp_path, monkeypatch, refuse=True)
-    reason = bash(git_repo, "git push --force-with-lease=refs/claims/lab/wi-a: origin HEAD:refs/claims/lab/wi-a")
+    reason = bash(git_repo, "git push origin HEAD:refs/claims/lab/wi-a")
     assert reason and f"{guards.ALLOW_ENV}=floor (or floor:claims)" in reason
     assert bash(git_repo, "git push origin :refs/claims/lab/wi-a")
     assert bash(git_repo, "brain claim wi-a") is None
+
+
+# --- the review's findings (packet 6a0fe2ee130e) ---
+
+def test_a_release_with_no_item_takes_down_this_sessions_claims_only(remote):
+    a, b, bare = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    claims.take(b, "lab", ["wi-b"], seat=A, session=SID_B, now=T0)   # one seat, two sessions: two workers
+    assert [c.item for c in claims.release(b, "lab", None, seat=A, session=SID_B)] == ["wi-b"]
+    assert set(_remote_refs(bare)) == {"refs/claims/lab/wi-a"}
+    assert claims.release(b, "lab", ["wi-a"], seat=A)   # named, by the seat (a coordinator's release)
+
+
+def test_a_lot_is_all_or_none_whatever_fails_after_its_first_item(remote, monkeypatch):
+    a, _, bare = remote
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)
+
+    def down(*args, **kwargs):
+        raise claims.ClaimError("the remote origin could not be read: claims fail closed", 2)
+    monkeypatch.setattr(claims, "renew", down)   # wi-b is this session's: its renew fails
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.take(a, "lab", ["wi-a", "wi-b"], seat=A, session=SID_A, now=T0)
+    assert exc.value.code == 2 and set(_remote_refs(bare)) == {"refs/claims/lab/wi-b"}   # wi-a released
+
+
+def test_the_lease_asked_is_the_lease_kept_and_renewed(remote, monkeypatch):
+    a, _, _ = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, lease=timedelta(hours=1), now=T0)
+    assert claims.due(SID_A, now=T0 + timedelta(minutes=20)) == []
+    assert claims.due(SID_A, now=T0 + timedelta(minutes=40))
+    monkeypatch.setattr(claims, "_now", lambda: T0 + timedelta(minutes=40))
+    assert claims.hook(SID_A, spawn=lambda argv: None) == 1 and claims.hook_main(SID_A) == 0
+    assert claims.read(a)[0].lease_until == "2026-12-07T11:40:00Z"   # 1 h again, not 6
+    for bad in (timedelta(0), timedelta(hours=-1)):
+        with pytest.raises(claims.ClaimError):
+            claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, lease=bad)
+
+
+def test_a_server_refusal_fails_closed_and_is_no_lost_race(remote):
+    a, _, bare = remote
+    hook = bare / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_bytes(b"#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    assert exc.value.code == 2 and "refused" in str(exc.value)
+
+
+def test_a_remote_that_is_an_option_a_public_remote_and_a_secret_note_are_refused(remote, monkeypatch, tmp_path):
+    a, _, _ = remote
+    for bad in ("--upload-pack=touch x", "-x", "", "a b"):
+        with pytest.raises(claims.ClaimError) as exc:
+            claims.Store(a.repo, bad)
+        assert exc.value.code == 2
+    run_git(a.repo, "remote", "set-url", "origin", "https://github.com/ada/lab.git")
+    from brain import public
+    monkeypatch.setattr(public, "is_public", lambda slug, cfg: slug == "ada/lab")
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.planning_store(a.repo / "notes" / "graph")
+    assert exc.value.code == 2 and "public" in str(exc.value)
+    from brain import secretscan
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    assert secretscan.find(token)
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, note=f"token {token}")
+    assert "secret" in str(exc.value)
+
+
+@pytest.mark.parametrize("refspecs, flags, check", [
+    (["refs/*:refs/*"], {"--prune"}, "claims"), (["refs/x/*:refs/c*"], {"--prune"}, "claims"),
+    (["refs/heads/*:refs/*"], set(), "claims"), (["claims/lab/wi-a"], {"--delete"}, "claims"),
+    (["claims/x"], set(), None), (["refs/tags/*:refs/tags/*"], set(), None),
+    (["x:refs/claims/lab/a", "HEAD:main"], set(), "main"), (["+x:refs/claims/lab/a"], set(), "force"),
+])
+def test_the_floor_reads_patterns_deletions_and_main_first(refspecs, flags, check):
+    from brain import floor
+    hit = floor.push_refusal(refspecs, flags, "feat/x")
+    assert (hit[0] if hit else None) == check
+
+
+def test_the_guard_refuses_a_claim_ref_written_through_the_rest_api(git_repo, tmp_path, monkeypatch):
+    from brain import guards
+    from test_floor import config
+    from test_guards import bash
+    config(tmp_path, monkeypatch, refuse=True)
+    for cmd in ("gh api -X DELETE repos/ada/lab/git/refs/claims/lab/wi-a",
+                "gh api repos/ada/lab/git/refs -f ref=refs/claims/lab/wi-a -f sha=abc",
+                "gh api -X PATCH repos/ada/lab/git/refs/claims/lab/wi-a -F force=true"):
+        reason = bash(git_repo, cmd)
+        assert reason and f"{guards.ALLOW_ENV}=floor (or floor:claims)" in reason, cmd
+    assert bash(git_repo, "gh api repos/ada/lab/git/refs/claims/lab/wi-a") is None   # a read
+
+
+def test_a_newer_claim_is_never_rewritten_nor_broken_on_a_lease_it_cannot_read(remote):
+    a, b, _ = remote
+    c = claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)[0]
+    newer = claims.Claim("lab", "wi-a", A, session=SID_A, at=c.at, lease_until="", v=2,
+                         extra={"lease": {"hours": 6}})
+    assert claims._push(a, c.ref, claims._commit(a, newer), c.sha) == ""
+    for op in (lambda: claims.renew(a, "lab", ["wi-a"], seat=A), lambda: claims.break_(b, "lab", ["wi-a"])):
+        with pytest.raises(claims.ClaimError) as exc:
+            op()
+        assert exc.value.code == 2 and "newer engine" in str(exc.value)
+
+
+def test_a_git_that_hangs_or_is_missing_fails_closed(monkeypatch, tmp_path):
+    import subprocess
+
+    def hang(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], claims.GIT_TIMEOUT)
+    monkeypatch.setattr(subprocess, "run", hang)
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.git(tmp_path, "fetch")
+    assert exc.value.code == 2 and "fail closed" in str(exc.value)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("git")))
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.git(tmp_path, "fetch")
+    assert exc.value.code == 2
+
+
+def test_the_listing_says_stale_unknown_fields_and_keeps_its_json_keys(remote, seats, capsys):
+    from brain.commands import claims as listing
+    c = claims.Claim("lab", "wi-a", A, lot="l", branch="b", lease_until="2000-01-01T00:00:00Z", extra={"x": 1})
+    line = listing._line(c, True, T0)
+    assert line.split() == ["lab/wi-a", A, "until", "2000-01-01T00:00:00Z", "STALE", "lot", "l", "b", "unknown",
+                            "fields:", "x"]
+    a, _, _ = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    assert cli.main(["--root", str(a.repo), "claims", "--all", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert set(out) == {"mode", "why", "remote", "read_at", "claims"}
+    assert {"ref", "sha", "stale", *claims.FIELDS} <= set(out["claims"][0])
+    assert cli.main(["--root", str(a.repo), "claim", "wi-b", "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)) == {"mode", "why", "action", "claims"}

@@ -154,9 +154,11 @@ guard `floor`:
   attached: `-oforce` is a push option), a refspec starting with `+`;
 - `claims` (OW-3, wi-brain-claims): a `git push` that writes under `refs/claims/`: a refspec's destination
   (`x:refs/claims/lab/wi-a`, `x:claims/lab/wi-a`, which git matches to the remote's `refs/claims/`), a deletion
-  (`:refs/claims/...`, `--delete refs/claims/...`), a pattern (`refs/claims/*:refs/claims/*`), forced or not. Only
-  `brain claim` writes there, each write a compare-and-swap no session types (`brain.claims`; the README, « Claims »);
-  `main`, `master` and release tags keep every refusal above;
+  (`:refs/claims/...`, `--delete refs/claims/...`), a pattern whose destination covers it (`refs/claims/*`,
+  `refs/*`, `refs/c*`, with `--prune` or not), and a `gh api` write (`-X DELETE`, `PATCH`, a field) of a
+  `git/refs/claims` ref. Only `brain claim` writes there, each write a compare-and-swap no session types
+  (`brain.claims`; the README, « Claims »). `main` and `force` are read first: a push that also writes main or
+  forces is refused as theirs, so lifting `floor:claims` never lets it through;
 - `config`: what would lift the floor: an edit or a shell write of the config.json the guard reads, or of the pointer
   that finds it (`<BRAIN_HOME>/personal.json`), and a variable that chooses that file (`BRAIN_CONFIG`,
   `CLAUDE_BRAIN_DIR`, `BRAIN_PERSONAL`, `BRAIN_HOME`) set for later sessions (`setx`, the registry, Claude Code's
