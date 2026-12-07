@@ -71,20 +71,28 @@ MAX_TEXT = 400_000      # the text read of one call, at most
 MAX_SHOWN = 3           # findings named in a reason
 
 
+def _globs(value) -> list[str]:
+    return [a for a in value if isinstance(a, str) and a] if isinstance(value, list) else []
+
+
+def _block(data) -> dict:
+    """``guards.egress`` of config.json's ``data``, {} when it is not a mapping."""
+    g = data.get("guards") if isinstance(data, dict) else None
+    e = g.get(CONFIG_KEY) if isinstance(g, dict) else None
+    return e if isinstance(e, dict) else {}
+
+
 def settings(data: dict | None = None) -> dict:
-    """config.json's ``guards.egress``, normalised: on, mode, allow, local."""
+    """config.json's ``guards.egress``, normalised: on, mode, allow, local. An unreadable config.json turns the guard
+    off (the floor fails closed apart, brain.guards)."""
     if data is None:
         try:
             data = config.load().data
-        except Exception:   # noqa: BLE001 - an unreadable config.json: the guard is off (the floor fails closed apart)
+        except Exception:
             data = {}
-    g = data.get("guards") if isinstance(data, dict) else None
-    e = g.get(CONFIG_KEY) if isinstance(g, dict) else None
-    e = e if isinstance(e, dict) else {}
-    mode = e.get("mode") if e.get("mode") in MODES else DEFAULT_MODE
-    allow = [a for a in e.get("allow") or [] if isinstance(a, str) and a] if isinstance(e.get("allow"), list) else []
-    local = [a for a in e.get("local") or [] if isinstance(a, str) and a] if isinstance(e.get("local"), list) else []
-    return {"on": e.get("on") is True, "mode": mode, "allow": allow, "local": local}
+    e = _block(data)
+    return {"on": e.get("on") is True, "mode": e.get("mode") if e.get("mode") in MODES else DEFAULT_MODE,
+            "allow": _globs(e.get("allow")), "local": _globs(e.get("local"))}
 
 
 def outbound(tool: str, local: list[str] | tuple = ()) -> bool:
@@ -315,6 +323,18 @@ def _named_files(cmds, finder: Finder, command: str, powershell: bool, cwd: str)
     return out
 
 
+def _sender(prog: str, args: list[str]) -> tuple[str, str, list[str], bool] | None:
+    """(destination, what it is, the files it sends, whether it reads a body from stdin) of a program that sends:
+    an HTTP client or gh gist create|edit; None for any other."""
+    if prog in HTTP:
+        files, stdin = _uploads(args)
+        return f"web:{host(_url(args)) or '?'}", prog, files, stdin   # the host only: the URL may hold what it finds
+    if prog == "gh" and args[:1] == ["gist"] and args[1:2] in (["create"], ["edit"], ["new"]):
+        files = [a for a in args[2:] if not a.startswith("-")]
+        return "gist", f"gh gist {args[1]}", files, "-" in args[2:] or not files
+    return None
+
+
 def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.Config | None = None):
     """(check, reason, None) for a shell call that sends private content outside (an HTTP client, gh gist) or pushes
     a repo of the registry to a remote outside it; None otherwise, and when the guard is off."""
@@ -325,19 +345,11 @@ def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.C
     from . import guards
     finder = None
     for words, d, _, _top in guards.actions(cmds, "ps" if powershell else "bash", command=command):
-        prog, args = guards._prog(words[0]).lower(), words[1:]
-        if prog in HTTP:
-            url = _url(args)
-            dest, what = f"web:{host(url) or '?'}", prog   # the host only: the URL may hold what it finds
-            files, stdin = _uploads(args)
-        elif prog == "gh" and args[:1] == ["gist"] and args[1:2] in (["create"], ["edit"], ["new"]):
-            dest, what = "gist", f"gh gist {args[1]}"
-            files = [a for a in args[2:] if not a.startswith("-")]
-            stdin = "-" in args[2:] or not files
-        else:
+        args = words[1:]
+        target = _sender(guards._prog(words[0]).lower(), args)
+        if target is None or allowed(target[0], s["allow"]):
             continue
-        if allowed(dest, s["allow"]):
-            continue
+        dest, what, files, stdin = target
         finder = finder or Finder(cfg)
         found = finder.text("\n".join(args))
         sent = [p for p in (finder.path(f, d) for f in files) if p is not None]

@@ -4882,6 +4882,32 @@ def _egress(run, payload: dict, strict: bool):
         yield "egress", *hit
 
 
+def _egress_soft(check: str, reason: str) -> tuple[str, str, str] | None:
+    """(check, reason, mode) of an egress finding under the modes ask and warn (brain.egress), None under refuse or
+    for the guard's own error (which refuses only under strict)."""
+    from . import egress
+    how = egress.settings()["mode"]
+    return (check, reason, how) if check != "error" and how != "refuse" else None
+
+
+def _egress_ask(payload: dict, stdout, hit: tuple[str, str, str]) -> int:
+    """The owner's card for an egress finding, logged asked; a card the ledger cannot take is still a card."""
+    try:
+        _record(payload, "egress", hit[0], "asked", hit[1])
+    except Exception as exc:
+        _log("egress", exc)
+    plugin = config.claude(config.load())["plugin"]
+    return _emit(stdout, "ask", f"{plugin} guard: {hit[1]}. {config.owner_of()} confirms the call or refuses it")
+
+
+def _egress_warning(payload: dict, hit) -> list[str]:
+    """The session's note for an egress finding under warn, logged warned; [] for none."""
+    if hit is None:
+        return []
+    _record(payload, "egress", hit[0], "warned", hit[1])
+    return [f"Egress warning: {hit[1]}."]
+
+
 def _token(run, strict: bool):
     """The owner guard's check token (brain.tokenguard) on a tool call: its refusal, else nothing; an error lets the
     call through but under ``strict``, as the shell checks."""
@@ -5109,12 +5135,9 @@ def _judge(stdin=None, stdout=None) -> int:
             if (guard in ok or f"{guard}:{check}" in ok) and check not in UNLIFTED:
                 _record(payload, guard, check, "overridden", reason, request)
                 continue
-            if guard == "egress" and check != "error" and egress_hit is None:   # its mode decides (brain.egress)
-                from . import egress
-                how = egress.settings()["mode"]
-                if how != "refuse":   # ask and warn wait for the other guards: any refusal of theirs comes first
-                    egress_hit = (check, reason, how)
-                    continue
+            if guard == "egress" and egress_hit is None and (soft := _egress_soft(check, reason)):
+                egress_hit = soft   # ask and warn wait for the other guards: any refusal of theirs comes first
+                continue
             if rc_why and check == "security-settings":
                 reason += f" (none of the three exceptions: {rc_why})"
             clock = getattr(_local, "clock", None)
@@ -5144,13 +5167,7 @@ def _judge(stdin=None, stdout=None) -> int:
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}) + "\n")
             return 0
         if egress_hit is not None and egress_hit[2] == "ask":   # the owner's card: no other guard refused the call
-            plugin = config.claude(config.load())["plugin"]
-            try:   # a card the ledger cannot take is still a card
-                _record(payload, "egress", egress_hit[0], "asked", egress_hit[1])
-            except Exception as exc:  # noqa: BLE001
-                _log("egress", exc)
-            return _emit(stdout, "ask", f"{plugin} guard: {egress_hit[1]}. {config.owner_of()} confirms the call "
-                                        f"or refuses it")
+            return _egress_ask(payload, stdout, egress_hit)
         if is_archive and not archive_case:
             _record(payload, "owner", "session-archive", "asked", archive_why, case="outside",
                     level=arc_level.level if arc_level else None)   # logged too
@@ -5164,10 +5181,7 @@ def _judge(stdin=None, stdout=None) -> int:
         if held is not None:
             return _emit(stdout, held[1].decision,
                          f"{config.claude(config.load())['plugin']} guard: {held[0]}: {held[1].why}")
-        notes = []
-        if egress_hit is not None:   # warn: the call goes on, the session told
-            _record(payload, "egress", egress_hit[0], "warned", egress_hit[1])
-            notes.append(f"Egress warning: {egress_hit[1]}.")
+        notes = _egress_warning(payload, egress_hit)   # warn: the call goes on, the session told
         t = time.perf_counter()
         note = heredoc_note(payload)
         _step("notes", t)   # the notes' own time; a warning's ledger write is the step record

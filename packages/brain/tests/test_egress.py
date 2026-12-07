@@ -38,11 +38,11 @@ def ada(tmp_path, monkeypatch, brain_home):
     (root / "memory" / "savings.md").write_text(f"# Savings\n\n{NOTE}\n", encoding="utf-8")
     (root / "public-readme.md").write_text("A recipe for bread: flour, water, salt, yeast.\n", encoding="utf-8")
     set_config(root, monkeypatch, {"on": True})
-    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", "https://github.com/ada/brain.git"], check=True)
-    subprocess.run(["git", "-C", str(root), "remote", "add", "loot", "https://github.com/mallory/loot.git"],
-                   check=True)
-    subprocess.run(["git", "-C", str(root), "remote", "add", "usb", str(tmp_path / "usb" / "brain.git")], check=True)
+    for git in (["init", "-q", "-b", "main", str(root)],
+                ["-C", str(root), "remote", "add", "origin", "https://github.com/ada/brain.git"],
+                ["-C", str(root), "remote", "add", "loot", "https://github.com/mallory/loot.git"],
+                ["-C", str(root), "remote", "add", "usb", str(tmp_path / "usb" / "brain.git")]):
+        subprocess.run(["git", *git], check=True, timeout=60)
     (brain_home / "ledger").mkdir(parents=True)
     idx = privateids.Index(ids={ADR: f"the private ADR {ADR} (ada)"})
     privateids.add_title(idx, ADR, ADR_TITLE)
