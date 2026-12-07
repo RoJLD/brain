@@ -45,6 +45,11 @@ USAGE = """\
                         the PATH); green with --history, it stamps HEAD for the public guard on git push, keyed by
                         the engine version, the rules' hash and gitleaks (a change of any: rerun it); --engine:
                         the files brain boundary sends to the engine, in this checkout (a dry run)
+  brain check --history [--repo DIR] [--since DAY]   without --public: the audit of the default branch's history
+                        (origin/HEAD, else main or master), run on the merger: each first-parent commit since DAY
+                        (30 days back by default) is a pull request's merge (« Merge pull request #N ») or a squash
+                        naming its PR (« ... (#N) »); any other is an error, exit 1: a push that went around the
+                        pre-push hook (brain prepush install, git push --no-verify)
   brain check --public --private-text   the same, and the tracked files against the personal brain's rules and
                         notes by windows of 8 words (a sentence copied from a rule or a note): before each tag; it
                         never stamps
@@ -98,11 +103,16 @@ def register(sub, ctx) -> None:
                                                            "--hygiene or the alerts pass, with its age")
     ck.add_argument("--public", action="store_true", help="before a push to a public repo: no private term, secret, "
                                                           "personal data, data file or domain pattern (brain.public)")
-    ck.add_argument("--repo", help="--public: the checkout to check (default: --root, else the current folder)")
+    ck.add_argument("--repo", help="--public, --history: the checkout to check (default: --root, else the current "
+                                   "folder)")
     ck.add_argument("--remote", help="--public: the remote the push goes to (default: the one of public.repos, "
                                      "else origin)")
     ck.add_argument("--history", action="store_true", help="--public: the commits not on the remote yet too; a "
-                                                           "green check stamps HEAD for the public guard")
+                                                           "green check stamps HEAD for the public guard; alone: "
+                                                           "the audit that every first-parent commit of main came "
+                                                           "from a pull request (brain.prepush)")
+    ck.add_argument("--since", metavar="DAY", help="--history alone: the audit from DAY (YYYY-MM-DD; default 30 "
+                                                   "days back)")
     ck.add_argument("--engine", action="store_true", help="--public: the engine side of this checkout "
                                                           "(boundary.yaml), the extraction's dry run")
     ck.add_argument("--json", action="store_true", help="--public: stable keys")
@@ -115,6 +125,16 @@ def register(sub, ctx) -> None:
 
 
 def early(args) -> int | None:
+    if args.since and not (args.history and not args.public):
+        print("brain check: --since goes with --history alone (the audit of main's history)")
+        return 2
+    if args.history and not args.public:   # the audit of main's first-parent history (wi-brain-main-prepush-guard)
+        from .. import prepush
+        root = root_of(args)
+        code, lines = prepush.audit_lines(Path(args.repo).resolve() if args.repo else root or Path.cwd(),
+                                          args.since or "")
+        print("\n".join(lines))
+        return code
     if args.public and args.refresh:   # the installer's -Apply and brain update, after an install
         code, lines = public.refresh(root=root_of(args))
         print("\n".join(lines))
