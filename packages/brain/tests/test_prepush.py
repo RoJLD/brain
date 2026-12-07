@@ -146,6 +146,19 @@ def test_the_audit_takes_pr_merges_and_squashes(tmp_path):
         prepush.audit(repo, "last week")
 
 
+def test_the_audit_never_prompts_and_says_a_timeout(tmp_path, monkeypatch):
+    seen = []
+
+    def slow(*args, **kw):
+        seen.append(kw.get("env") or {})
+        raise subprocess.TimeoutExpired(["git", "-C", "r", "log", "x"], 30)
+
+    monkeypatch.setattr(prepush.subprocess, "run", slow)
+    code, lines = prepush.audit_lines(tmp_path, "2000-01-01")
+    assert code == 1 and lines == ["error: history: git did not answer in 30 s (log x)"]
+    assert seen[0]["GIT_TERMINAL_PROMPT"] == "0" and seen[0]["GCM_INTERACTIVE"] == "never"
+
+
 def test_check_history_runs_the_audit(tmp_path, capsys, monkeypatch):
     repo = tmp_path / "r"
     _git(tmp_path, "init", "-q", "-b", "main", str(repo))

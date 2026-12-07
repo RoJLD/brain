@@ -103,7 +103,8 @@ def register(sub, ctx) -> None:
                                                            "--hygiene or the alerts pass, with its age")
     ck.add_argument("--public", action="store_true", help="before a push to a public repo: no private term, secret, "
                                                           "personal data, data file or domain pattern (brain.public)")
-    ck.add_argument("--repo", help="--public, --history: the checkout to check (default: --root, else the current folder)")
+    ck.add_argument("--repo", help="--public, --history: the checkout to check (default: --root, else the current "
+                                   "folder)")
     ck.add_argument("--remote", help="--public: the remote the push goes to (default: the one of public.repos, "
                                      "else origin)")
     ck.add_argument("--history", action="store_true", help="--public: the commits not on the remote yet too; a "

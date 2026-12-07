@@ -26,6 +26,7 @@ an error: a push that went around the hook.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -66,9 +67,12 @@ PR_MERGE = re.compile(r"^Merge pull request #\d+ ")
 SQUASH = re.compile(r"\(#\d+\)\s*$")
 
 
+NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}   # a fetch never waits on a credential prompt
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=30, stdin=subprocess.DEVNULL,
+                          errors="replace", timeout=30, stdin=subprocess.DEVNULL, env={**os.environ, **NO_PROMPT},
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
@@ -198,6 +202,8 @@ def audit_lines(repo: Path, since: str = "") -> tuple[int, list[str]]:
         ref, commits, bad = audit(repo, since)
     except ValueError as exc:
         return 1, [f"error: history: {exc}"]
+    except subprocess.TimeoutExpired as exc:
+        return 1, [f"error: history: git did not answer in {exc.timeout:.0f} s ({' '.join(exc.cmd[3:5])})"]
     lines = [f"error: history: {c.sha[:10]} {c.at[:10]} on {ref} came from no pull request (not a « Merge pull "
              f"request #N » nor a squash naming its PR): {c.subject[:80]}" for c in bad]
     lines.append(f"history  {len(commits)} first-parent commit(s) of {ref} since {since or f'{AUDIT_DAYS} days'}: "
