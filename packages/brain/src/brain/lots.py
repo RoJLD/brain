@@ -661,7 +661,12 @@ def _claims_of(pl: waves.Plan, wid: str, view) -> tuple[dict, list[str]]:
     items; nothing without a view."""
     if view is None:
         return {}, []
-    return view.as_dict(), view.lines(set(pl.items_of(wid)))
+    return view.as_dict(), view.lines(open_of(pl, wid))
+
+
+def open_of(pl: waves.Plan, wid: str) -> set[str]:
+    """The wave's open items (merged ones counted done already): those whose claims the plan's line counts."""
+    return {i for i in pl.items_of(wid) if pl.status(i) in waves.OPEN}
 
 
 def _numbered(rounds: list[list[Lot]]) -> list[Lot]:
@@ -711,19 +716,28 @@ def _wave_id(pl: waves.Plan, wave: str, store: Path) -> str:
 
 
 def waiting(lots: list[Lot], units: dict[str, Unit], caps: dict) -> None:
-    """Each lot's ``waits``: the lots that hold its prerequisites; else, in a later round, the cap that binds; else, in
-    the first round past the lots that can start now, why fewer can."""
+    """Each lot's ``waits``: the lots that hold its prerequisites, and those another worker holds (brain.planclaims);
+    else, in a later round, the cap that binds; else, in the first round past the lots that can start now, why fewer
+    can."""
     of = {i: lot.n for lot in lots for i in lot.items}
     for k, lot in enumerate(lots):
-        before = sorted({of[d] for i in lot.items for d in units[i].after if d in of and of[d] != lot.n})
-        if before:
-            lot.waits = "after lot " + ", ".join(map(str, before))
+        after = _prerequisites(lot, units, of)
+        if after:
+            lot.waits = after
         elif lot.broad and lot.round > 1:
             lot.waits = "a broad lot: alone and last"
         elif lot.round > 1:
             lot.waits = f"{caps['at_once']} lot(s) a round: {caps.get('by') or 'the caps in force'}"
         elif k >= caps["now"]:
             lot.waits = f"not now: {caps.get('why_now') or 'the caps in force'}"
+
+
+def _prerequisites(lot: Lot, units: dict[str, Unit], of: dict[str, int]) -> str:
+    """What a lot waits on: the lots that hold its items' prerequisites, then those another worker holds; ''."""
+    before = sorted({of[d] for i in lot.items for d in units[i].after if d in of and of[d] != lot.n})
+    held = sorted({d for i in lot.items for d in units[i].claimed})
+    parts = [f"after lot {', '.join(map(str, before))}"] if before else []
+    return "; ".join(parts + ([f"after {', '.join(held)}, claimed by another worker"] if held else []))
 
 
 def _hot_shared(units: dict[str, Unit], lots: list[Lot]) -> dict[str, list[str]]:

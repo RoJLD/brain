@@ -354,9 +354,9 @@ def budget_warnings(budget: str, opts: dict) -> list[str]:
 
 
 def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget: str = "", coordinator: str = "",
-          notes: str = "", collisions_report=None, claims_view: planclaims.View | None = None) -> Brief:
-    """The brief of item ``nid`` of project ``p`` (``claims_view``: the claims already read, else read here);
-    :class:`BriefError` for an item another worker holds, or claims on that cannot be read (code 2)."""
+          notes: str = "", collisions_report=None) -> Brief:
+    """The brief of item ``nid`` of project ``p``; :class:`BriefError` for an item another worker holds, or claims on
+    that cannot be read (code 2)."""
     cfg = config.load(p.root)
     opts = cfg.data.get("brief") if isinstance(cfg.data.get("brief"), dict) else {}
     classes = {**CLASSES, **{k: {**CLASSES.get(k, {}), **v} for k, v in (opts.get("classes") or {}).items()
@@ -364,7 +364,7 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
     if task_class not in classes:
         raise BriefError(f"class {task_class!r}: one of {', '.join(classes)}")
     st, node, _store = _find(p, nid)
-    claim, warnings = claim_of(_view(p, _store, claims_view), nid)
+    claim, warnings = claim_of(planclaims.read(p.root, _store, p.name, fresh=True), nid)   # a lot starts on it
     if node.get("type") != "WorkItem":
         warnings.append(f"{nid} is a {node.get('type')}, not a WorkItem")
     if node.get("status") not in ("todo", "doing", "blocked"):
@@ -397,11 +397,6 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
                  generated=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), claim=claim)
 
 
-def _view(p: projects.Project, store: Path, given: planclaims.View | None) -> planclaims.View:
-    """The project's claims: ``given``, else read from the planning repo of ``store`` (off: nothing read)."""
-    return given if given is not None else planclaims.read(p.root, store, p.name)
-
-
 def claim_of(view: planclaims.View, nid: str) -> tuple[dict, list[str]]:
     """(the brief's ``claim``, its warnings) from the project's claims: ({}, []) when they are off. BriefError when
     another worker holds the item (exit 1) or the claims are on and cannot be read (exit 2: fail closed, as
@@ -409,7 +404,7 @@ def claim_of(view: planclaims.View, nid: str) -> tuple[dict, list[str]]:
     if not view.on:
         return {}, []
     if view.error:
-        raise BriefError(f"claims are on and could not be read ({planclaims.clean(view.error, 300)}): no lot starts "
+        raise BriefError(f"claims are on and could not be read ({planclaims.clean(view.error, 300, md=False)}): no lot starts "
                          "on an item whose claim it cannot check (fail closed; brain claims says more)", 2)
     mark = view.marks().get(nid)
     if mark and mark["kind"] == "held":
@@ -425,8 +420,11 @@ def claim_line(b: Brief) -> list[str]:
         return []
     nid, mark = b.item["id"], b.claim.get("mark")
     first = f"claim it first: `brain claim {nid} --lot <lot>` (all or none; exit 1 when another worker holds it)"
-    if mark and mark["kind"] == "mine":
-        return [f"- **Claim:** {planclaims.note(mark, nid)} (read {b.claim['read_at']})."]
+    if mark and mark["kind"] == "mine":   # the brief's reader is another session: two workers
+        lot = f", lot {mark['lot']}" if mark.get("lot") else ""
+        said = (f"claimed by the session that wrote this brief ({mark['session'] or '?'}{lot}), which releases it "
+                f"(`brain claim {nid} --release`) before the lot")
+        return [f"- **Claim:** {said} (claims on, read {b.claim['read_at']}); {first}."]
     said = planclaims.note(mark, nid) if mark else "none on it"
     return [f"- **Claim:** {said} (claims on, read {b.claim['read_at']}); {first}."]
 

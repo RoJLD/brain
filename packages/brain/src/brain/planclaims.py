@@ -2,8 +2,12 @@
 ``brain wave plan`` and ``brain brief`` skip an item another worker holds and say who holds it and until when, from
 brain.claims' cached list (one ``git fetch`` of ``refs/claims/*``, cached a minute). Zero token.
 
+The claims are read on the planning repo's remote ``origin`` (:data:`REMOTE`, ``brain claim``'s default): a claim
+taken with ``brain claim --remote R`` on another remote is not seen by the planner.
+
 **Off** (config.json ``coordination.claims`` off, or unset with one seat or none on this machine: brain.claims.mode),
-nothing is read and nothing the three commands print changes (their ``--json`` carries ``claims.mode`` off).
+nothing is read and the text the three commands print is unchanged; their ``--json`` gains additive keys only
+(``claims`` with ``mode`` off on ``brain next`` and ``brain wave plan``, ``claim`` empty on ``brain brief``).
 
 **On**, each claim of the project is one of:
 
@@ -34,12 +38,16 @@ from . import claims
 
 REMOTE = "origin"   # the planning repo's remote the claims live on (brain claim's default)
 TEXT_MAX = 100      # a field another seat wrote, as the planner prints it
+MARKS = str.maketrans({"`": "'", "*": "."})   # the Markdown a field may not carry into a brief
 
 
-def clean(text: object, n: int = TEXT_MAX) -> str:
-    """A claim's field as one line: whitespace and control characters folded to one space, at most ``n``
-    characters (another seat wrote it: never a newline into a brief's Markdown or a terminal's line)."""
+def clean(text: object, n: int = TEXT_MAX, md: bool = True) -> str:
+    """A claim's field as one line: whitespace and control characters folded to one space, at most ``n`` characters,
+    and with ``md`` a backtick and an asterisk turned to an apostrophe and a dot (another seat wrote it: never a
+    newline, a code span or emphasis into a brief's Markdown, nor an escape sequence into a terminal's line; an error
+    of git's, ``md`` false, keeps its ``refs/claims/*``)."""
     folded = "".join(ch if ch.isprintable() else " " for ch in str(text or ""))
+    folded = folded.translate(MARKS) if md else folded
     folded = " ".join(folded.split())
     return folded if len(folded) <= n else folded[: n - 3] + "..."
 
@@ -60,10 +68,6 @@ class View:
     @property
     def on(self) -> bool:
         return self.mode == "on"
-
-    @property
-    def degraded(self) -> bool:
-        return self.on and bool(self.error)
 
     @property
     def state(self) -> str:
@@ -99,7 +103,7 @@ class View:
         if not self.on:
             return []
         if self.error:
-            return [f"Claims could not be read ({clean(self.error, 300)}): the plan is shown degraded, any item may "
+            return [f"Claims could not be read ({clean(self.error, 300, md=False)}): the plan is shown degraded, any item may "
                     "be held by another worker; brain brief refuses until they can be read (fail closed)"]
         held, stale, m = self.of("held"), self.of("stale"), self.marks()
         if only is not None:

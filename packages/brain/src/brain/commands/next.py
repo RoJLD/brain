@@ -69,7 +69,8 @@ def cmd_next(args, root: Path) -> int:
     view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
     pl = planclaims.mark(waves.load(store, root), view)
     merged = _merged(pl, repos)
-    rep = waves.next_report(lots.as_done(pl, merged[1]))
+    counted = lots.as_done(pl, merged[1])
+    rep = waves.next_report(counted)
     wp = _lots(args, root, store, rep, merged, view)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     lane = priorities.rows(pl.nodes, pl.ranker)   # the priorities proposed, to validate (wi-brain-priority-proposal)
@@ -80,7 +81,7 @@ def cmd_next(args, root: Path) -> int:
         out = waves.render_next(rep, explain=args.explain)
         if rep["current"] is not None:   # under the current wave's head
             out[1:1] = [f"  {line}" for line in nextrelease.lines(fc, rep["current"]["release"])
-                        + _merged_line(merged[0]) + view.lines(set(pl.items_of(rep["current"]["id"])))]
+                        + _merged_line(merged[0]) + view.lines(lots.open_of(counted, rep["current"]["id"]))]
         at = next((k for k, line in enumerate(out) if line.startswith("Next:")), len(out))
         line = priorities.lane_line(lane, rep["owner"])
         print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])))

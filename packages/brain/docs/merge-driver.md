@@ -331,6 +331,10 @@ similar finished items touched.
 writes the brief a coordinator hands to a sub-session, so that it edits only what needs judgement:
 
 - the item, its status and priority, every prop as recorded, its open questions;
+- with claims on (config.json `coordination.claims`, brain.planclaims, read fresh): the item's claim and the `brain
+  claim ITEM --lot <lot>` line the lot runs first; an item another worker holds is refused (exit 1, the holder and
+  its lease named), claims that cannot be read refuse it too (exit 2, fail closed), a stale claim is a warning with
+  its `--break` line;
 - the task class with its model and effort, and the context budget: config.json `brief.classes` (default: trivial on
   `haiku` at `low` effort, 400k; standard on the coordinator's own model, 400k; strategic on `opus` at `high`, 400k);
   a budget above `brief.ceiling` (default 400k: a message costs two to three times more above it) is warned about, as
