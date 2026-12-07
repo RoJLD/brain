@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "86f67c41c9b9324c",
+   "digest": "3aee65043b0da3bb",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -50,7 +50,7 @@
     "catalogue": "",
     "catalogue emit": "--out --project",
     "catalogue validate": "--json --project <files>",
-    "check": "--all --engine --formats --history --hygiene --json --private-text --project --public --refresh --remote --repo",
+    "check": "--all --engine --formats --history --hygiene --json --private-text --project --public --refresh --remote --repo --since",
     "classes": "--check --json --matrix --project --suggest <paths>",
     "close": "--journal-title --json --no-tidy --outcome --pr --project --repo --repo-dir --write <id>",
     "code-map": "--json --project",
@@ -212,6 +212,8 @@
     "permissions check": "--project",
     "permissions grant": "--by --call --days --dry-run --for-days --global --machine --profile --project --rule --session --tenant --until --verdict --while --why <perm>",
     "permissions render": "--json --level --machine --out --project --repo --session --target --write",
+    "prepush": "",
+    "prepush install": "--apply --json --repo",
     "probes": "--json --kinds --last --list",
     "profile": "--json --quick",
     "profile list": "--json --project",

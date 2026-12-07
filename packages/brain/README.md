@@ -1317,6 +1317,17 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   (`brain merge-driver install --apply`); `brain merge-driver replay` merges a repo's past merges again with and
   without it. A driver that cannot run falls back to git's own `merge-file`, so ours is never left without its
   conflict markers, and `brain sync` brings an earlier engine's driver line to this one (`brain.mergedriver`).
+- **`brain prepush install`** (wi-brain-main-prepush-guard): the guard of a harness without Claude's hooks, a
+  `pre-push` git hook (a POSIX shell script: git and sh, never the brain command) in each repo's hooks folder
+  (`git rev-parse --git-path hooks`: `core.hooksPath` honoured, shared by its worktrees). It refuses a push to `main`
+  or `master` (an update, a creation or a deletion) and a non-fast-forward update of any other ref, except under
+  `refs/claims/` (the claims' compare-and-swap); a new ref and the deletion of another pass. Without `--apply` the
+  plan; another tool's `pre-push` hook is never overwritten (exit 1). The installer runs it on every clone the brain
+  writes, and `brain init` in a new brain that is already a git checkout; the memory sync's own git folder is left
+  alone (it moves its `memory/<machine>/<date>` branch with a lease). `git push --no-verify` skips a client-side
+  hook, hence the audit: `brain check --history [--since DAY]`, on the merger, flags each first-parent commit of the
+  default branch since DAY (30 days back by default) that is neither « Merge pull request #N » nor a squash naming
+  its PR (« ... (#N) »), exit 1 (`brain.prepush`).
 - **`brain views`**: one writer of the generated views ([`docs/views.md`](docs/views.md)): a branch need not commit
   them (`brain views --unstage` after `git add`, `--reset` before merging the default branch), `brain check` warns of
   a stale one on the default branch (fails under `config.json` `views.strict`, the owner's opt-in; a `views:` line

@@ -1,0 +1,158 @@
+"""wi-brain-main-prepush-guard (spec-brain-multi-seat § 3.7, OW-6): the pre-push hook git runs for every harness
+refuses a push to main or master and a non-fast-forward push outside refs/claims/; brain prepush install writes it
+(a plan, then --apply; another hook never overwritten); brain check --history flags a first-parent commit of main
+that came from no pull request."""
+
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from brain import cli, prepush
+from conftest import GIT_ENV
+
+
+@pytest.fixture(autouse=True)
+def git_identity(monkeypatch):
+    for k, v in GIT_ENV.items():
+        monkeypatch.setenv(k, v)
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=check)
+
+
+def _commit(repo: Path, name: str, message: str = "") -> str:
+    (repo / name).write_text(name, encoding="utf-8")
+    _git(repo, "add", name)
+    _git(repo, "commit", "-qm", message or f"add {name}")
+    return _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+@pytest.fixture
+def clone(tmp_path):
+    """A bare origin with main, and a clone of it with the hook installed."""
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(tmp_path, "clone", "-q", str(origin), str(work))
+    _git(work, "checkout", "-qb", "main")
+    _commit(work, "a")
+    _git(work, "push", "-q", "origin", "main")   # before the hook: the origin's first main
+    assert prepush.install([work], do_apply=True) == 0
+    return work
+
+
+def _push(work: Path, *args: str) -> subprocess.CompletedProcess:
+    return _git(work, "push", "-q", "origin", *args, check=False)
+
+
+# --- the hook ---
+
+def test_a_push_to_main_or_master_is_refused_whatever_its_form(clone):
+    _commit(clone, "b")
+    for spec in ("main", "HEAD:main", "HEAD:refs/heads/main", "HEAD:master", ":main"):
+        r = _push(clone, spec)
+        assert r.returncode != 0 and "brain pre-push: refused: a push to" in r.stderr, spec
+    assert _git(clone, "ls-remote", "origin", "refs/heads/master").stdout == ""
+
+
+def test_a_branch_a_new_ref_and_a_deletion_pass(clone):
+    _git(clone, "checkout", "-qb", "feat/x")
+    _commit(clone, "b")
+    assert _push(clone, "feat/x").returncode == 0
+    _commit(clone, "c")
+    assert _push(clone, "feat/x").returncode == 0   # a fast-forward
+    assert _push(clone, "HEAD:refs/tags/v1").returncode == 0
+    assert _push(clone, ":feat/x").returncode == 0   # a deletion of a ref other than main
+
+
+def test_a_force_push_is_refused_but_under_refs_claims(clone):
+    _git(clone, "checkout", "-qb", "feat/y")
+    _commit(clone, "b")
+    assert _push(clone, "feat/y").returncode == 0
+    _git(clone, "reset", "-q", "--hard", "HEAD~1")
+    _commit(clone, "c")
+    r = _push(clone, "--force", "feat/y")
+    assert r.returncode != 0 and "not a fast-forward" in r.stderr
+    claim = "refs/claims/lab/wi-x"
+    assert _push(clone, f"HEAD~1:{claim}").returncode == 0
+    assert _push(clone, "--force", f"HEAD:{claim}").returncode == 0   # a claim's compare-and-swap moves it
+    assert _push(clone, f":{claim}").returncode == 0
+
+
+def test_no_verify_skips_it_and_the_audit_flags_it(clone):
+    _commit(clone, "b", "a direct commit")
+    assert _git(clone, "push", "-q", "--no-verify", "origin", "main", check=False).returncode == 0
+    _git(clone, "fetch", "-q", "origin")
+    code, lines = prepush.audit_lines(clone, "2000-01-01")
+    assert code == 1 and any("came from no pull request" in x and "a direct commit" in x for x in lines)
+
+
+# --- the install: a plan, then an apply ---
+
+def test_install_plans_writes_and_never_overwrites_another_hook(tmp_path, capsys):
+    repo = tmp_path / "r"
+    _git(tmp_path, "init", "-q", str(repo))
+    hook = repo / ".git" / "hooks" / "pre-push"
+    assert prepush.plan(repo).state == "write" and not hook.exists()
+    assert cli.main(["prepush", "install", "--repo", str(repo)]) == 0
+    assert "pre-push hook written (--apply)" in capsys.readouterr().out and not hook.exists()
+    assert cli.main(["prepush", "install", "--repo", str(repo), "--apply"]) == 0
+    assert "pre-push hook written" in capsys.readouterr().out
+    assert hook.read_bytes() == prepush.HOOK.encode("utf-8") and b"\r\n" not in hook.read_bytes()
+    assert prepush.plan(repo).state == "ok"
+    hook.write_text(prepush.HOOK + "# older\n", encoding="utf-8")
+    assert prepush.plan(repo).state == "update"
+    hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")   # another tool's hook
+    assert cli.main(["prepush", "install", "--repo", str(repo), "--apply", "--json"]) == 1
+    got = json.loads(capsys.readouterr().out)
+    assert got[0]["state"] == "foreign" and hook.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
+    assert prepush.plan(tmp_path / "nowhere").state == "error"
+
+
+def test_install_honours_core_hookspath_and_reaches_worktrees(tmp_path):
+    repo = tmp_path / "r"
+    _git(tmp_path, "init", "-q", str(repo))
+    _git(repo, "config", "core.hooksPath", ".githooks")
+    assert prepush.install([repo], do_apply=True) == 0
+    assert (repo / ".githooks" / "pre-push").is_file()
+    _git(tmp_path, "init", "-q", str(tmp_path / "w"))
+    _commit(tmp_path / "w", "a")
+    _git(tmp_path / "w", "worktree", "add", "-q", str(tmp_path / "wt"))
+    assert prepush.install([tmp_path / "wt"], do_apply=True) == 0
+    assert (tmp_path / "w" / ".git" / "hooks" / "pre-push").is_file()   # the common hooks folder
+
+
+# --- the audit ---
+
+def test_the_audit_takes_pr_merges_and_squashes(tmp_path):
+    repo = tmp_path / "r"
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    _commit(repo, "a", "Add the base (#1)")   # a squash naming its PR
+    _git(repo, "checkout", "-qb", "feat")
+    _commit(repo, "b")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "feat", "-m", "Merge pull request #2 from someone/feat")
+    ref, commits, bad = prepush.audit(repo, "2000-01-01")
+    assert ref == "main" and len(commits) == 2 and bad == []
+    _commit(repo, "c", "a fix straight on main")
+    _git(repo, "merge", "-q", "--no-ff", "feat", "-m", "Merge branch feat")   # a merge that is no PR's
+    bad = prepush.audit(repo, "2000-01-01")[2]
+    assert [c.subject for c in bad] == ["a fix straight on main"]
+    assert prepush.audit(repo, "", now=datetime(2100, 1, 1, tzinfo=timezone.utc))[1] == []   # 30 days back
+    with pytest.raises(ValueError, match="a day"):
+        prepush.audit(repo, "last week")
+
+
+def test_check_history_runs_the_audit(tmp_path, capsys, monkeypatch):
+    repo = tmp_path / "r"
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    _commit(repo, "a", "Add it (#1)")
+    monkeypatch.chdir(repo)
+    assert cli.main(["check", "--history", "--repo", str(repo), "--since", "2000-01-01"]) == 0
+    assert "each from a pull request" in capsys.readouterr().out
+    _commit(repo, "b", "direct")
+    assert cli.main(["check", "--history", "--repo", str(repo), "--since", "2000-01-01"]) == 1
+    assert "came from no pull request" in capsys.readouterr().out
