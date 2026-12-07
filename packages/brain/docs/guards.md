@@ -887,6 +887,18 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   stages (untracked ones too, but not after `git add -u` or `-p`), each by its path in the repo, so `public.allow`
   matches from a subfolder. Override, the
   owner's: `BRAIN_GUARD_ALLOW=public:commit`.
+- **The boundary at the commit** (`public:boundary`; wi-brain-staged-boundary-check): in a checkout with a
+  `boundary.yaml` at its top (a personal brain, a hub app: `brain boundary`), whatever its remote, a `git commit`
+  is refused when what it records holds a file no rule of `boundary.yaml` classifies, an engine file that gains a
+  denied term of `config.json` `public.deny` (more of it than its version at HEAD, its old path's for a rename; the
+  files under `public.allow` excepted), or an engine file leaving for the target of another; and, when the commit
+  stages `boundary.yaml` itself, its rules' errors. `brain check` reads the same once the file is committed; this
+  check moves the refusal before the commit (a new app met its boundary errors only after committing). It reads what
+  the commit records as the commit guards above do (the index, `-a`, the paths named, an earlier `git add` of the
+  same call, a repo with no commit yet too) and the rules from the `boundary.yaml` the commit records, so the file
+  and its rule pass together. The same check in a terminal: `brain boundary --staged` (exit 1 on a violation); a
+  person who commits from their own terminal can run it from a pre-commit hook, one line in `.git/hooks/pre-commit`:
+  `exec brain boundary --staged`. Override, the owner's: `BRAIN_GUARD_ALLOW=public:boundary`.
 - **The public and secrets checks fail closed** (`public:config`; COMPAT-4, wi-brain-guards-fail-closed; the
   2026-11-04 REVERSAL of the internal-error policy, for these checks only). They refuse every `git commit` and
   `git push`, whatever the repo, while the configuration they read is unexpected, the reason naming the fix:

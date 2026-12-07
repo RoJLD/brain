@@ -156,3 +156,132 @@ def test_cli_boundary(repo, capsys):
     assert json.loads(capsys.readouterr().out)["unclassified"] == ["loose.txt"]
     (repo / boundary.FILE).write_text("v: 1\n", encoding="utf-8")
     assert cli.main(["--root", str(repo), "boundary"]) == 2
+
+
+# --- what a commit records (--staged, wi-brain-staged-boundary-check) ---
+
+def test_staged_a_new_unclassified_file_is_refused(repo, capsys):
+    """A new file no rule classifies fails at the commit, not after it (brain check reads it once committed)."""
+    (repo / "web").mkdir()
+    (repo / "web" / "app.ts").write_text("export const x = 1\n", encoding="utf-8")
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 0   # untracked: not in the commit
+    capsys.readouterr()
+    run_git(repo, "add", "web/app.ts")
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 1
+    out = capsys.readouterr().out
+    assert "boundary.yaml, staged: 1 file(s) the commit records (unclassified 1)" in out
+    assert "error: web/app.ts: no rule of boundary.yaml classifies it" in out and "refused: 1 error(s)" in out
+
+
+def test_staged_a_personal_name_on_the_engine_side_is_refused(repo, capsys):
+    """A new engine file holding the owner's name is refused; the same content classified personal passes."""
+    (repo / "src" / "brain" / "new.py").write_text("# Ada's helper on box1\n", encoding="utf-8")
+    run_git(repo, "add", "src/brain/new.py")
+    data = boundary.staged_report(repo)
+    assert data["denied"] == {"src/brain/new.py": {"Ada": [1, 0], "box1": [1, 0]}}
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 1
+    assert "error: src/brain/new.py: the engine side gains 'Ada' (1, 0 at HEAD), 'box1' (1, 0 at HEAD)" in \
+        capsys.readouterr().out
+    run_git(repo, "rm", "-q", "--cached", "src/brain/new.py")
+    (repo / "notes" / "ada.md").write_text("Ada's notes on box1\n", encoding="utf-8")
+    run_git(repo, "add", "notes/ada.md")
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 0
+    assert "staged: 1 file(s) the commit records (personal 1)" in capsys.readouterr().out
+
+
+def test_staged_reads_the_index_not_the_working_tree(repo):
+    (repo / "src" / "brain" / "new.py").write_text("# Ada\n", encoding="utf-8")
+    run_git(repo, "add", "src/brain/new.py")
+    (repo / "src" / "brain" / "new.py").write_text("# clean\n", encoding="utf-8")   # not staged: the commit has Ada
+    assert boundary.staged_errors(boundary.staged_report(repo))
+    run_git(repo, "add", "src/brain/new.py")
+    assert not boundary.staged_errors(boundary.staged_report(repo))
+
+
+def test_staged_a_clean_stage_passes_and_a_held_term_is_no_rise(repo, capsys):
+    """A change that adds no denied term passes, even in a file that already held some (the ratchet's business)."""
+    (repo / "src" / "brain" / "cli.py").write_text("# Ada's command, run from E:\\Work\\box1\nx = 2\n",
+                                                   encoding="utf-8")
+    (repo / "src" / "brain" / "clean.py").write_text("y = 1\n", encoding="utf-8")
+    run_git(repo, "add", "-A")
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 0
+    out = capsys.readouterr().out
+    assert "staged: 2 file(s) the commit records (engine 2)" in out and out.rstrip().endswith("green")
+    run_git(repo, "commit", "-q", "-m", "x")
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 0   # nothing staged
+    assert "staged: 0 file(s) the commit records\ngreen" in capsys.readouterr().out
+
+
+def test_staged_a_renamed_file_takes_its_new_side(repo, capsys):
+    """A rename is classified by its new path; its denied terms count against its old path's at HEAD."""
+    run_git(repo, "mv", "src/brain/sub/x.py", "src/brain/sub/y.py")   # engine to engine, ada = 1 both: no rise
+    data = boundary.staged_report(repo)
+    assert data["renamed"] == {"src/brain/sub/y.py": "src/brain/sub/x.py"} and not boundary.staged_errors(data)
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 0
+    assert "renamed: src/brain/sub/x.py -> src/brain/sub/y.py" in capsys.readouterr().out
+    (repo / "misc").mkdir()
+    run_git(repo, "mv", "src/brain/sub/y.py", "misc/y.py")
+    assert boundary.staged_report(repo)["unclassified"] == ["misc/y.py"]
+    run_git(repo, "mv", "misc/y.py", "notes/y.py")   # to the personal side: its terms stay private
+    data = boundary.staged_report(repo)
+    assert data["by_side"]["personal"] == ["notes/y.py"] and not boundary.staged_errors(data)
+
+
+def test_staged_a_personal_file_moved_or_reclassified_to_the_engine_side_brings_its_terms(repo):
+    """A personal file's terms at HEAD are no allowance: renamed into the engine side, or its rule turned engine in
+    the same commit, every term it holds counts."""
+    (repo / "notes" / "ada.md").write_text("Ada's notes\n", encoding="utf-8")
+    run_git(repo, "add", "notes/ada.md")
+    run_git(repo, "commit", "-q", "-m", "notes")
+    run_git(repo, "mv", "notes/ada.md", "src/brain/ada.md")
+    assert boundary.staged_report(repo)["denied"] == {"src/brain/ada.md": {"Ada": [1, 0]}}
+    run_git(repo, "mv", "src/brain/ada.md", "notes/ada.md")
+    (repo / "notes" / "ada.md").write_text("Ada's notes, more\n", encoding="utf-8")
+    text = (repo / boundary.FILE).read_text(encoding="utf-8")
+    (repo / boundary.FILE).write_text(text.replace("rules:\n", 'rules:\n  - {glob: "notes/ada.md", side: engine, '
+                                                               'target: "ada.md"}\n'), encoding="utf-8")
+    run_git(repo, "add", "-A")
+    assert boundary.staged_report(repo)["denied"] == {"notes/ada.md": {"Ada": [1, 0]}}
+
+
+def test_staged_in_a_repo_with_no_commit_yet(tmp_path, monkeypatch, capsys):
+    from conftest import git_init
+    repo = git_init(tmp_path / "fresh")
+    (repo / boundary.FILE).write_text(MANIFEST, encoding="utf-8")
+    (repo / config.FILE).write_text(json.dumps({"v": 1, "public": {"deny": {"people": ["Ada"]}}}),
+                                    encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(repo / config.FILE))
+    monkeypatch.delenv("BRAIN_PROJECTS", raising=False)
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 0   # an empty index: the working tree's rules
+    assert "staged: 0 file(s) the commit records, no commit yet" in capsys.readouterr().out
+    (repo / "src" / "brain").mkdir(parents=True)
+    (repo / "src" / "brain" / "a.py").write_text("ada = 1\n", encoding="utf-8")
+    (repo / "top.md").write_text("x\n", encoding="utf-8")
+    run_git(repo, "add", "-A")
+    data = boundary.staged_report(repo)
+    assert not data["head"] and data["unclassified"] == ["top.md"]
+    assert data["denied"] == {"src/brain/a.py": {"Ada": [1, 0]}}
+    assert cli.main(["--root", str(repo), "boundary", "--staged"]) == 1
+    capsys.readouterr()
+
+
+def test_staged_rules_come_from_the_index(repo):
+    """The commit that adds a file and its rule passes; a rule only in the working tree does not count."""
+    (repo / "web").mkdir()
+    (repo / "web" / "app.ts").write_text("x\n", encoding="utf-8")
+    text = (repo / boundary.FILE).read_text(encoding="utf-8") + '  - {glob: "web/**", side: personal}\n'
+    (repo / boundary.FILE).write_text(text, encoding="utf-8")
+    run_git(repo, "add", "web/app.ts")
+    assert boundary.staged_report(repo)["unclassified"] == ["web/app.ts"]
+    run_git(repo, "add", boundary.FILE)
+    data = boundary.staged_report(repo)
+    assert data["unclassified"] == [] and data["errors"] == []
+    (repo / boundary.FILE).write_text(text + '  - {glob: "w/**", side: engine}\n', encoding="utf-8")
+    run_git(repo, "add", boundary.FILE)   # boundary.yaml staged: its rules' errors count
+    assert boundary.staged_report(repo)["errors"] == ["boundary.yaml: engine rule 'w/**' has no target"]
+
+
+def test_name_status_reads_renames_and_copies():
+    raw = b"A\0new.md\0R087\0old.py\0new.py\0C100\0a.py\0b.py\0M\0x y.md\0"
+    assert boundary.name_status(raw) == [("new.md", "new.md"), ("new.py", "old.py"), ("b.py", "a.py"),
+                                         ("x y.md", "x y.md")]

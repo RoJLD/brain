@@ -146,3 +146,75 @@ def test_the_hook_prints_the_warning_as_context_and_records_it(monkeypatch, brai
     assert hso == {"hookEventName": "PreToolUse", "additionalContext": guards.HEREDOC_NOTE}
     (rec,) = [json.loads(x) for f in (brain_home / "ledger").glob("guards-*.jsonl") for x in f.read_text().splitlines()]
     assert (rec["guard"], rec["check"], rec["decision"], rec["session_id"]) == ("heredoc", "backslash", "warned", "s-9")
+
+
+# --- the boundary at the commit (wi-brain-staged-boundary-check) ---
+
+BOUNDARY = """v: 1
+rules:
+  - {glob: "src/**", side: engine, target: "packages/x/src/"}
+  - {glob: "notes/**", side: personal}
+  - {glob: "README.md", side: personal}
+  - {glob: "LICENSE", side: personal}
+  - {glob: "boundary.yaml", side: personal}
+"""
+
+
+@pytest.fixture
+def bounded(pub):
+    """pub's checkout, private, with a boundary.yaml: src/ may leave for a public repo one day, notes/ stays."""
+    run_git(pub, "remote", "set-url", "origin", "https://github.com/acme/private.git")
+    (pub / "boundary.yaml").write_text(BOUNDARY, encoding="utf-8")
+    run_git(pub, "add", "boundary.yaml")
+    run_git(pub, "commit", "-q", "-m", "boundary")
+    return pub
+
+
+def test_a_commit_of_a_file_no_rule_classifies_is_refused(bounded):
+    (bounded / "web").mkdir()
+    (bounded / "web" / "app.ts").write_text("export {}\n", encoding="utf-8")
+    (reason,) = _refused(bounded, "git add web && git commit -m web")
+    assert reason.startswith("git commit refused: web/app.ts: no rule of boundary.yaml classifies it")
+    assert "brain boundary --staged" in reason
+    run_git(bounded, "add", "web")
+    assert _refused(bounded, 'git commit -m "web"')   # staged before the call: the same
+    with open(bounded / "boundary.yaml", "a", encoding="utf-8") as fh:
+        fh.write('  - {glob: "web/**", side: personal}\n')
+    assert not _refused(bounded, "git add boundary.yaml && git commit -m web")   # its rule in the same commit
+
+
+def test_a_commit_of_a_personal_name_on_the_engine_side_is_refused(bounded):
+    (bounded / "src").mkdir()
+    (bounded / "src" / "x.py").write_text("# for Ada\n", encoding="utf-8")
+    (reason,) = _refused(bounded, "git add src/x.py && git commit -m x")
+    assert "src/x.py: the engine side gains 'Ada' (1, 0 at HEAD)" in reason
+    (bounded / "notes").mkdir()
+    (bounded / "notes" / "x.md").write_text("for Ada\n", encoding="utf-8")
+    assert not _refused(bounded, "git add notes/x.md && git commit -m x")   # personal: stays here
+
+
+def test_a_commit_a_reads_the_working_tree(bounded):
+    (bounded / "src").mkdir()
+    (bounded / "src" / "x.py").write_text("x = 1\n", encoding="utf-8")
+    run_git(bounded, "add", "src/x.py")
+    run_git(bounded, "commit", "-q", "-m", "x")
+    (bounded / "src" / "x.py").write_text("x = 1  # Ada\n", encoding="utf-8")
+    assert _refused(bounded, 'git commit -am "x"')
+    assert not _refused(bounded, 'git commit -m "x"')   # the index holds no change
+    (bounded / "notes").mkdir()
+    run_git(bounded, "mv", "src/x.py", "notes/x.py")
+    assert not _refused(bounded, 'git commit -am "moved"')   # renamed to the personal side
+
+
+def test_a_repo_without_boundary_commits_freely_and_a_first_commit_is_judged(tmp_path, pub):
+    (pub / "web").mkdir()
+    (pub / "web" / "app.ts").write_text("x\n", encoding="utf-8")
+    assert not _refused(pub, "git add web && git commit -m web")   # no boundary.yaml: nothing to classify by
+    from conftest import git_init
+    fresh = git_init(tmp_path / "fresh")
+    (fresh / "boundary.yaml").write_text(BOUNDARY, encoding="utf-8")
+    (fresh / "top.md").write_text("x\n", encoding="utf-8")
+    (reason,) = _refused(fresh, "git add -A && git commit -m first")
+    assert "top.md: no rule of boundary.yaml classifies it" in reason
+    (fresh / "top.md").unlink()
+    assert not _refused(fresh, "git add -A && git commit -m first")

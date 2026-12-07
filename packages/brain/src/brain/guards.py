@@ -101,7 +101,9 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   the push is told to split them: the guard judges the whole call before its first part runs. Its ``commit`` check
   runs brain.public's line checks (the denied terms outside public.allow, e-mail addresses and home folders,
   public.patterns) on what a git commit records in a checkout whose remote is a public repo, so the owner's name in a
-  test's data is refused at the commit, not at the push (the lesson les-brain-owner-name-in-fixtures). Its ``config``
+  test's data is refused at the commit, not at the push (the lesson les-brain-owner-name-in-fixtures). Its
+  ``boundary`` check (wi-brain-staged-boundary-check) refuses, in a checkout with a boundary.yaml, a git commit that
+  records a file no rule classifies or an engine file gaining a denied term (brain.boundary's staged report). Its ``config``
   check makes the public and secrets checks fail closed (COMPAT-4, wi-brain-guards-fail-closed): every git commit and
   git push is refused while the configuration they read is unexpected (brain.config.unexpected: config.json
   unreadable, not an object, ``public`` not an object, a ``v`` above the known one, $BRAIN_CONFIG naming no file, or
@@ -142,7 +144,7 @@ guard:check pair (owner:installer, power:cluster) or ``all``, in Claude Code's o
 cannot set; the call passes and the ledger records it. Refusals and overrides go to
 ``<BRAIN_HOME>/ledger/guards-<month>.jsonl`` when the ledger exists (a request for the owner creates it), with the
 check that refused (edit, git, shell-write, an owner category, machine, node, wake, cluster, bot, download, plugin,
-skills, attribution, secrets, markers, public, commit, config, name, content, repo; backslash for the heredoc
+skills, attribution, secrets, markers, public, commit, boundary, config, name, content, repo; backslash for the heredoc
 warning).
 
 An internal error (T29, wi-brain-guard-error-fail-closed) goes to ``ledger/errors.log`` and refuses what the floor and
@@ -4080,6 +4082,48 @@ def check_public_commit(cmds: list[tuple[list[str], str]]) -> str | None:
     return None
 
 
+# --- the boundary of what a commit records (wi-brain-staged-boundary-check) ---------------------------------------
+
+def commit_boundary(repo: str, specs: list[str], every_tracked: bool,
+                    untracked: list[str] | None = None) -> list[str]:
+    """The boundary errors (brain.boundary's staged report) of what a commit in ``repo`` would record, in a checkout
+    with a boundary.yaml at its top: the index, plus ``specs`` (paths a git add before it stages, or the commit
+    names) or every tracked change (commit -a), and the untracked files a git add stages (``untracked``: its paths;
+    default ``specs``), those read from the working tree. [] in any other folder, and before the git init."""
+    from . import boundary   # here: only a commit in a repo with a boundary.yaml pays for it
+    untracked = specs if untracked is None else untracked
+    if not _is_worktree(repo):
+        return []
+    top = _git_out(repo, "rev-parse", "--show-toplevel", strict=True).strip()
+    if not os.path.isfile(os.path.join(top, boundary.FILE)) and \
+            not _git_out(top, "ls-files", "--", boundary.FILE, strict=True).strip():
+        return []
+    worktree: list[tuple[str, str]] = []
+    if specs or every_tracked:   # the working tree's changes: against HEAD, or before the first commit the index
+        base = ["HEAD"] if boundary.has_head(Path(top)) else []
+        worktree += boundary.name_status(_git_out(repo, "diff", "--name-status", "-z", "-M", "--no-ext-diff",
+                                                  f"--diff-filter={boundary.STAGED_FILTER}", *base, "--", *specs,
+                                                  strict=True))
+    if untracked:
+        worktree += [(n, n) for n in _git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z",
+                                              "--", *untracked, strict=True).split("\0") if n]
+    try:
+        return boundary.staged_errors(boundary.staged_report(Path(top), worktree=worktree))
+    except boundary.BoundaryError as exc:
+        return [str(exc)]
+
+
+def check_boundary(cmds: list[tuple[list[str], str]]) -> str | None:
+    for c in _commits(cmds):
+        hits = commit_boundary(c.repo, c.specs, c.every, c.untracked)
+        if hits:
+            more = f" and {len(hits) - 1} more" if len(hits) > 1 else ""
+            return (f"{c.what} refused: {hits[0]}{more}; boundary.yaml gives every file the commit records a side "
+                    "(brain boundary --staged lists them): add the file's rule to boundary.yaml in the same commit, "
+                    "or leave the file out")
+    return None
+
+
 # --- heredocs with a doubled backslash (a warning; the lesson les-brain-heredoc-backslashes) ----------------------
 
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
@@ -4856,6 +4900,7 @@ def refusals(payload: dict, strict: bool = False):
                ("markers", "markers", lambda: check_markers(cmds)),
                ("public", "public", lambda: check_public(cmds)),
                ("public", "commit", lambda: check_public_commit(cmds)),
+               ("public", "boundary", lambda: check_boundary(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
