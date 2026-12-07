@@ -1,0 +1,12 @@
+# The ci group's input (brain.depslock.inputs), generated from pyproject.toml and
+# packages/brain/pyproject.toml by installer/deps_lock.py --refresh: never edited by hand.
+networkx>=3.2
+psutil>=5.9
+pytest>=8
+pytest-cov>=5
+pytest-xdist>=3.5
+pyyaml>=6
+ruff
+setuptools>=77
+textual>=1.0
+tomli>=2; python_version < '3.11'

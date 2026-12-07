@@ -60,6 +60,17 @@ py -3 -m venv "$HOME\.brain\venv"
 
 Add `"brain[tui] @ ..."` for the cockpit's full-screen app (Textual); without it, `brain tui` draws a text view.
 
+From v0.9.0 on, a tag carries its dependency lock (`packages/brain/locks`: every package pinned with the sha256 of
+each of its files), and the installer and `brain update` install from it: pip refuses a file the lock does not hold.
+By hand, from a clone of the tag (the folder `$HOME\brain-engine` above, at `vX.Y.Z`):
+
+```powershell
+$py = "$HOME\.brain\venv\Scripts\python.exe"; $tag = "vX.Y.Z"; $locks = "$HOME\brain-engine\packages\brain\locks"
+& $py -m pip install --require-hashes -r "$locks\base.txt"     # then the same with tui.txt for the cockpit's app
+& $py -m pip install --no-deps --no-build-isolation "research-graph @ git+https://github.com/RoJLD/brain.git@$tag" "brain @ git+https://github.com/RoJLD/brain.git@$tag#subdirectory=packages/brain"
+& $py -m pip check
+```
+
 The Claude Code hooks look for the engine's Python in `%USERPROFILE%\.brain\venv`. If you install it anywhere else,
 set the user variable `BRAIN_PYTHON` to that venv's `python.exe`: otherwise the hooks pick a Python that has no
 brain, and the guards let every call through.
@@ -277,6 +288,13 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   `brain identity allowed-signers --write` generates from those keys. With no key to check against they say so and
   install anyway; `config.json` `engine.verify_tags: true` makes them refuse a tag they cannot verify
   ([`packages/brain/docs/identity.md`](../packages/brain/docs/identity.md), « Signed releases »).
+- **The dependencies by hash** (from v0.9.0): the installer and `brain update` read the tag's lock
+  (`packages/brain/locks`, at the commit the signature verified), install it with `pip install --require-hashes`,
+  then the engine from git with `--no-deps --no-build-isolation`, then run `pip check`; they say
+  `lock     vX.Y.Z: dependencies by hash ...`. A tag before v0.9.0 has no lock: it installs as before, said
+  `lock     unlocked`. From v0.9.0 on, a tag whose lock is missing or cannot be read is refused, whatever
+  `engine.verify_tags` says. `-Engine` (a local checkout) installs what it names, unlocked. An engine before v0.9.0
+  runs `brain update` with its own code: the update to v0.9.0 itself is not locked, the ones after it are.
 - **Upgrade through your brain's installer**, when your brain has one and declares it (`config.json` `engine`
   `installer`, say `"install.ps1"`): after the PR that moves `engine.pin`, the cockpit's title bar reads « brain X ·
   pin vY: -Apply » and `u` shows that installer's plan, then runs `-Apply` on `y` in a new window, once the cockpit

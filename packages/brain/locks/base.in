@@ -1,0 +1,6 @@
+# The base group's input (brain.depslock.inputs), generated from pyproject.toml and
+# packages/brain/pyproject.toml by installer/deps_lock.py --refresh: never edited by hand.
+networkx>=3.2
+pyyaml>=6
+setuptools>=77
+tomli>=2; python_version < '3.11'
