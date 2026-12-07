@@ -553,3 +553,10 @@ def test_brain_claim_renew_with_no_item_renews_this_sessions_claims_only(remote,
     assert [c["item"] for c in json.loads(capsys.readouterr().out)["claims"]] == ["wi-a"]
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     assert cli.main([*root, "claim", "--release"]) == 1 and "name the items" in capsys.readouterr().err
+
+
+def test_a_create_that_finds_the_very_same_commit_there_is_no_creation(remote, monkeypatch):
+    a, _, _ = remote
+    monkeypatch.setattr(claims, "_now", lambda: T0)   # one second, one payload: the same commit sha
+    c = claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)[0]
+    assert claims._push(a, c.ref, c.sha, "") == "already exists (up to date)"

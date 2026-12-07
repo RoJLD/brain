@@ -298,6 +298,8 @@ def _push(st: Store, ref: str, new: str, expect: str) -> str:
     spec = f"{new}:{ref}" if new else f":{ref}"
     r = git(st.repo, "push", "--porcelain", f"--force-with-lease={ref}:{expect}", st.remote, spec)
     mine = _status_line(r.stdout, ref)
+    if mine.startswith("=") and new and not expect:   # the very same claim commit (one second, one payload)
+        return "already exists (up to date)"            # is there already: not created by this push
     if mine.startswith("!"):
         why = (mine.split("\t") + ["rejected"])[2].strip() or "rejected"
         # the server's ref transaction refusing the old value is a lost race too (two pushes at once)
