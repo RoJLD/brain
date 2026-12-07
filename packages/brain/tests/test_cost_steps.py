@@ -95,6 +95,20 @@ def test_a_group_table_s_rows_their_extra_and_the_top():
     assert "workflow, 2 run(s)  sonnet-x 3  (map sonnet: 1 off, 1 unknown)" in text
 
 
+def test_a_session_row_and_a_day_row():
+    sess = {"key": "abcd1234", "total": 2.0, "share": 0.5, "project": "demo-project-long", "cls": "standard-ish",
+            "peak": 300_000, "budget": 400_000, "active_s": 5400, "parent": "p1", "items": ["wi-a", "wi-b", "wi-c"],
+            "title": "T"}
+    day = {"key": "2026-11-01", "total": 2.0, "share": 1.0, "sessions": 3, "messages": 40, "output": 12_000,
+           "top": "demo"}
+    lines = cost.render_report(_rep({"session": [sess, {**sess, "key": "efgh5678", "parent": "", "items": [],
+                                                       "budget": None}], "day": [day]}))
+    rows = [x for x in lines if x.startswith(("  abcd", "  efgh", "  2026"))]
+    assert rows == ["  abcd1234     $2.00  50%  demo-project standard-  300k/400k   1.5 h  <p1 wi-a,wi-b T",
+                    "  efgh5678     $2.00  50%  demo-project standard-  300k        1.5 h  T",
+                    "  2026-11-01     $2.00 100%    3 sess     40 msg  out   12k  top demo"]
+
+
 def test_brain_cost_keeps_the_names_it_moved():
     from brain import usage_tables, usage_text
 
