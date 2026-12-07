@@ -18,6 +18,11 @@ and saying which:
 6. **sessions**: the open sessions of this machine named, to restart by the owner (a notice: nothing is restarted
    or sent; a session index that cannot be read is said).
 
+On Windows the apply runs from the launcher the installer swaps (``<BRAIN_HOME>/bin/brain.exe``), which an engine
+held open while it ran until brain/__init__.py dropped it from ``sys.path`` (wi-brain-release-apply-launcher-swap):
+the installer then failed at its link step. An older engine's apply still holds it; the installer then leaves the new
+launcher beside it (Set-Launcher's ``pending``, not a failure: the one in place runs the same venv) for its next run.
+
 Every captured call is bounded, its process tree stopped at the deadline (brain.engineclone.bounded). A brain
 without an installer of its own is refused (``brain update`` is its one gesture). An owner gesture (brain.gestures,
 category release: never queued, the installer needs the owner's terminal): refused in an agent's session after the
