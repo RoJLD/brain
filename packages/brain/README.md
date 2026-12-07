@@ -2606,7 +2606,12 @@ or a command catches becomes an error event in `error-<yyyy-mm>.jsonl` (its exce
 hooks' blocking time per week and the errors caught; `brain alerts` raises a hook or a command that caught the same
 exception 3 times in 24 hours, and a hook Claude Code killed at its timeout in 24 hours (`hook-timeout:<script>`,
 from the transcripts' `hook_cancelled` entries: a killed hook writes no event; error for a guard and inject-rules,
-warn otherwise), on the brain's own project. `BRAIN_SELFTIME=0` turns it off.
+warn otherwise), on the brain's own project. `BRAIN_SELFTIME=0` turns it off. Since the release after 0.8.0 a
+Python run's exec event also says who ran it and what it cost (`wi-brain-exec-event-enrich`), read once at its end:
+`session_id` (the agent session's, `CLAUDE_CODE_SESSION_ID`), `ppid`, `cpu_time_s` (the process's own CPU seconds,
+its children not counted) and `peak_rss_mb` (its peak resident memory, MiB); each is optional, left out when it
+cannot be read and read as unknown when missing, never as 0 (the bash fast paths and older engines write none). The
+read costs ~12 ms on Windows (ctypes' first import), counted in a hook's `usage` step and outside `duration_s`.
 
 **Hook timeouts** are sized for a loaded machine (`hooks.json`, measured 2026-11-27: 308 kills in the transcripts, the
 SessionStart hooks killed together when a start ran beside `brain check` and `brain tidy`): 30 s for every guard
