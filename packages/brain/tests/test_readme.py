@@ -276,3 +276,33 @@ def test_the_format_fixtures_read_tolerant_and_strict(monkeypatch):
     assert schema.schema_errors("readme", {**older, "v": 2})[0].startswith("readme: v2 is written by brain >")
     monkeypatch.setenv("BRAIN_STRICT", "0")
     assert readme.spec_errors(newer) == []   # an owner's file read by an older engine: nothing refused
+
+
+def test_sync_writes_the_roots_generated_readme_and_never_a_hand_written_one(tmp_path, monkeypatch, capsys):
+    """brain sync (so the one writer, brain views --write) keeps an opted-in root's README the render: its facts move
+    with the graph, and the default branch's check holds it fresh. A hand-written README is kept (its first render is
+    docs render --write --force); a readme.yaml that breaks its schema writes nothing; no readme.yaml, nothing read."""
+    root, store = _lab(tmp_path, monkeypatch)
+    (root / "README.md").write_text("# Lab\n\nWritten by hand.\n", encoding="utf-8")
+    assert cli.main(["sync", "--offline"]) == 0
+    assert "README.md exists and is not generated" in capsys.readouterr().out
+    assert (root / "README.md").read_text(encoding="utf-8") == "# Lab\n\nWritten by hand.\n"
+    assert cli.main(["docs", "render", "--write", "--force"]) == 0
+    features.set_feature(store, "feat-lab-cold", ["status=have"])   # a feature moves: the README is stale
+    assert cli.main(["docs", "check"]) == 1
+    capsys.readouterr()
+    assert cli.main(["sync", "--offline"]) == 0
+    assert "view: README.md written (from readme.yaml)" in capsys.readouterr().out
+    assert cli.main(["docs", "check"]) == 0
+    assert "**3 features: 2 have" in (root / "README.md").read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["sync", "--offline"]) == 0
+    assert "README.md" not in capsys.readouterr().out   # unchanged: nothing said
+    before = (root / "README.md").read_text(encoding="utf-8")
+    (root / "readme.yaml").write_text("v: 1\ntitle: Lab\n", encoding="utf-8")   # what, why and start missing
+    assert cli.main(["sync", "--offline"]) == 0
+    assert "readme.yaml breaks its schema: README.md not written" in capsys.readouterr().out
+    assert (root / "README.md").read_text(encoding="utf-8") == before
+    (root / "readme.yaml").unlink()
+    assert cli.main(["sync", "--offline"]) == 0
+    assert "README" not in capsys.readouterr().out and (root / "README.md").read_text(encoding="utf-8") == before
