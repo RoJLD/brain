@@ -12,13 +12,17 @@ Where each value comes from, the first that gives one:
             else ``claude-code`` (the one harness whose transcripts the engine reads today; another harness's reader
             comes with its adapter).
   account   what the session captured; in the Stop hook, ``BRAIN_ACCOUNT`` (an alias, for an owner who runs two
-            accounts on one machine); else the entry of config.json ``usage.accounts`` in force on the session's
+            accounts on one machine); the seat (brain.seat: the one ``BRAIN_SEAT`` picks in the Stop hook, else this
+            machine's default seat, from machine.json's ``seats``); else the entry of config.json ``usage.accounts``
+            in force on the session's
             day (the latest ``since`` on or before it; an entry that names the session's harness first). The day is
             the UTC date the session started (YYYY-MM-DD): a switch of account within a day is told by
             ``BRAIN_ACCOUNT``; without it the day takes the entry whose ``since`` is that day, the sessions before
             the switch included.
-  plan      what the session captured; the account's ``plan``; else config.json ``usage.plans`` (the plan in force
-            that day) when the owner set it.
+  plan      what the session captured; the account's ``plan`` (config.json's, else its seat's); else config.json
+            ``usage.plans`` (the plan in force that day) when the owner set it.
+  seat      what the session captured; else ``<machine>/<harness>/<account>`` with this machine's name, when the
+            account is known (an old row reads as this machine's default seat).
 
 ``brain usage`` and ``brain status`` read the same order for a token-ledger row (:func:`of_row`): the row's own
 fields, then what the session's snapshot captured, then config.json and the model.
@@ -150,16 +154,47 @@ def _plan_on(day: str, cfg_usage) -> str:
     return usage.plan_of(day, plans) if plans and day else ""
 
 
-def _fill(given: Mapping, model: str, day: str, cfg_usage, accts: list[dict], env: Mapping | None = None) -> dict:
-    """{provider, harness, account, plan}, '' where unknown: what ``given`` holds (a snapshot's, a row's own fields)
-    first, then ``env``, the account in force, the model's id."""
+def _fill(given: Mapping, model: str, day: str, cfg_usage, accts: list[dict], env: Mapping | None = None,
+          seats: list | None = None) -> dict:
+    """{provider, harness, account, plan, seat}, '' where unknown: what ``given`` holds (a snapshot's, a row's own
+    fields) first, then ``env``, the seat (``BRAIN_SEAT``'s in ``env``, else this machine's default: brain.seat),
+    the account in force, the model's id."""
+    from . import seat
+
     h = _name(given.get("harness")) or HARNESS
-    alias = safe_alias(given.get("account")) or (safe_alias(env.get(ACCOUNT_ENV)) if env else "")
-    acct = account_on(day, accts, h, alias)
+    st = seat.current(env, h, seats)[0]
+    acct = account_on(day, accts, h, _alias(given, env, st))
+    alias = acct.get("alias") or ""
+    mine = st if st and st.account == alias else None   # the seat's provider and plan, for its account
     return {"provider": _name(given.get("provider")) or provider_from_env(env) or acct.get("provider")
-            or provider_from_model(model),
-            "harness": h, "account": acct.get("alias") or "",
-            "plan": _plan(given.get("plan")) or _plan(acct.get("plan")) or _plan(_plan_on(day, cfg_usage))}
+            or _provider_of(mine, model),
+            "harness": h, "account": alias,
+            "plan": _plan(given.get("plan")) or _plan(acct.get("plan")) or _plan_of(mine, day, cfg_usage),
+            "seat": _seat_of(given, h, alias)}
+
+
+def _alias(given: Mapping, env: Mapping | None, st) -> str:
+    """The account's alias: the given one, else ``BRAIN_ACCOUNT`` in ``env``, else the seat's; '' for none."""
+    by_env = safe_alias(env.get(ACCOUNT_ENV)) if env else ""
+    return safe_alias(given.get("account")) or by_env or (st.account if st else "")
+
+
+def _provider_of(mine, model: str) -> str:
+    return (mine.provider if mine else "") or provider_from_model(model)
+
+
+def _plan_of(mine, day: str, cfg_usage) -> str:
+    return (mine.plan if mine else "") or _plan(_plan_on(day, cfg_usage))
+
+
+def _seat_of(given: Mapping, harness: str, alias: str) -> str:
+    """The given seat when it is one, else ``<this machine>/<harness>/<alias>`` ('' without an alias)."""
+    from . import machine, seat
+
+    own = given.get("seat")
+    if isinstance(own, str) and seat.SEAT_RE.fullmatch(own):
+        return own
+    return seat.text(machine.name(), harness, alias)
 
 
 def resolve(model: str, day: str, cfg_usage=None, env: Mapping | None = None, captured: Mapping | None = None,
@@ -185,8 +220,12 @@ def captured(session_id: str) -> dict:
         return {}
     if not isinstance(data, dict):
         return {}
+    from . import seat
+
+    own = data.get("seat")
     out = {"provider": _name(data.get("provider")), "harness": _name(data.get("harness")) or _name(data.get("tool")),
-           "account": safe_alias(data.get("account")), "plan": _plan(data.get("plan"))}
+           "account": safe_alias(data.get("account")), "plan": _plan(data.get("plan")),
+           "seat": own if isinstance(own, str) and seat.SEAT_RE.fullmatch(own) else ""}
     return {k: v for k, v in out.items() if v}
 
 
@@ -211,22 +250,30 @@ def _own(row: Mapping) -> dict:
     out["harness"] = out["harness"] or _name(row.get("tool"))
     out["plan"] = "" if _absent(row.get("plan")) else _plan(row.get("plan"))
     out["account"] = "" if _absent(row.get("account")) else row.get("account")
+    from . import seat
+
+    own_seat = row.get("seat")
+    out["seat"] = own_seat if isinstance(own_seat, str) and seat.SEAT_RE.fullmatch(own_seat) else ""
     return {k: v for k, v in out.items() if v}
 
 
-def of_row(row: Mapping, cfg_usage=None, accts: list[dict] | None = None, snapshot: Mapping | None = None) -> dict:
-    """{provider, harness, account, plan} of a token-ledger row (brain.usage) or a session record, read at report
-    time: its own fields first (a newer scanner's, another harness's adapter), then ``snapshot``, what the session's
-    Stop hook captured (:func:`captured`: its environment's provider and account), then what config.json, its model
-    and its day give; every key set (``(none)`` when unknown, ``(masked)`` for an account that is not an alias).
-    Idempotent: a row it annotated reads the same again."""
+def of_row(row: Mapping, cfg_usage=None, accts: list[dict] | None = None, snapshot: Mapping | None = None,
+           seats: list | None = None) -> dict:
+    """{provider, harness, account, plan, seat} of a token-ledger row (brain.usage) or a session record, read at
+    report time: its own fields first (a newer scanner's, another harness's adapter), then ``snapshot``, what the
+    session's Stop hook captured (:func:`captured`: its environment's provider, account and seat), then this
+    machine's default seat (an old row, from before seats: brain.seat; ``seats`` its declared seats, read once by
+    the caller), then what config.json, its model and its day give; every key set (``(none)`` when unknown,
+    ``(masked)`` for an account that is not an alias, its seat then ``(none)``). Idempotent: a row it annotated
+    reads the same again."""
     accts = accounts(cfg_usage) if accts is None else accts
     own = _own(row)
     masked = row.get("account") == MASKED or bool(own.get("account") and not safe_alias(own["account"]))
     given = {**(snapshot or {}), **own}
     if masked:   # never shown, nor taken for the day's account
         given.pop("account", None)
-    out = _fill(given, _model_of(row), str(row.get("start") or "")[:10], cfg_usage, accts)
+        given.pop("seat", None)
+    out = _fill(given, _model_of(row), str(row.get("start") or "")[:10], cfg_usage, accts, seats=seats)
     if masked:
-        out.update(account=MASKED, plan=own.get("plan", ""))
-    return {k: out[k] or NONE for k in FIELDS}
+        out.update(account=MASKED, plan=own.get("plan", ""), seat="")
+    return {k: out[k] or NONE for k in (*FIELDS, "seat")}

@@ -468,6 +468,12 @@ def _provenance(stats: transcript.SessionStats) -> dict:
     if os.environ.get(provenance.ACCOUNT_ENV) and not provenance.safe_alias(os.environ[provenance.ACCOUNT_ENV]):
         _log_line("stop", f"{provenance.ACCOUNT_ENV} is not an alias (letters, digits, '.', '-', '_'; never an e-mail "
                           "address or an account id): ignored, the session record takes config.json's account")
+    if os.environ.get("BRAIN_SEAT"):
+        from . import seat
+
+        if seat.current(os.environ)[0] is None:   # said without the value: an address put there is never logged
+            _log_line("stop", "BRAIN_SEAT picks no seat of this machine (brain seat lists them): the session record "
+                              "takes no seat")
     return prov
 
 

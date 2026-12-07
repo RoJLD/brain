@@ -14,6 +14,7 @@
     "harness": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])", "description": "The tool that ran the session: claude-code, cursor... It takes over tool, which readers use when it is absent."},
     "account": {"type": "string", "pattern": "^(?![\\s\\S]*[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12})[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?![\\s\\S])", "description": "The alias of the account the session ran on (config.json usage.accounts, or BRAIN_ACCOUNT): never an e-mail address, never an account id."},
     "plan": {"type": "string", "pattern": "^(?![\\s\\S]*[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12})[^@\\n\\r]{1,40}(?![\\s\\S])", "description": "The account's plan, a label (config.json usage.accounts, else usage.plans)."},
+    "seat": {"type": "string", "pattern": "^[a-z0-9-]{1,40}/[a-z0-9][a-z0-9-]{0,39}/(?![\\s\\S]*[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12})[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?![\\s\\S])", "description": "Where the session ran, <machine>/<harness>/<account> (brain.seat: the seat BRAIN_SEAT picks, else the machine's default seat in machine.json seats); absent on a record from before seats, which reads as its machine's default seat."},
     "session_id": {"type": "string", "minLength": 1},
     "status": {"enum": ["open", "closed"]},
     "title": {"type": "string", "description": "The session's title (custom-title in the transcript)."},
