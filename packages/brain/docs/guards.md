@@ -139,7 +139,7 @@ programs' above); each command keeps its own check.
 
 The few rules no level overrides (`brain.floor`, the owner's R21): a line of the owner's rules (config.json `rules`)
 that carries `<!-- lock -->` or `<!-- lock: ID -->` (the decision that locked it) is locked; Markdown shows nothing of
-the marker (the lock's ID is ASCII letters, digits, `_`, `.` and `-`). The guard holds them with three refusals,
+the marker (the lock's ID is ASCII letters, digits, `_`, `.` and `-`). The guard holds them with four refusals,
 guard `floor`:
 
 - `main`: a `git push` that writes `main` or `master`, read as git reads it: a refspec's destination (`HEAD:main`,
@@ -152,6 +152,14 @@ guard `floor`:
 - `force`: a forced push: `--force`, `--force-with-lease`, `--force-if-includes`, `--mirror` or any prefix git takes
   of them (`--force-w`, `--mirr`), `f` in a group of short options (`-uf`, `-4f`; not after `o`, whose value is
   attached: `-oforce` is a push option), a refspec starting with `+`;
+- `claims` (OW-3, wi-brain-claims): a `git push` that writes under `refs/claims/`: a refspec's destination
+  (`x:refs/claims/lab/wi-a`, `x:claims/lab/wi-a`, which git matches to the remote's `refs/claims/`), a deletion
+  (`:refs/claims/...`, `--delete refs/claims/...`), a pattern whose destination covers it (`refs/claims/*`,
+  `refs/*`, `refs/c*`, with `--prune` or not), and a `gh api` write (`-X DELETE`, `PATCH`, a field) of a
+  `git/refs/claims` ref. Only `brain claim` writes there, each write a compare-and-swap no session types
+  (`brain.claims`; the README, « Claims »). A bare `claims/x` counts: git resolves it to `refs/claims/x` before a
+  branch of that name. A push that breaks `main` or `force` and `claims` at once is one check, `main+claims` or
+  `force+claims`: lifting one of them never lets the other through (`refs/*:refs/*` writes main too);
 - `config`: what would lift the floor: an edit or a shell write of the config.json the guard reads, or of the pointer
   that finds it (`<BRAIN_HOME>/personal.json`), and a variable that chooses that file (`BRAIN_CONFIG`,
   `CLAUDE_BRAIN_DIR`, `BRAIN_PERSONAL`, `BRAIN_HOME`) set for later sessions (`setx`, the registry, Claude Code's
@@ -160,7 +168,7 @@ guard `floor`:
 
 The third line of the floor, no secret in a commit, is the secrets guard's already. They run under config.json
 `floor.refuse: true` (off by default: refusals 0.5.1 adds) or `floor.only: true`; `BRAIN_GUARD_ALLOW=floor` (or
-`floor:main`, `floor:force`, `floor:config`) lifts them, the owner's. git is asked only what a push needs: the branch
+`floor:main`, `floor:force`, `floor:claims`, `floor:config`) lifts them, the owner's. git is asked only what a push needs: the branch
 checked out for `HEAD`, `@` or no refspec, the configuration for no refspec; config.json is read once per call.
 
 **Where the floor is read** (`brain.floor.effective`, review rounds 6 and 7): with no lock, from config.json (a file
