@@ -1180,6 +1180,16 @@ by band, then the owner's order and the score; or by the score alone across the 
 `brain tui --sort queue:score`) and the morning batches (`brain decision batch --zen`: the band now always in the session). A denied tool call
 expires once every session it was refused in is archived or gone in the Claude desktop app.
 
+`brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
+the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that
+two projects putting the same command to the owner on one day (the guard's « Ada's alone (install): install.ps1
+-Apply », by `--guard` or by the hint's `--title`) never share an id, which the registry's check (`brain check --all`)
+refuses. A name that would be ambiguous, the start of another registered name or started by one (`lab` and
+`lab-notes`: « Notes: x » asked in the one and « x » in the other would read alike), gets the name and a short hash
+of it (`lab-3953f9`); a folder outside the registry, whose name two folders may share, its name and a short hash of
+its path. `--slug S` names the id as given (`ddr-<date>-S`). The ids written before are kept as they are: a DDR is an
+append-only record (`wi-brain-guard-ddr-id-scope`).
+
 The views name the owner by `identity.display_name` (else `identity.owner`): the queue's title is « Ada's queue », or
 « File d'Ada » with `"lang": "fr"` in `<BRAIN_HOME>/tui.json`'s settings (or `$BRAIN_LANG`), and « My queue » when no
 one is named; `settings.titles` there gives any panel a free title (the settings tab edits both). `identity.owner` stays the id `--by` writes and the

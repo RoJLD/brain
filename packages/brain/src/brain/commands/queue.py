@@ -48,12 +48,13 @@ def cmd_queue(args, root: Path) -> int:
     sub = getattr(args, "queue_cmd", None)
     try:
         if sub == "add":
+            proj = _project(args, root)
             ddr, out, note = queue.add(
                 root, kind=args.add_kind, title=args.title or "", what=_text(args.what), at=args.at or _now(),
                 context=_text(args.context), blocks=args.blocks or "", items=args.item, specs=args.spec,
-                blocking=args.blocking, due=args.due or "", minutes=args.minutes, project=_project(args, root).name,
+                blocking=args.blocking, due=args.due or "", minutes=args.minutes, project=proj.name,
                 session=args.session or "", slug=args.slug or "", command=args.command or "", cwd=args.cwd or "",
-                dry_run=args.dry_run, guard=args.guard or "")
+                dry_run=args.dry_run, guard=args.guard or "", scope=queue.id_scope(proj, root, projects.load(root)))
             if note:
                 print(f"brain: {note}", file=sys.stderr)
             if out is None:
@@ -183,7 +184,8 @@ def register(sub, ctx) -> None:
     qa.add_argument("--due", help="YYYY-MM-DD: a stated deadline (it weighs above the count of what it unblocks)")
     qa.add_argument("--minutes", type=int, help=f"{who}'s effort in minutes (default 5 for an action, 1 for a "
                                                 "permission)")
-    qa.add_argument("--slug", help="id slug (default: from the title)")
+    qa.add_argument("--slug", help="id slug, as given (default: the project, then the title's slug, so that two "
+                                   "projects asking the same title on one day get two ids)")
     qa.add_argument("--session", help="the asking session's id")
     qa.add_argument("--command", help=f"an action's exact command, brain ... or install.ps1 ...: what {who}'s Apply "
                                       "shows and runs (brain queue apply ID, the cockpit's A)")

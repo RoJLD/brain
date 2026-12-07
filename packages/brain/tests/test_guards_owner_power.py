@@ -901,6 +901,10 @@ def test_cli_queue_add_guard(owner, tmp_path, brain_home, capsys):
     _, ddr = decisions.find(root, "keys")
     assert ddr["guard"] == ref and ddr["question"] == "gh secret set KEY --body x"
     assert ddr["links"]["items"] == ["wi-brain-x"]
+    # the ref's path passes the same door as the hint's --title: its id carries the folder's scope, outside the
+    # registry its name and a short hash (wi-brain-guard-ddr-id-scope)
+    scope = queue.id_scope(projects.for_root(root), root)
+    assert scope.startswith("brainrepo-") and ddr["id"].endswith(f"-{scope}-ada-s-alone-keys-gh-secret-set")
     assert cli.main(["--root", str(root), "queue", "add", "--kind", "action"]) == 1
     assert "--title and --what, or --guard" in capsys.readouterr().err
 
