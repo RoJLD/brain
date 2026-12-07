@@ -425,3 +425,56 @@ def test_workflow_working_directories_bare_runners_and_a_doc_naming_a_folder_fro
                     (w + "bare", t + "pkg/tests/x.Tests.ps1")}
     assert edges[("skill-close", "doc:demo:plugins/core/README.md::core")] == "documented_in"
     assert edges[(t + "pkg/tests/unit", t + "pkg/tests")] == "part_of"
+
+
+NAMED = """\
+- {id: wi-bench, type: WorkItem, status: todo, title: "bench"}
+- {id: wi-flows, type: WorkItem, status: todo, title: "flows"}
+- {id: "code:demo:docs/trials/t/bench.py", type: CodeRef, status: active, title: "the trial's bench"}
+- {id: "code:demo:.claude/workflows/review.js", type: CodeRef, status: active, title: "a saved workflow"}
+"""
+NAMED_FILES = {
+    "notes/graph/schema.yaml": SCHEMA, "notes/graph/nodes/work.yaml": NAMED,
+    "notes/graph/edges/work.yaml": '- {from: wi-bench, to: "code:demo:docs/trials/t/bench.py", type: implemented_by}\n'
+                                   '- {from: wi-flows, to: "code:demo:.claude/workflows/review.js", '
+                                   'type: implemented_by}\n',
+    "docs/trials/t/bench.py": "def verify():\n    return []\n",
+    ".claude/workflows/review.js": "export const meta = {name: 'review'}\n",
+    "tests/test_bench.py": 'import importlib.util\nfrom pathlib import Path\n\nTRIAL = Path("docs/trials/t")\n\n\n'
+                           "def test_seal():\n"
+                           '    spec = importlib.util.spec_from_file_location("b", TRIAL / "bench.py")\n'
+                           "    assert spec\n",
+    "tests/test_flows.py": 'import subprocess\n\nHARNESS = "tests/flows/harness.mjs"\nFLOWS = ("review.js",)\n\n\n'
+                           "def test_review():\n"
+                           '    subprocess.run(["node", HARNESS, FLOWS[0]])\n',
+    "tests/flows/harness.mjs": "const [,, file] = process.argv\nawait import(file)\n",
+    "tests/flows/case.test.mjs": "const x = 1\n",   # named as a test: one, though it declares no case
+    "tests/flows/check.mjs": "test('runs', () => {})\n",   # a case: a test
+    "tests/test_other.py": "def test_x():\n    pass\n",
+}
+
+
+def test_a_file_a_coderef_names_that_is_no_unit_takes_the_tests_that_run_it_and_a_js_helper_is_no_test():
+    """wi-brain-retrofit-brain-unwaive-tests: a script under docs/ a test loads by its path
+    (spec_from_file_location) and a workflow's JavaScript a test runs with node are no unit of the audit, yet the
+    nodes their CodeRefs implement are tested_by those tests; a JavaScript file of a test folder with no case (a
+    harness) is no test module, so test.links asks no node to be tested_by it."""
+    lk = links.derive(mem(NAMED_FILES, "demo"), "demo")
+    edges = {(e["from"], e["to"]): e["type"] for e in lk.edges}
+    t = "test:demo:tests/"
+    assert edges[("wi-bench", t + "test_bench.py")] == "tested_by"   # loaded by its path
+    assert edges[("wi-flows", t + "test_flows.py")] == "tested_by"   # run with node, its name bound to FLOWS
+    assert lk.covers["tests/test_bench.py"] == ["docs/trials/t/bench.py"]
+    assert lk.covers["tests/test_flows.py"] == [".claude/workflows/review.js"]
+    assert not [d for s, d in edges if s in ("wi-bench", "wi-flows") and d == t + "test_other.py"]
+    assert "tests/flows/harness.mjs" not in lk.tests and t + "flows/harness.mjs" not in {n["id"] for n in lk.nodes}
+    assert {"tests/flows/case.test.mjs", "tests/flows/check.mjs"} <= set(lk.tests)
+    # the audit: no test.links on the two tests nor on the harness; the docs script stays no unit (no finding)
+    r = _measure(NAMED_FILES)["repos"][0]
+    found = {(f["check"], f["unit"]) for f in r["findings"]}
+    assert not {u for c, u in found if c == "test.links" and u in ("tests/test_bench.py", "tests/test_flows.py",
+                                                                   "tests/flows/harness.mjs")}
+    assert not {u for c, u in found if u in ("docs/trials/t/bench.py", ".claude/workflows/review.js")}
+    # without the CodeRefs' edges, a file no node names stays out of the links
+    bare = links.derive(mem({**NAMED_FILES, "notes/graph/edges/work.yaml": ""}, "demo"), "demo")
+    assert not bare.covers["tests/test_bench.py"] and not bare.covers["tests/test_flows.py"]

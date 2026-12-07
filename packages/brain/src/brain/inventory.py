@@ -97,6 +97,8 @@ GIT_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "
 SKIP_DIRS = {"upstream", "patches", "node_modules", "experiments", "__pycache__", ".venv", "venv", "site-packages"}
 TEST_DIRS = {"tests", "test"}
 SCRIPT_EXT = (".ps1", ".psm1", ".sh", ".bat", ".cmd")
+JS_EXT = (".ts", ".tsx", ".js", ".mjs")   # the JavaScript and TypeScript files a test folder may hold as tests
+JS_CASE = re.compile(r"(?<![\w.])(?:it|test)\s*\(\s*['\"`]")   # a JavaScript test case: it('...') or test('...')
 TEXT_EXT = (".py", ".md", ".toml", ".json", ".psd1") + SCRIPT_EXT
 DASH_M = re.compile(r"(?<![\w-])-m\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)")
 MAKE_TARGET = re.compile(r"^([\w.-]+(?:[ \t]+[\w.-]+)*)[ \t]*:(?![=:])")
@@ -378,7 +380,16 @@ def is_test(path: str) -> bool:
         return base.startswith("test_") or base.endswith("_test.py")
     if base.endswith(".Tests.ps1") or re.search(r"\.(test|spec)\.(ts|tsx|js|mjs)$", base):
         return True
-    return in_tests(path) and base.endswith((".ps1", ".sh", ".ts", ".tsx", ".js", ".mjs"))
+    return in_tests(path) and base.endswith((".ps1", ".sh") + JS_EXT)
+
+
+def test_helper(tree: Tree, path: str) -> bool:
+    """A JavaScript or TypeScript file a test folder holds that is not named as a test (<name>.test.js, .spec.ts) and
+    declares no case (an it() or a test() call): a harness or a fixture module the tests run, not a test module, so
+    no test.links finding asks a graph node to be tested_by it."""
+    base = path.rsplit("/", 1)[-1]
+    return (base.endswith(JS_EXT) and not re.search(r"\.(test|spec)\.(ts|tsx|js|mjs)$", base)
+            and not JS_CASE.search(tree.text(path) or ""))
 
 
 def is_doc(path: str) -> bool:
@@ -472,12 +483,12 @@ class RepoFacts:
 def collect(tree: Tree, name: str, lang: str = "py", roots: list[str] | None = None,
             waive: dict[str, str] | None = None) -> RepoFacts:
     """The units of one repo: modules (``__init__`` without a def or class left out, trivial modules exempt),
-    scripts, commands; and its tests and docs."""
+    scripts, commands; and its tests (a JavaScript helper of a test folder left out, :func:`test_helper`) and docs."""
     lay = layout(tree, roots)
     mods, pkgs = module_index(tree, lay) if lay.roots is not None else ({}, {})
-    tests = sorted(p for p in tree.files if is_test(p))
-    docs = sorted(p for p in tree.files if is_doc(p))
     tree.prefetch([p for p in tree.files if wanted(p)])
+    tests = sorted(p for p in tree.files if is_test(p) and not (in_tests(p) and test_helper(tree, p)))
+    docs = sorted(p for p in tree.files if is_doc(p))
 
     def reason(path: str) -> str:
         return next((r for g, r in (waive or {}).items() if fnmatch.fnmatchcase(path, g)), "")

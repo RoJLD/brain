@@ -14,8 +14,12 @@ A node stands for code through a Hook's scripts and through the CodeRefs it is `
 1. **brain audit's evidence**, the strongest kind found for the file: a test named after it (`test_<stem>.py`),
    one that imports it, one that imports a name its package re-exports, one that runs it (`-m`, a subprocess, a
    path in its text), a test reaching it through what it imports and naming it. A script's tests are those named
-   after it or that run it. This is the evidence `test.module` and `test.script` measure, so the graph never calls a
-   unit tested that the audit calls untested.
+   after it or that run it (a process, `runpy`, a module loaded from its path with `spec_from_file_location`; a
+   `.js`, `.mjs` or `.cjs` path counts as a `.py` or a `.ps1` one). This is the evidence `test.module` and
+   `test.script` measure, so the graph never calls a unit tested that the audit calls untested. A file a CodeRef
+   names that is no unit of the audit (a script under `docs/`, a saved workflow's JavaScript, a `.py` outside
+   `scripts/` and `hooks/` that no package root holds) takes a script's tests the same way: the node is `tested_by`
+   them, and the file stays out of `test.script`.
 2. **The test's own imports**: every Python test that imports the module itself (`import p.mod`, `from p import mod`,
    `from p.mod import name`) or runs it (`-m p.mod`, `"-m", "p.mod"` in an argument list, `run_module("p.mod")`), even
    when a test named after the module exists. Only the test's own statements count, not what they import in turn (a
@@ -216,7 +220,11 @@ brain test --changed --slot-wait 600    # wait 10 minutes at most for the worker
 - `test.links` (P2, never in the scout): a test module no graph node is `tested_by`. A test that checks data no
   module stands for (the CI's workflow files, the licence, the suite's own configuration) cannot get one: the
   repo's `waive` globs in `projects.yaml` (`{glob: reason}`, the reason 15 characters or more) take it, as they take
-  a doc of `doc.links` (a template a new brain copies) and a module or a script; the report lists it as waived.
+  a doc of `doc.links` (a template a new brain copies) and a module or a script; the report lists it as waived. A
+  test that runs a file by its path (a trial's script, a workflow's JavaScript) needs no waiver: a CodeRef of that
+  file, `implemented_by` from its item or feature, links it. A JavaScript or TypeScript file of a test folder that is
+  not named as a test (`*.test.js`, `*.spec.ts`) and declares no case (`it(` or `test(`) is a helper the tests run (a
+  harness, a fixture module), not a test module: no Test node, and no `test.links`.
 - `waive.stale` (P2, never in the scout; ruleset 13): a glob of a repo's `waive` that matches no file of its tree (the
   file renamed or removed since). It waives nothing, keeps a reason no unit carries, and would hide the next file that
   takes its name: remove it from `projects.yaml`, or fix the glob to the files it means. The finding's unit is the
