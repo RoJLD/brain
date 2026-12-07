@@ -517,7 +517,10 @@ quoted command's usage from its `--help`, and, for a private repo, the active sp
 that touch it; a public repo's render is neutral (the features' public titles, no record of the private brain).
 `brain docs check` exits 1 when `readme.yaml` misses a field, a quoted command is gone, or `README.md` is not the
 render (a hand edit, or a stale render: a feature, a command's help or the graph changed); `brain check` runs it
-(a stale README is a stale view, [docs/views.md](docs/views.md)). A repo without `readme.yaml` is never read.
+(a stale README is a stale view, [docs/views.md](docs/views.md)). `brain sync`, so the one writer `brain views
+--write`, writes the root's README again with the other views once it is generated (its first render, over a
+hand-written README, stays `brain docs render --write --force`; another repo's is written with `--repo`). A repo
+without `readme.yaml` is never read.
 
 ### Standards
 
