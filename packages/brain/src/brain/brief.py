@@ -41,6 +41,12 @@ The brief holds, in this order:
   project's ``CLAUDE.md`` and ``AGENTS.md``): the section whose heading is ``brief.done`` (default "Definition of
   done"), and the ``brief.never`` section (default "Never") or, without one, the rules' sentences that start with
   "Never" and their "<owner> decides" lines. Nothing of them is written in the engine.
+
+With claims on (config.json ``coordination.claims``, brain.claims.mode; wi-brain-claims-planner, spec-brain-multi-seat
+§ 3.2), the brief reads the project's claims (brain.planclaims): an item another worker holds is refused
+(:class:`BriefError`, exit 1, the holder and its lease named); claims that cannot be read refuse it too, failing
+closed (exit 2, the reason said); a stale claim is a warning with the command that breaks it; the task says the claim,
+or the ``brain claim`` line the lot runs first. Off, nothing is read and the brief is as before.
 """
 
 from __future__ import annotations
@@ -51,7 +57,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, failuremodes, projects, resume, standards, tidy
+from . import config, failuremodes, planclaims, projects, resume, standards, tidy
 
 CLASSES = {"trivial": {"model": "haiku", "effort": "low", "budget": "400k"},
            "standard": {"model": "", "effort": "", "budget": "400k"},
@@ -87,7 +93,9 @@ SENTENCE = re.compile(r"(?<=[.;!?])\s+(?=[A-Z])")
 
 
 class BriefError(ValueError):
-    pass
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code   # the exit: 1, or 2 when the claims cannot be read (fail closed)
 
 
 @dataclass
@@ -114,6 +122,7 @@ class Brief:
     sources: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     generated: str = ""
+    claim: dict = field(default_factory=dict)   # claims on: {read_at, mark} (brain.planclaims); off: {}
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -346,7 +355,8 @@ def budget_warnings(budget: str, opts: dict) -> list[str]:
 
 def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget: str = "", coordinator: str = "",
           notes: str = "", collisions_report=None) -> Brief:
-    """The brief of item ``nid`` of project ``p``."""
+    """The brief of item ``nid`` of project ``p``; :class:`BriefError` for an item another worker holds, or claims on
+    that cannot be read (code 2)."""
     cfg = config.load(p.root)
     opts = cfg.data.get("brief") if isinstance(cfg.data.get("brief"), dict) else {}
     classes = {**CLASSES, **{k: {**CLASSES.get(k, {}), **v} for k, v in (opts.get("classes") or {}).items()
@@ -354,7 +364,7 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
     if task_class not in classes:
         raise BriefError(f"class {task_class!r}: one of {', '.join(classes)}")
     st, node, _store = _find(p, nid)
-    warnings = []
+    claim, warnings = claim_of(planclaims.read(p.root, _store, p.name, fresh=True), nid)   # a lot starts on it
     if node.get("type") != "WorkItem":
         warnings.append(f"{nid} is a {node.get('type')}, not a WorkItem")
     if node.get("status") not in ("todo", "doing", "blocked"):
@@ -384,7 +394,39 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
                  agent_models=config.agent_models(cfg),
                  done=done, never=never,
                  sources=sources, warnings=warnings,
-                 generated=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
+                 generated=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), claim=claim)
+
+
+def claim_of(view: planclaims.View, nid: str) -> tuple[dict, list[str]]:
+    """(the brief's ``claim``, its warnings) from the project's claims: ({}, []) when they are off. BriefError when
+    another worker holds the item (exit 1) or the claims are on and cannot be read (exit 2: fail closed, as
+    brain.claims)."""
+    if not view.on:
+        return {}, []
+    if view.error:
+        raise BriefError(f"claims are on and could not be read ({planclaims.clean(view.error, 300, md=False)}): no lot starts "
+                         "on an item whose claim it cannot check (fail closed; brain claims says more)", 2)
+    mark = view.marks().get(nid)
+    if mark and mark["kind"] == "held":
+        raise BriefError(f"{nid} is {planclaims.note(mark, nid)}: another worker holds it (brain claims); brain next "
+                         "and brain wave plan skip it")
+    warn = [planclaims.note(mark, nid)] if mark and mark["kind"] == "stale" else []
+    return {"read_at": view.read_at, "mark": mark}, warn
+
+
+def claim_line(b: Brief) -> list[str]:
+    """The task's line on the item's claim: none when claims are off."""
+    if not b.claim:
+        return []
+    nid, mark = b.item["id"], b.claim.get("mark")
+    first = f"claim it first: `brain claim {nid} --lot <lot>` (all or none; exit 1 when another worker holds it)"
+    if mark and mark["kind"] == "mine":   # the brief's reader is another session: two workers
+        lot = f", lot {mark['lot']}" if mark.get("lot") else ""
+        said = (f"claimed by the session that wrote this brief ({mark['session'] or '?'}{lot}), which releases it "
+                f"(`brain claim {nid} --release`) before the lot")
+        return [f"- **Claim:** {said} (claims on, read {b.claim['read_at']}); {first}."]
+    said = planclaims.note(mark, nid) if mark else "none on it"
+    return [f"- **Claim:** {said} (claims on, read {b.claim['read_at']}); {first}."]
 
 
 def _prop(key: str, value) -> str:
@@ -423,6 +465,7 @@ def render(b: Brief) -> str:
              f"{who(b.effort, 'the coordinator’s')}. **Context budget:** {b.budget}; at ~80 %, commit, write a "
              "hand-over note in the shared notes folder and report.",
              f"- **Cost estimate:** {b.estimate}",
+             *claim_line(b),
              *agent_lines(b.agent_models),
              *([f"- **Streams that fit now:** {b.streams}"] if b.streams else []),
              f"- **Coordinator:** {who(b.coordinator, 'unknown (--coordinator)')}: report to it by SendMessage, "

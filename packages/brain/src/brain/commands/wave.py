@@ -17,6 +17,7 @@ from .. import (
     lots,
     nextrelease,
     placement,
+    planclaims,
     projects,
     propose,
     typologies,
@@ -84,7 +85,9 @@ USAGE = """\
                  items with no known surface, what the memory guard and the quota forecast say now (with
                  usage.guard.wave_quota: at most max_streams lots a round, and the streams that fit now), the wave's
                  quick-win slot (a fifth of its places for size S and high value: what fills it, the candidates);
-                 refuses nothing
+                 with claims on (config.json coordination.claims), an item another worker holds in no lot, listed
+                 with its seat and lease, a stale claim with its --break line, claims that cannot be read said (the
+                 plan degraded); refuses nothing
   brain wave placements [ID]... [--all] [--json]   where each open item may go among the waves, at zero token
                  (brain.placement, docs/placements.md): its props.place (« wave s11; after ID; with ID; own-lot »,
                  format v1), else the placement words of its free text (props.wave_planned, planned_wave, wave_fit,
@@ -216,8 +219,9 @@ def _plan(args, root: Path, store: Path) -> int:
         name = ""
     try:
         repos = [(r.name, r.path) for r in _project_repos(args, root)]
+        view = planclaims.read(root, store, name)   # off at one seat: nothing read (wi-brain-claims-planner)
         wp = lots.plan(store, root, args.version or "", name, args.at_once, tuple(args.hot or ()), repos,
-                       args.include_merged, read_merged=not args.no_merged, workers=args.workers)
+                       args.include_merged, read_merged=not args.no_merged, workers=args.workers, claims=view)
     except ValueError as exc:
         print(f"brain wave plan: {exc}", file=sys.stderr)
         return 1

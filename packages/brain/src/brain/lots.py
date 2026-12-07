@@ -56,7 +56,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import closemerged, collisions, governor, quota, resume, wavegate, waves
+from . import closemerged, collisions, governor, planclaims, quota, resume, wavegate, waves
 
 HOT = ("README.md", "CHANGELOG.md", "FEATURES.md", "formats.md", "config.schema.json", "changes/")
 HISTORY_PRS = 100     # the last first-parent commits of each repo's default branch read for hot files
@@ -81,6 +81,7 @@ class Unit:
     hot: list[str] = field(default_factory=list)        # the hot files it touches
     after: list[str] = field(default_factory=list)      # its open prerequisites in the wave
     outside: list[str] = field(default_factory=list)    # its open prerequisites outside the wave
+    claimed: list[str] = field(default_factory=list)    # its open prerequisites another worker holds (in no lot)
     usd: float | None = None                             # its recorded estimate (props.cost_estimate's usd=)
     merged: list[str] = field(default_factory=list)      # its merged PRs, when --include-merged keeps it
     strong: list[str] = field(default_factory=list)      # the entries of ``files`` that say what it edits
@@ -119,14 +120,18 @@ class WavePlan:
     possible: list[dict] = field(default_factory=list)   # weak-weak meetings: listed, never a lot
     cuts: list[dict] = field(default_factory=list)       # the files a split cut: merge-order notes
     history: dict = field(default_factory=dict)          # hot by history (:func:`history_hot`)
+    claims: dict = field(default_factory=dict)           # the claims read (brain.planclaims.View.as_dict)
+    claim_lines: list[str] = field(default_factory=list)  # what the plan says of them (none when claims are off)
 
     def as_dict(self) -> dict:
         return {"wave": self.wave, "id": self.wid, "caps": self.caps, "slot": self.slot, "merged": self.merged,
+                "claims": self.claims,
                 "rounds": [[asdict(self.lots[n - 1]) for n in r] for r in self.rounds],
                 "conflicts": self.conflicts, "possible": self.possible, "cuts": self.cuts,
                 "history": self.history, "hot": self.hot,
                 "unknown": sorted(u.id for u in self.units.values() if not u.known),
-                "outside": {u.id: u.outside for u in self.units.values() if u.outside}}
+                "outside": {u.id: u.outside for u in self.units.values() if u.outside},
+                "claimed_after": {u.id: u.claimed for u in self.units.values() if u.claimed}}
 
 
 def history_hot(repos: list[tuple[str, Path]], n: int = HISTORY_PRS) -> dict:
@@ -236,11 +241,14 @@ standing = closemerged.standing   # a repo's standing debt item: one test, the l
 def units_of(plan: waves.Plan, st: resume.Store, wid: str, extra_hot: tuple[str, ...] = (),
              history: tuple[str, ...] = ()) -> dict[str, Unit]:
     """The wave's open items, each with its surface split into files and hot files (``history``: the paths hot by
-    history), and its open prerequisites."""
+    history), and its open prerequisites; an item another worker holds (brain.planclaims) is in no lot: it counts as
+    an open prerequisite outside the lots."""
     code = collisions.coderefs(st)
-    out = {i: _unit(plan, st, i, extra_hot, history, code) for i in plan.items_of(wid) if plan.status(i) in waves.OPEN}
+    out = {i: _unit(plan, st, i, extra_hot, history, code) for i in plan.items_of(wid)
+           if plan.status(i) in waves.OPEN and not plan.held(i)}
     for i, u in out.items():
-        u.outside = sorted(d for d in plan.blockers(i) if d not in out)
+        u.claimed = sorted(d for d in plan.blockers(i) if plan.held(d))
+        u.outside = sorted(d for d in plan.blockers(i) if d not in out and d not in u.claimed)
         u.after = sorted(_inside(plan, i, set(out)))
     return out
 
@@ -612,19 +620,22 @@ def as_done(pl: waves.Plan, ids) -> waves.Plan:
     if not ids:
         return pl
     nodes = {k: ({**n, "status": "done"} if k in ids else n) for k, n in pl.nodes.items()}
-    return waves.build(nodes, pl.edges, pl.ddrs)
+    out = waves.build(nodes, pl.edges, pl.ddrs)
+    out.claims = pl.claims   # the claims read stay on the plan
+    return out
 
 
 def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_once: int | None = None,
          hot: tuple[str, ...] = (), repos: list[tuple[str, Path]] | None = None,
          include_merged: bool = False, merged: tuple[dict, dict] | None = None,
-         read_merged: bool = True, workers: int | None = None) -> WavePlan:
+         read_merged: bool = True, workers: int | None = None, claims=None) -> WavePlan:
     """The plan of ``wave`` (its release or id; default the current wave, brain next's) in ``store``. With ``repos``
     ((name, checkout)), the items their merged PRs deliver and not closed yet count as done (:func:`merged_of`; or
     ``merged``, that pair already read; none read when ``read_merged`` is false), unless ``include_merged`` keeps them
-    in the lots, said merged; and the files hot by their history count hot (:func:`history_hot`).
+    in the lots, said merged; and the files hot by their history count hot (:func:`history_hot`). ``claims``
+    (brain.planclaims.View): the items another worker holds are in no lot, listed apart.
     :class:`ValueError` when the store holds no such wave."""
-    pl = waves.load(store, root)
+    pl = planclaims.mark(waves.load(store, root), claims)
     wid = _wave_id(pl, wave, store)
     if merged is None and repos and read_merged:
         merged = merged_of(pl, wid, repos)
@@ -642,7 +653,20 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     waiting(numbered, units, caps)
     return WavePlan(pl.label(wid), wid, units, numbered, [[lot.n for lot in g] for g in rounds], c.conflicts,
                     _hot_shared(units, numbered), caps, waves.quickwin_slot(pl, wid), said, c.possible, c.cuts,
-                    _history_of(history, units))
+                    _history_of(history, units), *_claims_of(pl, wid, claims))
+
+
+def _claims_of(pl: waves.Plan, wid: str, view) -> tuple[dict, list[str]]:
+    """(the plan's ``claims``, its lines): the view's data and lines, the lines kept to this wave's held and stale
+    items; nothing without a view."""
+    if view is None:
+        return {}, []
+    return view.as_dict(), view.lines(open_of(pl, wid))
+
+
+def open_of(pl: waves.Plan, wid: str) -> set[str]:
+    """The wave's open items (merged ones counted done already): those whose claims the plan's line counts."""
+    return {i for i in pl.items_of(wid) if pl.status(i) in waves.OPEN}
 
 
 def _numbered(rounds: list[list[Lot]]) -> list[Lot]:
@@ -692,19 +716,28 @@ def _wave_id(pl: waves.Plan, wave: str, store: Path) -> str:
 
 
 def waiting(lots: list[Lot], units: dict[str, Unit], caps: dict) -> None:
-    """Each lot's ``waits``: the lots that hold its prerequisites; else, in a later round, the cap that binds; else, in
-    the first round past the lots that can start now, why fewer can."""
+    """Each lot's ``waits``: the lots that hold its prerequisites, and those another worker holds (brain.planclaims);
+    else, in a later round, the cap that binds; else, in the first round past the lots that can start now, why fewer
+    can."""
     of = {i: lot.n for lot in lots for i in lot.items}
     for k, lot in enumerate(lots):
-        before = sorted({of[d] for i in lot.items for d in units[i].after if d in of and of[d] != lot.n})
-        if before:
-            lot.waits = "after lot " + ", ".join(map(str, before))
+        after = _prerequisites(lot, units, of)
+        if after:
+            lot.waits = after
         elif lot.broad and lot.round > 1:
             lot.waits = "a broad lot: alone and last"
         elif lot.round > 1:
             lot.waits = f"{caps['at_once']} lot(s) a round: {caps.get('by') or 'the caps in force'}"
         elif k >= caps["now"]:
             lot.waits = f"not now: {caps.get('why_now') or 'the caps in force'}"
+
+
+def _prerequisites(lot: Lot, units: dict[str, Unit], of: dict[str, int]) -> str:
+    """What a lot waits on: the lots that hold its items' prerequisites, then those another worker holds; ''."""
+    before = sorted({of[d] for i in lot.items for d in units[i].after if d in of and of[d] != lot.n})
+    held = sorted({d for i in lot.items for d in units[i].claimed})
+    parts = [f"after lot {', '.join(map(str, before))}"] if before else []
+    return "; ".join(parts + ([f"after {', '.join(held)}, claimed by another worker"] if held else []))
 
 
 def _hot_shared(units: dict[str, Unit], lots: list[Lot]) -> dict[str, list[str]]:
@@ -728,6 +761,8 @@ def _item(u: Unit) -> str:
         notes.append(f"after {', '.join(u.after)}")
     if u.outside:
         notes.append(f"waits on {', '.join(u.outside)} outside the wave")
+    if u.claimed:
+        notes.append(f"waits on {', '.join(u.claimed)}, claimed by another worker")
     return u.id + (f" [{', '.join(notes)}]" if notes else "")
 
 
@@ -834,7 +869,7 @@ def _now_line(c: dict) -> str:
 
 def _render_tail(wp: WavePlan, lines: list[str]) -> list[str]:
     """The plan after its head: merged items, the quick-win slot, the rounds, the lots that wait, the conflicts."""
-    lines += merged_lines(wp)
+    lines += merged_lines(wp) + wp.claim_lines
     line = waves.slot_line(wp.slot, wp.wid)
     if line:
         lines.append(line[:1].upper() + line[1:])

@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from . import config, decisions, graph, ranking, records
+from . import config, decisions, graph, planclaims, ranking, records
 
 WAVE, ERA = "wave", "era"
 KINDS = (WAVE, ERA)
@@ -98,6 +98,7 @@ class Plan:
     deps: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))      # item -> its prerequisites
     ddrs: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))      # item -> pending DDRs on it
     edges: list[dict] = field(default_factory=list)   # part_of, depends_on, gated_by and delivers: the rank's input
+    claims: dict[str, dict] = field(default_factory=dict)   # item -> its claim's mark (brain.planclaims), when read
 
     @cached_property
     def ranker(self) -> ranking.Ranker:
@@ -300,9 +301,15 @@ class Plan:
         out += [f"DDR {d}" for d in sorted(self.ddrs.get(nid, ()))]
         return out
 
+    def held(self, nid: str) -> dict | None:
+        """The claim of another worker whose lease runs on ``nid`` (brain.planclaims), None when it has none."""
+        m = self.claims.get(nid)
+        return m if m and m.get("kind") == "held" else None
+
     def startable(self, nid: str) -> bool:
-        """todo, its prerequisites satisfied, nothing waiting on the owner, not blocked."""
-        return self.status(nid) == "todo" and not self.blockers(nid) and not self.owner_waits(nid)
+        """todo, its prerequisites satisfied, nothing waiting on the owner, not blocked, held by no other worker."""
+        return (self.status(nid) == "todo" and not self.blockers(nid) and not self.owner_waits(nid)
+                and not self.held(nid))
 
 
 def _list(path: Path) -> list:
@@ -579,13 +586,16 @@ def _sorted(plan: Plan, ids) -> list[str]:
     return sorted(ids, key=lambda i: _rank(plan, i))
 
 
-REPORT_GROUPS = ("carried", "startable", "waiting", "other", "closed")
+REPORT_GROUPS = ("carried", "startable", "waiting", "other", "claimed", "closed")
 
 
 def _group(plan: Plan, nid: str) -> str:
-    """An item's group in its wave, the first that holds: closed, carried in, startable, waiting on the owner, other."""
+    """An item's group in its wave, the first that holds: closed, claimed by another worker (brain.planclaims), carried
+    in, startable, waiting on the owner, other."""
     if plan.status(nid) not in OPEN:
         return "closed"
+    if plan.held(nid):
+        return "claimed"
     if plan.carried_in(nid):
         return "carried"
     if plan.startable(nid):
@@ -686,7 +696,7 @@ def _row(plan: Plan, nid: str) -> dict:
             "waits_on_owner": plan.owner_waits(nid),
             "after": plan.blockers(nid), "carried_from": plan.label(came) if came else "",
             "carried_to": (plan.label(now) if now else str(p["carried_to"])) if moved else "",
-            "rank": plan.ranker.score(nid).as_dict()}
+            "rank": plan.ranker.score(nid).as_dict(), "claim": plan.claims.get(nid)}
 
 
 def pending_waves(plan: Plan) -> list[str]:
@@ -714,6 +724,8 @@ def _row_text(r: dict, owner: str, out: bool = False) -> str:
         notes.append(f"after {', '.join(r['after'])}")
     if r["waits_on_owner"]:
         notes.append(f"waits on {owner}: {'; '.join(r['waits_on_owner'])}")
+    if r.get("claim"):
+        notes.append(planclaims.note(r["claim"], r["id"]))
     return f"{r['id']} [{r['status']}] {_short(r['title'], 80)}" + (f" ({', '.join(notes)})" if notes else "")
 
 
@@ -725,7 +737,8 @@ def _wave_head(w: dict) -> str:
 
 
 GROUPS = (("carried", "carried from an earlier wave, first"), ("startable", "startable"),
-          ("waiting", "waits on {owner}"), ("other", "other open"))
+          ("waiting", "waits on {owner}"), ("other", "other open"),
+          ("claimed", "claimed by another worker, skipped (brain claims)"))
 
 
 def _current_lines(cur: dict, owner: str, explain: bool, slot: bool = True) -> list[str]:
