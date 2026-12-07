@@ -62,10 +62,19 @@ WEB_TOOLS = {"WebFetch": "url", "WebSearch": "query"}
 LOCAL_HOSTS = frozenset(("localhost", "127.0.0.1", "::1", "0.0.0.0"))   # an HTTP call that stays on the machine
 HTTP = frozenset(("curl", "wget", "http", "https", "xh", "xhs", "iwr", "irm", "invoke-webrequest",
                   "invoke-restmethod"))
-# the options whose value is a file the client sends (curl, wget, PowerShell); "-" is stdin
-UPLOADS = frozenset(("-t", "--upload-file", "--post-file", "--body-file", "-infile"))
+# the options whose value is a file the client sends (curl, wget; case-sensitive: curl's -f and -t are others), and
+# PowerShell's (any case); "-" is stdin
+UPLOADS = frozenset(("-T", "--upload-file", "--post-file", "--body-file"))
 DATA = frozenset(("-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "--json",
-                  "-f", "--form", "--form-string", "--post-data", "-body"))
+                  "-F", "--form", "--form-string", "--post-data"))
+PS_UPLOADS, PS_DATA = frozenset(("-infile",)), frozenset(("-body",))
+
+
+def _option(name: str) -> str:
+    """'upload', 'data' or '' for an HTTP client's option name (PowerShell's in any case)."""
+    if name in UPLOADS or name.lower() in PS_UPLOADS:
+        return "upload"
+    return "data" if name in DATA or name.lower() in PS_DATA else ""
 MAX_FILE = 1_000_000
 MAX_TEXT = 400_000      # the text read of one call, at most
 MAX_SHOWN = 3           # findings named in a reason
@@ -271,23 +280,19 @@ def _uploads(args: list[str]) -> tuple[list[str], bool]:
     files, stdin, i = [], False, 0
     while i < len(args):
         a = args[i]
-        low = a.lower()
         name, eq, val = a.partition("=")
-        if low in UPLOADS or low in DATA:
+        kind = _option(a) or (_option(name) if eq else "")
+        if kind and not (eq and not _option(a)):   # the value is the next word
             v = args[i + 1] if i + 1 < len(args) else ""
             i += 1
-            if low in UPLOADS:
-                stdin |= v == "-"
-                files.append(v)
-                continue
             a = v
-        elif eq and name.lower() in UPLOADS:
-            stdin |= val == "-"
-            files.append(val)
+        elif kind:
+            a = val
+        if kind == "upload":
+            stdin |= a == "-"
+            files.append(a)
             i += 1
             continue
-        elif eq and name.lower() in DATA:
-            a = val
         for m in re.finditer(r"(?:^|[=:])[@<]([^;,]*)", a):   # @file, name=@file, name=<file, field:=@file (httpie)
             v = m.group(1)
             stdin |= v == "-"
@@ -370,6 +375,11 @@ def _local_remote(url: str) -> bool:
         ("://" not in u and not re.match(r"^[^/\\]+@[^:]+:|^[^/\\:]+:[^\\]", u))
 
 
+def _norm_url(url: str) -> str:
+    u = url.strip().rstrip("/").lower()
+    return u[:-4] if u.endswith(".git") else u
+
+
 def _check_push(cmds, s: dict, cfg: config.Config):
     """("repo", reason, None) for a git push from a repo of the registry (or the personal brain) to a remote that is
     neither a repo of the registry, the brain's own origin, a local path nor a destination allowed."""
@@ -385,12 +395,14 @@ def _check_push(cmds, s: dict, cfg: config.Config):
         dest = f"git:{url}"
         if allowed(dest, s["allow"]):
             continue
-        if known is None:   # the registry's repos, and the personal brain's own origin
+        if known is None:   # the registry's repos, and the personal brain's own origin: slugs and URLs
             folders, slugs = guards.registered_repos()
+            origins = {_norm_url(guards._git_out(f, "remote", "get-url", "origin")) for f in (*folders, str(cfg.root))}
             own = public.repo_slug(guards._git_out(str(cfg.root), "remote", "get-url", "origin").strip()).lower()
             known = (folders, slugs | ({own} if own else set()))
+            origins.discard("")
         slug = public.repo_slug(url).lower()
-        if slug and slug in known[1]:
+        if (slug and slug in known[1]) or _norm_url(url) in origins:   # an ssh alias, GitLab, a self-hosted host too
             continue
         main = paths.main_checkout(d)
         try:

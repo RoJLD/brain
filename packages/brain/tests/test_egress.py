@@ -312,8 +312,15 @@ def test_settings_normalise():
     assert s == {"on": True, "mode": "ask", "allow": ["a"], "local": []}
 
 
+def test_push_to_its_own_origin_by_an_ssh_alias_passes(ada):
+    subprocess.run(["git", "-C", str(ada), "remote", "set-url", "origin", "git@github-work:ada/brain.git"],
+                   check=True, timeout=60)
+    assert judge(payload("Bash", ada, command="git push origin main", description="p")) is None
+
+
 def test_uploads_and_hosts():
     assert egress._uploads(["-F", "a=@x.md", "-d", "@y", "--upload-file=z", "-T", "-"]) == (["x.md", "y", "z"], True)
+    assert egress._uploads(["-f", "-T", "n.md", "https://x"]) == (["n.md"], False)   # curl's -f is --fail
     assert egress._uploads(["-InFile", "f.md", "-Body", "plain"]) == (["f.md"], False)
     assert egress.host("collect.example.net/u") == "collect.example.net"
     assert egress.host("HTTPS://Docs.Example.org:8443/x") == "docs.example.org"

@@ -1218,7 +1218,9 @@ which `brain render --target claude` (`brain sync`) registers only when the key 
 off, no WebFetch, WebSearch or MCP call pays anything, and a shell call pays one dictionary lookup. On, an outbound
 call with text builds the graph's id index once (under a second on a brain of 1 400 ids); the rules' and notes'
 windows come from their cache. A locked floor's managed hooks leave `egress.sh` out, and a floor-only machine does not
-run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`).
+run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`);
+so does a run past its category's soft deadline (`tool`, 6 s, open; `shell`, 17 s, open): on a loaded machine raise
+`guards.deadlines.tool` or tighten `guards.deadline_fail.tool` to `ask` (below, « Soft deadline by category »).
 
 **What it does not see** (it bounds an injection's easy path, not a session that means to leak): content reworded,
 encoded or cut under 8 words; a script file that sends; a network program outside its list (`scp`, `rsync`, `nc`,
