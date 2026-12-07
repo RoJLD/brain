@@ -2,6 +2,7 @@
 and uncommitted changes, a branch without a worktree, and a graph whose items name their surface in different ways."""
 
 import shutil
+from pathlib import Path
 
 import pytest
 from conftest import FIXTURES, GIT_ENV, git_init, run_git
@@ -354,3 +355,55 @@ def test_brief_says_each_agent_roles_model(project, tmp_path, monkeypatch):
     (cfg / "config.json").write_text('{"v": 1, "identity": {"owner": "Ada"}, "brief": {"agent_models": '
                                      '{"verify": null}}}', encoding="utf-8")
     assert "Agent models" not in brief.render(brief.build(project, "wi-c"))
+
+
+DAY = 86400
+
+
+def test_branches_idle_seven_days_with_no_live_session_are_hidden_behind_a_count(project, capsys):
+    """wi-brain-lot-views-unstaged (spec-brain-parallel-lots G15): a branch idle STALE_DAYS days, no live session
+    behind it, leaves the collisions and the items' waits; --stale shows it again."""
+    import time
+    later = time.time() + (collisions.STALE_DAYS + 1) * DAY
+    rep = collisions.report([project], frontier=True, now=later)
+    assert rep.branches == [] and {b.label for b in rep.stale} == {"claude/feature", "claude/docs",
+                                                                     "claude/demo-lane-1"}
+    items = {i.id: i for i in rep.items}
+    assert not items["wi-a"].waits and not items["wi-demo-lane"].on
+    assert ("- and 3 stale, hidden (idle 7 days, no live session; brain collisions --stale shows them"
+            in "\n".join(collisions.render(rep)))
+    shown = collisions.report([project], frontier=True, stale=True, now=later)
+    assert {b.label for b in shown.branches if b.stale} == {"claude/feature", "claude/docs", "claude/demo-lane-1"}
+    assert [w["branch"] for w in {i.id: i for i in shown.items}["wi-a"].waits] == ["claude/feature"]
+    assert not collisions.report([project]).stale   # today: every branch just committed
+    assert cli.main(["--project", "demo", "collisions", "--stale", "--json"]) == 0
+    import json
+    data = json.loads(capsys.readouterr().out)
+    assert data["stale"] == [] and data["stale_days"] == collisions.STALE_DAYS
+
+
+def test_a_live_session_or_a_recent_uncommitted_file_keeps_a_branch_shown(project, monkeypatch):
+    import os
+    import time
+
+    from brain import tidy
+    later = time.time() + (collisions.STALE_DAYS + 1) * DAY
+    wt = project.root.parent / "wt"
+    os.utime(wt / "src" / "new.py", (later - DAY, later - DAY))   # written a day before "later": active
+    rep = collisions.report([project], now=later)
+    assert "claude/feature" in {b.label for b in rep.branches}
+    assert "claude/feature" not in {b.label for b in rep.stale}
+    os.utime(wt / "src" / "new.py", (later - 30 * DAY, later - 30 * DAY))
+    real = tidy.session_state
+    monkeypatch.setattr(tidy, "session_state", lambda path, st: ("live", "local_x") if Path(path) == wt
+                        else real(path, st))
+    rep = collisions.report([project], now=later)
+    assert [b.label for b in rep.branches] == ["claude/feature"] and len(rep.stale) == 2
+
+
+def test_mark_stale_needs_a_known_activity():
+    old = collisions.Branch("p", "r", "f", "b", active=1.0)
+    unknown = collisions.Branch("p", "r", "f", "c", active=0.0)
+    live = collisions.Branch("p", "r", "f", "d", state="live", active=1.0)
+    assert collisions.mark_stale([old, unknown, live], now=30 * DAY) == [old]
+    assert not unknown.stale and not live.stale

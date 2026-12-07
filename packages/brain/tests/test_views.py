@@ -298,6 +298,21 @@ def test_unstage_and_reset_know_a_deleted_view(brainrepo):
     assert views.reset(brainrepo) == [KANBAN] and (brainrepo / KANBAN).is_file() and views.changed(brainrepo) == []
 
 
+def test_reset_puts_back_a_view_rewritten_with_other_line_endings(brainrepo):
+    """spec-brain-parallel-lots G2: under core.autocrlf a view checked out with CRLF and rewritten with LF (brain sync
+    writes LF) is no change to git diff HEAD, yet git status and git merge stop on it: --reset puts it back too."""
+    run_git(brainrepo, "config", "core.autocrlf", "true")
+    (brainrepo / KANBAN).unlink()
+    run_git(brainrepo, "checkout", "-q", "--", KANBAN)
+    assert b"\r\n" in (brainrepo / KANBAN).read_bytes()
+    run_git(brainrepo, "checkout", "-q", "-b", "feat")
+    (brainrepo / KANBAN).write_bytes((brainrepo / KANBAN).read_bytes().replace(b"\r\n", b"\n"))
+    assert f" M {KANBAN}" in run_git(brainrepo, "status", "--porcelain")
+    assert views.changed(brainrepo) == [] and views.touched(brainrepo) == [KANBAN]
+    assert views.reset(brainrepo) == [KANBAN]
+    assert run_git(brainrepo, "status", "--porcelain").strip() == ""
+
+
 def test_check_on_a_detached_head_says_a_stale_view_without_failing(brainrepo, capsys, views_strict):
     run_git(brainrepo, "checkout", "-q", "--detach")   # CI's checkout of a merge commit
     _add_node(brainrepo, "wi-b")
