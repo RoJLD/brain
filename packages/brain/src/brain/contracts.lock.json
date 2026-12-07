@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "3aee65043b0da3bb",
+   "digest": "091dee152a59f43c",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -269,6 +269,8 @@
     "schema": "",
     "schema diff": "--against --json --pr-body --project --repo-dir --strict",
     "scopes": "--archived --deny --depth --json --lang --project --scope --types",
+    "seat": "--json",
+    "seat set": "--apply --default --harness --json --plan --provider --remove <account>",
     "session-archive": "",
     "session-archive run": "--dry-run --json --max --project",
     "session-archive status": "--json --project",
@@ -551,7 +553,7 @@
    "where": "brain sample's lines (--out FILE)"
   },
   "sr": {
-   "digest": "e80eec003f5aa6a8",
+   "digest": "7389e6346e4e69d8",
    "kind": "format",
    "schema": "schemas/sr.schema.json",
    "v": 1,

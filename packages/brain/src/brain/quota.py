@@ -7,7 +7,8 @@ A session that read it notes it with its time::
 
   brain usage quota --observe 28 --resets 2026-11-09T12:00Z [--window week|5h] [--at WHEN]
 
-which appends the reading to ``<BRAIN_HOME>/usage/quota.jsonl`` (time, window, percent, reset, plan, host; a log
+which appends the reading to ``<BRAIN_HOME>/usage/quota.jsonl`` (time, window, percent, reset, plan, host, and the
+account it was read on when one is known: the session's seat, brain.seat, wi-brain-seat-identity; a log
 rotated monthly, ``quota-YYYY-MM.jsonl`` kept 12 months, brain.stateio, and :func:`load_readings` reads them all);
 without ``--resets`` a weekly reading takes the last reading's reset, moved by whole weeks past ``--at``. The token
 ledger (brain.usage) has every session's cost at API prices by UTC hour; from them:
@@ -154,10 +155,22 @@ def infer_resets(readings: list[dict], window: str, at: datetime) -> datetime | 
     return last
 
 
+def reading_account(day: str, env=None, cfg_usage=None) -> str:
+    """The account a reading is taken on (get_usage reads the session's own account): brain.provenance's order with
+    the shell's environment (``BRAIN_ACCOUNT``, the seat ``BRAIN_SEAT`` picks, this machine's default seat, then
+    config.json ``usage.accounts`` on ``day``); '' when none is known."""
+    from . import provenance
+
+    if cfg_usage is None:
+        cfg_usage = config.load().data.get("usage")
+    return provenance.resolve("", day, cfg_usage, env=os.environ if env is None else env).get("account", "")
+
+
 def observe(pct: float, window: str = "week", at: datetime | None = None, resets: datetime | None = None,
-            plans=None) -> dict:
+            plans=None, account: str | None = None) -> dict:
     """Append a reading of the plan's quota (``get_usage``'s percent used of ``window``, read at ``at``) and return
-    it."""
+    it; with its ``account`` (wi-brain-seat-identity: :func:`reading_account` when None, '' for none) when one is
+    known."""
     now = usage.now_utc()
     at = at or now
     if window not in WINDOWS:
@@ -176,6 +189,9 @@ def observe(pct: float, window: str = "week", at: datetime | None = None, resets
                          f"{WINDOWS[window]}")
     rec = {"v": 1, "at": iso(at), "window": window, "pct": float(pct), "resets": iso(resets),
            "plan": usage.plan_of(iso(at)[:10], plans), "host": socket.gethostname()}
+    acct = account if account is not None else reading_account(iso(at)[:10])
+    if acct:
+        rec["account"] = acct
     f = readings_file()
     f.parent.mkdir(parents=True, exist_ok=True)
     stateio.rotate_log(f, now, keep=stateio.LOG_RETENTION["quota"])

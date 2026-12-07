@@ -90,7 +90,10 @@ strict mode (CI), as any newer brain's field. config.json `usage.accounts` is ad
 notes it in read mode and refuses it in strict mode, so a brain repo whose CI runs an older engine sets it once its CI
 runs the engine that knows it. `account` and `usage.accounts[].alias` never take an `@` nor a UUID (an e-mail address,
 an account id) anywhere in it, nor a trailing newline (the patterns end on `(?![\s\S])`, read alike by ECMA and
-Python), and `usage.accounts[].since` is a UTC day (YYYY-MM-DD). A value that breaks a schema's pattern is never
+Python), and `usage.accounts[].since` is a UTC day (YYYY-MM-DD). An SR's `seat` (wi-brain-seat-identity),
+`<machine>/<harness>/<account>`, is additive the same way, its account under the same pattern and equal to the SR's
+`account` when both are there; an SR without it reads as its machine's default seat. A quota reading
+(`usage/quota.jsonl`) gains `account` alike, read by name. A value that breaks a schema's pattern is never
 printed back, whatever the schema: the error gives its path and length; an enum's or a format's error prints a short
 plain word only (no `@`, no UUID, at most 40 characters), else the length too. The token ledger
 (`usage/sessions.json`) does not change: its rows are read for these fields at report time (the row's own fields
@@ -292,7 +295,10 @@ is the owner's act: `install.ps1 -Apply` writes it, with the same policy in Powe
 
 `<BRAIN_HOME>/machine.json` (`v: 1`, truth-local, `brain.machine`): `name`, `anchor` (a sha256 of the OS install's
 id and family, never the id), `local_id`, `since`, and `asked` (the date each doubt was first shown). Written once at
-first sight; a doubt never rewrites it. `<BRAIN_HOME>/facts.json` (`v: 1`, derived): `machine`, `at` and `facts`,
+first sight; a doubt never rewrites it. `seats` (wi-brain-seat-identity, `brain.seat`), additive: a list of
+`{account, harness, provider, plan, default}`, the accounts that work on this machine, written by `brain seat set
+--apply` alone (every other key kept); an older engine reads the file as before (it reads its keys by name), and an
+entry whose account is not an alias is skipped, never used. `<BRAIN_HOME>/facts.json` (`v: 1`, derived): `machine`, `at` and `facts`,
 `{fact: {value, source}}` with `value` true, false, a text or null (unknown) and `source` agent, probed,
 `nodes-file@<ref>:<sha256[:12]>`, declared or unknown; rewritten by each `brain doctor`. The status document's `brain`
 block gains `hardware` (`ecc`, `battery`, each true, false or null, and their sources), an optional key.
