@@ -16,7 +16,8 @@ if TYPE_CHECKING:  # annotations only: brain.inventory imports this module
 IDENT = re.compile(r"[A-Za-z_]\w*")
 DOTTED = re.compile(r"(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 DOTTED_FULL = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
-FILE_REF = re.compile(r"(?<![\w.-])((?:[\w.-]+[/\\])*[\w.-]*[\w-]\.(?:py|ps1|psm1|psd1|sh|bat|cmd))(?![\w-])")
+FILE_REF = re.compile(r"(?<![\w.-])((?:[\w.-]+[/\\])*[\w.-]*[\w-]\.(?:py|ps1|psm1|psd1|sh|bat|cmd|js|mjs|cjs))"
+                      r"(?![\w-])")
 WORD = re.compile(r"[\w-]+")
 STRING = re.compile(r"""(['"])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|[A-Za-z0-9][\w-]*)\1""")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)"
@@ -24,6 +25,7 @@ IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(\([^)]
 SUBPARSER = re.compile(r"""\badd_parser\(\s*["']([\w-]+)["']""")
 FIXTURE = re.compile(r"""([=(,\[]\s*)[rRbBuUfF]{0,2}("{3}|'{3}).*?\2""", re.S)
 RUN = re.compile(r"""subprocess\.|\bPopen\(|\bcheck_output\(|\bcheck_call\(|\bos\.system\(|\brunpy\b|\brun_path\(|"""
+                 r"""\bspec_from_file_location\(|"""
                  r"""\brun_module\(|["'](?:powershell|pwsh|bash|sh|cmd)(?:\.exe)?["']\s*[,\]]|["']-File["']""")
 ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?::[^=\n]*)?=(?!=)")
 DEF = re.compile(r"^(\s*)(?:async\s+)?def\s+([A-Za-z_]\w*)")
