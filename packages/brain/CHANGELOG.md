@@ -2,6 +2,113 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.8.1 — 2026-12-06 — wave s12: the doors to freeze before 1.0 (registry ids, task fields, node aliases, the release after 1.0, workspaces), brain config settings contract, Windows CI flakes fixed
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` and runs `brain sync`. A brain whose `config.json` declares
+   `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
+   commands this release adds are not there (`brain config list | get | set | unset`, `brain item alias`,
+   `brain task`, `brain workspace explain`). Do it on every machine and in the brain's CI before a brain writes what
+   only 0.8.1 reads: a registry entry's `lineage` or a tombstone's `repos:`, and the `life` pack in `packs.yaml` (an
+   older engine refuses each, the pack in read mode too).
+2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered: `guard.sh`'s backstop that
+   reads the floor beside the Python and decides by 29 s (until then a loaded Windows machine can take the decision
+   past `hooks.json`'s 30 s, where the call goes through unjudged), and the new SessionStart hook `workspace.sh` (the
+   workspace banner and the active packs' rule deltas). A machine whose floor is locked runs the guard the lock wrote
+   until the owner writes it again (`brain floor lock --apply`, elevated), then restarts the sessions.
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`: each local
+   checkout of `public.repos` in the registry); by hand, `brain check --public --history` in a checkout they skipped
+   (uncommitted work, named in their output) or outside the registry, before its next push.
+
+Nothing to run for the rest.
+
+### Added
+
+- `brain config list | get | set | unset` (`wi-brain-config-settings-contract`): `config.json`'s settings contract,
+  the shape of the apps hub's `hub.ps1 config`, for a settings app that reads and writes the brain's settings only
+  through the engine. `list` and `get` give each key of `config.schema.json` its value, default, source, kind,
+  allowed values and purpose, a personal value masked; `set` is a plan, `--apply` types the value, checks the whole
+  file as it would be (`brain config --check`), writes `config.json` in its own layout (key order, indentation, line
+  endings, BOM, non-ASCII) and logs the change to `<BRAIN_HOME>/ledger/config-<yyyy-mm>.jsonl`; `unset` puts a key
+  back to its default. Scalar keys only; the owner-only keys (`identity`, `floor`, `guards`, `secrets`, `vault`,
+  `public`, `engine.pin`...) are refused, listed as data in `schemas/config.settings.json`. `brain config`,
+  `--json`, `--keys` and `--check` are unchanged.
+- The typology catalog gains `life`, a person's own life (its areas, goals and next actions; the Vision's K1 and
+  K2), with a `career` sub-profile, and the engine's `life` pack: its clause of done `owner-marks-done`, whose
+  evidence `owner` makes `brain item close` require `--evidence owner` (a PR does not prove it), the owner's own
+  mark, refused in an agent's session, which may not drop such an item either. `brain close --pr --write` and
+  `brain wave close-merged --write` leave it open, said in their plan (`left to its owner`). `brain item clauses`
+  names it (`wi-brain-life-typology`). A brain takes the `life` pack (`packs.yaml`, `life: {from: engine}`) only
+  once every machine and its CI run this release: an older engine refuses a pack `from: engine` it does not ship,
+  in read mode too.
+- Node aliases (`wi-brain-node-aliases`): a graph node's id is frozen once written and its other names go to
+  `props.aliases`. `brain item alias add ID NAME...` writes them (a name another node answers to, case and separators
+  folded, is refused); `brain item alias rm ID NAME` takes one away only once no node, edge or DDR names it. Every
+  `brain item` command, `brain adr show` and `brain spec show` read an alias as its node's id with a note;
+  `brain item set ID id=...` and `brain item add` of a name another node answers to are refused; `brain wave rename`
+  writes the old id to `props.aliases` as well as `props.renamed_from`, and the wave plan resolves both.
+- Project lineage (`wi-brain-project-lineage`, spec-brain-project-ids ID-2): a registry entry's `lineage`, a list of
+  events (`merged_into`, `split_into`, `split_from`, `became`, each with `at` and `adr`), says where a project went;
+  `brain check --all` checks its shape, its targets (registry ids), its status and a merge chain; `--project` on a
+  merged tombstone runs as the project it was merged into, with a notice, and a split, became-process or archived one
+  is refused naming its fate; `brain projects` (and `--json`: `lineage`, `fate`) and `brain scopes` show it. A
+  tombstone may keep its `repos:`, read for their names only, so a retired private project's repo names stay in the
+  deny feeds. A store whose schema declares the type `Project` gets from `brain sync` a node per registry entry and
+  scope container (`project-<id>`, `brain.projectnodes`) with `part_of`, `spans`, `merged_into`, `split_from`,
+  `became` and `decided_by` edges; `brain check` says when they are stale. Readers note a single mapping and an
+  unknown kind or key (strict, CI: errors); an older brain refuses `lineage` and `repos` on a tombstone.
+- `docs/release.md` has a « Rollback » section: the steps the rollback drill of 2026-12-01 proved to go back to the
+  tag before the pin (check that it reads the brain, a venv at the tag, the pin and the shim's `PIN` moved back by
+  hand, `brain sync`, `brain check` and `brain record check` with it, the machines, the way forward with
+  `brain release pin`); `brain release pin`'s refusal of a tag before the pin points at it,
+  `docs/release.md#rollback` (`wi-brain-rollback-runbook`).
+- The task fields (`wi-brain-task-fields`): `due`, `scheduled`, `start`, `every`, `area`, `context` and
+  `waiting_for`, optional props of a WorkItem or a Milestone, checked by `brain check` on a task (an item whose
+  kinds take the owner's clause of done, or that recurs; a value outside the grammar a note in read mode, an error
+  in strict mode). `brain task add | done | defer`, the
+  owner's short form, refused in an agent's session: `done` closes with the owner's evidence and writes a
+  recurring task's next occurrence as a new item (`recurs_from`). `docs/formats.md` (« Task fields ») maps them
+  to Obsidian Tasks and RFC 5545 VTODO.
+- The workspace resolver (`wi-brain-workspace-explain`): `brain workspace explain [--project P] [--item I] [--agent A]
+  [--machine M] [--refresh] [--json]` prints, at zero token, what a session of a project gets — its typologies (an
+  item's `props.typology` narrows the node's), stage (none declared reads as `build`), profile, the active packs of
+  `source/packs.yaml` and their rules, guards, procedures, MCP servers and gates, its standards, its definition of
+  done, its data class floor, folder, machine and agent — each with where it came from. First cut: the node's own
+  axes, no merge of its ancestors. Cached in `<BRAIN_HOME>/cache/workspace/` by its inputs' hash; `--json` prints the
+  `workspace/v1` document, a new public contract (`schemas/workspace.schema.json`).
+- The workspace at session start (`wi-brain-workspace-session-start`): a new `workspace.sh` hook, after
+  `inject-rules.sh` on SessionStart and SubagentStart, injects one banner line (the project, its typologies, stage and
+  packs) and only the active packs' rule deltas, each pack's within 40 lines, read from the cached workspace; nothing
+  outside a registered project or from an engine without `brain.workspace`. `brain lint rules` lists each pack's
+  delta, its lines against its budget. No guard switches by the workspace: it only adds or tightens.
+
+### Fixes
+
+- A project's old name resolves wherever a project is typed (`wi-brain-project-ids`, spec-brain-project-ids ID-1):
+  `brain <alias> ...` runs that project's plugin and `brain docgraph pin <alias>` pins under its id, each with the
+  notice `--project` prints; `$BRAIN_PROJECT` holding an alias keys the timing events by the id, silently (a hook's
+  path). A name that is neither an id nor an alias behaves as before.
+- The guard's backstop decides before `hooks.json`'s 30 s (`wi-brain-windows-ci-flakes`): `guard.sh` reads the
+  locked floor and `guards.owner_strict` (a subshell and `awk` each) beside the Python, 8 s before the backstop, no
+  longer after the kill, where those forks took the decision seconds past it on a loaded Windows machine (1.5-5.9 s
+  measured), past the 30 s where Claude Code lets the call through unjudged. The decision waits for them until 29 s
+  after guard.sh's start at most; not read by then, the floor counts as unknown and every call is refused. The guard's
+  soft deadline counts on `time.perf_counter` instead of `time.time`, which moves by 15.6 ms steps on Windows before
+  Python 3.13 and with the wall clock (a 2 s deadline was given up after 1.99991 s). `brain test --verdict` says a
+  wait for a test slot only for the rounds that found none free, no longer the claim that took one (« 1 s waited for
+  a test slot » on a green run with every slot free).
+
+### Changes
+
+- The release preview (`release_check.py --preview`, CI's `release-preview` job) and the release forecast of
+  `brain next` and `brain wave check` judge by docs/release.md « After 1.0 » from a tag 1.0.0 on: a registered schema
+  that only adds makes the next release a minor, one that narrows or an Upgrade step beyond the standard ones a major
+  (the JSON's `kind` `major`, its key `major`, each schema reason's `narrows`). Before 1.0 their output is unchanged
+  (`wi-brain-release-preview-after-1-0`).
+
 ## 0.8.0 — 2026-12-01 — wave s11: decisions layer v2 (decision premises), contract registry, release policy after 1.0, guards fail closed, branch health and delete-at-merge, guard timing, test semaphore, GP-1 reader leniency
 
 ### Upgrade

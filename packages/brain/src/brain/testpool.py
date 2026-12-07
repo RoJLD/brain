@@ -65,8 +65,9 @@ class Slot:
     workers: int
     wanted: int
     total: int
-    waited: float = 0.0
+    waited: float = 0.0                                    # the rounds that found no slot free: the wait for one
     reclaimed: list[dict] = field(default_factory=list)   # the stale holders this taker removed
+    took: float = 0.0                                      # the whole take, the claim that took the slot included
     note: str = ""                                         # why the run holds no slot (the pool off or unusable)
 
     @property
@@ -277,18 +278,20 @@ def take(want: int, size: int, *, wait: float | None = None, what: str = "", shr
     unusable = _unusable(d)
     if unusable:
         return Slot(None, asked, asked, size, note=unusable)
-    start = clock()
+    start = tried = clock()   # tried: when this round began
     reclaimed: list[dict] = []
     seen, last_said = None, None
     while True:
         try:
-            left = CLAIM_WAIT if wait is None else wait - (clock() - start)
+            left = CLAIM_WAIT if wait is None else wait - (tried - start)
             path, n, hs = _claim(d, want, floor, size, what, reclaimed, left)
         except (OSError, filelock.LockError) as exc:
             return Slot(None, asked, asked, size, note=f"the pool cannot be used here ({exc}): no slot taken")
         waited = clock() - start
         if path is not None:
-            return Slot(path, n, asked, size, waited, reclaimed)
+            # the wait is the rounds that found no slot, not the claim that took one: its lock and files alone took
+            # a green run past 1 s on a loaded Windows runner ("1 s waited for a test slot", wi-brain-windows-ci-flakes)
+            return Slot(path, n, asked, size, tried - start, reclaimed, took=waited)
         keys = [(h.get("token"), _workers(h)) for h in hs]   # said first: a wait that ends at once says it too
         if say is not None and (keys != seen or last_said is None or clock() - last_said >= SAY_EVERY):
             _say_waiting(say, want, floor, size, hs)
@@ -297,3 +300,4 @@ def take(want: int, size: int, *, wait: float | None = None, what: str = "", shr
             raise Timeout(want, size, hs, waited)
         pause = POLL if wait is None else max(0.0, min(POLL, wait - waited))
         sleep(pause)
+        tried = clock()

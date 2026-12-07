@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "e2c05f5536d8ad56",
+   "digest": "86f67c41c9b9324c",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -56,6 +56,10 @@
     "code-map": "--json --project",
     "collisions": "--all --frontier --json --project",
     "config": "--check --json --keys --project",
+    "config get": "--json --project <key>",
+    "config list": "--json --project",
+    "config set": "--apply --json --project <key> <value>",
+    "config unset": "--apply --json --project <key>",
     "contracts": "--json --write",
     "contracts check": "--against --json --pr-body --project --repo-dir",
     "cost": "",
