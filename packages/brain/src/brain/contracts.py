@@ -242,6 +242,7 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("notes", "format", "a note's front matter"),
         _schema_contract("personas", "format", "personas.yaml"),
         _schema_contract("focus", "format", "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"),
+        _schema_contract("sample", "format", "brain sample's lines (--out FILE)"),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),

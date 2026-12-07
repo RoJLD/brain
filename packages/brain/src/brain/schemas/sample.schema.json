@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/sample.schema.json",
+  "title": "Sample, one reading of the machine's counters and one process snapshot",
+  "description": "One line of brain sample (brain.sample; wi-brain-sample-manual, spec-brain-perf-observatory slice 1): JSON Lines, one object per sample, printed or appended to brain sample --out FILE, and later the machine ledger of the scheduled tick (~/.brain/ledger/machine-YYYY-MM-DD.jsonl, wi-brain-sample-tick). v 1; every key but the envelope is optional: a measure that cannot be read is left out, never written as 0, and a reader takes a missing key as unknown. A reader skips a key it does not know at every level (no additionalProperties: false here), and a line of a higher v or another kind. Process names only, never a command line.",
+  "type": "object",
+  "required": ["v", "kind", "at", "host"],
+  "properties": {
+    "v": {"const": 1, "description": "Format version."},
+    "kind": {"const": "sample", "description": "A sample (a later line of a ledger may be of another kind: an hourly aggregate)."},
+    "at": {"type": "string", "format": "date-time", "description": "When it was read (UTC, milliseconds)."},
+    "host": {"type": "string", "minLength": 1, "description": "The machine ($BRAIN_HOST, else the host name)."},
+    "interval_s": {"type": "number", "minimum": 0, "description": "Seconds since the previous reading, over which every rate and CPU percent is measured."},
+    "cpu": {"type": "object", "description": "The CPU.", "properties": {
+      "pct": {"type": "number", "minimum": 0, "maximum": 100, "description": "The whole machine busy over the interval, %."},
+      "max_core_pct": {"type": "number", "minimum": 0, "maximum": 100, "description": "The busiest core over the interval, % (psutil)."},
+      "cores": {"type": "integer", "minimum": 1, "description": "Logical cores."}}},
+    "memory": {"type": "object", "description": "The memory, MiB.", "properties": {
+      "committed_pct": {"type": "number", "minimum": 0, "description": "Windows: the commit charge in % of the commit limit; elsewhere the memory in use, %."},
+      "commit_mb": {"type": "integer", "minimum": 0, "description": "Windows: the commit charge."},
+      "commit_limit_mb": {"type": "integer", "minimum": 0, "description": "Windows: the commit limit."},
+      "total_mb": {"type": "integer", "minimum": 0, "description": "The physical memory."},
+      "available_mb": {"type": "integer", "minimum": 0, "description": "The physical memory available."}}},
+    "disks": {"type": "array", "description": "Each fixed drive.", "items": {"type": "object", "required": ["path"], "properties": {
+      "path": {"type": "string", "minLength": 1, "description": "Its root (C:\\, /)."},
+      "free_gb": {"type": "number", "minimum": 0, "description": "Free space, GiB."},
+      "total_gb": {"type": "number", "minimum": 0, "description": "Size, GiB."},
+      "used_pct": {"type": "number", "minimum": 0, "maximum": 100, "description": "Used space, %."}}}},
+    "disk_io": {"type": "object", "description": "The machine's disk I/O over the interval (psutil).", "properties": {
+      "read_bps": {"type": "integer", "minimum": 0, "description": "Bytes read per second."},
+      "write_bps": {"type": "integer", "minimum": 0, "description": "Bytes written per second."}}},
+    "network": {"type": "object", "description": "The machine's network over the interval, loopback left out.", "properties": {
+      "up_bps": {"type": "integer", "minimum": 0, "description": "Bytes sent per second."},
+      "down_bps": {"type": "integer", "minimum": 0, "description": "Bytes received per second."}}},
+    "processes": {"type": "object", "description": "One process snapshot.", "properties": {
+      "source": {"type": "string", "minLength": 1, "description": "How it was read: ntquery (Windows' NtQuerySystemInformation, one call) or psutil."},
+      "count": {"type": "integer", "minimum": 0, "description": "The processes running."},
+      "rows": {"type": "array", "description": "The top processes by CPU over the interval and the top by resident memory, each with its ancestors, ordered by pid.", "items": {"type": "object", "required": ["pid"], "properties": {
+        "pid": {"type": "integer", "minimum": 0},
+        "ppid": {"type": "integer", "minimum": 0, "description": "Its parent (0: none known)."},
+        "name": {"type": "string", "maxLength": 260, "description": "Its image name, never its command line."},
+        "cpu_pct": {"type": "number", "minimum": 0, "maximum": 100, "description": "Its CPU over the interval, % of the machine."},
+        "rss_mb": {"type": "number", "minimum": 0, "description": "Its resident memory (Windows: the working set), MiB."}}}}}},
+    "cost_ms": {"type": "number", "minimum": 0, "description": "What the sample itself took, ms."}
+  }
+}

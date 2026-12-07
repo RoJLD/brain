@@ -531,6 +531,20 @@ than a wrong workspace). Its fixtures, `tests/fixtures/formats/workspace/v1/`, a
 (`older`) and one narrowed by an item with every part filled (`newer`); `tests/test_workspace.py` checks the real
 output against the schema. A brain holds no file of it: the cache is rebuilt at will (`NOT_STORED`).
 
+**Out: the machine's samples.** `brain sample` (`brain.sample`, wi-brain-sample-manual) prints one JSON line per
+sample, or appends it to `--out FILE`, a file of the caller's: `sample.schema.json`, `v` 1 (registered as the format
+`sample`). The envelope `v`, `kind` (`sample`), `at`, `host`; then, each optional, `interval_s`, `cpu` (`pct`,
+`max_core_pct`, `cores`), `memory` (`committed_pct`, `commit_mb`, `commit_limit_mb`, `total_mb`, `available_mb`),
+`disks` (`path`, `free_gb`, `total_gb`, `used_pct` per fixed drive), `disk_io` (`read_bps`, `write_bps`), `network`
+(`up_bps`, `down_bps`), `processes` (`source`, `count`, `rows`: `pid`, `ppid`, `name`, `cpu_pct`, `rss_mb` of the
+top processes by CPU and by memory with their ancestors; names only, never a command line) and `cost_ms`. A measure
+that cannot be read is left out, never written as 0: a reader takes a missing key as unknown. The schema allows a key
+it does not name at every level and a reader skips it, so a later reader (a GPU's) adds keys under `v` 1; a reader
+skips a line of a higher `v` or of another kind (`brain sample --read`). Its fixtures,
+`tests/fixtures/formats/sample/v1/`, are a line of a machine without psutil (`older`) and one with a newer brain's
+keys (`newer`). A brain holds no file of it yet (`NOT_STORED`): the scheduled tick's machine ledger will
+(wi-brain-sample-tick).
+
 **In: a focus timer's session outcomes.** `brain focus record` takes one outcome as a JSON object (stdin or `@FILE`)
 and appends it once, by its `event_id`, to the focus ledger (the table above; `brain.focus`, wi-brain-focus-record):
 `v`, `event_id` and `recorded_at` (the engine's stamp, UTC, which picks the month file) first, then the timer's keys
