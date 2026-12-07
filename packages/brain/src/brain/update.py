@@ -587,8 +587,9 @@ def set_launcher(src: Path, dst: Path) -> str:
     one is copied beside it and swapped in with a short retry, and one still locked (Windows refuses to overwrite a
     running image, which a brain update run from it is) is renamed aside and removed on the next run. A launcher that
     cannot even be renamed is held open (an older engine started from it, before brain/__init__.py dropped the
-    launcher from sys.path: wi-brain-release-apply-launcher-swap): its copy then waits beside it as ``<dst>.new`` for the next run, which
-    swaps it in or, finding it the same, removes it. Returns same, copied, swapped or pending."""
+    launcher from sys.path: wi-brain-release-apply-launcher-swap): its copy then waits beside it as ``<dst>.new``
+    for the next run, which swaps it in or, finding it the same, removes it. Returns same, copied, swapped or
+    pending."""
     import hashlib
     import shutil
 
@@ -769,7 +770,7 @@ def _swap_launcher(pair, src: Path | None = None) -> tuple[list[str], bool]:
         done = set_launcher(src, dst)
         if done == "pending":
             return [f"pending  {dst}.new: {dst} is held by a running brain; the one in place runs the same venv, and "
-                    "the next update or installer -Apply swaps it in"], False
+                    "the installer's next -Apply swaps it in (restart the sessions and the cockpit first)"], False
         return [f"{done} {dst}"], False
     except OSError as exc:
         return [f"launcher {dst}: {exc} (rerun installer/install.ps1 -Apply)"], True

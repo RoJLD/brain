@@ -71,7 +71,10 @@ def hold(launcher: Path, engine: str = OLD_ENGINE) -> subprocess.Popen:
     with zipfile.ZipFile(launcher, "w") as z:
         z.writestr("__main__.py", engine + "list(m.distributions())\nprint('ready', flush=True)\nsys.stdin.read()\n")
     held = subprocess.Popen([sys.executable, str(launcher)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    assert held.stdout.readline().strip() == "ready"
+    if held.stdout.readline().strip() != "ready":
+        held.kill()
+        held.wait(timeout=30)
+        pytest.fail(f"the fake launcher {launcher} did not start (exit {held.returncode})")
     return held
 
 
