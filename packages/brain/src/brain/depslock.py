@@ -45,7 +45,7 @@ ENGINE_DISTS = ("brain", "research-graph")
 CI_TOOLS = ("ruff",)                    # installed by the CI beyond the extras
 OWN_PATHS = (".", "packages/brain")     # this checkout's distributions, the only --no-deps targets a workflow names
 GROUPS = ("base", "tui", "lint", "ci")
-LOCKED_SINCE = (0, 8, 2)                # the first release whose tag carries its lock
+LOCKED_SINCE = (0, 9, 0)                # the first release whose tag carries its lock
 RAW = "https://raw.githubusercontent.com/{repo}/{ref}/" + LOCKS + "/{group}.txt"
 TIMEOUT_S = 10
 

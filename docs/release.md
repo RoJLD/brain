@@ -190,7 +190,7 @@ holds the standard steps for the whole release, and a PR's fragment adds only it
   next wave, the carried items first.
 - **The dependency lock is the release's** (wi-brain-dependency-lock, threat T27): the tag carries
   `packages/brain/locks/<group>.txt` (`base`, one per extra, `ci`), which the installer and `brain update` install
-  with `pip install --require-hashes` before the engine itself (`--no-deps --no-build-isolation`); a tag from v0.8.2
+  with `pip install --require-hashes` before the engine itself (`--no-deps --no-build-isolation`); a tag from v0.9.0
   on without it is refused on every machine. The lock moves only in a PR: `python
   packages/brain/installer/deps_lock.py --refresh` (it needs uv: `uv pip compile --universal --generate-hashes`, one
   lock for Windows and Linux, Python 3.10 and later; `--upgrade` moves every pin to its latest release) after a

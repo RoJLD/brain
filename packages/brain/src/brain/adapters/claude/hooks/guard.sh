@@ -136,12 +136,22 @@ owner_gesture() {
   shopt -s nocasematch
   if [[ $text =~ $always || $plain =~ $always ]]; then
     found=0
-  elif [[ $text =~ $strict || $plain =~ $strict ]] && declare -F brain_config >/dev/null &&
-       [ -n "$(floor_setting "$(brain_config "${root:-}")" owner_strict guards)" ]; then
+  elif [[ $text =~ $strict || $plain =~ $strict ]] && owner_strict_on; then
     found=0
   fi
   shopt -u nocasematch
   return $found
+}
+
+# owner_strict_on: whether config.json's guards.owner_strict is on, read once (a subshell and awk) and kept.
+owner_strict=
+owner_strict_on() {
+  if [ -z "$owner_strict" ]; then
+    owner_strict=0
+    declare -F brain_config >/dev/null && [ -n "$(floor_setting "$(brain_config "${root:-}")" owner_strict guards)" ] &&
+      owner_strict=1
+  fi
+  [ "$owner_strict" = 1 ]
 }
 
 # scheduled_tool KIND JSON: whether the call is the desktop app's scheduled-tasks tool (brain/guards.py's
@@ -199,7 +209,9 @@ out_of_time() {
   local settings='"tool_name"[[:space:]]*:[[:space:]]*"mcp__[^"]*__set_(remote_control|session_permission_mode|setting)"'
   local archive='"tool_name"[[:space:]]*:[[:space:]]*"mcp__ccd_session_mgmt__archive_session"'
   local took="the guard did not finish within ${3}s (guard.sh's backstop, BRAIN_GUARD_KILL_S)"
-  if declare -F floor_on >/dev/null && floor_on; then
+  if [ "${floor:-}" = unknown ]; then   # primed: the floor's reads did not finish in time
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and the locked floor could not be read in time, so no call is let through unchecked. Retry it: the next run is usually faster."}}\n' "$took"
+  elif declare -F floor_on >/dev/null && floor_on; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and while the locked floor is on no call is let through unchecked. Retry it: the next run is usually faster."}}\n' "$took"
   elif [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
@@ -210,15 +222,61 @@ out_of_time() {
   return 0
 }
 
+# prime_decision KIND: out_of_time's reads started ahead, beside the Python, in a process substitution on run_guard's
+# $pf: the locked floor (floor_on) and, for a shell call, guards.owner_strict (owner_strict_on), each a subshell and
+# awk that a loaded Windows machine takes seconds to fork (3.5 s seen). One line, "FLOOR STRICT" (0 or 1 each).
+prime_decision() {
+  exec {pf}< <(exec 2>/dev/null; f=0 s=0
+    if declare -F floor_on >/dev/null && floor_on; then f=1; fi
+    if [ "$1" = "shell" ] && owner_strict_on; then s=1; fi
+    printf '%s %s\n' "$f" "$s") || pf=
+}
+
+# primed: prime_decision's answer kept (floor, owner_strict), waited for until DECIDE_BY seconds after this script's
+# first line, a second under hooks.json's 30 s; not there by then, the floor is unknown and owner_strict on: everything
+# refused, as brain.guards.fail_mode does with a floor it cannot read, never a decision past the harness's kill (which
+# lets the call through unjudged).
+DECIDE_BY=29
+primed() {
+  local f= s= left t
+  [ -n "${pf:-}" ] || return 0
+  left=${EPOCHREALTIME//[.,]/}
+  left=$((DECIDE_BY * 1000000 - (10#$left - 10#${brain_t0//[.,]/})))
+  [ "$left" -gt 1000 ] || left=1000
+  printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
+  IFS=' ' read -r -t "$t" -u "$pf" f s
+  if [[ $f == [01] && $s == [01] ]]; then floor=$f owner_strict=$s; else floor=unknown owner_strict=1; fi
+  exec {pf}<&-
+  pf=
+}
+
+# read_until SECONDS: the Python's output read until SECONDS after this script's first line (brain_t0; 1 ms at
+# least), added to $out; read's status in $st (over 128: timed out, what was read kept). Uses run_guard's $fd.
+read_until() {
+  local more= left t
+  left=${EPOCHREALTIME//[.,]/}
+  left=$(($1 * 1000000 - (10#$left - 10#${brain_t0//[.,]/})))
+  [ "$left" -gt 1000 ] || left=1000
+  printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
+  IFS= read -r -d '' -t "$t" -u "$fd" more
+  st=$?
+  out+=$more
+}
+
 # run_guard KIND: guard.py on the hook's JSON ($input), its output printed and its status returned; stopped at the
 # backstop (wi-brain-guard-soft-deadline): BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
 # hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 27 s), for
 # what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
 # (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
 # Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).
+# A Python still running DECIDE_S (8) seconds before the backstop has out_of_time's reads started then, beside it
+# (prime_decision), the Python's output still read meanwhile: made after the kill, their forks took the decision
+# seconds past it on a loaded machine, past hooks.json's 30 s (wi-brain-windows-ci-flakes), where the harness lets
+# the call through unjudged.
+DECIDE_S=8
 timed_out=
 run_guard() {
-  local fd pid out= st left t kill_s=${BRAIN_GUARD_KILL_S:-28}
+  local fd pf= pid out= st=129 kill_s=${BRAIN_GUARD_KILL_S:-28}
   [[ $kill_s =~ ^[0-9]{1,4}$ ]] && kill_s=$((10#$kill_s)) || kill_s=28  # 08 is decimal; 20 digits would overflow
   ((kill_s >= 1 && kill_s <= 29)) || kill_s=28  # under hooks.json's 30 s; 0 would time every run out at once
   : "${brain_t0:=$EPOCHREALTIME}"  # set by common.sh; its own start when common.sh could not be read
@@ -229,20 +287,21 @@ run_guard() {
     return
   fi
   pid=$!
-  left=${EPOCHREALTIME//[.,]/}
-  left=$((kill_s * 1000000 - (10#$left - 10#${brain_t0//[.,]/})))
-  [ "$left" -gt 1000 ] || left=1000
-  printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
-  IFS= read -r -d '' -t "$t" -u "$fd" out
-  st=$?
+  ((kill_s > DECIDE_S)) && read_until $((kill_s - DECIDE_S))
+  if [ "$st" -gt 128 ]; then
+    prime_decision "$1"
+    read_until "$kill_s"
+  fi
   if [ "$st" -gt 128 ]; then
     timed_out=1
     kill "$pid" 2>/dev/null  # not waited for: the decision goes out now
     exec {fd}<&-
-    if [[ $out == *$'\n' ]]; then printf '%s' "$out"; else out_of_time "$1" "$input" "$kill_s"; fi
+    if [[ $out == *$'\n' ]]; then printf '%s' "$out"; else primed; out_of_time "$1" "$input" "$kill_s"; fi
+    [ -z "$pf" ] || exec {pf}<&-
     return 0
   fi
   exec {fd}<&-
+  [ -z "$pf" ] || exec {pf}<&-
   printf '%s' "$out"
   wait "$pid"
 }

@@ -29,8 +29,8 @@
       lock         the dependencies by hash (wi-brain-dependency-lock, threat T27): the pin's packages/brain/locks,
                    fetched at the commit the verified tag names, installed with pip --require-hashes (base, then each
                    extra's file), then research-graph and brain from git with --no-deps --no-build-isolation, then pip
-                   check: pip refuses a file whose hash the lock does not hold. A tag before v0.8.2 carries no lock and
-                   installs as before, said unlocked; from v0.8.2 on, a tag without its lock is refused. -Engine is
+                   check: pip refuses a file whose hash the lock does not hold. A tag before v0.9.0 carries no lock and
+                   installs as before, said unlocked; from v0.9.0 on, a tag without its lock is refused. -Engine is
                    unlocked.
       pointer      <BRAIN_HOME>\personal.json, {"root": <the personal brain's main checkout>}: how the engine and its
                    hooks find the personal brain from anywhere ($env:BRAIN_PERSONAL overrides it)
@@ -251,7 +251,7 @@ function Get-OwnCommit([string]$dir) {
 # --- end of the tag verification ---
 
 # --- the dependency lock (wi-brain-dependency-lock, threat T27; brain.depslock; tests/test_depslock.py runs it alone) ---
-$locked_since = [version]'0.8.2'   # brain.depslock.LOCKED_SINCE: the first release whose tag carries its lock
+$locked_since = [version]'0.9.0'   # brain.depslock.LOCKED_SINCE: the first release whose tag carries its lock
 function Test-LockRequired([string]$tag) {
     # True when a release at $tag must carry its lock; a pin that is not a release tag is installed with one if it has it.
     if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { return $false }

@@ -225,11 +225,11 @@ def test_a_tag_before_the_lock_installs_as_before_said_unlocked(venv):
     assert ran == [[p["python"], "-m", "pip", "install", "--quiet", "--disable-pip-version-check", p["spec"]]]
 
 
-@pytest.mark.parametrize("files, why", [(None, "v0.8.2 carries no dependency lock"),
+@pytest.mark.parametrize("files, why", [(None, "v0.9.0 carries no dependency lock"),
                                         (depslock.Unreadable("HTTP 500"), "could not be read (HTTP 500)")])
 def test_a_locked_release_without_its_lock_is_refused_whatever_verify_tags_says(venv, files, why):
     for status in ("verified", "unsigned"):
-        p, _ = _plan(latest="v0.8.2", files=files, status=status)
+        p, _ = _plan(latest="v0.9.0", files=files, status=status)
         assert p["spec"] is None and p["blocked"].startswith("refused: ") and why in p["blocked"], p["blocked"]
         assert p["pin"] is None
         assert update.apply(p, runner=lambda *a, **k: pytest.fail("no pip"))[0] == 1
@@ -243,7 +243,7 @@ def test_an_unverified_tag_reads_its_lock_at_the_tag(venv):
 def test_a_slot_installs_the_lock_then_the_engine_and_names_a_failed_step(tmp_path):
     base = tmp_path / "base-python"
     base.write_bytes(b"base")
-    dest = tmp_path / "venvs" / "v0.8.2"
+    dest = tmp_path / "venvs" / "v0.9.0"
     ran = []
 
     def run(cmd, **kw):
@@ -272,7 +272,7 @@ def _func(text: str, name: str) -> str:
 
 
 def _engine_repo(tmp_path) -> Path:
-    """A local engine repo: v0.8.0 with no lock, v0.8.2 with one, v0.8.3 without (a locked release that lost it)."""
+    """A local engine repo: v0.8.0 with no lock, v0.9.0 with one, v0.9.1 without (a locked release that lost it)."""
     repo = tmp_path / "engine"
     repo.mkdir()
 
@@ -290,11 +290,11 @@ def _engine_repo(tmp_path) -> Path:
     for g, text in LOCK_FILES.items():
         (locks / f"{g}.txt").write_text(text, encoding="utf-8")
     git("add", ".")
-    git("commit", "-qm", "0.8.2")
-    git("tag", "v0.8.2")
+    git("commit", "-qm", "0.9.0")
+    git("tag", "v0.9.0")
     git("rm", "-rq", "packages")
-    git("commit", "-qm", "0.8.3")
-    git("tag", "v0.8.3")
+    git("commit", "-qm", "0.9.1")
+    git("tag", "v0.9.1")
     return repo
 
 
@@ -302,13 +302,13 @@ def _engine_repo(tmp_path) -> Path:
 def test_the_installer_fetches_the_pins_lock_and_refuses_a_locked_release_without_it(tmp_path):
     text = INSTALLER.read_text(encoding="utf-8-sig")
     repo = _engine_repo(tmp_path)
-    commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "v0.8.2^{commit}"], capture_output=True, timeout=60,
+    commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "v0.9.0^{commit}"], capture_output=True, timeout=60,
                             text=True).stdout.strip()
     funcs = "\n".join(_func(text, n) for n in ("Test-LockRequired", "Get-PinLock"))
     url = repo.as_uri()
-    script = ("$ErrorActionPreference = 'Stop'\n$locked_since = [version]'0.8.2'\n" + funcs + "\n"
-              f"foreach ($t in @(@('v0.8.0', ''), @('v0.8.2', ''), @('v0.8.2', '{commit}'), @('v0.8.2', '{'d' * 40}'),"
-              f" @('v0.8.3', ''), @('v0.9.9', ''))) {{\n"
+    script = ("$ErrorActionPreference = 'Stop'\n$locked_since = [version]'0.9.0'\n" + funcs + "\n"
+              f"foreach ($t in @(@('v0.8.0', ''), @('v0.9.0', ''), @('v0.9.0', '{commit}'), @('v0.9.0', '{'d' * 40}'),"
+              f" @('v0.9.1', ''), @('v0.9.9', ''))) {{\n"
               f"  $r = Get-PinLock '{url}' $t[0] $t[1]\n"
               "  $files = if ($r.dir) { (Get-ChildItem $r.dir -Name | Sort-Object) -join ',' } else { '' }\n"
               "  [pscustomobject]@{ tag = $t[0]; status = $r.status; files = $files; why = $r.why } | ConvertTo-Json -Compress\n"
@@ -320,7 +320,7 @@ def test_the_installer_fetches_the_pins_lock_and_refuses_a_locked_release_withou
     assert [g["status"] for g in got] == ["unlocked", "locked", "locked", "refused", "refused", "refused"], got
     assert got[1]["files"] == "base.txt,tui.txt"
     assert "the tag moved" in got[3]["why"]
-    assert "v0.8.3 carries no dependency lock" in got[4]["why"]
+    assert "v0.9.1 carries no dependency lock" in got[4]["why"]
     assert "git fetch v0.9.9 failed" in got[5]["why"]   # no such tag: a locked release that cannot be read
 
 
@@ -332,11 +332,11 @@ def test_the_installer_installs_the_lock_by_hash_then_the_engine_with_no_deps(tm
     for g, body in LOCK_FILES.items():
         (locks / f"{g}.txt").write_text(body, encoding="utf-8")
     funcs = "\n".join(_func(text, n) for n in ("Get-LockGroups", "Install-Brain"))
-    spec = "brain[tui] @ git+https://github.com/ada/engine.git@v0.8.2#subdirectory=packages/brain"
+    spec = "brain[tui] @ git+https://github.com/ada/engine.git@v0.9.0#subdirectory=packages/brain"
     script = ("$ErrorActionPreference = 'Stop'\n"
               "$global:calls = @()\n"   # pip check's output is kept by Install-Brain: each call logged instead
               "function Fake-Python { $global:calls += \"PY $($args -join ' ')\"; $global:LASTEXITCODE = 0 }\n"
-              "$venv_python = 'Fake-Python'\n$engine_repo = 'ada/engine'\n$engine_pin = 'v0.8.2'\n"
+              "$venv_python = 'Fake-Python'\n$engine_repo = 'ada/engine'\n$engine_pin = 'v0.9.0'\n"
               f"$pin_lock = [pscustomobject]@{{ status = 'locked'; dir = '{locks}' }}\n{funcs}\n"
               f"Install-Brain '{spec}'\n"
               "$pin_lock = [pscustomobject]@{ status = 'unlocked'; dir = '' }\nInstall-Brain 'brain @ x'\n"
@@ -348,7 +348,7 @@ def test_the_installer_installs_the_lock_by_hash_then_the_engine_with_no_deps(tm
     assert said[0].endswith(f"--require-hashes -r {locks / 'base.txt'}")
     assert said[1].endswith(f"--require-hashes -r {locks / 'tui.txt'}")
     assert said[2] == ("PY -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation "
-                       f"research-graph @ git+https://github.com/ada/engine.git@v0.8.2 {spec}")
+                       f"research-graph @ git+https://github.com/ada/engine.git@v0.9.0 {spec}")
     assert said[3] == "PY -m pip check"
     assert said[4] == "PY -m pip install --quiet --disable-pip-version-check brain @ x" and len(said) == 5
 
@@ -361,4 +361,4 @@ def test_the_installer_refuses_before_any_venv_and_locks_at_the_verified_commit(
     lock = step[step.index("$pin_lock = $null"):]
     assert "$sig.status -eq 'verified') { $sig.commit }" in lock and "verify_tags" not in lock
     assert "if ($Apply) { throw" in lock and "-Engine installs what it names" in lock
-    assert "$locked_since = [version]'0.8.2'" in text and depslock.LOCKED_SINCE == (0, 8, 2)
+    assert "$locked_since = [version]'0.9.0'" in text and depslock.LOCKED_SINCE == (0, 9, 0)
