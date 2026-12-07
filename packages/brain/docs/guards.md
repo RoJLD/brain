@@ -934,7 +934,8 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
 
 - **A merge on a machine that is not the merger** (`merges:merger`; wi-brain-ship-lock-repo, central mode): with
   config.json `merge.merger` naming a machine (brain.machine's name: `BRAIN_MACHINE`, else the host name), `gh pr
-  merge` and `gh api` with `PUT` on a pull request's `/merge` are refused on every other machine, the reason naming
+  merge`, `gh api` with `PUT` on a pull request's `/merge` and `gh api graphql`'s `mergePullRequest`, in the call or
+  a command it runs (`bash -c`, a wrapper), are refused on every other machine, the reason naming
   the ship request (`brain ship <pr>`: the label `brain-ship`, read by the merger's `brain ship --run`); `brain ship
   --run` refuses to start there too. Without `merge.merger`, nothing changes. Override, the owner's:
   `BRAIN_GUARD_ALLOW=merges:merger`.

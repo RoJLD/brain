@@ -131,7 +131,12 @@ def requests(runner, repos: list[tuple[str, str]], say=print) -> int:
     return n
 
 
-def registry_repos() -> list[tuple[str, str]]:
-    """(slug, main checkout) of each GitHub repo of the registry with a checkout on this machine."""
+def registry_repos(say=None) -> list[tuple[str, str]]:
+    """(slug, main checkout) of each GitHub repo of the registry with a checkout on this machine; the others said
+    (``say``): their ship requests wait for a checkout here."""
     from . import branches, projects
-    return [(r.slug, r.path) for r in branches.repos(list(projects.load().values())) if r.slug and not r.error]
+    refs = branches.repos(list(projects.load().values()))
+    for r in refs:
+        if say and r.error:
+            say(f"brain ship: {r.project}/{r.name}: {r.error}: its ship requests are not read on this machine")
+    return [(r.slug, r.path) for r in refs if r.slug and not r.error]

@@ -81,7 +81,7 @@ def _run(args) -> int:
         return _fail(args, f"the merger does not run here: {elsewhere}")
     try:
         if merger.name():   # the merger: the other machines' ship requests queued first, from GitHub
-            n = merger.requests(ship.run, merger.registry_repos(), say)
+            n = merger.requests(ship.run, merger.registry_repos(say), say)
             if n:
                 say(f"brain ship: {n} ship request(s) queued ({merger.LABEL})")
         rep = ship.merge_queue(args.batch, say=say, force=args.force)

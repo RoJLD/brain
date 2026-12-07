@@ -26,7 +26,7 @@ def central(tmp_path, monkeypatch):
 
 
 def _judge(command: str, cwd: str = ".") -> str | None:
-    return guards.check_merger(guards.calls(command, cwd, False))
+    return guards.check_merger(guards.calls(command, cwd, False), False, command)
 
 
 # --- who merges ---
@@ -46,6 +46,8 @@ def test_the_merger_is_named_and_compared_by_machine_name(central, monkeypatch):
     "gh pr merge 12 --squash", "gh -R acme/lab pr merge 12", "gh pr merge --repo acme/lab 12 --match-head-commit x",
     "cd /tmp && gh pr merge 3", "gh api -X PUT repos/acme/lab/pulls/12/merge", "gh api --method=PUT /repos/a/b/pulls/1/merge",
     "gh api repos/acme/lab/pulls/12/merge -XPUT -f merge_method=squash",
+    "bash -c 'gh pr merge 12 --squash'", "env GH_HOST=github.com gh pr merge 12",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
 ])
 def test_the_guard_refuses_a_merge_elsewhere(central, command):
     why = _judge(command)
@@ -132,7 +134,7 @@ def test_the_merger_run_reads_the_requests_first(central, tmp_path, monkeypatch)
     monkeypatch.setenv("BRAIN_MACHINE", "po-1")
     fake = Fake(tmp_path, [(r"pr list --repo acme/lab", _listed((7, "2026-12-07T10:00:00Z")))])
     monkeypatch.setattr(ship, "run", fake)
-    monkeypatch.setattr(merger, "registry_repos", lambda: [("acme/lab", str(tmp_path / "lab"))])
+    monkeypatch.setattr(merger, "registry_repos", lambda say=None: [("acme/lab", str(tmp_path / "lab"))])
     seen = []
     monkeypatch.setattr(ship, "merge_queue", lambda *a, **k: seen.append([e["pr"] for e in ship.entries()]) or
                         ship.Report())
@@ -154,3 +156,14 @@ def test_merge_ready_elsewhere_warns_and_says_it_in_json(central, tmp_path, caps
     assert cli.main(["merge-ready", "12", "--json"]) == 1
     out = capsys.readouterr()
     assert "merger" not in json.loads(out.out) and "warning" not in out.err
+
+
+def test_a_repo_without_a_checkout_here_is_said(central, monkeypatch):
+    from brain import branches
+
+    refs = [branches.RepoRef("lab", "lab", "/x", "acme/lab"),
+            branches.RepoRef("far", "far", "/y", "", error="its root is not on this machine")]
+    monkeypatch.setattr(branches, "repos", lambda scope: refs)
+    said = []
+    assert merger.registry_repos(said.append) == [("acme/lab", "/x")]
+    assert said and "far/far: its root is not on this machine" in said[0]

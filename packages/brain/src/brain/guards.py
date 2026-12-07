@@ -4283,6 +4283,8 @@ def _merges_a_pr(words: list[str]) -> str:
                         "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--cache"))
     if pos[:2] == ["pr", "merge"]:
         return "gh pr merge"
+    if pos[:2] == ["api", "graphql"] and any("mergepullrequest" in a.lower() for a in args):
+        return "gh api graphql mergePullRequest"
     if pos[:1] != ["api"] or not any(MERGE_API.search(p.lstrip("/")) for p in pos[1:]):
         return ""
     up = [a.upper() for a in args]
@@ -4291,11 +4293,14 @@ def _merges_a_pr(words: list[str]) -> str:
     return "gh api PUT .../pulls/N/merge" if put else ""
 
 
-def check_merger(cmds: list[tuple[list[str], str]]) -> str | None:
-    """A pull request merged on a machine that is not config.json ``merge.merger`` (brain.merger, central mode):
-    refused, naming the ship request that hands it to the merger; None everywhere else (no merger named, this
-    machine is it, no merge in the call)."""
-    what = next((w for words, _ in cmds if _prog(words[0]) == "gh" for w in [_merges_a_pr(words)] if w), "")
+def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
+    """A pull request merged on a machine that is not config.json ``merge.merger`` (brain.merger, central mode),
+    in the call or a command it runs (bash -c, a wrapper: :func:`actions`): refused, naming the ship request that
+    hands it to the merger; None everywhere else (no merger named, this machine is it, no merge in the call)."""
+    if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
+        return None   # the cheap test first: the nested reading only for a call that names gh
+    run = (words for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command))
+    what = next((w for words in run if _prog(words[0]) == "gh" for w in [_merges_a_pr(words)] if w), "")
     if not what:
         return None
     from . import merger
@@ -4890,7 +4895,7 @@ def refusals(payload: dict, strict: bool = False):
                ("public", "commit", lambda: check_public_commit(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds)),
-               ("merges", "merger", lambda: check_merger(cmds)),
+               ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
     for guard, check, run in (*checks, *floor_checks):
         t = time.perf_counter()
