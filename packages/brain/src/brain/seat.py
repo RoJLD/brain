@@ -192,7 +192,10 @@ def plan(account: str, harness: str = "", provider: str = "", plan_label: str = 
     if remove:
         if old is None:
             raise SeatError(f"{h}/{account}: no such seat on {machine.name()}")
-        return Change(machine.machine_file(), before, [e for e in before if e is not old], f"remove the seat {where}")
+        after = [e for e in before if e is not old]
+        orphan = old.get("default") and len(after) > 1   # one left is the default by itself; several: none is
+        return Change(machine.machine_file(), before, after, f"remove the seat {where}" + (
+            "; it was the default and no other is: mark one with --default" if orphan else ""))
     new = _merged(old or {}, Seat(machine.name(), h, account, provenance._name(provider),
                                   provenance._plan(plan_label), make_default or not before))
     after = [new if (e["harness"], e["account"]) == key else _undefault(e, make_default) for e in before]
@@ -227,15 +230,21 @@ def _checked(account: str, harness: str, provider: str, plan_label: str) -> str:
 
 def apply(change: Change) -> None:
     """machine.json's ``seats`` replaced by the plan's, every other key kept (written atomically). SeatError when
-    machine.json changed since the plan or cannot be written."""
+    machine.json changed since the plan, cannot be written, or holds no identity (a doubt on it: brain doctor). The
+    entries declared() cannot read (an alias that is not one, a harness that is not a name) are kept as they were."""
     from . import config, stateio
 
     if not _load(change.file).get("name"):   # no first sight yet: written first, so the identity keeps its local id
         machine.identity(config.load().data)
     data = _load(change.file)
+    if not data.get("name"):   # a doubt wrote no first sight: seats alone would stand for an identity forever
+        raise SeatError(f"{change.file.as_posix()} holds no first sight of this machine (a doubt on its identity): "
+                        "brain doctor says which; seats once it is cleared")
     if [s.entry() for s in declared(data)] != change.before:
         raise SeatError(f"{change.file.as_posix()} changed since the plan: run brain seat set again")
-    data["seats"] = change.after
+    rows = data.get("seats")
+    unread = [r for r in rows if _entry(r) is None] if isinstance(rows, list) else []
+    data["seats"] = change.after + unread
     data.setdefault("v", machine.V)
     try:
         stateio.write_atomic(change.file, json.dumps(data, indent=1) + "\n")

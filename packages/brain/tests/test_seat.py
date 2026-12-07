@@ -108,6 +108,22 @@ def test_set_refuses_an_address_and_a_stale_plan(box):
         seat.apply(stale)
 
 
+def test_apply_keeps_unread_entries_and_says_a_default_removed(box):
+    f = _seats(box, {"account": "a", "default": True}, {"account": "b"}, {"account": "c"}, {"account": "x y"})
+    change = seat.plan("a", remove=True)
+    assert "no other is: mark one with --default" in change.what
+    seat.apply(change)
+    assert json.loads(f.read_text(encoding="utf-8"))["seats"][-1] == {"account": "x y"}   # the owner's, kept
+    assert seat.default() is None and "mark one" not in seat.plan("b", remove=True).what
+
+
+def test_apply_under_an_identity_doubt_writes_nothing(box, monkeypatch):
+    monkeypatch.setattr(machine, "identity", lambda cfg=None, write=True: {})   # a doubt: no first sight written
+    with pytest.raises(seat.SeatError, match="no first sight"):
+        seat.apply(seat.plan("main"))
+    assert not (box / "machine.json").exists()
+
+
 def test_apply_without_machine_json_writes_its_first_sight(box):
     seat.apply(seat.plan("main"))
     data = json.loads((box / "machine.json").read_text(encoding="utf-8"))

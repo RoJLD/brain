@@ -471,9 +471,9 @@ def _provenance(stats: transcript.SessionStats) -> dict:
     if os.environ.get("BRAIN_SEAT"):
         from . import seat
 
-        st, why = seat.current(os.environ)
-        if st is None:   # said without the value: an e-mail address put there by mistake is never logged
-            _log_line("stop", f"BRAIN_SEAT picks no seat of this machine: {why.split(': ', 1)[-1]}")
+        if seat.current(os.environ)[0] is None:   # said without the value: an address put there is never logged
+            _log_line("stop", "BRAIN_SEAT picks no seat of this machine (brain seat lists them): the session record "
+                              "takes no seat")
     return prov
 
 
