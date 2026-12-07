@@ -2,6 +2,180 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.9.0 — 2026-12-07 — The 1.0 release candidate: several seats on one brain (seat, pre-push guard, one merger, claims and the planner reading them), views kept out of lot commits, the egress guard, guard-asked DDR ids unique across the registry
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` and runs `brain sync`. A brain whose `config.json` declares
+   `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
+   commands this release adds are not there (`brain seat`, `brain prepush install`, `brain claim`, `brain claims`,
+   `brain views --unstage`). Do it on every machine before a brain writes what only 0.9.0 reads: the registered
+   `event` and `sr` schemas changed, and a session record now carries its seat and account.
+2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered (the Stop hook renews the
+   session's claims when `coordination.claims` is on).
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`); by hand,
+   `brain check --public --history` in a checkout they skipped, before its next push.
+4. **Install the pre-push hook** on every clone: the planning brain's installer does it (`install.ps1 -Apply`, its
+   prepush step); elsewhere `brain prepush install`. It refuses a push to `main` or `master` and a force push
+   outside `refs/claims/`.
+5. **Declare this machine's seat** once, if it runs more than one account or harness: `brain seat set <alias>`, then
+   `--apply` (the aliases are yours; never an e-mail). A machine with one seat needs nothing: an old row reads as its
+   default seat.
+6. **Several seats only**: once every machine runs 0.9.0, name the machine that merges (`merge.merger` in
+   `config.json`) and turn claims on (`coordination.claims: on`). One seat leaves both unset: nothing changes.
+
+Nothing to run for the rest.
+
+### Added
+
+- The planner reads claims (`wi-brain-claims-planner`): with `coordination.claims` on, `brain next`, `brain wave plan`
+  and `brain brief` read the project's claims through `brain claims`' cached list (`brain brief` fresh). An item another
+  worker holds (another seat, or another session of this seat) whose lease runs is skipped: out of the startable
+  items, the quick wins, the quick-win slot and the lots, listed as « claimed by another worker » with its seat, lot and
+  lease; a lot whose item waits on it waits too. A stale claim leaves the item planned, named with `brain claim --break
+  ITEM`. `brain brief` refuses a held item (exit 1), says the claim and the `brain claim` line the lot runs first, and
+  fails closed when the claims cannot be read (exit 2); `brain next` and `brain wave plan` then show the plan degraded
+  with the reason. `--json` carries `claims` (`brain brief`: `claim`). Off (config.json `coordination.claims` off, or
+  unset at one seat), nothing is read and the text printed is unchanged; the `--json` keys are there, off or empty.
+- Claims across seats (`wi-brain-claims`): `brain claim ITEM... [--lot NAME] [--branch B] [--note TEXT]` claims items
+  for this session's seat as create-only refs `refs/claims/<project>/<item>` on the planning repo's remote, each a
+  root commit holding `claim.json` (`claim/v1`); all or none, the holder named when an item is taken. `--renew`,
+  `--release` (this session's claims without ITEM) and `--break` (a claim whose lease has run out) move or delete a
+  ref from the sha it holds, each a compare-and-swap. `brain claims [--all] [--fresh] [--json]` lists them, cached a
+  minute. A 6 h lease (`--lease-hours`), renewed detached by the Stop hook once half of it has gone. config.json
+  `coordination.claims` (`on`, `off`; owner-only; set it once every machine runs this release); unset, on from two
+  seats declared on this machine, off with one: nothing changes at one seat. On, claims fail closed (no seat, an
+  unreachable or refusing remote: exit 2); a public planning remote is refused. Under the floor, a push under
+  `refs/claims/` typed in a session, or a `gh api` write of one, is refused (check `claims`).
+- The engine's dependencies are locked by hash (`wi-brain-dependency-lock`, threat T27): `packages/brain/locks` holds
+  one lock per group (`base`, `tui`, `lint`, `ci`), every package pinned with the sha256 of each of its files, for
+  Windows and Linux and Python 3.10 and later. `install.ps1 -Apply` and `brain update` (in place and into a slot) read
+  the lock at the tag they install (at the commit its signature verified), install it with
+  `pip install --require-hashes`, then research-graph and brain from git with `--no-deps --no-build-isolation`, then
+  run `pip check`; the plan says `lock     ...`. The stranger test's harness (`installer/stranger_test.py`, which the
+  CI's `compat-prev` and `harness-controls` run) installs the same way, from the lock at its ref or of its checkout.
+  A tag before v0.9.0 carries none and installs as before, said unlocked; from v0.9.0 on a tag without its lock is
+  refused, whatever `engine.verify_tags` says. The CI's actions are pinned by commit sha with their tag in a comment,
+  every CI install comes from the lock, and the new `supply-chain`
+  job (`installer/deps_lock.py --check`, the standard library alone) refuses a PR that adds an unpinned action, a
+  `pip install` outside the lock, or a dependency the lock does not hold; `deps_lock.py --refresh` (uv) rewrites the
+  locks (docs/release.md, « 1. Before the version PR »; docs/install.md).
+- The egress guard (`brain.egress`, `wi-brain-egress-guard`, threat T20; docs/guards.md, « Egress »): under config.json
+  `guards.egress.on: true` (off by default), an outbound call that carries the brain's private content to a
+  destination outside `guards.egress.allow` gets the owner's card (`guards.egress.mode: ask`, the default), a refusal
+  (`refuse`; override `BRAIN_GUARD_ALLOW=egress`) or a note (`warn`), each recorded in the guards ledger (guard
+  `egress`, check `content` or `repo`). Outbound: `WebFetch`, `WebSearch` and the MCP tools of no local server
+  (through the new opt-in hook `egress.sh`, registered only when the key is on), and in a shell call `curl`, `wget`,
+  httpie, `xh`, `Invoke-WebRequest`, `Invoke-RestMethod` and `gh gist create|edit`, with the files they upload; a
+  `git push` of a registry repo to a remote outside the registry. Private: a secret, an id of the personal graph or an
+  ADR's title (`brain.privateids`), a passage of 8 words of the owner's rules or notes (`brain.privatetext`), a file
+  whose store's class keeps it from the `third-party` exit (`brain.classes`). New config.json keys `guards.egress`
+  (`on`, `mode`, `allow`, `local`) in `config.schema.json`.
+- Each Python run's exec event says who ran it and what it cost the machine (`wi-brain-exec-event-enrich`):
+  `session_id` (the agent session's), `ppid`, `cpu_time_s` (the process's own CPU seconds) and `peak_rss_mb` (its
+  peak resident memory), read once at the run's end. Four optional keys of `event.schema.json`, still `v: 1`: an
+  older engine reports them as unknown and reads the run, and a reader takes a missing one as unknown, never 0. The
+  read costs ~12 ms on Windows, shown in a hook's `usage` step and kept out of `duration_s`.
+- `brain prepush install [--repo R]... [--apply]` (`wi-brain-main-prepush-guard`): a `pre-push` git hook, for every
+  harness that runs git, refusing a push to `main` or `master` and a non-fast-forward push outside `refs/claims/`;
+  the plan, `--apply` writes it (another tool's hook is never overwritten); `brain init` writes it in a brain that is
+  already a git checkout. `brain check --history [--since DAY]`, without `--public`: the audit that every
+  first-parent commit of the default branch came from a pull request (a merge « Merge pull request #N » or a squash
+  naming its PR), exit 1 for any other.
+- `brain sample [--for D] [--every S] [--out FILE] [--json]` and `brain sample --read FILE` (`wi-brain-sample-manual`):
+  the machine sampled every S for D, one JSON line a sample of the new format `sample` (`sample.schema.json`, v 1):
+  the CPU and its busiest core, the committed and available memory, each fixed drive's free space, the disk and
+  network I/O, and one process snapshot (the top 5 processes by CPU and by memory with their ancestors, names only);
+  then the peaks and what was on top of the CPU. On Windows the snapshot is one `NtQuerySystemInformation` call
+  (~0.02 s for 650 processes). A measure that cannot be read is left out, never 0; a reader skips a key it does not
+  know.
+- The seat, `{machine, harness, account}` written `<machine>/<harness>/<account>` (`wi-brain-seat-identity`):
+  `machine.json` gains an additive `seats` list (each `{account, harness, provider, plan, default}`, the account an
+  alias, never an e-mail address); a session takes the default seat unless `BRAIN_SEAT` picks another. `brain seat`
+  prints this machine's seats and the session's; `brain seat set ACCOUNT` prints the plan and `--apply` writes
+  `machine.json`, the owner's gesture (refused from an agent's shell). Session records gain `seat` and fill `account`
+  from the seat (after `BRAIN_ACCOUNT`, before config.json `usage.accounts`); quota readings gain `account`; a record or
+  a reading from before seats reads as the machine's default seat.
+- One merger across machines, central mode (`wi-brain-ship-lock-repo`): config.json `merge.merger` names the machine
+  that merges. On any other machine `brain ship PR` writes a ship request (the label `brain-ship` on the PR),
+  `brain ship --run` refuses to start, `brain merge-ready` warns, and the guard refuses `gh pr merge` and `gh api`
+  PUT on a pull request's `/merge` (`merges:merger`). The merger's `brain ship --run` queues the registry's ship
+  requests first. Without the key nothing changes.
+- `brain boundary --staged` and the commit guard's `public:boundary` check (`wi-brain-staged-boundary-check`;
+  docs/guards.md, « The boundary at the commit »): what the next commit records (the git index against HEAD, added
+  and renamed files included, a repo with no commit yet too) is judged by `boundary.yaml`'s rules before the commit,
+  where `brain check` read it only once committed. Refused: a staged file no rule classifies, a staged engine file
+  that gains a denied term of `public.deny` against its HEAD version, two engine files with one target, and, when
+  `boundary.yaml` is staged, its rules' errors; the rules come from the `boundary.yaml` the commit records. The guard
+  runs it on a session's `git commit` in any checkout with a `boundary.yaml` (with what the call's `git add` and
+  `commit -a` take from the working tree; override `BRAIN_GUARD_ALLOW=public:boundary`); in a terminal, one line in
+  `.git/hooks/pre-commit`: `exec brain boundary --staged`.
+
+### Fixes
+
+- The DDR id `brain queue add` derives from the title now carries the project (`ddr-<date>-<project>-<title>`), so
+  that two projects putting the same command to the owner on one day no longer get one id: two projects'
+  guard-refused `install.ps1 -Apply` (« <owner>'s alone (install) ») did, and the registry's check
+  (`brain check --all`) refused it. A name that is the start of another registered name, or started by one, adds a
+  short hash of itself; a folder outside the registry, its name and a short hash of its path. Both paths the guard
+  gives, `--guard <ref>` and the hint's `--title`, pass the same id builder; `--slug S` keeps naming the id as given,
+  and the ids already written are kept (`wi-brain-guard-ddr-id-scope`).
+- `brain views --reset` puts back a view rewritten with other line endings: under `core.autocrlf` a view checked out
+  with CRLF and rewritten by `brain sync` with LF was no change to `git diff HEAD`, so `--reset` left it and
+  `git merge` of the default branch still stopped on it (`wi-brain-lot-views-unstaged`).
+- `brain release apply` no longer stops at the installer's link step on Windows
+  (`wi-brain-release-apply-launcher-swap`; seen at 0.7.1 and 0.8.1). pip's launcher is a zip archive Python runs
+  from `sys.path[0]`, and the first `importlib.metadata` lookup kept it open for the process's life, so a brain
+  started from `<BRAIN_HOME>/bin/brain.exe` (the apply, `brain update`, an MCP server, the cockpit) held the very
+  launcher the installer swaps: neither replaced nor renamed, Set-Launcher failed after its retries. `brain` now
+  drops the launcher from `sys.path` on import, and Set-Launcher (and `brain update`'s own swap) leaves a launcher
+  still held, by an older engine, as `brain.exe.new` and says `pending` instead of failing: the one in place runs
+  the same venv, and the next `-Apply` swaps it in (docs/release.md, « 4. The pin and the machines »).
+- `brain sync`, so the one writer `brain views --write`, writes the root's generated README again with the other views
+  (`wi-brain-retrofit-brain-readme-generated`): an opted-in README's facts (the features recap, the graph's specs,
+  ADRs and milestones) move with the graph, and `brain check` holds it to the render on the default branch, an error
+  under `views.strict` that nothing regenerated. A hand-written README is never replaced (its first render stays
+  `brain docs render --write --force`), a `readme.yaml` that breaks its schema writes nothing, and another repo's
+  README is still written with `brain docs render --repo`.
+
+### Changes
+
+- Three complexity hotspots outside the inventory are split into steps, every new one at complexity 15 or under,
+  the behaviour unchanged: `links.derive` (114 -> 8: the docs and their sections, the units' tests, the Test nodes,
+  the tested_by edges, the workflows and their steps), `forecast.summarize` (96 -> 8: per item, milestone, loose
+  items and backlog, the gates, the deferred work, the capacity, the error and the scope) and `cost.table_of` (88 ->
+  5: one builder per `brain usage --by` dimension, those that read the ledger's rows alone moved to the new
+  `brain.usage_tables`, which keeps `cost.py` under 1000 lines); the generated links of a store and of another repo,
+  every `--by` table and the forecast's JSON are byte-identical before and after (`wi-brain-engine-debt`, batch 7).
+- `brain.forecast` (1561 lines) is split by its steps into `brain.forecast_settings` (the method's constants and
+  settings), `brain.forecast_inputs` (the model's inputs), `brain.forecast_sim` (the futures and the event queue),
+  `brain.forecast_summary` (the result) and `brain.forecast_text` (the text, the critical chains, the status line);
+  `brain.forecast` keeps every name as the same object, the saved files and the entry points (274 lines). Its
+  complexity hotspots run in steps, every function of the six modules at complexity 15 or under: `gather` 69 -> 8,
+  `simulate` 68 -> 6, `render` 47 -> 3, `_schedule` 28 -> 2 (its event queue a class), `waiting` 24 -> 11,
+  `capacity` 20 -> 8, `calibration` 18 -> 7, `flow` 17 -> 10. The behaviour is unchanged: the model, the JSON, the text, the critical chains, the
+  status line and the queue's slips are byte-identical before and after on the registered stores and on 150 random
+  models with gates, DDRs, actions, deferred items and several milestones (`wi-brain-engine-debt`, batch 8).
+- `brain.cost`'s complexity hotspots run in steps, every one of its defs at complexity 15 or under: `_render_table`
+  36 -> 4 (one renderer per table shape), `actual` 33 -> 9, `target_of` 30 -> 2 (an item's target and a brief's
+  apart), `Ledger.__init__` 29 -> 7, `report` 28 -> 11, `items_of` 21 -> 12, `_similar` 20 -> 7, `review` 19 -> 8,
+  `audit` 19 -> 13, `render_audit` 17 -> 12, `explain` 17 -> 2; `brain cost`'s command (`cmd_cost` 35 -> 3) one step
+  per subcommand; `brain.links`' `hook_scripts` 24 -> 10, `cases` 20 -> 9 and `testpaths` 16 -> 11. `brain usage`'s
+  report text moves to the new `brain.usage_text`, the tables' constants to `brain.usage_tables` (`brain.cost` keeps
+  every public name as the same object, `render_report` and `sources_line` among them; 951 lines, under 1000). The behaviour is unchanged: every `brain usage --by` report
+  (JSON and text), every estimate, review and audit, and the `brain cost` command's output are byte-identical before
+  and after on a frozen ledger of 830 sessions and frozen stores, as are the Hook scripts, test cases and testpaths of
+  every registered repo (`wi-brain-engine-debt`, batch 9).
+- A lot's branch keeps its generated views out of its commits by default (`wi-brain-lot-views-unstaged`): on a
+  branch of a repo with a graph store, `brain gate`'s clean step runs `brain views --unstage` on the views `git add`
+  staged and fails on one still staged, no longer counts a view changed in the working tree only as left out of
+  HEAD, and names the views the branch committed since the base; its views step passes when `brain refresh`
+  rewrote only views; a branch behind its base is told `brain views --reset && git merge BASE`. `brain collisions`
+  hides a branch or worktree idle 7 days with no live session behind a count (`--stale` shows it; `--json` lists it
+  under `stale`), and `brain brief` with it.
+
 ## 0.8.1 — 2026-12-06 — wave s12: the doors to freeze before 1.0 (registry ids, task fields, node aliases, the release after 1.0, workspaces), brain config settings contract, Windows CI flakes fixed
 
 ### Upgrade
