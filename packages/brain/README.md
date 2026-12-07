@@ -67,7 +67,7 @@ On Windows, `installer/install.ps1` does it in a venv of its own (`~/.brain/venv
 launcher on the user PATH, and, for a personal brain, sets up its Claude configuration (marketplace, plugin,
 permissions, memory), the machine's pointer `<BRAIN_HOME>/personal.json`, the merge driver and the schedules (below).
 On Linux it runs under `pwsh` and links the command into `~/.local/bin` ([`docs/install.md`](../../docs/install.md),
-Linux). It prints a plan; `-Apply` does it. The launcher is replaced even while a brain runs (a session's hooks call it): a new one is swapped in beside it, the old one renamed aside and removed on the next run.
+Linux). It prints a plan; `-Apply` does it. The launcher is replaced even while a brain runs (a session's hooks call it): a new one is swapped in beside it, the old one renamed aside and removed on the next run; one still held open by an older engine's brain (`brain release apply` from it, before `wi-brain-release-apply-launcher-swap`) waits beside it as `brain.exe.new`, said `pending`, for the next `-Apply`.
 
 ```powershell
 .\packages\brain\installer\install.ps1                       # the plan

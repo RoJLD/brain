@@ -383,7 +383,14 @@ steps for that version; in general:
   clean and in no merge or rebase, never switched, reset or
   stashed: any other state is said and left, not a failure; `--offline` leaves it), `brain release verify` with the
   new engine (`--no-tests` passed on), and the open sessions of this machine named, to restart yourself (nothing is
-  restarted or sent; an index that cannot be read is said). An owner gesture: refused in an agent's session after
+  restarted or sent; an index that cannot be read is said). On Windows a brain started from
+  `<BRAIN_HOME>/bin/brain.exe` no longer holds that launcher open (wi-brain-release-apply-launcher-swap); one of an
+  older engine still does (the apply that installs the fix, an MCP server or the cockpit not restarted yet), and the
+  installer then leaves the new launcher beside it and says `pending  ...\brain.exe.new` (not a failure: the one in
+  place runs the same venv). Recovery, when `brain.exe.new` is still there: restart the sessions and the cockpit,
+  then run the installer's `-Apply` once (it prints `copied`, or `same` and removes the leftover). Before the fix the
+  install step failed there instead (`Rename-Item ... brain.exe` refused after four retries): the same `-Apply`, run
+  directly from PowerShell, then `brain release verify`, finishes it. An owner gesture: refused in an agent's session after
   the installer's plan, and by the owner guard (category `release`, never queued: the installer needs your
   terminal). The release that adds it is installed with the installer's `-Apply` by hand. By hand, the same: `<installer> -Apply` (its plan first), then restart the
   sessions. The mechanical part is one command, run in a branch of that brain with the tag's engine:
