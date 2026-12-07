@@ -1,7 +1,7 @@
 """The stranger test (wi-brain-stranger-install-test): install the brain from the public repo into a fresh venv, as
 someone who has never seen its author's machine would, then run the Lite scenario; its verdict is a pilot's go.
 
-    python stranger_test.py [--ref v0.8.1 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
+    python stranger_test.py [--ref v0.9.0 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
                             [--json] [--upgrade-from TAG|DIR [--fault NAME]]
 
 Standard library only, on Windows, Linux or macOS, run from a checkout of the repo (it reads brain.depslock from it; a
@@ -14,7 +14,7 @@ Docker is the harness there, never something the brain needs):
 - **Installed as the docs say** (docs/install.md). A ref that carries its dependency lock (threat T27; brain.depslock)
   is installed locked: ``packages/brain/locks/base.txt`` at the ref with ``--require-hashes``, then research-graph and
   brain from git at the ref with ``--no-deps --no-build-isolation``, then ``pip check``; ``--source DIR`` the same with
-  the checkout's lock and its two distributions. A release from v0.9.0 on without its lock, or whose lock cannot be
+  the checkout's lock and its two distributions. A release from 0.9.0 on without its lock, or whose lock cannot be
   read, is a failed install. A ref before the lock installs as before, said unlocked: ``pip install "brain @
   git+https://github.com/RoJLD/brain.git@REF#subdirectory=packages/brain"``, which brings research-graph at the tag
   it pins; ``--pre-tag`` (a branch before its tag exists): research-graph from the same ref first, then brain with
@@ -156,7 +156,7 @@ def isolated_env(work: Path, scripts: Path) -> dict:
 def lock_for(work: Path, ref: str, source: str, dl=None) -> tuple[list[str] | None, str, bool]:
     """The lock the install reads: (its files, or None for an unlocked install; the line the report shows; ok). The
     checkout's ``base.txt`` for ``source``; for a ref, ``base.txt`` at the ref, written under ``work``. A release
-    from v0.9.0 on without its lock, or a lock that cannot be read, is not ok (T27)."""
+    from 0.9.0 on without its lock, or a lock that cannot be read, is not ok (T27)."""
     dl = dl or depslock()
     if source:
         base = Path(source) / dl.LOCKS / "base.txt"
@@ -774,7 +774,7 @@ def parse_deny(values: list[str]) -> list[tuple[str, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--ref", default="v0.8.1", help="the tag (or, with --pre-tag, the branch) to install")
+    ap.add_argument("--ref", default="v0.9.0", help="the tag (or, with --pre-tag, the branch) to install")
     ap.add_argument("--source", help="install this local checkout of the repo instead (a dry run of the harness)")
     ap.add_argument("--pre-tag", action="store_true", help="research-graph from --ref, then brain with --no-deps")
     ap.add_argument("--deny", action="append", default=[], help="category:term that must appear nowhere")

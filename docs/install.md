@@ -9,7 +9,7 @@ Your brain is yours: it lives in a folder and a git repo of your own, in your ow
 sends nothing anywhere (no telemetry, no account); its machine-local state lives in `~/.brain`. You hold your own keys.
 
 Read this page at the tag you install, `https://github.com/RoJLD/brain/blob/<tag>/docs/install.md` (for instance
-[`blob/v0.8.1`](https://github.com/RoJLD/brain/blob/v0.8.1/docs/install.md)): `main` may already describe commands
+[`blob/v0.9.0`](https://github.com/RoJLD/brain/blob/v0.9.0/docs/install.md)): `main` may already describe commands
 that your tag does not have.
 
 ## Windows
@@ -33,10 +33,10 @@ git --version
 
 The installer makes a venv of its own in `~/.brain\venv` (where the hooks look for it), copies the `brain` launcher
 into `~/.brain\bin` and adds that folder alone to your user PATH. It prints a plan first; `-Apply` does it. Take it
-from the tag you were given (here v0.8.1):
+from the tag you were given (here v0.9.0):
 
 ```powershell
-git clone --depth 1 --branch v0.8.1 https://github.com/RoJLD/brain.git "$HOME\brain-engine"
+git clone --depth 1 --branch v0.9.0 https://github.com/RoJLD/brain.git "$HOME\brain-engine"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain-engine\packages\brain\installer\install.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain-engine\packages\brain\installer\install.ps1" -Apply
 ```
@@ -47,20 +47,20 @@ the extras it wants in the same run: the default profile's is `tui`, the cockpit
 installs none). Open a new PowerShell window, then:
 
 ```powershell
-brain --version        # brain 0.8.1
+brain --version        # brain 0.9.0
 ```
 
 Without the installer, the same by hand (the venv must be `~/.brain\venv` for the hooks to find it):
 
 ```powershell
 py -3 -m venv "$HOME\.brain\venv"
-& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.8.1#subdirectory=packages/brain"
+& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.9.0#subdirectory=packages/brain"
 & "$HOME\.brain\venv\Scripts\brain.exe" --version
 ```
 
 Add `"brain[tui] @ ..."` for the cockpit's full-screen app (Textual); without it, `brain tui` draws a text view.
 
-From v0.9.0 on, a tag carries its dependency lock (`packages/brain/locks`: every package pinned with the sha256 of
+From 0.9.0 on, a tag carries its dependency lock (`packages/brain/locks`: every package pinned with the sha256 of
 each of its files), and the installer and `brain update` install from it: pip refuses a file the lock does not hold.
 By hand, from a clone of the tag (the folder `$HOME\brain-engine` above, at `vX.Y.Z`):
 
@@ -202,7 +202,7 @@ With the installer (a plan, then `-Apply`): its venv in `~/.brain/venv`, the `br
 `~/.local/bin`, which Ubuntu's `~/.profile` puts on the PATH at the next login once the folder exists:
 
 ```bash
-git clone --depth 1 --branch v0.8.1 https://github.com/RoJLD/brain.git ~/brain-engine
+git clone --depth 1 --branch v0.9.0 https://github.com/RoJLD/brain.git ~/brain-engine
 pwsh -NoProfile -File ~/brain-engine/packages/brain/installer/install.ps1
 pwsh -NoProfile -File ~/brain-engine/packages/brain/installer/install.ps1 -Apply
 exec bash -l               # a login shell again: ~/.local/bin, created by -Apply, is now on the PATH
@@ -213,7 +213,7 @@ By hand, without `pwsh`:
 
 ```bash
 python3 -m venv ~/.brain/venv
-~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.8.1#subdirectory=packages/brain"
+~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.9.0#subdirectory=packages/brain"
 mkdir -p ~/.local/bin && ln -sf ~/.brain/venv/bin/brain ~/.local/bin/brain
 exec bash -l               # Ubuntu's ~/.profile puts ~/.local/bin on the PATH once it exists
 brain --version
@@ -288,20 +288,20 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   `brain identity allowed-signers --write` generates from those keys. With no key to check against they say so and
   install anyway; `config.json` `engine.verify_tags: true` makes them refuse a tag they cannot verify
   ([`packages/brain/docs/identity.md`](../packages/brain/docs/identity.md), « Signed releases »).
-- **The dependencies by hash** (from v0.9.0): the installer and `brain update` read the tag's lock
+- **The dependencies by hash** (from 0.9.0): the installer and `brain update` read the tag's lock
   (`packages/brain/locks`, at the commit the signature verified), install it with `pip install --require-hashes`,
   then the engine from git with `--no-deps --no-build-isolation`, then run `pip check`; they say
-  `lock     vX.Y.Z: dependencies by hash ...`. A tag before v0.9.0 has no lock: it installs as before, said
-  `lock     unlocked`. From v0.9.0 on, a tag whose lock is missing or cannot be read is refused, whatever
-  `engine.verify_tags` says. `-Engine` (a local checkout) installs what it names, unlocked. An engine before v0.9.0
-  runs `brain update` with its own code: the update to v0.9.0 itself is not locked, the ones after it are.
+  `lock     vX.Y.Z: dependencies by hash ...`. A tag before 0.9.0 has no lock: it installs as before, said
+  `lock     unlocked`. From 0.9.0 on, a tag whose lock is missing or cannot be read is refused, whatever
+  `engine.verify_tags` says. `-Engine` (a local checkout) installs what it names, unlocked. An engine before 0.9.0
+  runs `brain update` with its own code: the update to 0.9.0 itself is not locked, the ones after it are.
 - **Upgrade through your brain's installer**, when your brain has one and declares it (`config.json` `engine`
   `installer`, say `"install.ps1"`): after the PR that moves `engine.pin`, the cockpit's title bar reads « brain X ·
   pin vY: -Apply » and `u` shows that installer's plan, then runs `-Apply` on `y` in a new window, once the cockpit
   has closed, and opens the cockpit again.
 - **Upgrade by hand** (0.2.2, and any version where `brain update --help` fails): the same `pip install` with the new
   tag, in the venv, for instance
-  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.8.1#subdirectory=packages/brain"`
+  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.9.0#subdirectory=packages/brain"`
   (or `install.ps1 -Apply` from a clone of that tag, which also swaps the launcher), then `brain --version`,
   `engine.pin` moved and committed as above, then `brain sync` in your brain.
 - **Uninstall**: `claude plugin uninstall brain-core@brain` and `claude plugin marketplace remove brain`, delete
