@@ -887,6 +887,11 @@ def _run_modules(root: Path, mod: tuple, owner: str) -> int:
 
 
 def _next_steps(root: Path, owner: str, kind: str) -> None:
+    if (root / ".git").exists():   # already a checkout: the pre-push hook now (wi-brain-main-prepush-guard)
+        from . import prepush
+        prepush.install([root], do_apply=True)
+    else:
+        print("next: after git init, brain prepush install --apply (main moves only by a merged pull request)")
     print("next: git init and commit (a private repo of your own, never a public one); brain check; brain profile "
           "(this machine's profile); brain item add --help (your first item); brain journal add --title ...; "
           "brain sync after an edit (brain refresh --on-main: sync and check, in this checkout)")

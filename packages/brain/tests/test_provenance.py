@@ -79,18 +79,22 @@ def test_the_account_in_force_on_a_day_of_its_harness():
     assert provenance.account_on("2026-11-07", []) == {}
 
 
-def test_resolve_prefers_what_the_session_captured_then_its_environment():
+def test_resolve_prefers_what_the_session_captured_then_its_environment(monkeypatch):
+    monkeypatch.setenv("BRAIN_MACHINE", "box1")   # the seat's machine (wi-brain-seat-identity)
     cfg = {"accounts": ACCOUNTS}
     assert provenance.resolve("claude-opus-5-5", "2026-11-07", cfg) == {
-        "provider": "anthropic", "harness": "claude-code", "account": "main", "plan": "Max"}
+        "provider": "anthropic", "harness": "claude-code", "account": "main", "plan": "Max",
+        "seat": "box1/claude-code/main"}
     env = {"CLAUDE_CODE_USE_VERTEX": "1", "BRAIN_ACCOUNT": "ide"}
     assert provenance.resolve("claude-opus-5-5", "2026-11-07", cfg, env=env) == {
-        "provider": "vertex", "harness": "claude-code", "account": "ide", "plan": "Team"}
+        "provider": "vertex", "harness": "claude-code", "account": "ide", "plan": "Team",
+        "seat": "box1/claude-code/ide"}
     got = provenance.resolve("claude-opus-5-5", "2026-11-07", cfg, env={"BRAIN_ACCOUNT": ADDRESS})
     assert got["account"] == "main" and ADDRESS not in json.dumps(got)   # an e-mail is dropped, never written
     kept = {"provider": "bedrock", "account": "solo", "plan": "Pro"}
     assert provenance.resolve("claude-opus-5-5", "2026-11-07", cfg, env=env, captured=kept) == {
-        "provider": "bedrock", "harness": "claude-code", "account": "solo", "plan": "Pro"}
+        "provider": "bedrock", "harness": "claude-code", "account": "solo", "plan": "Pro",
+        "seat": "box1/claude-code/solo"}
     # no accounts: the plan only from usage.plans the owner set, never the engine's built-in default
     assert provenance.resolve("claude-opus-5-5", "2026-11-07", None) == {"provider": "anthropic",
                                                                          "harness": "claude-code"}
@@ -125,7 +129,7 @@ def test_an_old_record_stays_valid_and_reads_alike():
     old = _old_sr()
     assert schema.check("sr", old)[0] == []
     assert provenance.of_row(old) == {"provider": "anthropic", "harness": "claude-code", "account": "(none)",
-                                      "plan": "(none)"}
+                                      "plan": "(none)", "seat": "(none)"}
     assert provenance.of_row(old, {"accounts": ACCOUNTS})["account"] == "solo"
     cursor = {**old, "tool": "cursor", "start": "2026-11-07T10:00:00Z"}   # another harness's record
     assert provenance.of_row(cursor, {"accounts": ACCOUNTS})["account"] == "ide"
@@ -336,7 +340,7 @@ def test_a_row_read_twice_reads_the_same(lab):
     assert [[r[k] for k in pick] for r in again] == [[r[k] for k in pick] for r in first]
     assert [r["account"] for r in first] == ["(none)", "late", "late", "late", "(masked)"]
     for r in first:
-        assert provenance.of_row(r, cfg) == {k: r[k] for k in pick}
+        assert provenance.of_row(r, cfg) == {k: r[k] for k in (*pick, "seat")}
 
 
 def test_usage_without_accounts_reads_old_rows_alike(lab):
