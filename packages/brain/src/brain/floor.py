@@ -12,9 +12,13 @@ overrides, and the guard's refusals that hold them.
   ``matching`` every branch, ``upstream`` the current branch's upstream, else the current branch). A forced push is
   check ``force``: ``--force``, ``--force-with-lease``, ``--force-if-includes``, ``--mirror`` (or any unambiguous
   prefix of them, as git reads its long options), ``f`` in a group of short options (``-uf``, ``-4f``; not after
-  ``o``, whose value is attached), a refspec starting with ``+``. A secret in a commit is the secrets guard's
+  ``o``, whose value is attached), a refspec starting with ``+``. A push that writes under ``refs/claims/`` (a
+  refspec's destination, or a deletion's name; ``claims/...`` too, which git matches to the remote's
+  ``refs/claims/``) is check ``claims`` (OW-3, wi-brain-claims): only ``brain claim`` writes there, each write a
+  compare-and-swap no session types. A secret in a commit is the secrets guard's
   already. They run under config.json ``floor.refuse: true`` (off by default: refusals this release adds) or
-  ``floor.only: true``; ``BRAIN_GUARD_ALLOW=floor`` (or ``floor:main``, ``floor:force``) lifts them, the owner's.
+  ``floor.only: true``; ``BRAIN_GUARD_ALLOW=floor`` (or ``floor:main``, ``floor:force``, ``floor:claims``) lifts
+  them, the owner's.
 - **Floor only** (config.json ``floor.only: true``): the machine gets the floor and nothing else: only the locked
   rules are injected, after :data:`ONLY_LINE`; the guard runs the floor's refusals, the secrets and configuration
   checks, the override protection (the guards' override, the usage allow file, the chain roots, and config.json
@@ -913,20 +917,59 @@ def _wildcard(refspec: str) -> bool:
     """Whether a refspec with ``*`` writes main or master: its destination pattern (its source's when it has no
     destination), refs/heads/ or heads/ dropped, matches one of them."""
     src, colon, dst = refspec.lstrip("+").partition(":")
-    pattern = HEADS.sub("", dst if colon else src)
-    if not HEADS.match(dst if colon else src) and "/" in pattern and not pattern.startswith("*"):
+    raw = dst if colon else src
+    whole = re.compile("^" + ".*".join(re.escape(p) for p in raw.split("*")) + "$")
+    if any(whole.match(f"refs/heads/{b}") for b in BRANCHES):
+        return True   # refs/*, r*: a pattern over every ref takes main's full name
+    pattern = HEADS.sub("", raw)
+    if not HEADS.match(raw) and "/" in pattern and not pattern.startswith("*"):
         return False   # refs/tags/*, refs/remotes/*: not a branch
     rx = re.compile("^" + ".*".join(re.escape(p) for p in pattern.split("*")) + "$")
     return any(rx.match(b) for b in BRANCHES)
 
 
+CLAIMS = re.compile(r"^(?:refs/)?claims/")   # a claim ref, as a refspec names it (git matches claims/x to refs/claims/x)
+
+
+CLAIM_SAMPLES = ("refs/claims/p/i", "claims/p/i")   # what a pattern's destination is matched against
+
+
+def _claim_ref(refspec: str, deleting: bool = False) -> bool:
+    """Whether a refspec writes under refs/claims/ (OW-3): its destination (``refs/claims/...``, or ``claims/...``,
+    which git matches to the remote's refs/claims/), a pattern whose destination covers it (``refs/*``, ``refs/c*``),
+    else, with no destination, its source when it names ``refs/claims/`` whole or is a deletion's name (a bare
+    ``claims/x`` pushed is the local branch of that name)."""
+    src, colon, dst = refspec.lstrip("+").partition(":")
+    target = dst if colon else src
+    if "*" in target:
+        rx = re.compile("^" + ".*".join(re.escape(p) for p in target.split("*")) + "$")
+        return any(rx.match(s) for s in CLAIM_SAMPLES)
+    return bool(CLAIMS.match(target))   # a bare claims/x: git reads refs/claims/x before refs/heads/claims/x
+
+
 def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tuple[str, str] | None:
-    """(check, what) when a push breaks the floor: ``force`` (a forced push), else ``main`` (a push to main or
+    """(check, what) when a push breaks the floor: ``claims`` (a write under refs/claims/, which only brain claim
+    makes: OW-3), else ``force`` (a forced push), else ``main`` (a push to main or
     master); ``refspecs`` are what the push sends (the guard gives the default's when the command names none,
     default_refspecs), ``current`` the branch checked out (needs_current), the one HEAD, @ or no refspec sends. A
     negative refspec (``^x``) sends nothing."""
-    flags = {long_option(f) for f in flags}
     refspecs = [r for r in refspecs if not r.startswith("^")]
+    flags = {long_option(f) for f in flags}
+    branch, claim = _branch_refusal(refspecs, flags, current), claim_refusal(refspecs, bool(flags & set(DELETE)))
+    if branch and claim:   # one check for both: lifting one of them never lets the other through
+        return f"{branch[0]}+claims", f"{branch[1]}, and {claim[1]}"
+    return branch or claim
+
+
+def claim_refusal(refspecs: list[str], deleting: bool = False) -> tuple[str, str] | None:
+    """(``claims``, what) for a push that writes under refs/claims/ (OW-3): only brain claim writes there."""
+    claim = next((r for r in refspecs if _claim_ref(r, deleting)), "")
+    return ("claims", f"a write of a claim ref ({claim}): brain claim writes refs/claims/, each a compare-and-swap "
+                      "(brain claim ITEM, --renew, --release, --break)") if claim else None
+
+
+def _branch_refusal(refspecs: list[str], flags: set[str], current: str) -> tuple[str, str] | None:
+    """push_refusal's ``force`` and ``main`` checks, on the refspecs it kept and the flags it read."""
     force = forced(refspecs, flags)
     if force:
         return "force", f"a forced push ({force})"

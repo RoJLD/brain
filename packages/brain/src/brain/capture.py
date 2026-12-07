@@ -425,6 +425,7 @@ def stop(payload: dict) -> None:
     sid, path = payload.get("session_id"), payload.get("transcript_path")
     if not sid or not path or not Path(path).exists():
         return
+    _renew_claims(sid)
     from . import stateio
 
     d = paths.sessions_dir()
@@ -451,6 +452,16 @@ def stop(payload: dict) -> None:
     except stateio.StateError:   # a newer brain wrote one since the load: its own
         return
     _child_report(sid, Path(path), sr, tree)
+
+
+def _renew_claims(sid: str) -> None:
+    """The claims this session took (brain.claims, wi-brain-claims) whose lease is past half: their renewal started
+    detached, from the local held record alone (no network in the turn); never fails the snapshot."""
+    try:
+        from . import claims
+        claims.hook(sid)
+    except Exception as exc:  # noqa: BLE001 - the lease is the claim's; the snapshot is the turn's
+        _log_error("stop claims", exc)
 
 
 def _provenance(stats: transcript.SessionStats) -> dict:
