@@ -920,101 +920,166 @@ def _work(sim: dict, g: str) -> dict | None:
     return {"hours": quantiles(w["hours"]), "usd": quantiles(w["usd"])}
 
 
-def summarize(model: dict, sim: dict, runs: int, seed: int, snapshots: list[dict] | None = None) -> dict:
-    now = datetime.fromisoformat(model["now"])
-    plan = sim["plan"]
-    n_runs = sim["runs"]
-    by_id = {i["id"]: i for i in model["items"]}
-    deferred_ids = {i["id"] for i in model["deferred"]}
+def _members(sim: dict) -> dict[str, list[str]]:
+    """Item id -> the groups (milestones, '' and '*') it is a dated member of in the simulation."""
     member_of: dict[str, list[str]] = {}
     for g, ks in (sim.get("groups") or {}).items():
         for k in ks:
-            member_of.setdefault(plan["dated"][k]["id"], []).append(g)
-    items = []
-    for t in plan["dated"]:
-        f = [x for x in sim["finish"][t["id"]] if x is not None]
-        q = quantiles(f) if f else None
-        dates = _dates(now, q) if q else None
-        s = [x for x in (sim.get("start") or {}).get(t["id"]) or () if x is not None]
-        qs = quantiles(s) if s else None
-        h = [x for x in (sim.get("hours") or {}).get(t["id"]) or () if x is not None]
-        items.append({"id": t["id"], "priority": t["priority"] + ("?" if t["proposed"] and t["priority"] else ""),
-                      "milestone": t["milestone"], "wave": t.get("wave") or "",
-                      "parents": list(t.get("parents") or ([t["milestone"]] if t["milestone"] else [])),
-                      "status": t["status"], "basis": t["basis"],
-                      "kept": round(len(f) / n_runs, 3) if n_runs else None, "days": q,
-                      "dates": dates, "ddr": t["ddr"], "action": t.get("action") or [],
-                      "gates": [g["label"] for g in t.get("gates") or [] if not g.get("passed")],
-                      "due": t.get("due") or "", "late": bool(t.get("due") and dates and dates["p80"] > t["due"]),
-                      "start": {"days": qs, "dates": _dates(now, qs)} if qs else None,
-                      "hours": quantiles(h) if h else None,
-                      "critical": {g: round(sim["on_chain"][g][t["id"]] / n_runs, 3) if n_runs else 0.0
-                                   for g in sorted(member_of.get(t["id"], ()))} if "on_chain" in sim else {}})
+            member_of.setdefault(sim["plan"]["dated"][k]["id"], []).append(g)
+    return member_of
 
-    def block(ids: list[str], gate: list | None = None, held: str = "") -> dict:
-        """The range of ``ids``; when one of them cannot be dated, none (the gate holds the whole group) and the
-        range of the dated part apart."""
-        q = _group(ids, sim, gate)
-        out = {"days": q, "dates": _dates(now, q) if q else None, "shown": _shown(q)}
-        if held or any(i in plan["undated"] for i in ids):
-            return {"days": None, "dates": None, "shown": "undated", "part": out}
-        return out
 
-    milestones = []
-    for m in model["milestones"]:
-        open_ids = [i for i in m["members"] if i in by_id]
-        held = plan.get("milestones", {}).get(m["id"], "")
-        gate = (sim.get("mgate") or {}).get(m["id"])
-        milestones.append({"id": m["id"], "title": m["title"], "items": len(m["members"]), "done": m["done"],
-                           "open": len(open_ids), "dated": sum(1 for i in open_ids if i in sim["finish"]),
-                           "undated": [i for i in open_ids if i in plan["undated"]],
-                           "deferred": [i for i in m["members"] if i in deferred_ids], "durations": m["durations"],
-                           "gates": [g["label"] for g in m.get("gates") or [] if not g.get("passed")],
-                           "held": held, **block(open_ids, gate, held), "work": _work(sim, m["id"]),
-                           "chain": _chain(sim, m["id"])})
-    loose = [i["id"] for i in model["items"] if not i["milestone"]]
-    no_ms = {"open": len(loose), "dated": sum(1 for i in loose if i in sim["finish"]), **block(loose),
-             "work": _work(sim, ""), "chain": _chain(sim, "")}
-    every = [i["id"] for i in model["items"]]
-    back = {"open": len(every), "dated": len(plan["dated"]), "undated": len(plan["undated"]), **block(every),
-            "work": _work(sim, "*"), "chain": _chain(sim, "*")}
+def _kept(sim: dict, key: str, iid: str) -> list[float]:
+    """An item's values of ``sim[key]`` (finish, start, hours) in the futures that kept it."""
+    return [x for x in (sim.get(key) or {}).get(iid) or () if x is not None]
+
+
+def _q(xs: list[float]) -> dict | None:
+    """The quantiles of ``xs``, None when empty."""
+    return quantiles(xs) if xs else None
+
+
+def _unpassed(node: dict) -> list[str]:
+    """The labels of a node's gates not passed yet."""
+    return [g["label"] for g in node.get("gates") or [] if not g.get("passed")]
+
+
+def _critical(t: dict, sim: dict, groups: list[str]) -> dict:
+    """An item's criticality index in each of its ``groups``: the share of futures it was on the group's critical
+    chain ({} when the simulation tracks no chain)."""
+    if "on_chain" not in sim:
+        return {}
+    n_runs = sim["runs"]
+    return {g: round(sim["on_chain"][g][t["id"]] / n_runs, 3) if n_runs else 0.0 for g in sorted(groups)}
+
+
+def _item(t: dict, sim: dict, now: datetime, groups: list[str]) -> dict:
+    """One dated item's forecast: its finish range and dates, the share of futures that kept it, its start, hours,
+    unpassed gates, lateness against its due date and its criticality index in each of its ``groups``."""
+    n_runs = sim["runs"]
+    f = [x for x in sim["finish"][t["id"]] if x is not None]
+    q, qs = _q(f), _q(_kept(sim, "start", t["id"]))
+    dates = _dates(now, q) if q else None
+    return {"id": t["id"], "priority": t["priority"] + ("?" if t["proposed"] and t["priority"] else ""),
+            "milestone": t["milestone"], "wave": t.get("wave") or "",
+            "parents": list(t.get("parents") or ([t["milestone"]] if t["milestone"] else [])),
+            "status": t["status"], "basis": t["basis"],
+            "kept": round(len(f) / n_runs, 3) if n_runs else None, "days": q,
+            "dates": dates, "ddr": t["ddr"], "action": t.get("action") or [], "gates": _unpassed(t),
+            "due": t.get("due") or "", "late": bool(t.get("due") and dates and dates["p80"] > t["due"]),
+            "start": {"days": qs, "dates": _dates(now, qs)} if qs else None,
+            "hours": _q(_kept(sim, "hours", t["id"])), "critical": _critical(t, sim, groups)}
+
+
+def _block(sim: dict, now: datetime, ids: list[str], gate: list | None = None, held: str = "") -> dict:
+    """The range of ``ids``; when one of them cannot be dated, none (the gate holds the whole group) and the range of
+    the dated part apart."""
+    q = _group(ids, sim, gate)
+    out = {"days": q, "dates": _dates(now, q) if q else None, "shown": _shown(q)}
+    if held or any(i in sim["plan"]["undated"] for i in ids):
+        return {"days": None, "dates": None, "shown": "undated", "part": out}
+    return out
+
+
+def _milestone(m: dict, sim: dict, now: datetime, open_ids: list[str], deferred_ids: set[str]) -> dict:
+    """One milestone's forecast: its counts, undated and deferred items, unpassed gates, range, work and chain."""
+    plan = sim["plan"]
+    held = plan.get("milestones", {}).get(m["id"], "")
+    gate = (sim.get("mgate") or {}).get(m["id"])
+    return {"id": m["id"], "title": m["title"], "items": len(m["members"]), "done": m["done"],
+            "open": len(open_ids), "dated": sum(1 for i in open_ids if i in sim["finish"]),
+            "undated": [i for i in open_ids if i in plan["undated"]],
+            "deferred": [i for i in m["members"] if i in deferred_ids], "durations": m["durations"],
+            "gates": _unpassed(m), "held": held, **_block(sim, now, open_ids, gate, held), "work": _work(sim, m["id"]),
+            "chain": _chain(sim, m["id"])}
+
+
+def _backlog(model: dict, sim: dict, now: datetime) -> dict:
+    """The whole backlog's forecast; its range 'frozen' (the dated part when an item is undated), and none while the
+    backlog grows."""
+    plan, every = sim["plan"], [i["id"] for i in model["items"]]
+    back = {"open": len(every), "dated": len(plan["dated"]), "undated": len(plan["undated"]),
+            **_block(sim, now, every), "work": _work(sim, "*"), "chain": _chain(sim, "*")}
     back["frozen"] = back.pop("part", None) or {k: back[k] for k in ("days", "dates", "shown")}
     if model["flow"].get("growing"):
         back.update(days=None, dates=None, shown="growing")
-    gates = {"ddr": sorted({d for t in plan["dated"] for d in t["ddr"]}),
-             "ddr_items": sorted(t["id"] for t in plan["dated"] if t["ddr"]),
-             "delays_h": quantiles(model["delays_h"]) if model["delays_h"] else None,
-             "undated": [{"id": i, "why": w, "milestone": by_id[i]["milestone"]} for i, w in plan["undated"].items()],
-             "durations": [{"milestone": m["id"], "words": m["durations"]} for m in model["milestones"]
-                           if m["durations"]],
-             "action": sorted({d for t in plan["dated"] for d in t.get("action") or []}),
-             "action_items": sorted(t["id"] for t in plan["dated"] if t.get("action")),
-             "declared": _declared(model),
-             "late": [{"id": i["id"], "due": i["due"], "p80": i["dates"]["p80"]} for i in items if i["late"]]}
+    return back
+
+
+def _gates(model: dict, plan: dict, items: list[dict], by_id: dict) -> dict:
+    """What holds the dates: the DDRs and actions the dated items wait on, the delays, the undated items and why,
+    the milestones' duration words, the declared gates and the items late against their due date."""
+    return {"ddr": sorted({d for t in plan["dated"] for d in t["ddr"]}),
+            "ddr_items": sorted(t["id"] for t in plan["dated"] if t["ddr"]),
+            "delays_h": _q(model["delays_h"]),
+            "undated": [{"id": i, "why": w, "milestone": by_id[i]["milestone"]} for i, w in plan["undated"].items()],
+            "durations": [{"milestone": m["id"], "words": m["durations"]} for m in model["milestones"]
+                          if m["durations"]],
+            "action": sorted({d for t in plan["dated"] for d in t.get("action") or []}),
+            "action_items": sorted(t["id"] for t in plan["dated"] if t.get("action")),
+            "declared": _declared(model),
+            "late": [{"id": i["id"], "due": i["due"], "p80": i["dates"]["p80"]} for i in items if i["late"]]}
+
+
+def _deferred(model: dict) -> dict:
+    """The deferred items: their count, ids, and median hours and dollars corrected by the backtests' median ratio."""
     defer = model["deferred"]
-    deferred = {"items": len(defer), "ids": [i["id"] for i in defer],
-                "hours": round(sum((i["hours"] or {}).get("median") or 0 for i in defer)
-                               * _median(model["ratios"].get("*")), 2),
-                "usd": round(sum((i["usd"] or {}).get("median") or 0 for i in defer)
-                             * _median(model["usd_ratios"].get("*")), 2)}
+    return {"items": len(defer), "ids": [i["id"] for i in defer],
+            "hours": round(sum((i["hours"] or {}).get("median") or 0 for i in defer)
+                           * _median(model["ratios"].get("*")), 2),
+            "usd": round(sum((i["usd"] or {}).get("median") or 0 for i in defer)
+                         * _median(model["usd_ratios"].get("*")), 2)}
+
+
+def _capacity(model: dict) -> dict:
+    """The capacity measured: its days, work days, hours and lanes per day, total hours."""
     caps = model["capacity"]["days"]
     work_days = [d for d in caps if d["hours"] > 0]
-    return {"forecast": FORMAT, "project": model["project"], "as_of": model["now"], "seed": seed, "runs": n_runs,
+    return {"days": len(caps), "since": model["capacity"].get("since"), "work_days": len(work_days),
+            "hours": _q([d["hours"] for d in caps]), "lanes": _q([d["lanes"] for d in work_days]),
+            "total_h": round(sum(d["hours"] for d in caps), 2)}
+
+
+def _error(model: dict) -> dict:
+    """The backtests' error: their count, the ratio of actual to estimate, the classes measured apart."""
+    return {"backtests": len(model["ratios"].get("*") or []), "ratio": _q(model["ratios"].get("*")),
+            "classes": sorted(k for k in model["ratios"] if k != "*")}
+
+
+def _scope(model: dict, plan: dict) -> dict:
+    """What the forecast covers: the open, dated and proposed items, what it keeps, its history."""
+    return {"open": len(model["items"]), "dated": len(plan["dated"]),
+            "proposed": sum(1 for i in model["items"] if i["proposed"]), "keep": model["keep"],
+            "history": model["history"]}
+
+
+def _loose(model: dict, sim: dict, now: datetime) -> dict:
+    """The forecast of the items in no milestone."""
+    loose = [i["id"] for i in model["items"] if not i["milestone"]]
+    return {"open": len(loose), "dated": sum(1 for i in loose if i in sim["finish"]), **_block(sim, now, loose),
+            "work": _work(sim, ""), "chain": _chain(sim, "")}
+
+
+def summarize(model: dict, sim: dict, runs: int, seed: int, snapshots: list[dict] | None = None) -> dict:
+    """The forecast of ``model`` from its simulation ``sim``: per item, milestone, the loose items and the backlog,
+    what holds the dates, the deferred items, the capacity and the error measured, the calibration on
+    ``snapshots``."""
+    now = datetime.fromisoformat(model["now"])
+    plan = sim["plan"]
+    by_id = {i["id"]: i for i in model["items"]}
+    member_of = _members(sim)
+    items = [_item(t, sim, now, member_of.get(t["id"], [])) for t in plan["dated"]]
+    deferred_ids = {i["id"] for i in model["deferred"]}
+    milestones = [_milestone(m, sim, now, [i for i in m["members"] if i in by_id], deferred_ids)
+                  for m in model["milestones"]]
+    return {"forecast": FORMAT, "project": model["project"], "as_of": model["now"], "seed": seed, "runs": sim["runs"],
             "code": {"brain": __version__, "model": MODEL_V}, "inputs": model["inputs"], "settings": settings(),
-            "calibration": calibration(model["reached"], snapshots or []),
-            "capacity": {"days": len(caps), "since": model["capacity"].get("since"), "work_days": len(work_days),
-                         "hours": quantiles([d["hours"] for d in caps]) if caps else None,
-                         "lanes": quantiles([d["lanes"] for d in work_days]) if work_days else None,
-                         "total_h": round(sum(d["hours"] for d in caps), 2)},
-            "error": {"backtests": len(model["ratios"].get("*") or []),
-                      "ratio": quantiles(model["ratios"]["*"]) if model["ratios"].get("*") else None,
-                      "classes": sorted(k for k in model["ratios"] if k != "*")},
-            "scope": {"open": len(every), "dated": len(plan["dated"]),
-                      "proposed": sum(1 for i in model["items"] if i["proposed"]), "keep": model["keep"],
-                      "history": model["history"]},
-            "flow": model["flow"], "gates": gates, "deferred": deferred, "quota": quota_pace(),
-            "not_modelled": list(NOT_MODELLED), "backlog": back, "no_milestone": no_ms, "milestones": milestones,
-            "items": items, "past": dict(sorted((model.get("past") or {}).items()))}
+            "calibration": calibration(model["reached"], snapshots or []), "capacity": _capacity(model),
+            "error": _error(model), "scope": _scope(model, plan), "flow": model["flow"],
+            "gates": _gates(model, plan, items, by_id), "deferred": _deferred(model),
+            "quota": quota_pace(), "not_modelled": list(NOT_MODELLED), "backlog": _backlog(model, sim, now),
+            "no_milestone": _loose(model, sim, now), "milestones": milestones, "items": items,
+            "past": dict(sorted((model.get("past") or {}).items()))}
 
 
 def _chain(sim: dict, g: str) -> dict | None:

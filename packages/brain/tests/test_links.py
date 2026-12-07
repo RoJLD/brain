@@ -395,3 +395,33 @@ def test_check_reads_the_other_repos_anchors_in_their_checkout(where, tmp_path, 
     (engine / "docs" / "specs" / "s.md").unlink()
     assert cli.main(["--project", "demo", "check"]) == 1
     assert "anchor file missing: docs/specs/s.md (repo engine)" in capsys.readouterr().err
+
+
+def test_workflow_working_directories_bare_runners_and_a_doc_naming_a_folder_from_its_own():
+    """wi-brain-engine-debt batch 7 (derive split in steps): a step runs from its own working-directory, else its
+    job's, else the workflow's defaults; a bare pytest with no testpaths runs the top test folders and modules; a
+    bare Invoke-Pester runs every Pester module; a doc names a folder relative to its own folder."""
+    lk = links.derive(mem({
+        "notes/graph/schema.yaml": SCHEMA, "notes/graph/nodes/work.yaml": NODES,
+        "plugins/core/.claude-plugin/plugin.json": "{}", "plugins/core/skills/close/SKILL.md": "# close\n",
+        "plugins/core/README.md": "# core\n\nThe skill lives in skills/close/ here.\n",
+        "src/p/__init__.py": "", "src/p/a.py": "def f():\n    pass\n",
+        "pkg/tests/test_a.py": "def test_a():\n    pass\n",
+        "pkg/tests/unit/test_u.py": "def test_u():\n    pass\n",
+        "test_top.py": "def test_top():\n    pass\n",
+        "pkg/tests/x.Tests.ps1": "Describe 'x' {\n  It 'one' {}\n}\n",
+        ".github/workflows/w.yml": "name: W\non: push\ndefaults:\n  run:\n    working-directory: pkg\njobs:\n"
+                                   "  wf:\n    steps:\n      - run: pytest tests/unit -q\n"
+                                   "  job:\n    defaults:\n      run:\n        working-directory: elsewhere\n"
+                                   "    steps:\n      - run: pytest tests/test_a.py\n"
+                                   "        working-directory: pkg\n      - run: echo no runner\n"
+                                   "  bare:\n    steps:\n      - run: python -m pytest\n      - run: Invoke-Pester\n",
+    }, "demo"), "demo")
+    edges = {(e["from"], e["to"]): e["type"] for e in lk.edges}
+    w, t = "workflow:demo:.github/workflows/w.yml::", "test:demo:"
+    runs = {(s, d) for (s, d), ty in edges.items() if ty == "runs"}
+    assert runs == {(w + "wf", t + "pkg/tests/unit"), (w + "job", t + "pkg/tests/test_a.py"),
+                    (w + "bare", t + "pkg/tests"), (w + "bare", t + "test_top.py"),
+                    (w + "bare", t + "pkg/tests/x.Tests.ps1")}
+    assert edges[("skill-close", "doc:demo:plugins/core/README.md::core")] == "documented_in"
+    assert edges[(t + "pkg/tests/unit", t + "pkg/tests")] == "part_of"

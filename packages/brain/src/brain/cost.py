@@ -55,7 +55,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import auditrecord, config, graph, paths, projects, provenance, queue, resume, sizing, spend, usage
+from . import auditrecord, config, graph, paths, projects, provenance, queue, resume, sizing, spend, usage, usage_tables
 
 MIN_SIMILAR = 3
 OFF = 1.5  # an actual above OFF x its estimate, or below estimate / OFF, is off
@@ -562,106 +562,63 @@ def _session_rows(rows: list[dict], dim: str) -> dict[str, list[dict]]:
     return groups
 
 
-def table_of(led: Ledger, rows: list[dict], dim: str, since: str, until: str) -> list[dict]:
-    """The rows of one ``--by``: each group's total, share and distribution (per session, or per item)."""
-    total = sum(r.get("cost") or 0 for r in rows) or 1e-9
+def _by_session_key(rows: list[dict], dim: str, total: float) -> list[dict]:
+    """A session dimension (project, class, kind, model, pr, a source): each group's sessions as a distribution."""
     out = []
+    for k, rs in _session_rows(rows, dim).items():
+        q = usage.quantiles([r.get("cost") or 0 for r in rs])
+        out.append({"key": k, "share": q["total"] / total, "unit": "session", **q,
+                    "output": sum((r.get("tokens") or {}).get("output", 0) for r in rs),
+                    "active_s": sum(r.get("active_s") or 0 for r in rs)})
+    return out
+
+
+def _by_item_key(led: Ledger, rows: list[dict], dim: str, total: float) -> list[dict]:
+    """An item dimension (item, theme, milestone): the items the sessions served, each one's actual cost, by group;
+    --by item adds each item's title, class, status, sessions, peak and budget."""
+    ids = {i for r in rows for i in r.get("served") or []}
+    groups: dict[str, list[dict]] = {}
+    for a in (actual(led.items[i]) for i in ids):
+        groups.setdefault(a["id"] if dim == "item" else a[dim] or "(none)", []).append(a)
+    out = []
+    for k, acs in groups.items():
+        q = usage.quantiles([a["cost"] for a in acs])
+        row = {"key": k, "share": q["total"] / total, "unit": "item", **q,
+               "output": sum(a["output"] for a in acs), "active_s": sum(a["active_s"] for a in acs)}
+        if dim == "item":
+            a = acs[0]
+            row.update(title=a["title"], cls=a["class"], status=a["status"], sessions=a["sessions"],
+                       peak=a["peak"], budget=a["budget"])
+        out.append(row)
+    return out
+
+
+def _table_rows(led: Ledger, rows: list[dict], dim: str, since: str, until: str, total: float) -> list[dict]:
+    """The unsorted rows of one ``--by`` ([] for a dimension it does not know)."""
     if dim in SESSION_DIMS:
-        for k, rs in _session_rows(rows, dim).items():
-            q = usage.quantiles([r.get("cost") or 0 for r in rs])
-            out.append({"key": k, "share": q["total"] / total, "unit": "session", **q,
-                        "output": sum((r.get("tokens") or {}).get("output", 0) for r in rs),
-                        "active_s": sum(r.get("active_s") or 0 for r in rs)})
-    elif dim in ITEM_DIMS:
-        ids = {i for r in rows for i in r.get("served") or []}
-        acts = [actual(led.items[i]) for i in ids]
-        groups: dict[str, list[dict]] = {}
-        for a in acts:
-            groups.setdefault(a["id"] if dim == "item" else a[dim] or "(none)", []).append(a)
-        for k, acs in groups.items():
-            q = usage.quantiles([a["cost"] for a in acs])
-            row = {"key": k, "share": q["total"] / total, "unit": "item", **q,
-                   "output": sum(a["output"] for a in acs), "active_s": sum(a["active_s"] for a in acs)}
-            if dim == "item":
-                a = acs[0]
-                row.update(title=a["title"], cls=a["class"], status=a["status"], sessions=a["sessions"],
-                           peak=a["peak"], budget=a["budget"])
-            out.append(row)
-    elif dim in PART_DIMS:
-        field_ = PART_DIMS[dim]
-        per: dict[str, list[float]] = {}
-        calls: Counter = Counter()
-        for r in rows:
-            for k, v in (r.get(field_) or {}).items():
-                per.setdefault(k, []).append(v.get("cost") or 0.0)
-                calls[k] += v.get("calls") or v.get("messages") or 0
-        for k, xs in per.items():
-            q = usage.quantiles(xs)
-            out.append({"key": k, "share": q["total"] / total, "unit": "session", **q, "calls": calls[k]})
-    elif dim == "session":
-        for r in rows:
-            out.append({"key": r["session_id"][:8], "total": r.get("cost") or 0, "share": (r.get("cost") or 0) / total,
-                        "project": r["project"], "cls": (r.get("brief") or {}).get("class") or "-",
-                        "kind": r.get("kind"), "title": r.get("title") or r.get("branch") or "",
-                        "items": r.get("served") or [], "peak": (r.get("context") or {}).get("peak"),
-                        "budget": (r.get("brief") or {}).get("budget"), "active_s": r.get("active_s") or 0,
-                        "parent": led.parent.get(r["session_id"], "")[:8]})
-    elif dim == "family":
-        ids = {r["session_id"] for r in rows}
-
-        def root(sid: str) -> str:
-            seen = set()
-            while sid in led.parent and sid not in seen:
-                seen.add(sid)
-                sid = led.parent[sid]
-            return sid
-
-        fam: dict[str, list[dict]] = {}
-        for r in rows:
-            fam.setdefault(root(r["session_id"]), []).append(r)
-        titles = {r["session_id"]: r.get("title") or r.get("branch") or "" for r in led.rows}
-        for k, rs in fam.items():
-            q = usage.quantiles([r.get("cost") or 0 for r in rs])
-            out.append({"key": k[:8], "share": q["total"] / total, "unit": "session", **q,
-                        "title": titles.get(k, ""), "in_window": k in ids})
-    elif dim == "workflow":
-        for r in rows:
-            for run, w in ((r.get("agents") or {}).get("workflows") or {}).items():
-                if not usage.in_window(w, since, until):
-                    continue
-                phases = sorted((w.get("phases") or {}).items(), key=lambda kv: -(kv[1].get("cost") or 0))
-                out.append({"key": run, "total": w.get("cost") or 0.0, "share": (w.get("cost") or 0.0) / total,
-                            "agents": w.get("agents") or 0, "session": r["session_id"][:8], "project": r["project"],
-                            "title": r.get("title") or r.get("branch") or "", "start": w.get("start") or "",
-                            "phases": [[k, v.get("count") or 0, round(v.get("cost") or 0.0, 4)] for k, v in phases],
-                            "output": w.get("output") or 0})
-    elif dim in ("agent", "role"):   # by label, or by role with each model's count (wi-brain-review-model-routing)
-        out += spend.agents_table(rows, dim, since, until, total, led.agent_models)
-    elif dim in TIME_DIMS:
-        buckets: dict[str, dict] = {}
-        for r in rows:
-            for d, v in (r.get("days") or {}).items():
-                if (since and d < since) or (until and d >= until):
-                    continue
-                key = d if dim == "day" else _week(d)
-                b = buckets.setdefault(key, {"total": 0.0, "output": 0, "messages": 0, "sessions": set(),
-                                             "projects": Counter()})
-                b["total"] += v.get("cost") or 0
-                b["output"] += v.get("output") or 0
-                b["messages"] += v.get("messages") or 0
-                b["sessions"].add(r["session_id"])
-                b["projects"][r["project"]] += v.get("cost") or 0
-        for k, b in buckets.items():
-            out.append({"key": k, "total": round(b["total"], 4), "share": b["total"] / total, "output": b["output"],
-                        "messages": b["messages"], "sessions": len(b["sessions"]),
-                        "top": b["projects"].most_common(1)[0][0] if b["projects"] else ""})
-        return sorted(out, key=lambda x: x["key"])
-    return sorted(out, key=lambda x: (-x["total"], x["key"]))
+        return _by_session_key(rows, dim, total)
+    if dim in ITEM_DIMS:
+        return _by_item_key(led, rows, dim, total)
+    if dim in PART_DIMS:
+        return usage_tables.by_part(rows, PART_DIMS[dim], total)
+    if dim == "session":
+        return usage_tables.by_session(led.parent, rows, total)
+    if dim == "family":
+        return usage_tables.by_family(led.parent, led.rows, rows, total)
+    if dim == "workflow":
+        return usage_tables.by_workflow(rows, since, until, total)
+    if dim in ("agent", "role"):   # by label, or by role with each model's count (wi-brain-review-model-routing)
+        return spend.agents_table(rows, dim, since, until, total, led.agent_models)
+    return []
 
 
-def _week(day: str) -> str:
-    y, w, _ = datetime.fromisoformat(day).isocalendar()
-    return f"{y}-W{w:02d}"
+def table_of(led: Ledger, rows: list[dict], dim: str, since: str, until: str) -> list[dict]:
+    """The rows of one ``--by``: each group's total, share and distribution (per session, or per item); costliest
+    first, a time dimension in time order."""
+    total = sum(r.get("cost") or 0 for r in rows) or 1e-9
+    if dim in TIME_DIMS:
+        return usage_tables.by_time(rows, dim, since, until, total)
+    return sorted(_table_rows(led, rows, dim, since, until, total), key=lambda x: (-x["total"], x["key"]))
 
 
 def sequences(rows: list[dict], min_sessions: int = SEQ_SESSIONS) -> list[dict]:
