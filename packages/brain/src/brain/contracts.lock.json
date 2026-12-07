@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "9c08b2e25c892c2b",
+   "digest": "2de6997920994d2f",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -35,7 +35,7 @@
     "automation": "",
     "automation explain": "--json <gesture>",
     "automation list": "--json",
-    "boundary": "--check --json --project --readiness --side",
+    "boundary": "--check --json --project --readiness --side --staged",
     "branches": "--all --json --project",
     "branches archive": "--delete --project --repo <branch>",
     "branches archived": "--all --json --project --repo",
