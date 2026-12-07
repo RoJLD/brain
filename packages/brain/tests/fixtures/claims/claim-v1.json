@@ -1,0 +1,13 @@
+{
+ "v": 1,
+ "project": "lab",
+ "item": "wi-a",
+ "lot": "lot-a",
+ "seat": "box1/claude-code/main",
+ "session": "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
+ "branch": "claude/lot-a",
+ "at": "2026-12-07T10:00:00Z",
+ "lease_until": "2026-12-07T16:00:00Z",
+ "note": "a hand-written claim/v1, as the spike pushed it",
+ "reviewer": "a field this engine does not know"
+}

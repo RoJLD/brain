@@ -184,6 +184,9 @@ ENGINE_STORES = {
     "reviews": Known("$BRAIN_HOME/reviews", "sealed", "truth-local", "the reviews' findings and stamps"),
     "ship": Known("$BRAIN_HOME/ship", "sealed", "truth-local",
                   "the local merge queue: the PRs queued per repo, their state and reason (brain ship, queue.json)"),
+    "claims": Known("$BRAIN_HOME/claims", "sealed", "truth-local",
+                    "the claims this machine took and has not released, for the Stop hook's renewal (brain claim, "
+                    "held.json; the remote's refs/claims hold the truth)"),
     "merge-ready": Known("$BRAIN_HOME/merge-ready", "sealed", "derived",
                          "the merge gate's stamps, per repo and head (brain merge-ready)"),
     "release": Known("$BRAIN_HOME/release", "sealed", "derived",

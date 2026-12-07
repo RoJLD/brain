@@ -682,6 +682,10 @@ def check_floor(cmds, fl: dict, command: str = "", shell: str = "bash") -> tuple
         what = _gh_write(words)
         if what:
             return "main", f"gh api {what} refused: a write of main's ref through the code host's API{TAIL}", None
+        what = _gh_write(words, CLAIM_REF)
+        if what:
+            return "claims", (f"gh api {what} refused: a write of a claim ref through the code host's API (brain "
+                              f"claim writes refs/claims/, each a compare-and-swap){TAIL}"), None
     for words, d, sub, args in _git(acts):
         hit = _git_refusal(words, d, sub, args)
         if hit:
@@ -882,9 +886,14 @@ def _git(acts):
 GRAPHQL_REF = re.compile(r"(?i)\b(?:updateRefs?|createRef|deleteRef|createCommitOnBranch|mergeBranch)\b")
 
 
-def _gh_write(words: list[str]) -> str:
-    """The endpoint a ``gh api`` call writes main's or master's ref through (git/refs, merges, with -X, --method or
-    a field, short options glued or not), or a GraphQL mutation of refs; else ''."""
+MAIN_REF = re.compile(r"\b(?:main|master)\b")
+CLAIM_REF = re.compile(r"(?i)git/refs/claims(?:/|%2f)|\bref=refs/claims/")   # a claim ref's endpoint or field (OW-3)
+
+
+def _gh_write(words: list[str], names: re.Pattern = MAIN_REF) -> str:
+    """The endpoint a ``gh api`` call writes a ref ``names`` matches through (main's or master's by default; the
+    claims' with CLAIM_REF) (git/refs, merges, with -X, --method or a field, short options glued or not), or a
+    GraphQL mutation of refs; else ''."""
     if g._prog(words[0]) != "gh" or words[1:2] != ["api"]:
         return ""
     text = " ".join(words[2:])
@@ -892,6 +901,6 @@ def _gh_write(words: list[str]) -> str:
         return "graphql " + GRAPHQL_REF.search(text).group(0)
     write = re.search(r"(?i)(?:^|\s)(?:-X\s*|--method[\s=]+)(?:POST|PATCH|PUT|DELETE)\b|"
                       r"(?:^|\s)(?:-[fF]|--field|--raw-field|--input)", text)
-    if write and re.search(r"git/refs|/merges\b", text) and re.search(r"\b(?:main|master)\b", text):
+    if write and re.search(r"git/refs|/merges\b", text) and names.search(text):
         return next((w for w in words[2:] if "/" in w and not w.startswith("-")), text)[:120]
     return ""
