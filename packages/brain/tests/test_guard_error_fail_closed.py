@@ -38,7 +38,8 @@ CALLS = [
 CHECKS = [("check_production", "production"), ("check_shell_writes", "production"), ("check_owner", "owner"),
           ("check_power", "power"), ("check_third_party", "third-party"), ("check_attribution", "attribution"),
           ("check_config", "public"), ("check_secrets", "secrets"), ("check_markers", "markers"),
-          ("check_public", "public"), ("check_public_commit", "public"), ("check_branches", "branches"),
+          ("check_public", "public"), ("check_public_commit", "public"), ("check_boundary", "public"),
+          ("check_branches", "branches"),
           ("check_merge_stale", "merges")]
 
 

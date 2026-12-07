@@ -156,7 +156,7 @@ def test_powershell_git_changes_refused_in_production(plat, command):
 def test_reads_and_daily_coordinator_commands_allowed_in_production(plat, command, monkeypatch):
     # the production guard alone: plat's checkouts are no real repos, so the checks that read git's index raise there,
     # and an error on a commit or a push now refuses it (T29, tests/test_guard_error_fail_closed.py)
-    for name in ("check_markers", "check_secrets", "check_public_commit"):
+    for name in ("check_markers", "check_secrets", "check_public_commit", "check_boundary"):
         monkeypatch.setattr(guards, name, lambda cmds: None)
     assert bash(plat, command.format(lab=(plat / "demo-lab").as_posix())) is None
 
