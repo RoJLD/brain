@@ -253,6 +253,68 @@ def test_add_and_done_lifecycle(store):
         queue.done(root, "wi-b:open", at=AT)
 
 
+def _two_projects(tmp_path, store, monkeypatch):
+    """alpha (the conftest's store) and beta (an empty store of the same schema), both registered: two stores
+    of one registry, no id shared between them yet."""
+    one = _root(store)
+    two = tmp_path / "beta"
+    (two / "notes" / "graph" / "nodes").mkdir(parents=True)
+    (two / "notes" / "graph" / "edges").mkdir()
+    (two / "notes" / "graph" / "schema.yaml").write_bytes((store / "schema.yaml").read_bytes())
+    (two / "notes" / "graph" / "edges.yaml").write_text("", encoding="utf-8")
+    reg = tmp_path / "brain" / "projects.yaml"
+    reg.parent.mkdir()
+    reg.write_text(f"alpha: {{root: {one.as_posix()}}}\nbeta: {{root: {two.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setattr(graph, "research_graph_json", lambda *a: None)
+    return one, two
+
+
+def test_two_projects_asking_the_same_command_on_one_day_get_two_ids(tmp_path, store, monkeypatch, capsys):
+    """wi-brain-guard-ddr-id-scope: two projects' « install.ps1 -Apply » asked on one day got one id, and
+    the registry's check went red. The id brain queue add derives now carries the project: unique across the
+    registry, on both paths the guard's hint and its ledger ref give (--title, and --guard through the same door)."""
+    one, two = _two_projects(tmp_path, store, monkeypatch)
+    ask = ["queue", "add", "--kind", "action", "--title", "Ada's alone (install): install.ps1 -Apply",
+           "--what", r".\install.ps1 -Apply", "--at", AT]
+    assert cli.main(["--project", "alpha"] + ask) == 0
+    assert cli.main(["--project", "beta"] + ask) == 0
+    out = capsys.readouterr().out
+    ids = {"ddr-2026-11-01-alpha-ada-s-alone-install-install-ps1-apply",
+           "ddr-2026-11-01-beta-ada-s-alone-install-install-ps1-apply"}
+    assert all(f"queued {i} " in out for i in ids)
+    assert (one / "records" / "ddr" / f"{sorted(ids)[0]}.yaml").is_file()
+    assert (two / "records" / "ddr" / f"{sorted(ids)[1]}.yaml").is_file()
+    for root in (one, two):
+        assert records.check(root) == ([], [])
+        records.write_graph(root, root / "notes" / "graph")
+    shared = projects.collisions(list(projects.load().values()))
+    assert shared["stores"] == 2 and shared["collisions"] == []   # the registry's check stays green
+
+    # one project, the same title twice on one day: still one id there (the store refuses the second, as before)
+    with pytest.raises(SystemExit, match="exists"):
+        cli.main(["--project", "beta"] + ask)
+    # a title that already starts with the project is not prefixed twice; an explicit --slug is kept as given
+    assert queue.ddr_id(AT, title="beta: water the seedlings", scope="beta") == \
+        "ddr-2026-11-01-beta-water-the-seedlings"
+    assert queue.ddr_id(AT, slug="installer", title="x", scope="beta") == "ddr-2026-11-01-installer"
+    assert queue.ddr_id(AT, title="Apply it") == "ddr-2026-11-01-apply-it"   # no scope: the id of before
+
+
+def test_a_folder_outside_the_registry_scopes_its_ids_by_a_hash_of_its_path(tmp_path, monkeypatch):
+    """Two folders of one name outside the registry: the name alone would be ambiguous, a short hash of each folder's
+    path tells them apart, and it is the same each time for one folder."""
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "no-projects.yaml"))
+    a, b = tmp_path / "x" / "app", tmp_path / "y" / "app"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    sa, sb = (queue.id_scope(projects.for_root(p), p) for p in (a, b))
+    assert sa != sb and sa.startswith("app-") and sb.startswith("app-") and len(sa) == len("app-") + 6
+    assert queue.id_scope(projects.for_root(a), a) == sa
+    assert queue.ddr_id(AT, title="Apply it", scope=sa) == f"ddr-2026-11-01-{sa}-apply-it"
+
+
 def test_cli_queue(tmp_path, monkeypatch, store, capsys):
     root = _root(store)
     _graph(store)
@@ -269,7 +331,8 @@ def test_cli_queue(tmp_path, monkeypatch, store, capsys):
     capsys.readouterr()
     assert cli.main(base + ["--json", "--no-graph"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["entries"][0]["id"] == "ddr-2026-11-01-apply-the-installer" and data["entries"][0]["unblocks"] == 4
+    assert data["entries"][0]["id"] == "ddr-2026-11-01-demo-apply-the-installer"   # the project's: unique across
+    assert data["entries"][0]["unblocks"] == 4                                      # the registry
     assert cli.main(["queue", "--project", "demo", "--kind", "permission"]) == 0
     out = capsys.readouterr().out
     assert "demo (" in out and "2 waiting on Ada: 0 decision(s), 0 action(s), 2 permission(s)" in out

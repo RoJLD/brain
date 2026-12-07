@@ -1010,12 +1010,38 @@ def render(data: dict, width: int = 118, outside: int = 0, legend: bool = True, 
 
 # --- add and done ---
 
+def id_scope(project: projects.Project, root: Path) -> str:
+    """What a DDR id ``brain queue add`` derives carries, so that it is unique across the registry
+    (wi-brain-guard-ddr-id-scope): a registered project's name (unique across the registry, brain.projectids), else,
+    for a folder outside the registry whose name two folders may share, that name and a short hash of the folder."""
+    if project.registered:
+        return project.name
+    where = os.path.normcase(os.path.normpath(str(Path(root).resolve())))
+    return f"{actions.slug(project.name, 24)}-{hashlib.sha1(where.encode('utf-8')).hexdigest()[:6]}"
+
+
+def ddr_id(at: str, *, slug: str = "", title: str = "", scope: str = "") -> str:
+    """``ddr-<date>-<slug>``: an explicit ``slug`` as given (the caller names it); else the title's slug after the
+    ``scope`` (:func:`id_scope`), so that two projects putting the same title on one day (the guard's « <owner>'s
+    alone (install): install.ps1 -Apply ») get two ids (on 2026-12-07 two projects' got one). The scope is
+    not repeated when the title's slug already starts with it. The ids already written are kept as they are."""
+    if slug:
+        return f"ddr-{at[:10]}-{actions.slug(slug, 48)}"
+    tail = actions.slug(title, 48)
+    head = actions.slug(scope, 40) if scope else ""
+    if head and head != "entry" and tail != head and not tail.startswith(head + "-"):
+        tail = f"{head}-{tail}"
+    return f"ddr-{at[:10]}-{tail}"
+
+
 def add(root: Path, *, kind: str, title: str, what: str, at: str, context: str = "", blocks: str = "",
         items: list[str] | None = None, specs: list[str] | None = None, blocking: bool = False, due: str = "",
         project: str = "", session: str = "", slug: str = "", command: str = "", cwd: str = "",
-        dry_run: bool = False, guard: str = "", minutes: int | None = None) -> tuple[dict, Path | None, str]:
+        dry_run: bool = False, guard: str = "", minutes: int | None = None,
+        scope: str = "") -> tuple[dict, Path | None, str]:
     """An action or a permission put to the owner, as a DDR of that kind (no options). A permission whose text falls
     in an ``OWNER_ONLY`` category is written as an action (never granted by an allow rule): the third value says so.
+    Its id (:func:`ddr_id`) carries ``scope``, else ``project``, unless ``slug`` names it.
     ``command`` (and ``cwd``): the exact command the owner's Apply runs (brain queue apply, the cockpit's A).
     ``guard``, the ref of a refusal of the owner, power or third-party guard, fills the title, the question (its exact
     command) and the context from the guards ledger, as an action; and the command and its folder when Apply runs it
@@ -1040,7 +1066,7 @@ def add(root: Path, *, kind: str, title: str, what: str, at: str, context: str =
     if kind == "permission" and category:
         kind, note = "action", (f"written as an action: {category} is {config.name_of()}'s alone, never granted by "
                                 "an allow rule")
-    ddr = {"v": 1, "id": f"ddr-{at[:10]}-{actions.slug(slug or title, 48)}", "kind": kind, "title": title,
+    ddr = {"v": 1, "id": ddr_id(at, slug=slug, title=title, scope=scope or project), "kind": kind, "title": title,
            "question": what}
     for k, v in (("context", context), ("blocks", blocks), ("guard", guard)):
         if v:
