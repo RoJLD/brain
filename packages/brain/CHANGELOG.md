@@ -24,7 +24,8 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
    `--apply` (the aliases are yours; never an e-mail). A machine with one seat needs nothing: an old row reads as its
    default seat.
 6. **Several seats only**: once every machine runs 0.9.0, name the machine that merges (`merge.merger` in
-   `config.json`) and turn claims on (`coordination.claims: on`). One seat leaves both unset: nothing changes.
+   `config.json`). Claims turn on by themselves on a machine that declares a second seat (`coordination.claims`
+   unset); set it to `on` or `off` only to override. One seat leaves both unset: nothing changes.
 
 Nothing to run for the rest.
 
