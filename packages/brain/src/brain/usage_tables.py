@@ -14,6 +14,12 @@ from datetime import datetime
 
 from . import usage
 
+TOP = 10   # rows per table (brain usage --top, brain cost audit --top)
+SEQ_SESSIONS = 3  # a sequence in this many sessions is a script candidate
+SOURCE_DIMS = ("provider", "harness", "account")   # where a session ran (brain.provenance)
+PART_DIMS = {"phase": "phases", "tool": "tools", "command": "commands", "skill": "skills"}   # --by -> a row's field
+TIME_DIMS = ("day", "week")
+
 
 def by_part(rows: list[dict], field_: str, total: float) -> list[dict]:
     """A part of the sessions (the rows' ``field_``: phases, tools, commands, skills): each key's cost per session and
