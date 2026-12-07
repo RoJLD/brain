@@ -253,18 +253,19 @@ def test_add_and_done_lifecycle(store):
         queue.done(root, "wi-b:open", at=AT)
 
 
-def _two_projects(tmp_path, store, monkeypatch):
+def _two_projects(tmp_path, store, monkeypatch, names=("alpha", "beta")):
     """alpha (the conftest's store) and beta (an empty store of the same schema), both registered: two stores
     of one registry, no id shared between them yet."""
     one = _root(store)
-    two = tmp_path / "beta"
+    two = tmp_path / "second"
     (two / "notes" / "graph" / "nodes").mkdir(parents=True)
     (two / "notes" / "graph" / "edges").mkdir()
     (two / "notes" / "graph" / "schema.yaml").write_bytes((store / "schema.yaml").read_bytes())
     (two / "notes" / "graph" / "edges.yaml").write_text("", encoding="utf-8")
     reg = tmp_path / "brain" / "projects.yaml"
     reg.parent.mkdir()
-    reg.write_text(f"alpha: {{root: {one.as_posix()}}}\nbeta: {{root: {two.as_posix()}}}\n", encoding="utf-8")
+    reg.write_text(f"{names[0]}: {{root: {one.as_posix()}}}\n{names[1]}: {{root: {two.as_posix()}}}\n",
+                   encoding="utf-8")
     monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setattr(graph, "research_graph_json", lambda *a: None)
@@ -295,11 +296,34 @@ def test_two_projects_asking_the_same_command_on_one_day_get_two_ids(tmp_path, s
     # one project, the same title twice on one day: still one id there (the store refuses the second, as before)
     with pytest.raises(SystemExit, match="exists"):
         cli.main(["--project", "beta"] + ask)
-    # a title that already starts with the project is not prefixed twice; an explicit --slug is kept as given
-    assert queue.ddr_id(AT, title="beta: water the seedlings", scope="beta") == \
-        "ddr-2026-11-01-beta-water-the-seedlings"
+    # the scope is written even when the title starts with it (« Beta: rotate » and « rotate » stay two ids); an
+    # explicit --slug is kept as given; no scope: the id of before
+    assert queue.ddr_id(AT, title="Beta: rotate", scope="beta") == "ddr-2026-11-01-beta-beta-rotate"
+    assert queue.ddr_id(AT, title="rotate", scope="beta") == "ddr-2026-11-01-beta-rotate"
     assert queue.ddr_id(AT, slug="installer", title="x", scope="beta") == "ddr-2026-11-01-installer"
-    assert queue.ddr_id(AT, title="Apply it") == "ddr-2026-11-01-apply-it"   # no scope: the id of before
+    assert queue.ddr_id(AT, title="Apply it") == "ddr-2026-11-01-apply-it"
+    # a project named « entry » (actions.slug's word for an empty slug) is scoped like any other
+    assert queue.ddr_id(AT, title="foo", scope="entry") == "ddr-2026-11-01-entry-foo"
+
+
+def test_a_name_that_starts_another_adds_a_short_hash(tmp_path, store, monkeypatch, capsys):
+    """alpha and alpha-lab: « alpha » asking « Lab: rotate the key » and « alpha-lab » asking « rotate the key » would
+    both read alpha-lab-rotate-the-key; each of the two names, being ambiguous, carries a short hash of itself, so
+    their ids never meet, and a name with no such neighbour (beta) keeps its plain scope."""
+    one, two = _two_projects(tmp_path, store, monkeypatch, names=("alpha", "alpha-lab"))
+    base = ["queue", "add", "--kind", "action", "--what", "by hand", "--at", AT, "--title"]
+    assert cli.main(["--project", "alpha"] + base + ["Lab: rotate the key"]) == 0
+    assert cli.main(["--project", "alpha-lab"] + base + ["rotate the key"]) == 0
+    out = capsys.readouterr().out
+    reg = projects.load()
+    a, b = (queue.id_scope(reg[n], reg[n].root, reg) for n in ("alpha", "alpha-lab"))
+    assert a.startswith("alpha-") and len(a) == len("alpha-") + 6 and b.startswith("alpha-lab-")
+    assert f"queued ddr-2026-11-01-{a}-lab-rotate-the-key " in out
+    assert f"queued ddr-2026-11-01-{b}-rotate-the-key " in out
+    for root in (one, two):
+        records.write_graph(root, root / "notes" / "graph")
+    assert projects.collisions(list(reg.values()))["collisions"] == []
+    assert queue.id_scope(reg["alpha"], one, ["alpha", "beta"]) == "alpha"
 
 
 def test_a_folder_outside_the_registry_scopes_its_ids_by_a_hash_of_its_path(tmp_path, monkeypatch):

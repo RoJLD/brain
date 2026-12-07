@@ -54,7 +54,7 @@ def cmd_queue(args, root: Path) -> int:
                 context=_text(args.context), blocks=args.blocks or "", items=args.item, specs=args.spec,
                 blocking=args.blocking, due=args.due or "", minutes=args.minutes, project=proj.name,
                 session=args.session or "", slug=args.slug or "", command=args.command or "", cwd=args.cwd or "",
-                dry_run=args.dry_run, guard=args.guard or "", scope=queue.id_scope(proj, root))
+                dry_run=args.dry_run, guard=args.guard or "", scope=queue.id_scope(proj, root, projects.load(root)))
             if note:
                 print(f"brain: {note}", file=sys.stderr)
             if out is None:

@@ -1010,28 +1010,35 @@ def render(data: dict, width: int = 118, outside: int = 0, legend: bool = True, 
 
 # --- add and done ---
 
-def id_scope(project: projects.Project, root: Path) -> str:
+def _short_hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:6]
+
+
+def id_scope(project: projects.Project, root: Path, names=()) -> str:
     """What a DDR id ``brain queue add`` derives carries, so that it is unique across the registry
-    (wi-brain-guard-ddr-id-scope): a registered project's name (unique across the registry, brain.projectids), else,
-    for a folder outside the registry whose name two folders may share, that name and a short hash of the folder."""
+    (wi-brain-guard-ddr-id-scope): a registered project's name (unique across the registry, brain.projectids). When
+    that name would be ambiguous, a hyphen-prefix of another of the registry's ``names`` or one of them a prefix of
+    it (``lab`` and ``lab-notes``: « lab » asking « Notes: x » and « lab-notes » asking « x » would read alike),
+    the name and a short hash of it. A folder outside the registry, whose name two folders may share: its name and
+    a short hash of its path (a folder of its own: a worktree hashes apart from its checkout; such a folder is in no
+    registry check)."""
     if project.registered:
-        return project.name
+        name = project.name
+        if any(n != name and (n.startswith(name + "-") or name.startswith(n + "-")) for n in names):
+            return f"{name}-{_short_hash(name)}"
+        return name
     where = os.path.normcase(os.path.normpath(str(Path(root).resolve())))
-    return f"{actions.slug(project.name, 24)}-{hashlib.sha1(where.encode('utf-8')).hexdigest()[:6]}"
+    return f"{actions.slug(project.name, 24)}-{_short_hash(where)}"
 
 
 def ddr_id(at: str, *, slug: str = "", title: str = "", scope: str = "") -> str:
-    """``ddr-<date>-<slug>``: an explicit ``slug`` as given (the caller names it); else the title's slug after the
-    ``scope`` (:func:`id_scope`), so that two projects putting the same title on one day (the guard's « <owner>'s
-    alone (install): install.ps1 -Apply ») get two ids (on 2026-12-07 two projects' got one). The scope is
-    not repeated when the title's slug already starts with it. The ids already written are kept as they are."""
-    if slug:
-        return f"ddr-{at[:10]}-{actions.slug(slug, 48)}"
-    tail = actions.slug(title, 48)
-    head = actions.slug(scope, 40) if scope else ""
-    if head and head != "entry" and tail != head and not tail.startswith(head + "-"):
-        tail = f"{head}-{tail}"
-    return f"ddr-{at[:10]}-{tail}"
+    """``ddr-<date>-<slug>``: an explicit ``slug`` as given (the caller names it); else ``ddr-<date>-<scope>-<title>``,
+    the title's slug after the ``scope`` (:func:`id_scope`), so that two projects putting the same title on one day
+    (the guard's « <owner>'s alone (install): install.ps1 -Apply ») get two ids (on 2026-12-07 two projects' got one).
+    The scope is always written, even when the title starts with it. The ids already written are kept as they are."""
+    if slug or not scope:
+        return f"ddr-{at[:10]}-{actions.slug(slug or title, 48)}"
+    return f"ddr-{at[:10]}-{actions.slug(scope, 48)}-{actions.slug(title, 48)}"
 
 
 def add(root: Path, *, kind: str, title: str, what: str, at: str, context: str = "", blocks: str = "",
