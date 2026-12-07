@@ -701,7 +701,10 @@ item waited on an absolute one, a DDR's answer or a calendar day), and the share
 chain; with a milestone (its id, its short name, `backlog` or `-`), its items' index, start and end p10–p90 and the
 items of other groups on its chain. Its `--json` (and `latest.json`) carries the same as additive keys of format 1
 (model 3): per item `start`, `hours` and `critical`, per group `chain`, and `past`, the ledger's first session and
-done day of each done or doing member of an open milestone.
+done day of each done or doing member of an open milestone. The forecast runs in four steps, each its own module:
+the model's inputs (`brain.forecast_inputs`), the futures and their event queue (`brain.forecast_sim`), the result
+(`brain.forecast_summary`) and the text (`brain.forecast_text`), with the settings they share in
+`brain.forecast_settings`; `brain.forecast` keeps every name they had there, the saved files and the entry points.
 
 Before it, `brain wave close-merged X.Y.Z [--repo NAME]... [--repo-dir D]... [--since REF] [--until REF] [--write]
 [--json]` closes the items the merged PRs deliver (brain.closemerged, zero token, git only): the PRs merged on each
