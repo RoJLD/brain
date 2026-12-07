@@ -44,14 +44,16 @@ def cmd_claims(args, root: Path) -> int:
                           "claims": [c.as_dict(now) for c in rows]}, ensure_ascii=False, indent=1))
         return 0
     print(f"claims on {args.remote} (read {at}; {why})")
-    for c in rows:
-        name = c.item if not args.all else f"{c.project}/{c.item}"
-        facts = "  ".join(x for x in (f"lot {c.lot}" if c.lot else "", c.branch) if x)
-        print(f"  {name}  {c.seat or '?'}  until {c.lease_until or '?'}" + ("  STALE" if c.stale(now) else "")
-              + (f"  {facts}" if facts else "") + (f"  unknown fields: {', '.join(c.unknown)}" if c.extra else ""))
-    if not rows:
-        print("  none")
+    print("\n".join(_line(c, args.all, now) for c in rows) if rows else "  none")
     return 0
+
+
+def _line(c: claims.Claim, every: bool, now) -> str:
+    """One claim's line: its item (with its project under --all), seat, lease, STALE, lot, branch, unknown fields."""
+    parts = [c.item if not every else f"{c.project}/{c.item}", c.seat or "?", f"until {c.lease_until or '?'}",
+             "STALE" if c.stale(now) else "", f"lot {c.lot}" if c.lot else "", c.branch,
+             f"unknown fields: {', '.join(c.unknown)}" if c.extra else ""]
+    return "  " + "  ".join(p for p in parts if p)
 
 
 def register(sub, ctx) -> None:

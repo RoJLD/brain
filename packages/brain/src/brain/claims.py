@@ -163,12 +163,8 @@ class Claim:
         if not isinstance(data, dict) or not data.get("project") or not data.get("item"):
             raise ClaimError(f"{FILE} of {sha[:12] or 'a claim'} is not a claim (no project or item)")
         v = data.get("v")
-        known = {k: data.get(k) for k in FIELDS}
-        return cls(project=str(known["project"]), item=str(known["item"]), seat=str(known["seat"] or ""),
-                   lot=str(known["lot"] or ""), session=str(known["session"] or ""),
-                   branch=str(known["branch"] or ""), at=str(known["at"] or ""),
-                   lease_until=str(known["lease_until"] or ""), note=str(known["note"] or ""),
-                   v=v if isinstance(v, int) and not isinstance(v, bool) else V,
+        texts = {k: str(data.get(k) or "") for k in FIELDS if k != "v"}
+        return cls(**texts, v=v if type(v) is int else V,
                    extra={k: val for k, val in data.items() if k not in FIELDS}, sha=sha)
 
 
@@ -278,16 +274,24 @@ def _push(st: Store, ref: str, new: str, expect: str) -> str:
     ClaimError (exit 2) when the push did not reach the remote or failed otherwise."""
     spec = f"{new}:{ref}" if new else f":{ref}"
     r = git(st.repo, "push", "--porcelain", f"--force-with-lease={ref}:{expect}", st.remote, spec)
-    lines = [ln for ln in (r.stdout or "").splitlines() if "\t" in ln and ln[:1] in " +-*!="]
-    mine = next((ln for ln in lines if ln.split("\t")[1].endswith(f":{ref}")), "")
-    if r.returncode == 0 and mine and not mine.startswith("!"):
-        return ""
+    mine = _status_line(r.stdout, ref)
     if mine.startswith("!"):
-        return mine.split("\t")[2].strip() if mine.count("\t") >= 2 else "rejected"
+        return (mine.split("\t") + ["rejected"])[2].strip() or "rejected"
+    if r.returncode == 0 and mine:
+        return ""
     text = (r.stderr or r.stdout or "").strip()
     if UNREACHABLE.search(text):
         raise ClaimError(f"the remote {st.remote} is unreachable ({text.splitlines()[-1]}): claims fail closed", 2)
     raise ClaimError(f"git push {spec} failed: {text.splitlines()[-1] if text else f'exit {r.returncode}'}", 2)
+
+
+def _status_line(out: str, ref: str) -> str:
+    """The ``--porcelain`` line of ``ref`` (``<flag>\\t<from>:<to>\\t<summary>``), '' when the push printed none."""
+    for ln in (out or "").splitlines():
+        parts = ln.split("\t")
+        if len(parts) >= 2 and ln[:1] in " +-*!=" and parts[1].endswith(f":{ref}"):
+            return ln
+    return ""
 
 
 # --- reading the remote ---

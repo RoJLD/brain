@@ -940,12 +940,19 @@ def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tup
     master); ``refspecs`` are what the push sends (the guard gives the default's when the command names none,
     default_refspecs), ``current`` the branch checked out (needs_current), the one HEAD, @ or no refspec sends. A
     negative refspec (``^x``) sends nothing."""
-    flags = {long_option(f) for f in flags}
     refspecs = [r for r in refspecs if not r.startswith("^")]
+    return claim_refusal(refspecs) or _branch_refusal(refspecs, {long_option(f) for f in flags}, current)
+
+
+def claim_refusal(refspecs: list[str]) -> tuple[str, str] | None:
+    """(``claims``, what) for a push that writes under refs/claims/ (OW-3): only brain claim writes there."""
     claim = next((r for r in refspecs if _claim_ref(r)), "")
-    if claim:
-        return "claims", (f"a write of a claim ref ({claim}): brain claim writes refs/claims/, each a compare-and-swap "
-                          "(brain claim ITEM, --renew, --release, --break)")
+    return ("claims", f"a write of a claim ref ({claim}): brain claim writes refs/claims/, each a compare-and-swap "
+                      "(brain claim ITEM, --renew, --release, --break)") if claim else None
+
+
+def _branch_refusal(refspecs: list[str], flags: set[str], current: str) -> tuple[str, str] | None:
+    """push_refusal's ``force`` and ``main`` checks, on the refspecs it kept and the flags it read."""
     force = forced(refspecs, flags)
     if force:
         return "force", f"a forced push ({force})"

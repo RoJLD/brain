@@ -46,37 +46,39 @@ def _print(args, verb: str, done: list[claims.Claim], why: str) -> None:
               + (f"  until {c.lease_until}" if verb in ("claim", "renew") else ""))
 
 
+def _act(action: str, args, root: Path) -> list[claims.Claim]:
+    """The operation ``action`` on the project's claims (ClaimError as brain.claims gives it)."""
+    from .. import sessions
+    if action in ("claim", "break") and not args.items:
+        raise claims.ClaimError(f"brain claim{'' if action == 'claim' else ' --break'} needs an ITEM")
+    project = _project(args, root).name
+    st = claims.planning_store(_store(args, root), args.remote)
+    lease = timedelta(hours=args.lease_hours)
+    if action == "break":
+        return claims.break_(st, project, args.items)
+    seat = claims.my_seat()
+    if action == "renew":
+        return claims.renew(st, project, args.items or None, seat=seat, lease=lease)
+    if action == "release":
+        return claims.release(st, project, args.items or None, seat=seat)
+    _known(args.items, args, root)
+    return claims.take(st, project, args.items, seat=seat, lot=args.lot or "",
+                       session=sessions.here(os.environ)["session"],
+                       branch=_branch() if args.branch is None else args.branch, note=args.note or "", lease=lease)
+
+
 def cmd_claim(args, root: Path) -> int:
-    from .. import config, sessions
+    from .. import config
     action = "renew" if args.renew else "release" if args.release else "break" if args.break_ else "claim"
-    try:
-        on, why = claims.mode(config.load(root).data)
-        if on == "off":
-            if args.json:
-                print(json.dumps({"mode": "off", "why": why, "action": action, "claims": []}, indent=1))
-            else:
-                print(f"brain claim: claims are off ({why}): nothing to {action}")
-            return 0
-        if action in ("claim", "break") and not args.items:
-            raise claims.ClaimError(f"brain claim{'' if action == 'claim' else ' --break'} needs an ITEM")
-        project = _project(args, root).name
-        st = claims.planning_store(_store(args, root), args.remote)
-        lease = timedelta(hours=args.lease_hours)
-        items = args.items or None
-        if action == "break":
-            done = claims.break_(st, project, args.items)
+    on, why = claims.mode(config.load(root).data)
+    if on == "off":
+        if args.json:
+            print(json.dumps({"mode": "off", "why": why, "action": action, "claims": []}, indent=1))
         else:
-            seat = claims.my_seat()
-            if action == "renew":
-                done = claims.renew(st, project, items, seat=seat, lease=lease)
-            elif action == "release":
-                done = claims.release(st, project, items, seat=seat)
-            else:
-                _known(st, args.items, args, root)
-                done = claims.take(st, project, args.items, seat=seat, lot=args.lot or "",
-                                   session=sessions.here(os.environ)["session"],
-                                   branch=_branch() if args.branch is None else args.branch,
-                                   note=args.note or "", lease=lease)
+            print(f"brain claim: claims are off ({why}): nothing to {action}")
+        return 0
+    try:
+        done = _act(action, args, root)
     except claims.ClaimError as exc:
         print(f"brain claim: {exc}", file=sys.stderr)
         return exc.code
@@ -84,7 +86,7 @@ def cmd_claim(args, root: Path) -> int:
     return 0
 
 
-def _known(st: claims.Store, items: list[str], args, root: Path) -> None:
+def _known(items: list[str], args, root: Path) -> None:
     """ClaimError (1) for an item the project's graph does not hold (a typo claims nothing)."""
     from .. import graph
     index = graph.node_index(_store(args, root))
