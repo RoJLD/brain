@@ -142,6 +142,8 @@ def test_brain_next_skips_the_held_item_and_says_who_holds_it(claimed, capsys):
     assert set(out["claims"]["stale"]) == {"wi-stale"} and set(out["claims"]["mine"]) == {"wi-mine"}
     lot_items = [i for r in out["lots"]["rounds"] for lot in r for i in lot["items"]]
     assert "wi-held" not in lot_items and "wi-free" in lot_items
+    after = next(lot for r in out["lots"]["rounds"] for lot in r if lot["items"] == ["wi-after"])
+    assert after["waits"] == "after wi-held, claimed by another worker"   # whatever round the caps put it in
 
 
 def test_brain_next_text_lists_the_held_item_apart_with_its_holder(claimed, capsys):
@@ -150,7 +152,6 @@ def test_brain_next_text_lists_the_held_item_apart_with_its_holder(claimed, caps
     assert "claimed by another worker, skipped (brain claims):" in text
     assert "wi-held [todo]" in text and f"claimed by {B}, lot lot-b, until" in text
     assert "1 held by another worker, skipped; 1 stale" in text and "wi-closed:" not in text   # open items only
-    assert "Lot " in text and "wi-after (waits, after wi-held, claimed by another worker)" in text
     assert "stale claim of" in text and "brain claim --break wi-stale before a lot claims it" in text
     assert "claimed by this session, lot lot-a" in text
 
