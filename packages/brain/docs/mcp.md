@@ -89,6 +89,7 @@ are matched wide under `guards.gestures_wide: true` (optional, off by default).
 |---|---|
 | `guard.sh` (PreToolUse: shell, edit, scheduled tasks, session settings, Terminal) | ported: step 4 judges every call's effect |
 | `governor.sh` (PreToolUse: agents, workflows, sessions) | no tool starts an agent or a session; an effect that would is refused (step 1) until the governor is ported |
+| `egress.sh` (PreToolUse: WebFetch, WebSearch, MCP connectors; opt-in, `guards.egress.on`) | no tool sends anything outside: every tool writes into the brain, so there is no outbound call to judge (docs/guards.md, « Egress ») |
 | `readhint.sh` (PreToolUse: read hints) | a hint, not a guard: no tool reads arbitrary files |
 | `inject-rules.sh`, `announce.sh`, `health.sh`, `resume.sh`, `memory.sh` (SessionStart) | context: the rules and procedures are resources and prompts, the instructions say to read the rules first |
 | `capture.sh`, `budget.sh`, `midsession.sh` | measure Claude's own sessions: the calls' refusals go to the guards ledger; per-client attribution is `wi-brain-agent-attribution` |

@@ -420,7 +420,7 @@ def test_the_read_hint_is_not_registered_by_default(ada, hints):
     hooks, files = _rendered_hooks(ada)
     assert not any("readhint" in c for c in _commands(hooks)) and "readhint.sh" in files
     engine = json.loads((render.claude_hooks() / "hooks.json").read_text(encoding="utf-8"))
-    optional = ("readhint", "tokenguard")   # brain.render.OPTIONAL_HOOKS: the token guard's is off here too
+    optional = ("readhint", "tokenguard", "egress")   # brain.render.OPTIONAL_HOOKS: the guards' are off here too
     assert _commands(hooks) == [c for c in _commands(engine) if not any(o in c for o in optional)]
     assert [g["matcher"] for g in hooks["hooks"]["PreToolUse"]] == \
         [g["matcher"] for g in engine["hooks"]["PreToolUse"]
@@ -430,7 +430,7 @@ def test_the_read_hint_is_not_registered_by_default(ada, hints):
 def test_hints_read_true_registers_the_read_hint(ada):
     cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
     write(ada, {"config.json": json.dumps({**cfg, "hints": {"read": True},
-                                           "guards": {"refuse_token_read": True}})})
+                                           "guards": {"refuse_token_read": True, "egress": {"on": True}}})})
     hooks, _ = _rendered_hooks(ada)
     hinted = [g["matcher"] for g in hooks["hooks"]["PreToolUse"]
               if all(h["command"] == 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/readhint.sh"' for h in g["hooks"])]
@@ -451,6 +451,20 @@ def test_the_token_guard_hook_follows_its_key(ada, guards):
     on = bool(guards and guards.get("refuse_token_read"))
     groups = [g["matcher"] for g in hooks["hooks"]["PreToolUse"] if "tokenguard.sh" in g["hooks"][0]["command"]]
     assert groups == (["^(Read|Grep)$"] if on else []) and "tokenguard.sh" in files
+
+
+@pytest.mark.parametrize("guards", [None, {"egress": {"on": False}}, {"egress": {"mode": "refuse"}},
+                                    {"egress": {"on": True}}])
+def test_the_egress_hook_follows_its_key(ada, guards):
+    """brain.egress's hook on the outbound tool calls (egress.sh) is registered only under guards.egress.on: off, no
+    WebFetch, WebSearch or MCP call pays its cost; the script ships either way."""
+    if guards is not None:
+        cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
+        write(ada, {"config.json": json.dumps({**cfg, "guards": guards})})
+    hooks, files = _rendered_hooks(ada)
+    on = bool(guards and guards["egress"].get("on"))
+    groups = [g["matcher"] for g in hooks["hooks"]["PreToolUse"] if "egress.sh" in g["hooks"][0]["command"]]
+    assert len(groups) == (1 if on else 0) and "egress.sh" in files
 
 
 def test_turning_the_read_hint_on_makes_the_render_stale(ada, capsys):

@@ -29,7 +29,8 @@ tool result carries a key's shape; and the machine's token, which has none, is r
 (brain.tokenguard.redact).
 
 The Claude Code hooks, and where each one stands for an MCP client (docs/mcp.md, « The guards »): guard.sh is ported
-(4); governor.sh (sessions and agents) has no tool here, so none can start one; readhint.sh, inject-rules.sh and the
+(4); governor.sh (sessions and agents) has no tool here, so none can start one; egress.sh (brain.egress: what leaves
+through a connector or the web) has no outbound tool to judge here; readhint.sh, inject-rules.sh and the
 SessionStart hooks give context, served as resources and the initialize instructions; capture.sh and budget.sh
 measure Claude's own sessions.
 """

@@ -656,6 +656,8 @@ def test_hooks_json_declares_the_guards():
         ("^(Agent|Task|Workflow)$|^mcp__.+__start_session$", '"${CLAUDE_PLUGIN_ROOT}/hooks/governor.sh"'),
         ("mcp__.*terminal__run_in_terminal", "shell"),
         ("^(Read|Grep)$", '"${CLAUDE_PLUGIN_ROOT}/hooks/tokenguard.sh"'),   # the machine's token (opt-in)
+        ("^(WebFetch|WebSearch)$|^mcp__(?!ccd_|terminal__|[^_]*scheduled[-_]?tasks?__)",
+         '"${CLAUDE_PLUGIN_ROOT}/hooks/egress.sh"'),   # the egress guard (opt-in, test_egress)
         *[(t, '"${CLAUDE_PLUGIN_ROOT}/hooks/readhint.sh"') for t in ("Read", "Grep", "Bash", "PowerShell")],
         *[(t, '"${CLAUDE_PLUGIN_ROOT}/hooks/waithint.sh"') for t in ("Bash", "PowerShell")]]
     # the read and wait hints: hints, never refusals, one group per tool gated by if conditions (test_hook_latency,
