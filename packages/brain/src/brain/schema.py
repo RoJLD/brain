@@ -344,6 +344,11 @@ def _sr_rules(r: dict) -> tuple[list[str], list[str]]:
         errors.append("sr.id: must end with the first 8 characters of the session id")
     if "@" in str(r.get("account") or ""):   # its pattern refuses it too: this says why
         errors.append("sr.account: an e-mail address is never recorded, only an alias (config.json usage.accounts)")
+    seat = str(r.get("seat") or "")
+    if "@" in seat:
+        errors.append("sr.seat: an e-mail address is never recorded, only an alias (machine.json seats)")
+    elif seat and r.get("account") and seat.rsplit("/", 1)[-1] != r["account"]:
+        errors.append("sr.seat: its account is not the record's account")
     return errors, []
 
 

@@ -55,7 +55,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import auditrecord, config, graph, paths, projects, provenance, queue, resume, sizing, spend, usage, usage_tables
+from . import (auditrecord, config, graph, paths, projects, provenance, queue, resume, seat, sizing, spend, usage,
+               usage_tables)
 
 MIN_SIMILAR = 3
 OFF = 1.5  # an actual above OFF x its estimate, or below estimate / OFF, is off
@@ -137,6 +138,7 @@ class Ledger:
         placer = placer or queue.Placer(projs)
         self.agent_models = config.AGENT_MODELS if agent_models is None else agent_models  # by role: the map
         self.cfg_usage, self.accts, self._where = cfg_usage, provenance.accounts(cfg_usage), set()
+        self.seats = seat.declared()   # this machine's seats (machine.json): an old row reads as its default seat
         self.rows = []
         for r in rows:
             r = dict(r)
@@ -196,7 +198,7 @@ class Ledger:
             if id(r) not in self._where:
                 self._where.add(id(r))
                 r.update(provenance.of_row(r, self.cfg_usage, self.accts,
-                                           provenance.captured(str(r.get("session_id") or ""))))
+                                           provenance.captured(str(r.get("session_id") or "")), self.seats))
         return rows
 
 

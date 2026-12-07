@@ -701,7 +701,10 @@ item waited on an absolute one, a DDR's answer or a calendar day), and the share
 chain; with a milestone (its id, its short name, `backlog` or `-`), its items' index, start and end p10–p90 and the
 items of other groups on its chain. Its `--json` (and `latest.json`) carries the same as additive keys of format 1
 (model 3): per item `start`, `hours` and `critical`, per group `chain`, and `past`, the ledger's first session and
-done day of each done or doing member of an open milestone.
+done day of each done or doing member of an open milestone. The forecast runs in four steps, each its own module:
+the model's inputs (`brain.forecast_inputs`), the futures and their event queue (`brain.forecast_sim`), the result
+(`brain.forecast_summary`) and the text (`brain.forecast_text`), with the settings they share in
+`brain.forecast_settings`; `brain.forecast` keeps every name they had there, the saved files and the entry points.
 
 Before it, `brain wave close-merged X.Y.Z [--repo NAME]... [--repo-dir D]... [--since REF] [--until REF] [--write]
 [--json]` closes the items the merged PRs deliver (brain.closemerged, zero token, git only): the PRs merged on each
@@ -1874,6 +1877,25 @@ passes). A home first seen with an anchor, or a name declared with one, that can
 the brain with the Python that reads it. `brain doctor` then says `identity  ok, no anchor (...): confirmed by
 hosts.<name>.local_id`.
 
+**The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
+`<machine>/<harness>/<account>` (`box1/claude-code/main`). `machine.json` holds an additive `seats` list, the accounts
+that work on this machine, each `{account, harness, provider, plan, default}`: the account an alias the owner
+chooses (never an e-mail address nor an account id), the harness `claude-code` when it names none. The default seat
+is the entry marked `default`, else the only one; a session takes it unless `BRAIN_SEAT` picks another (an account
+alias, `<harness>/<account>`, or the whole seat; a seat of another machine, or one this machine does not declare, is
+no seat, never the default in its stead). `brain seat` prints this machine's seats and the session's (`--json`:
+`machine`, `file`, `seats`, `session`); `brain seat set ACCOUNT [--harness H] [--provider P] [--plan LABEL]
+[--default] [--remove]` prints the plan, and `--apply` writes `machine.json` (every other key kept; refused when the
+file changed since the plan), the owner's gesture: refused from an agent's shell, it names the command to run in the
+owner's own terminal. A session record carries the seat (`seat`, with its `account`), a quota reading its `account`
+(`brain usage quota --observe`); a record or a reading from before seats reads as this machine's default seat.
+
+```json
+{"v": 1, "name": "box1", "anchor": "...", "local_id": "...", "since": "...",
+ "seats": [{"account": "main", "provider": "anthropic", "plan": "Max", "default": true},
+           {"account": "ide", "harness": "cursor"}]}
+```
+
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
 battery, flattens `ecc`, `battery` and `encrypted` (BRAIN_HOME's volume), and prints each fact's source, the first that
@@ -2566,8 +2588,11 @@ whose record does not hold them. The Stop hook takes the provider from the sessi
 else from the model's id (`us.anthropic.claude-...` or an ARN: bedrock; `claude-...@<date>`: vertex; `claude-...`:
 anthropic). The account is an **alias the owner chooses**, set in config.json `usage.accounts` (the one in force from
 each `since` day, an entry that names the session's `harness` first), or named by `BRAIN_ACCOUNT` in the session's
-environment (an owner running two accounts on one machine, or switching within a day); its plan is the entry's
-`plan`, else `usage.plans`. `since` is a UTC day (YYYY-MM-DD), compared with the UTC day the session started: without
+environment (an owner running two accounts on one machine, or switching within a day), or given by the session's
+seat (« The seat » above: the one `BRAIN_SEAT` picks, else this machine's default seat, which comes before
+`usage.accounts`: config.json is the same on every machine, `machine.json` is this machine's); its plan is the
+entry's `plan`, else the seat's, else `usage.plans`. The record's `seat` is `<machine>/<harness>/<account>` once
+the account is known. `since` is a UTC day (YYYY-MM-DD), compared with the UTC day the session started: without
 `BRAIN_ACCOUNT`, an account switched within a day takes that whole day, the sessions before the switch included. An
 alias is never an e-mail address nor an account id: such a value is never written (the hook ignores it, takes
 config.json's account and says so in `errors.log`, without the value), an SR or a config.json that holds one is
