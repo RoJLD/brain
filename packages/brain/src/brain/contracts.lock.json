@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "c95018b2e024f752",
+   "digest": "8c5f9b7c58ffd906",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -51,6 +51,8 @@
     "catalogue emit": "--out --project",
     "catalogue validate": "--json --project <files>",
     "check": "--all --engine --formats --history --hygiene --json --private-text --project --public --refresh --remote --repo --since",
+    "claim": "--branch --break --json --lease-hours --lot --note --project --release --remote --renew <items>",
+    "claims": "--all --fresh --json --project --remote",
     "classes": "--check --json --matrix --project --suggest <paths>",
     "close": "--journal-title --json --no-tidy --outcome --pr --project --repo --repo-dir --write <id>",
     "code-map": "--json --project",
@@ -346,7 +348,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "63629dfda9a95ac8",
+   "digest": "3587e2ce101a0d2c",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,
@@ -576,6 +578,17 @@
    },
    "v": 1,
    "where": "$BRAIN_HOME/alerts/state.json"
+  },
+  "state-claims": {
+   "digest": "3e280993c24d5179",
+   "kind": "format",
+   "schema": "",
+   "surface": {
+    "path": "claims/held.json",
+    "reads": ""
+   },
+   "v": 1,
+   "where": "$BRAIN_HOME/claims/held.json"
   },
   "state-cockpit": {
    "digest": "ea81ae69e684ec62",

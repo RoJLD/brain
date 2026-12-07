@@ -476,6 +476,13 @@
         "sidecars": {"type": "boolean", "description": "true: each save writes a sha256 sidecar (<name>.sha256: the hash, size and mtime) and each load checks it; a file whose size and mtime match but whose hash does not (bit rot) is set aside with a note (its copy kept, never saved over); a missing sidecar loads as before. Default false. $BRAIN_STATE_INTEGRITY=1 or 0 overrides it."}
       }
     },
+    "coordination": {
+      "type": "object",
+      "description": "How several seats (machines, accounts, harnesses) share one brain (spec-brain-multi-seat, OW-4). Owner-only (brain config set refuses it).",
+      "properties": {
+        "claims": {"enum": ["on", "off"], "description": "Claims (brain claim, brain claims; brain.claims, wi-brain-claims): on, each claim a create-only ref refs/claims/<project>/<item> on the planning repo's remote, and a claim that cannot reach it fails closed; off, brain claim claims nothing. Unset: on once this machine declares a second seat (machine.json seats), off with one or none."}
+      }
+    },
     "merge": {
       "type": "object", "additionalProperties": false,
       "description": "The merge gate per repo (brain merge-ready, brain ship, brain gate: brain.mergeready). Optional: a repo it does not name has a CI and every PR of it needs a review stamp.",

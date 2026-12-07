@@ -1913,6 +1913,36 @@ owner's own terminal. A session record carries the seat (`seat`, with its `accou
            {"account": "ide", "harness": "cursor"}]}
 ```
 
+**Claims** (`brain.claims`, wi-brain-claims; spec-brain-multi-seat § 3.2): which seat works on which item, so that two
+seats never start the same one. A claim is a ref `refs/claims/<project>/<item>` on the remote of the planning repo
+(the git checkout that holds the project's graph), pointing at a root commit whose one file, `claim.json`, is
+`claim/v1`: `v`, `project`, `item`, `lot`, `seat`, `session`, `branch`, `at`, `lease_until`, `note` (its author
+`brain claim`, never the user's git identity). Every operation is a compare-and-swap on the remote (`git push
+--force-with-lease=<ref>:<expect>`), so of two seats racing for an item exactly one wins:
+
+- `brain claim ITEM... [--lot NAME] [--branch B] [--note TEXT] [--remote R] [--lease-hours H] [--json]` creates each
+  ref only if it is absent. All or none: when one item is held by another seat, or by another session of this seat
+  (two sessions of one account on one machine are two workers), what the call took is released and the holder is
+  named (exit 1). An item this very session holds is renewed. An item the project's graph does not hold is refused.
+- `brain claim [ITEM...] --renew` moves this seat's claims (all of the project's without ITEM) from the sha each
+  holds, the lease pushed forward; `--release` deletes them from that sha; `brain claim ITEM... --break` deletes a
+  claim of any seat whose lease has run out (a stale one).
+- `brain claims [--all] [--fresh] [--remote R] [--json]` lists the project's claims (`--all`: every project's on that
+  remote), each with its seat, lot, branch and lease (`STALE` once it has run out), and a field this engine does not
+  know, kept and named. One `git fetch` of `refs/claims/*` into the local mirror `refs/brain-claims/<remote>/*`,
+  cached a minute (`<BRAIN_HOME>/cache/claims/`); every write clears the cache.
+
+The lease is 6 h. Claude Code's Stop hook renews a session's claims once half their lease has gone: it reads only the
+local record of what this machine holds (`<BRAIN_HOME>/claims/held.json`) and starts the renewal detached, so a turn
+never waits on the network; a harness without the hooks runs `brain claim --renew`. Claims are on or off by config.json
+`coordination.claims` (`on`, `off`; owner-only: `brain config set` refuses it); unset, they are on once this machine
+declares a second seat and off with one or none, so nothing changes at one seat: `brain claim` then claims nothing
+and says so (exit 0). On, they fail closed: no seat for the session, an unreachable remote or a git failure is exit 2
+with the reason, and no lot starts unclaimed. Only `brain claim` writes under `refs/claims/`: the floor refuses a push
+there typed in a session (check `claims`, [docs/guards.md](docs/guards.md)), and the pre-push hook lets a claim's
+create, move and delete through. The planner reading claims (`brain next`, `brain wave plan`, `brain brief`) and the
+release on merge are wi-brain-claims-planner's.
+
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
 battery, flattens `ecc`, `battery` and `encrypted` (BRAIN_HOME's volume), and prints each fact's source, the first that
