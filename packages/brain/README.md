@@ -1369,7 +1369,13 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   `brain ship --run --force`. `brain ship --list [--json]` shows the queue, `brain ship --run --dry-run` the plan.
   The merger is a command:
   starting it as a service is the owner's decision ([`docs/merge-driver.md`](docs/merge-driver.md), « The merge
-  queue »).
+  queue »). **One merger across machines** (central mode, `brain.merger`, wi-brain-ship-lock-repo): config.json
+  `merge.merger` names the machine that merges (as `brain.machine` names it). On every other machine `brain ship PR`
+  writes a ship request instead of queuing (the label `brain-ship` on the PR, made once in the repo), `brain ship
+  --run` refuses to start, `brain merge-ready` warns that the merge is the merger's, and the guard refuses `gh pr
+  merge` (`merges:merger`). The merger's `brain ship --run` first queues the open PRs labelled `brain-ship` of each
+  GitHub repo of the registry it has a checkout of (a new one; a failed or refused one again once the PR changed
+  since), then ships as above. Without `merge.merger`, each machine merges as before.
 - **`brain lot check [SESSION] [--branch B]... [--keep B]... [--repo-dir D]... [--scratch GLOB]... [--lot NAME]
   [--offline] [--json]`** (brain.lotcheck): whether a finished lot (a session a coordinator started; default: this
   one) can be archived, read only. From the desktop app's file of the session (its worktree and branch, the branches

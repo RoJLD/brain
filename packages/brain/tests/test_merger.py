@@ -1,0 +1,156 @@
+"""wi-brain-ship-lock-repo, central mode (spec-brain-multi-seat § 3.4, PL-4): config.json merge.merger names the one
+machine that merges. Elsewhere the guard refuses gh pr merge (and gh api PUT on a pull's /merge), brain ship --run
+refuses to start, merge-ready warns, and brain ship <pr> writes a ship request (a label) that the merger's run reads
+from GitHub and queues. Without merge.merger nothing changes."""
+
+import json
+
+import pytest
+from brain import cli, guards, merger, ship
+from test_ship import Fake, _locate_rules, _pr_json
+
+
+@pytest.fixture
+def central(tmp_path, monkeypatch):
+    """config.json naming PO-1 the merger; this machine is box2 unless a test says otherwise."""
+    from brain import config
+
+    base = json.loads(open(config.config_file(), encoding="utf-8").read())
+    base["merge"] = {"merger": "PO-1"}
+    f = tmp_path / "cfg" / "config.json"
+    f.parent.mkdir()
+    f.write_text(json.dumps(base), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(f))
+    monkeypatch.setenv("BRAIN_MACHINE", "box2")
+    return f
+
+
+def _judge(command: str, cwd: str = ".") -> str | None:
+    return guards.check_merger(guards.calls(command, cwd, False))
+
+
+# --- who merges ---
+
+def test_the_merger_is_named_and_compared_by_machine_name(central, monkeypatch):
+    assert merger.name() == "po-1"
+    assert "merge is po-1's" in merger.elsewhere() and "box2" in merger.elsewhere()
+    monkeypatch.setenv("BRAIN_MACHINE", "PO-1")
+    assert merger.elsewhere() == ""
+    assert merger.name({"merge": {}}) == "" and merger.elsewhere({"merge": {"merger": None}}) == ""
+    assert merger.name({"merge": "junk"}) == "" and merger.name({}) == ""
+
+
+# --- the guard ---
+
+@pytest.mark.parametrize("command", [
+    "gh pr merge 12 --squash", "gh -R acme/lab pr merge 12", "gh pr merge --repo acme/lab 12 --match-head-commit x",
+    "cd /tmp && gh pr merge 3", "gh api -X PUT repos/acme/lab/pulls/12/merge", "gh api --method=PUT /repos/a/b/pulls/1/merge",
+    "gh api repos/acme/lab/pulls/12/merge -XPUT -f merge_method=squash",
+])
+def test_the_guard_refuses_a_merge_elsewhere(central, command):
+    why = _judge(command)
+    assert why and "refused" in why and "brain ship <pr>" in why, command
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr view 12", "gh pr merge --help", "gh api repos/acme/lab/pulls/12/merge", "gh api repos/acme/lab/pulls/12",
+    "git merge origin/main", "gh pr create --title merge",
+])
+def test_the_guard_lets_reads_and_other_calls_through(central, command):
+    assert _judge(command) is None, command
+
+
+def test_the_guard_lets_the_merger_and_a_brain_without_one_merge(central, monkeypatch):
+    monkeypatch.setenv("BRAIN_MACHINE", "po-1")
+    assert _judge("gh pr merge 12") is None
+    monkeypatch.setenv("BRAIN_MACHINE", "box2")
+    central.write_text(json.dumps({**json.loads(central.read_text(encoding="utf-8")), "merge": {}}), encoding="utf-8")
+    assert _judge("gh pr merge 12") is None
+
+
+# --- brain ship elsewhere: a ship request ---
+
+def test_ship_elsewhere_writes_a_ship_request_and_queues_nothing(central, tmp_path):
+    fake = Fake(tmp_path, [*_locate_rules(tmp_path), (r"^gh pr view", _pr_json(12, "feat-x", "Adds"))])
+    e = merger.ask("12", tmp_path / "lab", runner=fake)
+    assert (e["repo"], e["status"], e["merger"], e["label"]) == ("acme/lab", "requested", "po-1", merger.LABEL)
+    assert fake.ran(r"(?i)gh(\.exe)? label create brain-ship --repo acme/lab")
+    assert fake.ran(r"(?i)gh(\.exe)? pr edit 12 --repo acme/lab --add-label brain-ship")
+    assert ship.entries() == []
+
+
+def test_a_ship_request_gh_refuses_is_said(central, tmp_path):
+    fake = Fake(tmp_path, [*_locate_rules(tmp_path), (r"^gh pr view", _pr_json(12)),
+                           (r"^gh pr edit", ship.Result(1, "", "HTTP 403: Resource not accessible"))])
+    with pytest.raises(ship.ShipError, match="ship request.*403"):
+        merger.ask("12", tmp_path / "lab", runner=fake)
+    closed = ship.Result(0, json.dumps({"number": 12, "state": "MERGED", "url": "https://github.com/acme/lab/pull/12"}))
+    with pytest.raises(ship.ShipError, match="merged: only an open PR"):
+        merger.ask("12", tmp_path / "lab", runner=Fake(tmp_path, [*_locate_rules(tmp_path), (r"^gh pr view", closed)]))
+    with pytest.raises(ship.ShipError, match="gh pr view"):   # gh down: no request (unlike the local queue)
+        merger.ask("12", tmp_path / "lab", runner=Fake(tmp_path, [*_locate_rules(tmp_path),
+                                                                  (r"^gh pr view", ship.Result(124, "", "slow"))]))
+
+
+def test_the_cli_elsewhere_asks_and_refuses_to_run(central, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(merger, "ask", lambda *a, **k: {"repo": "acme/lab", "pr": 12, "label": merger.LABEL,
+                                                       "merger": "po-1", "status": "requested"})
+    monkeypatch.setattr(ship, "queue_pr", lambda *a, **k: pytest.fail("queued on a machine that is not the merger"))
+    assert cli.main(["ship", "12"]) == 0
+    assert "ship request: acme/lab#12 labelled brain-ship" in capsys.readouterr().out
+    monkeypatch.setattr(ship, "merge_queue", lambda *a, **k: pytest.fail("ran on a machine that is not the merger"))
+    assert cli.main(["ship", "--run"]) == 1
+    assert "the merger does not run here" in capsys.readouterr().err
+
+
+# --- the merger reads the requests ---
+
+def _listed(*prs):
+    return ship.Result(0, json.dumps([{"number": n, "title": f"PR {n}", "headRefName": f"feat-{n}",
+                                       "updatedAt": at} for n, at in prs]))
+
+
+def test_the_merger_queues_new_requests_and_a_refused_one_once_it_changed(central, tmp_path):
+    d = str(tmp_path / "lab")
+    fake = Fake(tmp_path, [(r"pr list --repo acme/lab", _listed((1, "2026-12-07T10:00:00Z"), (2, "2026-12-07T10:00:00Z"))),
+                           (r"pr list --repo acme/down", ship.Result(124, "", "gh: no answer")),
+                           (r"pr list --repo acme/junk", ship.Result(0, "<html>"))])
+    said = []
+    assert merger.requests(fake, [("acme/lab", d), ("acme/down", d), ("acme/junk", d)], said.append) == 2
+    assert [(e["pr"], e["status"], e["by"]) for e in ship.entries()] == [(1, "queued", "ship request (brain-ship)"),
+                                                                         (2, "queued", "ship request (brain-ship)")]
+    assert len(said) == 2 and "acme/down" in said[0] and "acme/junk" in said[1]
+    assert merger.requests(fake, [("acme/lab", d)], said.append) == 0   # already queued: once
+    ship.update("acme/lab", 1, status="refused", reason="no review")   # its entry's updated: now
+    assert merger.requests(fake, [("acme/lab", d)], said.append) == 0   # refused, the PR unchanged since
+    fake.rules[0] = (r"pr list --repo acme/lab", _listed((1, "2999-01-01T00:00:00Z")))
+    assert merger.requests(fake, [("acme/lab", d)], said.append) == 1   # a new head: queued again
+    assert next(e for e in ship.entries() if e["pr"] == 1)["status"] == "queued"
+
+
+def test_the_merger_run_reads_the_requests_first(central, tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_MACHINE", "po-1")
+    fake = Fake(tmp_path, [(r"pr list --repo acme/lab", _listed((7, "2026-12-07T10:00:00Z")))])
+    monkeypatch.setattr(ship, "run", fake)
+    monkeypatch.setattr(merger, "registry_repos", lambda: [("acme/lab", str(tmp_path / "lab"))])
+    seen = []
+    monkeypatch.setattr(ship, "merge_queue", lambda *a, **k: seen.append([e["pr"] for e in ship.entries()]) or
+                        ship.Report())
+    assert cli.main(["ship", "--run"]) == 0
+    assert seen == [[7]]
+
+
+def test_merge_ready_elsewhere_warns_and_says_it_in_json(central, tmp_path, capsys, monkeypatch):
+    from brain import mergeready
+    from brain.commands import merge_check
+
+    monkeypatch.setattr(merge_check, "git_top", lambda d: str(tmp_path))
+    blocked = mergeready.Gate(12, "acme/lab", "a" * 40, "main", [{"check": "ci", "ok": False, "detail": "red"}])
+    monkeypatch.setattr(mergeready, "gate", lambda *a, **k: blocked)
+    assert cli.main(["merge-ready", "12", "--json"]) == 1
+    out = capsys.readouterr()
+    assert "merge is po-1's" in out.err and "merge is po-1's" in json.loads(out.out)["merger"]
+    monkeypatch.setenv("BRAIN_MACHINE", "po-1")
+    assert cli.main(["merge-ready", "12", "--json"]) == 1
+    out = capsys.readouterr()
+    assert "merger" not in json.loads(out.out) and "warning" not in out.err
