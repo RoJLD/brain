@@ -50,6 +50,72 @@ def test_a_run_writes_its_exec_event(on):
     assert 0 <= ev["duration_s"] < 5
 
 
+# --- the run's own measures (wi-brain-exec-event-enrich) ---
+
+def test_a_run_says_its_session_its_parent_its_cpu_and_its_peak_memory(on, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "0b6c2f1e-aaaa-4bbb-8ccc-123456789abc")
+    sum(range(200_000))   # some CPU time of this process's own
+    with selftime.run("brain item show", from_import=False) as r:
+        pass
+    (ev,) = _lines(on, "exec-2*.jsonl")
+    assert _valid(ev) == r.event and ev["v"] == 1
+    assert ev["session_id"] == "0b6c2f1e-aaaa-4bbb-8ccc-123456789abc" and ev["ppid"] == os.getppid()
+    assert isinstance(ev["cpu_time_s"], float) and ev["cpu_time_s"] > 0
+    assert isinstance(ev["peak_rss_mb"], float) and 5 < ev["peak_rss_mb"] < 64 * 1024   # a Python process's, in MiB
+
+
+def test_the_session_falls_back_and_is_absent_outside_one(on, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CLAUDE_SESSION_ID", " s-older ")
+    assert selftime.usage()["session_id"] == "s-older"
+    monkeypatch.setenv("CLAUDE_SESSION_ID", "x" * 300)
+    assert selftime.usage()["session_id"] == "x" * selftime.SESSION_MAX   # the schema's length
+    monkeypatch.delenv("CLAUDE_SESSION_ID")
+    assert "session_id" not in selftime.usage()
+
+
+def test_a_measure_not_readable_is_left_out_never_zero(on, monkeypatch):
+    """A reader takes a missing key as unknown; a 0 would read as a run that cost nothing."""
+    def broken():
+        raise OSError("no counters")
+    monkeypatch.setattr(selftime, "_peak_rss", broken)
+    monkeypatch.setattr(selftime.os, "times", broken)
+    monkeypatch.setattr(selftime.os, "getppid", lambda: 0)
+    with selftime.run("brain check", from_import=False):
+        pass
+    (ev,) = _lines(on, "exec-2*.jsonl")
+    assert not {"ppid", "cpu_time_s", "peak_rss_mb"} & set(_valid(ev)) and ev["exit"] == 0
+
+
+def test_the_read_is_a_hook_step_and_outside_the_duration(on, monkeypatch):
+    def slow():
+        time.sleep(0.3)   # well above a loaded runner's jitter
+        return 50 * selftime.MIB
+    monkeypatch.setattr(selftime, "_peak_rss", slow)
+    with selftime.run("hook guard shell", hook=True, from_import=False) as r:
+        pass
+    assert r.event["steps"]["usage"] >= 0.29 and r.event["duration_s"] < 0.25 and r.event["peak_rss_mb"] == 50.0
+    with selftime.run("brain next", from_import=False) as c:
+        pass
+    assert "steps" not in c.event and c.event["peak_rss_mb"] == 50.0   # a command's run has no steps
+
+
+def test_the_peak_memory_reader_on_this_system():
+    peak = selftime._peak_rss()
+    assert isinstance(peak, int) and peak > 1 << 20
+
+
+def test_perf_reads_the_runs_with_and_without_the_measures(on, capsys):
+    """An older engine's events have none of the keys: brain perf reads both kinds the same."""
+    now = datetime.now(timezone.utc)
+    _write(on, "exec", [_exec("brain sync", now - timedelta(minutes=1), 2.0),
+                        {**_exec("brain sync", now, 4.0), "session_id": "s1", "ppid": 7, "cpu_time_s": 1.5,
+                         "peak_rss_mb": 88.2}])
+    assert perf.main(engine=True, as_json=True) == 0
+    (row,) = [r for r in json.loads(capsys.readouterr().out)["slowest"] if r["task"] == "brain sync"]
+    assert row["runs"] == 2 and row["median_s"] == 3.0
+
+
 def test_the_end_is_never_before_the_start(on, monkeypatch):
     """A clock read that rounds the start up across a millisecond (or a wall clock stepped back) put the end 1 ms
     before the start (wi-brain-selftime-end-before-start): both come from time.time(), the end clamped to the start."""
@@ -220,10 +286,12 @@ def test_a_bash_fast_path_appends_its_event(on, tmp_path):
 
 def test_a_python_hook_counts_its_bash_start(on, tmp_path):
     out = _hook("guard.sh", {"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, "cwd": str(tmp_path)},
-                "shell", BRAIN_PYTHON=sys.executable)
+                "shell", BRAIN_PYTHON=sys.executable, CLAUDE_CODE_SESSION_ID="s-hook")
     assert out.returncode == 0
     (ev,) = _lines(on, "exec-2*.jsonl")
     assert _valid(ev)["task"] == "hook guard shell" and ev["exit"] == 0
+    assert ev["session_id"] == "s-hook" and ev["ppid"] > 0 and ev["ppid"] != os.getpid()   # its bash script
+    assert ev["cpu_time_s"] > 0 and ev["peak_rss_mb"] > 1
     assert not list(on.glob("exec-bash-*.jsonl"))  # one event per run: Python's
 
 

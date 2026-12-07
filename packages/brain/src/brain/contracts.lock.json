@@ -362,7 +362,7 @@
    "where": "a documentation graph (docgraph/v<N>)"
   },
   "event": {
-   "digest": "6c6ab727e72ccb96",
+   "digest": "edb707657cc67aaf",
    "kind": "format",
    "schema": "schemas/event.schema.json",
    "v": 1,
