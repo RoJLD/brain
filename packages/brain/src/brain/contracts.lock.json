@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "8c5f9b7c58ffd906",
+   "digest": "20349c1ab14e49d9",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -56,7 +56,7 @@
     "classes": "--check --json --matrix --project --suggest <paths>",
     "close": "--journal-title --json --no-tidy --outcome --pr --project --repo --repo-dir --write <id>",
     "code-map": "--json --project",
-    "collisions": "--all --frontier --json --project",
+    "collisions": "--all --frontier --json --project --stale",
     "config": "--check --json --keys --project",
     "config get": "--json --project <key>",
     "config list": "--json --project",

@@ -5,15 +5,21 @@ The steps, in order (the cheap ones first; each runs even when one before it fai
 
 1. **clean**: no file changed, added or left untracked outside ``.gitignore`` that HEAD lacks (a push carries the
    commit, not the working tree: a new module never added passes the audit, which reads the working tree, and is
-   missing from the push);
+   missing from the push). On a branch of a repo with a graph store, the generated views stay out of the commits
+   (brain.views, wi-brain-lot-views-unstaged): the gate runs ``brain views --unstage`` on views staged after
+   ``git add`` and fails on a view still staged; a view changed in the working tree only is no change left out;
+   the views the branch's commits change since the base are named (each makes the PR meet the default branch's
+   next views);
 2. **merge-check**: ``brain merge-check`` against the base, a remote one (``origin/main``) fetched again first: the
-   branch holds a fresh main (behind: merge it) and lost nothing main brought;
+   branch holds a fresh main (behind: merge it, after ``brain views --reset`` on a branch that keeps its views out)
+   and lost nothing main brought;
 3. **review**: ``brain review stamp`` recorded the review of HEAD with no finding open (or HEAD is only git's own
    merge of the base into a reviewed head: brain.mergeready.carried_review); a change whose every file config.json
    ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views) needs none
    (brain.mergeready.review_exempt);
 4. **views**: in a repo with a graph store (``notes/graph/schema.yaml``), ``brain refresh --offline``: the views
-   regenerated and the store checked (``brain check``); a view it rewrote is a change to commit;
+   regenerated and the store checked (``brain check``); a file it rewrote is a change to commit, but a view on a
+   branch (it stays in the working tree, out of the commit);
 5. **audit**: ``brain audit --diff BASE``, the scout on the change: 0 NEW, 0 LEFT (``--store DIR``: the code store
    of a worktree, for a change that spans two repos);
 6. **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` on HEAD (a head
@@ -32,6 +38,7 @@ timeout that stops the whole process tree (brain.ship.run): the tests fake it.
 
 from __future__ import annotations
 
+import codecs
 import json
 import sys
 from dataclasses import asdict, dataclass, field
@@ -98,6 +105,22 @@ class Report:
                 "steps": [asdict(s) for s in self.steps], "verdict": self.lines()}
 
 
+def _path(line: str) -> str:
+    """The path of a ``git status --porcelain`` line (a rename's new one; a path git quoted, core.quotePath's octal
+    escapes included, decoded)."""
+    path = line[3:].split(" -> ")[-1].strip()
+    if len(path) > 1 and path[0] == path[-1] == '"':
+        try:
+            path = codecs.escape_decode(path[1:-1].encode("ascii", "backslashreplace"))[0].decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            path = path[1:-1]
+    return path
+
+
+def _some(paths: list[str], n: int = 3) -> str:
+    return ", ".join(paths[:n]) + (", ..." if len(paths) > n else "")
+
+
 def _default_runner():
     from . import ship
     return ship.run
@@ -119,6 +142,29 @@ def _review_exempt(top: Path, files: list[str]) -> str:
 def _stamp_valid(slug: str, head: str) -> bool:
     from . import config, public
     return public.stamped(slug, head) and not public.stamp_refusal(slug, head, config.load())
+
+
+@dataclass
+class ViewsOut:
+    """What the clean step did with a branch's views (brain.views): unstaged, still staged, kept in the working tree
+    only (``git status --porcelain`` lines), committed since the base."""
+    unstaged: list[str] = field(default_factory=list)
+    left: list[str] = field(default_factory=list)
+    kept: list[str] = field(default_factory=list)
+    committed: list[str] = field(default_factory=list)
+
+    def log_lines(self, base: str) -> list[str]:
+        return ([f"view kept out of the commit: {_path(x)}" for x in self.kept]
+                + [f"view unstaged: {x}" for x in self.unstaged] + [f"view still staged: {x}" for x in self.left]
+                + [f"view committed since {base}: {x}" for x in self.committed])
+
+    def notes(self, base: str) -> list[str]:
+        out = [f"{len(self.unstaged)} view(s) unstaged"] if self.unstaged else []
+        out += [f"{len(self.kept)} view(s) kept out of the commit"] if self.kept else []
+        if self.committed:
+            out.append(f"{len(self.committed)} view(s) committed since {base} ({_some(self.committed)}): the merge "
+                       "driver keeps one side of each")
+        return out
 
 
 class Gate:
@@ -155,6 +201,7 @@ class Gate:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.report = Report(top.name, self.head, self.base, self.folder.as_posix())
         self._n = 0
+        self._keeps: bool | None = None
 
     # --- helpers ---
 
@@ -175,6 +222,29 @@ class Gate:
         out = git(self.top, "status", "--porcelain", "--untracked-files=normal")
         return [line for line in out.splitlines() if line.strip()]
 
+    def keeps_views_out(self) -> bool:
+        """Whether the views stay out of this checkout's commits: a graph store's repo, on a branch (brain.views)."""
+        if self._keeps is None:
+            from . import views
+            self._keeps = (self.top / GRAPH).is_file() and views.place(self.top).where == "branch"
+        return self._keeps
+
+    def _views_in(self, lines: list[str]) -> set[str]:
+        """Those of ``git status --porcelain`` lines whose path is a generated view."""
+        from . import views
+        paths = {line: _path(line) for line in lines}
+        found = set(views._views_of(self.top, sorted(set(paths.values()))))
+        return {line for line, path in paths.items() if path in found}
+
+    def _committed_views(self) -> list[str]:
+        """The views the branch's commits change since its merge base with the base."""
+        from . import views
+        mb = git(self.top, "merge-base", self.base, self.head, allow=(0, 1)).strip()
+        if not mb:
+            return []
+        out = git(self.top, "diff", "--name-only", "--relative", "-z", mb, self.head, "--", allow=(0, 1))
+        return views._views_of(self.top, [p for p in out.split("\0") if p])
+
     def _fetch_remote_base(self) -> bool:
         """A remote base (``origin/x``) this checkout never fetched: its remote fetched once; whether it was one."""
         remote = self.base.split("/", 1)[0] if "/" in self.base else ""
@@ -188,15 +258,39 @@ class Gate:
 
     # --- the steps ---
 
+    def _views_out(self) -> ViewsOut:
+        """On a branch that keeps its views out: the views staged after git add unstaged (brain views --unstage),
+        those still staged, and those the branch's commits change since the base."""
+        out = ViewsOut()
+        if not self.keeps_views_out():
+            return out
+        from . import views
+        if views.staged(self.top):
+            out.unstaged = views.unstage(self.top)
+            out.left = views.staged(self.top)
+        out.committed = self._committed_views()
+        return out
+
     def clean(self) -> Step:
+        vo = self._views_out()
         dirty = self._dirty()
+        if self.keeps_views_out():
+            vo.kept = sorted(self._views_in(dirty))
+            dirty = [x for x in dirty if x not in vo.kept]
         log = verdict.write_log(self._log_path("clean"), "git status --porcelain --untracked-files=normal", 0,
-                                "\n".join(dirty)).as_posix()
+                                "\n".join(dirty + vo.log_lines(self.base))).as_posix()
+        if vo.left:
+            return Step("clean", False, f"{len(vo.left)} view(s) still staged after brain views --unstage "
+                                        f"({_some(vo.left)})",
+                        f"git reset -q -- {' '.join(vo.left[:3])}{' ...' if len(vo.left) > 3 else ''} (the views "
+                        "stay out of the commit), then brain gate", log)
         if dirty:
+            add = ("git add -A && brain views --unstage && git commit" if self.keeps_views_out()
+                   else "git add -A && git commit")
             return Step("clean", False, f"{len(dirty)} file(s) changed or untracked, not in HEAD "
-                                        f"({', '.join(x[3:] for x in dirty[:3])}{', ...' if len(dirty) > 3 else ''})",
-                        "git add -A && git commit (or .gitignore what is not the change's), then brain gate", log)
-        return Step("clean", True, "nothing left out of HEAD", log=log)
+                                        f"({_some([x[3:] for x in dirty])})",
+                        f"{add} (or .gitignore what is not the change's), then brain gate", log)
+        return Step("clean", True, "; ".join(["nothing left out of HEAD", *vo.notes(self.base)]), log=log)
 
     def merge_check(self) -> Step:
         r, log = self._run("merge-check", self._brain("merge-check", "--repo", str(self.top), "--base", self.base,
@@ -209,8 +303,9 @@ class Gate:
             return Step("merge-check", False, f"brain merge-check: {verdict.last_line(r.err, r.out) or r.rc}",
                         f"brain merge-check --base {self.base}", log)
         if data.get("behind"):
+            reset = "brain views --reset && " if self.keeps_views_out() else ""
             return Step("merge-check", False, f"behind {self.base}: main is not merged into the branch",
-                        f"git merge {self.base}, resolve, commit, then brain gate", log)
+                        f"{reset}git merge {self.base}, resolve, commit, then brain gate", log)
         lost = len(data.get("lost") or []) + len(data.get("lost_ids") or [])
         if lost or r.rc:
             return Step("merge-check", False, f"{lost} line(s), node change(s) or id(s) of {self.base} lost",
@@ -253,11 +348,17 @@ class Gate:
             return Step("views", False, f"brain refresh: {verdict.last_line(r.err, r.out) or f'exit {r.rc}'}",
                         "brain refresh (read its log), fix, then brain gate", log)
         changed = sorted(set(self._dirty()) - before)
+        kept = sorted(self._views_in(changed)) if self.keeps_views_out() else []
+        changed = [x for x in changed if x not in kept]
         if changed:
             more = ", ..." if len(changed) > 3 else ""
             return Step("views", False, f"refresh rewrote {len(changed)} file(s) "
                                         f"({', '.join(x[3:] for x in changed[:3])}{more})",
                         "git add -A && git commit (the regenerated views), then brain gate", log)
+        if kept:
+            return Step("views", True, f"{len(kept)} view(s) regenerated in the working tree, kept out of the commit "
+                                       f"(brain views --reset before a merge of {self.base}), the store checked",
+                        log=log)
         return Step("views", True, "views current, the store checked", log=log)
 
     def audit(self) -> Step:

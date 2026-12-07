@@ -11,6 +11,11 @@ when it is on another branch or has uncommitted changes. The session of a worktr
 resolves (``git check-attr merge`` says ``brain``: the views, the logs, the graph's YAML) is listed apart and never
 counts as a collision: two branches meet there at no cost (wi-brain-generated-merge).
 
+**Stale branches.** A branch or worktree idle :data:`STALE_DAYS` days (no commit on its tip, no uncommitted file
+written since) with no live session behind it is stale: it is hidden from the collisions, the overlaps and the items'
+waits behind one count (``brain collisions --stale`` shows it again; ``brain tidy --app`` proposes the removals). A
+live session keeps its branch shown however old it is.
+
 **What an item will touch** (its predicted surface), from the graph:
 
 - the CodeRefs of the features it ``delivers`` (``implemented_by``), as ``code:<repo>:<path>``;
@@ -45,6 +50,8 @@ STRONG_PROPS = ("where", "size_reason", "files")   # the props that say what an 
 NOT_MODULES = {"py", "md", "json", "jsonl", "yaml", "yml", "toml", "txt", "sh", "ps1", "exe", "cfg", "ini", "js", "ts"}
 FEATURE_FILES = 6   # a delivered feature with more CodeRefs than this stands for its area, not the change: weak
 GIT_TEMP = ".merge_file_"   # git's temporary files while a merge driver runs
+STALE_DAYS = 7   # idle this long, with no live session: hidden behind brain collisions --stale's count
+DIRTY_MTIMES = 200   # the uncommitted files whose time a worktree's last activity reads, at most
 SURFACE_HOOKS: list[Callable[[dict, "resume.Store"], list[tuple[str, str]]]] = []
 
 
@@ -60,6 +67,9 @@ class Branch:
     files: list[str] = field(default_factory=list)       # changed, repo-relative, the driver's excluded
     shared: list[str] = field(default_factory=list)      # changed, resolved by the merge driver
     uncommitted: int = 0
+    active: float = 0.0        # its last activity (epoch seconds): its tip's commit, an uncommitted file written; 0
+                               # when unknown
+    stale: bool = False        # idle STALE_DAYS days with no live session (:func:`mark_stale`)
 
     @property
     def label(self) -> str:
@@ -88,6 +98,7 @@ class Report:
     branches: list[Branch] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    stale: list[Branch] = field(default_factory=list)   # hidden: idle STALE_DAYS days, no live session
 
     def overlaps(self) -> dict[tuple[str, str], list[Branch]]:
         """(repo, file) -> the branches that change it, two or more."""
@@ -102,7 +113,8 @@ class Report:
                 "branches": [asdict(b) | {"label": b.label} for b in self.branches],
                 "overlaps": [{"repo": r, "file": f, "branches": [b.label for b in bs]}
                              for (r, f), bs in self.overlaps().items()],
-                "items": [asdict(i) | {"known": i.known} for i in self.items]}
+                "items": [asdict(i) | {"known": i.known} for i in self.items],
+                "stale": [asdict(b) | {"label": b.label} for b in self.stale], "stale_days": STALE_DAYS}
 
 
 # --- git --------------------------------------------------------------------------------------------------------
@@ -117,6 +129,35 @@ def _status_paths(worktree: str) -> list[str]:
         if len(line) > 3:
             path = line[3:].split(" -> ")[-1].strip().strip('"')
             out.append(path)
+    return out
+
+
+def _tip_time(repo, ref: str) -> float:
+    """The commit time of ``ref``'s tip (epoch seconds), 0 when git cannot say."""
+    try:
+        return float(tidy._out(repo, "log", "-1", "--format=%ct", ref).strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def _dirty_time(worktree: str, paths: list[str]) -> float:
+    """The latest time an uncommitted file of ``worktree`` was written (the first :data:`DIRTY_MTIMES`), 0 if none."""
+    out = 0.0
+    for rel in paths[:DIRTY_MTIMES]:
+        try:
+            out = max(out, (Path(worktree) / rel).stat().st_mtime)
+        except OSError:
+            continue
+    return out
+
+
+def mark_stale(branches: list[Branch], now: float, days: int = STALE_DAYS) -> list[Branch]:
+    """Mark and return the branches idle ``days`` days (their last activity known and older) with no live session."""
+    out = []
+    for b in branches:
+        b.stale = b.state != "live" and 0 < b.active <= now - days * 86400
+        if b.stale:
+            out.append(b)
     return out
 
 
@@ -164,15 +205,17 @@ def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Br
             if not state:
                 state.append(tidy.app_state())
             known, sid = tidy.session_state(wt.path, state[0])
+            active = max(_tip_time(path, wt.head) if wt.head else 0.0, _dirty_time(wt.path, dirty))
             out.append(_branch(p.name, name, folders.get(name, Path(path).name), wt.branch, path, committed, dirty,
-                               worktree=wt.path, session=sid, state=known))
+                               worktree=wt.path, session=sid, state=known, active=active))
             if wt.branch:
                 seen.add(wt.branch)
         for b in _lines(path, "for-each-ref", f"--no-merged={base}", "--format=%(refname:short)", "refs/heads"):
             if b in seen or b == default:
                 continue
             out.append(_branch(p.name, name, folders.get(name, Path(path).name), b, path,
-                               _lines(path, "diff", "--name-only", f"{base}...{b}"), []))
+                               _lines(path, "diff", "--name-only", f"{base}...{b}"), [],
+                               active=_tip_time(path, f"refs/heads/{b}")))
     return out, errors
 
 
@@ -338,14 +381,22 @@ def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False
     return out
 
 
-def report(projs: list[projects.Project], frontier: bool = False) -> Report:
-    rep = Report([p.name for p in projs], datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
+def report(projs: list[projects.Project], frontier: bool = False, stale: bool = False,
+           now: float | None = None) -> Report:
+    """The collisions of ``projs``; the stale branches (:func:`mark_stale`) hidden behind ``Report.stale`` unless
+    ``stale``."""
+    at = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
+    rep = Report([p.name for p in projs], at.strftime("%Y-%m-%d %H:%M UTC"))
     state: list = []
     for p in projs:
         if not p.root.is_dir():
             rep.errors.append(f"{p.name}: {p.root} not found")
             continue
         bs, errs = branches_of(p, state)
+        idle = mark_stale(bs, at.timestamp())
+        if not stale:
+            rep.stale += idle
+            bs = [b for b in bs if not b.stale]
         rep.branches += bs
         rep.errors += errs
         rep.items += items_of(p, bs, frontier)
@@ -399,6 +450,9 @@ def render(rep: Report) -> list[str]:
     if quiet:
         lines.append(f"- and {len(quiet)} that change nothing, no live session (brain tidy lists the stale ones): "
                      + ", ".join(b.label for b in quiet))
+    if rep.stale:
+        lines.append(f"- and {len(rep.stale)} stale, hidden (idle {STALE_DAYS} days, no live session; brain "
+                     "collisions --stale shows them, brain tidy --app proposes their removal)")
     ov = rep.overlaps()
     lines += ["", f"## Files two branches change ({len(ov)})"]
     lines += [f"- {r} {f}: {', '.join(b.label for b in bs)}" for (r, f), bs in ov.items()] or ["- none"]
