@@ -480,6 +480,7 @@
       "type": "object", "additionalProperties": false,
       "description": "The merge gate per repo (brain merge-ready, brain ship, brain gate: brain.mergeready). Optional: a repo it does not name has a CI and every PR of it needs a review stamp.",
       "properties": {
+        "merger": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$", "description": "The machine that merges, as brain.machine names it (BRAIN_MACHINE, else the host name; compared lowercase, [a-z0-9-]): one merger for every machine of this brain (central mode, wi-brain-ship-lock-repo). On any other machine the guard refuses gh pr merge, brain ship --run refuses to start, brain merge-ready says the merge is the merger's, and brain ship PR writes a ship request (the label brain-ship) the merger's run reads from GitHub. Default none: every machine merges (one merger per machine)."},
         "repos": {
           "type": "object",
           "description": "{owner/name: {ci, review_exempt}}, the repo named as its GitHub remote says (any case).",

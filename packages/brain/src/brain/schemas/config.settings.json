@@ -11,7 +11,7 @@
              "public.public_names", "public.allow", "public.refuse", "public.patterns", "hosts", "secrets",
              "usage.accounts", "vault.recipients", "vault.tenants", "adapters.claude.source", "adapters.claude.sources",
              "adapters.claude.telemetry.env", "engine.repo", "engine.clone", "knowledge.repo", "knowledge.path",
-             "rules_diff.restricted", "merge.repos", "branches.delete_on_merge", "branches.archive.repos",
+             "rules_diff.restricted", "merge.repos", "merge.merger","branches.delete_on_merge", "branches.archive.repos",
              "branches.archive.store", "probes", "inventory", "moved", "spool.remote", "classes",
              "session_archive.resident", "power"]
   },

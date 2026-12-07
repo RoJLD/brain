@@ -88,6 +88,11 @@ def early(args) -> int:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
     out = g.to_json()
+    from .. import merger
+    elsewhere = merger.elsewhere()   # central mode: the READY is advice here, the merge the merger's
+    if elsewhere:
+        out["merger"] = elsewhere
+        print(f"brain merge-ready: warning: {elsewhere}", file=sys.stderr)
     if g.ready:
         try:
             out["stamp"] = str(mergeready.stamp(g))
