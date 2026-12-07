@@ -2424,6 +2424,15 @@ inline code or a heredoc that names it, a link to it; `ls`, `stat`, `Test-Path` 
 Grep go through the opt-in hook `tokenguard.sh`, registered only when the key is on. The MCP server runs the check
 under the same key (optional, off by default), and redacts the token from every answer whatever the key.
 
+**Egress** (`brain.egress`, [docs/guards.md](docs/guards.md#egress)): under config.json `guards.egress.on: true` (off
+by default), an outbound call (`WebFetch`, `WebSearch`, an MCP tool of no local server; `curl`, `wget`,
+`Invoke-WebRequest`, `gh gist` in a shell call) that carries the brain's private content (a secret, a private id or
+ADR title, a passage of the owner's rules or notes, a file whose store's class keeps it from third parties) to a
+destination outside `guards.egress.allow`, and a `git push` of a registry repo to a remote outside the registry, get
+the owner's card (`guards.egress.mode: ask`, the default), a refusal (`refuse`, override `BRAIN_GUARD_ALLOW=egress`)
+or a note (`warn`), each in the guards ledger. The outbound tool calls go through the opt-in hook `egress.sh`,
+registered only when the key is on.
+
 **The read hint** (`readhint.sh`, `brain.readhint`, PreToolUse on Read, Grep, Bash and PowerShell) never refuses: when
 a call reads a registered brain's graph YAML (a store's `nodes/` or `edges/`, or the store), its decision log, its
 journal or a generated view (`*_graph.md`, `decision_queue.md`, `FEATURES.md`) by hand, it adds one line of hook

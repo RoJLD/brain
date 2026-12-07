@@ -128,14 +128,22 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   the call (strict). On a floor-only machine (floor.only) a shell call runs only the floor's checks, the configuration
   and secrets checks and the owner guard's override category (check_override), and a tool edit only the override
   category and the floor's config check: no session lifts its own floor.
+- ``egress`` (wi-brain-egress-guard, threat T20, brain.egress): under config.json guards.egress.on (off by default),
+  an outbound call (WebFetch, WebSearch, an MCP tool of no local server; in a shell call curl, wget,
+  Invoke-WebRequest, gh gist) that carries the brain's private content to a destination outside guards.egress.allow
+  (check ``content``), and a git push of a registry repo to a remote outside the registry (check ``repo``). Its mode
+  (guards.egress.mode) decides: ask (the owner's card, once no other guard refused the call; logged asked), refuse,
+  or warn (a note, logged warned). The outbound tool calls reach it through their own hook, egress.sh, registered only
+  when the key is on; a floor-only machine does not run it.
 
 Override, the owner's only: ``BRAIN_GUARD_ALLOW=production,owner,power,third-party,attribution,secrets,markers,
-public,branches,floor``, a
+public,branches,floor,egress``, a
 guard:check pair (owner:installer, power:cluster) or ``all``, in Claude Code's own environment, which a command
 cannot set; the call passes and the ledger records it. Refusals and overrides go to
 ``<BRAIN_HOME>/ledger/guards-<month>.jsonl`` when the ledger exists (a request for the owner creates it), with the
 check that refused (edit, git, shell-write, an owner category, machine, node, wake, cluster, bot, download, plugin,
-skills, attribution, secrets, markers, public, commit, config, name; backslash for the heredoc warning).
+skills, attribution, secrets, markers, public, commit, config, name, content, repo; backslash for the heredoc
+warning).
 
 An internal error (T29, wi-brain-guard-error-fail-closed) goes to ``ledger/errors.log`` and refuses what the floor and
 the owner-only registry protect (:func:`protected`): a git commit, a git push, a gesture of brain.gestures' registry
@@ -193,7 +201,7 @@ from . import automation, config, diffs, floor, gestures, markers, midsession, p
     selftime, timing
 
 GUARDS = ("production", "attribution", "secrets", "markers", "owner", "power", "third-party", "public", "branches",
-          "merges", "floor")
+          "merges", "floor", "egress")
 ALLOW_ENV = "BRAIN_GUARD_ALLOW"
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 SHELL_TOOLS = ("Bash", "PowerShell")
@@ -4779,9 +4787,17 @@ def refusals(payload: dict, strict: bool = False):
         if hit:
             yield "owner", *hit
         return
-    command = (inp.get("command") or "") if tool in SHELL_TOOLS else ""
+    if tool not in SHELL_TOOLS:   # an outbound tool call (WebFetch, WebSearch, an MCP tool): the egress guard alone
+        _mark("tool")
+        if not only:
+            from . import egress
+            t = time.perf_counter()
+            yield from _egress(lambda: egress.check_tool(tool, inp, cwd, cfg), payload, strict)
+            _step("egress", t)
+        return
+    command = inp.get("command") or ""
     if not command:
-        _mark("shell" if tool in SHELL_TOOLS else "tool")
+        _mark("shell")
         return
     powershell = tool == "PowerShell"
     t = time.perf_counter()
@@ -4815,7 +4831,8 @@ def refusals(payload: dict, strict: bool = False):
                ("public", "public", lambda: check_public(cmds)),
                ("public", "commit", lambda: check_public_commit(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
-               ("merges", "stale", lambda: check_merge_stale(cmds))))
+               ("merges", "stale", lambda: check_merge_stale(cmds)),
+               ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
     for guard, check, run in (*checks, *floor_checks):
         t = time.perf_counter()
         try:
@@ -4836,6 +4853,33 @@ def refusals(payload: dict, strict: bool = False):
             yield guard, check, out, None
         elif out:
             yield guard, *out
+
+
+def _egress_shell(cmds, powershell: bool, command: str, cfg):
+    """The egress guard's shell check (brain.egress), imported only when config.json turns it on."""
+    g = cfg.get("guards") if cfg is not None else None
+    e = g.get("egress") if isinstance(g, dict) else None
+    if not (isinstance(e, dict) and e.get("on") is True):
+        return None
+    from . import egress
+    return egress.check_shell(cmds, powershell, command, cfg)
+
+
+def _egress(run, payload: dict, strict: bool):
+    """The egress guard (brain.egress) on an outbound tool call: its (guard, check, reason, None), else nothing. An
+    error lets the call through, logged (errors.log and the guards ledger), but under ``strict``."""
+    try:
+        hit = run()
+    except Exception as exc:
+        _log("egress", exc)
+        if strict:
+            yield "egress", "error", f"the egress guard could not judge the call ({type(exc).__name__})", None
+        else:
+            _record_quietly(payload, "egress", "error", "passed",
+                            f"the egress guard failed ({type(exc).__name__}); the call is not protected")
+        return
+    if hit:
+        yield "egress", *hit
 
 
 def _token(run, strict: bool):
@@ -5058,12 +5102,19 @@ def _judge(stdin=None, stdout=None) -> int:
                 if arc_level.decision == "deny":
                     return _emit(stdout, "deny", _level_refusal(f"archive_session refused: {archive_why}; "
                                                                 f"{arc_level.why}"))
+        egress_hit = None   # the egress guard's finding under its modes ask and warn (brain.egress)
         for guard, check, reason, request in refusals(payload):
             if case and check == "security-settings":   # one of the three exceptions, logged above
                 continue
             if (guard in ok or f"{guard}:{check}" in ok) and check not in UNLIFTED:
                 _record(payload, guard, check, "overridden", reason, request)
                 continue
+            if guard == "egress" and check != "error" and egress_hit is None:   # its mode decides (brain.egress)
+                from . import egress
+                how = egress.settings()["mode"]
+                if how != "refuse":   # ask and warn wait for the other guards: any refusal of theirs comes first
+                    egress_hit = (check, reason, how)
+                    continue
             if rc_why and check == "security-settings":
                 reason += f" (none of the three exceptions: {rc_why})"
             clock = getattr(_local, "clock", None)
@@ -5092,6 +5143,14 @@ def _judge(stdin=None, stdout=None) -> int:
             (stdout or sys.stdout).write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}) + "\n")
             return 0
+        if egress_hit is not None and egress_hit[2] == "ask":   # the owner's card: no other guard refused the call
+            plugin = config.claude(config.load())["plugin"]
+            try:   # a card the ledger cannot take is still a card
+                _record(payload, "egress", egress_hit[0], "asked", egress_hit[1])
+            except Exception as exc:  # noqa: BLE001
+                _log("egress", exc)
+            return _emit(stdout, "ask", f"{plugin} guard: {egress_hit[1]}. {config.owner_of()} confirms the call "
+                                        f"or refuses it")
         if is_archive and not archive_case:
             _record(payload, "owner", "session-archive", "asked", archive_why, case="outside",
                     level=arc_level.level if arc_level else None)   # logged too
@@ -5106,6 +5165,9 @@ def _judge(stdin=None, stdout=None) -> int:
             return _emit(stdout, held[1].decision,
                          f"{config.claude(config.load())['plugin']} guard: {held[0]}: {held[1].why}")
         notes = []
+        if egress_hit is not None:   # warn: the call goes on, the session told
+            _record(payload, "egress", egress_hit[0], "warned", egress_hit[1])
+            notes.append(f"Egress warning: {egress_hit[1]}.")
         t = time.perf_counter()
         note = heredoc_note(payload)
         _step("notes", t)   # the notes' own time; a warning's ledger write is the step record
