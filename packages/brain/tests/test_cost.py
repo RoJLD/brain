@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from brain import auditrecord, cli, cockpit, cost, digest, graph, projects, sizing, status, usage
+from brain import auditrecord, cli, cockpit, cost, digest, graph, projects, sizing, status, usage, usage_tables
 
 ITEMS = """
 - {id: wi-a, type: WorkItem, status: done, title: "Ledger A", props: {theme: "3.9", pr: "engine #7",
@@ -459,3 +459,32 @@ def test_usage_by_role_splits_a_label_s_roles_and_keeps_unknown_models_apart(pro
     assert "(map sonnet: 0 off, 1 unknown)" in text
     agents = {r["key"]: r for r in cost.report(led, "", "", "agent")["tables"]["agent"]}
     assert (agents["check tests"]["n"], agents["triage"]["n"]) == (2, 3)
+
+
+def test_usage_by_time_and_family_keep_to_the_window_and_the_root(project):
+    """wi-brain-engine-debt batch 7 (table_of split by dimension): --by day and week keep the days of [since, until)
+    in time order, each with its costliest project; --by family groups a sub-session under the root of its parent
+    chain, named even when the root is outside the window (in_window false), and a cycle stops the climb; a
+    dimension the ledger does not know is an empty table."""
+    led = ledger(project, [row("g", day="2026-11-01", usd=1.0, spawned=["p"]),
+                           row("p", day="2026-11-02", usd=2.0, spawned=["c"]),
+                           row("c", day="2026-11-09", usd=4.0),
+                           row("x", usd=8.0, spawned=["y"]), row("y", usd=16.0, spawned=["x"])])
+    weeks = cost.table_of(led, led.rows, "week", "", "")
+    assert [(w["key"], w["total"], w["sessions"]) for w in weeks] == [
+        ("2026-W44", 25.0, 3), ("2026-W45", 2.0, 1), ("2026-W46", 4.0, 1)]
+    assert weeks[0]["top"] == "demo" and weeks[0]["share"] == pytest.approx(25 / 31)
+    days = cost.table_of(led, led.rows, "day", "2026-11-02", "2026-11-09")
+    assert [d["key"] for d in days] == ["2026-11-02"]   # the until day is out
+    fam = {f["key"]: f for f in cost.table_of(led, led.rows, "family", "", "")}
+    assert fam["g"]["total"] == pytest.approx(7.0) and fam["g"]["n"] == 3 and fam["g"]["in_window"]
+    assert sum(f["total"] for f in fam.values()) == pytest.approx(31.0)   # the cycle x <-> y ends
+    late = led.window("2026-11-09", "")
+    assert [r["session_id"] for r in late] == ["c"]
+    (only,) = cost.table_of(led, late, "family", "2026-11-09", "")
+    assert (only["key"], only["total"], only["in_window"]) == ("g", 4.0, False)
+    assert cost.table_of(led, led.rows, "nope", "", "") == []
+    # the builders brain.usage_tables holds read the rows alone: the parent map and the window are their inputs
+    assert usage_tables.root(led.parent, "c") == "g" and usage_tables.root({"x": "y", "y": "x"}, "x") == "x"
+    assert usage_tables.week("2026-11-01") == "2026-W44" and usage_tables.week("2026-11-02") == "2026-W45"
+    assert usage_tables.by_time(led.rows, "day", "", "", 31.0) == cost.table_of(led, led.rows, "day", "", "")

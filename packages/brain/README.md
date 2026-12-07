@@ -2531,7 +2531,9 @@ and skeptics on the smaller model, every other role on the session's); an agent 
 before its first reply) is counted apart, not off the map. `brain usage quota` measures
 the cost of a session-hour, the agents' included, as information: the governor's parallel-sessions cap uses it only
 with `usage.guard.session_hour_measured` true (default false), and then when it is above `usage.guard.session_hour_usd`;
-`brain usage guard` shows the measured value and whether it is applied.
+`brain usage guard` shows the measured value and whether it is applied. The `--by` tables that read the ledger's rows
+alone (a part of the sessions, session, family, workflow, day, week) are built in `brain.usage_tables`; `brain.cost`
+picks a dimension's builder, adds those that read the backlog (item, theme, milestone) and sorts the rows.
 
 **Where the tokens go** (`brain usage --by context` and `--by output`, `brain.spend`, zero token): the scanner keeps,
 per session, each message's context and cost and each output put into the context, the main thread's and its agents'

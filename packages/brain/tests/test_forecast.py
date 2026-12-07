@@ -494,3 +494,20 @@ def test_an_item_of_another_milestone_holding_the_lane_lies_on_the_chain_outside
     lines = forecast.critical_lines(res, "ms-a")
     assert lines[-1] == "  and 1 item(s) of other groups on its chain: wi-0"
     assert not any(x.startswith("  ◆ wi-0") for x in lines)
+
+
+def test_an_item_past_its_due_date_is_late_and_the_deferred_work_is_corrected_by_the_backtests():
+    """wi-brain-engine-debt batch 7 (summarize split in steps): an item whose p80 falls after its due date is late,
+    and listed under the gates; a due date ahead, or none, is not; the deferred items' work is their median hours and
+    dollars times the backtests' median ratio; the capacity and the error are the model's, summed up."""
+    m = model()
+    m["items"][0]["due"], m["items"][1]["due"] = "2026-11-02", "2030-01-01"
+    m["deferred"] = [dict(m["items"][2], id="wi-ice")]
+    res = forecast.run(m, 50)
+    items = {i["id"]: i for i in res["items"]}
+    assert (items["wi-0"]["late"], items["wi-1"]["late"], items["wi-2"]["late"]) == (True, False, False)
+    assert res["gates"]["late"] == [{"id": "wi-0", "due": "2026-11-02", "p80": items["wi-0"]["dates"]["p80"]}]
+    assert res["deferred"] == {"items": 1, "ids": ["wi-ice"], "hours": 2.25, "usd": 7.0}   # 1.5 h x 1.5, $7 x 1.0
+    assert res["capacity"]["days"] == 1 and res["capacity"]["work_days"] == 1 and res["capacity"]["total_h"] == 8.0
+    assert res["error"]["backtests"] == 5 and res["error"]["classes"] == []
+    assert res["scope"]["open"] == 3 and res["no_milestone"]["open"] == 0

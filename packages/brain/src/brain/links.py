@@ -462,6 +462,260 @@ def _title(text: str, n: int = 100) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+@dataclass
+class _Draft:
+    """What the derivation builds as it goes: the nodes and the edges of one repo, and the anchor fields of a node
+    that stands in another repo (``at``)."""
+    repo: str
+    at: dict
+    nodes: list[dict] = field(default_factory=list)
+    edges: list[dict] = field(default_factory=list)
+
+    def edge(self, src: str, dst: str, etype: str) -> None:
+        self.edges.append({"from": src, "to": dst, "type": etype})
+
+
+def _hand(tree: inventory.Tree, store: str, hand: list[dict] | None,
+          hand_edges: list[dict] | None) -> tuple[list[dict], dict[str, set]]:
+    """The store's nodes this generator does not write, and each one's implemented_by targets."""
+    hand = store_nodes(tree, store) if hand is None else hand
+    hand = [n for n in hand if n.get("type") not in TYPES]
+    refs: dict[str, set] = {}
+    for e in store_edges(tree, store) if hand_edges is None else hand_edges:
+        if e.get("type") == "implemented_by":
+            refs.setdefault(str(e.get("from")), set()).add(str(e.get("to")))
+    return hand, refs
+
+
+def _names_code(nid: str, c: Code, path: str, sec_text: str, toks: set[str], files: set[str], ids: set[str]) -> bool:
+    """Whether a section of the doc at ``path`` documents the node ``nid`` (its code ``c``): it names the node's id,
+    one of its files, or one of its folders (the doc sits in it, or the section names it, from the doc's folder
+    too)."""
+    if (nid in ids and nid in toks) or c.files & files:
+        return True
+    here = posixpath.dirname(path)
+    return any(path.startswith(f + "/") or _folder_named(f, sec_text)
+               or (here and f.startswith(here + "/") and _folder_named(f[len(here) + 1:], sec_text))
+               for f in c.folders)
+
+
+def _doc_section(d: _Draft, tree: inventory.Tree, path: str, sec: Section, own: str, code: dict[str, Code],
+                 ids: set[str], documented: set[str]) -> str:
+    """One section's Doc node, its part_of edge to the spec anchored at the doc (``own``), and the documented_in
+    edges of the nodes it documents; returns its id."""
+    did = f"doc:{d.repo}:{path}" + (f"::{sec.key}" if sec.key else "")
+    named = sorted({f for tok in PATH_REF.findall(sec.text) for f in resolve(tree, tok, path)})
+    props = {"paths": named} if named else {}
+    d.nodes.append({"id": did, "type": "Doc", "status": "active",
+                    "title": _title(f"{path} § {sec.title}" if sec.key else path), **d.at,
+                    "anchor": anchor(path, sec), **({"props": props} if props else {})})
+    if own:
+        d.edge(did, own, "part_of")
+    toks, files = _tokens(sec.text), set(named)
+    for nid, c in code.items():
+        if nid != own and _names_code(nid, c, path, sec.text, toks, files, ids):
+            d.edge(nid, did, "documented_in")
+            documented.add(did)
+    return did
+
+
+def _specs(hand: list[dict], doc_paths: list[str]) -> dict[str, str]:
+    """Spec path -> the Spec node anchored at it ('' when none)."""
+    spec_of = {_anchor_file(n): str(n["id"]) for n in hand if n.get("type") == "Spec" and _anchor_file(n)}
+    return {p: spec_of.get(p, "") for p in doc_paths if is_spec(p)}
+
+
+def _docs(d: _Draft, tree: inventory.Tree, hand: list[dict], code: dict[str, Code],
+          home: inventory.Tree | None) -> tuple[dict[str, list[str]], dict[str, str], set[str]]:
+    """The Doc nodes of the repo's docs and specs, one per section: (doc path -> its Doc ids, spec path -> the Spec
+    node anchored at it, the Doc ids some node is documented_in). In another repo (``home``) a spec is a doc."""
+    doc_paths = sorted(p for p in tree.files if inventory.is_doc(p) or is_spec(p))
+    tree.prefetch(doc_paths)
+    docs: dict[str, list[str]] = {}
+    specs = {} if home is not None else _specs(hand, doc_paths)
+    ids = {str(n["id"]) for n in hand if "-" in str(n["id"]) or ":" in str(n["id"])}
+    documented: set[str] = set()
+    for path in doc_paths:
+        for sec in sections(path, tree.text(path) or ""):
+            docs.setdefault(path, []).append(
+                _doc_section(d, tree, path, sec, specs.get(path, ""), code, ids, documented))
+    return docs, specs, documented
+
+
+def _unit_tests(rf: inventory.RepoFacts, idx: inventory.Index | None,
+                mod_ev: dict) -> tuple[dict[str, set], dict[str, set]]:
+    """(test module -> the units it covers, unit -> its tests): a module's by its evidence (a weak one counts
+    none), a script's as brain audit's test.script finds them."""
+    covers: dict[str, set] = {t: set() for t in rf.tests}
+    tests_of: dict[str, set] = {}
+    for u in rf.units:
+        if u.kind == "module":
+            via, ts = mod_ev.get(u.path, ("", []))
+            got = set(ts) if via not in WEAK else set()
+        elif u.kind == "script":
+            got = script_tests(u, rf, idx, mod_ev) if rf.evidence is not None else set()
+        else:
+            continue
+        tests_of.setdefault(u.path, set()).update(got)
+        for t in got:
+            covers.setdefault(t, set()).add(u.path)
+    return covers, tests_of
+
+
+def _parent(folders: list[str], path: str) -> str:
+    """The nearest folder above ``path`` that holds test modules ('' when none)."""
+    d = posixpath.dirname(path)
+    while d:
+        if d in folders:
+            return d
+        d = posixpath.dirname(d)
+    return ""
+
+
+def _test_module(d: _Draft, tree: inventory.Tree, t: str, tid: str, covered: set[str] | None,
+                 stats: dict[str, list]) -> None:
+    """A test module's Test node and its part_of edge to its folder; its cases counted in every folder above."""
+    fw, n, doc = cases(tree, t)
+    props = {"framework": fw, "cases": n}
+    if covered:
+        props["covers"] = sorted(covered)
+    d.nodes.append({"id": tid, "type": "Test", "status": "active",
+                    "title": _title(f"{t}: {doc}" if doc else t), **d.at, "anchor": f"{t}#tests", "props": props})
+    f = posixpath.dirname(t)
+    if not f:
+        return
+    d.edge(tid, f"test:{d.repo}:{f}", "part_of")
+    while f:
+        if f in stats:
+            stats[f][0] += 1
+            stats[f][1] += n
+        f = posixpath.dirname(f)
+
+
+def _tests(d: _Draft, tree: inventory.Tree, rf: inventory.RepoFacts,
+           covers: dict[str, set]) -> tuple[list[str], dict[str, str]]:
+    """The Test nodes of the test modules and of the folders that hold them, with their part_of edges: (those
+    folders, test module -> its Test id)."""
+    folders = sorted({posixpath.dirname(t) for t in rf.tests} - {""})
+    tests = {t: f"test:{d.repo}:{t}" for t in rf.tests}
+    stats: dict[str, list] = {f: [0, 0] for f in folders}
+    for t in rf.tests:
+        _test_module(d, tree, t, tests[t], covers.get(t), stats)
+    for f in folders:
+        d.nodes.append({"id": f"test:{d.repo}:{f}", "type": "Test", "status": "active",
+                        "title": f"{f}/: {stats[f][0]} test module(s), {stats[f][1]} test(s)", **d.at,
+                        "anchor": f"{f}#tests", "props": {"modules": stats[f][0], "cases": stats[f][1]}})
+        up = _parent(folders, f)
+        if up:
+            d.edge(f"test:{d.repo}:{f}", f"test:{d.repo}:{up}", "part_of")
+    return folders, tests
+
+
+def _tested_by(d: _Draft, rf: inventory.RepoFacts, code: dict[str, Code], tests: dict[str, str],
+               tests_of: dict[str, set], imported: dict[str, set], cov: dict | None) -> set[str]:
+    """The tested_by edges from the nodes that stand for code to the tests of that code; returns the Test ids."""
+    tested: set[str] = set()
+    for nid, c in code.items():
+        for t in sorted(code_tests(rf, c, tests_of, imported, cov)):
+            if t in tests:
+                d.edge(nid, tests[t], "tested_by")
+                tested.add(tests[t])
+    return tested
+
+
+@dataclass
+class _Suite:
+    """The repo's tests as a workflow's runner names them: test module -> Test id, the folders that hold them."""
+    repo: str
+    tests: dict[str, str]
+    folders: list[str]
+
+    def targets(self, args: list[str], wd: str, pester: bool) -> set[str]:
+        """The Test ids a runner's arguments name, from the working directory ``wd``: a module, a folder, or the
+        modules under a path (only the Pester ones for Invoke-Pester)."""
+        out = set()
+        for a in args:
+            a = inventory._norm(posixpath.join(wd, a.split("::", 1)[0].split("[", 1)[0])) if a else ""
+            if a in self.tests:
+                out.add(self.tests[a])
+            elif a in self.folders:
+                out.add(f"test:{self.repo}:{a}")
+            elif a:
+                out.update(self.tests[t] for t in self.tests if t.startswith(a + "/")
+                           and (t.endswith(".Tests.ps1") or not pester))
+        return out
+
+    def pytest_default(self, default: list[str]) -> set[str]:
+        """What a bare pytest runs: the testpaths of the repo's config, else the top test folders and modules."""
+        tops = [f for f in self.folders if not _parent(self.folders, f)] + [
+            t for t in self.tests if "/" not in t and t.endswith(".py")]
+        return self.targets(default, "", False) or {f"test:{self.repo}:{t}" if t in self.folders else self.tests[t]
+                                                    for t in tops}
+
+
+def _step_runs(suite: _Suite, step, wd1: str, default: list[str]) -> set[str]:
+    """The Test ids one step of a job runs: its pytest and Invoke-Pester calls (bare, the default ones)."""
+    run = step.get("run") if isinstance(step, dict) else None
+    if not isinstance(run, str):
+        return set()
+    wd = inventory._norm(str(step.get("working-directory") or wd1))
+    runs: set[str] = set()
+    for m in PYTEST.finditer(run):
+        runs |= suite.targets(_args(m.group(1)), wd, False) or suite.pytest_default(default)
+    for m in PESTER.finditer(run):
+        runs |= suite.targets(_args(m.group(1)), wd, True) or {
+            tid for t, tid in suite.tests.items() if t.endswith(".Tests.ps1")}
+    return runs
+
+
+def _working_dir(block: dict, inherited: str = "") -> str:
+    """A workflow's or a job's defaults.run.working-directory, else ``inherited``."""
+    return str((((block.get("defaults") or {}).get("run") or {}).get("working-directory")) or inherited)
+
+
+def _workflow(d: _Draft, wf: str, data: dict, suite: _Suite, default: list[str]) -> None:
+    """One workflow's Workflow nodes, one per job, and the runs edges to the tests each job runs."""
+    on = data.get("on", data.get(True))
+    triggers = [on] if isinstance(on, str) else list(on) if isinstance(on, (list, dict)) else []
+    name = str(data.get("name") or posixpath.basename(wf).rsplit(".", 1)[0])
+    wd0 = _working_dir(data)
+    for job_id, job in data["jobs"].items():
+        if not isinstance(job, dict):
+            continue
+        wid = f"workflow:{d.repo}:{wf}::{job_id}"
+        props = {k: v for k, v in (("triggers", ", ".join(map(str, triggers))),
+                                   ("runs_on", str(job.get("runs-on") or ""))) if v}
+        d.nodes.append({"id": wid, "type": "Workflow", "status": "active",
+                        "title": _title(f"{name}: {job.get('name') or job_id}"), **d.at,
+                        "anchor": f"{wf}#{job_id}", **({"props": props} if props else {})})
+        wd1 = _working_dir(job, wd0)
+        runs: set[str] = set()
+        for step in job.get("steps") or []:
+            runs |= _step_runs(suite, step, wd1, default)
+        for t in sorted(runs):
+            d.edge(wid, t, "runs")
+
+
+def _workflows(d: _Draft, tree: inventory.Tree, suite: _Suite) -> None:
+    """The Workflow nodes of the repo's GitHub workflows (one per job) and the tests each job runs."""
+    default = testpaths(tree)
+    for wf in sorted(p for p in tree.files if p.startswith(WORKFLOWS) and p.endswith((".yml", ".yaml"))
+                     and "/" not in p[len(WORKFLOWS):]):
+        data = inventory._load_yaml(tree, wf)
+        if isinstance(data, dict) and isinstance(data.get("jobs"), dict):
+            _workflow(d, wf, data, suite, default)
+
+
+def _one_per_pair(edges: list[dict]) -> list[dict]:
+    """The edges sorted, one per node pair (the first type in order wins)."""
+    seen, unique = set(), []
+    for e in sorted(edges, key=lambda e: (e["from"], e["to"], e["type"])):
+        if (e["from"], e["to"]) not in seen:
+            seen.add((e["from"], e["to"]))
+            unique.append(e)
+    return unique
+
+
 def derive(tree: inventory.Tree, repo: str, store: str = "notes/graph", rf: inventory.RepoFacts | None = None,
            idx: inventory.Index | None = None, mod_ev: dict | None = None, cfg=None,
            hand: list[dict] | None = None, hand_edges: list[dict] | None = None,
@@ -478,168 +732,19 @@ def derive(tree: inventory.Tree, repo: str, store: str = "notes/graph", rf: inve
         idx = inventory.Index.build({repo: rf})
         mod_ev = inventory.unit_evidence(rf, idx, idx.top_packages())
     mod_ev = mod_ev or {}
-    at = {} if home is None else {"repo": repo}   # another repo's node: its anchor is a path of that repo
-    hand = store_nodes(tree, store) if hand is None else hand
-    hand = [n for n in hand if n.get("type") not in TYPES]
-    refs: dict[str, set] = {}
-    for e in store_edges(tree, store) if hand_edges is None else hand_edges:
-        if e.get("type") == "implemented_by":
-            refs.setdefault(str(e.get("from")), set()).add(str(e.get("to")))
-    nodes: list[dict] = []
-    edges: list[dict] = []
-
-    def edge(src: str, dst: str, etype: str) -> None:
-        edges.append({"from": src, "to": dst, "type": etype})
-
-    # docs and specs
-    spec_of = {_anchor_file(n): str(n["id"]) for n in hand
-               if home is None and n.get("type") == "Spec" and _anchor_file(n)}
-    doc_paths = sorted(p for p in tree.files if inventory.is_doc(p) or is_spec(p))
-    tree.prefetch(doc_paths)
-    docs: dict[str, list[str]] = {}
-    specs = {p: spec_of.get(p, "") for p in doc_paths if is_spec(p) and home is None}   # elsewhere: a doc
+    d = _Draft(repo, {} if home is None else {"repo": repo})   # another repo's node: its anchor is a path of that repo
+    hand, refs = _hand(tree, store, hand, hand_edges)
     code = {str(n["id"]): node_code(tree, repo, n, refs.get(str(n["id"]), set()), home) for n in hand
             if n.get("type") != "CodeRef"}
-    ids = {str(n["id"]) for n in hand if "-" in str(n["id"]) or ":" in str(n["id"])}
-    documented: set[str] = set()
-    for path in doc_paths:
-        for sec in sections(path, tree.text(path) or ""):
-            did = f"doc:{repo}:{path}" + (f"::{sec.key}" if sec.key else "")
-            docs.setdefault(path, []).append(did)
-            named = sorted({f for tok in PATH_REF.findall(sec.text) for f in resolve(tree, tok, path)})
-            props = {"paths": named} if named else {}
-            nodes.append({"id": did, "type": "Doc", "status": "active",
-                          "title": _title(f"{path} § {sec.title}" if sec.key else path), **at,
-                          "anchor": anchor(path, sec), **({"props": props} if props else {})})
-            own = specs.get(path, "")
-            if own:
-                edge(did, own, "part_of")
-            toks, files, here = _tokens(sec.text), set(named), posixpath.dirname(path)
-            for nid, c in code.items():
-                if nid == own:
-                    continue
-                if (nid in ids and nid in toks) or c.files & files or any(
-                        path.startswith(f + "/") or _folder_named(f, sec.text)
-                        or (here and f.startswith(here + "/") and _folder_named(f[len(here) + 1:], sec.text))
-                        for f in c.folders):
-                    edge(nid, did, "documented_in")
-                    documented.add(did)
-    # tests
-    covers: dict[str, set] = {t: set() for t in rf.tests}
-    tests_of: dict[str, set] = {}
-    imported = imports_of(rf, idx)
-    for u in rf.units:
-        if u.kind == "module":
-            via, ts = mod_ev.get(u.path, ("", []))
-            got = set(ts) if via not in WEAK else set()
-        elif u.kind == "script":
-            got = script_tests(u, rf, idx, mod_ev) if rf.evidence is not None else set()
-        else:
-            continue
-        tests_of.setdefault(u.path, set()).update(got)
-        for t in got:
-            covers.setdefault(t, set()).add(u.path)
-    folders = sorted({posixpath.dirname(t) for t in rf.tests} - {""})   # the folders that hold test modules
-    tests = {t: f"test:{repo}:{t}" for t in rf.tests}
-
-    def parent(path: str) -> str:
-        """The nearest folder above ``path`` that holds test modules ('' when none)."""
-        d = posixpath.dirname(path)
-        while d:
-            if d in folders:
-                return d
-            d = posixpath.dirname(d)
-        return ""
-
-    stats: dict[str, list] = {f: [0, 0] for f in folders}
-    for t in rf.tests:
-        fw, n, doc = cases(tree, t)
-        props = {"framework": fw, "cases": n}
-        if covers.get(t):
-            props["covers"] = sorted(covers[t])
-        nodes.append({"id": tests[t], "type": "Test", "status": "active",
-                      "title": _title(f"{t}: {doc}" if doc else t), **at, "anchor": f"{t}#tests", "props": props})
-        f = posixpath.dirname(t)
-        if f:
-            edge(tests[t], f"test:{repo}:{f}", "part_of")
-            d = f
-            while d:
-                if d in stats:
-                    stats[d][0] += 1
-                    stats[d][1] += n
-                d = posixpath.dirname(d)
-    for f in folders:
-        nodes.append({"id": f"test:{repo}:{f}", "type": "Test", "status": "active",
-                      "title": f"{f}/: {stats[f][0]} test module(s), {stats[f][1]} test(s)", **at,
-                      "anchor": f"{f}#tests", "props": {"modules": stats[f][0], "cases": stats[f][1]}})
-        up = parent(f)
-        if up:
-            edge(f"test:{repo}:{f}", f"test:{repo}:{up}", "part_of")
-    tested: set[str] = set()
+    docs, specs, documented = _docs(d, tree, hand, code, home)
+    covers, tests_of = _unit_tests(rf, idx, mod_ev)
+    folders, tests = _tests(d, tree, rf, covers)
     cov = testcov.load(home if home is not None else tree, store, repo)
-    for nid, c in code.items():
-        for t in sorted(code_tests(rf, c, tests_of, imported, cov)):
-            if t in tests:
-                edge(nid, tests[t], "tested_by")
-                tested.add(tests[t])
-    # workflows
-    tops = [f for f in folders if not parent(f)] + [t for t in rf.tests if "/" not in t and t.endswith(".py")]
-    default = testpaths(tree)
-
-    def targets(args: list[str], wd: str, pester: bool) -> set[str]:
-        out = set()
-        for a in args:
-            a = inventory._norm(posixpath.join(wd, a.split("::", 1)[0].split("[", 1)[0])) if a else ""
-            if a in tests:
-                out.add(tests[a])
-            elif a in folders:
-                out.add(f"test:{repo}:{a}")
-            elif a:
-                out.update(tests[t] for t in rf.tests if t.startswith(a + "/")
-                           and (t.endswith(".Tests.ps1") or not pester))
-        return out
-
-    for wf in sorted(p for p in tree.files if p.startswith(WORKFLOWS) and p.endswith((".yml", ".yaml"))
-                     and "/" not in p[len(WORKFLOWS):]):
-        data = inventory._load_yaml(tree, wf)
-        if not isinstance(data, dict) or not isinstance(data.get("jobs"), dict):
-            continue
-        on = data.get("on", data.get(True))
-        triggers = [on] if isinstance(on, str) else list(on) if isinstance(on, (list, dict)) else []
-        name = str(data.get("name") or posixpath.basename(wf).rsplit(".", 1)[0])
-        wd0 = str((((data.get("defaults") or {}).get("run") or {}).get("working-directory")) or "")
-        for job_id, job in data["jobs"].items():
-            if not isinstance(job, dict):
-                continue
-            wid = f"workflow:{repo}:{wf}::{job_id}"
-            props = {k: v for k, v in (("triggers", ", ".join(map(str, triggers))),
-                                       ("runs_on", str(job.get("runs-on") or ""))) if v}
-            nodes.append({"id": wid, "type": "Workflow", "status": "active",
-                          "title": _title(f"{name}: {job.get('name') or job_id}"), **at,
-                          "anchor": f"{wf}#{job_id}", **({"props": props} if props else {})})
-            wd1 = str((((job.get("defaults") or {}).get("run") or {}).get("working-directory")) or wd0)
-            runs: set[str] = set()
-            for step in job.get("steps") or []:
-                run = step.get("run") if isinstance(step, dict) else None
-                if not isinstance(run, str):
-                    continue
-                wd = inventory._norm(str(step.get("working-directory") or wd1))
-                for m in PYTEST.finditer(run):
-                    got = targets(_args(m.group(1)), wd, False)
-                    runs |= got or targets(default, "", False) or {f"test:{repo}:{t}" if t in folders else tests[t]
-                                                                   for t in tops}
-                for m in PESTER.finditer(run):
-                    got = targets(_args(m.group(1)), wd, True)
-                    runs |= got or {tests[t] for t in rf.tests if t.endswith(".Tests.ps1")}
-            for t in sorted(runs):
-                edge(wid, t, "runs")
-    seen, unique = set(), []
-    for e in sorted(edges, key=lambda e: (e["from"], e["to"], e["type"])):   # one edge per node pair
-        if (e["from"], e["to"]) not in seen:
-            seen.add((e["from"], e["to"]))
-            unique.append(e)
-    nodes.sort(key=lambda n: n["id"])
-    return Links(nodes, unique, docs, specs, tests, {t: sorted(c) for t, c in covers.items()}, documented, tested)
+    tested = _tested_by(d, rf, code, tests, tests_of, imports_of(rf, idx), cov)
+    _workflows(d, tree, _Suite(repo, tests, folders))
+    d.nodes.sort(key=lambda n: n["id"])
+    return Links(d.nodes, _one_per_pair(d.edges), docs, specs, tests, {t: sorted(c) for t, c in covers.items()},
+                 documented, tested)
 
 
 # --- the store ---
