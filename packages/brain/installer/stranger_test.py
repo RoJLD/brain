@@ -14,7 +14,7 @@ Docker is the harness there, never something the brain needs):
 - **Installed as the docs say** (docs/install.md). A ref that carries its dependency lock (threat T27; brain.depslock)
   is installed locked: ``packages/brain/locks/base.txt`` at the ref with ``--require-hashes``, then research-graph and
   brain from git at the ref with ``--no-deps --no-build-isolation``, then ``pip check``; ``--source DIR`` the same with
-  the checkout's lock and its two distributions. A release from v0.9.0 on without its lock, or whose lock cannot be
+  the checkout's lock and its two distributions. A release from 0.9.0 on without its lock, or whose lock cannot be
   read, is a failed install. A ref before the lock installs as before, said unlocked: ``pip install "brain @
   git+https://github.com/RoJLD/brain.git@REF#subdirectory=packages/brain"``, which brings research-graph at the tag
   it pins; ``--pre-tag`` (a branch before its tag exists): research-graph from the same ref first, then brain with
@@ -156,7 +156,7 @@ def isolated_env(work: Path, scripts: Path) -> dict:
 def lock_for(work: Path, ref: str, source: str, dl=None) -> tuple[list[str] | None, str, bool]:
     """The lock the install reads: (its files, or None for an unlocked install; the line the report shows; ok). The
     checkout's ``base.txt`` for ``source``; for a ref, ``base.txt`` at the ref, written under ``work``. A release
-    from v0.9.0 on without its lock, or a lock that cannot be read, is not ok (T27)."""
+    from 0.9.0 on without its lock, or a lock that cannot be read, is not ok (T27)."""
     dl = dl or depslock()
     if source:
         base = Path(source) / dl.LOCKS / "base.txt"
