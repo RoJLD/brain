@@ -4,16 +4,22 @@ someone who has never seen its author's machine would, then run the Lite scenari
     python stranger_test.py [--ref v0.8.1 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
                             [--json] [--upgrade-from TAG|DIR [--fault NAME]]
 
-Standard library only, on Windows, Linux or macOS (a container: ``docker run --rm -v <this folder>:/t:ro python:3.12
-python /t/stranger_test.py``; Docker is the harness there, never something the brain needs):
+Standard library only, on Windows, Linux or macOS, run from a checkout of the repo (it reads brain.depslock from it; a
+container: ``docker run --rm -v <the checkout>:/t:ro python:3.12 python /t/packages/brain/installer/stranger_test.py``;
+Docker is the harness there, never something the brain needs):
 
 - **Isolated.** A new folder with its own home (HOME, USERPROFILE), BRAIN_HOME, Claude config folder and git config;
   no BRAIN_* or CLAUDE_BRAIN_DIR variable of the caller's; a PATH reduced to the venv, git, bash and the system folder,
   so no ``docker`` is reachable. The only network is pip's: the package index, and GitHub for the source.
-- **Installed as the docs say.** ``pip install "brain @ git+https://github.com/RoJLD/brain.git@REF#subdirectory=
-  packages/brain"``, which brings research-graph at the tag it pins. ``--pre-tag`` (a branch before its tag exists):
-  research-graph from the same ref first, then brain with ``--no-deps`` and its plain dependencies. ``--source DIR``
-  installs a local checkout instead (a dry run of the harness, not the go).
+- **Installed as the docs say** (docs/install.md). A ref that carries its dependency lock (threat T27; brain.depslock)
+  is installed locked: ``packages/brain/locks/base.txt`` at the ref with ``--require-hashes``, then research-graph and
+  brain from git at the ref with ``--no-deps --no-build-isolation``, then ``pip check``; ``--source DIR`` the same with
+  the checkout's lock and its two distributions. A release from v0.9.0 on without its lock, or whose lock cannot be
+  read, is a failed install. A ref before the lock installs as before, said unlocked: ``pip install "brain @
+  git+https://github.com/RoJLD/brain.git@REF#subdirectory=packages/brain"``, which brings research-graph at the tag
+  it pins; ``--pre-tag`` (a branch before its tag exists): research-graph from the same ref first, then brain with
+  ``--no-deps`` and its plain dependencies. ``--source DIR`` installs a local checkout (a dry run of the harness, not
+  the go).
 - **The Lite scenario**, as an invented owner (Ada Example): brain init (plan, then apply), git init and the first
   commit, brain check, brain profile, an item, a decision, a journal line, brain refresh --on-main, brain status,
   brain queue, the cockpit's first screen (brain tui --once), brain boundary --check, a help text (the owner's name,
@@ -73,6 +79,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import importlib.util
 import json
 import os
 import re
@@ -87,6 +94,15 @@ REPO = "https://github.com/RoJLD/brain.git"
 OWNER = "Ada Example"
 EMAIL = "ada@example.invalid"
 PLAIN_DEPS = ["pyyaml>=6", "tomli>=2; python_version < '3.11'"]
+DEPSLOCK = Path(__file__).resolve().parents[1] / "src" / "brain" / "depslock.py"
+
+
+def depslock():
+    """brain.depslock from the checkout the harness runs from, loaded alone (the harness imports no brain)."""
+    spec = importlib.util.spec_from_file_location("stranger_depslock", DEPSLOCK)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def run(cmd: list[str], env: dict, cwd: Path, stdin: str | None = None, timeout: float = 600) -> tuple[int, str]:
@@ -137,11 +153,36 @@ def isolated_env(work: Path, scripts: Path) -> dict:
     return env
 
 
+def lock_for(work: Path, ref: str, source: str, dl=None) -> tuple[list[str] | None, str, bool]:
+    """The lock the install reads: (its files, or None for an unlocked install; the line the report shows; ok). The
+    checkout's ``base.txt`` for ``source``; for a ref, ``base.txt`` at the ref, written under ``work``. A release
+    from v0.9.0 on without its lock, or a lock that cannot be read, is not ok (T27)."""
+    dl = dl or depslock()
+    if source:
+        base = Path(source) / dl.LOCKS / "base.txt"
+        if base.is_file():
+            return [str(base)], f"lock: locked by hash ({dl.LOCKS}/base.txt of the checkout)", True
+        return None, "lock: unlocked (the checkout carries no lock)", True
+    repo = REPO.removeprefix("https://github.com/").removesuffix(".git")
+    try:
+        found = dl.fetch(repo, ref, ["base"])
+    except dl.Unreadable as exc:
+        return None, f"lock: refused, the lock at {ref} cannot be read: {exc} (T27)", False
+    if found is None:
+        if dl.required(ref):
+            return None, f"lock: refused, {ref} carries no lock (T27)", False
+        return None, f"lock: unlocked ({ref} is before the lock)", True
+    folder = Path(tempfile.mkdtemp(prefix="lock-", dir=work))
+    path = folder / "base.txt"
+    path.write_text(found["base"], encoding="utf-8")
+    return [str(path)], f"lock: locked by hash ({dl.LOCKS}/base.txt at {ref})", True
+
+
 def install(work: Path, ref: str, source: str, pre_tag: bool, over: bool = False,
             step: str = "install") -> tuple[Path, list[dict]]:
-    """A fresh venv in ``work/venv`` with the brain installed; (its scripts folder, the install steps). ``over``:
-    installed over the venv already there, as an upgrade (or the installer's rollback) does: research-graph and brain
-    are reinstalled even at the same version."""
+    """A fresh venv in ``work/venv`` with the brain installed; (its scripts folder, the install steps, the lock's
+    first). ``over``: installed over the venv already there, as an upgrade (or the installer's rollback) does:
+    research-graph and brain are reinstalled even at the same version."""
     target = work / "venv"
     if not over:
         venv.EnvBuilder(with_pip=True, clear=True).create(target)
@@ -150,7 +191,17 @@ def install(work: Path, ref: str, source: str, pre_tag: bool, over: bool = False
     env = dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK="1")
     pip = [py, "-m", "pip", "install", "-q"]
     force = ["--force-reinstall", "--no-deps"] if over else []
-    if source:
+    locks, line, ok = lock_for(work, ref, source)
+    steps = [{"step": step, "cmd": line, "rc": 0 if ok else 1, "ok": ok, "out": ""}]
+    if not ok:
+        return scripts, steps
+    if locks:
+        specs = ([str(Path(source)), str(Path(source) / "packages" / "brain")] if source else
+                 [f"research-graph @ git+{REPO}@{ref}", f"brain @ git+{REPO}@{ref}#subdirectory=packages/brain"])
+        plan = [*[[*pip, "--require-hashes", "-r", lock] for lock in locks],
+                [*pip, "--no-deps", "--no-build-isolation", *force[:1], *specs],
+                [py, "-m", "pip", "check"]]
+    elif source:
         plan = [[*pip, *force, str(Path(source))],
                 [*pip, "--no-deps", *force[:1], str(Path(source) / "packages" / "brain")],
                 [*pip, *PLAIN_DEPS]]
@@ -164,7 +215,6 @@ def install(work: Path, ref: str, source: str, pre_tag: bool, over: bool = False
                 [*pip, f"brain @ git+{REPO}@{ref}#subdirectory=packages/brain"]]
     else:
         plan = [[*pip, f"brain @ git+{REPO}@{ref}#subdirectory=packages/brain"]]
-    steps = []
     for cmd in plan:
         rc, out = run(cmd, env, work, timeout=900)
         steps.append({"step": step, "cmd": " ".join(cmd[1:]), "rc": rc, "ok": rc == 0, "out": out[-2000:]})

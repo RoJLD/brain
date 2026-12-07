@@ -221,9 +221,10 @@ def _said(proc) -> str:
     return " / ".join(lines[-3:]) or f"exit {proc.returncode}"
 
 
-def create(dest: Path, base: Path, spec: str, runner=subprocess.run) -> list[str]:
+def create(dest: Path, base: Path, spec: str, runner=subprocess.run, *, install=None) -> list[str]:
     """A new slot: ``base -m venv dest`` (made again when an earlier try left it half made: no pip in it), then pip
-    installs ``spec`` into it. [] when done, else the lines that say what failed. Never the active slot."""
+    installs ``spec`` into it, or runs the commands ``install(the slot's python)`` returns (the locked install:
+    brain.update.install_steps, T27). [] when done, else the lines that say what failed. Never the active slot."""
     py = python_of(dest)
     live = active()
     if live and os.path.normcase(os.path.realpath(live)) == os.path.normcase(os.path.realpath(dest)):
@@ -236,10 +237,13 @@ def create(dest: Path, base: Path, spec: str, runner=subprocess.run) -> list[str
         if made.returncode != 0 or not py.is_file():
             _remove_tree(dest)
             return [f"slot     {base} -m venv {dest} failed (exit {made.returncode}): {_said(made)}"]
-    got = _run([str(py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", spec], runner, timeout=1800)
-    if got.returncode != 0:
-        return [f"pip install \"{spec}\" into {dest} failed with exit code {got.returncode}",
-                *((got.stdout or "") + (got.stderr or "")).strip().splitlines()[-20:]]
+    plain = [str(py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", spec]
+    for cmd in (install(py) if install else [plain]):
+        got = _run(cmd, runner, timeout=1800)
+        if got.returncode != 0:
+            what = f"pip install \"{spec}\"" if cmd == plain else "pip " + " ".join(cmd[cmd.index("pip") + 1:])
+            return [f"{what} into {dest} failed with exit code {got.returncode}",
+                    *((got.stdout or "") + (got.stderr or "")).strip().splitlines()[-20:]]
     return []
 
 
