@@ -917,8 +917,12 @@ def _wildcard(refspec: str) -> bool:
     """Whether a refspec with ``*`` writes main or master: its destination pattern (its source's when it has no
     destination), refs/heads/ or heads/ dropped, matches one of them."""
     src, colon, dst = refspec.lstrip("+").partition(":")
-    pattern = HEADS.sub("", dst if colon else src)
-    if not HEADS.match(dst if colon else src) and "/" in pattern and not pattern.startswith("*"):
+    raw = dst if colon else src
+    whole = re.compile("^" + ".*".join(re.escape(p) for p in raw.split("*")) + "$")
+    if any(whole.match(f"refs/heads/{b}") for b in BRANCHES):
+        return True   # refs/*, r*: a pattern over every ref takes main's full name
+    pattern = HEADS.sub("", raw)
+    if not HEADS.match(raw) and "/" in pattern and not pattern.startswith("*"):
         return False   # refs/tags/*, refs/remotes/*: not a branch
     rx = re.compile("^" + ".*".join(re.escape(p) for p in pattern.split("*")) + "$")
     return any(rx.match(b) for b in BRANCHES)
@@ -940,9 +944,7 @@ def _claim_ref(refspec: str, deleting: bool = False) -> bool:
     if "*" in target:
         rx = re.compile("^" + ".*".join(re.escape(p) for p in target.split("*")) + "$")
         return any(rx.match(s) for s in CLAIM_SAMPLES)
-    if colon or deleting:
-        return bool(CLAIMS.match(target))
-    return target.startswith("refs/claims/")
+    return bool(CLAIMS.match(target))   # a bare claims/x: git reads refs/claims/x before refs/heads/claims/x
 
 
 def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tuple[str, str] | None:
@@ -953,8 +955,10 @@ def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tup
     negative refspec (``^x``) sends nothing."""
     refspecs = [r for r in refspecs if not r.startswith("^")]
     flags = {long_option(f) for f in flags}
-    # main and force first: lifting floor:claims never lets a push that also writes main or forces a branch through
-    return _branch_refusal(refspecs, flags, current) or claim_refusal(refspecs, bool(flags & set(DELETE)))
+    branch, claim = _branch_refusal(refspecs, flags, current), claim_refusal(refspecs, bool(flags & set(DELETE)))
+    if branch and claim:   # one check for both: lifting one of them never lets the other through
+        return f"{branch[0]}+claims", f"{branch[1]}, and {claim[1]}"
+    return branch or claim
 
 
 def claim_refusal(refspecs: list[str], deleting: bool = False) -> tuple[str, str] | None:

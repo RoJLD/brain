@@ -31,7 +31,7 @@ def cmd_claims(args, root: Path) -> int:
         return 0
     try:
         project = _project(args, root).name
-        st = claims.planning_store(_store(args, root), args.remote)
+        st = claims.planning_store(_store(args, root), args.remote, root)
         rows, at = claims.listing(st, fresh=args.fresh)
     except claims.ClaimError as exc:
         print(f"brain claims: {exc}", file=sys.stderr)

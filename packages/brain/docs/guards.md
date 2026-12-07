@@ -157,8 +157,9 @@ guard `floor`:
   (`:refs/claims/...`, `--delete refs/claims/...`), a pattern whose destination covers it (`refs/claims/*`,
   `refs/*`, `refs/c*`, with `--prune` or not), and a `gh api` write (`-X DELETE`, `PATCH`, a field) of a
   `git/refs/claims` ref. Only `brain claim` writes there, each write a compare-and-swap no session types
-  (`brain.claims`; the README, « Claims »). `main` and `force` are read first: a push that also writes main or
-  forces is refused as theirs, so lifting `floor:claims` never lets it through;
+  (`brain.claims`; the README, « Claims »). A bare `claims/x` counts: git resolves it to `refs/claims/x` before a
+  branch of that name. A push that breaks `main` or `force` and `claims` at once is one check, `main+claims` or
+  `force+claims`: lifting one of them never lets the other through (`refs/*:refs/*` writes main too);
 - `config`: what would lift the floor: an edit or a shell write of the config.json the guard reads, or of the pointer
   that finds it (`<BRAIN_HOME>/personal.json`), and a variable that chooses that file (`BRAIN_CONFIG`,
   `CLAUDE_BRAIN_DIR`, `BRAIN_PERSONAL`, `BRAIN_HOME`) set for later sessions (`setx`, the registry, Claude Code's

@@ -887,7 +887,7 @@ GRAPHQL_REF = re.compile(r"(?i)\b(?:updateRefs?|createRef|deleteRef|createCommit
 
 
 MAIN_REF = re.compile(r"\b(?:main|master)\b")
-CLAIM_REF = re.compile(r"(?:^|[/\s=:])claims/")   # git/refs/claims/..., ref=refs/claims/... (OW-3)
+CLAIM_REF = re.compile(r"(?i)git/refs/claims(?:/|%2f)|\bref=refs/claims/")   # a claim ref's endpoint or field (OW-3)
 
 
 def _gh_write(words: list[str], names: re.Pattern = MAIN_REF) -> str:

@@ -18,12 +18,15 @@ USAGE = """\
   brain claim ITEM... [--lot NAME] [--branch B] [--note TEXT] [--remote R] [--lease-hours H] [--json]   claim the
                  items for this session's seat (brain seat): refs/claims/<project>/<item> on the planning repo's
                  remote, created only if absent (claim/v1: project, item, lot, seat, session, branch, at,
-                 lease_until, note); all or none: an item another seat or session holds releases what the call took
-                 (exit 1); a 6 h lease, renewed by the Stop hook once half of it has gone. Off at one seat
-                 (config.json coordination.claims, else on from two seats declared here): nothing claimed, said;
-                 on, no seat or an unreachable remote is exit 2 (fail closed)
-  brain claim [ITEM...] --renew | --release [--json]   push the lease forward, or release (each from the sha the ref
-                 holds; each this seat's); no ITEM: this session's own claims of the project
+                 lease_until, note); all or none: an item another seat or session holds releases what the call
+                 created (exit 1), one this session held stays; a 6 h lease (--lease-hours, more than zero),
+                 renewed by the Stop hook once half of it has gone; a note holding a secret is refused. Off at one
+                 seat (config.json coordination.claims, else on from two seats declared here): nothing claimed,
+                 said; on, no seat, an unreachable or refusing remote, or a public one (config.json public.repos) is
+                 exit 2 (fail closed)
+  brain claim [ITEM...] --renew [--lease-hours H] | --release [--json]   push the lease forward (the lease each was
+                 taken with unless H), or release; each from the sha the ref holds, each this seat's, its session
+                 kept; no ITEM: this session's own claims of the project (a session id is needed)
   brain claim ITEM... --break [--json]   take down a claim whose lease has run out (any seat's)
 """
 
@@ -53,18 +56,19 @@ def _act(action: str, args, root: Path) -> list[claims.Claim]:
     if action in ("claim", "break") and not args.items:
         raise claims.ClaimError(f"brain claim{'' if action == 'claim' else ' --break'} needs an ITEM")
     project = _project(args, root).name
-    st = claims.planning_store(_store(args, root), args.remote)
-    lease = timedelta(hours=args.lease_hours)
+    st = claims.planning_store(_store(args, root), args.remote, root)
+    lease = None if args.lease_hours is None else timedelta(hours=args.lease_hours)
     if action == "break":
         return claims.break_(st, project, args.items)
     seat, session = claims.my_seat(), sessions.here(os.environ)["session"]
-    if action == "renew":   # no ITEM: this session's own claims
+    if action == "renew":   # no ITEM: this session's own claims; each with the lease it was taken with
         return claims.renew(st, project, args.items or None, seat=seat, lease=lease, session=session)
     if action == "release":
         return claims.release(st, project, args.items or None, seat=seat, session=session)
     _known(args.items, args, root)
     return claims.take(st, project, args.items, seat=seat, lot=args.lot or "", session=session,
-                       branch=_branch() if args.branch is None else args.branch, note=args.note or "", lease=lease)
+                       branch=_branch() if args.branch is None else args.branch, note=args.note or "",
+                       lease=lease or claims.LEASE)
 
 
 def cmd_claim(args, root: Path) -> int:
@@ -108,8 +112,8 @@ def register(sub, ctx) -> None:
     cl.add_argument("--branch", help="the branch the work goes on (default: the current folder's)")
     cl.add_argument("--note", help="a short note (200 characters at most)")
     cl.add_argument("--remote", default="origin", help="the planning repo's remote (default origin)")
-    cl.add_argument("--lease-hours", type=float, default=claims.LEASE.total_seconds() / 3600,
-                    help="the lease (default 6 h)")
+    cl.add_argument("--lease-hours", type=float,
+                    help="the lease, more than zero (a claim: 6 h by default; a renew: the lease it was taken with)")
     cl.add_argument("--json", action="store_true", help="stable keys: mode, why, action, claims")
 
 

@@ -1922,10 +1922,12 @@ seats never start the same one. A claim is a ref `refs/claims/<project>/<item>` 
 
 - `brain claim ITEM... [--lot NAME] [--branch B] [--note TEXT] [--remote R] [--lease-hours H] [--json]` creates each
   ref only if it is absent. All or none: when one item is held by another seat, or by another session of this seat
-  (two sessions of one account on one machine are two workers), what the call took is released and the holder is
-  named (exit 1). An item this very session holds is renewed. An item the project's graph does not hold is refused.
-- `brain claim [ITEM...] --renew` moves this seat's claims that ITEM names (this session's own without ITEM) from
-  the sha each holds, the lease pushed forward; `--release` deletes them from that sha (a coordinator of the seat
+  (two sessions of one account on one machine are two workers), what the call created is released and the holder
+  is named (exit 1). An item this very session already holds (a known session id) is renewed, and kept whatever
+  happens to the others. An item the project's graph does not hold is refused.
+- `brain claim [ITEM...] --renew [--lease-hours H]` moves this seat's claims that ITEM names (this session's own
+  without ITEM, which needs a session id) from the sha each holds, the lease pushed forward (the lease each was
+  taken with unless H), its session kept; `--release` deletes them from that sha (a coordinator of the seat
   releases a lot's claims by name); `brain claim ITEM... --break` deletes a claim of any seat whose lease has run out
   (a stale one; a newer engine's claim whose lease this one cannot read is left alone).
 - `brain claims [--all] [--fresh] [--remote R] [--json]` lists the project's claims (`--all`: every project's on that

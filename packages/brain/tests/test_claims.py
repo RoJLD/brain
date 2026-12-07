@@ -194,7 +194,7 @@ def test_an_unreachable_remote_fails_closed(remote, tmp_path):
     a, _, _ = remote
     run_git(a.repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
     for op in (lambda: claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A),
-               lambda: claims.read(a), lambda: claims.release(a, "lab", None, seat=A)):
+               lambda: claims.read(a), lambda: claims.release(a, "lab", None, seat=A, session=SID_A)):
         with pytest.raises(claims.ClaimError) as exc:
             op()
         assert exc.value.code == 2 and "fail closed" in str(exc.value)
@@ -399,10 +399,11 @@ def test_a_remote_that_is_an_option_a_public_remote_and_a_secret_note_are_refuse
 
 
 @pytest.mark.parametrize("refspecs, flags, check", [
-    (["refs/*:refs/*"], {"--prune"}, "claims"), (["refs/x/*:refs/c*"], {"--prune"}, "claims"),
-    (["refs/heads/*:refs/*"], set(), "claims"), (["claims/lab/wi-a"], {"--delete"}, "claims"),
-    (["claims/x"], set(), None), (["refs/tags/*:refs/tags/*"], set(), None),
-    (["x:refs/claims/lab/a", "HEAD:main"], set(), "main"), (["+x:refs/claims/lab/a"], set(), "force"),
+    (["refs/*:refs/*"], {"--prune"}, "main+claims"), (["refs/x/*:refs/c*"], {"--prune"}, "claims"),
+    (["refs/heads/*:refs/*"], set(), "main+claims"), (["claims/lab/wi-a"], {"--delete"}, "claims"),
+    (["claims/x"], set(), "claims"), (["refs/tags/*:refs/tags/*"], set(), None), (["r*:r*"], set(), "main+claims"),
+    (["x:refs/claims/lab/a", "HEAD:main"], set(), "main+claims"), (["+x:refs/claims/lab/a"], set(), "force+claims"),
+    (["feat/x"], set(), None), (["refs/heads/*:refs/heads/*"], set(), "main"),
 ])
 def test_the_floor_reads_patterns_deletions_and_main_first(refspecs, flags, check):
     from brain import floor
@@ -464,3 +465,91 @@ def test_the_listing_says_stale_unknown_fields_and_keeps_its_json_keys(remote, s
     assert {"ref", "sha", "stale", *claims.FIELDS} <= set(out["claims"][0])
     assert cli.main(["--root", str(a.repo), "claim", "wi-b", "--json"]) == 0
     assert set(json.loads(capsys.readouterr().out)) == {"mode", "why", "action", "claims"}
+
+
+# --- the second review round (fix diff 6a0fe2ee..d00fd47d) ---
+
+def test_lifting_one_check_never_lets_the_other_through(git_repo, tmp_path, monkeypatch):
+    from brain import guards
+    from test_floor import config
+    from test_guards import bash
+    config(tmp_path, monkeypatch, refuse=True)
+    for lifted, cmd in (("floor:force", "git push origin +HEAD:refs/claims/lab/wi-a"),
+                        ("floor:claims", "git push origin 'refs/*:refs/*'"),
+                        ("floor:claims", "git push origin HEAD:refs/claims/lab/a HEAD:main")):
+        monkeypatch.setenv(guards.ALLOW_ENV, lifted)
+        assert bash(git_repo, cmd), (lifted, cmd)
+    monkeypatch.setenv(guards.ALLOW_ENV, "floor:force+claims")
+    assert bash(git_repo, "git push origin +HEAD:refs/claims/lab/wi-a") is None
+
+
+def test_the_rest_api_rule_names_claim_refs_only():
+    from brain import floorguard
+    for cmd in ("gh api -X DELETE repos/ada/claims/git/refs/heads/feat",
+                "gh api -X DELETE repos/ada/lab/git/refs/heads/claims/x",
+                "gh api repos/ada/lab/git/refs -f ref=refs/heads/feat/claims/x -f sha=abc"):
+        assert floorguard._gh_write(cmd.split(), floorguard.CLAIM_REF) == "", cmd
+    assert floorguard._gh_write("gh api -X DELETE repos/ada/lab/git/refs/claims%2Flab%2Fwi-a".split(),
+                                floorguard.CLAIM_REF)
+
+
+def test_a_lot_that_fails_keeps_what_this_session_held_before(remote):
+    a, b, bare = remote
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)
+    claims.take(b, "lab", ["wi-c"], seat=B, session=SID_B, now=T0)
+    with pytest.raises(claims.ClaimError):
+        claims.take(a, "lab", ["wi-b", "wi-c"], seat=A, session=SID_A, now=T0)
+    assert set(_remote_refs(bare)) == {"refs/claims/lab/wi-b", "refs/claims/lab/wi-c"}
+    assert claims.read(a)[0].session == SID_A
+
+
+def test_a_named_renew_keeps_the_claims_session_and_lease(remote):
+    a, _, _ = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, lease=timedelta(hours=2), now=T0)
+    got = claims.renew(a, "lab", ["wi-a"], seat=A, now=T0 + timedelta(hours=1))[0]   # a coordinator, no session
+    assert got.session == SID_A and got.lease_until == "2026-12-07T13:00:00Z"   # 2 h again
+    assert claims.due(SID_A, now=T0 + timedelta(hours=2, minutes=30))
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.release(a, "lab", None, seat=A, session="")   # unnamed, no session id: refused
+    assert "name the items" in str(exc.value)
+
+
+def test_a_partial_renew_records_what_landed(remote, monkeypatch):
+    a, _, _ = remote
+    claims.take(a, "lab", ["wi-a", "wi-b"], seat=A, session=SID_A, now=T0)
+    real, calls = claims._push, []
+
+    def flaky(st, ref, new, expect):
+        calls.append(ref)
+        if len(calls) == 2:
+            raise claims.ClaimError("the remote origin is unreachable: claims fail closed", 2)
+        return real(st, ref, new, expect)
+    with monkeypatch.context() as m:
+        m.setattr(claims, "_push", flaky)
+        with pytest.raises(claims.ClaimError):
+            claims.renew(a, "lab", None, seat=A, session=SID_A, now=T0 + timedelta(hours=4))
+    first = calls[0]
+    row = next(r for k, r in claims.held().items() if k.endswith(first))
+    assert row["sha"] == next(c.sha for c in claims.read(a) if c.ref == first)
+
+
+def test_a_remote_name_may_hold_a_slash_and_a_typo_under_coordination_is_refused(remote):
+    a, _, _ = remote
+    assert claims.Store(a.repo, "team/origin").remote == "team/origin"
+    from brain import schema
+    errors, _ = schema.validate("config", {"v": 1, "coordination": {"claim": "on"}})
+    assert any("coordination" in e and "claim" in e for e in errors)
+    errors, _ = schema.validate("config", {"v": 1, "coordination": {"claims": "on"}})
+    assert not [e for e in errors if "coordination" in e]
+
+
+def test_brain_claim_renew_with_no_item_renews_this_sessions_claims_only(remote, seats, capsys, monkeypatch):
+    a, b, _ = remote
+    claims.take(b, "lab", ["wi-b"], seat="box1/claude-code/main", session=SID_B, now=T0)
+    root = ["--root", str(a.repo)]
+    assert cli.main([*root, "claim", "wi-a"]) == 0
+    capsys.readouterr()
+    assert cli.main([*root, "claim", "--renew", "--json"]) == 0
+    assert [c["item"] for c in json.loads(capsys.readouterr().out)["claims"]] == ["wi-a"]
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    assert cli.main([*root, "claim", "--release"]) == 1 and "name the items" in capsys.readouterr().err
