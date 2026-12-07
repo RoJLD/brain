@@ -35,7 +35,7 @@ waits on the network. A harness without the hooks runs ``brain claim --renew``.
 unset, claims are on once this machine declares a second seat (machine.json ``seats``, brain.seat) and off with one
 or none: nothing changes at n = 1. Off, ``brain claim`` claims nothing and says so (exit 0). On, they **fail
 closed**: no seat, an unreachable remote, a remote that refuses or a git failure is exit 2 with the reason (the
-planner, wi-brain-claims-planner, is what will keep a lot from starting on it). A public remote (config.json
+planner, brain.planclaims, keeps a lot from starting on it). A public remote (config.json
 public.repos) is refused: a claim names its machine and its session. A note that holds a secret is never sent.
 
 **The floor's rule** (OW-3, brain.floor.push_refusal and brain.floorguard, check ``claims``), under config.json

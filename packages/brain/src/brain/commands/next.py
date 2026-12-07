@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import lots, nextrelease, priorities, waves
+from .. import lots, nextrelease, planclaims, priorities, waves
 from ._common import _project, _repos, _store
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -29,7 +29,10 @@ USAGE = """\
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
                  git only) count done, said in one line, those still holding work kept open; the lots without the
                  hot files by history (brain wave plan reads them); last, the lane of the priorities proposed and
-                 not validated (by level, the first ones: brain item priority validates them; --json: proposals)
+                 not validated (by level, the first ones: brain item priority validates them; --json: proposals);
+                 with claims on (config.json coordination.claims, brain claims), an item another worker holds is
+                 skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
+                 claims that cannot be read said (the plan degraded; --json: claims)
 """
 
 
@@ -41,39 +44,43 @@ def _merged(pl: waves.Plan, repos: list) -> tuple[dict, dict]:
     return lots.merged_of(pl, pend[0], repos)   # a repo git cannot read is skipped there, its items open
 
 
-def _lots(args, root: Path, store: Path, rep: dict, merged: tuple[dict, dict]):
-    """The current wave's plan (brain.lots, with the merged items already read), None without a current wave or when it
-    cannot be cut. No repo is passed: the hot files by history (brain.lots.history_hot, one ``git log --numstat`` a
-    repo, tens of seconds on a planning repo) are brain wave plan's, not this summary's."""
+def _lots(args, root: Path, store: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View):
+    """The current wave's plan (brain.lots, with the merged items and the claims already read), None without a
+    current wave or when it cannot be cut. No repo is passed: the hot files by history (brain.lots.history_hot, one
+    ``git log --numstat`` a repo, tens of seconds on a planning repo) are brain wave plan's, not this summary's."""
     if rep["current"] is None:
         return None
     try:
-        name = _project(args, root).name
-    except SystemExit:
-        name = ""
-    try:
-        return lots.plan(store, root, rep["current"]["id"], name, merged=merged)
+        return lots.plan(store, root, rep["current"]["id"], _name(args, root), merged=merged, claims=view)
     except Exception:   # noqa: BLE001 - the lots are a summary: brain next prints the waves whatever they say
         return None
+
+
+def _name(args, root: Path) -> str:
+    try:
+        return _project(args, root).name
+    except SystemExit:
+        return ""
 
 
 def cmd_next(args, root: Path) -> int:
     store = _store(args, root)
     repos = [(r.name, r.path) for r in _repos(args, root)]
-    pl = waves.load(store, root)
+    view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
+    pl = planclaims.mark(waves.load(store, root), view)
     merged = _merged(pl, repos)
     rep = waves.next_report(lots.as_done(pl, merged[1]))
-    wp = _lots(args, root, store, rep, merged)
+    wp = _lots(args, root, store, rep, merged, view)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     lane = priorities.rows(pl.nodes, pl.ranker)   # the priorities proposed, to validate (wi-brain-priority-proposal)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
-                                "proposals": lane}, indent=2, ensure_ascii=False))
+                                "proposals": lane, "claims": view.as_dict()}, indent=2, ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
         if rep["current"] is not None:   # under the current wave's head
             out[1:1] = [f"  {line}" for line in nextrelease.lines(fc, rep["current"]["release"])
-                        + _merged_line(merged[0])]
+                        + _merged_line(merged[0]) + view.lines(set(pl.items_of(rep["current"]["id"])))]
         at = next((k for k, line in enumerate(out) if line.startswith("Next:")), len(out))
         line = priorities.lane_line(lane, rep["owner"])
         print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])))

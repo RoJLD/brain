@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 from ._common import _project
@@ -18,7 +19,9 @@ USAGE = """\
                         else $CLAUDE_CODE_HOST_SESSION_ID), the shared notes folder, what to do after the merge
                         (close-item step 5: the session that merges its own PR archives itself, the coordinator archives
                         a child reported merged and verified; config.json brief.after_merge), and the definition of
-                        done and the never-list read from {owner}'s rules
+                        done and the never-list read from {owner}'s rules; with claims on (config.json
+                        coordination.claims), the item's claim or the brain claim line the lot runs first, exit 1 for
+                        an item another worker holds, exit 2 when the claims cannot be read (fail closed)
 """
 
 
@@ -28,8 +31,9 @@ def cmd_brief(args, root: Path) -> int:
     try:
         b = brief.build(_project(args, root), args.item, task_class=args.task_class, budget=args.budget,
                         coordinator=args.coordinator, notes=args.notes)
-    except brief.BriefError as exc:
-        raise SystemExit(f"brain brief: {exc}") from None
+    except brief.BriefError as exc:   # exit 1, or 2 when the claims cannot be read (fail closed)
+        print(f"brain brief: {exc}", file=sys.stderr)
+        return exc.code
     text = json.dumps(b.as_dict(), indent=2, ensure_ascii=False) if args.json else brief.render(b)
     if args.write:
         Path(args.write).write_text(text + "\n", encoding="utf-8")

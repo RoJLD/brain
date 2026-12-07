@@ -1952,9 +1952,22 @@ push or a git failure is exit 2 with the reason. A planning remote that config.j
 (config.json `floor.refuse` or `floor.only`, off by default) a push under `refs/claims/` typed in a session and a `gh
 api` write of a `git/refs/claims` ref are refused (check `claims`, [docs/guards.md](docs/guards.md)); the pre-push
 hook lets any push under `refs/claims/` through. Set `coordination.claims` once every machine runs this release: an
-older engine checking config.json strictly (CI) refuses the key. The planner reading claims (`brain next`, `brain
-wave plan`, `brain brief`), which keeps a lot from starting unclaimed, and the release on merge are
-wi-brain-claims-planner's.
+older engine checking config.json strictly (CI) refuses the key.
+
+**The planner reads claims** (`brain.planclaims`, wi-brain-claims-planner; spec-brain-multi-seat § 3.2). With claims
+on, `brain next`, `brain wave plan` and `brain brief` read the project's claims through `brain claims`' cached list
+(one fetch, a minute's cache). An item another worker holds (another seat, or another session of this seat: two
+workers, as `brain claim` counts them) whose lease runs is skipped: out of the startable items, the quick wins, the
+quick-win slot's candidates and the lots, listed apart as « claimed by another worker » with its seat, its lot and
+the end of its lease; an item that waits on it says so. A stale claim (its lease ran out) leaves the item planned, its
+line naming `brain claim --break ITEM`; this session's own claim is said. `brain brief` refuses an item another worker
+holds (exit 1, the holder named), warns of a stale claim, and says the claim or the `brain claim ITEM --lot <lot>` line
+the lot runs first. When the claims cannot be read (an unreachable remote, a planning repo that is no git checkout, a
+public remote), `brain next` and `brain wave plan`, read-only, show the plan degraded with one line that says why;
+`brain brief`, which starts a lot, fails closed (exit 2). The `--json` of the three carries `claims` (`mode`, `state`:
+off, read or unreadable, `held`, `stale`, `mine`), `brain next`'s rows a `claim`, `brain wave plan`'s
+`claimed_after`. With claims off nothing is read and their text is unchanged. The release on merge (close-item, the
+merger) is wi-brain-claims-release-on-merge's.
 
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
