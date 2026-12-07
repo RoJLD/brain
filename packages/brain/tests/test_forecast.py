@@ -1,6 +1,7 @@
 """wi-brain-backlog-forecast: brain forecast (brain.forecast), the Monte Carlo of spec-brain-psychohistory §4.1 under
 the honesty bar of §4.4 (PSY-2), its reproducible JSON (§6), the brain status line and the Monday snapshot (PSY-5)."""
 
+import importlib
 import json
 import random
 from collections import Counter
@@ -266,14 +267,14 @@ def test_the_status_line_reads_the_last_forecast_and_the_quota_degrades(project,
     assert line.startswith("next ms-x ") and "uncalibrated" in line and "as of 2026-11-02 21:00 UTC" in line
     data = status.collect(project, quick=True)
     assert "forecast" in data and "forecast    next ms-x" in "\n".join(status.render({"projects": [data]}))
-    real = forecast.importlib.import_module
+    real = importlib.import_module
 
     def no_quota(name, package=None):
         if name == ".quota":
             raise ModuleNotFoundError(name)
         return real(name, package)
 
-    monkeypatch.setattr(forecast.importlib, "import_module", no_quota)
+    monkeypatch.setattr(importlib, "import_module", no_quota)
     assert forecast.quota_pace() == "quota pace unknown"
 
 
