@@ -213,15 +213,27 @@ def hook_scripts(tree: inventory.Tree, node: dict) -> set[str]:
         return set()
     root = posixpath.dirname(posixpath.dirname(path))
     scripts = set()
+    for command in _hook_commands(data, event):
+        for tok in inventory.FILE_REF.findall(command):
+            tok = tok.replace("\\", "/")
+            full = f"{root}/{tok}" if root else tok
+            scripts.update([full] if tree.has(full) else resolve(tree, tok))
+    return _named_scripts(scripts, node)
+
+
+def _hook_commands(data, event: str):
+    """The commands of a hooks.json's hooks for ``event`` (any case), '' for a hook that is not an object."""
     for ev, groups in ((data.get("hooks") or {}) if isinstance(data, dict) else {}).items():
         if ev.lower() != event.lower() or not isinstance(groups, list):
             continue
         for g in groups:
             for h in (g.get("hooks") or []) if isinstance(g, dict) else []:
-                for tok in inventory.FILE_REF.findall(str(h.get("command", "")) if isinstance(h, dict) else ""):
-                    tok = tok.replace("\\", "/")
-                    full = f"{root}/{tok}" if root else tok
-                    scripts.update([full] if tree.has(full) else resolve(tree, tok))
+                yield str(h.get("command", "")) if isinstance(h, dict) else ""
+
+
+def _named_scripts(scripts: set[str], node: dict) -> set[str]:
+    """The scripts a Hook node's title names by file name or whose stem is a part of its id; its one script when
+    none is named."""
     title, nid = str(node.get("title", "")), f"-{node.get('id', '')}-"
     named = {s for s in scripts if re.search(rf"(?<![\w.-]){re.escape(s.rsplit('/', 1)[-1])}(?![\w-])", title)
              or f"-{s.rsplit('/', 1)[-1].rsplit('.', 1)[0]}-" in nid}
@@ -295,15 +307,7 @@ def cases(tree: inventory.Tree, path: str) -> tuple[str, int, str]:
         mod = inventory._parse(tree.key(path) or f"{tree.repo}:{path}", text)
         if mod is None:
             return "pytest", 0, ""
-        n = 0
-        for s in mod.body:
-            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) and s.name.startswith("test"):
-                n += 1
-            elif isinstance(s, ast.ClassDef) and s.name.startswith("Test") \
-                    and not any(isinstance(b, ast.FunctionDef) and b.name == "__init__" for b in s.body):
-                n += sum(1 for b in s.body if isinstance(b, (ast.FunctionDef, ast.AsyncFunctionDef))
-                         and b.name.startswith("test"))
-        return "pytest", n, (ast.get_docstring(mod) or "").strip().split("\n", 1)[0]
+        return "pytest", _pytest_cases(mod), (ast.get_docstring(mod) or "").strip().split("\n", 1)[0]
     if path.endswith(".ps1"):
         return ("pester" if path.endswith(".Tests.ps1") else "powershell"), len(PESTER_IT.findall(text)), ""
     if path.endswith(".sh"):
@@ -311,14 +315,35 @@ def cases(tree: inventory.Tree, path: str) -> tuple[str, int, str]:
     return "js", len(JS_CASE.findall(text)), ""
 
 
+def _is_test(x: ast.AST) -> bool:
+    return isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name.startswith("test")
+
+
+def _pytest_cases(mod: ast.Module) -> int:
+    """A pytest module's cases: its test functions, and the test methods of its Test classes without __init__."""
+    n = 0
+    for s in mod.body:
+        if _is_test(s):
+            n += 1
+        elif isinstance(s, ast.ClassDef) and s.name.startswith("Test") \
+                and not any(isinstance(b, ast.FunctionDef) and b.name == "__init__" for b in s.body):
+            n += sum(1 for b in s.body if _is_test(b))
+    return n
+
+
+def _pyproject_testpaths(tree: inventory.Tree):
+    """[tool.pytest.ini_options] testpaths of pyproject.toml as written (None when it has none or does not parse)."""
+    try:
+        return (((inventory.tomllib.loads(tree.text("pyproject.toml") or "").get("tool") or {}).get("pytest")
+                 or {}).get("ini_options") or {}).get("testpaths")
+    except inventory.tomllib.TOMLDecodeError:
+        return None
+
+
 def testpaths(tree: inventory.Tree) -> list[str]:
     """pytest's testpaths: [tool.pytest.ini_options] of pyproject.toml, else pytest.ini, setup.cfg or tox.ini."""
     if tree.has("pyproject.toml") and inventory.tomllib is not None:
-        try:
-            got = (((inventory.tomllib.loads(tree.text("pyproject.toml") or "").get("tool") or {}).get("pytest")
-                    or {}).get("ini_options") or {}).get("testpaths")
-        except inventory.tomllib.TOMLDecodeError:
-            got = None
+        got = _pyproject_testpaths(tree)
         if got:
             return [inventory._norm(x) for x in ([got] if isinstance(got, str) else got)]
     for f in ("pytest.ini", "setup.cfg", "tox.ini"):

@@ -56,24 +56,20 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import (auditrecord, config, graph, paths, projects, provenance, queue, resume, seat, sizing, spend, usage,
-               usage_tables)
+               usage_tables, usage_text)
+from .usage_tables import PART_DIMS, SEQ_SESSIONS, SOURCE_DIMS, TIME_DIMS, TOP
 
 MIN_SIMILAR = 3
 OFF = 1.5  # an actual above OFF x its estimate, or below estimate / OFF, is off
-SEQ_SESSIONS = 3  # a sequence in this many sessions is a script candidate
 ORCHESTRATOR = 2  # a session that started this many sub-sessions coordinates: it serves no item itself
 # Steps that read, filter or edit: a sequence needs two other steps to be a script candidate (grep > head > sed is
 # reading, not a procedure)
 TRIVIAL_STEPS = {"grep", "head", "tail", "sed", "cat", "cut", "ls", "wc", "sort", "uniq", "awk", "find", "tr", "xargs",
                  "python", "python3", "py", "select-string", "get-content", "get-childitem", "select-object", "tee",
                  "Read", "Edit", "Write", "Grep", "Glob", "MultiEdit", "diff", "jq", "test", "[", "nl", "file"}
-TOP = 10
 CLASSES = ("trivial", "standard", "strategic")
-SOURCE_DIMS = ("provider", "harness", "account")   # where a session ran (brain.provenance)
 SESSION_DIMS = ("project", "class", "kind", "model", "pr", *SOURCE_DIMS)
 ITEM_DIMS = ("item", "theme", "milestone")
-PART_DIMS = {"phase": "phases", "tool": "tools", "command": "commands", "skill": "skills"}
-TIME_DIMS = ("day", "week")
 AGENT_DIMS = ("workflow", "agent", "role")  # a workflow run, an agent's label, its role (verify, review, Explore...)
 DIMS = ("summary", *SESSION_DIMS, *ITEM_DIMS, *PART_DIMS, "session", "family", *AGENT_DIMS, *TIME_DIMS, "sequences")
 METRICS = ("cost", "output", "peak", "active_s", "sessions")
@@ -130,6 +126,24 @@ def item_prs(pr_prop: str) -> list[str]:
     return out
 
 
+def _items_of_project(p: projects.Project) -> dict[str, Item]:
+    """The project's WorkItems by id, each with its theme, milestone (its part_of an ms-) and kind ({} without a
+    graph store)."""
+    store = resume.graph_store(p) if p.root.is_dir() else None
+    if not store:
+        return {}
+    st = resume.Store.load(store)
+    part_of = {e["from"]: e["to"] for e in st.edges if e.get("type") == "part_of"
+               and str(e.get("to", "")).startswith("ms-")}
+    items = {}
+    for n in st.of_type("WorkItem"):
+        props = n.get("props") or {}
+        items[n["id"]] = Item(n["id"], p.name, " ".join(str(n.get("title") or "").split()),
+                              str(n.get("status") or ""), str(props.get("theme") or ""), part_of.get(n["id"], ""),
+                              usage.kind_of(str(n.get("title") or "").split(":")[0]), props, store)
+    return items
+
+
 class Ledger:
     """The ledger's rows (the projects placed by the registry) joined to the projects' backlogs."""
 
@@ -147,23 +161,20 @@ class Ledger:
         self.parent = usage.link_families(self.rows)
         self.items: dict[str, Item] = {}
         for p in projs:
-            store = resume.graph_store(p) if p.root.is_dir() else None
-            if not store:
-                continue
-            st = resume.Store.load(store)
-            part_of = {e["from"]: e["to"] for e in st.edges if e.get("type") == "part_of"
-                       and str(e.get("to", "")).startswith("ms-")}
-            for n in st.of_type("WorkItem"):
-                props = n.get("props") or {}
-                self.items[n["id"]] = Item(n["id"], p.name, " ".join(str(n.get("title") or "").split()),
-                                           str(n.get("status") or ""), str(props.get("theme") or ""),
-                                           part_of.get(n["id"], ""),
-                                           usage.kind_of(str(n.get("title") or "").split(":")[0]), props, store)
-        for r in self.rows:  # a sub-session is credited to the project of the item its brief names, wherever it ran
+            self.items.update(_items_of_project(p))
+        self._credit_sub_sessions()
+        self._serve()
+
+    def _credit_sub_sessions(self) -> None:
+        """A sub-session is credited to the project of the item its brief names, wherever it ran."""
+        for r in self.rows:
             b = r.get("brief") or {}
             named = [i for i in b.get("items") or [] if i in self.items] if b.get("side") else []
             if named:
                 r["project"] = self.items[named[0]].project
+
+    def _serve(self) -> None:
+        """Each row's ``served`` items (:meth:`items_of`), each item's sessions with their equal share."""
         by_pr: dict[str, list[str]] = {}
         for it in self.items.values():
             for pr in item_prs(it.props.get("pr", "")):
@@ -180,12 +191,16 @@ class Ledger:
             return []  # coordination: brain usage --by family shows it with its sub-sessions
         ids = [i for i in r.get("closed") or [] if i in known]
         ids += [i for pr in r.get("prs") or [] for i in by_pr.get(_short_pr(pr), []) if i not in ids]
-        if not ids:
-            ids = [i for i in r.get("title_items") or [] if i in known]
+        return list(dict.fromkeys(ids or self._named(r)))
+
+    def _named(self, r: dict) -> list[str]:
+        """The items a session's title names, else (a sub-session) the first item its brief names."""
+        known = self.items
+        ids = [i for i in r.get("title_items") or [] if i in known]
         b = r.get("brief") or {}
         if not ids and b.get("side"):
             ids = [i for i in b.get("items") or [] if i in known][:1]
-        return list(dict.fromkeys(ids))
+        return ids
 
     def window(self, since: str, until: str) -> list[dict]:
         """The rows of [since, until), each with where it ran (:meth:`where`)."""
@@ -220,31 +235,54 @@ def _size(props: dict) -> str:
     return v if v in sizing.SIZES else ""
 
 
-def actual(it: Item) -> dict:
-    rows = [r for r, _ in it.sessions]
+def _signals(rows: list[dict]) -> dict:
+    """The sessions' numeric signals summed, plan_growth (the steps each plan gained) and the sessions' count."""
     sig = Counter()
     for r in rows:
-        for k, v in (r.get("signals") or {}).items():
+        s = r.get("signals") or {}
+        for k, v in s.items():
             if isinstance(v, (int, float)) and k not in ("plan_first", "plan_last"):
                 sig[k] += v
-        s = r.get("signals") or {}
         sig["plan_growth"] += max(0, (s.get("plan_last") or 0) - (s.get("plan_first") or 0))
     sig["sessions"] = len(rows)
+    return dict(sig)
+
+
+def _phases(sessions: list[tuple[dict, float]]) -> dict[str, float]:
+    """Each phase's cost over the sessions, each session's times its share."""
     phases: dict[str, float] = {}
-    for r, share in it.sessions:
+    for r, share in sessions:
         for ph, v in (r.get("phases") or {}).items():
             phases[ph] = phases.get(ph, 0.0) + share * (v.get("cost") or 0.0)
+    return {k: round(v, 4) for k, v in phases.items()}
+
+
+def _shared(sessions: list[tuple[dict, float]], of) -> float:
+    """``of(row)`` summed over the sessions, each times its share."""
+    return sum(s * of(r) for r, s in sessions)
+
+
+def _output(r: dict) -> int:
+    return (r.get("tokens") or {}).get("output", 0) + (r.get("sub_tokens") or {}).get("output", 0)
+
+
+def _largest(rows: list[dict], part: str, key: str) -> int:
+    """The largest ``row[part][key]`` of the rows (0 when none)."""
+    return max(((r.get(part) or {}).get(key) or 0 for r in rows), default=0)
+
+
+def actual(it: Item) -> dict:
+    rows = [r for r, _ in it.sessions]
     budgets = [(r.get("brief") or {}).get("budget") for r in rows]
     return {"id": it.id, "project": it.project, "title": it.title, "status": it.status, "theme": it.theme,
             "milestone": it.milestone, "kind": it.kind, "class": _class_of(rows), "size": _size(it.props),
-            "cost": round(sum(s * (r.get("cost") or 0) for r, s in it.sessions), 4),
-            "output": int(sum(s * ((r.get("tokens") or {}).get("output", 0)
-                                   + (r.get("sub_tokens") or {}).get("output", 0)) for r, s in it.sessions)),
-            "active_s": int(sum(s * (r.get("active_s") or 0) for r, s in it.sessions)),
-            "peak": max(((r.get("context") or {}).get("peak") or 0 for r in rows), default=0),
+            "cost": round(_shared(it.sessions, lambda r: r.get("cost") or 0), 4),
+            "output": int(_shared(it.sessions, _output)),
+            "active_s": int(_shared(it.sessions, lambda r: r.get("active_s") or 0)),
+            "peak": _largest(rows, "context", "peak"),
             "sessions": len(rows), "budget": max((b for b in budgets if b), default=None),
-            "chars": max(((r.get("brief") or {}).get("chars") or 0 for r in rows), default=0),
-            "phases": {k: round(v, 4) for k, v in phases.items()}, "signals": dict(sig),
+            "chars": _largest(rows, "brief", "chars"),
+            "phases": _phases(it.sessions), "signals": _signals(rows),
             "first_start": it.first_start, "done_day": it.done_day,
             "session_ids": [r["session_id"] for r in rows]}
 
@@ -277,23 +315,31 @@ def history(led: Ledger, before: str = "") -> list[dict]:
 def _similar(pool: list[dict], target: dict, size_key: bool = False) -> tuple[str, list[dict]]:
     """The basis and the finished items most alike ``target``: with ``size_key`` and a size on the target, the same
     size and class first (wi-brain-size-calibration), then the class with its theme, milestone or kind."""
-    cls, size = target.get("class") or "", target.get("size") or ""
-    sized = (("size+class", lambda a: a["class"] == cls and a.get("size") == size),) if size_key and size else ()
-    tiers = (*sized,
-             ("class+theme", lambda a: a["class"] == cls and target.get("theme") and a["theme"] == target["theme"]),
-             ("class+milestone", lambda a: a["class"] == cls and target.get("milestone")
-              and a["milestone"] == target["milestone"]),
-             ("class+kind", lambda a: a["class"] == cls and a["kind"] == target.get("kind")),
-             ("class", lambda a: a["class"] == cls), ("all", lambda a: True))
-    for name, ok in tiers:
+    for name, ok in _tiers(target, size_key):
         found = [a for a in pool if ok(a)]
         if len(found) >= MIN_SIMILAR or name == "all":
-            chars = target.get("chars") or 0
-            if chars and len(found) >= 2 * MIN_SIMILAR:  # the nearest half by brief size
-                found = sorted(found, key=lambda a: (abs(math.log((a["chars"] or 1) / chars)), a["id"]))
-                found = found[:max(MIN_SIMILAR, len(found) // 2)]
-            return name, found
+            return name, _nearest(found, target.get("chars") or 0)
     return "all", []
+
+
+def _tiers(target: dict, size_key: bool) -> tuple:
+    """(basis, test) of :func:`_similar`'s tiers, the closest first."""
+    cls, size = target.get("class") or "", target.get("size") or ""
+    sized = (("size+class", lambda a: a["class"] == cls and a.get("size") == size),) if size_key and size else ()
+    return (*sized,
+            ("class+theme", lambda a: a["class"] == cls and target.get("theme") and a["theme"] == target["theme"]),
+            ("class+milestone", lambda a: a["class"] == cls and target.get("milestone")
+             and a["milestone"] == target["milestone"]),
+            ("class+kind", lambda a: a["class"] == cls and a["kind"] == target.get("kind")),
+            ("class", lambda a: a["class"] == cls), ("all", lambda a: True))
+
+
+def _nearest(found: list[dict], chars: int) -> list[dict]:
+    """The nearest half of ``found`` by brief size when the target has one and there are enough, else ``found``."""
+    if chars and len(found) >= 2 * MIN_SIMILAR:
+        found = sorted(found, key=lambda a: (abs(math.log((a["chars"] or 1) / chars)), a["id"]))
+        found = found[:max(MIN_SIMILAR, len(found) // 2)]
+    return found
 
 
 def raw_estimate(pool: list[dict], target: dict, size_key: bool = False) -> dict:
@@ -358,26 +404,36 @@ def calibration(tests: list[dict]) -> dict[str, dict]:
 def target_of(led: Ledger, what: str, cls: str | None = None) -> dict:
     """An item id (its graph props, its sessions so far) or a brief's text, as the estimator's target."""
     it = led.items.get(what.strip())
-    if it:
-        rows = [r for r, _ in it.sessions]
-        budgets = [(r.get("brief") or {}).get("budget") for r in rows if (r.get("brief") or {}).get("budget")]
-        return {"id": it.id, "project": it.project, "title": it.title, "size": _size(it.props), "class": cls or str(
-            it.props.get("task_class") or "") or _class_of(rows) or "standard", "theme": it.theme,
-                "milestone": it.milestone, "kind": it.kind, "budget": max(budgets) if budgets else None,
-                "chars": max(((r.get("brief") or {}).get("chars") or 0 for r in rows), default=0), "store": it.store}
-    text = what
+    return _item_target(it, cls) if it else _brief_target(led, what, cls)
+
+
+def _item_target(it: Item, cls: str | None) -> dict:
+    rows = [r for r, _ in it.sessions]
+    budgets = [(r.get("brief") or {}).get("budget") for r in rows if (r.get("brief") or {}).get("budget")]
+    return {"id": it.id, "project": it.project, "title": it.title, "size": _size(it.props), "class": cls or str(
+        it.props.get("task_class") or "") or _class_of(rows) or "standard", "theme": it.theme,
+            "milestone": it.milestone, "kind": it.kind, "budget": max(budgets) if budgets else None,
+            "chars": _largest(rows, "brief", "chars"), "store": it.store}
+
+
+def _brief_budget(text: str) -> int | None:
+    """A brief's context budget (``budget 400k``, ``1,5M``), None when it names none."""
+    m = usage._BUDGET_RE.search(text)
+    return int(float(m.group(1).replace(",", ".")) * (1e3 if m.group(2).lower() == "k" else 1e6)) if m else None
+
+
+def _brief_target(led: Ledger, text: str, cls: str | None) -> dict:
+    """A brief's text: its class, budget and size as written, the rest from the first known item it names."""
     ids = [i for i in usage._ID_RE.findall(text) if i in led.items]
     ref = led.items[ids[0]] if ids else None
-    m_class, m_budget = usage._CLASS_RE.search(text), usage._BUDGET_RE.search(text)
-    budget = (int(float(m_budget.group(1).replace(",", ".")) * (1e3 if m_budget.group(2).lower() == "k" else 1e6))
-              if m_budget else None)
-    m_size = SIZE_RE.search(text)
+    m_class, m_size = usage._CLASS_RE.search(text), SIZE_RE.search(text)
     size = m_size.group(1).upper() if m_size else _size(ref.props) if ref else ""
     return {"id": ref.id if ref else "", "project": ref.project if ref else "", "title": " ".join(text.split())[:80],
             "size": size if size in sizing.SIZES else "",
             "class": cls or (m_class.group(1).lower() if m_class else "standard"),
             "theme": ref.theme if ref else "", "milestone": ref.milestone if ref else "",
-            "kind": usage.kind_of(text), "budget": budget, "chars": len(text), "store": ref.store if ref else None}
+            "kind": usage.kind_of(text), "budget": _brief_budget(text), "chars": len(text),
+            "store": ref.store if ref else None}
 
 
 def estimate(led: Ledger, target: dict, today: str) -> dict:
@@ -467,6 +523,12 @@ def _median_of(pool: list[dict], key) -> float:
 def explain(a: dict, pool: list[dict]) -> list[str]:
     """Why ``a`` cost what it did, against ``pool`` (its class's finished items): the phases whose share of the cost
     differs most, then the signals at 1.5 times their median or more (or less), largest gap first."""
+    out = _phase_gaps(a, pool) + _signal_gaps(a, pool)
+    return [t for _, t in sorted(out, key=lambda x: -x[0])]
+
+
+def _phase_gaps(a: dict, pool: list[dict]) -> list[tuple[float, str]]:
+    """(weight, line) of the phases whose share of ``a``'s cost differs from the pool's median share."""
     out: list[tuple[float, str]] = []
     total = a["cost"] or 1e-9
     for ph in usage.PHASES:
@@ -477,6 +539,12 @@ def explain(a: dict, pool: list[dict]) -> list[str]:
             sign = "+" if excess > 0 else "-"
             out.append((abs(excess), f"{sign} {ph} {usage.usd(a['phases'].get(ph) or 0)} ({share:.0%} of the cost; "
                                      f"median {med:.0%})"))
+    return out
+
+
+def _signal_gaps(a: dict, pool: list[dict]) -> list[tuple[float, str]]:
+    """(weight, line) of the signals at 1.5 times the pool's median or more, or at most the median / 1.5."""
+    out: list[tuple[float, str]] = []
     for key, label in EXPLAIN:
         label = label.replace("{owner}", config.owner_of()) if "{owner}" in label else label
         v = a["signals"].get(key, 0)
@@ -485,7 +553,20 @@ def explain(a: dict, pool: list[dict]) -> list[str]:
             out.append((v / max(med, 1.0), f"+ {v:,.0f} {label} (median {med:,.0f})"))
         elif med >= 1 and v <= med / 1.5:
             out.append((med / max(v, 1.0) * 0.5, f"- {v:,.0f} {label} (median {med:,.0f})"))
-    return [t for _, t in sorted(out, key=lambda x: -x[0])]
+    return out
+
+
+def _backtest(led: Ledger, a: dict) -> dict:
+    """{usd, basis, n}: what the items finished before ``a`` started estimate it at (usd None when nothing)."""
+    pool = history(led, before=a["first_start"]) if a["first_start"] else []
+    back = raw_estimate([x for x in pool if x["id"] != a["id"]], a)
+    return {"usd": back["cost"]["median"] if back["cost"] else None, "basis": back["basis"], "n": back["n"]}
+
+
+def _class_pool(led: Ledger, a: dict) -> list[dict]:
+    """The other finished items of ``a``'s class, else every other finished item."""
+    others = [x for x in history(led) if x["id"] != a["id"]]
+    return [x for x in others if x["class"] == a["class"]] or others
 
 
 def review(led: Ledger, item_id: str) -> dict:
@@ -494,13 +575,10 @@ def review(led: Ledger, item_id: str) -> dict:
         raise KeyError(item_id)
     a = actual(it)
     rec = parse_estimate(it.props.get("cost_estimate", "")) if it.props.get("cost_estimate") else {}
-    pool = history(led, before=a["first_start"]) if a["first_start"] else []
-    back = raw_estimate([x for x in pool if x["id"] != a["id"]], a)
-    est_usd = rec.get("usd") or (back["cost"]["median"] if back["cost"] else None)
-    same = [x for x in history(led) if x["id"] != a["id"] and x["class"] == a["class"]] or \
-        [x for x in history(led) if x["id"] != a["id"]]
-    return {"item": a, "recorded": rec, "backtest": {"usd": back["cost"]["median"] if back["cost"] else None,
-                                                     "basis": back["basis"], "n": back["n"]},
+    back = _backtest(led, a)
+    est_usd = rec.get("usd") or back["usd"]
+    same = _class_pool(led, a)
+    return {"item": a, "recorded": rec, "backtest": back,
             "estimate": est_usd, "source": "recorded" if rec.get("usd") else "backtest" if est_usd else "",
             "ratio": a["cost"] / est_usd if est_usd else None,
             "budget_use": a["peak"] / a["budget"] if a.get("budget") else None,
@@ -666,28 +744,44 @@ def agents_split(rows: list[dict], since: str = "", until: str = "") -> dict:
 def report(led: Ledger, since: str, until: str, by: str, plans=None, handover_usd: float | None = None) -> dict:
     rows = led.window(since, until)
     total = sum(r.get("cost") or 0 for r in rows)
-    tokens = Counter()
-    for r in rows:
-        for k in ("input", "output", "cache_read", "cache_write"):
-            tokens[k] += (r.get("tokens") or {}).get(k, 0) + (r.get("sub_tokens") or {}).get(k, 0)
-    days = sorted({d for r in rows for d in r.get("days") or {} if (not since or d >= since)
-                   and (not until or d < until)})
     start = usage.quantiles([(r.get("start_cost") or {}).get("cost") or 0 for r in rows])
     rep = {"since": since, "until": until, "by": by, "sessions": len(rows), "cost": round(total, 4),
-           "tokens": dict(tokens), "plans": sorted({usage.plan_of(d, plans) for d in days}),
+           "tokens": _tokens(rows), "plans": _plans(rows, since, until, plans),
            "unpriced": sum(r.get("unpriced") or 0 for r in rows), "start": start,
            "agents": agents_split(rows, since, until)}
     rep["sources"] = sources(rows)
     if by in spend.DIMS:   # where the tokens go (wi-brain-cache-report)
         h = spend.HANDOVER_USD if handover_usd is None else handover_usd
         return {**rep, "tables": {}, by: spend.context_view(rows, h) if by == "context" else spend.output_view(rows)}
-    dims = ("project", "item", "class", "phase", "tool", "command") if by == "summary" else (by,)
-    rep["tables"] = {d: (sequences(rows) if d == "sequences" else table_of(led, rows, d, since, until)) for d in dims}
-    if by == "summary":
-        if rep["agents"]["workflows"]["runs"]:
-            rep["tables"]["workflow"] = table_of(led, rows, "workflow", since, until)
-        rep["tables"]["sequences"] = sequences(rows)
+    rep["tables"] = _tables(led, rows, by, since, until, bool(rep["agents"]["workflows"]["runs"]))
     return rep
+
+
+def _tokens(rows: list[dict]) -> dict:
+    """The rows' tokens by kind, their subagents' included."""
+    tokens = Counter()
+    for r in rows:
+        for k in ("input", "output", "cache_read", "cache_write"):
+            tokens[k] += (r.get("tokens") or {}).get(k, 0) + (r.get("sub_tokens") or {}).get(k, 0)
+    return dict(tokens)
+
+
+def _plans(rows: list[dict], since: str, until: str, plans) -> list:
+    """The plans in force on the rows' days in [since, until)."""
+    days = sorted({d for r in rows for d in r.get("days") or {} if (not since or d >= since)
+                   and (not until or d < until)})
+    return sorted({usage.plan_of(d, plans) for d in days})
+
+
+def _tables(led: Ledger, rows: list[dict], by: str, since: str, until: str, workflows: bool) -> dict:
+    """The report's tables: ``by``'s alone, or the summary's (the workflow runs' when there are some)."""
+    dims = ("project", "item", "class", "phase", "tool", "command") if by == "summary" else (by,)
+    tables = {d: (sequences(rows) if d == "sequences" else table_of(led, rows, d, since, until)) for d in dims}
+    if by == "summary":
+        if workflows:
+            tables["workflow"] = table_of(led, rows, "workflow", since, until)
+        tables["sequences"] = sequences(rows)
+    return tables
 
 
 def sources(rows: list[dict]) -> dict:
@@ -709,127 +803,31 @@ def sources(rows: list[dict]) -> dict:
     return out
 
 
-def sources_line(src: dict, limit: int = 3) -> str:
-    """``provider anthropic $12 (100%); harness claude-code $12 (100%); account main (Max) $10 (83%), ...``."""
-    parts = []
-    for dim in SOURCE_DIMS:
-        rows = src.get(dim) or []
-        if not rows:
-            continue
-        shown = [f"{r['key']}" + (f" ({', '.join(r['plans'])})" if r.get("plans") else "")
-                 + f" {usage.usd(r['cost'])} ({_pct(r['share'])})" for r in rows[:limit]]
-        parts.append(f"{dim} " + ", ".join(shown) + (f" and {len(rows) - limit} more" if len(rows) > limit else ""))
-    return "; ".join(parts)
-
-
-def _pct(x: float) -> str:
-    return f"{x:.0%}"
-
-
-def render_report(rep: dict, top: int = TOP) -> list[str]:
-    win = f"{rep['since'] or 'the start'} to {rep['until'] or 'now'}"
-    t = rep["tokens"]
-    lines = [f"brain usage: {rep['sessions']} session(s) from {win}: {usage.usd(rep['cost'])} at API prices "
-             f"(plan {', '.join(p for p in rep['plans'] if p) or '-'}); input {usage.ktok(t.get('input'))}, output "
-             f"{usage.ktok(t.get('output'))}, cache read {usage.ktok(t.get('cache_read'))}, cache write "
-             f"{usage.ktok(t.get('cache_write'))}" + (f"; {rep['unpriced']} message(s) of unknown models unpriced"
-                                                     if rep["unpriced"] else "")]
-    a = rep.get("agents")
-    if a and (a["subagents"]["cost"] or a["workflows"]["cost"]):
-        whole = rep["cost"] or 1e-9
-        lines.append(f"  whose: main threads {usage.usd(a['main'])} ({_pct(a['main'] / whole)}), subagents "
-                     f"{usage.usd(a['subagents']['cost'])} ({_pct(a['subagents']['cost'] / whole)}, "
-                     f"{a['subagents']['count']} agent(s)), workflows {usage.usd(a['workflows']['cost'])} "
-                     f"({_pct(a['workflows']['cost'] / whole)}, {a['workflows']['runs']} run(s), "
-                     f"{a['workflows']['agents']} agent(s))")
-    if rep.get("sessions") and rep.get("sources"):
-        lines.append(f"  where: {sources_line(rep['sources'])}")
-    s = rep["start"]
-    if s["n"]:
-        lines.append(f"  a session's start ({usage.START_MESSAGES} first messages): median {usage.usd(s['median'])}, "
-                     f"p90 {usage.usd(s['p90'])}")
-    for dim, rows in rep["tables"].items():
-        lines += ["", *_render_table(dim, rows, top)]
-    return lines + spend.render(rep, top)
-
-
-def _dist(r: dict) -> str:
-    if r.get("n", 0) < 2:
-        return ""
-    return f"median {usage.usd(r['median'])} (p25-p75 {usage.usd(r['p25'])}-{usage.usd(r['p75'])}, " \
-           f"p90 {usage.usd(r['p90'])})"
-
-
-def _render_table(dim: str, rows: list[dict], top: int) -> list[str]:
-    shown = rows[:top or None]
-    more = f" (top {top} of {len(rows)})" if top and len(rows) > top else ""
-    if dim == "sequences":
-        lines = [f"Script candidates: 3-step sequences in {SEQ_SESSIONS}+ sessions{more}"]
-        lines += [f"  {usage.usd(r['total']):>9} {r['count']:>5}x {r['sessions']:>3} sess  {r['key']}" for r in shown]
-        return lines if rows else lines + ["  none"]
-    if dim in TIME_DIMS:
-        lines = [f"By {dim}"]
-        lines += [f"  {r['key']:<10} {usage.usd(r['total']):>9} {_pct(r['share']):>4}  {r['sessions']:>3} sess  "
-                  f"{r['messages']:>5} msg  out {usage.ktok(r['output']):>5}  top {r['top']}" for r in rows]
-        return lines
-    if dim == "workflow":
-        lines = [f"By workflow run{more}: its agents, the session that launched it"]
-        for r in shown:
-            ph = ", ".join(f"{k} {n} {usage.usd(c)}" for k, n, c in r["phases"][:4])
-            lines.append(f"  {r['key'][:18]:<18} {usage.usd(r['total']):>9} {_pct(r['share']):>4}  {r['agents']:>3} "
-                         f"agent(s)  <{r['session']} {r['start'][:10]}  {ph}  {r['title'][:40]}".rstrip())
-        return lines if rows else lines + ["  none"]
-    if dim in ("agent", "role"):
-        lines = [f"By agent {'label' if dim == 'agent' else 'role'}{more}: the subagents and the workflow agents"]
-        lines += [f"  {str(r['key'])[:40]:<40} {usage.usd(r['total']):>9} {_pct(r['share']):>4}  n {r['n']:>3}  "
-                  f"{r['kind']}" + (f", {r['runs']} run(s)" if r["runs"] else "") + "  " + ", ".join(
-                      f"{m.removeprefix('claude-')} {n}" for m, n in sorted((r.get("models") or {}).items()))
-                  + (f"  (map {r['expected']}: {r['off']} off"
-                     + (f", {r['unknown']} unknown" if r.get("unknown") else "") + ")" if r.get("expected") else "")
-                  for r in shown]
-        return lines if rows else lines + ["  none"]
-    if dim == "session":
-        lines = [f"By session{more}"]
-        for r in shown:
-            budget = f"/{usage.ktok(r['budget'])}" if r.get("budget") else ""
-            items = ",".join(r["items"][:2])
-            lines.append(f"  {r['key']} {usage.usd(r['total']):>9} {_pct(r['share']):>4}  {r['project'][:12]:<12} "
-                         f"{r['cls'][:9]:<9} {usage.ktok(r['peak']):>5}{budget:<6} {usage.hours(r['active_s']):>6}  "
-                         + (f"<{r['parent']} " if r["parent"] else "") + f"{items + ' ' if items else ''}"
-                         f"{r['title'][:60]}")
-        return lines
-    unit = rows[0].get("unit", "session") if rows else "session"
-    lines = [f"By {dim}{more}" + (f": per {unit}" if dim not in PART_DIMS else ": per session using it")]
-    for r in shown:
-        extra = ""
-        if dim == "item":
-            budget = f"/{usage.ktok(r['budget'])}" if r.get("budget") else ""
-            extra = f" {r['cls'] or '-'} {r['status']} {r['sessions']} sess peak {usage.ktok(r['peak'])}{budget}"
-        elif dim in PART_DIMS:
-            extra = f" {r.get('calls', 0)} call(s)" if dim != "phase" else f" {r.get('calls', 0)} msg"
-        elif dim == "family":
-            extra = f" {r['title'][:50]}"
-        lines.append(f"  {str(r['key'])[:40]:<40} {usage.usd(r['total']):>9} {_pct(r['share']):>4}  "
-                     f"n {r.get('n', 1):>3}{extra}  {_dist(r)}".rstrip())
-    return lines
+# the report's text: brain.usage_text (brain.cost keeps the names)
+render_report = usage_text.render_report
+sources_line = usage_text.sources_line
 
 
 # --- the audit ---
+
+def _done_in(a: dict, since: str, until: str) -> bool:
+    """A finished item's day in [since, until) ('' : open)."""
+    return (not since or a["done_day"] >= since) and (not until or a["done_day"] < until)
+
 
 def audit(led: Ledger, since: str, until: str, top: int = TOP) -> dict:
     key = size_key(led)
     tests = key["tests"]   # the backtests the estimator uses: with the size key when it is kept
     cal = calibration(tests)
-    done = [a for a in history(led) if (not since or a["done_day"] >= since) and (not until or a["done_day"] < until)]
+    done = [a for a in history(led) if _done_in(a, since, until)]
     reviews = [review(led, a["id"]) for a in done]
     off = [rv for rv in reviews if verdict(rv["ratio"]) in ("over", "under")]
     rows = led.window(since, until)
-    errs = [abs(math.log(t["ratio"])) for t in tests if t["ratio"] > 0]
     return {"since": since, "until": until, "reviews": reviews, "off": off, "calibration": cal,
             "sizes": sizing.sizes([rv["item"] for rv in reviews], history(led)),
             "size_key": {k: v for k, v in key.items() if k != "tests"},
             "backtests": {"n": len(tests), "within": sum(1 for t in tests if verdict(t["ratio"]) == "within"),
-                          "median_factor": round(math.exp(statistics.median(errs)), 3) if errs else None},
+                          "median_factor": backtest_error(tests)},
             "costliest": table_of(led, rows, "session", since, until)[:top],
             "phases": table_of(led, rows, "phase", since, until),
             "sequences": sequences(rows)[:top], "cost": round(sum(r.get("cost") or 0 for r in rows), 4),
@@ -838,11 +836,33 @@ def audit(led: Ledger, since: str, until: str, top: int = TOP) -> dict:
 
 def render_audit(au: dict, project: str, generated: str) -> str:
     win = f"{au['since'] or 'the start'} to {au['until'] or 'now'}"
-    bt = au["backtests"]
     lines = [f"# Cost audit, {project}: {win}", "",
              f"Generated {generated} by `brain cost audit` from the token ledger (brain.usage), at zero token. "
-             f"{au['sessions']} session(s), {usage.usd(au['cost'])} at API prices.", "",
-             "## Estimates against actuals", ""]
+             f"{au['sessions']} session(s), {usage.usd(au['cost'])} at API prices.", ""]
+    lines += _audit_estimates(au)
+    lines += ["", "## Calibration (median actual / estimate, applied to the next estimates)", ""]
+    for k, c in sorted(au["calibration"].items()):
+        lines.append(f"- {'every class' if k == '*' else k or 'no class'}: x{c['factor']} over {c['n']} item(s)")
+    if not au["calibration"]:
+        lines.append(f"- not enough finished items yet ({MIN_SIMILAR} per class)")
+    lines += sizing.render_sizes(au.get("sizes"), au.get("size_key"))
+    ctx = au.get("context") or auditrecord.context_of([])
+    lines += ["", "## Context against the budgets", "", auditrecord.context_line(ctx)]
+    lines += ["", "## Where the cost went", ""]
+    lines += [f"- {r['key']}: {usage.usd(r['total'])} ({usage_text.pct(r['share'])})" for r in au["phases"]]
+    lines += ["", "## Costliest sessions", ""]
+    lines += [f"- {r['key']} {usage.usd(r['total'])} {r['project']} {r['cls']}: {r['title'][:80]}"
+              for r in au["costliest"]]
+    lines += ["", "## Script candidates (3-step sequences repeated across sessions)", ""]
+    lines += [f"- `{r['key']}`: {r['count']} times in {r['sessions']} sessions, {usage.usd(r['total'])}"
+              for r in au["sequences"]] or ["- none"]
+    return "\n".join(lines) + "\n"
+
+
+def _audit_estimates(au: dict) -> list[str]:
+    """The audit's « Estimates against actuals »: the backtests, then the window's reviews, the farthest first."""
+    bt = au["backtests"]
+    lines = ["## Estimates against actuals", ""]
     if bt["n"]:
         lines.append(f"Backtests (each finished item against what the items finished before it predicted): {bt['n']}, "
                      f"{bt['within']} within x{OFF}; the typical error is x{bt['median_factor']}.")
@@ -853,23 +873,7 @@ def render_audit(au: dict, project: str, generated: str) -> str:
         mark = verdict(rv["ratio"])
         lines.append(f"- **{rv['item']['id']}** ({mark}): " + render_review(rv)[0].split(": ", 1)[1])
         lines += [f"  {x.strip()}" for x in render_review(rv)[1:]]
-    lines += ["", "## Calibration (median actual / estimate, applied to the next estimates)", ""]
-    for k, c in sorted(au["calibration"].items()):
-        lines.append(f"- {'every class' if k == '*' else k or 'no class'}: x{c['factor']} over {c['n']} item(s)")
-    if not au["calibration"]:
-        lines.append(f"- not enough finished items yet ({MIN_SIMILAR} per class)")
-    lines += sizing.render_sizes(au.get("sizes"), au.get("size_key"))
-    ctx = au.get("context") or auditrecord.context_of([])
-    lines += ["", "## Context against the budgets", "", auditrecord.context_line(ctx)]
-    lines += ["", "## Where the cost went", ""]
-    lines += [f"- {r['key']}: {usage.usd(r['total'])} ({_pct(r['share'])})" for r in au["phases"]]
-    lines += ["", "## Costliest sessions", ""]
-    lines += [f"- {r['key']} {usage.usd(r['total'])} {r['project']} {r['cls']}: {r['title'][:80]}"
-              for r in au["costliest"]]
-    lines += ["", "## Script candidates (3-step sequences repeated across sessions)", ""]
-    lines += [f"- `{r['key']}`: {r['count']} times in {r['sessions']} sessions, {usage.usd(r['total'])}"
-              for r in au["sequences"]] or ["- none"]
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 def audit_path(project: str, since: str, until: str) -> Path:
@@ -899,7 +903,7 @@ def summary_line(s: dict) -> str:
         return "no session in the token ledger"
     items = ", ".join(f"{i} {usage.usd(c)}" for i, c in s["items"])
     phases = ", ".join(f"{p} {x:.0%}" for p, x in s["phases"])
-    where = sources_line(s.get("sources") or {}, limit=2)
+    where = usage_text.sources_line(s.get("sources") or {}, limit=2)
     return (f"{usage.usd(s['cost'])} at API prices over {s['sessions']} session(s), median {usage.usd(s['median'])}, "
             f"p90 {usage.usd(s['p90'])}" + (f"; costliest items {items}" if items else "")
             + (f"; {phases}" if phases else "") + (f"; {where}" if where else "") + " (brain usage)")
