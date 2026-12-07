@@ -4544,6 +4544,28 @@ def _is_shell(payload: dict) -> bool:
     return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
 
 
+EGRESS_FAIL = {"refuse": "closed", "ask": "ask", "warn": "open"}   # an outbound call out of time: as its mode says
+# the programs brain.egress judges in a shell call, read on the command's text before it is parsed (wider on purpose)
+EGRESS_SENDERS = re.compile(r"(?i)(?<![\w.-])(?:curl|wget|xh|https?|iwr|irm|invoke-webrequest|invoke-restmethod)"
+                            r"(?:\.exe)?(?![\w.-])|(?<![\w.-])gh(?:\.exe)?\s[^|;&]*\bgist\b")
+
+
+def _egress_fail(tool: str, inp: dict, guards_cfg: dict) -> str:
+    """What an outbound call (brain.egress) does out of time under config.json guards.egress.on: its mode's
+    (EGRESS_FAIL: refuse fails closed, ask asks, warn passes); open for any other call or with the guard off. A shell
+    call counts when its text names a program the guard judges; a git push is shell:push's, closed already."""
+    e = guards_cfg.get("egress") if isinstance(guards_cfg, dict) else None
+    if not (isinstance(e, dict) and e.get("on") is True):
+        return "open"
+    from . import egress
+    if tool in SHELL_TOOLS or TERMINAL_TOOL.match(tool):
+        hit = bool(EGRESS_SENDERS.search(str(inp.get("command") or "")))
+    else:
+        hit = egress.outbound(tool, egress._globs(e.get("local")))
+    mode = e.get("mode") if e.get("mode") in EGRESS_FAIL else egress.DEFAULT_MODE
+    return EGRESS_FAIL[mode] if hit else "open"
+
+
 def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = None, floor_state: str = "off",
               guarded: str = "") -> str:
     """What a call does when its deadline passes: closed (refused), ask (the owner's card) or open (it goes through).
@@ -4558,9 +4580,13 @@ def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = N
     inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     if RC_TOOL.match(tool) or session_setting(tool, inp) or SCHEDULED_TOOL.match(tool):
         return "closed"
+    egress_fail = _egress_fail(tool, inp, guards_cfg or {})
     if not cat:
-        return "closed" if _is_shell(payload) else "open"
+        base = "closed" if _is_shell(payload) else "open"
+        return egress_fail if FAIL_RANK[egress_fail] > FAIL_RANK[base] else base
     mode = DEADLINE_FAIL.get(cat, "open")
+    if FAIL_RANK[egress_fail] > FAIL_RANK[mode]:
+        mode = egress_fail
     conf = _conf(guards_cfg or {}, "deadline_fail")
     for key in dict.fromkeys((cat, _family(cat))):
         v = conf.get(key)

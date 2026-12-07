@@ -1218,9 +1218,13 @@ which `brain render --target claude` (`brain sync`) registers only when the key 
 off, no WebFetch, WebSearch or MCP call pays anything, and a shell call pays one dictionary lookup. On, an outbound
 call with text builds the graph's id index once (under a second on a brain of 1 400 ids); the rules' and notes'
 windows come from their cache. A locked floor's managed hooks leave `egress.sh` out, and a floor-only machine does not
-run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`);
-so does a run past its category's soft deadline (`tool`, 6 s, open; `shell`, 17 s, open): on a loaded machine raise
-`guards.deadlines.tool` or tighten `guards.deadline_fail.tool` to `ask` (below, « Soft deadline by category »).
+run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`).
+A run past its soft deadline (`tool` 6 s, `shell` 17 s; below, « Soft deadline by category ») follows the mode
+(`brain.guards.EGRESS_FAIL`): under `refuse` the outbound call fails closed (out of time, retry), under `ask` it gets
+the owner's card, under `warn` it passes, the guards ledger recording it (guard `deadline`). A shell call counts when
+its text names a program the guard judges (curl, wget, httpie, xh, Invoke-WebRequest, Invoke-RestMethod, gh gist); a
+git push is `shell:push`'s, closed already. guard.sh's own 28 s backstop (the interpreter's start) keeps its rule:
+an outbound tool call there passes.
 
 **What it does not see** (it bounds an injection's easy path, not a session that means to leak): content reworded,
 encoded or cut under 8 words; a script file that sends; a network program outside its list (`scp`, `rsync`, `nc`,
