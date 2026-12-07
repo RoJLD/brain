@@ -16,7 +16,9 @@
                    brings research-graph at the same tag and PyYAML); without a personal brain, at this installer's
                    own version; -Engine <pip spec> installs another (a local checkout of packages/brain, say). Its
                    launcher is copied into <BRAIN_HOME>\bin and that folder alone added to the user PATH (no python.exe
-                   there to shadow another); on Linux and macOS a link in ~/.local/bin. -SkipCommand leaves it out.
+                   there to shadow another), even while a brain runs it; one still held by an older engine's brain
+                   waits beside it as brain.exe.new (pending, not a failure) for the next -Apply. On Linux and macOS
+                   a link in ~/.local/bin. -SkipCommand leaves it out.
                    -Extras tui adds the cockpit's Textual app (brain tui; without it brain tui draws its text view).
       verify       before the install, the pin's tag fetched alone into a temporary repo and checked with git
                    verify-tag against the personal brain's allowed_signers (brain identity allowed-signers --write:
@@ -533,20 +535,27 @@ function Install-Brain([string]$spec) {
 function Set-Launcher([string]$from, [string]$to) {
     # Sessions' hooks run brain.exe many times a minute, and Windows refuses to overwrite a running image: an identical
     # launcher is left alone, a new one is copied beside it and swapped in with a short retry, and one still locked is
-    # renamed aside (a running image can be renamed) and removed on the next run. Returns same, copied or swapped.
+    # renamed aside (a running image can be renamed) and removed on the next run. One that cannot even be renamed is
+    # held open by a brain of an older engine started from it (brain release apply, which runs this installer, an MCP
+    # server, the cockpit: importlib.metadata kept the launcher's archive open until brain/__init__.py dropped it from
+    # sys.path, wi-brain-release-apply-launcher-swap). Its copy then waits beside it as brain.exe.new for the next run;
+    # the launcher in place runs the same venv meanwhile. Returns same, copied, swapped or pending.
     $leaf = Split-Path $to -Leaf
     Get-ChildItem (Split-Path $to) -Filter "$leaf.old-*" -ErrorAction SilentlyContinue |
         ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
     # SHA-256 through .NET: Get-FileHash is a script function a spawned Windows PowerShell does not always load
     $sha = [Security.Cryptography.SHA256]::Create()
     $hash = { param($p) [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($p))) }
-    if ((Test-Path $to) -and (& $hash $to) -eq (& $hash $from)) { return 'same' }
     $new = "$to.new"
+    if ((Test-Path $to) -and (& $hash $to) -eq (& $hash $from)) {
+        Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue   # a pending swap another run completed
+        return 'same'
+    }
     Copy-Item $from $new -Force
     foreach ($wait in 200, 400, 800, 1600) {
         try { Move-Item $new $to -Force -ErrorAction Stop; return 'copied' } catch { Start-Sleep -Milliseconds $wait }
     }
-    Rename-Item $to "$leaf.old-$(Get-Date -Format yyyyMMddHHmmss)" -ErrorAction Stop
+    try { Rename-Item $to "$leaf.old-$(Get-Date -Format yyyyMMddHHmmss)" -ErrorAction Stop } catch { return 'pending' }
     Move-Item $new $to -ErrorAction Stop
     'swapped'
 }
@@ -714,7 +723,11 @@ if (-not $SkipCommand) {
         New-Item -ItemType Directory -Force $bin | Out-Null
         if ($windows) {
             $done = Set-Launcher $launcher (Join-Path $bin 'brain.exe')
-            "$($done.PadRight(8)) $(Join-Path $bin 'brain.exe')"
+            if ($done -eq 'pending') {
+                "pending  $(Join-Path $bin 'brain.exe.new'): $(Join-Path $bin 'brain.exe') is held by a running brain of an older engine; the one in place runs the same venv, and the next -Apply swaps it in (restart the sessions and the cockpit first)"
+            } else {
+                "$($done.PadRight(8)) $(Join-Path $bin 'brain.exe')"
+            }
         } else {
             $link = Join-Path $bin 'brain'
             if (Test-Path $link) { Remove-Item $link -Force }

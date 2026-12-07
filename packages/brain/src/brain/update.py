@@ -585,8 +585,10 @@ def migration_lines(p: dict) -> list[str]:
 def set_launcher(src: Path, dst: Path) -> str:
     """install.ps1's Set-Launcher in Python (wi-brain-install-running-exe): an identical launcher is left alone, a new
     one is copied beside it and swapped in with a short retry, and one still locked (Windows refuses to overwrite a
-    running image, which a brain update run from it is) is renamed aside and removed on the next run. Returns same,
-    copied or swapped."""
+    running image, which a brain update run from it is) is renamed aside and removed on the next run. A launcher that
+    cannot even be renamed is held open (an older engine started from it, before brain/__init__.py dropped the
+    launcher from sys.path: wi-brain-release-apply-launcher-swap): its copy then waits beside it as ``<dst>.new`` for the next run, which
+    swaps it in or, finding it the same, removes it. Returns same, copied, swapped or pending."""
     import hashlib
     import shutil
 
@@ -595,10 +597,11 @@ def set_launcher(src: Path, dst: Path) -> str:
             old.unlink()
         except OSError:
             pass
+    new = dst.with_name(f"{dst.name}.new")
     if dst.is_file() and hashlib.sha256(dst.read_bytes()).digest() == hashlib.sha256(src.read_bytes()).digest():
+        new.unlink(missing_ok=True)   # a swap left pending that another run completed
         return "same"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    new = dst.with_name(f"{dst.name}.new")
     shutil.copyfile(src, new)
     for wait in (0.2, 0.4, 0.8, 1.6):
         try:
@@ -606,7 +609,10 @@ def set_launcher(src: Path, dst: Path) -> str:
             return "copied"
         except OSError:
             time.sleep(wait)
-    dst.rename(dst.with_name(f"{dst.name}.old-{datetime.now().strftime('%Y%m%d%H%M%S')}"))
+    try:
+        dst.rename(dst.with_name(f"{dst.name}.old-{datetime.now().strftime('%Y%m%d%H%M%S')}"))
+    except OSError:
+        return "pending"
     os.replace(new, dst)
     return "swapped"
 
@@ -758,8 +764,13 @@ def _swap_launcher(pair, src: Path | None = None) -> tuple[list[str], bool]:
         return [], False
     src, dst = src or Path(pair[0]), Path(pair[1])
     try:
-        return ([f"{set_launcher(src, dst)} {dst}"] if src.is_file() else
-                [f"launcher {src} missing: rerun the installer"]), False
+        if not src.is_file():
+            return [f"launcher {src} missing: rerun the installer"], False
+        done = set_launcher(src, dst)
+        if done == "pending":
+            return [f"pending  {dst}.new: {dst} is held by a running brain; the one in place runs the same venv, and "
+                    "the next update or installer -Apply swaps it in"], False
+        return [f"{done} {dst}"], False
     except OSError as exc:
         return [f"launcher {dst}: {exc} (rerun installer/install.ps1 -Apply)"], True
 
