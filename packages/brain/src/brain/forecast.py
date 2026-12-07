@@ -981,12 +981,11 @@ def _block(sim: dict, now: datetime, ids: list[str], gate: list | None = None, h
     return out
 
 
-def _milestone(m: dict, model: dict, sim: dict, now: datetime, open_ids: list[str]) -> dict:
+def _milestone(m: dict, sim: dict, now: datetime, open_ids: list[str], deferred_ids: set[str]) -> dict:
     """One milestone's forecast: its counts, undated and deferred items, unpassed gates, range, work and chain."""
     plan = sim["plan"]
     held = plan.get("milestones", {}).get(m["id"], "")
     gate = (sim.get("mgate") or {}).get(m["id"])
-    deferred_ids = {i["id"] for i in model["deferred"]}
     return {"id": m["id"], "title": m["title"], "items": len(m["members"]), "done": m["done"],
             "open": len(open_ids), "dated": sum(1 for i in open_ids if i in sim["finish"]),
             "undated": [i for i in open_ids if i in plan["undated"]],
@@ -1070,7 +1069,8 @@ def summarize(model: dict, sim: dict, runs: int, seed: int, snapshots: list[dict
     by_id = {i["id"]: i for i in model["items"]}
     member_of = _members(sim)
     items = [_item(t, sim, now, member_of.get(t["id"], [])) for t in plan["dated"]]
-    milestones = [_milestone(m, model, sim, now, [i for i in m["members"] if i in by_id])
+    deferred_ids = {i["id"] for i in model["deferred"]}
+    milestones = [_milestone(m, sim, now, [i for i in m["members"] if i in by_id], deferred_ids)
                   for m in model["milestones"]]
     return {"forecast": FORMAT, "project": model["project"], "as_of": model["now"], "seed": seed, "runs": sim["runs"],
             "code": {"brain": __version__, "model": MODEL_V}, "inputs": model["inputs"], "settings": settings(),
