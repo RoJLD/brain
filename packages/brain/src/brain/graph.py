@@ -270,10 +270,10 @@ def is_own_file(f: Path, nid: str) -> bool:
     return all(isinstance(e, dict) and str(e.get("from")) == nid for e in entries)
 
 
-def owns_files(index: dict, node_type: str) -> bool:
-    """True when the store holds a node of ``node_type`` in its own file (``index``: :func:`node_index`'s): its new
-    nodes of that type go to theirs."""
-    return any(f.stem == nid and f.parent.name == "nodes" and n.get("type") == node_type
+def owns_files(index: dict) -> bool:
+    """True when the store holds a node of :data:`OWN_TYPES` in its own file (``index``: :func:`node_index`'s): the
+    new nodes of every one of these types go to theirs (a type the split found no node of included)."""
+    return any(f.stem == nid and f.parent.name == "nodes" and n.get("type") in OWN_TYPES
                for nid, (f, n) in index.items())
 
 
@@ -330,8 +330,9 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
              today: str | None = None, foreign: dict | frozenset = frozenset()) -> dict:
     """A new node and its edges (spec, after, milestone, adr); an edge's target may be another store's id of
     ``foreign`` (brain.crossstore.registry_ids). A node of :data:`OWN_TYPES` given the work layer's file
-    (:data:`WORK_NODES`) goes to its own file, ``nodes/<id>.yaml``, once the store holds a node of its type in its own
-    file and its id can name one (:func:`own_name_problem`); its edges then go to ``edges/<id>.yaml``."""
+    (:data:`WORK_NODES`, the default or named) goes to its own file, ``nodes/<id>.yaml``, once the store holds a node
+    of these types in its own file (:func:`owns_files`) and its id can name one (:func:`own_name_problem`); its edges
+    then go to ``edges/<id>.yaml``."""
     f, _ = layer_file(store, file), layer_file(store, edges_file)   # both checked before the node is written
     index = node_index(store)
     if nid in index:
@@ -361,7 +362,7 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
             raise GraphError(f"{target}: unknown node (edge {etype} from {nid})")
         edges.append({"from": nid, "to": target, "type": etype})
     text, nl = _read(f)
-    if file == WORK_NODES and node_type in OWN_TYPES and owns_files(index, node_type) \
+    if file == WORK_NODES and node_type in OWN_TYPES and owns_files(index) \
             and not own_name_problem(store, nid):
         f = store / "nodes" / f"{nid}.yaml"   # a new file, in the shared file's line endings
         text = ""

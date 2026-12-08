@@ -94,6 +94,28 @@ def test_before_the_split_and_for_other_files_the_writers_keep_the_shared_files(
     assert "ADR-like" in _text(store / "nodes" / "work.yaml")   # not a work type: shared
 
 
+def test_a_work_type_the_split_found_none_of_goes_to_its_own_files_too(store):
+    """A store split with WorkItems alone: its first Milestone after the split goes to its own file as well."""
+    text = _text(store / "nodes" / "work.yaml")
+    (store / "nodes" / "work.yaml").write_text(text.replace("- {id: ms-x, type: Milestone, status: pending, title: "
+                                                            "\"Milestone X\",\n   props: {trigger: \"x: y, z\"}}\n",
+                                                            ""), encoding="utf-8")
+    assert not any(n["type"] == "Milestone" for _, n in graph.node_index(store).values())
+    graphsplit.write(graphsplit.plan(store))
+    graph.add_item(store, "ms-y", "Y", node_type="Milestone", status="pending")
+    assert (store / "nodes" / "ms-y.yaml").is_file()
+
+
+def test_alike_notes_of_two_groups_stay_two(store):
+    edges = store / "edges" / "work.yaml"
+    edges.write_text(_text(edges) + "\n# 2026-11-02: wi-two (brain item link)\n- {from: wi-two, to: wi-one, "
+                     "type: depends_on}\n- {from: adr-2026-10-30-x, to: wi-one, type: about}\n"
+                     "\n# 2026-11-02: wi-two (brain item link)\n- {from: wi-two, to: spec-x, type: specified_by}\n",
+                     encoding="utf-8")
+    graphsplit.write(graphsplit.plan(store))
+    assert _text(store / "edges" / "wi-two.yaml").count("# 2026-11-02: wi-two (brain item link)") == 2
+
+
 def test_an_id_that_cannot_name_a_file_stays_shared(store, tmp_path):
     graphsplit.write(graphsplit.plan(store))
     (store / "nodes" / "rules.yaml").write_text("- {id: rule-a, type: Spec, status: active, title: A}\n"

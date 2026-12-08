@@ -170,6 +170,31 @@ def test_freshness_is_the_last_commit_and_says_uncommitted_changes(two, capsys):
     src = {s["name"]: s for s in _json(capsys, ["--project", "lab", "graphs", "--json"])["projects"][0]["sources"]}
     assert not src["decisions"]["exists"]
 
+def test_freshness_reads_many_files_by_batches_and_keeps_the_newest(two, monkeypatch):
+    """A layer of own files (wi-brain-graph-file-per-item) is thousands of paths: they go to git by batches, the
+    newest commit of all the batches kept, never one command line past Windows' limit."""
+    lab, _ = two
+    nodes = lab / "notes" / "graph" / "nodes"
+    for i in range(5):
+        (nodes / f"wi-own-{i}.yaml").write_text(f"- {{id: wi-own-{i}, type: WorkItem, status: todo, title: O}}\n",
+                                                encoding="utf-8")
+    run_git(lab, "add", "-A")
+    run_git(lab, "commit", "-q", "-m", "own files")
+    (nodes / "wi-own-0.yaml").write_text("- {id: wi-own-0, type: WorkItem, status: done, title: O}\n",
+                                         encoding="utf-8")
+    run_git(lab, "commit", "-q", "-am", "the first own file again")
+    sha = run_git(lab, "rev-parse", "--short", "HEAD").strip()
+    names = [f"nodes/wi-own-{i}.yaml" for i in (4, 3, 2, 1, 0)]   # the newest in the last batch
+    calls = []
+    real = graphs._git
+    monkeypatch.setattr(graphs, "_git", lambda folder, *a: calls.append(a) or real(folder, *a))
+    monkeypatch.setattr(graphs, "PATHS_PER_CALL", 2)
+    graphs._clear()
+    got = graphs.freshness(lab / "notes" / "graph", names)
+    assert got["commit"] == sha and not got["uncommitted"]
+    assert max(len(a) for a in calls if "--" in a) <= 4 + 2   # log -1 --format -- and two paths
+
+
 def test_a_malformed_file_or_a_folder_without_a_store_never_stops_the_list(two, capsys):
     lab, _ = two
     (lab / "notes" / "graph" / "nodes" / "bad.yaml").write_text("- {id: [unclosed\n", encoding="utf-8")

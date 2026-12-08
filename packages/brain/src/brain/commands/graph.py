@@ -135,29 +135,28 @@ def cmd_split(args, root: Path) -> int:
     except graphsplit.SplitError as exc:
         print(f"brain graph split: {label}: {exc}", file=sys.stderr)
         return 1
-    if args.json:
-        _print_json({**plan.as_dict(), "store": label, "written": bool(args.write and plan.writes)})
-    else:
+    if not args.json:
         moved = ", ".join(f"{f} {len(ids)}" for f, ids in plan.moved.items()) or "none"
         print(f"graph split: {label}: {plan.nodes} node(s) to their own files (from {moved}; {len(plan.resumed)} "
               f"already there), {plan.edges} edge(s) to their source's ({plan.edges_resumed} already there); "
               f"{len(plan.own)} own file(s), {len(plan.shared)} shared file(s) rewritten")
         for nid, why in plan.kept:
             print(f"  kept in its shared file: {nid}: {why}")
-    if not plan.writes:
-        return 0
-    if not args.write:
-        if not args.json:
-            print("plan only: --write writes it")
-        return 0
-    try:
-        graphsplit.write(plan)
-    except OSError as exc:   # a full disk, a file it cannot replace: what is written is resumed by a new run
-        print(f"brain graph split: {label}: stopped: {exc}; run it again to resume", file=sys.stderr)
-        return 1
-    if not args.json:
+    written, code = False, 0
+    if plan.writes and args.write:
+        try:
+            graphsplit.write(plan)
+            written = True
+        except OSError as exc:   # a full disk, a file it cannot replace: what is written is resumed by a new run
+            print(f"brain graph split: {label}: stopped: {exc}; run it again to resume", file=sys.stderr)
+            code = 1
+    if args.json:
+        _print_json({**plan.as_dict(), "store": label, "written": written})
+    elif written:
         print("graph split: written; then brain sync and brain check")
-    return 0
+    elif plan.writes and not args.write:
+        print("plan only: --write writes it")
+    return code
 
 
 def run(args, root: Path) -> int:

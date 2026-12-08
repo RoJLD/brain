@@ -168,11 +168,11 @@ ADR). Two lot PRs then collide only when they edit the same item, where every on
   (measured on a store of 2,317 files: 4.7 s a pass against 0.5 s with this engine's 8,192), so a brain is split once
   its machines run this engine.
 - **The writers route by what the store holds**, not by a key (`research_graph layers upgrade` writes `schema.yaml`
-  from its known keys and would drop one): a node of these types given to the default `nodes/work.yaml` (`brain item
-  add`, `brain task`, `brain wave`, `brain milestone`, `brain audit`, a lesson's proposal) goes to its own file once
-  the store holds a node of its type in its own file; an edge given to the default `edges/work.yaml` whose source has
-  its own node file goes to `edges/<source>.yaml`. A file named explicitly (`--file`, the features', lessons' and
-  premises' files) is kept. A new own file takes the shared file's line endings.
+  from its known keys and would drop one): a node of these types given to `nodes/work.yaml`, the default or named
+  (`brain item add`, `brain task`, `brain wave`, `brain milestone`, `brain audit`, a lesson's proposal), goes to its
+  own file once the store holds a node of any of these types in its own file; an edge given to `edges/work.yaml`
+  whose source has its own node file goes to `edges/<source>.yaml`. Any other file named (`--file`, the features',
+  lessons' and premises' files) is kept. A new own file takes the shared file's line endings.
 - **An id that cannot name a file** stays in the shared file: a character outside `A-Z a-z 0-9 . - _`, a leading `_`
   or `.`, a trailing `.`, more than 120 characters, a Windows device name (`con`, `nul`, `com1`...), or the name of
   another file of `nodes/` or `edges/` (a layer's, never written into). An own file holds that node alone (`nodes/`)

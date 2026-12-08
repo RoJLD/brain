@@ -160,7 +160,7 @@ def _plan_edges(store: Path, p: Plan, own: set[str], before: dict, after: dict, 
             before[f] = notes.read(f)[0]
     kept: list[str] = []
     added: dict[Path, list[str]] = {}
-    last_note: dict[Path, str] = {}
+    last_note: dict[Path, int] = {}   # each own file's last note copied, by its group's line in kept
     drop: set[int] = set()   # the kept lines of the notes whose edges all moved
     note, group = "", [-1, 0, 0]   # the note, and its group: [its line in kept, edges kept, edges moved]
 
@@ -188,9 +188,9 @@ def _plan_edges(store: Path, p: Plan, own: set[str], before: dict, after: dict, 
             added[target] = [have] if have.strip() else []
             nls.setdefault(target, nl)
         lines = added[target]
-        if note and last_note.get(target) != note:
+        if note and last_note.get(target) != group[0]:   # by its group, not its text: two alike notes stay two
             lines += ["", note] if lines else [note]
-            last_note[target] = note
+            last_note[target] = group[0]
         lines.append(line)
         p.edges += 1
     close_group()
