@@ -60,8 +60,8 @@ the line runs as is; otherwise through `sudo`, else `su -c`.
 1. **As root, once: one line for all.** Every system package, then the lingering of the alerts pass, in one
    `sudo sh -c '...'`: one password, once.
 2. **In your home, no sudo.** PowerShell and `gh` from their vendors' release archives, into `~/.local/share` and
-   linked into `~/.local/bin`. The version and the sha256 of each archive are pinned in the script (`PWSH_VERSION`,
-   `GH_VERSION` and their `*_SHA256_*`), so the tag's signature covers them; each download is checked with
+   linked into `~/.local/bin`. The version and the sha256 of each archive are pinned in the script (`pwsh_version`,
+   `gh_version` and their `*_sha256_*`), so the tag's signature covers them; each download is checked with
    `sha256sum -c` before it is extracted, and the chain stops at the first failure. No `curl | sh` anywhere.
 3. **The owner's gestures, in order**, each `[done]` or `[todo]` where the machine can tell:
    1. `sudo`: the root line.

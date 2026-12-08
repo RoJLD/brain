@@ -13,15 +13,15 @@ set -u
 
 # The user-home installs: a version and the sha256 of each archive, pinned here, so that the tag's signature covers
 # them (the vendors' own release files: PowerShell's hashes.sha256, gh's checksums.txt).
-PWSH_VERSION=7.6.11
-PWSH_SHA256_X64=8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798
-PWSH_SHA256_ARM64=92e565d57588b625d3f086b94101bc5b1250cc22d07f50b02b1f7313fee7ebb0
-PWSH_SHA256_MUSL_X64=7327250d33634acefd802b007a2e05f70b9cde1aace7ffa1d812b31d47dac735
-GH_VERSION=2.106.1
-GH_SHA256_AMD64=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
-GH_SHA256_ARM64=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
-PYTHON_MIN=3.10
-ENGINE_REPO=https://github.com/RoJLD/brain.git
+pwsh_version=7.6.11
+pwsh_sha256_x64=8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798
+pwsh_sha256_arm64=92e565d57588b625d3f086b94101bc5b1250cc22d07f50b02b1f7313fee7ebb0
+pwsh_sha256_musl_x64=7327250d33634acefd802b007a2e05f70b9cde1aace7ffa1d812b31d47dac735
+gh_version=2.106.1
+gh_sha256_amd64=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
+gh_sha256_arm64=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
+python_min=3.10
+engine_repo=https://github.com/RoJLD/brain.git
 
 usage() {
     cat <<'EOF'
@@ -72,13 +72,13 @@ vnum() {
     echo $((_maj * 100 + _min))
 }
 
-ROOT_PKGS=''
-add_pkg() { case " $ROOT_PKGS " in *" $1 "*) ;; *) ROOT_PKGS="${ROOT_PKGS:+$ROOT_PKGS }$1" ;; esac; }
-ROOT_EXTRA=''
-HOME_STEPS=''
-add_home() { HOME_STEPS="${HOME_STEPS}$1
+root_pkgs=''
+add_pkg() { case " $root_pkgs " in *" $1 "*) ;; *) root_pkgs="${root_pkgs:+$root_pkgs }$1" ;; esac; }
+root_extra=''
+home_steps=''
+add_home() { home_steps="${home_steps}$1
 "; }
-MISSING=0
+missing=0
 
 # ---------------------------------------------------------------- arguments
 
@@ -99,9 +99,9 @@ case $machine in
     *[!A-Za-z0-9._-]*) echo "preflight: --machine takes letters, digits, '.', '_' and '-'" >&2; exit 2 ;;
 esac
 
-ROOT=${BRAIN_PREFLIGHT_ROOT:-}
-os_release="$ROOT/etc/os-release"
-[ -r "$os_release" ] || os_release="$ROOT/usr/lib/os-release"
+root=${BRAIN_PREFLIGHT_ROOT:-}
+os_release="$root/etc/os-release"
+[ -r "$os_release" ] || os_release="$root/usr/lib/os-release"
 
 case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
 here=$(cd "$here" 2>/dev/null && pwd) || here=''
@@ -128,7 +128,7 @@ case $machine in ''|*[!A-Za-z0-9._-]*) machine='<name>' ;; esac
 os_id=$(osval ID); os_version=$(osval VERSION_ID)
 musl=no
 case $os_id in alpine) musl=yes ;; esac
-for _f in "$ROOT"/lib/ld-musl-*; do [ -e "$_f" ] && musl=yes; done
+for _f in "$root"/lib/ld-musl-*; do [ -e "$_f" ] && musl=yes; done
 
 pm=''
 for _p in apt-get dnf yum zypper apk pacman brew; do
@@ -158,32 +158,32 @@ line machine "$_os ($arch), package manager ${pm:-none found}, user $user, home 
 # ---------------------------------------------------------------- the tools
 
 # sh itself is here; bash runs the Claude Code hooks
-if have bash; then line ok bash; else line missing "bash: the Claude Code hooks run under it"; add_pkg bash; MISSING=1; fi
+if have bash; then line ok bash; else line missing "bash: the Claude Code hooks run under it"; add_pkg bash; missing=1; fi
 
 if have git; then
     line ok "$(git --version 2>/dev/null | sed 's/^git version /git /')"
 else
-    line missing "git: your brain and the engine are git repos"; add_pkg git; MISSING=1
+    line missing "git: your brain and the engine are git repos"; add_pkg git; missing=1
 fi
 
 py=''
 for _c in python3 python; do have "$_c" && { py=$_c; break; }; done
 if [ -z "$py" ]; then
-    line missing "python3 $PYTHON_MIN or later: the brain command's venv"; add_pkg "$(pkg python3)"
+    line missing "python3 $python_min or later: the brain command's venv"; add_pkg "$(pkg python3)"
     _v=$(pkg venv); [ -n "$_v" ] && add_pkg "$_v"
-    MISSING=1
+    missing=1
 else
     pyv=$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo 0.0)
-    if [ "$(vnum "$pyv")" -lt "$(vnum "$PYTHON_MIN")" ]; then
-        line missing "python3 $PYTHON_MIN or later: $py is $pyv (a newer one from your distribution, or uv's)"
-        MISSING=1
+    if [ "$(vnum "$pyv")" -lt "$(vnum "$python_min")" ]; then
+        line missing "python3 $python_min or later: $py is $pyv (a newer one from your distribution, or uv's)"
+        missing=1
     elif "$py" -c 'import venv, ensurepip' >/dev/null 2>&1; then
         line ok "$py $pyv (venv)"
     else
         _v=$(pkg venv)
         line missing "${_v:-venv}: $py $pyv cannot make a venv (ensurepip is missing)"
         if [ -n "$_v" ]; then add_pkg "$_v"; else add_pkg "$(pkg python3)"; fi
-        MISSING=1
+        missing=1
     fi
 fi
 
@@ -211,30 +211,29 @@ home_install() {
 pwsh_arch=''; gh_arch=''; pwsh_sum=''; gh_sum=''
 case $arch in
     x86_64|amd64)
-        gh_arch=amd64; gh_sum=$GH_SHA256_AMD64
-        if [ "$musl" = yes ]; then pwsh_arch='musl-x64'; pwsh_sum=$PWSH_SHA256_MUSL_X64
-        else pwsh_arch=x64; pwsh_sum=$PWSH_SHA256_X64; fi ;;
+        gh_arch=amd64; gh_sum=$gh_sha256_amd64
+        if [ "$musl" = yes ]; then pwsh_arch='musl-x64'; pwsh_sum=$pwsh_sha256_musl_x64
+        else pwsh_arch=x64; pwsh_sum=$pwsh_sha256_x64; fi ;;
     aarch64|arm64)
-        gh_arch=arm64; gh_sum=$GH_SHA256_ARM64
-        if [ "$musl" = no ]; then pwsh_arch=arm64; pwsh_sum=$PWSH_SHA256_ARM64; fi ;;
+        gh_arch=arm64; gh_sum=$gh_sha256_arm64
+        if [ "$musl" = no ]; then pwsh_arch=arm64; pwsh_sum=$pwsh_sha256_arm64; fi ;;
 esac
 [ "$kernel" = Linux ] || { pwsh_arch=''; gh_arch=''; }
 
 pwsh_found=''
 if have pwsh; then pwsh_found=pwsh; elif [ -x "$local_bin/pwsh" ]; then pwsh_found="$local_bin/pwsh"; fi
 if [ -n "$pwsh_found" ]; then
-    # shellcheck disable=SC2016  # $PSVersionTable is PowerShell's, not this shell's
-    line ok "pwsh $("$pwsh_found" -NoProfile -NoLogo -Command '$PSVersionTable.PSVersion.ToString()' 2>/dev/null || echo '(version not read)')"
+    line ok "pwsh $("$pwsh_found" -NoProfile -NoLogo -Command '(Get-Host).Version.ToString()' 2>/dev/null || echo '(version not read)')"
 elif [ -n "$pwsh_arch" ]; then
-    line missing "pwsh: the installer's language; PowerShell $PWSH_VERSION in your home, no sudo (below)"
-    home_install "PowerShell $PWSH_VERSION" "$home/.local/share/powershell/$PWSH_VERSION" \
-        "https://github.com/PowerShell/PowerShell/releases/download/v$PWSH_VERSION/powershell-$PWSH_VERSION-linux-$pwsh_arch.tar.gz" \
-        "powershell-$PWSH_VERSION-linux-$pwsh_arch.tar.gz" "$pwsh_sum" pwsh
-    need_fetch=yes; MISSING=1
+    line missing "pwsh: the installer's language; PowerShell $pwsh_version in your home, no sudo (below)"
+    home_install "PowerShell $pwsh_version" "$home/.local/share/powershell/$pwsh_version" \
+        "https://github.com/PowerShell/PowerShell/releases/download/v$pwsh_version/powershell-$pwsh_version-linux-$pwsh_arch.tar.gz" \
+        "powershell-$pwsh_version-linux-$pwsh_arch.tar.gz" "$pwsh_sum" pwsh
+    need_fetch=yes; missing=1
     if [ "$musl" = no ]; then
         icu=no
-        for _f in "$ROOT"/usr/lib/*/libicuuc.so.* "$ROOT"/usr/lib64/libicuuc.so.* "$ROOT"/usr/lib/libicuuc.so.* \
-                  "$ROOT"/lib/*/libicuuc.so.*; do
+        for _f in "$root"/usr/lib/*/libicuuc.so.* "$root"/usr/lib64/libicuuc.so.* "$root"/usr/lib/libicuuc.so.* \
+                  "$root"/lib/*/libicuuc.so.*; do
             [ -e "$_f" ] && { icu=yes; break; }
         done
         if [ "$icu" = no ]; then
@@ -243,7 +242,7 @@ elif [ -n "$pwsh_arch" ]; then
     fi
 else
     line missing "pwsh: the installer's language; no user-home archive for $kernel $arch here: your package manager's (docs/install.md), or the installation by hand without pwsh"
-    MISSING=1
+    missing=1
 fi
 
 gh_found=''
@@ -251,10 +250,10 @@ if have gh; then gh_found=gh; elif [ -x "$local_bin/gh" ]; then gh_found="$local
 if [ -n "$gh_found" ]; then
     line ok "$("$gh_found" --version 2>/dev/null | sed -e '1!d' -e 's/ (.*//' -e 's/ version / /')"
 elif [ -n "$gh_arch" ]; then
-    line missing "gh (optional): the GitHub login and the PRs; gh $GH_VERSION in your home, no sudo (below)"
-    home_install "gh $GH_VERSION" "$home/.local/share/gh" \
-        "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$gh_arch.tar.gz" \
-        "gh_${GH_VERSION}_linux_$gh_arch.tar.gz" "$gh_sum" "gh_${GH_VERSION}_linux_$gh_arch/bin/gh"
+    line missing "gh (optional): the GitHub login and the PRs; gh $gh_version in your home, no sudo (below)"
+    home_install "gh $gh_version" "$home/.local/share/gh" \
+        "https://github.com/cli/cli/releases/download/v$gh_version/gh_${gh_version}_linux_$gh_arch.tar.gz" \
+        "gh_${gh_version}_linux_$gh_arch.tar.gz" "$gh_sum" "gh_${gh_version}_linux_$gh_arch/bin/gh"
     need_fetch=yes
 else
     line missing "gh (optional): the GitHub login and the PRs; your package manager's gh"
@@ -262,9 +261,9 @@ fi
 
 if [ "$need_fetch" = yes ]; then
     if [ -z "$fetch" ]; then
-        line missing "curl: the user-home downloads"; add_pkg curl; fetch=curl; MISSING=1
+        line missing "curl: the user-home downloads"; add_pkg curl; fetch=curl; missing=1
     fi
-    have tar || { line missing "tar: the user-home archives"; add_pkg tar; MISSING=1; }
+    have tar || { line missing "tar: the user-home archives"; add_pkg tar; missing=1; }
     have sha256sum || line warn "no sha256sum: check the archives' sha256 another way before extracting them"
 fi
 
@@ -297,7 +296,7 @@ if [ "$linger" = yes ]; then
     line ok "lingering on: the alerts pass's user timer runs while you are logged out"
 elif [ "$linger" = no ]; then
     line todo "lingering off: in the root line (loginctl enable-linger)"
-    ROOT_EXTRA="loginctl enable-linger $(shq "$user")"
+    root_extra="loginctl enable-linger $(shq "$user")"
 elif have crontab; then
     line ok "crontab (no user systemd here: the alerts pass goes to the crontab)"
 else
@@ -309,25 +308,25 @@ fi
 # ---------------------------------------------------------------- the root line and the home installs
 
 root_line=''
-if [ -n "$ROOT_PKGS" ] || [ -n "$ROOT_EXTRA" ]; then
+if [ -n "$root_pkgs" ] || [ -n "$root_extra" ]; then
     _install=''
-    if [ -n "$ROOT_PKGS" ]; then
+    if [ -n "$root_pkgs" ]; then
         case $pm in
-            apt-get) _install="apt-get update && apt-get install -y $ROOT_PKGS" ;;
-            dnf|yum) _install="$pm install -y $ROOT_PKGS" ;;
-            zypper) _install="zypper --non-interactive install $ROOT_PKGS" ;;
-            apk) _install="apk add $ROOT_PKGS" ;;
-            pacman) _install="pacman -S --needed --noconfirm $ROOT_PKGS" ;;
+            apt-get) _install="apt-get update && apt-get install -y $root_pkgs" ;;
+            dnf|yum) _install="$pm install -y $root_pkgs" ;;
+            zypper) _install="zypper --non-interactive install $root_pkgs" ;;
+            apk) _install="apk add $root_pkgs" ;;
+            pacman) _install="pacman -S --needed --noconfirm $root_pkgs" ;;
             brew) _install='' ;;
-            *) _install="<your package manager> install $ROOT_PKGS" ;;
+            *) _install="<your package manager> install $root_pkgs" ;;
         esac
     fi
     _cmd=$_install
-    [ -n "$ROOT_EXTRA" ] && _cmd="${_cmd:+$_cmd && }$ROOT_EXTRA"
-    if [ "$pm" = brew ] && [ -n "$ROOT_PKGS" ]; then
+    [ -n "$root_extra" ] && _cmd="${_cmd:+$_cmd && }$root_extra"
+    if [ "$pm" = brew ] && [ -n "$root_pkgs" ]; then
         echo
         echo "== Homebrew (no sudo) =="
-        echo "brew install $ROOT_PKGS"
+        echo "brew install $root_pkgs"
     fi
     if [ -n "$_cmd" ]; then
         if [ "$uid" = 0 ]; then root_line="sh -c $(shq "$_cmd")"
@@ -338,10 +337,10 @@ if [ -n "$ROOT_PKGS" ] || [ -n "$ROOT_EXTRA" ]; then
         echo "$root_line"
     fi
 fi
-if [ -n "$HOME_STEPS" ]; then
+if [ -n "$home_steps" ]; then
     echo
     echo "== 2. In your home, no sudo (each archive checked against its sha256 before it is extracted) =="
-    printf '%s' "$HOME_STEPS"
+    printf '%s' "$home_steps"
 fi
 
 # ---------------------------------------------------------------- the owner's gestures
@@ -355,7 +354,7 @@ echo
 echo "== The owner's gestures, in order (yours: a password, a secret, an account or a change of ~/.claude) =="
 
 if [ -n "$root_line" ]; then
-    gesture '[todo]' "sudo: the root line above, once (system packages${ROOT_EXTRA:+, then the lingering of the alerts pass})"
+    gesture '[todo]' "sudo: the root line above, once (system packages${root_extra:+, then the lingering of the alerts pass})"
 else
     gesture '[done]' "sudo: nothing needs root here"
 fi
@@ -386,14 +385,15 @@ if [ -n "$personal" ] && [ ! -d "$personal" ]; then
     say "your brain, once the GitHub login is done: gh repo clone <owner>/<your brain> $(shq "$personal")"
 fi
 if [ ! -f "$engine_dir/packages/brain/installer/install.ps1" ]; then
-    say "the engine at its tag (docs/install.md, Linux 2): git clone --branch $(shq "$tag") $ENGINE_REPO $(shq "$engine_dir")"
+    say "the engine at its tag (docs/install.md, Linux 2): git clone --branch $(shq "$tag") $engine_repo $(shq "$engine_dir")"
 fi
 if [ -n "$personal" ]; then
     say "git -C $(shq "$engine_dir") -c gpg.ssh.allowedSignersFile=$(shq "$personal/allowed_signers") verify-tag $(shq "$tag")"
 fi
 say "$_inst            # the plan: read it"
 say "$_inst -Apply     # yours"
-say "exec \"\$SHELL\" -l && brain --version"
+say "exec bash -l    # a login shell: ~/.local/bin, which -Apply creates, on the PATH"
+say "brain --version"
 
 git_ok=no
 if have git && [ -n "$(git config --global user.name 2>/dev/null)" ] && [ -n "$(git config --global user.email 2>/dev/null)" ]; then
@@ -422,9 +422,9 @@ fi
 say "then the installer's -Apply again installs the schedule; brain schedule list shows it"
 
 echo
-if [ "$MISSING" = 0 ]; then
+if [ "$missing" = 0 ]; then
     echo "ready    nothing required is missing; the gestures above are left"
 else
     echo "missing  a required tool: the root line and the home installs above, then run this again"
 fi
-exit "$MISSING"
+exit "$missing"

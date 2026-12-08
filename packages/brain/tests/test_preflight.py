@@ -119,10 +119,10 @@ def test_the_script_is_posix_sh_with_lf_endings():
 
 
 def test_the_pins_are_a_version_and_a_sha256_each():
-    pins = dict(re.findall(r"^([A-Z_0-9]+)=(\S+)$", TEXT, re.M))
-    assert re.fullmatch(r"\d+\.\d+\.\d+", pins["PWSH_VERSION"])
-    assert re.fullmatch(r"\d+\.\d+\.\d+", pins["GH_VERSION"])
-    sums = {k: v for k, v in pins.items() if "SHA256" in k}
+    pins = dict(re.findall(r"^([a-z_0-9]+)=([0-9a-f.]+)$", TEXT, re.M))
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pins["pwsh_version"])
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pins["gh_version"])
+    sums = {k: v for k, v in pins.items() if "sha256" in k}
     assert len(sums) == 5
     for key, value in sums.items():
         assert re.fullmatch(r"[0-9a-f]{64}", value), key
