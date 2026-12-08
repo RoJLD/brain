@@ -1,4 +1,4 @@
-"""A machine that holds part of the registry (a partial machine): wi-brain-check-partial-machine,
+"""A partial machine (one with only some of the registry's projects): wi-brain-check-partial-machine,
 wi-brain-sync-partial-machine and wi-brain-refresh-missing-repo, one cause.
 
 A second machine (a server, a laptop, a container) often clones only some of the registry's projects

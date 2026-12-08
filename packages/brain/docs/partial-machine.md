@@ -1,4 +1,4 @@
-# A machine that holds part of the registry
+# A partial machine: only some of the registry's projects
 
 A brain's registry (`projects.yaml`) names every project it writes, with its root, often a sibling folder of the
 brain (`root: ../lab`), and the repos each project spans (`repos: [., ../engine]`). A second machine (a server, a

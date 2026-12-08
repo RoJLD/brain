@@ -1,4 +1,4 @@
-"""A machine that holds part of the registry (brain.partial): wi-brain-check-partial-machine,
+"""A partial machine, with only some of the registry's projects (brain.partial): wi-brain-check-partial-machine,
 wi-brain-sync-partial-machine and wi-brain-refresh-missing-repo. brain check and sync say once which projects are not
 on this machine; check sets aside an edge to an absent project's id, never a typo or an alias of the store's own node
 (check --all stays strict); sync never rewrites a graph's view from a store that does not load, and still writes the
