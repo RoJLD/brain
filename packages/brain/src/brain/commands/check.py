@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .. import docjoin, neutral, overlap, public
 from ._common import _project, _scope, _store, root_of
-from ._stores import _check_store, _each_store, _merge_marks, _registry_scope, _registry_too, check_registry
+from ._stores import (_check_store, _each_store, _merge_marks, _registry_scope, _registry_too, check_registry,
+                      say_absent)
 
 ORDER = 120   # its place in brain --help's list of commands (brain.commands)
 PHASE = "both"   # its handlers: early first, then run with the root (brain.commands)
@@ -75,6 +76,7 @@ def _cmd_check(args, root: Path) -> int:
     if args.all or len(scope) > 1:   # every project, or the projects that share this root
         rc = _each_store(args, root, sync=False, check=True, **({"scope": scope} if scope else {}))
     else:
+        say_absent(root)   # the projects not on this machine, once (brain.partial)
         rc = _check_store(args, root, _store(args, root))
         if _registry_too(args, root):   # a brain's own root: its own data too, as refresh checks it
             print("== registry")

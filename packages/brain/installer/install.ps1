@@ -56,6 +56,10 @@
                    variables reach it; one this machine installed and no longer declares is removed, a task you
                    registered by hand never is. Creating a scheduled task is your decision: the plan shows it, -Apply
                    does it. A brain command older than the subcommand only says so
+      clones       with a personal brain: brain projects --absent, the sibling clones a second machine needs and this
+                   one lacks (each project's root and each repo the registry names, relative to its folder: ../lab,
+                   ../engine); said, never cloned: clone what a session here needs (packages/brain/docs/
+                   partial-machine.md). A brain command older than the flag only says so
       stamps       with a personal brain and -Apply: brain check --public --refresh, by the engine just installed: each
                    local checkout of config.json public.repos (the registry's repos whose remote is one) checked with
                    its history and stamped again, since the push guard refuses a stamp another engine made; a HEAD
@@ -944,6 +948,34 @@ function Set-Schedules {
 }
 # --- end of the schedule step ---
 
+# --- the clones step (tests/test_partial.py runs it alone) ---
+function Show-Clones {
+    # brain projects --absent for the personal brain's registry: the sibling clones a second machine needs that this
+    # one lacks (its roots and repos, relative to the registry's folder; wi-brain-refresh-missing-repo). Said in the
+    # plan and at -Apply, never cloned, never an install failure: a command older than the flag (argparse refuses it,
+    # exit 2) only says so; another failure is said with its exit code and the command's output.
+    if (-not (Test-Path $venv_python)) {
+        "clones   the registry's roots and repos not on this machine (brain projects --absent), once the command is installed (-Apply)"
+        return
+    }
+    $ErrorActionPreference = 'Continue'
+    $out = @(& $venv_python -I -m brain --root $repo projects --absent 2>&1 |
+        ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" } })
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -eq 0) {
+        $out
+        return
+    }
+    if ($code -eq 2 -and ($out -join "`n") -match "unrecognized arguments: --absent|invalid choice: 'projects'") {
+        'clones   the installed brain command has no projects --absent yet (an older engine): brain status names the projects not found on this machine'
+        return
+    }
+    "clones   brain projects --absent failed (exit $code), the clones not listed:"
+    $out | ForEach-Object { "         $_" }
+}
+# --- end of the clones step ---
+
 # --- the stamps step (tests/test_public.py runs it alone) ---
 function Update-Stamps {
     # brain check --public --refresh by the engine just installed (wi-brain-public-stamp-refresh): each local checkout
@@ -970,6 +1002,7 @@ function Update-Stamps {
 $allow_file = Join-Path $engine_root 'src\brain\adapters\claude\allow-rules.txt'
 if ($repo) { Set-MergeDriver }
 if ($repo) { Set-Schedules }
+if ($repo) { Show-Clones }
 if ($repo -and -not $SkipCommand) { Update-Stamps }
 if ($claude_steps) { Update-Permissions }
 if ($claude_steps) { Set-ClaudeTelemetry }

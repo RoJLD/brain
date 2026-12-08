@@ -242,6 +242,14 @@ existing remote takes the same two runs, or its own bootstrap (`pwsh ./install.p
 The registry's projects whose roots are not on this machine are said `not found on this machine` by `brain status`,
 `brain alerts` and `brain health`; nothing fails.
 
+**A second machine: the sibling clones.** The registry names its projects' roots and repos relative to the brain's
+folder (`root: ../lab`, `repos: [., ../engine]`). The installer's plan lists those this machine lacks (its `clones`
+lines), as `brain projects --absent` does; clone beside the brain the ones a session here needs. A machine that holds
+part of the registry is supported: `brain check`, `sync` and `refresh` say once which projects are not on it, set aside
+an edge to their ids, never rewrite a view from a store that does not load without them, and keep the previous links
+of a repo whose checkout is absent ([packages/brain/docs/partial-machine.md](../packages/brain/docs/partial-machine.md));
+`brain check --all`, on the machine that holds them all, stays strict.
+
 ### 4. Claude Code (optional)
 
 Anthropic's installer puts `claude` in `~/.local/bin`; then the steps of the Windows section 4, with `~/my-brain`. Its
