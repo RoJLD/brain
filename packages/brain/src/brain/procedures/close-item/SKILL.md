@@ -156,6 +156,12 @@ nobody asks it again.
   keeps the worktree the shell stands in and names the `cd` out of it: run it from the main checkout. Its output
   says why anything stays; report that line instead of forcing. Without the `brain` command: `git worktree remove
   <path>` without `--force`, then `git branch -d <branch>`.
+- **The item's claim goes with the merge** (claims on: a second seat, config.json `coordination.claims`): the same
+  `brain close ... --write`, run from the main checkout once the item's close is merged and pulled, releases it, any
+  seat's, and the merger (`brain ship --run`) releases the claims of the items a merge closed. Its lines are not
+  failures to fix: `claim: kept ... still open` waits for the close to reach main (run it again then), `claim: kept
+  ... after the merge` is new work; `claim: not released` stops nothing: report it; the lease, or `brain claim <id>
+  --break` once it has run out, ends the claim.
 - **The coordinator's archive step**: right after archiving a child, the coordinator runs `brain [--project P] tidy
   --apply` on each repo the child worked in (its `--all` when they span projects): the child's own worktree, leased
   until its archive, goes then; it keeps a worktree holding files git ignores (a `.env`, local data), names them and

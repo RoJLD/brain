@@ -80,6 +80,7 @@ store of its own linked by `<project>:<id>` references). The catalogue holds the
 | `fleet` | Host, Profile | written |
 | `rules` | Rule | written |
 | `delivery` | Plugin, Skill, Hook, McpServer | written |
+| `tech` | Technology, ResearchQuestion, WatchSignal (a limit is an Assumption) | written (`brain tech add\|limit`; the rings view by `brain sync`, `packages/brain/docs/tech.md`) |
 
 Each layer file carries `name`, `version`, `title`, `requires` (the layers it needs), `mode` (`written`, `generated`
 with its `generator`, `projected`), `node_types` (each with a line that says what it is), `edge_types` (each with the

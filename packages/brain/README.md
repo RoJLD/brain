@@ -900,7 +900,8 @@ the PR's title or body names with a status (`feat-x: have`, or a feature's `publ
 sync-prs` sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
 checked (a fragment of the PR named after the item, `<ID>.md` or `<ID>-<section>.md`: none is said, never refused);
 each milestone the item is `part_of` that it leaves with no open member, listed with its trigger (reaching it stays a
-judgement: `brain item set MS status=reached`); then `brain tidy`'s plan of the PR's repo narrowed to its head branch
+judgement: `brain item set MS status=reached`); the item's claim released when claims are on (« The release on
+merge » below); then `brain tidy`'s plan of the PR's repo narrowed to its head branch
 and the worktrees on it, where the PR's merge stands for tidy's 24-hour idle rule: a worktree made with `git worktree
 add` that no session of the desktop app knows goes at once, and the head branch counts as merged when its tip is on
 the head commit the PR merged (`headRefOid`: a squash or rebase merge leaves no ancestry). Never an unmerged branch or
@@ -1399,7 +1400,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   targeted tests (`--strict`). A caught-up head is a new head, gated like any other: the public check's stamp before
   its push for a public repo, its CI awaited (none for a no-CI repo), the merge gate again with nothing waived (its
   review carried only when
-  it is git's own merge of main into the reviewed head). Then `gh pr merge --match-head-commit` and the PR read back.
+  it is git's own merge of main into the reviewed head). Then `gh pr merge --match-head-commit` and the PR read back,
+  and, with claims on, the claims of the items its merge closed released (« The release on merge »).
   A PR that fails is marked with its reason and the next goes on; every `--batch N` PRs merged per repo and base (5),
   the full suite runs once, a confirmed bisection names the culprit when it fails, and the base's PRs wait until
   `brain ship --run --force`. `brain ship --list [--json]` shows the queue, `brain ship --run --dry-run` the plan.
@@ -1580,6 +1582,21 @@ What each finished item teaches is a node of the graph, so it can be found, coun
   friction per item by week. **`brain lesson rules`**: the iron rules (`Σ-NAME`) cited in each registered repo's
   Markdown, read only. **`brain lint lessons`**: the lessons a script could check (guard candidates) and those that
   should say why not.
+
+## Technologies
+
+The technical choices a project's bricks rest on are nodes of its graph once its store takes the `tech` layer
+(`research_graph --store notes/graph layers add tech --write`), at zero token ([`docs/tech.md`](docs/tech.md)):
+
+- **`brain tech add tech-ID`**: a Technology node with its ring (adopt, trial, assess, hold, superseded), its
+  kind, licence, vendor, locality, switching cost, modules and aliases, and its edges: the ADR that chose it, what
+  uses it, what it needs, the choice it is an alternative to (why not now, what would reopen it). Every target is
+  checked before anything is written. **`brain tech limit TECH`**: a ceiling, an Assumption the premises' evaluator
+  reads (watchable, or checkable with a `v1:` check).
+- **`brain tech why|alternatives|deps|dependents TECH`**: why it was chosen (its ADRs, limits, users), its
+  alternatives (why not now, the trigger, the bench, what blocks them), what it needs and what needs it.
+- **`brain tech rings [--module M] [--expertise E]`** (bare `brain tech` too): the technologies by ring. `brain sync`
+  writes the view `tech_rings.md` beside the store's board, and `brain check` names it when stale.
 
 ## The rules across their sources
 
@@ -2029,8 +2046,29 @@ read-only, show the plan degraded with one line that says why; `brain brief`, wh
 seen. `brain next --json` and `brain wave plan --json` carry `claims` (`mode`, `why`, `state`: off, read or
 unreadable, `remote`, `read_at`, `error`, `held`, `stale`, `mine`); `brain next`'s waves a `claimed` group and its rows
 a `claim`; `brain wave plan`'s `claimed_after`; `brain brief --json` a `claim` (`read_at`, `mark`). With claims off
-nothing is read and their text is unchanged (the `--json` keys are there, empty or off). The release on merge
-(close-item, the merger) is wi-brain-claims-release-on-merge's.
+nothing is read and their text is unchanged (the `--json` keys are there, empty or off).
+
+**The release on merge** (`brain.claims.on_merge`, wi-brain-claims-release-on-merge; spec-brain-multi-seat § 3.2). A
+claim left after its item was closed would hold the item until its lease runs out (6 h): the two closing paths take it
+down once the item is closed (`done` or `dropped`) on main, the merge that closed it as the proof, so it is any seat's
+and whatever its lease, each deleted from the sha it holds (a compare-and-swap, like `--release`; a claim its seat
+renewed meanwhile is tried once more from its new sha). `brain close ID --pr "repo #N" --write` releases the claim of
+ID when ID is closed on the planning repo's `origin` default branch as last fetched (a close still in its own PR keeps
+the claim: run `brain close` again once that PR is merged and pulled, as close-item's step 5 does from the main
+checkout); its plan, without `--write`, lists it; the step comes after the journal's line and before tidy. The
+merger (`brain ship --run`), after `gh pr merge`, releases in a repo that holds a registered project's graph store
+(the planning repo) the project's claims whose item the merge closed (closed in the merge commit's graph, open in
+its first parent's), so a merge that closes nothing (an engine PR, a coordinator's batch, a lot's early PR) releases
+nothing, and an item closed long before keeps a claim taken since. Kept, each said with why (`claim: kept ...`): an
+item not closed there, a claim taken after the merge (its `at`, the claiming machine's clock, later
+than the PR's `mergedAt`; the merger's own clock after the merge when gh gives none), one whose time cannot be read,
+one written by a newer engine (`claim/v2`), one that moved otherwise. Only the claims on `origin` are released
+(`brain claim`'s default, the remote the planner reads). Claims on or off is each machine's (`coordination.claims`,
+else its own seats): a machine with claims off, or on an older engine, releases nothing and says nothing, so set
+`coordination.claims` on every machine once two seats share a brain. A store in no git checkout or whose remote is
+public says nothing either (no claim lives there); a remote or a graph that cannot be read is one line (`claim: not
+released (...)`) and stops neither the close nor the merge: the lease, or `brain claim ITEM --break` once it has run
+out, ends the claim then.
 
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
