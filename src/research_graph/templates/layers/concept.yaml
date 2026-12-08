@@ -1,0 +1,100 @@
+# A layer of the catalogue (research_graph layers); docs: README.md, « Graph templates ».
+# The concept layer: the domain-neutral ideas a system embodies (Concept), the concrete realisations of them that are
+# compared (Mechanism: artificial, biological, mathematical or physical), and the analogies between mechanisms with
+# their strength, their variable mapping and where they break. A Concept is what an analogy is about, a Mechanism what
+# is compared: « a mechanism analogous to a concept » cannot be written. A Technology or a CodeRef implements a
+# Mechanism (the bridge to the tech and code layers); it never becomes one.
+# The rules on an edge's props (edge_props) are this layer's: research_graph check refuses an analogous_to without its
+# strength, a strength outside formal, functional and metaphor, and a formal one without its mapping; brain item link
+# refuses to write them.
+# Edge names shared with other layers (uses, tests) declare no pairs here: their endpoints stay those of the layers
+# that own them. The research layer's Paper is not required: defined_in reaches any node (a paper, a source).
+name: concept
+version: 1
+title: "The concepts: the ideas a system embodies, the mechanisms that realise them and the analogies between
+  mechanisms, with their strength, mapping and limits"
+mode: written
+node_types:
+  Concept: "a domain-neutral idea (recurrence, gating, continuous-time state, credit assignment...): props definition,
+    domain (computation, dynamics, learning, biology, control...), formal (an equation, or none)"
+  Mechanism: "a concrete realisation of one or more concepts (an LSTM cell, a neural ODE, a membrane, a learning
+    rule): props kind (artificial, biological, mathematical, physical), equation, source, scale"
+edge_types:
+  realizes:
+    - {from: [Mechanism], to: [Concept], why: "a mechanism -> a concept it realises (prop degree: full, partial)"}
+  analogous_to:
+    - {from: [Mechanism], to: [Mechanism], why: "a mechanism -> one it is analogous to (props strength: formal,
+        functional or metaphor; mapping: which variable is which; breaks_at: where it stops holding)"}
+  special_case_of:
+    - {from: [Mechanism], to: [Mechanism], why: "a mechanism -> the more general one it is a case of (prop
+        condition)"}
+  derived_from:
+    - {from: [Mechanism], to: [Mechanism], why: "a mechanism -> the one it was derived from, its genealogy (props
+        year, paper)"}
+  requires:
+    - {from: [Concept], to: [Concept], why: "a concept -> one it cannot hold without"}
+  enables:
+    - {from: [Concept], to: [Concept], why: "a concept -> one it makes possible"}
+  implements:
+    - {from: [Technology, CodeRef], to: [Mechanism], why: "a technology or a code ref -> the mechanism it implements"}
+  instance_of:
+    - {from: [Process], to: [Concept], why: "a process (a domain layer's type) -> the concept it is an instance of"}
+  defined_in:
+    - {from: [Concept, Mechanism], to: "*", why: "a concept or a mechanism -> where it is defined (a paper, a
+        source)"}
+  uses: {why: "a module of the system -> a mechanism it uses (the domain layer names its module type)"}
+  tests: {why: "an experiment or a record -> the concept or mechanism it tests"}
+edge_props:
+  analogous_to:
+    required: [strength]
+    values: {strength: [formal, functional, metaphor]}
+    required_if: {strength: {formal: [mapping]}}
+  realizes:
+    values: {degree: [full, partial]}
+statuses: [proposed, active, retired]
+status_by_type:
+  Concept: [proposed, active, retired]
+  Mechanism: [proposed, active, retired]
+required_props:
+  Concept: [definition]
+  Mechanism: [kind]
+ids: {Concept: "concept-<slug> (frozen; its other names are aliases)", Mechanism: "mech-<slug> (frozen; its other
+      names are aliases)"}
+commands: ["brain item add --type Concept|Mechanism", "brain item link MECH realizes CONCEPT --prop degree=full",
+           "brain item link MECH analogous_to MECH --prop strength=formal --prop mapping=... --prop breaks_at=..."]
+views: []
+checks: ["an analogous_to without strength, with a strength outside formal, functional and metaphor, or formal
+         without mapping (edge_props)", "a realizes whose degree is neither full nor partial (edge_props)",
+         "a Concept without definition, a Mechanism without kind (required props)", "an edge of this layer outside
+         its endpoints (a mechanism analogous to a concept)"]
+projection: {gitnexus: research-graph, colors: {Concept: "#f59e0b", Mechanism: "#84cc16"}}
+lifecycle: {typologies: [research, ai-ml], proposed_at: [explore, build]}
+examples:
+  nodes:
+    - {id: example-concept-gating, type: Concept, status: active, title: "Gating",
+       props: {definition: "a learned signal that scales what passes through a unit", domain: computation}}
+    - {id: example-concept-long-memory, type: Concept, status: active, title: "Long memory",
+       props: {definition: "information kept over many steps", domain: computation}}
+    - {id: example-concept-continuous-state, type: Concept, status: active, title: "Continuous-time state",
+       props: {definition: "a state that evolves in continuous time", domain: dynamics, formal: "dh/dt = f(h, x)"}}
+    - {id: example-mech-lstm-forget-gate, type: Mechanism, status: active, title: "An LSTM's forget gate",
+       props: {kind: artificial, equation: "f = sigmoid(W [h, x] + b)"}}
+    - {id: example-mech-gru-update-gate, type: Mechanism, status: active, title: "A GRU's update gate",
+       props: {kind: artificial}}
+    - {id: example-mech-neuromodulation, type: Mechanism, status: active, title: "Neuromodulated synaptic gain",
+       props: {kind: biological}}
+    - {id: example-mech-rnn-step, type: Mechanism, status: active, title: "A residual recurrent step",
+       props: {kind: artificial, equation: "h' = h + dt * f(h, x)"}}
+    - {id: example-mech-euler-ode, type: Mechanism, status: active, title: "An ODE's explicit Euler step",
+       props: {kind: mathematical, equation: "h(t + dt) = h(t) + dt * f(h(t), x(t))"}}
+  edges:
+    - {from: example-mech-lstm-forget-gate, to: example-concept-gating, type: realizes, props: {degree: full}}
+    - {from: example-mech-neuromodulation, to: example-concept-gating, type: realizes, props: {degree: partial}}
+    - {from: example-mech-euler-ode, to: example-concept-continuous-state, type: realizes, props: {degree: full}}
+    - {from: example-concept-gating, to: example-concept-long-memory, type: enables}
+    - {from: example-mech-lstm-forget-gate, to: example-mech-neuromodulation, type: analogous_to,
+       props: {strength: functional, breaks_at: "no spikes; the gate is learned by gradient, the gain is not"}}
+    - {from: example-mech-rnn-step, to: example-mech-euler-ode, type: analogous_to,
+       props: {strength: formal, mapping: "hidden state = h(t); the step = dt", breaks_at: "a gated step"}}
+    - {from: example-mech-gru-update-gate, to: example-mech-lstm-forget-gate, type: derived_from,
+       props: {year: 2014}}
