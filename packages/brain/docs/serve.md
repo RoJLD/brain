@@ -106,15 +106,17 @@ and a stale page after a token rotation.
   `/v1/health`, as `Authorization: Bearer`, compared in constant time. The file is read on each request, so a rotation
   revokes the old token at once and a deleted token refuses everything. The server refuses to start without it.
 - **Read only.** GET and HEAD only. The answers carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
-- **Bounded.** A request body is at most 1 MB, a query at most 2000 characters with 64 fields, and a connection silent
-  for 30 s is closed.
+- **Bounded.** A request body is at most 1 MB, a query at most 2000 characters with 64 fields, a body sent in chunks
+  is refused (400), and a connection silent for 30 s is closed.
 - **Secret scan.** Every answer passes `brain.secretscan`: a line with a key's shape is dropped and counted in
   `redacted`. No secret is an endpoint: the vault, the keystore and config.json's secrets are not served.
 - **The personal sphere.** A project under the scope tree's sphere `personal` (the engine's default sphere id), or with
   a class floor of confidential or stricter, is refused (403 `personal_sphere`). Its structure view (counts of items by
   status, milestones reached, decisions waiting; no title, text or id) is a later slice
   (`wi-brain-api-personal-structure`). Until then `/v1/projects` shows its id and `personal: true` only, and `all=1`
-  leaves it out. `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.
+  leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
+  answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one.
+  `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.
 
 `brain health ipc` probes the default port: something answering there must refuse a GET without the token with 401.
 A server started on another port, as the bridge's child may be, is not probed.
@@ -123,7 +125,8 @@ A server started on another port, as the bridge's child may be, is not probed.
 
 Each project's state is the signature of the files its reads depend on, by size and modification time:
 
-- its stores' YAML;
+- its stores' YAML, and the registry's other stores (a graph loads the nodes of theirs its edges name);
+- the registry, the scope tree and config.json;
 - `records/ddr/`;
 - `notes/*.md` and its journals;
 - `docs/specs/`;
@@ -133,7 +136,8 @@ Each project's state is the signature of the files its reads depend on, by size 
 A request looks at the signature (a directory listing, milliseconds) and serves the kept answer when nothing moved.
 A change drops the project's answers and its loaded graphs (`brain.reads.memoized`), and the next read loads the
 store once for every filter. A background look every `--watch` seconds remakes the last 32 answers asked of a changed
-project before anyone asks again. A new day drops every answer, since the queue's ranks age.
+project before anyone asks again. A new day drops every answer, since the queue's ranks age. A project keeps its last
+64 answers (the oldest dropped first), so a search box that asks many does not grow the process.
 
 One read computes at a time, because the research_graph engine redirects the process's stdout while it runs. A kept
 answer is served without waiting.

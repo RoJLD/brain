@@ -62,6 +62,7 @@ MAX_QUERY = 2_000              # characters of a query string
 SOCKET_TIMEOUT = 30.0          # seconds a connection may stay silent
 WATCH_S = 2.0                  # seconds between two looks at the watched files (the cockpit's re-read)
 HOT_MAX = 32                   # answers read again after a change, before anyone asks (the last ones asked)
+ANSWERS_MAX = 64               # answers kept per project (the oldest dropped first): a search box asks many
 PERSONAL_SPHERE = "personal"   # the scope tree's sphere of a person's own life (brain.scopes.DEFAULT_SPHERES)
 CONFIDENTIAL = "confidential"  # a class floor this strict or stricter is refused like the personal sphere
 FETCH_SITES = ("same-origin", "none")
@@ -221,17 +222,19 @@ def _scan(d: Path, pattern: re.Pattern, recurse: bool, out: list) -> None:
 
 YAML = re.compile(r"\.ya?ml$")
 MD = re.compile(r"\.md$")
-ANY = re.compile(r".")
 
 
-def watched(p) -> list[tuple[str, int, int]]:
-    """What a project's reads depend on: its stores (every YAML, the module registry and waves included), its DDRs,
-    its notes and specs (the logs, the journals, the specs' questions), its last forecast and the owner's queue order
-    (BRAIN_HOME). Sorted: the signature a change is told by."""
+def watched(p, others=(), files=()) -> list[tuple[str, int, int]]:
+    """What a project's reads depend on: its stores (every YAML, the module registry and waves included), the
+    registry's other stores (``others``: a graph loads the nodes of theirs its edges name), its DDRs, its notes and
+    specs (the logs, the journals, the specs' questions), its last forecast, the owner's queue order (BRAIN_HOME) and
+    ``files`` (the registry, the scope tree, config.json). Sorted: the signature a change is told by."""
     from . import forecast, paths
     out: list = []
-    for s in p.stores:
+    for s in [*p.stores, *others]:
         _scan(s, YAML, True, out)
+    for f in files:
+        _scan(Path(f).parent, re.compile("^" + re.escape(Path(f).name) + "$"), False, out)
     _scan(p.root / "records" / "ddr", YAML, False, out)
     _scan(p.root / "notes", MD, False, out)
     _scan(p.root / "docs" / "specs", MD, True, out)
@@ -276,6 +279,23 @@ class Reader:
         from . import scopes
         return scopes.load(self.root)
 
+    def inputs(self) -> tuple[list[Path], list[Path]]:
+        """(every store of the registry, the registry's, the scope tree's and config.json's files): what every
+        project's reads also depend on."""
+        from . import config, projects, scopes
+        reg = self.registry()
+        cfg = config.load(self.root)
+        files = [f for f in (projects.registry_file(self.root), cfg.file, scopes.scopes_file(cfg)) if f]
+        return [s for q in reg.values() for s in q.stores], files
+
+    def private_ids(self) -> set[str]:
+        """The ids the stores of the personal sphere's projects hold: never in an answer, even as another store's
+        foreign node (a cross-store edge) or an alias (FE-3)."""
+        from . import crossstore
+        tree = self.tree()
+        return {nid for n, q in self.registry().items() if personal(n, tree) for s in q.stores
+                for nid in crossstore._ids(s)}
+
     def default(self) -> str:
         from . import resume
         p = resume.project_for(self.root)
@@ -305,7 +325,8 @@ class Reader:
     # the watch
     def refresh(self, name: str, p) -> Cached:
         """The project's state, its answers dropped when a watched file changed (or the day did: a rank ages)."""
-        files = watched(p)
+        others, extra = self.inputs()
+        files = watched(p, [s for s in others if s not in p.stores], extra)
         sig = tuple(files)
         today = date.today()
         with self.state_lock:
@@ -356,7 +377,10 @@ class Reader:
             body = make()
         with self.state_lock:
             holder = self._holder(owner, states)
+            holder.answers.pop(key, None)
             holder.answers[key] = (tuple(c.sig for _, _, c in states), body)
+            while len(holder.answers) > ANSWERS_MAX:   # the oldest first (a dict keeps its insertion order)
+                holder.answers.pop(next(iter(holder.answers)))
             holder.hot = [key, *[k for k in holder.hot if k != key]][:HOT_MAX]
         return body
 
@@ -385,6 +409,9 @@ class Reader:
     def _one(self, endpoint: str, nid: str, got: dict, p, c: Cached) -> bytes:
         from . import decisions, queue, reads
         stores = [s for s in p.stores if (s / "schema.yaml").is_file()]
+        private = self.private_ids()
+        if endpoint == "/v1/items/{id}" and nid in private:
+            raise ApiError(404, f"no such node in {p.name}")
         with reads.memoized(c.memo):
             try:
                 if endpoint == "/v1/items":
@@ -393,6 +420,7 @@ class Reader:
                     rows: list = []
                     for store in stores:
                         rows += reads.items(p.root, store, **f)
+                    rows = [r for r in rows if r.get("id") not in private]   # a foreign node of the personal sphere
                     data = rows[:limit] if limit else rows
                 elif endpoint == "/v1/items/{id}":
                     try:
@@ -401,6 +429,8 @@ class Reader:
                         if "no such node" in str(exc):
                             raise ApiError(404, f"no such node in {p.name}") from None   # the id not echoed
                         raise
+                    if detail.get("id") in private:   # an alias that answered to a personal node
+                        raise ApiError(404, f"no such node in {p.name}")
                     data = {**detail, "history": None}
                 elif endpoint == "/v1/queue":
                     data = queue.build(p, transcripts=False)
@@ -408,7 +438,7 @@ class Reader:
                     data = decisions.pending(p, decisions.KINDS)
             except reads.ReadError as exc:
                 raise ApiError(500, str(exc), "read_failed") from None
-        return _dump(envelope(data, p.name, c.newest))
+        return _dump(envelope(scrub(data, private), p.name, c.newest))
 
     def _all(self, endpoint: str, targets: list, states) -> bytes:
         from . import decisions, queue
@@ -417,7 +447,7 @@ class Reader:
         else:
             data = [decisions.pending(p, decisions.KINDS) for p in targets]
         newest = max((c.newest for _, _, c in states if c.newest is not None), default=None)
-        return _dump(envelope(data, None, newest))
+        return _dump(envelope(scrub(data, self.private_ids()), None, newest))
 
     def watch_once(self) -> int:
         """One look at the projects already read: those whose files changed get their last-asked answers again
@@ -450,6 +480,25 @@ class Reader:
                 except Exception:   # noqa: BLE001 - a request will say why
                     continue
         return made
+
+
+def _names(value, ids: set[str]) -> bool:
+    """Whether ``value`` is one of ``ids``, or a mapping whose own values name one (a row, an edge, a neighbour)."""
+    if isinstance(value, str):
+        return value in ids
+    return isinstance(value, dict) and any(isinstance(v, str) and v in ids for v in value.values())
+
+
+def scrub(obj, ids: set[str]):
+    """``obj`` without what names a node of ``ids``: a list loses such an element, a mapping such a value (None in its
+    place) or key, at every depth. The personal sphere's nodes reach a graph as another store's foreign nodes."""
+    if not ids:
+        return obj
+    if isinstance(obj, list):
+        return [scrub(v, ids) for v in obj if not _names(v, ids)]
+    if isinstance(obj, dict):
+        return {k: None if isinstance(v, str) and v in ids else scrub(v, ids) for k, v in obj.items() if k not in ids}
+    return obj
 
 
 def _dump(obj) -> bytes:
@@ -506,6 +555,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not ipcauth.is_loopback(ipcauth.host_of(self.headers.get("Host"))) or \
                 not ipcauth.origin_ok(self.headers.get("Origin")):
             raise ApiError(403, "only a loopback Host and Origin are served")
+        if self.headers.get("Transfer-Encoding"):   # a body this server would not read: refused, the connection closed
+            raise ApiError(400, "a request body in chunks is refused")
         site = self.headers.get("Sec-Fetch-Site")
         if site is not None and site.strip().lower() not in FETCH_SITES:
             raise ApiError(403, "a cross-site request is refused (Sec-Fetch-Site)")

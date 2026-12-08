@@ -29,10 +29,13 @@ def brain(tmp_path, monkeypatch, store):
     """A registry of three projects: alpha (the server's own, the store fixture's root), life (under the scope tree's
     sphere personal) and vault (a class floor of confidential), each with a store."""
     root = store.parent.parent
-    for name in ("life", "vault"):
-        shutil.copytree(store, tmp_path / name / "notes" / "graph")
-    with open(tmp_path / "life" / "notes" / "graph" / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
-        fh.write(f"- {{id: {LIFE_ITEM}, type: WorkItem, status: todo, title: \"{LIFE_TITLE}\"}}\n")
+    for name, nid, title in (("life", LIFE_ITEM, LIFE_TITLE), ("vault", "wi-vault-key", "Rotate the vault key")):
+        s = tmp_path / name / "notes" / "graph"   # ids unique across the registry, as brain check holds them
+        shutil.copytree(store, s)
+        for f in (s / "nodes" / "_generated_decisions.yaml", s / "edges" / "work.yaml"):
+            f.write_text("", encoding="utf-8")
+        (s / "nodes" / "work.yaml").write_text(f"- {{id: {nid}, type: WorkItem, status: todo, title: \"{title}\"}}\n",
+                                               encoding="utf-8")
     (root / "config.json").write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}}), encoding="utf-8")
     (root / "projects.yaml").write_text(
         "alpha: {root: ., title: The alpha project}\n"
@@ -263,6 +266,62 @@ def test_the_watch_makes_the_last_answers_again_after_a_change(httpd, store):
     assert reader.watch_once() == 1
     key = next(iter(reader.cache["alpha"].answers))
     assert b"wi-four" in reader.cache["alpha"].answers[key][1]       # made before anyone asked
+
+
+def _touch(f: Path) -> None:
+    st = f.stat()
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+
+
+def _link(store: Path, src: str, dst: str) -> None:
+    with open(store / "edges" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write(f"- {{from: {src}, to: {dst}, type: depends_on}}\n")
+    _touch(store / "edges" / "work.yaml")
+
+
+def test_a_personal_node_named_by_another_store_s_edge_never_crosses(httpd, store):
+    """A cross-store edge loads the personal store's node as a foreign node of this graph: it is left out of the rows,
+    the item's edges, the queue and the lists, and is no item of this project (FE-3)."""
+    _link(store, "wi-one", LIFE_ITEM)
+    bodies = [json.dumps(_get(httpd, path)[1]) for path in
+              ("/v1/items", "/v1/items?all=1", f"/v1/items?text={LIFE_ITEM}", "/v1/items/wi-one", "/v1/queue",
+               "/v1/decisions/pending", "/v1/queue?all=1", "/v1/decisions/pending?all=1")]
+    assert all(LIFE_ITEM not in b and LIFE_TITLE not in b for b in bodies)
+    status, doc, _ = _get(httpd, f"/v1/items/{LIFE_ITEM}")
+    assert status == 404 and LIFE_ITEM not in json.dumps(doc)
+    assert _get(httpd, "/v1/items/wi-one")[0] == 200
+
+
+def test_another_store_s_change_or_the_registry_s_drops_the_kept_answers(httpd, brain, store, tmp_path):
+    beta = tmp_path / "beta" / "notes" / "graph"
+    beta.mkdir(parents=True)
+    for f in ("schema.yaml", "edges.yaml"):
+        shutil.copy(store / f, beta / f)
+    (beta / "nodes").mkdir()
+    (beta / "edges").mkdir()
+    (beta / "nodes" / "work.yaml").write_text("- {id: wi-beta, type: WorkItem, status: todo, title: \"Beta old\"}\n",
+                                              encoding="utf-8")
+    reg = brain / "projects.yaml"
+    reg.write_text(reg.read_text(encoding="utf-8") + "beta: {root: ../beta}\n", encoding="utf-8")
+    _link(store, "wi-one", "wi-beta")
+    assert "Beta old" in json.dumps(_get(httpd, "/v1/items/wi-one")[1])
+    work = beta / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("Beta old", "Beta new"), encoding="utf-8")
+    _touch(work)
+    shown = json.dumps(_get(httpd, "/v1/items/wi-one")[1])
+    assert "Beta new" in shown and "Beta old" not in shown            # the foreign node read again
+
+
+def test_the_kept_answers_are_bounded_and_a_chunked_body_is_refused(httpd, monkeypatch):
+    monkeypatch.setattr(readapi, "ANSWERS_MAX", 2)
+    for text in ("first", "second", "third"):
+        assert _get(httpd, f"/v1/items?text={text}")[0] == 200
+    assert [dict(k[2]).get("text") for k in httpd.reader.cache["alpha"].answers] == [("second",), ("third",)]
+    with socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=30) as sock:
+        sock.sendall(f"GET /v1/items HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {ipcauth.read()}\r\n"
+                     "Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n".encode())
+        answer = sock.recv(4096)
+        assert answer.startswith(b"HTTP/1.1 400 ") and b"Connection: close" in answer
 
 
 # --- the command, the contract and the health check -------------------------------------------------------------------
