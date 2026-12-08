@@ -131,6 +131,10 @@ def test_rings_by_ring_module_and_expertise(lab, capsys):
     assert brain("tech", "rings", "--expertise", "graphs") == 0
     out = capsys.readouterr().out
     assert "1 technology" in out and "tech-store" in out
+    assert brain("tech", "--json", "why", "tech-store") == 0   # the parent's --json reaches the subcommand
+    assert json.loads(capsys.readouterr().out)["id"] == "tech-store"
+    graph.set_item(store, "tech-store", ["props.modules=B5, C2"])   # a string of modules separated by commas
+    assert [r["id"] for r in techgraph.rings(store, module="C2")["rings"]["adopt"]] == ["tech-store"]
     graph.set_item(store, "tech-pyyaml", ["props.ring=dormant"])   # a ring a later engine may know: kept, shown other
     assert list(techgraph.rings(store)["rings"]) == ["adopt", "assess", "other"]
 

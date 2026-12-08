@@ -97,7 +97,7 @@ def _rings(args, root: Path, store: Path) -> int:
 def _read(sub, name: str, help_: str) -> None:
     p = sub.add_parser(name, help=help_)
     p.add_argument("tech", help="the technology: its id or an alias")
-    p.add_argument("--json", action="store_true", help="stable keys")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys")
 
 
 def register(sub, ctx) -> None:

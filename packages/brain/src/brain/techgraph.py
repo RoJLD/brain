@@ -95,10 +95,12 @@ def _props(node: dict) -> dict:
 
 
 def _list(value) -> list[str]:
-    """A prop that is a list or one value (``modules: A1`` or ``[A1, D12]``), as strings."""
+    """A prop that is a list or a string of values separated by commas (``modules: A1, D12`` or ``[A1, D12]``)."""
     if value in (None, ""):
         return []
-    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    return [v.strip() for v in str(value).split(",") if v.strip()]
 
 
 def shown(field: str, value) -> str:
