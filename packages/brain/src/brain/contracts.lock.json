@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "d9cae8baac20b3d4",
+   "digest": "b82a849d2e28d960",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -121,6 +121,8 @@
     "formats check": "--all --format --fresh --json --project --timeout",
     "formats list": "--all --json --project",
     "gate": "--base --fail-fast --json --logs --project --python --repo-dir --skip --store --strict -n",
+    "graph": "",
+    "graph export": "--ceiling --format --hops --out --project --select --store",
     "graphs": "--all --json --project",
     "handover": "",
     "handover check": "--id --json --project --successor",
@@ -389,6 +391,50 @@
    "schema": "schemas/focus.schema.json",
    "v": 1,
    "where": "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"
+  },
+  "graph-jsonld": {
+   "digest": "3c397e5c9fa6cae7",
+   "kind": "format",
+   "schema": "",
+   "surface": {
+    "aliases": "aliases",
+    "edge_iris": {
+     "broader": "skos:broader",
+     "produced_by": "prov:wasGeneratedBy"
+    },
+    "fields": {
+     "anchor": "brain:anchor",
+     "level": "brain:level",
+     "repo": "brain:repo",
+     "status": "brain:status",
+     "title": "schema:name"
+    },
+    "format": "brain-graph-jsonld",
+    "header": "brain:GraphExport",
+    "prefixes": {
+     "brain": "urn:brain:",
+     "node": "urn:brain:node:",
+     "prop": "urn:brain:prop:",
+     "prov": "http://www.w3.org/ns/prov#",
+     "schema": "https://schema.org/",
+     "skos": "http://www.w3.org/2004/02/skos/core#"
+    },
+    "type_classes": {
+     "ADR": "prov:Entity",
+     "Action": "prov:Activity",
+     "DDR": "prov:Entity",
+     "Doc": "schema:CreativeWork",
+     "Paper": "schema:CreativeWork",
+     "Run": "prov:Activity",
+     "Runbook": "schema:CreativeWork",
+     "SDR": "prov:Entity",
+     "Session": "prov:Activity",
+     "Spec": "schema:CreativeWork",
+     "Verdict": "prov:Entity"
+    }
+   },
+   "v": 1,
+   "where": "brain graph export --format jsonld's document (brain-graph-jsonld, its header's brain:v)"
   },
   "graph-layers": {
    "digest": "e69658c67ef75af1",
