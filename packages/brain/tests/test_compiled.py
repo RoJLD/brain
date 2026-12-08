@@ -399,10 +399,10 @@ def test_inject_level_prints_its_level_for_the_folders_project(ada, brain_home, 
     assert _hook("inject-level.sh", ["SessionStart", "machine"], env) is None
     _on(ada)
 
-    def event(folder):   # Claude Code's own spelling of the folder, JSON-escaped (E:\\x)
+    def event(folder):   # Claude Code's own spelling of the folder, JSON-escaped (E:\\x on Windows, /x elsewhere)
         return json.dumps({"session_id": "s-1", "cwd": str(folder)})
 
-    assert "\\\\" in event(tmp_path)
+    assert json.loads(event(tmp_path))["cwd"] == str(tmp_path)
     assert _hook("inject-level.sh", ["SessionStart", "project"], env, stdin=event(tmp_path / "alpha" / "src")) == \
         "- Alpha's local rule.\n"
     assert _hook("inject-level.sh", ["SessionStart", "project"], env, stdin=event(tmp_path / "alphabet")) is None
