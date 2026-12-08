@@ -349,10 +349,12 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "catalogue": [], "reference": found(root, "docs/reference.yaml"),
             "modules": found(root, "notes/graph/modules.yaml"), "notes": [],
             "personas": found(root, "notes/graph/personas.yaml"),
-            "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": []}
+            "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
+            "brain-api": []}
 
 
-NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample")
+NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample",
+              "brain-api")   # brain-api: what brain serve answers, never a file
 
 
 def formats() -> list[tuple[str, int]]:

@@ -8,6 +8,8 @@ What it checks, each on its own line (``ipc OK``, ``ipc OFF``, ``ipc warning``, 
 - **the MCP server** (brain mcp serve --http, 127.0.0.1:8791 unless ``ipc.mcp_port``): when something answers there,
   a request without the token must get 401; one that is served is a FAIL. Nothing answering: OFF (a connection
   bounded to 0.3 s first); another program answering while the machine has no token: OFF, no MCP server can run.
+- **the read server** (brain serve, brain.readapi, on its default port 127.0.0.1:8792; one started on another port,
+  as the hub page's bridge may, is not probed): the same, with a GET of ``/v1/items`` without the token.
 - **the containers** of the Brain's Compose projects (``brain-sovereign``, ``brain-mcp``) and of the code index
   (each stack's ``index.container``), when Docker answers: a port published on an address that is not loopback is a
   FAIL; a container that runs as root is a warning (an image the Brain does not build may need it: Qdrant's does).
@@ -42,6 +44,7 @@ from . import ipcauth
 CHECK = "ipc"
 PROJECTS = ("brain-sovereign", "brain-mcp")      # the Compose projects of the Brain's own services
 DEFAULT_MCP_PORT = 8791
+DEFAULT_SERVE_PORT = 8792                         # brain serve's (brain.readapi.DEFAULT_PORT)
 TOKEN_SERVICES = ("otel-collector",)              # what config.json ipc.require_token may name (brain.bundles)
 DOCKER_TIMEOUT = 15.0
 PROBE_TIMEOUT = 2.0
@@ -89,21 +92,32 @@ def probe_mcp(port: int, token: bool = True) -> tuple[str, str]:
     """(OK|OFF|FAIL, what) of a request without the token to the MCP server's port. ``token``: the machine has one;
     without it no MCP server can run, so whatever answers there is another program: OFF, never a FAIL."""
     url = f"http://127.0.0.1:{port}/mcp"
-    if not _listening(port):
-        return "OFF", f"mcp: nothing answers on {url}"
     req = urllib.request.Request(url, data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}', method="POST",
                                  headers={"Content-Type": "application/json"})
+    return _probe("mcp", "MCP server", port, req, token)
+
+
+def probe_serve(port: int = DEFAULT_SERVE_PORT, token: bool = True) -> tuple[str, str]:
+    """(OK|OFF|FAIL, what) of a GET without the token to the read server's port (brain serve): as :func:`probe_mcp`."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/items", method="GET")
+    return _probe("serve", "read server", port, req, token)
+
+
+def _probe(name: str, what: str, port: int, req, token: bool) -> tuple[str, str]:
+    url = req.full_url
+    if not _listening(port):
+        return "OFF", f"{name}: nothing answers on {url}"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    other = ("OFF", f"mcp: another program answers on {url} (no token on this machine: no MCP server can run)")
+    other = ("OFF", f"{name}: another program answers on {url} (no token on this machine: no {what} can run)")
     try:
         with opener.open(req, timeout=PROBE_TIMEOUT) as r:
-            return ("FAIL", f"mcp {url} served a request without the token (HTTP {r.status})") if token else other
+            return ("FAIL", f"{name} {url} served a request without the token (HTTP {r.status})") if token else other
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
-            return "OK", f"mcp {url} refuses a request without the token"
-        return ("FAIL", f"mcp {url} answered HTTP {exc.code} without the token, not 401") if token else other
+            return "OK", f"{name} {url} refuses a request without the token"
+        return ("FAIL", f"{name} {url} answered HTTP {exc.code} without the token, not 401") if token else other
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
-        return ("FAIL", f"mcp: what answers on {url} is not the MCP server") if token else other
+        return ("FAIL", f"{name}: what answers on {url} is not the {what}") if token else other
 
 
 def _docker(argv: list[str]) -> tuple[int | None, str]:
@@ -346,7 +360,8 @@ def health(cfg, named: bool = True, out=None, root=None) -> int:
     if not named and state == "OFF":
         return 0   # --all on a machine that never made the token nor asked for it: silent, nothing probed
     mcp = probe_mcp(s["mcp_port"], token=state == "OK")
-    lines = [(state, what), mcp, *service_lines(s, root), *export_lines(s)]
+    serve = probe_serve(DEFAULT_SERVE_PORT, token=state == "OK")   # said only when something answers there
+    lines = [(state, what), mcp, *([serve] if serve[0] != "OFF" else []), *service_lines(s, root), *export_lines(s)]
     for st, line in lines:
         print(f"{CHECK} {st} {line}" if st != "warning" else f"{CHECK} warning: {line}", file=out, flush=True)
     return 1 if any(st == "FAIL" for st, _ in lines) else 0

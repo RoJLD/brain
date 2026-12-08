@@ -1,0 +1,9 @@
+{
+  "v": "brain-api/v1",
+  "generated_at": "2026-12-08T15:00:00Z",
+  "project": "demo",
+  "source_mtime": "2026-12-08T14:59:12Z",
+  "data": [
+    {"id": "wi-one", "type": "WorkItem", "status": "todo", "title": "First", "priority": "P0", "milestones": []}
+  ]
+}

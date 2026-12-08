@@ -12,6 +12,7 @@ brain.links' headings). Nothing here writes.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -28,13 +29,36 @@ class ReadError(Exception):
 
 # --- the graph ---
 
-def load(root: Path, store: Path):
-    """The store's graph, with the other stores' nodes its edges name."""
-    from research_graph.loader import ValidationError, load_store
+_memo: dict | None = None   # within memoized(): the graphs already loaded, by (root, store)
+
+
+@contextlib.contextmanager
+def memoized(cache: dict):
+    """Within: :func:`load` answers a store it loaded before from ``cache`` instead of reading its files again. A
+    resident reader's (brain.readapi), which gives a new dict when the store's files change and holds one read at a
+    time; a command never uses it (each run reads the files)."""
+    global _memo
+    old, _memo = _memo, cache
     try:
-        return load_store(store, foreign=crossstore.foreign_nodes(root, store))
+        yield cache
+    finally:
+        _memo = old
+
+
+def load(root: Path, store: Path):
+    """The store's graph, with the other stores' nodes its edges name (from :func:`memoized`'s cache when one is
+    given and holds it)."""
+    from research_graph.loader import ValidationError, load_store
+    key = (str(root), str(store))
+    if _memo is not None and key in _memo:
+        return _memo[key]
+    try:
+        g = load_store(store, foreign=crossstore.foreign_nodes(root, store))
     except ValidationError as exc:
         raise ReadError(f"{store}: does not load: {'; '.join(exc.errors[:3])} (brain check says why)") from None
+    if _memo is not None:
+        _memo[key] = g
+    return g
 
 
 def holder(root: Path, stores: list[Path], nid: str):

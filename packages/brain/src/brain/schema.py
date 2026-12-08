@@ -26,7 +26,7 @@ from pathlib import Path
 KINDS = ("ddr", "sr", "ar")
 SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
                      "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
-                     "workspace", "sample")  # event: the
+                     "workspace", "sample", "brain-api")  # event: the
 # execution-time ledger and the ops error events (brain.timing); config: a personal brain's config.json
 # (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
 # a standards catalog (brain.standards); modules: an entry of a store's modules.yaml (brain.modules, brain.modulemap);
@@ -40,7 +40,8 @@ SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules
 # program reading the owner's queue; focus: a line of the owner's focus ledger (brain.focus, brain focus record);
 # workspace: what a session of a project gets with its provenance, brain workspace explain --json and its cache
 # (brain.workspace), read by the SessionStart hook; sample: a line of brain sample (brain.sample), the machine's
-# counters and one process snapshot
+# counters and one process snapshot; brain-api: an answer of brain serve's read API (brain.readapi), its envelope or
+# its error, versioned by its id (v: brain-api/v1, an enum so that known_v reads 1)
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
 
 STRICT, READ = "strict", "read"
