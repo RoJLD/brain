@@ -66,7 +66,8 @@ the review ticks. A line that says the file level (no GitNexus) stays in it. Exi
   `_generated_*.yaml`) have one writer where the `brain` command serves the project: whoever merges. A lot's branch
   and PR carry none (`brain views --unstage` after `git add`, which `brain gate` does; `brain views --reset` before
   merging the base into the branch, then `brain refresh` for the branch's own checks), never « written right before
-  the push ». The merger, once its merges are done, runs `brain views --pr` once from any checkout of the repo: a
+  the push »; but the decision stubs (`_generated_decisions.yaml`, a new ADR's node) are committed like data, which
+  `--unstage` does. The merger, once its merges are done, runs `brain views --pr` once from any checkout of the repo: a
   worktree at the default branch's tip, `brain views --write --commit` there, its PR opened and merged at its head,
   written again from the new tip when a merge landed meanwhile (`brain ship --run` and `brain decision answer
   --captured` run it themselves after their merges). Until it runs, `brain check` on the default branch warns of the

@@ -142,7 +142,12 @@ Who calls it:
   (`views` in the PR's result);
 - a coordinator merging by hand (`gh pr merge`): `brain views --pr` after its batch of merges.
 
-A lot's PR carries no view: `brain gate` unstages them, and a branch's `brain check` never asks for them. Starting
+A lot's PR carries no view: `brain gate` unstages them, and a branch's `brain check` never asks for them. One
+exception, carried like data (`brain.views.CARRIED`): the decision stubs, `notes/graph/nodes/_generated_decisions.yaml`.
+`brain adr new` writes hand edges (`decided_by`) that name the new ADR's stub, so a PR that left it to the writer would
+merge a graph that does not load until the writer runs. `--unstage` leaves it staged, the gate asks to commit it as
+any change and never names it among the views a branch committed, a catch-up's `take_base` keeps the branch's (the
+merge's refresh holds both sides' stubs), and the answers lane commits it. Starting
 the writer as a scheduled task or a service after every push to main is the owner's decision; nothing here does it.
 
 ## Written by the pinned engine only

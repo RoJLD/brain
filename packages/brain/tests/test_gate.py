@@ -314,6 +314,26 @@ def test_a_view_still_staged_after_unstage_fails_the_clean_step(repo, monkeypatc
     assert c.next.startswith("git reset -q -- notes/kanban_graph.md")
 
 
+def test_the_decision_stubs_are_carried_as_data_not_left_to_the_writer(repo):
+    """A new ADR's stub (_generated_decisions.yaml) is named by hand-written edges: the gate leaves it staged, asks
+    to commit it like any change, and never names it among the committed views (brain.views.carried)."""
+    _graph_branch(repo)
+    stub = repo / "notes" / "graph" / "nodes" / "_generated_decisions.yaml"
+    stub.parent.mkdir(parents=True, exist_ok=True)
+    stub.write_text("- {id: adr-x, type: ADR, title: \"X\", status: active}\n", encoding="utf-8")
+    (repo / VIEW).write_text(GENERATED_VIEW.format("staged"), encoding="utf-8")
+    run_git(repo, "add", "-A")
+    c = by_name(make(repo).run())["clean"]
+    assert c.ok is False and "_generated_decisions.yaml" in c.detail   # left out of HEAD: commit it
+    assert run_git(repo, "diff", "--cached", "--name-only").split() == ["notes/graph/nodes/_generated_decisions.yaml"]
+    run_git(repo, "commit", "-q", "-m", "the ADR's stub")
+    _TEMPLATE.pop(str(repo), None)
+    stamp(repo)
+    r = make(repo).run()
+    c = by_name(r)["clean"]
+    assert c.ok and "committed since" not in c.detail and "1 view(s) kept out of the commit" in c.detail
+
+
 def test_a_view_the_branch_committed_is_named_and_behind_names_the_reset(repo):
     _graph_branch(repo, commit_view=True)
     fake = Fake()

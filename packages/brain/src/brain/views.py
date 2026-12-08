@@ -51,6 +51,16 @@ from .mergedriver import GENERATED, HEAD_LINES
 PREFIX = "_generated_"
 SUFFIXES = (".md", ".yaml", ".yml")
 WRITER = "brain views --write"   # the one writer's command, named in the messages and the procedures
+# derived files a store needs to load, carried by the branch that makes them: a hand-written edge names their nodes
+# (brain adr new's decided_by edges name the ADR's stub), so a PR that left them to the writer would merge a graph
+# that does not load until the writer runs
+CARRIED = ("_generated_decisions.yaml",)
+
+
+def carried(path: str) -> bool:
+    """Whether ``path`` is a view a branch carries in its commits all the same (:data:`CARRIED`): ``--unstage``, the
+    gate, a catch-up's :func:`take_base` and the answers lane leave it in, as data."""
+    return Path(path.replace("\\", "/")).name.lower() in CARRIED
 
 
 def is_view(path: str, head: str = "") -> bool:
@@ -214,8 +224,9 @@ def verdict(stale: Stale, where: Place, legacy: dict[str, str] | None = None,
 
 def unstage(root: Path) -> list[str]:
     """The staged views taken out of the index (the working tree keeps them): the next commit leaves them as HEAD
-    has them. A view new to the branch is unstaged too (it stays untracked)."""
-    views = staged(root)
+    has them. A view new to the branch is unstaged too (it stays untracked). A carried one (:func:`carried`) stays
+    staged: the store needs it to load."""
+    views = [v for v in staged(root) if not carried(v)]
     if views:
         actions.git(root, "reset", "-q", "--", *views, timeout=60)
     left = staged(root)
@@ -244,9 +255,9 @@ def take_base(root: Path, base: str) -> list[str]:
     ``base`` has it, in the index and the working tree, so that the merge commit carries no view of its own: the PR's
     diff against ``base`` holds none, and the views stay the one writer's. A view ``base`` does not hold (new on the
     branch) is left as it is, and so is one the branch deleted (gone from its HEAD and the working tree: a retired
-    view). The views put back."""
-    views = sorted(set(touched(root)) | set(staged(root)) | set(_views_of(root, _paths(_git(
-        root, "diff", "--name-only", "--relative", "-z", base, "--")))))
+    view), and a carried one (:func:`carried`: the merge's refresh holds both sides' stubs). The views put back."""
+    views = sorted(v for v in set(touched(root)) | set(staged(root)) | set(_views_of(root, _paths(_git(
+        root, "diff", "--name-only", "--relative", "-z", base, "--")))) if not carried(v))
     if not views:
         return []
     ours = set(_paths(_git(root, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *views)))

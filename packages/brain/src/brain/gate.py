@@ -230,10 +230,11 @@ class Gate:
         return self._keeps
 
     def _views_in(self, lines: list[str]) -> set[str]:
-        """Those of ``git status --porcelain`` lines whose path is a generated view."""
+        """Those of ``git status --porcelain`` lines whose path is a generated view the branch leaves out (a carried
+        one, brain.views.carried, is a change to commit like data)."""
         from . import views
         paths = {line: _path(line) for line in lines}
-        found = set(views._views_of(self.top, sorted(set(paths.values()))))
+        found = {p for p in views._views_of(self.top, sorted(set(paths.values()))) if not views.carried(p)}
         return {line for line, path in paths.items() if path in found}
 
     def _committed_views(self) -> list[str]:
@@ -243,7 +244,7 @@ class Gate:
         if not mb:
             return []
         out = git(self.top, "diff", "--name-only", "--relative", "-z", mb, self.head, "--", allow=(0, 1))
-        return views._views_of(self.top, [p for p in out.split("\0") if p])
+        return [p for p in views._views_of(self.top, [p for p in out.split("\0") if p]) if not views.carried(p)]
 
     def _fetch_remote_base(self) -> bool:
         """A remote base (``origin/x``) this checkout never fetched: its remote fetched once; whether it was one."""
@@ -267,7 +268,7 @@ class Gate:
         from . import views
         if views.staged(self.top):
             out.unstaged = views.unstage(self.top)
-            out.left = views.staged(self.top)
+            out.left = [v for v in views.staged(self.top) if not views.carried(v)]
         out.committed = self._committed_views()
         return out
 
