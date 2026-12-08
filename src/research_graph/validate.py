@@ -166,6 +166,19 @@ def endpoint_errors(graph: nx.DiGraph, schema) -> list[str]:
     return problems
 
 
+def edge_prop_errors(graph: nx.DiGraph, schema) -> list[str]:
+    """BLOCKING when the schema declares them (``edge_props``, the concept layer's ``analogous_to``): an edge whose
+    props break its type's rules (a prop required, a value outside those allowed, a prop a value requires). An
+    overlay's edges are not checked here (its own check validates its store)."""
+    if not getattr(schema, "edge_props", None):
+        return []
+    problems: list[str] = []
+    for s, d, e in graph.edges(data=True):
+        for said in () if e.get("overlay") else schema.edge_prop_errors(e.get("type"), e.get("props")):
+            problems.append(f"edge {s}->{d}: {e.get('type')} {said} (schema.yaml edge_props)")
+    return problems
+
+
 def _end_type(graph: nx.DiGraph, node: str) -> str | None:
     return graph.nodes[node].get("type") or graph.nodes[node].get("foreign_type")
 
