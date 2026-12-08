@@ -453,6 +453,8 @@ class Links:
     documented: set[str]             # the Doc ids some node is documented_in
     tested: set[str]                 # the Test ids some node is tested_by
     missing: list[str] = field(default_factory=list)   # the project's repos a CodeRef names, not on this machine
+    kept: tuple[int, int] = (0, 0)   # their previous nodes and edges, kept from the generated files (brain.partial)
+    behind: list[str] = field(default_factory=list)   # "<repo>: ..." read at origin's tip, its main checkout behind
 
 
 def store_nodes(tree: inventory.Tree, store: str) -> list[dict]:
@@ -829,10 +831,12 @@ def coded_repos(hand: list[dict]) -> set[str]:
     return out
 
 
-def other_trees(cfgs: list, own: str, named: set[str]) -> tuple[list[tuple[str, inventory.Tree, object]], list[str]]:
+def other_trees(cfgs: list, own: str, named: set[str],
+                behind: list[str] | None = None) -> tuple[list[tuple[str, inventory.Tree, object]], list[str]]:
     """The project's other repos (``cfgs``: projects.Repo) that a CodeRef of the store names, each at the commit
-    brain audit reads (its default branch's tip, HEAD in a linked worktree), and the names of those whose checkout
-    is not on this machine (left out of the derivation)."""
+    brain audit reads (its default branch's tip, HEAD in a linked worktree; origin's tip of that branch when the local
+    one is behind it, said in ``behind``), and the names of those whose checkout is not on this machine (their links
+    are kept from the generated files: :func:`for_store`)."""
     got, missing = [], []
     for c in cfgs:
         if c.name == own or c.name not in named:
@@ -841,8 +845,28 @@ def other_trees(cfgs: list, own: str, named: set[str]) -> tuple[list[tuple[str, 
             missing.append(c.name)
             continue
         ref, branch = inventory.reading_ref(c.path)
+        ref = _freshest(c.path, ref, branch, c.name, behind if behind is not None else [])
         got.append((c.name, inventory.git_tree(c.path, ref, branch), c))
     return got, missing
+
+
+def _freshest(path: Path, ref: str, branch: str, name: str, behind: list[str]) -> str:
+    """``ref``, or ``refs/remotes/origin/<branch>`` when the local default branch is strictly behind it (a clone
+    fetched, not pulled: its links would drop what main holds since), said in ``behind``. No fetch: what origin's
+    tip was at the last one."""
+    if not ref.startswith("refs/heads/"):   # a linked worktree's HEAD: a branch's own work, read as it is
+        return ref
+    remote = f"refs/remotes/origin/{branch}"
+    try:
+        if not inventory.git(path, "rev-parse", "--verify", "-q", remote, allow=(0, 1)).strip():
+            return ref
+        late, ahead = inventory.git(path, "rev-list", "--left-right", "--count", f"{remote}...{ref}").split()
+    except (inventory.AuditError, ValueError):
+        return ref
+    if int(late) and not int(ahead):
+        behind.append(f"{name}: read at origin/{branch}, its {branch} here is {late} commit(s) behind (git pull)")
+        return remote
+    return ref
 
 
 def anchor_roots(cfgs: list, own: str) -> dict[str, Path]:
@@ -881,19 +905,37 @@ def for_store(root: Path, store: Path, repo: str, cfg=None, cfgs: list | None = 
     if not cfgs:
         return lk
     hand, hand_edges = store_nodes(tree, rel), store_edges(tree, rel)
-    others, missing = other_trees(cfgs, repo, coded_repos(hand))
+    behind: list[str] = []
+    others, missing = other_trees(cfgs, repo, coded_repos(hand), behind)
     out = merge([lk] + [derive(t, name, rel, cfg=c, hand=hand, hand_edges=hand_edges, home=tree)
                         for name, t, c in others])
-    out.missing = missing
+    if missing:   # a repo not on this machine keeps its previous links, never dropped (wi-brain-refresh-missing-repo)
+        from . import partial
+        previous = tuple(_generated(f) for f in files(store))
+        nodes, edges = partial.keep_previous(previous, missing, {n["id"] for n in out.nodes},
+                                             {str(n["id"]) for n in hand})
+        if nodes or edges:
+            out = merge([out, Links(nodes, edges, {}, {}, {}, {}, set(), set())])
+            out.kept = (len(nodes), len(edges))
+    out.missing, out.behind = missing, behind
     return out
+
+
+def _generated(f: Path) -> list[dict]:
+    """The entries of a generated links file as it stands ([] when it is absent or does not read)."""
+    try:
+        return [e for e in graph.load_yaml_list(f) if isinstance(e, dict)] if f.is_file() else []
+    except (OSError, ValueError, graph._yaml().YAMLError):
+        return []
 
 
 def files(store: Path) -> tuple[Path, Path]:
     return store / "nodes" / GENERATED, store / "edges" / GENERATED
 
 
-def write(root: Path, store: Path, repo: str, cfg=None, cfgs: list | None = None) -> tuple[int, int, list[str]]:
-    """Write the generated files: (nodes, edges, the repos left out because their checkout is not here)."""
+def write(root: Path, store: Path, repo: str, cfg=None, cfgs: list | None = None) -> Links:
+    """Write the generated files; the derivation written (its ``missing`` repos, their ``kept`` links, the repos read
+    at origin's tip, ``behind``)."""
     lk = for_store(root, store, repo, cfg, cfgs)
     nf, ef = files(store)
     nodes, edges = render(lk)
@@ -901,7 +943,17 @@ def write(root: Path, store: Path, repo: str, cfg=None, cfgs: list | None = None
     for f, text in ((nf, nodes), (ef, edges)):
         if not f.is_file() or f.read_text(encoding="utf-8") != text:
             f.write_text(text, encoding="utf-8", newline="\n")
-    return len(lk.nodes), len(lk.edges), lk.missing
+    return lk
+
+
+def said(lk: Links) -> str:
+    """What brain sync says after the links graph: the repos not on this machine (their previous links kept) and
+    those read at origin's tip."""
+    out = ""
+    if lk.missing:
+        out += (f"; not on this machine: {', '.join(lk.missing)}, its previous links kept ({lk.kept[0]} node(s), "
+                f"{lk.kept[1]} edge(s))")
+    return out + "".join(f"; {b}" for b in lk.behind)
 
 
 def stale(root: Path, store: Path, repo: str, cfg=None, cfgs: list | None = None) -> list[str]:

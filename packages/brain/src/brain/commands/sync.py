@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .. import skew
 from ._common import _scope, _store
-from ._stores import _each_store, _sync_store
+from ._stores import _each_store, _sync_store, say_absent
 
 ORDER = 110   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 110   # its usage lines' place in brain --help's epilog
@@ -18,7 +18,10 @@ USAGE = """\
                         research_graph sync --write, the records' graph view, the decision queue view,
                         the links graph (Doc, Test and Workflow nodes, documented_in, tested_by and runs, brain.links),
                         the features' statuses from merged PRs (gh; not with --offline) and FEATURES.md, kanban --write;
-                        at a root several projects share, each one's stores (the root's own passes are its owner's)
+                        at a root several projects share, each one's stores (the root's own passes are its owner's);
+                        on a machine that holds part of the registry, one line names the projects not on this
+                        machine, and a store whose graph does not load has none of its views rewritten (not a
+                        failure when only their stores keep it from loading; docs/partial-machine.md)
 """
 
 
@@ -34,6 +37,7 @@ def cmd_sync(args, root: Path) -> int:
     scope = _scope(args, root, root_shared=True)
     if len(scope) > 1:   # projects that share this root: each one's views kept current
         return _each_store(args, root, sync=True, check=False, written_on_main=True, scope=scope)
+    say_absent(root)   # the projects not on this machine, once (brain.partial)
     return _sync_store(args, root, _store(args, root))
 
 

@@ -15,8 +15,8 @@ import sys
 from pathlib import Path
 
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
-                gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, ownerwaits, permissions,
-                pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
+                gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, ownerwaits, partial,
+                permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
                 render, scopes,
                 sizing, skew, specs,
                 stacks, techgraph, tidy, tiers, vault, views, waves)
@@ -323,6 +323,9 @@ def _sync_store(args, root: Path, store: Path) -> int:
         if rc:
             return rc
         print(_shared_line(project))
+        held = _views_held(root, store)
+        if held is not None:   # never a view rewritten from a store that does not load
+            return held
         _write_module_view(project, root, store)
         _write_plan_view(project, root, store)
         _write_tech_view(project, root, store)
@@ -349,6 +352,18 @@ def _sync_graph(args, project: projects.Project, root: Path, store: Path, layout
     return graph.research_graph(root, store, *layout, "sync", "--write")
 
 
+def _views_held(root: Path, store: Path) -> int | None:
+    """None when the store's graph loads here: its views are written. Else its line said and the sync's code: 0 when
+    only the stores of projects not on this machine keep it from loading, else 1; either way no view is rewritten
+    from it (brain.partial, wi-brain-sync-partial-machine): a view derived from a graph that does not load would say
+    « not derived » over the good one."""
+    rep = partial.load(root, store)
+    if rep is None or rep.ok:
+        return None
+    print(rep.line(_store_label(root, store)))
+    return 0 if rep.only_absent else 1
+
+
 def _recompute_priorities(store: Path) -> None:
     """The score's priority proposals whose signals moved, written (brain.priorities.recompute,
     wi-brain-priority-proposal); a validated priority is never touched. Said in one line when any moved."""
@@ -369,9 +384,8 @@ def _graph_views(args, root: Path, store: Path) -> int:
                                                              if left else ""))
     if links.applies(store):
         try:
-            n, e, missing = links.write(root, store, *_links_repo(args, root))
-            print(f"links graph: {n} node(s), {e} edge(s)" + (f"; not on this machine, left out: {', '.join(missing)}"
-                                                             if missing else ""))
+            lk = links.write(root, store, *_links_repo(args, root))
+            print(f"links graph: {len(lk.nodes)} node(s), {len(lk.edges)} edge(s)" + links.said(lk))
         except AuditError as exc:
             print(f"brain: links graph not written: {exc}", file=sys.stderr)
             return 1
@@ -392,8 +406,11 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
     rc = _sync_graph(args, project, root, store, layout, owner=True)
     if rc:
         return rc
-    if _graph_views(args, root, store):
+    if _graph_views(args, root, store):   # derived from the files: they may be what makes the store load again
         return 1
+    held = _views_held(root, store)
+    if held is not None:   # never a view rewritten from a store that does not load
+        return held
     if features.has_type(graph.load_schema(store)) and _features_view(args, root, store, write=True):
         return 1   # after the links: FEATURES.md shows them
     _write_module_view(project, root, store)
@@ -461,10 +478,12 @@ def _check_store(args, root: Path, store: Path) -> int:
         where, strict = views.as_default(where), True
     if project.shares_root_with:   # its store's checks only: the root's are its owner's
         print(_shared_line(project))
+        rep = partial.for_check(root, store, bool(getattr(args, "all", False)))   # check --all stays strict
         rc = _store_checks(project, root, store, stale) or rc
-        rc = _views_verdict(project, root, store, where, stale, legacy, strict) or rc
-        return graph.research_graph(root, store, *layout, "check") or rc
+        rc = _views_verdict(project, root, store, where, _judged(root, store, stale, rep), legacy, strict) or rc
+        return _graph_check(root, store, layout, [], rep) or rc
     rc = (cmd_record_check(args, root) if (root / records.RECORDS_DIR).is_dir() else 0) or rc
+    rep = partial.for_check(root, store, bool(getattr(args, "all", False)))   # check --all stays strict
     first = next((s for s in project.stores if (s / "schema.yaml").is_file()), store)
     for line in pins.check_lines(project) if store == first else ():   # the decision pins, once a project
         print(line)
@@ -502,7 +521,7 @@ def _check_store(args, root: Path, store: Path) -> int:
                 stale.add(f"{reference.DIR}/{f}", "brain sync (or brain reference --write)")
         for line in readmes[1]:
             stale.add(line.split(":", 1)[0] + ":" + readme.VIEW, "brain docs render --write")
-    rc = _views_verdict(project, root, store, where, stale, legacy, strict) or rc
+    rc = _views_verdict(project, root, store, where, _judged(root, store, stale, rep), legacy, strict) or rc
     for line in skew.check_lines(root):   # the running engine against config.json engine.pin
         print(line)
     rc = _check_session_ids(root) or rc   # a DDR's local_ id that matches no session (scale study gap 19)
@@ -520,7 +539,31 @@ def _check_store(args, root: Path, store: Path) -> int:
     if line:
         print(line)
     given = [a for n, p in sorted(roots.items()) for a in ("--repo-path", f"{n}={p}")]
-    return graph.research_graph(root, store, *layout, "check", *given) or rc
+    return _graph_check(root, store, layout, given, rep) or rc
+
+
+def _graph_check(root: Path, store: Path, layout: list[str], given: list[str], rep: partial.Load | None) -> int:
+    """research_graph check of the store; on a machine where a project is absent (``rep``, brain.partial), the ids
+    its edges name that no store here holds are set aside, said in one line, and every other check still runs."""
+    with partial.aside(rep) as (opts, line):
+        if line:
+            print(line)
+        return graph.research_graph(root, store, *layout, *opts, "check", *given)
+
+
+def _judged(root: Path, store: Path, stale: views.Stale, rep: partial.Load | None) -> views.Stale:
+    """``stale`` as brain check judges it: for a store that does not load here only because projects are not on this
+    machine (brain.partial), the views derived from its graph are not judged (sync leaves them as they are; a
+    derivation now would say « not derived »), said once; the generated files inside the store still are."""
+    if rep is None or not rep.only_absent:
+        return stale
+    inside = _store_label(root, store) + "/"
+    kept = views.Stale([(p, fix) for p, fix in stale.views if p.startswith(inside)])
+    left = [p for p, _ in stale.views if not p.startswith(inside)]
+    if left:
+        print(f"not on this machine: {', '.join(left)} not judged here (its graph does not load without the stores "
+              f"of the {len(rep.absent)} project(s) not on this machine; brain sync leaves it as it is)")
+    return kept
 
 
 def _features_stale(args, root: Path, store: Path) -> bool:
@@ -661,6 +704,12 @@ def _cross_store(projs: list[projects.Project], every: bool) -> list[str]:
     rep = crossstore.check([p for p in projs if p.root.is_dir()])
     if rep.cross:
         print(f"cross-store edges: {len(rep.cross)} (an edge's end held by another store of the registry)")
+    gone = [p.name for p in projs if not p.root.is_dir()]
+    if rep.dangling and gone and not every:   # their ends may be in those projects' stores (brain.partial)
+        print(f"not on this machine: {len(rep.dangling)} cross-store edge(s) name an id in no store here, set aside "
+              f"(e.g. {rep.dangling[0]}): the stores of the {len(gone)} project(s) not on this machine may hold them "
+              "(brain check --all, on a machine that holds them all, checks them)")
+        return []
     for line in rep.dangling if not every else []:
         print(f"warning: edge {line} (its store's check refuses it)")
     return [f"edge {line}" for line in rep.dangling] if every else []
@@ -752,6 +801,13 @@ def _registry_scope(root: Path | None) -> list[projects.Project]:
     return list(projects.load(root).values())
 
 
+def say_absent(root: Path | None) -> None:
+    """The one line of the registered projects not on this machine (brain.partial), before a sync or a check."""
+    line = partial.summary(root)
+    if line:
+        print(line)
+
+
 def _each_store(args, root: Path, *, sync: bool, check: bool, written_on_main: bool = False,
                 scope: list[projects.Project] | None = None) -> int:
     """sync and/or check each store of each project in scope (refresh, sync --all, check --all, and sync or check at a
@@ -759,6 +815,7 @@ def _each_store(args, root: Path, *, sync: bool, check: bool, written_on_main: b
     ``written_on_main``: a plain sync writes there, as for one project); --all with check ends with check_registry."""
     failed = []
     scope = scope if scope is not None else _scope(args, root, root_shared=True)
+    say_absent(root)
     for p in scope:
         args.project_obj = p
         if not p.root.is_dir():
