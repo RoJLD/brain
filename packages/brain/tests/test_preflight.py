@@ -43,7 +43,7 @@ class Machine:
         for d in (self.root / "etc", self.home, self.bin):
             d.mkdir(parents=True)
         self.os_release(UBUNTU)
-        for util in ("sed", "grep", "cat"):
+        for util in ("sed", "grep", "cat", "readlink"):
             (self.bin / util).symlink_to(shutil.which(util))
         self.env = {"HOME": str(self.home), "PATH": str(self.bin), "BRAIN_PREFLIGHT_ROOT": str(self.root),
                     "LC_ALL": "C"}
@@ -72,7 +72,11 @@ class Machine:
                          ' "config --global user.email") echo "a@example.com" ;; esac')
         self.python("3.12")
         self.stub("pwsh", "echo 7.6.11")
-        self.stub("gh", 'case "$1" in --version) echo "gh version 2.106.1 (2026-12-04)" ;; auth) echo tok ;; esac')
+        self.icu()
+        self.stub("gh")
+        hosts = self.home / ".config" / "gh" / "hosts.yml"
+        hosts.parent.mkdir(parents=True)
+        hosts.write_text("github.com:\n    user: someone\n    git_protocol: https\n", encoding="utf-8")
         self.stub("curl")
         self.stub("tar")
         self.stub("sha256sum")
@@ -85,7 +89,12 @@ class Machine:
         self.env["BRAIN_MACHINE"] = "host-1"
 
     def python(self, version: str, ensurepip: bool = True) -> None:
-        self.stub("python3", f'case "$2" in *version_info*) echo {version} ;; *ensurepip*) exit {0 if ensurepip else 1} ;; esac')
+        self.stub("python3", f'case "$*" in *version_info*) echo {version} ;; *ensurepip*) exit {0 if ensurepip else 1} ;; esac')
+
+    def icu(self) -> None:
+        lib = self.root / "usr" / "lib" / "x86_64-linux-gnu"
+        lib.mkdir(parents=True, exist_ok=True)
+        (lib / "libicuuc.so.74").write_text("", encoding="utf-8")
 
     def run(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([SH, str(SCRIPT), *args], env=self.env, capture_output=True, text=True, timeout=60,
@@ -176,7 +185,7 @@ def test_a_bare_ubuntu_gets_one_root_line_and_the_home_installs(machine):
     out = r.stdout
     assert "missing  git" in out and "missing  python3 3.10 or later" in out and "missing  pwsh" in out
     root = section(out, "1. As root")
-    assert root.strip() == "sudo sh -c 'apt-get update && apt-get install -y git python3 python3-venv curl tar cron'"
+    assert root.strip() == "sudo sh -c 'apt-get update && apt-get install -y git python3 python3-venv libicu-dev curl tar cron'"
     home = section(out, "2. In your home")
     assert "/powershell-7.6.11-linux-x64.tar.gz" in home and "gh_2.106.1_linux_amd64.tar.gz" in home
     assert home.count("sha256sum -c -") == 2
@@ -188,12 +197,14 @@ def test_a_bare_ubuntu_gets_one_root_line_and_the_home_installs(machine):
 def test_it_changes_nothing(machine):
     for tool in WRITERS:
         machine.stub(tool)
+    machine.stub("pwsh")   # found, and never started: a PowerShell host writes its caches into the home
+    machine.stub("gh")     # the same: gh writes a device id at its first run
     machine.stub("loginctl", 'case "$1" in show-user) echo Linger=no ;; esac')
     before = sorted(p.relative_to(machine.tmp) for p in machine.tmp.rglob("*"))
     r = machine.run("--personal", str(machine.home / "brain"))
     assert r.returncode == 1
     called = {c.split(" ", 1)[0] for c in machine.calls()}
-    assert not called & set(WRITERS), machine.calls()
+    assert not called & {*WRITERS, "pwsh", "gh"}, machine.calls()
     assert all(c == "loginctl show-user u --property=Linger" for c in machine.calls() if c.startswith("loginctl"))
     after = sorted(p.relative_to(machine.tmp) for p in machine.tmp.rglob("*") if p != machine.log)
     assert after == before
@@ -210,7 +221,7 @@ def test_a_complete_machine_is_ready_with_the_seat_left(machine):
     assert "2. [done] the GitHub login" in out and "gh auth login" not in out
     assert "3. [done] the installer" in out and "BRAIN_MACHINE is set" in out
     assert "4. [done] git's identity" in out
-    assert "5. [todo] the seat" in out and "brain seat set <account> --default --apply" in out
+    assert "5. [todo] the seat" in out and "brain seat set ACCOUNT --default --apply" in out
     assert "6. [done] arming the alerts pass" in out
     assert "ready    nothing required is missing" in out
     assert "a@example.com" not in out and "BRAIN_NTFY_TOPIC=t" not in out
@@ -281,7 +292,7 @@ def test_fedora_names_its_own_packages(machine):
     machine.stub("sudo")
     machine.stub("loginctl", "exit 1")
     root = section(machine.run().stdout, "1. As root").strip()
-    assert root == "sudo sh -c 'dnf install -y git python3 curl tar cronie'"
+    assert root == "sudo sh -c 'dnf install -y git python3 libicu curl tar cronie'"
 
 
 @needs_posix
@@ -318,13 +329,13 @@ def test_claude_found_only_in_the_apps_remote_folder_is_passed_to_the_installer(
 def test_the_installer_lines_quote_a_personal_folder_and_verify_the_tag(machine):
     weird = str(machine.home / "my brain's $x")
     out = machine.run("--personal", weird, "--tag", "v1.2.3", "--engine-dir", str(machine.home / "engine")).stdout
-    plan = next(line for line in out.splitlines() if line.rstrip().endswith("# the plan: read it"))
-    personal = plan.split(" -Personal ", 1)[1].split("  ")[0].strip()
+    plan = next(line for line in out.splitlines() if "install.ps1 -Personal" in line and "-Apply" not in line)
+    personal = plan.split(" -Personal ", 1)[1].strip()
     back = subprocess.run([SH, "-c", f"printf '%s' {personal}"], capture_output=True, text=True, timeout=30).stdout
     assert back == weird
     assert "verify-tag v1.2.3" in out and "gpg.ssh.allowedSignersFile=" in out
     assert "git clone --branch v1.2.3 https://github.com/RoJLD/brain.git" in out
-    assert "gh repo clone <owner>/<your brain>" in out
+    assert "gh repo clone OWNER/REPO" in out
 
 
 @needs_posix
@@ -351,7 +362,8 @@ def test_the_machine_name_is_the_host_or_the_flag(machine):
     assert "'export BRAIN_MACHINE=host-1'" in machine.run().stdout
     assert "'export BRAIN_MACHINE=svc-9'" in machine.run("--machine", "svc-9").stdout
     machine.uname(host="bad host")
-    assert "'export BRAIN_MACHINE=<name>'" in machine.run().stdout
+    out = machine.run().stdout
+    assert "BRAIN_MACHINE=" not in out and "run this again with --machine" in out
 
 
 @needs_posix
@@ -371,3 +383,131 @@ def test_wget_alone_downloads_with_wget(machine):
     machine.stub("wget")
     home = section(machine.run().stdout, "2. In your home")
     assert "wget -qO " in home and "curl" not in home
+
+
+# ---------------------------------------------------------------- the review's cases
+
+@needs_posix
+def test_a_pwsh_without_icu_is_missing_and_icu_joins_the_root_line(machine):
+    """A pwsh found but unable to start (no ICU) is not ready: on Alpine and on glibc alike."""
+    machine.complete()
+    for lib in machine.root.rglob("libicuuc.so.*"):
+        lib.unlink()
+    r = machine.run()
+    assert r.returncode == 1
+    assert "missing  ICU: pwsh does not start without it; in the root line (libicu-dev)" in r.stdout
+    assert section(r.stdout, "1. As root").strip() == "sudo sh -c 'apt-get update && apt-get install -y libicu-dev'"
+    machine.os_release(ALPINE)
+    machine.stub("apk")
+    (machine.bin / "apt-get").unlink()
+    assert "apk add icu-libs" in section(machine.run().stdout, "1. As root")
+
+
+@needs_posix
+def test_versions_are_read_from_their_folders_never_by_starting_pwsh_or_gh(machine):
+    machine.complete()
+    share = machine.home / ".local" / "share"
+    for name, real in (("pwsh", machine.stub("pwsh", where=share / "powershell" / "7.6.11")),
+                       ("gh", machine.stub("gh", where=share / "gh" / "gh_2.106.1_linux_amd64" / "bin"))):
+        (machine.bin / name).unlink()
+        (machine.bin / name).symlink_to(real)
+    r = machine.run()
+    assert f"ok       pwsh 7.6.11 ({machine.bin / 'pwsh'})" in r.stdout
+    assert f"ok       gh 2.106.1 ({machine.bin / 'gh'})" in r.stdout
+    assert not [c for c in machine.calls() if c.startswith(("pwsh", "gh"))]
+
+
+@needs_posix
+def test_the_github_login_is_read_from_gh_s_hosts_file(machine):
+    machine.complete()
+    (machine.home / ".config" / "gh" / "hosts.yml").write_text("# none\n", encoding="utf-8")
+    assert "2. [todo] the GitHub login" in machine.run().stdout
+    machine.env["GH_TOKEN"] = "x"
+    assert "2. [done] the GitHub login" in machine.run().stdout
+
+
+@needs_posix
+def test_a_relative_personal_folder_is_made_absolute(machine):
+    out = machine.run("--personal", "rel/brain", "--engine-dir", "eng").stdout
+    assert f"gpg.ssh.allowedSignersFile={machine.tmp}/rel/brain/allowed_signers" in out
+    assert f"git -C {machine.tmp}/eng " in out
+    assert f"-Personal {machine.tmp}/rel/brain" in out
+
+
+@needs_posix
+def test_the_newest_remote_claude_is_taken(machine):
+    machine.complete()
+    (machine.bin / "claude").unlink()
+    remote = machine.home / ".claude" / "remote" / "ccd-cli"
+    machine.stub("claude", where=remote / "2.9.0")
+    newest = machine.stub("claude", where=remote / "2.10.0")
+    machine.stub("claude", where=remote / "2.10")
+    assert f"ok       claude {newest}" in machine.run().stdout
+
+
+@needs_posix
+def test_the_login_file_is_the_one_bash_reads(machine):
+    """A ~/.bash_profile hides ~/.profile from a login bash: the name and the topic go there, and are read there."""
+    machine.complete()
+    del machine.env["BRAIN_MACHINE"]
+    (machine.home / ".profile").unlink()
+    (machine.home / ".bash_profile").write_text("export BRAIN_NTFY_TOPIC=t\n", encoding="utf-8")
+    out = machine.run().stdout
+    assert f">> {machine.home / '.bash_profile'} && . {machine.home / '.bash_profile'}" in out
+    assert "in ~/.bash_profile (what a login shell reads)" in out
+    assert "6. [done] arming the alerts pass" in out
+
+
+@needs_posix
+def test_lingering_read_from_systemd_s_file_without_a_session(machine):
+    machine.complete()
+    machine.stub("loginctl", "exit 1")   # no logind session for this user (su -, sudo -iu)
+    (machine.root / "run" / "systemd" / "system").mkdir(parents=True)
+    r = machine.run()
+    assert section(r.stdout, "1. As root").strip() == "sudo sh -c 'loginctl enable-linger u'"
+    (machine.root / "var" / "lib" / "systemd" / "linger").mkdir(parents=True)
+    (machine.root / "var" / "lib" / "systemd" / "linger" / "u").write_text("", encoding="utf-8")
+    assert "ok       lingering on" in machine.run().stdout
+
+
+@needs_posix
+def test_the_alerts_pass_is_not_armed_without_a_scheduler(machine):
+    machine.complete()
+    machine.stub("loginctl", "exit 1")
+    out = machine.run().stdout
+    assert "missing  crontab" in out and "apt-get install -y cron" in out
+    assert "6. [todo] arming the alerts pass" in out and "a scheduler: the crontab" in out
+
+
+@needs_posix
+def test_an_unknown_package_manager_gets_prose_not_a_command(machine):
+    out = machine.run().stdout
+    assert "== 1. As root: no package manager known here ==" in out
+    assert "install these packages with your distribution's package manager: git python3" in out
+    assert "sh -c" not in out
+
+
+@needs_posix
+def test_macos_says_it_has_no_scheduler_and_names_homebrew(machine):
+    machine.uname(kernel="Darwin", arch="arm64")
+    machine.os_release("")
+    machine.stub("brew")
+    machine.stub("crontab")
+    out = machine.run().stdout
+    assert "== Homebrew (no sudo) ==\nbrew install git python" in out
+    assert "warn     brain schedule has no macOS scheduler yet" in out
+    assert "== 2. In your home" not in out and "sudo sh -c" not in out
+
+
+@needs_posix
+def test_no_printed_command_carries_a_comment_or_a_placeholder_in_angle_brackets(machine):
+    """Pasted into zsh (no interactivecomments) a trailing # becomes arguments; sh reads <x> as a redirection."""
+    machine.stub("apt-get")
+    machine.stub("sudo")
+    out = machine.run("--personal", str(machine.home / "brain")).stdout
+    commands = [line.strip() for line in out.splitlines()
+                if re.match(r"\s*(sudo |sh -c|su -c|mkdir |curl |wget |printf |tar |chmod |git |gh |pwsh |brain |exec )",
+                            line)]
+    assert len(commands) > 10
+    for command in commands:
+        assert " #" not in command and not re.search(r"<[a-z ]+>", command), command

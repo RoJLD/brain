@@ -25,7 +25,11 @@ if [ "${1:-}" = inside ]; then
     grep -q 'sha256sum -c -' /tmp/home.sh || fail "no home install printed"
     echo ">>> as u, no sudo:"; cat /tmp/home.sh
     su u -s /bin/sh -c "sh -e /tmp/home.sh" || fail "the home installs failed"
+    su u -s /bin/sh -c "find \$HOME | sort >/tmp/before.txt"
     su u -s /bin/sh -c "PATH=\$HOME/.local/bin:\$PATH sh $P >/tmp/ready.txt" || { cat /tmp/ready.txt; fail "not ready"; }
+    su u -s /bin/sh -c "find \$HOME | sort >/tmp/after.txt"
+    # with the real gh and pwsh in place, a run writes nothing in the home
+    diff /tmp/before.txt /tmp/after.txt || fail "the preflight wrote into the home"
     cat /tmp/ready.txt
     grep -q '^ok       pwsh 7\.' /tmp/ready.txt || fail "pwsh not found after its home install"
     grep -q '^ok       gh 2\.' /tmp/ready.txt || fail "gh not found after its home install"

@@ -44,15 +44,39 @@ EOF
 # ---------------------------------------------------------------- helpers
 
 # A value written into a printed shell command: kept as is when it holds only safe characters, else single-quoted
-# (a ' becomes '\''); a newline stays inside the quotes.
+# (a ' becomes '\''); a newline stays inside the quotes. The shell alone: no sed, whose last newline differs.
 shq() {
     case $1 in
         '') printf "''" ;;
         *[!A-Za-z0-9_./:@%+=,-]*)
-            _shq=$(printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf x)
-            printf "'%s'" "${_shq%x}" ;;
+            _rest=$1; _out=''
+            while :; do
+                case $_rest in
+                    *\'*) _out="$_out${_rest%%\'*}'\\''"; _rest=${_rest#*\'} ;;
+                    *) _out="$_out$_rest"; break ;;
+                esac
+            done
+            printf "'%s'" "$_out" ;;
         *) printf '%s' "$1" ;;
     esac
+}
+
+# a path made absolute against the current folder (a printed command may run from elsewhere: git -C)
+absolute() { case $1 in ''|/*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "${1#./}" ;; esac; }
+
+# "7.10.2" > "7.9.0": dotted numbers compared field by field (an empty or a non-numeric field counts 0)
+newer() {
+    _a=$1; _b=$2
+    while [ -n "$_a$_b" ]; do
+        _x=${_a%%.*}; _y=${_b%%.*}
+        case $_x in ''|*[!0-9]*) _x=0 ;; esac
+        case $_y in ''|*[!0-9]*) _y=0 ;; esac
+        [ "$_x" -gt "$_y" ] && return 0
+        [ "$_x" -lt "$_y" ] && return 1
+        case $_a in *.*) _a=${_a#*.} ;; *) _a='' ;; esac
+        case $_b in *.*) _b=${_b#*.} ;; *) _b='' ;; esac
+    done
+    return 1
 }
 
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -75,7 +99,7 @@ vnum() {
 root_pkgs=''
 add_pkg() { case " $root_pkgs " in *" $1 "*) ;; *) root_pkgs="${root_pkgs:+$root_pkgs }$1" ;; esac; }
 root_extra=''
-home_steps=''
+home_steps=''; home_names=''
 add_home() { home_steps="${home_steps}$1
 "; }
 missing=0
@@ -117,13 +141,23 @@ if [ -z "$tag" ]; then
     [ -n "$tag" ] || tag=vX.Y.Z
 fi
 [ -n "$engine_dir" ] || engine_dir=${checkout:-$HOME/brain-engine}
+engine_dir=$(absolute "$engine_dir"); personal=$(absolute "$personal")
 
 user=$(id -un 2>/dev/null || echo "${USER:-user}")
 uid=$(id -u 2>/dev/null || echo 1000)
 kernel=$(uname -s 2>/dev/null || echo unknown)
 arch=$(uname -m 2>/dev/null || echo unknown)
 [ -n "$machine" ] || machine=$(uname -n 2>/dev/null || echo '')
-case $machine in ''|*[!A-Za-z0-9._-]*) machine='<name>' ;; esac
+case $machine in ''|*[!A-Za-z0-9._-]*) machine='' ;; esac
+
+# the file a login shell reads (bash: the first of .bash_profile, .bash_login, .profile; sh: .profile), where the
+# machine's name and the topic must be for the scheduled runs (bash -lc) to see them
+login_file="$HOME/.profile"
+for _f in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+    if [ -e "$_f" ]; then login_file=$_f; break; fi
+done
+# shellcheck disable=SC2088  # a name to show, never expanded
+case $login_file in "$HOME"/*) login_name="~/${login_file#"$HOME"/}" ;; *) login_name=$login_file ;; esac
 
 os_id=$(osval ID); os_version=$(osval VERSION_ID)
 musl=no
@@ -140,6 +174,10 @@ pkg() {
     case $pm:$1 in
         apt-get:venv) echo python3-venv ;;
         apt-get:cron) echo cron ;;
+        apt-get:icu) echo libicu-dev ;;   # its versioned runtime (libicu74, ...) comes with it, whatever the release
+        dnf:icu|yum:icu|zypper:icu) echo libicu ;;
+        apk:icu) echo icu-libs ;;
+        brew:icu) echo '' ;;
         dnf:cron|yum:cron|zypper:cron|pacman:cron) echo cronie ;;
         apk:cron|brew:cron|*:venv) echo '' ;;
         pacman:python3|brew:python3) echo python ;;
@@ -173,11 +211,12 @@ if [ -z "$py" ]; then
     _v=$(pkg venv); [ -n "$_v" ] && add_pkg "$_v"
     missing=1
 else
-    pyv=$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo 0.0)
+    # isolated (-I) and from /: no module of the current folder, no PYTHON* variable, no user site runs
+    pyv=$(cd / && "$py" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo 0.0)
     if [ "$(vnum "$pyv")" -lt "$(vnum "$python_min")" ]; then
         line missing "python3 $python_min or later: $py is $pyv (a newer one from your distribution, or uv's)"
         missing=1
-    elif "$py" -c 'import venv, ensurepip' >/dev/null 2>&1; then
+    elif (cd / && "$py" -I -c 'import venv, ensurepip') >/dev/null 2>&1; then
         line ok "$py $pyv (venv)"
     else
         _v=$(pkg venv)
@@ -200,7 +239,7 @@ fetch_line() {
 # home_install NAME DIR URL FILE SHA256 BIN_IN_DIR: the commands, chained, that stop at the first failure
 home_install() {
     _dir=$2; _file="$cache/$4"
-    add_home "# $1, in your home (no sudo)"
+    home_names="${home_names:+$home_names, }$1"
     add_home "mkdir -p $(shq "$_dir") $(shq "$local_bin") $(shq "$cache") && \\"
     add_home "  $(fetch_line "$_file" "$3") && \\"
     add_home "  printf '%s  %s\\n' $5 $(shq "$_file") | sha256sum -c - && \\"
@@ -220,35 +259,49 @@ case $arch in
 esac
 [ "$kernel" = Linux ] || { pwsh_arch=''; gh_arch=''; }
 
+# pwsh is never started here: a PowerShell host writes its caches into the home and reports its start to its vendor.
+# Its version is read from the folder it is installed in, and the ICU library it needs to start is looked for.
 pwsh_found=''
-if have pwsh; then pwsh_found=pwsh; elif [ -x "$local_bin/pwsh" ]; then pwsh_found="$local_bin/pwsh"; fi
+if have pwsh; then pwsh_found=$(command -v pwsh); elif [ -x "$local_bin/pwsh" ]; then pwsh_found="$local_bin/pwsh"; fi
 if [ -n "$pwsh_found" ]; then
-    line ok "pwsh $("$pwsh_found" -NoProfile -NoLogo -Command '(Get-Host).Version.ToString()' 2>/dev/null || echo '(version not read)')"
+    _real=$pwsh_found
+    have readlink && _real=$(readlink -f "$pwsh_found" 2>/dev/null || printf '%s' "$pwsh_found")
+    _ver=${_real%/pwsh}; _ver=${_ver##*/}
+    case $_ver in [0-9]*) line ok "pwsh $_ver ($pwsh_found)" ;; *) line ok "pwsh $pwsh_found" ;; esac
 elif [ -n "$pwsh_arch" ]; then
     line missing "pwsh: the installer's language; PowerShell $pwsh_version in your home, no sudo (below)"
     home_install "PowerShell $pwsh_version" "$home/.local/share/powershell/$pwsh_version" \
         "https://github.com/PowerShell/PowerShell/releases/download/v$pwsh_version/powershell-$pwsh_version-linux-$pwsh_arch.tar.gz" \
         "powershell-$pwsh_version-linux-$pwsh_arch.tar.gz" "$pwsh_sum" pwsh
     need_fetch=yes; missing=1
-    if [ "$musl" = no ]; then
-        icu=no
-        for _f in "$root"/usr/lib/*/libicuuc.so.* "$root"/usr/lib64/libicuuc.so.* "$root"/usr/lib/libicuuc.so.* \
-                  "$root"/lib/*/libicuuc.so.*; do
-            [ -e "$_f" ] && { icu=yes; break; }
-        done
-        if [ "$icu" = no ]; then
-            line warn "no ICU library: pwsh then runs with DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 (export it in ~/.profile), or install your distribution's ICU package"
-        fi
-    fi
 else
     line missing "pwsh: the installer's language; no user-home archive for $kernel $arch here: your package manager's (docs/install.md), or the installation by hand without pwsh"
     missing=1
 fi
+if [ "$kernel" = Linux ] && { [ -n "$pwsh_found" ] || [ -n "$pwsh_arch" ]; }; then
+    icu=no
+    for _f in "$root"/usr/lib/*/libicuuc.so.* "$root"/usr/lib64/libicuuc.so.* "$root"/usr/lib/libicuuc.so.* \
+              "$root"/lib/*/libicuuc.so.*; do
+        if [ -e "$_f" ]; then icu=yes; break; fi
+    done
+    if [ "$icu" = no ]; then
+        _i=$(pkg icu)
+        line missing "ICU: pwsh does not start without it${_i:+; in the root line ($_i)}"
+        [ -n "$_i" ] && add_pkg "$_i"
+        missing=1
+    fi
+fi
 
+# gh is never started either: it writes a device id into the home (~/.local/state/gh) at its first run
 gh_found=''
-if have gh; then gh_found=gh; elif [ -x "$local_bin/gh" ]; then gh_found="$local_bin/gh"; fi
+if have gh; then gh_found=$(command -v gh); elif [ -x "$local_bin/gh" ]; then gh_found="$local_bin/gh"; fi
 if [ -n "$gh_found" ]; then
-    line ok "$("$gh_found" --version 2>/dev/null | sed -e '1!d' -e 's/ (.*//' -e 's/ version / /')"
+    _real=$gh_found
+    have readlink && _real=$(readlink -f "$gh_found" 2>/dev/null || printf '%s' "$gh_found")
+    case $_real in
+        */gh_[0-9]*_*/bin/gh) _ver=${_real%/bin/gh}; _ver=${_ver##*/gh_}; line ok "gh ${_ver%%_*} ($gh_found)" ;;
+        *) line ok "gh $gh_found" ;;
+    esac
 elif [ -n "$gh_arch" ]; then
     line missing "gh (optional): the GitHub login and the PRs; gh $gh_version in your home, no sudo (below)"
     home_install "gh $gh_version" "$home/.local/share/gh" \
@@ -271,7 +324,12 @@ claude=''
 if have claude; then claude=$(command -v claude)
 elif [ -x "$local_bin/claude" ]; then claude="$local_bin/claude"
 else
-    for _f in "$home"/.claude/remote/ccd-cli/*/claude; do [ -x "$_f" ] && claude=$_f; done
+    _best=''
+    for _f in "$home"/.claude/remote/ccd-cli/*/claude; do
+        [ -x "$_f" ] || continue
+        _v=${_f%/claude}; _v=${_v##*/}
+        if [ -z "$_best" ] || newer "$_v" "$_best"; then _best=$_v; claude=$_f; fi
+    done
 fi
 claude_flag=''
 if [ -n "$claude" ]; then
@@ -291,14 +349,21 @@ linger=''
 if have loginctl; then
     _l=$(loginctl show-user "$user" --property=Linger 2>/dev/null || true)
     case $_l in Linger=yes) linger=yes ;; Linger=no) linger=no ;; esac
+    # a user without a logind session (entered by su - or sudo -iu): systemd keeps its lingering as a file
+    if [ -z "$linger" ] && [ -d "$root/run/systemd/system" ]; then
+        if [ -e "$root/var/lib/systemd/linger/$user" ]; then linger=yes; else linger=no; fi
+    fi
 fi
-if [ "$linger" = yes ]; then
-    line ok "lingering on: the alerts pass's user timer runs while you are logged out"
+scheduler=no
+if [ "$kernel" = Darwin ]; then
+    line warn "brain schedule has no macOS scheduler yet: the alerts pass is not scheduled here"
+elif [ "$linger" = yes ]; then
+    line ok "lingering on: the alerts pass's user timer runs while you are logged out"; scheduler=yes
 elif [ "$linger" = no ]; then
     line todo "lingering off: in the root line (loginctl enable-linger)"
     root_extra="loginctl enable-linger $(shq "$user")"
 elif have crontab; then
-    line ok "crontab (no user systemd here: the alerts pass goes to the crontab)"
+    line ok "crontab (no user systemd here: the alerts pass goes to the crontab)"; scheduler=yes
 else
     _c=$(pkg cron)
     line missing "crontab (no user systemd here: the alerts pass needs a crontab)${_c:+; in the root line}"
@@ -318,8 +383,13 @@ if [ -n "$root_pkgs" ] || [ -n "$root_extra" ]; then
             apk) _install="apk add $root_pkgs" ;;
             pacman) _install="pacman -S --needed --noconfirm $root_pkgs" ;;
             brew) _install='' ;;
-            *) _install="<your package manager> install $root_pkgs" ;;
+            *) _install='' ;;
         esac
+    fi
+    if [ -z "$_install" ] && [ -n "$root_pkgs" ] && [ "$pm" != brew ]; then
+        echo
+        echo "== 1. As root: no package manager known here =="
+        echo "install these packages with your distribution's package manager: $root_pkgs"
     fi
     _cmd=$_install
     [ -n "$root_extra" ] && _cmd="${_cmd:+$_cmd && }$root_extra"
@@ -339,7 +409,7 @@ if [ -n "$root_pkgs" ] || [ -n "$root_extra" ]; then
 fi
 if [ -n "$home_steps" ]; then
     echo
-    echo "== 2. In your home, no sudo (each archive checked against its sha256 before it is extracted) =="
+    echo "== 2. In your home, no sudo: $home_names (each archive checked against its sha256 before it is extracted) =="
     printf '%s' "$home_steps"
 fi
 
@@ -353,15 +423,18 @@ say() { printf '   %s\n' "$1"; }
 echo
 echo "== The owner's gestures, in order (yours: a password, a secret, an account or a change of ~/.claude) =="
 
-if [ -n "$root_line" ]; then
+if [ -n "$root_pkgs$root_extra" ] && [ "$pm" != brew ]; then
     gesture '[todo]' "sudo: the root line above, once (system packages${root_extra:+, then the lingering of the alerts pass})"
 else
     gesture '[done]' "sudo: nothing needs root here"
 fi
 
+# logged in: a token in the environment, or a host in gh's hosts.yml (read, never printed; the token itself may sit in
+# the system's keyring, which only gh reads)
 gh_ok=no
+gh_hosts="${XDG_CONFIG_HOME:-$HOME/.config}/gh/hosts.yml"
 if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then gh_ok=yes
-elif [ -n "$gh_found" ] && "$gh_found" auth token >/dev/null 2>&1; then gh_ok=yes; fi
+elif [ -r "$gh_hosts" ] && grep -q '^[^[:space:]#][^:]*:' "$gh_hosts"; then gh_ok=yes; fi
 gesture "$(mark $gh_ok)" "the GitHub login (a secret: typed by you, never stored by this script)"
 if [ "$gh_ok" = no ]; then
     say "on your own PC:             gh auth login && gh auth setup-git"
@@ -377,22 +450,28 @@ _inst="$_inst$claude_flag"
 gesture "$(mark $installed)" "the installer: a plan, read, then -Apply (it changes ~/.claude)"
 if [ -n "${BRAIN_MACHINE:-}" ]; then
     say "BRAIN_MACHINE is set: the ledgers carry it"
+elif [ -n "$machine" ]; then
+    say "first, name the machine before its first ledger line, in $login_name (what a login shell reads):"
+    say "printf '%s\\n' $(shq "export BRAIN_MACHINE=$machine") >> $(shq "$login_file") && . $(shq "$login_file")"
 else
-    say "first, name the machine before its first ledger line:"
-    say "printf '%s\\n' $(shq "export BRAIN_MACHINE=$machine") >> ~/.profile && . ~/.profile"
+    say "first, name the machine before its first ledger line: the host name is not a plain name here;"
+    say "run this again with --machine and the name you choose (letters, digits, '.', '_', '-')"
 fi
 if [ -n "$personal" ] && [ ! -d "$personal" ]; then
-    say "your brain, once the GitHub login is done: gh repo clone <owner>/<your brain> $(shq "$personal")"
+    say "your brain, once the GitHub login is done: clone your brain's repo into $(shq "$personal") (gh repo clone OWNER/REPO $(shq "$personal"))"
 fi
 if [ ! -f "$engine_dir/packages/brain/installer/install.ps1" ]; then
-    say "the engine at its tag (docs/install.md, Linux 2): git clone --branch $(shq "$tag") $engine_repo $(shq "$engine_dir")"
+    say "the engine at its tag (docs/install.md, Linux 2):"
+    say "git clone --branch $(shq "$tag") $engine_repo $(shq "$engine_dir")"
 fi
 if [ -n "$personal" ]; then
+    say "its tag verified against your brain's keys:"
     say "git -C $(shq "$engine_dir") -c gpg.ssh.allowedSignersFile=$(shq "$personal/allowed_signers") verify-tag $(shq "$tag")"
 fi
-say "$_inst            # the plan: read it"
-say "$_inst -Apply     # yours"
-say "exec bash -l    # a login shell: ~/.local/bin, which -Apply creates, on the PATH"
+say "the plan, to read; then the same with -Apply, yours; then a login shell, which puts ~/.local/bin on the PATH:"
+say "$_inst"
+say "$_inst -Apply"
+say "exec bash -l"
 say "brain --version"
 
 git_ok=no
@@ -406,18 +485,20 @@ if [ "$git_ok" = no ]; then
 fi
 
 gesture '[todo]' "the seat: this machine, its harness and the account it works on (brain seat says whether one is declared)"
-say "brain seat set <account> --default            # the plan"
-say "brain seat set <account> --default --apply    # yours, in your own terminal"
+say "the plan, then the same with --apply in your own terminal (ACCOUNT: the account's alias, never an e-mail):"
+say "brain seat set ACCOUNT --default"
+say "brain seat set ACCOUNT --default --apply"
 
 topic=no
 if [ -n "${BRAIN_NTFY_TOPIC:-}" ]; then topic=yes
-elif [ -r "$home/.profile" ] && grep -q '^[[:space:]]*export[[:space:]]\{1,\}BRAIN_NTFY_TOPIC=' "$home/.profile"; then topic=yes; fi
+elif [ -r "$login_file" ] && grep -q '^[[:space:]]*export[[:space:]]\{1,\}BRAIN_NTFY_TOPIC=' "$login_file"; then topic=yes; fi
 armed=no
-[ "$topic" = yes ] && [ "$linger" != no ] && armed=yes
+[ "$topic" = yes ] && [ "$scheduler" = yes ] && armed=yes
 gesture "$(mark $armed)" "arming the alerts pass (the one schedule every machine gets)"
-if [ "$linger" = no ]; then say "lingering: in the root line of gesture 1"; fi
+if [ "$linger" = no ]; then say "lingering: in the root line of gesture 1"
+elif [ "$scheduler" = no ] && [ "$kernel" != Darwin ]; then say "a scheduler: the crontab, in the root line of gesture 1"; fi
 if [ "$topic" = no ]; then
-    say "the notification topic, a key: add the line export BRAIN_NTFY_TOPIC=<your topic> to ~/.profile yourself"
+    say "the notification topic, a key: add the line export BRAIN_NTFY_TOPIC=<your topic> to $login_name yourself"
 fi
 say "then the installer's -Apply again installs the schedule; brain schedule list shows it"
 
