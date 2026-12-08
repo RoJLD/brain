@@ -33,8 +33,8 @@ twice or more).
      git's own merge of the base into the reviewed head, brain.mergeready.carried_review); then the gate's stamp is
      written and ``gh pr merge N --match-head-commit <head>`` runs with the repo's allowed merge method, and the PR
      is read back: merged at that head, or failed while still open; any other answer stops the run.
-  5. once merged, the claims its branch held in the repo of a project's graph released (brain.claims.release_merged:
-     claims on, any seat's, the merge as the proof); a failure is said and stops nothing.
+  5. once merged, the claims of the items its merge commit closed in a project's graph released
+     (brain.claims.release_merged: claims on, any seat's, the merge as the proof); a failure stops nothing.
 
   A PR that fails a step, or whose step raises, is marked failed with its reason and the merger goes on with the
   next. Every ``--batch`` PRs merged in a repo onto one base (5 by default), the full suite runs once on that base
@@ -472,10 +472,10 @@ def default_public(repo: str) -> bool:
     return public.is_public(repo, config.load())
 
 
-def default_release(top: Path, branch: str, merged_at: str) -> list[str]:
+def default_release(top: Path, merged_at: str, commit: str) -> list[str]:
     """The merger's claim step after a merge: brain.claims.release_merged (wi-brain-claims-release-on-merge)."""
     from . import claims
-    return claims.release_merged(top, branch, merged_at)
+    return claims.release_merged(top, merged_at, commit)
 
 
 class Merger:
@@ -795,18 +795,17 @@ class Merger:
             self._remove(top, scratch)
         self._done(e, "merged", ("caught up with main, gated again and merged" if merged else "checked and merged"),
                    head=head, merged=after)
-        self._claims(e, top)
         self._git(top, "fetch", "--quiet", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}")
+        self._claims(e, top, after)
         self.batches.setdefault((repo.lower(), base), []).append(Merged(e, self._sha(top, f"{after}^1"), after))
         return "merged"
 
-    def _claims(self, e: dict, top: Path) -> None:
-        """The claims the merge releases (:func:`default_release`), said; a failure is said and stops nothing."""
-        key = _key(str(e["repo"]), int(e["pr"]))
-        branch = str(self._pr_data.get(key, {}).get("headRefName") or e.get("branch") or "")
-        when = self._merged_at.get(key) or _now()
+    def _claims(self, e: dict, top: Path, commit: str) -> None:
+        """The claims the merge releases (:func:`default_release`: those of the items its commit closed), said; a
+        failure is said and stops nothing. The merge's time is gh's ``mergedAt``, else this clock after the merge."""
+        when = self._merged_at.get(_key(str(e["repo"]), int(e["pr"]))) or _now()
         try:
-            lines = self.release(top, branch, when)
+            lines = self.release(top, when, commit)
         except Exception as exc:  # noqa: BLE001 - the merge stands whatever its claim step does
             lines = [f"claim: not released ({type(exc).__name__}: {exc})"]
         for line in lines:

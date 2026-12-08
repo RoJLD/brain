@@ -174,7 +174,8 @@ def _setup(tmp_path, *prs, rules=(), **kw):
 
 
 def _merger(fake, gate=None, batch=5, suite=None, **kw):
-    kw = {"say": lambda line: None, "is_public": lambda repo: False, "sleep": lambda s: None, "ci_wait": 0, **kw}
+    kw = {"say": lambda line: None, "is_public": lambda repo: False, "sleep": lambda s: None, "ci_wait": 0,
+          "release": lambda top, merged_at, commit: [], **kw}   # the claim step: its own tests below
     return ship.Merger(fake, gate or _gate(), suite or _suite_at(fake), batch, **kw)
 
 
@@ -891,29 +892,33 @@ def test_every_brain_ship_line_of_the_docs_passes_the_real_parser():
 # --- the claims a merge releases (wi-brain-claims-release-on-merge) ---
 
 
-def test_a_merge_releases_its_branchs_claims_and_a_refused_pr_releases_none(tmp_path):
+def test_a_merge_gives_its_commit_to_the_claim_step_and_a_refused_pr_releases_none(tmp_path):
+    from brain import claims
     hub, fake = _setup(tmp_path, 7, 8)
     block = next(c for c in CHECKS if c != "fresh")
-    asked, lines = [], []
+    asked, lines, seen = [], [], []
 
     def gate(top, pr, slug, remote, view):   # PR 8 refused by the gate: never merged, nothing released
         return _gate(blocks=(block,) if int(pr) == 8 else ())(top, pr, slug, remote, view)
 
-    def release(top, branch, merged_at):
-        asked.append((Path(top).name, branch, merged_at))
-        return [f"claim: released lab/wi-{branch}"]
+    def release(top, merged_at, commit):
+        asked.append((Path(top).name, merged_at, commit))
+        seen.append(len(fake.calls))
+        return ["claim: released lab/wi-a (s)"]
     rep = _merger(fake, gate, release=release, say=lines.append).run()
     assert [d["status"] for d in rep.done] == ["merged", "refused"]
-    assert [a[:2] for a in asked] == [("acme-lab", "feat-7")]   # the merged PR only, its head branch
-    assert asked[0][2]   # a time: gh's mergedAt, else the merger's clock right after the merge
-    assert "acme/lab#7: claim: released lab/wi-feat-7" in lines
+    assert [(name, commit) for name, _, commit in asked] == [("acme-lab", _sha(101))]   # the merged PR only
+    assert claims.parse_time(asked[0][1]) is not None   # gh gave no mergedAt: the merger's clock, readable
+    assert "acme/lab#7: claim: released lab/wi-a (s)" in lines
+    merged = next(i for i, c in enumerate(fake.calls) if "pr merge 7" in " ".join(c))
+    assert any("fetch" in c for c in fake.calls[merged:seen[0]])   # the base fetched first: its commit is known here
 
 
 def test_a_claim_step_that_fails_never_fails_the_merge(tmp_path):
     hub, fake = _setup(tmp_path, 7)
     lines = []
 
-    def release(top, branch, merged_at):
+    def release(top, merged_at, commit):
         raise RuntimeError("boom")
     rep = _merger(fake, release=release, say=lines.append).run()
     assert [d["status"] for d in rep.done] == ["merged"] and rep.ok
@@ -924,15 +929,14 @@ def test_the_merge_time_given_to_the_claim_step_is_ghs_merged_at(tmp_path):
     hub, fake = _setup(tmp_path, 7)
     view = hub.view
 
-    def with_time(cmd, cwd):
-        r = view(cmd, cwd)
-        data = json.loads(r.out)
+    def with_time(cmd, cwd):   # gh pr view's read-back after the merge, as gh gives it
+        data = json.loads(view(cmd, cwd).out)
         if data["state"] == "MERGED":
             data["mergedAt"] = "2030-01-05T12:00:00Z"
         return ship.Result(0, json.dumps(data))
     fake.rules.insert(0, (r"^gh pr view", with_time))
     asked = []
-    _merger(fake, release=lambda top, branch, when: asked.append(when) or []).run()
+    _merger(fake, release=lambda top, when, commit: asked.append(when) or []).run()
     assert asked == ["2030-01-05T12:00:00Z"]
 
 
@@ -941,21 +945,27 @@ def test_the_default_claim_step_reads_the_project_whose_store_the_repo_holds(tmp
 
     from brain import claims, config, projects
     calls = []
-    monkeypatch.setattr(claims, "release_on_merge", lambda store, project, **kw: calls.append(
-        (store, project, kw)) or [f"claim: released {project}/wi-a (s)"])
+
+    def fake_release(store, project, *, merged_at, at_ref):   # release_on_merge's own keywords: a rename fails here
+        calls.append((project, merged_at, at_ref))
+        return [f"claim: released {project}/wi-a (s)"]
+    monkeypatch.setattr(claims, "release_on_merge", fake_release)
     other = git_init(tmp_path / "engine")
     reg = {"lab": SimpleNamespace(name="lab", stores=[git_repo / "notes" / "graph"], root=git_repo),
-           "web": SimpleNamespace(name="web", stores=[other / "notes" / "graph"], root=other)}
+           "web": SimpleNamespace(name="web", stores=[other / "notes" / "graph"], root=other),
+           "loose": SimpleNamespace(name="loose", stores=[tmp_path / "loose"], root=tmp_path / "loose")}
+    (tmp_path / "loose").mkdir()
     monkeypatch.setattr(projects, "load", lambda root=None: reg)
-    monkeypatch.setattr(config, "load", lambda root=None: SimpleNamespace(data={"coordination": {"claims": "on"}}))
-    assert ship.default_release(git_repo, "claude/x", "2030-01-05T12:00:00Z") == ["claim: released lab/wi-a (s)"]
-    assert [(p, kw["branch"], kw["merged_at"]) for _, p, kw in calls] == [("lab", "claude/x", "2030-01-05T12:00:00Z")]
+    on = SimpleNamespace(data={"coordination": {"claims": "on"}})
+    monkeypatch.setattr(config, "load", lambda root=None: on)
+    assert ship.default_release(git_repo, "2030-01-05T12:00:00Z", "c0ffee") == ["claim: released lab/wi-a (s)"]
+    assert calls == [("lab", "2030-01-05T12:00:00Z", "c0ffee")]
     calls.clear()
-    assert ship.default_release(other, "claude/x", "2030-01-05T12:00:00Z") == [] and calls == []   # no store there
-    assert ship.default_release(git_repo, "", "2030-01-05T12:00:00Z") == [] and calls == []   # no branch
+    assert ship.default_release(other, "2030-01-05T12:00:00Z", "c0ffee") == [] and calls == []   # no store there
+    assert ship.default_release(git_repo, "2030-01-05T12:00:00Z", "") == [] and calls == []   # no commit
     monkeypatch.setattr(config, "load", lambda root=None: SimpleNamespace(data={"coordination": {"claims": "off"}}))
-    assert ship.default_release(git_repo, "claude/x", "2030-01-05T12:00:00Z") == [] and calls == []   # off
-    monkeypatch.setattr(config, "load", lambda root=None: SimpleNamespace(data={"coordination": {"claims": "on"}}))
+    assert ship.default_release(git_repo, "2030-01-05T12:00:00Z", "c0ffee") == [] and calls == []   # off
+    monkeypatch.setattr(config, "load", lambda root=None: on)
     monkeypatch.setattr(projects, "load", lambda root=None: (_ for _ in ()).throw(OSError("registry gone")))
-    line, = ship.default_release(git_repo, "claude/x", "2030-01-05T12:00:00Z")
+    line, = ship.default_release(git_repo, "2030-01-05T12:00:00Z", "c0ffee")
     assert line.startswith("claim: not released (OSError: registry gone)")

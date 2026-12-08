@@ -565,9 +565,21 @@ def test_a_create_that_finds_the_very_same_commit_there_is_no_creation(remote, m
 # --- the release on merge (wi-brain-claims-release-on-merge) ---
 
 MERGED = "2026-12-07T12:00:00Z"   # T0 + 2 h: the claims taken at T0 are older than the merge
+WORK = "notes/graph/nodes/work.yaml"
 
 
-def _garbage_claim(st, bare, ref: str) -> None:
+def _all_closed(ids):
+    return set(ids)
+
+
+def _push_claim(st, c) -> claims.Claim:
+    """A claim pushed as it is (a v2 one, a time of its own): what another engine or seat wrote."""
+    c.sha = claims._commit(st, c)
+    assert claims._push(st, c.ref, c.sha, "") == ""
+    return c
+
+
+def _garbage_claim(st, ref: str) -> None:
     """A claim ref whose claim.json is no JSON: the remote answering garbage."""
     blob = claims.git(st.repo, "hash-object", "-w", "--stdin", data="not json {").stdout.strip()
     tree = claims.git(st.repo, "mktree", data=f"100644 blob {blob}\tclaim.json\n").stdout.strip()
@@ -575,89 +587,150 @@ def _garbage_claim(st, bare, ref: str) -> None:
     run_git(st.repo, "push", "-q", "origin", f"{commit}:{ref}")
 
 
-def test_the_merge_releases_another_seats_live_claim_and_no_other(remote):
+def _close_on_main(repo, *ids, status="done") -> str:
+    """The items closed in a commit pushed to origin's main, origin/main fetched: their close merged. Its sha."""
+    f = repo / WORK
+    text = f.read_text(encoding="utf-8")
+    for i in ids:
+        text = text.replace(f"{{id: {i}, type: WorkItem, status: todo", f"{{id: {i}, type: WorkItem, status: {status}")
+    f.write_text(text, encoding="utf-8")
+    run_git(repo, "commit", "-q", "--allow-empty", "-am", f"close {' '.join(ids) or 'nothing'}")
+    run_git(repo, "push", "-q", "origin", "HEAD:main")
+    run_git(repo, "fetch", "-q", "origin")
+    return run_git(repo, "rev-parse", "HEAD").strip()
+
+
+def test_the_merge_releases_another_seats_live_claim_of_a_closed_item_and_no_other(remote):
     a, b, bare = remote
     claims.take(a, "lab", ["wi-a"], seat=A, lot="lot-a", session=SID_A, branch="claude/x", now=T0)
-    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/y", now=T0)
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/x", now=T0)   # a lot: one branch
     assert any(k.endswith(" refs/claims/lab/wi-a") for k in claims.held())
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, items=["wi-a"])   # seat B's machine; the lease runs
-    assert [(c.item, c.seat) for c in done] == [("wi-a", A)] and kept == []
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=lambda ids: {"wi-a"} & set(ids))
+    assert [(c.item, c.seat) for c in done] == [("wi-a", A)]   # seat B's machine; the lease still runs
+    assert [(c.item, why) for c, why in kept] == [
+        ("wi-b", "its item is still open on main: released once the PR that closes it merges")]
     assert list(_remote_refs(bare)) == ["refs/claims/lab/wi-b"]
     assert not any(k.endswith(" refs/claims/lab/wi-a") for k in claims.held())   # this machine's record follows
-    assert claims.on_merge(b, "lab", merged_at=MERGED, items=["wi-a"]) == ([], [])   # gone: nothing, no error
-    assert claims.on_merge(b, "lab", merged_at=MERGED) == ([], [])   # nothing named: nothing read
+    assert claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed, items=["wi-a"]) == ([], [])
 
 
-def test_the_merged_branch_picks_its_claims_and_the_project_bounds_them(remote):
+def test_the_project_bounds_the_release(remote):
     a, b, bare = remote
-    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, branch="claude/x", now=T0)
-    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/y", now=T0)
-    claims.take(a, "web", ["wi-a"], seat=A, session=SID_A, branch="claude/x", now=T0)   # another project, same branch
-    done, _ = claims.on_merge(b, "lab", merged_at=MERGED, branch="claude/x")
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    claims.take(a, "web", ["wi-a"], seat=A, session=SID_A, now=T0)   # another project, the same item id
+    done, _ = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
     assert [c.ref for c in done] == ["refs/claims/lab/wi-a"]
-    assert sorted(_remote_refs(bare)) == ["refs/claims/lab/wi-b", "refs/claims/web/wi-a"]
+    assert list(_remote_refs(bare)) == ["refs/claims/web/wi-a"]
 
 
-def test_a_claim_taken_after_the_merge_stays_and_the_plan_deletes_nothing(remote):
+def test_a_claim_after_the_merge_or_of_a_newer_engine_stays_and_the_plan_deletes_nothing(remote):
     a, b, bare = remote
-    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, branch="claude/x", now=T0 + timedelta(hours=3))
-    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/x", now=T0)
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, branch="claude/x", write=False)
-    assert [c.item for c in done] == ["wi-b"] and len(_remote_refs(bare)) == 2   # the plan: listed, kept
-    assert [c.item for c, _ in kept] == ["wi-a"] and "after the merge (2026-12-07T12:00:00Z)" in kept[0][1]
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, branch="claude/x")
-    assert [c.item for c in done] == ["wi-b"] and list(_remote_refs(bare)) == ["refs/claims/lab/wi-a"]
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0 + timedelta(hours=3))
+    _push_claim(a, claims.Claim("lab", "wi-b", A, at=claims.iso(T0), lease_until=claims.iso(T0), v=2))
+    claims.take(a, "web", ["wi-a"], seat=A, session=SID_A, now=T0)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
+    assert done == [] and len(_remote_refs(bare)) == 3
+    why = dict((c.item, w) for c, w in kept)
+    assert why["wi-a"] == "taken 2026-12-07T13:00:00Z, after the merge (2026-12-07T12:00:00Z): another piece of work"
+    assert why["wi-b"] == "claim/v2, written by a newer engine: brain update"
+    done, kept = claims.on_merge(b, "web", merged_at=MERGED, where="main", closed=_all_closed, write=False)
+    assert [c.item for c in done] == ["wi-a"] and kept == [] and len(_remote_refs(bare)) == 3   # the plan
 
 
-def test_a_claim_that_moved_meanwhile_or_reads_as_garbage_is_kept_and_the_others_go(remote, monkeypatch):
+def test_a_claim_renewed_meanwhile_goes_from_its_new_sha_and_one_moved_otherwise_stays(remote, monkeypatch):
     a, b, bare = remote
     taken = claims.take(a, "lab", ["wi-a", "wi-b"], seat=A, session=SID_A, now=T0)
-    _garbage_claim(a, bare, "refs/claims/web/wi-a")
-    real = claims.read
+    stale = claims.read(b)
+    claims.renew(a, "lab", ["wi-a"], seat=A, now=T0 + timedelta(hours=4))   # the Stop hook: a new sha, the same at
+    real, calls = claims.read, []
 
-    def moved(st):   # wi-a renewed by its seat between the read and the delete: the read holds its old sha
-        rows = real(st)
+    def read(st):
+        calls.append(1)
+        rows = [claims.Claim(**{**c.__dict__}) for c in (stale if len(calls) == 1 else real(st))]
         for c in rows:
-            if c.item == "wi-a" and c.project == "lab":
-                c.sha = taken[1].sha
+            if c.item == "wi-b":
+                c.sha = taken[0].sha   # wi-b reads at a sha it never held: no renewal explains it
         return rows
-    monkeypatch.setattr(claims, "read", moved)
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, items=["wi-a", "wi-b"])
-    assert [c.item for c in done] == ["wi-b"]
-    assert [c.item for c, _ in kept] == ["wi-a"] and kept[0][1].startswith("not released (")
-    monkeypatch.setattr(claims, "read", real)
-    done, kept = claims.on_merge(b, "web", merged_at=MERGED, items=["wi-a"])
+    monkeypatch.setattr(claims, "read", read)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
+    assert [c.item for c in done] == ["wi-a"]
+    assert [c.item for c, _ in kept] == ["wi-b"] and kept[0][1].startswith("not released (")
+    assert list(_remote_refs(bare)) == ["refs/claims/lab/wi-b"]
+
+
+def test_garbage_a_hung_push_and_an_unreadable_merge_time_never_release_wrongly(remote, monkeypatch):
+    a, b, bare = remote
+    _garbage_claim(a, "refs/claims/web/wi-a")
+    done, kept = claims.on_merge(b, "web", merged_at=MERGED, where="main", closed=_all_closed)
     assert done == [] and "cannot be read" in kept[0][1]   # its time unknown: never taken for one before the merge
     with pytest.raises(claims.ClaimError) as exc:
-        claims.on_merge(b, "lab", merged_at="junk", items=["wi-a"])
+        claims.on_merge(b, "lab", merged_at="junk", where="main", closed=_all_closed)
     assert exc.value.code == 2
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+
+    def hung(*args, **kw):
+        raise claims.ClaimError("git push did not answer in 30 s (the remote unreachable?): claims fail closed", 2)
+    monkeypatch.setattr(claims, "_push", hung)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
+    assert done == [] and "did not answer" in kept[0][1] and "refs/claims/lab/wi-a" in _remote_refs(bare)
 
 
-def test_release_on_merge_is_silent_off_and_says_a_remote_down_slow_or_refusing(remote, tmp_path, monkeypatch):
+def test_closed_at_reads_the_graph_a_commit_holds(remote):
+    a, _, _ = remote
+    store = a.repo / "notes" / "graph"
+    before = run_git(a.repo, "rev-parse", "HEAD").strip()
+    assert claims.default_ref(a.repo) == "origin/main"
+    first = _close_on_main(a.repo, "wi-a")
+    (store / "nodes" / "bad.yaml").write_text("{: [ not yaml", encoding="utf-8")   # a file that is not YAML: skipped
+    run_git(a.repo, "add", "-A")
+    second = _close_on_main(a.repo, "wi-b", status="dropped")
+    ids = ["wi-a", "wi-b", "wi-zz"]
+    assert claims.closed_at(a.repo, before, store, ids) == set()
+    assert claims.closed_at(a.repo, first, store, ids) == {"wi-a"}
+    assert claims.closed_at(a.repo, second, store, ids) == {"wi-a", "wi-b"}
+    assert claims.closed_at(a.repo, "origin/main", store, ids) == {"wi-a", "wi-b"}
+    for ref, where in (("no-such-ref", a.repo), (second, a.repo.parent)):
+        with pytest.raises(claims.ClaimError) as exc:
+            claims.closed_at(a.repo, ref, store if where == a.repo else where, ids)
+        assert exc.value.code == 2
+
+
+def test_release_on_merge_is_silent_off_public_or_out_of_git_and_says_a_remote_down_or_slow(remote, tmp_path,
+                                                                                             monkeypatch):
     a, _, bare = remote
     store = a.repo / "notes" / "graph"
     on, off = {"coordination": {"claims": "on"}}, {"coordination": {"claims": "off"}}
     claims.take(a, "repo", ["wi-a"], seat=A, lot="lot-a", session=SID_A, now=T0)
-    assert claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=off) == []
-    assert claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], write=False, cfg_data=on) == [
-        f"claim: to release repo/wi-a ({A}, lot lot-a)"]
-    assert claims.release_on_merge(store, "repo", merged_at="", items=["wi-a"], cfg_data=on)[0].startswith(
-        "claim: not released (the merge's time")   # garbage from the PR: said, never raised
-    assert claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=on) == [
-        f"claim: released repo/wi-a ({A}, lot lot-a)"]
-    assert _remote_refs(bare) == {}
+    first = run_git(a.repo, "rev-parse", "HEAD").strip()
+    _close_on_main(a.repo, "wi-a")
+    kw = {"merged_at": MERGED, "items": ["wi-a"], "cfg_data": on}
+    assert claims.release_on_merge(store, "repo", **{**kw, "cfg_data": off}) == []
+    assert claims.release_on_merge(tmp_path, "repo", **kw) == []   # no git checkout: no claim lives there
+    assert claims.release_on_merge(store, "repo", write=False, **kw) == [f"claim: to release repo/wi-a ({A}, lot lot-a)"]
+    assert claims.release_on_merge(store, "repo", at_ref=first, **kw) == [
+        f"claim: kept repo/wi-a ({A}): its item is still open on main at the merge {first[:8]}: released once the PR "
+        "that closes it merges"]
+    line, = claims.release_on_merge(store, "repo", **{**kw, "merged_at": ""})   # garbage from the PR: said
+    assert line.startswith("claim: not released (the merge's time") and "brain claim wi-a --break" in line
+    from brain import public
+    with monkeypatch.context() as m:
+        m.setattr(public, "is_public", lambda slug, cfg: True)
+        assert claims.release_on_merge(store, "repo", **kw) == []   # a public remote: no claim can live there
     real_run = claims.subprocess.run
 
-    def slow(cmd, *args, **kw):
+    def slow(cmd, *args, **kws):
         if "fetch" in cmd:
-            raise claims.subprocess.TimeoutExpired(cmd, kw.get("timeout") or 1)
-        return real_run(cmd, *args, **kw)
-    monkeypatch.setattr(claims.subprocess, "run", slow)
-    line, = claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=on)
-    assert "did not answer" in line and "brain claim --break" in line
-    monkeypatch.setattr(claims.subprocess, "run", real_run)
+            raise claims.subprocess.TimeoutExpired(cmd, kws.get("timeout") or 1)
+        return real_run(cmd, *args, **kws)
+    with monkeypatch.context() as m:
+        m.setattr(claims.subprocess, "run", slow)
+        line, = claims.release_on_merge(store, "repo", **kw)
+        assert "did not answer" in line and "brain claim wi-a --break" in line
+    assert claims.release_on_merge(store, "repo", **kw) == [f"claim: released repo/wi-a ({A}, lot lot-a)"]
+    assert _remote_refs(bare) == {}
+    claims.take(a, "repo", ["wi-a"], seat=A, session=SID_A, now=T0)
     run_git(a.repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
-    line, = claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=on)
+    line, = claims.release_on_merge(store, "repo", **kw)
     assert line.startswith("claim: not released (") and "fail closed" in line
 
 
@@ -668,29 +741,37 @@ def _closable(repo) -> None:
     (repo / "notes" / "journal.md").write_text("# Journal\n\n## 2026-12-06 — Start\n\n- began\n", encoding="utf-8")
 
 
-def _merged_pr(monkeypatch, branch="claude/x"):
+def _merged_pr(monkeypatch, branch="claude/x", oid=""):
     from brain import closing
     monkeypatch.setattr(closing, "fetch_pr", lambda d, n: {
         "number": n, "title": "A lands", "body": "", "state": "MERGED", "mergedAt": MERGED, "headRefName": branch,
-        "files": []})
+        "headRefOid": oid, "files": []})
 
 
-def test_brain_close_releases_the_items_claim_between_its_journal_line_and_tidy(remote, seats, monkeypatch, capsys):
+def test_brain_close_releases_the_claim_once_the_close_is_on_main_between_journal_and_tidy(remote, seats,
+                                                                                          monkeypatch, capsys):
     a, b, bare = remote
     _closable(a.repo)
+    run_git(a.repo, "branch", "claude/x")   # the PR's head, merged: tidy removes it after the claim's step
+    _merged_pr(monkeypatch, oid=run_git(a.repo, "rev-parse", "HEAD").strip())
     claims.take(b, "repo", ["wi-a"], seat=B, session=SID_B, branch="claude/x", now=T0)   # the other machine's
     claims.take(b, "repo", ["wi-b"], seat=B, session=SID_B, branch="claude/x", now=T0)
-    _merged_pr(monkeypatch)
     base = ["--root", str(a.repo), "close", "wi-a", "--pr", "repo #7", "--repo-dir", str(a.repo)]
-    assert cli.main(base) == 0
-    assert f"claim: to release repo/wi-a ({B})" in capsys.readouterr().out
-    assert len(_remote_refs(bare)) == 2   # the plan deletes nothing
-    assert cli.main([*base, "--write"]) == 0
+    assert cli.main([*base, "--no-tidy"]) == 0
+    assert f"claim: kept repo/wi-a ({B}): its item is still open on origin/main" in capsys.readouterr().out
+    assert cli.main([*base, "--write"]) == 0   # the close is written here, not on main yet: the claim stays
     out = capsys.readouterr().out.splitlines()
+    steps = [ln.split(":")[0] for ln in out if ln.startswith(("closed:", "journal:", "claim:", "tidy:"))]
+    assert steps[:4] == ["closed", "journal", "claim", "tidy"], out
+    assert len(_remote_refs(bare)) == 2
+    _close_on_main(a.repo)   # the close's PR merged, main pulled
+    assert cli.main([*base, "--no-tidy", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["claims"] == [f"claim: to release repo/wi-a ({B})"] and plan["status"] == "done"
+    assert cli.main([*base, "--no-tidy", "--write"]) == 0   # run again: the item already done, its claim goes
+    out = capsys.readouterr().out
+    assert f"claim: released repo/wi-a ({B})" in out
     assert list(_remote_refs(bare)) == ["refs/claims/repo/wi-b"]   # only the item closed: never its branch's others
-    at = [i for i, ln in enumerate(out) if ln.startswith(("closed:", "journal:", "claim:", "tidy:", "no local"))]
-    assert [out[i].split(":")[0].split(" ")[0] for i in at][:3] == ["closed", "journal", "claim"], out
-    assert out[at[2]] == f"claim: released repo/wi-a ({B})"
 
 
 def test_brain_close_writes_everything_else_when_the_remote_is_down(remote, seats, monkeypatch, capsys, tmp_path):
@@ -702,7 +783,7 @@ def test_brain_close_writes_everything_else_when_the_remote_is_down(remote, seat
                      "--no-tidy", "--write"]) == 0
     out = capsys.readouterr().out
     assert "closed: wi-a" in out and "journal: " in out and "claim: not released (" in out
-    assert "status: done" in (a.repo / "notes" / "graph" / "nodes" / "work.yaml").read_text(encoding="utf-8")
+    assert "status: done" in (a.repo / WORK).read_text(encoding="utf-8")
 
 
 def test_brain_close_says_nothing_of_claims_when_they_are_off(git_repo, monkeypatch, capsys):
@@ -711,3 +792,34 @@ def test_brain_close_says_nothing_of_claims_when_they_are_off(git_repo, monkeypa
     assert cli.main(["--root", str(git_repo), "close", "wi-a", "--pr", "repo #7", "--repo-dir", str(git_repo),
                      "--no-tidy", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["claims"] == []
+
+
+def test_the_merger_releases_the_claims_of_the_items_its_merge_closed(remote, seats, monkeypatch):
+    from types import SimpleNamespace
+
+    from brain import projects, ship
+    a, b, bare = remote
+    claims.take(b, "repo", ["wi-a", "wi-b"], seat=B, session=SID_B, branch="claude/x", now=T0)
+    reg = {"repo": SimpleNamespace(name="repo", stores=[a.repo / "notes" / "graph"], root=a.repo)}
+    monkeypatch.setattr(projects, "load", lambda root=None: reg)
+    sha = _close_on_main(a.repo, "wi-a")
+    assert ship.default_release(a.repo, MERGED, sha) == [
+        f"claim: released repo/wi-a ({B})",
+        f"claim: kept repo/wi-b ({B}): its item is still open on main at the merge {sha[:8]}: released once the PR "
+        "that closes it merges"]
+    assert list(_remote_refs(bare)) == ["refs/claims/repo/wi-b"]
+    assert ship.default_release(a.repo, MERGED, "") == []   # no merge commit: nothing read
+
+
+def test_the_release_lines_of_the_docs_and_the_procedure_pass_the_real_parser():
+    pkg = Path(cli.__file__).resolve().parent
+    readme = (pkg.parents[1] / "README.md").read_text(encoding="utf-8")
+    skill = (pkg / "procedures" / "close-item" / "SKILL.md").read_text(encoding="utf-8")
+    lines = {'brain close ID --pr "repo #N" --write': readme, "brain claim ITEM --break": readme,
+             "brain claim <id>\n  --break": skill, "brain ship --run": readme}
+    p = cli.build_parser()
+    for line, text in lines.items():
+        assert line in text, line
+        words = line.replace("\n", " ").replace("<id>", "wi-a").replace("ITEM", "wi-a").replace("ID", "wi-a").split()
+        words = [w for w in words if w] if '"' not in line else ["close", "wi-a", "--pr", "repo #7", "--write"]
+        p.parse_args(words[1:] if words[0] == "brain" else words)

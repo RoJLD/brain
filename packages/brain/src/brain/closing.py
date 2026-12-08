@@ -14,9 +14,11 @@ From the merged PR (``gh pr view``: its title, body, merge date, head branch and
   (``<item>.md``, ``<item>-<section>.md``); none is said, never refused;
 - the milestones it moves checked: each milestone the item is ``part_of`` with no open member left is listed with its
   trigger, for a judgement (a trigger is prose: reaching it stays a ``brain item set``);
-- the item's claim released (brain.claims.release_on_merge, wi-brain-claims-release-on-merge), when claims are on:
-  any seat's, whatever its lease, the merge as the proof; a claim taken after the merge stays; a remote that cannot
-  be read is said and stops nothing;
+- the item's claim released (brain.claims.release_on_merge, wi-brain-claims-release-on-merge), when claims are on and
+  the item is closed on origin's default branch as last fetched (a close still in its PR keeps it until a later run):
+  any seat's, whatever its lease; a claim taken after the merge stays; a remote that cannot be read is said and stops
+  nothing; the step runs whatever the item's status here, so a run again after a failure or after the close's PR
+  merged releases it;
 - its worktree and branch removed by brain tidy's own plan, narrowed to the PR's head branch (never an unmerged branch,
   a dirty or locked worktree, one an open session holds or the shell stands in: the plan says to cd out of it); the
   PR's merge stands for tidy's idle rule (wi-brain-tidy-at-close), so a worktree no session is known to hold goes at

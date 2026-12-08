@@ -20,10 +20,10 @@ updates the ref only from the value the push names, atomically):
   renew     move the ref from the sha it holds to a new claim commit, its lease pushed forward (the seat's own);
   release   delete the ref from the sha it holds (the seat's own);
   break     the same delete, only once ``lease_until`` has passed (any seat): a stale claim;
-  on merge  the same delete, any seat's and whatever its lease, once the item's PR merged (:func:`on_merge`,
-            wi-brain-claims-release-on-merge): ``brain close --write`` releases the claim of the item it closes, the
-            merger (brain.ship) after ``gh pr merge`` those whose branch is the PR's head branch in the repo that
-            holds the project's graph; a claim taken after the merge stays.
+  on merge  the same delete, any seat's and whatever its lease, once the item is closed on main (:func:`on_merge`,
+            wi-brain-claims-release-on-merge): ``brain close --write`` releases the claim of its item, the merger
+            (brain.ship) after ``gh pr merge`` those of the items the merge closed; a claim taken after the merge
+            stays.
 
 **The lease** is :data:`LEASE` (6 h) by default (``--lease-hours``, kept in the held record). The Claude Code Stop
 hook (brain.capture.stop calls :func:`hook`, which reads :func:`due`) renews the claims its session took once half
@@ -686,25 +686,31 @@ def break_(st: Store, project: str, items: list[str], *, now: datetime | None = 
 
 # --- the release on merge (wi-brain-claims-release-on-merge) ---
 
-def on_merge(st: Store, project: str, *, merged_at: str, items: list[str] = (), branch: str = "",
+CLOSED = ("done", "dropped")   # an item in one of these statuses on main is finished: its claim has no more use
+
+
+def on_merge(st: Store, project: str, *, merged_at: str, closed, where: str, items: list[str] | None = None,
              write: bool = True) -> tuple[list[Claim], list[tuple[Claim, str]]]:
-    """(released, kept with why): the claims of ``project`` that ``items`` name or whose ``branch`` is the merged
-    PR's head branch, **any seat's**, each deleted from the sha it holds; the merge is the proof (the caller read the
-    PR merged at ``merged_at``), so the lease does not matter. A claim taken after the merge (a new piece of work on
-    the item, or a branch of the same name) is kept, and so is one whose time cannot be read or that moved
-    meanwhile; ``write`` false lists what would go (the plan). ClaimError (2) when the remote cannot be read."""
+    """(released, kept with why): the claims of ``project`` (those ``items`` name, else all of them), **any seat's**,
+    whose item ``closed`` (the ids given, the set of those closed at ``where``: the merged main) says is closed,
+    each deleted from the sha it holds; the merge that closed the item is the proof, so the lease does not matter.
+    Kept, with why: an item still open there (the PR merged was not the one that closes it), a claim taken after the
+    merge (``at`` later than ``merged_at``: another piece of work), one whose time cannot be read, one written by a
+    newer engine, one that moved meanwhile (renewed claims are tried once more from their new sha). ``write`` false
+    lists what would go (the plan). ClaimError (2) when the remote or the graph at ``where`` cannot be read."""
     project = check_name("project", project)
     merged = parse_time(merged_at)
     if merged is None:
         raise ClaimError(f"the merge's time {merged_at!r} cannot be read: no claim released", 2)
-    names = set(items)
-    if not names and not branch:
+    names = None if items is None else set(items)
+    picked = [c for c in read(st) if c.project == project and (names is None or c.item in names)]
+    if not picked:
         return [], []
-    picked = [c for c in read(st) if c.project == project and (c.item in names or (branch and c.branch == branch))]
+    finished = closed(sorted({c.item for c in picked}))
     done: list[Claim] = []
     kept: list[tuple[Claim, str]] = []
     for c in picked:
-        why = _after(c, merged) or (_delete(st, c) if write else "")
+        why = _keep(c, merged, finished, where) or (_delete(st, c) if write else "")
         if why:
             kept.append((c, why))
         else:
@@ -715,8 +721,12 @@ def on_merge(st: Store, project: str, *, merged_at: str, items: list[str] = (), 
     return done, kept
 
 
-def _after(c: Claim, merged: datetime) -> str:
-    """Why ``c`` is not known to be taken before the merge ('' when it is)."""
+def _keep(c: Claim, merged: datetime, finished: set[str], where: str) -> str:
+    """Why the merge does not release ``c`` ('' when it does)."""
+    if c.v > V:
+        return f"claim/v{c.v}, written by a newer engine: brain update"
+    if c.item not in finished:
+        return f"its item is still open on {where}: released once the PR that closes it merges"
     at = parse_time(c.at)
     if at is None:
         return f"its time {c.at or '(none)'} cannot be read: not known to be before the merge"
@@ -724,23 +734,72 @@ def _after(c: Claim, merged: datetime) -> str:
 
 
 def _delete(st: Store, c: Claim) -> str:
-    """``c`` deleted from the sha it holds: '' when done, else why not (a lost race or the remote's refusal)."""
-    try:
-        why = _push(st, c.ref, "", c.sha)
-    except ClaimError as exc:
-        why = str(exc)
+    """``c`` deleted from the sha it holds: '' when done, else why not. A claim renewed meanwhile (the same ``at``, a
+    new sha: its seat's Stop hook) is deleted from its new sha, once; one that moved otherwise is kept."""
+    why = _push_why(st, c.ref, c.sha)
+    if why:
+        try:
+            now = _find(read(st), c.project, c.item)
+        except ClaimError:
+            now = None
+        if now is not None and now.sha != c.sha and now.at == c.at and now.seat == c.seat:
+            why = _push_why(st, c.ref, now.sha)
     return f"not released ({why})" if why else ""
 
 
-def release_merged(top: Path, branch: str, merged_at: str) -> list[str]:
+def _push_why(st: Store, ref: str, sha: str) -> str:
+    try:
+        return _push(st, ref, "", sha)
+    except ClaimError as exc:
+        return str(exc)
+
+
+def closed_at(repo: Path, ref: str, store: Path, ids: list[str]) -> set[str]:
+    """Those of ``ids`` whose node is closed (:data:`CLOSED`) in the graph store ``store`` as the commit ``ref`` of
+    ``repo`` holds it (its ``nodes/`` YAML files read with git, no checkout). ClaimError (2) when git cannot read it."""
+    rel = Path(os.path.relpath(Path(store).resolve(), Path(repo).resolve())).as_posix()
+    if rel.startswith(".."):
+        raise ClaimError(f"the store {Path(store).as_posix()} is not in {Path(repo).as_posix()}", 2)
+    out = _ok(git(repo, "ls-tree", "-r", "-z", "--name-only", ref, "--", f"{rel}/nodes"), f"git ls-tree {ref}")
+    files = [f for f in out.split("\0") if f.endswith((".yaml", ".yml"))]
+    if not files:
+        return set()
+    r = git(repo, "cat-file", "--batch", data="".join(f"{ref}:{f}\n" for f in files), raw=True)
+    import yaml
+    wanted, status = set(ids), {}
+    for text in _batch(r.stdout if r.returncode == 0 else b""):
+        try:
+            rows = yaml.safe_load(text) if text else None
+        except yaml.YAMLError:
+            continue
+        for n in rows if isinstance(rows, list) else []:
+            if isinstance(n, dict) and n.get("id") in wanted:
+                status[n["id"]] = n.get("status")
+    return {i for i, s in status.items() if s in CLOSED}
+
+
+def default_ref(repo: Path, remote: str = "origin") -> str:
+    """The remote's default branch as last fetched (``origin/HEAD``, else ``origin/main``, else ``origin/master``);
+    ClaimError (2) when none is known."""
+    r = git(repo, "rev-parse", "--abbrev-ref", f"refs/remotes/{remote}/HEAD")
+    name = r.stdout.strip() if r.returncode == 0 else ""
+    if name and name != f"refs/remotes/{remote}/HEAD":
+        return name
+    for b in ("main", "master"):
+        if git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{b}").returncode == 0:
+            return f"{remote}/{b}"
+    raise ClaimError(f"no default branch of {remote} is known here (git fetch {remote})", 2)
+
+
+def release_merged(top: Path, merged_at: str, commit: str) -> list[str]:
     """The merger's step after a merge (brain.ship.default_release): in the repo of ``top``, when it holds a
     registered project's graph store (its planning repo, where its claims live), the claims of that project whose
-    branch is the merged PR's head ``branch`` (any seat's, taken before the merge) released. The lines to say; nothing
-    when claims are off or the repo holds no store; never raises. A PR of another repo (the engine's, before the
-    planning repo's PR that closes the item) releases nothing: ``brain close`` releases the item's claim by its id."""
+    item is closed in the merge ``commit``'s graph (any seat's, taken before the merge) released. The lines to say;
+    nothing when claims are off or the repo holds no store; never raises. A merge that closes no item (an engine PR,
+    a coordinator's batch, an early PR of a lot) releases nothing."""
     from . import config, paths, projects
     try:
-        if not branch or mode(config.load().data)[0] == "off":
+        if not commit or mode(config.load().data)[0] == "off":
             return []
         main = paths.main_checkout(top)
         if main is None:
@@ -749,31 +808,43 @@ def release_merged(top: Path, branch: str, merged_at: str) -> list[str]:
         for p in projects.load().values():
             store = next((s for s in projects.stores_of(p) if s.is_dir() and paths.main_checkout(s) == main), None)
             if store is not None:
-                out += release_on_merge(store, p.name, merged_at=merged_at, branch=branch)
+                out += release_on_merge(store, p.name, merged_at=merged_at, at_ref=commit)
         return out
     except Exception as exc:  # noqa: BLE001 - the merge stands: the claim's lease ends it otherwise
-        return [f"claim: not released ({type(exc).__name__}: {exc}): its lease runs out, or brain claim --break "
-                "takes it down then"]
+        return [f"claim: not released ({type(exc).__name__}: {exc}): its lease runs out, or brain claim <item> "
+                "--break takes it down then"]
 
 
-def release_on_merge(store_dir: Path, project: str, *, merged_at: str, items: list[str] = (), branch: str = "",
-                     write: bool = True, root: Path | None = None, cfg_data: dict | None = None) -> list[str]:
+def release_on_merge(store_dir: Path, project: str, *, merged_at: str, at_ref: str = "",
+                     items: list[str] | None = None, write: bool = True, root: Path | None = None,
+                     cfg_data: dict | None = None) -> list[str]:
     """The closing paths' step (``brain close --write``, the merger after ``gh pr merge``): :func:`on_merge` on the
-    planning repo of ``store_dir``, said in lines (``claim: ...``). Nothing at all when claims are off; never raises:
-    a remote that cannot be read is a line saying the claim waits for ``brain claim --break`` or its lease, and the
-    caller's other steps go on."""
+    planning repo of ``store_dir`` (its remote ``origin``, where ``brain claim`` takes them by default), an item
+    closed as the commit ``at_ref`` holds the graph (default: origin's default branch as last fetched), said in lines
+    (``claim: ...``). Nothing at all when claims are off, when the store is in no git checkout or its remote is public
+    (no claim can live there); never raises: a remote or a graph that cannot be read is one line, the caller's other
+    steps go on."""
     from . import config
     try:
         on, _why = mode(config.load(root).data if cfg_data is None else cfg_data)
         if on == "off":
             return []
-        st = planning_store(store_dir, "origin", root)
-        done, kept = on_merge(st, project, merged_at=merged_at, items=list(items), branch=branch, write=write)
-    except ClaimError as exc:
-        return [f"claim: not released ({exc}): its lease runs out, or brain claim --break takes it down then"]
+        r = git(Path(store_dir), "rev-parse", "--show-toplevel")
+        if r.returncode != 0 or not r.stdout.strip():
+            return []
+        st = Store(Path(r.stdout.strip()))
+        try:
+            _private(st, root)
+        except ClaimError:
+            return []
+        ref = at_ref or default_ref(st.repo)
+        where = ref if not at_ref else f"main at the merge {at_ref[:8]}"
+        done, kept = on_merge(st, project, merged_at=merged_at, items=items, write=write, where=where,
+                              closed=lambda ids: closed_at(st.repo, ref, Path(store_dir), ids))
     except Exception as exc:  # noqa: BLE001 - an optional step: the close and the merge stand without it
-        return [f"claim: not released ({type(exc).__name__}: {exc}): its lease runs out, or brain claim --break "
-                "takes it down then"]
+        why = str(exc) if isinstance(exc, ClaimError) else f"{type(exc).__name__}: {exc}"
+        item = items[0] if items and len(items) == 1 else "<item>"
+        return [f"claim: not released ({why}): its lease runs out, or brain claim {item} --break takes it down then"]
     verb = "released" if write else "to release"
     out = [f"claim: {verb} {c.project}/{c.item} ({c.seat or 'an unknown seat'}"
            + (f", lot {c.lot}" if c.lot else "") + ")" for c in done]
