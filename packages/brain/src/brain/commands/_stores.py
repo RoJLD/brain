@@ -710,7 +710,8 @@ def _cross_store(projs: list[projects.Project], every: bool) -> list[str]:
         print(f"cross-store edges: {len(rep.cross)} (an edge's end held by another store of the registry)")
     if every:
         return [f"edge {line}" for line in rep.dangling]
-    theirs, dangling = partial.split_dangling(rep.dangling, rep.ends, [p.name for p in projs if not p.root.is_dir()])
+    theirs, dangling = partial.split_dangling(rep.dangling, rep.ends, [p.name for p in projs if not p.root.is_dir()],
+                                              [p.name for p in projs if p.root.is_dir()])
     if theirs:   # an end that bears an absent project's name is its (brain.partial)
         print(f"not on this machine: {len(theirs)} cross-store edge(s) name an id of the project(s) not on this "
               f"machine, set aside (e.g. {theirs[0]}) (brain check --all, on a machine that holds them all, checks "

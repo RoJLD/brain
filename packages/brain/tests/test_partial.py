@@ -93,7 +93,21 @@ def test_check_still_refuses_an_alias_of_the_stores_own_node(tmp_path, monkeypat
     assert "set aside" not in cap.out
     rep = partial.load(None, store)
     assert rep.unknown == [] and not rep.only_absent   # never read as an absent project's id
-    assert cli.main(["--project", "home", "sync", "--offline"]) == 1   # its graph's views held, a failure
+    # a store error, not an absent project's id: synced as before, and research_graph's run of it fails
+    assert cli.main(["--project", "home", "sync", "--offline"]) == 1
+    assert "its graph does not load" not in capsys.readouterr().out
+
+
+def test_a_typo_of_a_present_project_that_holds_an_absent_ones_name_still_fails(tmp_path, monkeypatch, capsys):
+    root, store = _home(tmp_path, monkeypatch, TO_OTHER.replace("wi-other-step", "wi-lab-tools-tpyo"))
+    (tmp_path / "lab-tools").mkdir()
+    reg = tmp_path / "brain" / "projects.yaml"
+    reg.write_text(reg.read_text(encoding="utf-8").replace("other:", "lab:")
+                   + f"lab-tools:\n  root: {(tmp_path / 'lab-tools').as_posix()}\n", encoding="utf-8")
+    assert partial.load(None, store).owners == {}   # lab is absent, but the id is lab-tools', which is here
+    assert cli.main(["--project", "home", "check"]) == 1
+    cap = capsys.readouterr()
+    assert "unknown target 'wi-lab-tools-tpyo'" in cap.err and "set aside" not in cap.out
 
 
 def test_bearer_reads_an_absent_projects_name_in_an_id():
@@ -104,6 +118,11 @@ def test_bearer_reads_an_absent_projects_name_in_an_id():
     assert partial.bearer("les-atlas_2", gone) == "atlas"
     assert partial.bearer("wi-datastudios", gone) == ""   # a whole segment, never a part of one
     assert partial.bearer("wi-home-typo", gone) == "" and partial.bearer("wi-x", []) == ""
+    # a present project's name that spans more of the id over the absent one's wins
+    assert partial.bearer("wi-lab-tools-tpyo", ["lab"], ["lab-tools"]) == ""
+    assert partial.bearer("wi-lab-tools-tpyo", ["lab"]) == "lab"
+    assert partial.bearer("wi-labtools-lab-x", ["lab"], ["lab-tools"]) == "lab"   # its own segment, elsewhere
+    assert partial.bearer("wi-home-datastudio-x", ["data-studio"], ["home"]) == "data-studio"
 
 
 def test_the_registry_check_sets_aside_only_an_absent_projects_ends(tmp_path, monkeypatch, capsys):

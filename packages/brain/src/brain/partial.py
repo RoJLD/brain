@@ -15,8 +15,8 @@ and ``resume`` already say « not on this machine »; ``check``, ``sync`` and ``
   holds: the store's own passes, derived from its files, still run (the graph sync, the records', links' and
   projects' nodes), and so do the views that do not read its graph (the render, AGENTS.md, the decision queue); the
   graph's views are left as they are and the line says why. Not a failure of the sync when every such id is an absent
-  project's; a failure otherwise (a typo, an alias of the store's own node). A store that does not load for another
-  reason only is synced as before (its check says why).
+  project's; a failure otherwise (a typo). A store that does not load for another reason only (an edge to an alias of
+  its own node among them: research_graph's error then goes on with its hint) is synced as before (its check says why).
 - ``brain check`` (and ``refresh``'s check) without ``--all``, on a machine where a project is absent: an edge whose
   end is in no store here and bears an absent project's name is set aside as « not on this machine » (:func:`aside`:
   research_graph check is given those ids as another store's, labelled :data:`LABEL`), and every other check of the
@@ -49,35 +49,56 @@ def _key(name: str) -> str:
     return "".join(_TOKENS.findall(name.lower()))
 
 
-def bearer(nid: str, names: list[str]) -> str:
-    """The project of ``names`` whose name ``nid`` bears as one or more whole segments of the id, separators aside
-    (``wi-lab-datastudio-packaging`` and ``wi-data-studio-x`` bear data-studio, ``wi-datastudios`` does not); ''
-    when it bears none. The registry declares no id prefix: by convention a project's ids name it, and this is how an
-    id no store here holds is read as an absent project's rather than a typo of the store's own."""
-    keys = {_key(n): n for n in names if _key(n)}
-    if not keys:
-        return ""
-    longest = max(map(len, keys))
-    tokens = _TOKENS.findall(str(nid).lower())
+def _spans(tokens: list[str], keys: dict[str, str]) -> list[tuple[int, int, str]]:
+    """Each run of ``tokens`` that is a name of ``keys`` (its separators dropped): (first, end, name)."""
+    longest = max(map(len, keys), default=0)
+    out = []
     for i in range(len(tokens)):
         joined = ""
-        for tok in tokens[i:]:
-            joined += tok
+        for j in range(i, len(tokens)):
+            joined += tokens[j]
             if len(joined) > longest:
                 break
             if joined in keys:
-                return keys[joined]
+                out.append((i, j + 1, keys[joined]))
+    return out
+
+
+def bearer(nid: str, names: list[str], present: list[str] = ()) -> str:
+    """The project of ``names`` (the absent ones) whose name ``nid`` bears as one or more whole segments of the id,
+    separators aside (``wi-lab-datastudio-packaging`` and ``wi-data-studio-x`` bear data-studio, ``wi-datastudios``
+    does not), the longest first; '' when it bears none. A name of ``present`` (the projects here) that spans more of
+    the id over it wins: with lab absent and lab-tools here, ``wi-lab-tools-tpyo`` is lab-tools', not set aside. The
+    registry declares no id prefix: by convention a project's ids name it, and this is how an id no store here holds is
+    read as an absent project's rather than a typo of the store's own."""
+    gone = {_key(n): n for n in names if _key(n)}
+    if not gone:
+        return ""
+    here = {_key(n): n for n in present if _key(n) and _key(n) not in gone}
+    tokens = _TOKENS.findall(str(nid).lower())
+    covers = _spans(tokens, here)
+    for i, j, name in sorted(_spans(tokens, gone), key=lambda s: s[0] - s[1]):
+        if not any(a <= i and j <= b and b - a > j - i for a, b, _ in covers):
+            return name
     return ""
+
+
+def _registered(root: Path | None) -> list[projects.Project]:
+    try:
+        return list(projects.load(root).values())
+    except Exception:  # noqa: BLE001 - a registry that does not load: its check says why, nothing is absent here
+        return []
 
 
 def absent(root: Path | None) -> list[projects.Project]:
     """The registered projects (writable ones: brain.projects.load) whose root is not a folder on this machine, in the
     registry's order; [] when the registry does not load (its own check says why)."""
-    try:
-        projs = projects.load(root)
-    except Exception:  # noqa: BLE001 - a registry that does not load: its check says why, nothing is absent here
-        return []
-    return [p for p in projs.values() if not p.root.is_dir()]
+    return [p for p in _registered(root) if not p.root.is_dir()]
+
+
+def present(root: Path | None) -> list[str]:
+    """The names of the registered projects whose root is here (what :func:`bearer` weighs against the absent ones)."""
+    return [p.name for p in _registered(root) if p.root.is_dir()]
 
 
 def _base(root: Path | None) -> Path | None:
@@ -143,11 +164,12 @@ def summary(root: Path | None) -> str:
             "them all, stays strict)")
 
 
-def split_dangling(lines: list[str], ends: list[str], gone: list[str]) -> tuple[list[str], list[str]]:
+def split_dangling(lines: list[str], ends: list[str], gone: list[str],
+                   here: list[str] = ()) -> tuple[list[str], list[str]]:
     """The registry check's dangling cross-store edges (brain.crossstore.Report: each line and the id in no store it
-    names), split into those whose id bears the name of a project of ``gone`` (not on this machine: set aside) and the
-    others (warned as before)."""
-    theirs = [line for line, end in zip(lines, ends, strict=True) if bearer(end, gone)]
+    names), split into those whose id bears the name of a project of ``gone`` (not on this machine: set aside;
+    :func:`bearer`, the projects ``here`` weighed) and the others (warned as before)."""
+    theirs = [line for line, end in zip(lines, ends, strict=True) if bearer(end, gone, here)]
     return theirs, [line for line in lines if line not in theirs]
 
 
@@ -222,7 +244,8 @@ def load(root: Path | None, store: Path) -> Load | None:
         return Load()
     unknown = sorted({m.group(1) for m in map(_UNKNOWN.match, errors) if m})
     gone = [p.name for p in absent(root)]
-    owners = {nid: who for nid in unknown if (who := bearer(nid, gone))}
+    here = present(root)
+    owners = {nid: who for nid in unknown if (who := bearer(nid, gone, here))}
     return Load(errors, unknown, gone, owners)
 
 

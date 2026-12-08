@@ -27,11 +27,17 @@ id in one `not on this machine` line rather than one warning per edge; the other
 The registry declares no id prefix per project: by convention a project's ids name it (`wi-lab-...`,
 `les-lab-datastudio-...`). An id no store here holds is read as an absent project's when it bears that project's name
 as one or more whole segments of the id, separators aside (`brain.partial.bearer`): with data-studio absent,
-`wi-lab-datastudio-packaging` and `wi-data-studio-x` are its ids, `wi-datastudios` is not. An id that bears no
-absent project's name is a typo or a dangling end of the store, an error on every machine; research_graph's error for
-an id that is an alias of one of the store's own nodes (it ends with `(an alias of 'x': an edge names the id)`) is
-never set aside either. A typo that happens to bear an absent project's name is set aside here and refused by
-`brain check --all` on the machine that holds every project.
+`wi-lab-datastudio-packaging` and `wi-data-studio-x` are its ids, `wi-datastudios` is not. The projects here are
+weighed too: a present project's name that spans more of the id over the absent one's wins, so with lab absent and
+lab-tools here, `wi-lab-tools-tpyo` is lab-tools' (a typo, an error), while `wi-labtools-lab-x` still bears lab in a
+segment of its own. An id that bears no absent project's name is a typo or a dangling end of the store, an error on
+every machine. A typo that happens to bear an absent project's name (and no longer present one over it) is set aside
+here and refused by `brain check --all` on the machine that holds every project.
+
+An edge that names an alias of one of the store's own nodes is a store error, never an absent project's id: research_graph's
+error for it ends with its hint (`(an alias of 'x': an edge names the id)`), which brain.partial does not read as an
+unknown id. Check fails on it on every machine, and sync treats the store as one that does not load for another reason:
+synced as before (below).
 
 ## A store that does not load: its views are left as they are
 
@@ -51,12 +57,11 @@ still written, so that the root's check stays green after the sync: the render o
 - only ids of the projects not on this machine (each bears an absent project's name, above): `<store>: its graph does
   not load here: N edge(s) name M id(s) of the project(s) not on this machine (...): its views are left as they are,
   not a failure` (the sync's exit code is 0);
-- another unknown id (a typo, an alias of the store's own node, an id in no store while every project is here), or
-  such an edge alongside another error: `<store>: its graph does not load (...; brain check says why): its views are
-  left as they are`, exit 1.
+- another unknown id (a typo, an id in no store while every project is here), or such an edge alongside another
+  error: `<store>: its graph does not load (...; brain check says why): its views are left as they are`, exit 1.
 
-A store that does not load for another reason only (an unknown edge type, a YAML error, a missing file) is synced as
-before, and its check says why.
+A store that does not load for another reason only (an edge to an alias of its own node, an unknown edge type, a YAML
+error, a missing file) is synced as before, and its check says why.
 
 ## A repo whose checkout is not here: its previous links kept
 
