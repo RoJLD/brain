@@ -770,10 +770,12 @@ def closed_at(repo: Path, ref: str, store: Path, ids: list[str]) -> set[str]:
     if r.returncode != 0:
         raise ClaimError(f"git cat-file could not read the graph at {ref}", 2)
     import yaml
+
+    from . import graph
     wanted, status = set(ids), {}
     for text in _batch(r.stdout):
         try:
-            rows = yaml.safe_load(text) if text else None
+            rows = graph.load_yaml(text) if text else None
         except yaml.YAMLError:
             continue
         for n in rows if isinstance(rows, list) else []:
