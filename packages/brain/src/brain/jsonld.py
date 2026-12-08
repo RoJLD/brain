@@ -307,7 +307,7 @@ def document(g, store: Path, *, select_terms: list[str] | None = None, hops: int
     kept = set(chosen)
     seen: set[tuple[str, str, str]] = set()
     by_source: dict[str, dict[str, list[str]]] = {}
-    left_out = 0
+    with_props: set[tuple[str, str, str]] = set()
     for e in raw_edges(store):
         s, d, t = e.get("from"), e.get("to"), e.get("type")
         if not isinstance(t, str) or s not in g or d not in g:
@@ -315,11 +315,13 @@ def document(g, store: Path, *, select_terms: list[str] | None = None, hops: int
         own_source = not g.nodes[s].get(FOREIGN)
         if (own_source and s not in kept) or (not own_source and d not in kept):
             continue   # an edge travels with its source; another store's source, with its target in the document
+        if e.get("props"):   # a copy of an edge listed twice may carry them
+            with_props.add((s, t, d))
         if (s, t, d) in seen:
             continue
         seen.add((s, t, d))
-        left_out += 1 if e.get("props") else 0
         by_source.setdefault(s, {}).setdefault(t, []).append(d)
+    left_out = len(with_props)
     asked = words(select_terms)
     head = {"@id": "_:export", "@type": HEADER, "brain:format": FORMAT, "brain:v": V,
             **{f"brain:{k}": v for k, v in (header or {}).items() if v not in (None, "")},
@@ -362,6 +364,7 @@ def read(doc: dict) -> tuple[dict, dict[str, dict], list[tuple[str, str, str]]]:
     for obj in graph[1:]:
         nid = id_of(obj.get("@id"))
         types = obj.get("@type") or []
+        types = [types] if isinstance(types, str) else types   # a processor's compaction writes one type as a text
         props: dict = {}
         for k, val in obj.items():
             if k in ("@id", "@type") or k in FIELDS:

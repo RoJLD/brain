@@ -14,7 +14,7 @@ brain graph export --format jsonld [--store S] [--select TERM...] [--hops N] [--
   names the project, before or after the subcommand.
 - `--select TERM`: the nodes to export, repeated or comma separated: an id, an alias of one (`props.aliases`, said on
   stderr), or `type:<Type>`. Default: every node of the store. A term that names nothing exits 1.
-- `--hops N`: with `--select`, the store's nodes up to N edges away too, either way (default 0). Another store's
+- `--hops N`: with `--select` only, the store's nodes up to N edges away too, either way (default 0). Another store's
   nodes are never added.
 - `--out FILE`: the document written whole (a temporary file beside it, then a rename): a full disk or a killed run
   leaves the previous file as it was. Default: stdout.
@@ -34,7 +34,9 @@ store's class is the strictest of:
   outside the brain's repo, is `private`;
 - the project's floor along the scope tree (`projects.yaml` `classes: {floor}`, `scopes.yaml`).
 
-A floor that cannot be read refuses the export (fail closed). The refusal names the class, the file or the scope that
+The stores whose nodes its edges name (another project's, brain.crossstore) are held to the same ceiling, since their
+ids leave as references; a `--store` outside the root that no registered project lists is refused (its floor is
+unknown: name its project with `--project`). A floor that cannot be read refuses the export (fail closed). The refusal names the class, the file or the scope that
 sets it, and writes nothing.
 
 ## The document

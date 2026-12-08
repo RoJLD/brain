@@ -7,7 +7,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import __version__, config, jsonld, stateio
+from .. import __version__, config, jsonld, projects, stateio
 from ._common import _project, _store, _store_label
 
 ORDER = 195   # its place in brain --help's list of commands (brain.commands), after brain graphs and workspace
@@ -23,6 +23,17 @@ USAGE = """\
 """
 
 
+def _owner(root: Path, store: Path) -> str:
+    """The registered project that lists ``store`` (crossstore's labels are ``<project>:<store>``), else ''."""
+    from .. import crossstore
+    try:
+        regs = crossstore.stores(list(projects.load(root).values()))
+    except Exception:   # noqa: BLE001 - an unreadable registry: no owner, so the export refuses (fail closed)
+        return ""
+    want = store.resolve()
+    return next((label.split(":", 1)[0] for label, s in regs if Path(s).resolve() == want), "")
+
+
 def cmd_export(args, root: Path) -> int:
     from research_graph.loader import ValidationError, load_store
 
@@ -33,10 +44,20 @@ def cmd_export(args, root: Path) -> int:
     try:
         if not (store / "schema.yaml").is_file():
             raise jsonld.ExportError(f"{label}: no graph store here (no schema.yaml)")
-        cls, why = jsonld.store_class(config.load(root), store, project.name if project else "")
+        if (getattr(args, "store", None) and not getattr(args, "project_obj", None)
+                and not store.is_relative_to(root.resolve()) and not _owner(root, store)):
+            raise jsonld.Refused(f"{label}: no registered project lists this store, so its class floor is unknown: "
+                                 "name its project (--project P)")
+        cfg = config.load(root)
+        cls, why = jsonld.store_class(cfg, store, project.name if project else "")
         said = jsonld.refusal(cls, why, args.ceiling)
         if said:
             raise jsonld.Refused(f"{label}: {said}")
+        for other, path in crossstore.holders(root, store):   # the ids an edge names leave too: their store's class
+            ocls, owhy = jsonld.store_class(cfg, Path(path), other.split(":", 1)[0])
+            said = jsonld.refusal(ocls, owhy, args.ceiling)
+            if said:
+                raise jsonld.Refused(f"{label}: its edges name nodes of {other}: {said}")
         try:
             g = load_store(store, foreign=crossstore.foreign_nodes(root, store))
         except ValidationError as exc:
@@ -93,7 +114,7 @@ def register(sub, ctx) -> None:
 def run(args, root: Path) -> int:
     if args.select:
         args.select = [t for group in args.select for t in group]
-    if args.hops < 0:
-        print("brain graph export: --hops is 0 or more", file=sys.stderr)
+    if args.hops < 0 or (args.hops and not args.select):
+        print("brain graph export: --hops is 0 or more, and only with --select", file=sys.stderr)
         return 1
     return cmd_export(args, root)

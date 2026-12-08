@@ -298,3 +298,39 @@ def test_a_folder_without_a_store_or_a_store_that_does_not_load_exits_1(store, t
     code, _, err = _export(capsys, "--root", str(store.parents[1]), "graph", "export", "--store", str(store))
     assert code == 1 and "does not load" in err and "wi-gone" in err
     assert _export(capsys, "--root", str(store.parents[1]), "graph", "export", "--store", str(store), "--hops", "-1")[0] == 1
+
+
+# --- the review's cases --------------------------------------------------------------------------------------------
+
+def test_the_ids_of_another_stores_nodes_leave_only_under_its_class_too(tmp_path, monkeypatch, capsys):
+    hstore, sstore = _two(tmp_path, monkeypatch)
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"v": 1, "identity": {"owner": "Ada", "kind": "person"}, "classes": {"stores": {
+        "repo": {"class": "private", "paths": ["**"]}}}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    assert _export(capsys, "--project", "home", "graph", "export")[0] == 0
+    monkeypatch.setattr(classes, "floor", lambda c, project: ("confidential", "s") if project == "parent" else ("", ""))
+    code, doc, err = _export(capsys, "--project", "home", "graph", "export")
+    assert code == 2 and doc is None and "its edges name nodes of parent" in err
+
+
+def test_an_unlisted_store_outside_the_root_is_refused(tmp_path, store, capsys):
+    other = _store(tmp_path, "- {id: wi-x, type: WorkItem, status: todo, title: X}\n", "", "elsewhere")
+    code, _, err = _export(capsys, "--root", str(store.parents[1]), "graph", "export", "--store", str(other))
+    assert code == 2 and "no registered project lists this store" in err
+
+
+def test_hops_without_select_and_props_on_a_duplicate_edge(store, capsys):
+    assert _export(capsys, "--root", str(store.parents[1]), "graph", "export", "--store", str(store),
+                   "--hops", "1")[0] == 1
+    (store / "edges" / "work.yaml").write_text(
+        "- {from: wi-one, to: ms-x, type: part_of}\n- {from: wi-one, to: ms-x, type: part_of, props: {why: w}}\n",
+        encoding="utf-8")
+    doc, left_out = jsonld.document(load_store(store), store)
+    assert left_out == 1 and doc["@graph"][0]["brain:edges"] == 1
+
+
+def test_a_reader_takes_a_single_type_as_text():
+    doc = {"@graph": [{"@id": "_:export", "@type": jsonld.HEADER, "brain:format": jsonld.FORMAT, "brain:v": 1},
+                      {"@id": "node:a", "@type": "brain:WorkItem", "status": "todo"}]}
+    assert jsonld.read(doc)[1]["a"]["type"] == "WorkItem"
