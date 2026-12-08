@@ -1,12 +1,15 @@
 """``brain views``: the generated views and their one writer (brain.views, docs/views.md): listed with where this
 checkout stands; kept out of a branch's commit (--unstage) or put back at HEAD before a merge (--reset); written on
-the default branch after each merge (--write, --commit).
+the default branch after each merge (--write, --commit), or end to end by the merger (--pr: its own worktree, the
+writer, its PR merged).
 """
 
 from __future__ import annotations
 
 import contextlib
 import io
+import json
+import sys
 from pathlib import Path
 
 from .. import actions, projects, skew, views
@@ -30,7 +33,13 @@ USAGE = """\
                         brain check by the default branch's strict rules (whatever views.strict); the files it
                         changed listed, and with --commit committed alone (pushed and merged the project's way),
                         never when HEAD lacks origin/<default>'s tip (fetched unless --offline); another engine than
-                        config.json engine.pin writes nothing
+                        config.json engine.pin writes nothing. What a run whose check failed wrote is still
+                        committed by the next run (kept in the worktree's git folder)
+  brain views --pr [--no-merge] [--no-audit] [--force] [--json]   the merger's step once its merges are done, from
+                        any checkout of the repo: a worktree of its own at origin/<default>'s tip, --write --commit
+                        there, the commit pushed on chore/views-<date>-<tip>, its PR opened and merged at that head
+                        (--no-merge: left open), written again from the new tip when a merge lands meanwhile (3
+                        rounds at most); nothing to write: no PR. Exit 1 when it failed or the PR stayed open
 """
 
 
@@ -86,14 +95,18 @@ def _write(args, root: Path) -> int:
     if note:
         print(note)
     before = views.dirty(root)
+    earlier = views.recall(root)   # what an earlier run wrote and left uncommitted (its check failed): still ours
     args.views_as_default = True   # its check is the one the default branch runs once this commit is merged
     rc = _each_store(args, root, sync=True, check=True)
     rc = _audit_view(args, root) or rc
     if not rc:
         _merge_marks(root, "regenerated", clear=True)
-    written = sorted(views.dirty(root) - before)
+    after = views.dirty(root)
+    written = sorted((after - before) | (earlier & after))
+    views.remember(root, written)
     kept = [p for p in written if views.is_view(p, views.head_at(root, p))]
     print(f"views --write: {len(written)} file(s) changed ({len(kept)} view(s))"
+          + (f", {len(earlier & after)} of them by an earlier run not committed" if earlier & after else "")
           + "".join(f"\n  {p}" for p in written))
     if not args.commit or not written:
         return rc
@@ -115,14 +128,42 @@ def _commit_written(root: Path, where, written: list[str], rc: int, lacks: str) 
     head = actions.git(root, "rev-parse", "--short", "HEAD")
     sha = views.commit(root, written, f"Views regenerated at {where.default or where.branch} {head} "
                                       f"({views.WRITER})")
+    if sha:
+        views.forget(root)
     print(f"views --write: committed {sha}" if sha else "views --write: git refused the commit (git status says why)")
     return 0 if sha else 1
 
 
-def cmd_views(args, root: Path) -> int:
-    """brain views (brain.views): listed, --unstage, --reset, or --write (the one writer)."""
-    if not args.write and (args.commit or args.no_audit or args.offline or args.force):
+def _land(args, root: Path) -> int:
+    """--pr: the one writer end to end, from any checkout of the repo (brain.views.land)."""
+    project = _project(args, root)
+    named = ["--project", project.name] if getattr(args, "project", None) else []
+    flags = [*(["--no-audit"] if args.no_audit else []), *(["--force"] if args.force else [])]
+    say = (lambda line: print(line, file=sys.stderr)) if args.json else print
+    landed = views.land(root, views.writer([*named, "views", "--write", "--commit", *flags],
+                                           out=sys.stderr if args.json else None),   # --json: stdout holds it alone
+                        merge=not args.no_merge, say=say)
+    if args.json:
+        print(json.dumps(landed.to_json(), indent=1))
+    return 0 if landed.ok else 1
+
+
+def _refuse_flags(args) -> None:
+    """The writer's flags without their mode: refused."""
+    if args.no_merge and not args.pr:
+        raise SystemExit("brain views: --no-merge goes with --pr")
+    if args.pr and (args.commit or args.offline):
+        raise SystemExit("brain views: --pr commits and fetches itself: --commit and --offline go with --write")
+    if not (args.write or args.pr) and (args.commit or args.no_audit or args.offline or args.force):
         raise SystemExit("brain views: --commit, --no-audit, --offline and --force go with --write")
+
+
+def cmd_views(args, root: Path) -> int:
+    """brain views (brain.views): listed, --unstage, --reset, --write (the one writer), or --pr (the writer end to
+    end, its PR merged)."""
+    _refuse_flags(args)
+    if args.pr:
+        return _land(args, root)
     if args.unstage or args.reset:
         done = views.unstage(root) if args.unstage else views.reset(root)
         what = ("unstaged (the working tree keeps them; the commit leaves them as HEAD has them)" if args.unstage
@@ -146,6 +187,10 @@ def register(sub, ctx) -> None:
                                                              "git add (the working tree keeps them)")
     mode.add_argument("--reset", action="store_true", help="on a branch: every view back at HEAD, before git merge "
                                                            "of the default branch (then brain sync)")
+    mode.add_argument("--pr", action="store_true", help="the merger's step after its merges, from any checkout: a "
+                                                        "worktree at the default branch's tip, --write --commit "
+                                                        "there, its PR opened and merged at its head")
+    vw.add_argument("--no-merge", action="store_true", help="--pr: open the views PR, leave its merge to the project")
     vw.add_argument("--commit", action="store_true", help="--write: commit the files it changed, alone (never when "
                                                           "HEAD lacks the default branch's tip)")
     vw.add_argument("--no-audit", action="store_true", help="--write: not the audit view (brain audit --write)")

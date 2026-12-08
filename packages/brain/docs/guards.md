@@ -754,6 +754,28 @@ the reason: the card, which no allow rule lifts. While the guards cannot run at 
 imports brain) and the floor is off, it asks too, and refuses `set_remote_control` and `set_session_permission_mode`
 (with the floor on, it refuses all three).
 
+### The archive gate
+
+Opt-in, config.json `guards.archive_waits: true` (off by default: a patch release never newly refuses;
+wi-brain-archive-gate). Before the archive case, `archive_session` is refused, whoever calls and whatever the case,
+while its target waits on the owner (`brain.guards.archive_waits`):
+
+| What waits | Read from |
+|---|---|
+| a question to the owner with no answer from them since: its wrap-up's `ask` (or a wrap-up marked `blocked`), an open question tool, a closing message whose last line is a question | its transcript, found through the app's file (`cliSessionId`), by `brain.asks` |
+| a PR neither merged nor closed | its app file's `prs[].state` |
+| a DDR it asked still pending | the registered projects' `records/ddr` (`asked.by` or `asked.host_id`, `status: pending`: what `brain queue` lists) |
+
+Only the owner's own message answers a question (`turnOrigin: human`, its text left once the app's
+`<system-reminder>` blocks are taken out); another session's message, a notice (a child's report, a task's end, the
+app's reminder), a scheduled run or a compaction summary never do. A later wrap-up without a question clears it only
+in a turn another session's message started: an answer relayed by its coordinator. The refusal (logged `denied`, check
+`archive-waits`, case `waits`) names what waits and how to go on: relay the question and archive once it is answered,
+the PR merged or closed, the DDR answered (`brain queue` lists them); or the owner archives it in the app (the guard
+never sees that), or lifts the check with `BRAIN_GUARD_ALLOW=owner:archive-waits` (logged `overridden`). An error
+reading them refuses nothing: the archive case still bounds the call. `brain handover check` names a child's
+unanswered question (`waits`) and tells to detach it rather than archive it.
+
 The allow rules wait for the guard (`brain.permissions.GUARD_REQUIRED`, fail closed): an allow rule that lets
 `set_remote_control` or `archive_session` through (the tool, its server, a wildcard, with any specifier) is withheld on
 a machine whose PreToolUse hooks do not send that tool to the guard. With a floor lock, its managed settings alone

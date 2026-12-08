@@ -22,16 +22,19 @@ A label the session shortened or reworded in the tool, which names no option of 
 turned into the owner's free text: ``--captured`` refuses it.
 
 ``record_captured`` (``brain decision answer --captured``): the session's captured answers not recorded yet, written in
-a worktree of the project's main checkout on a new branch from its default branch, the views refreshed (``brain
-refresh``), committed, pushed, one PR opened, then merged with its retries (main moved: merge it, take its side of the
-generated files, refresh again, push, retry). One writer per batch: the session that asked the owner records. A
+a worktree of the project's main checkout on a new branch from its default branch, refreshed (``brain refresh``),
+committed without the generated views, pushed, one PR opened, then merged with its retries (main moved: the views put
+back at HEAD, main merged in, its side of the conflicted files taken, refresh again, push, retry); once merged, the one
+writer writes the default branch's views (``brain views --pr``, brain.views.land; wi-brain-views-single-writer). One
+writer per batch: the session that asked the owner records. A
 capture older than the answer the DDR already holds is stale: never written, even with ``--again``, and retired; an
 answer captured before a low-stakes deadline replaces the default taken meanwhile (the owner answered in time).
 Each answer goes where its DDR lives (wi-brain-captured-in-branch): run in the asking session's own checkout (a checkout
 of the project's repo on a branch other than the default one), an answer whose DDR only that checkout holds (asked on
 its branch, not merged yet) is written, refreshed, committed on that branch and pushed, carried by that branch's own
-PR; the others take the PR from the default branch, both in one run. A checkout with uncommitted changes is refused,
-so the commit holds the answers alone, and a failure before that commit puts it back as it was.
+PR (its views left out of the commit too); the others take the PR from the default branch, both in one run. A checkout
+with uncommitted changes (other than generated views) is refused, so the commit holds the answers alone, and a failure
+before that commit puts it back as it was.
 
 ``refusal`` is the other half of that rule: in an agent's session, ``brain decision answer`` (``--batch``, and ``brain
 record ddr`` when it writes an answer) records
@@ -398,6 +401,37 @@ def _body(caps: list[dict], owner: str, session: str) -> str:
             "own each decision apply it, then `brain decision ack ID --applied WHERE`.\n")
 
 
+def _views():
+    from . import views
+    return views
+
+
+def _stage_but_views(where: Path) -> None:
+    """Everything staged but the generated views (brain.views: the one writer writes them on the default branch
+    after the merge; the working tree keeps them refreshed)."""
+    _git(where, "add", "-A")
+    _views().unstage(where)
+
+
+def land_views(root: Path) -> dict:
+    """The one writer after the answers' PR merged: ``brain views --pr`` from ``root`` (brain.views.land: a worktree
+    at the default branch's tip, the writer, its PR merged); its result (a test replaces it). The writer's lines go to
+    stderr."""
+    views = _views()
+    return views.land(root, views.writer(["views", "--write", "--commit"], out=sys.stderr),
+                      say=lambda line: print(line, file=sys.stderr)).to_json()
+
+
+def _land_after(root: Path) -> dict:
+    """:func:`land_views` once the answers' PR merged (it carried no view); a failure said, never raised: the answers
+    stay recorded."""
+    try:
+        return land_views(root)
+    except Exception as exc:
+        return {"state": "failed", "ok": False, "detail": f"{type(exc).__name__}: {exc} (brain views --pr)",
+                "prs": []}
+
+
 def _merge(worktree: Path, pr: str, base: str, branch: str, retries: int, wait: float) -> tuple[bool, list[str]]:
     """Merge the PR, retrying when main moved: merge it into the branch (its side of every conflicted file but the
     records, then the views refreshed again), push, wait, try again. (merged, what happened)."""
@@ -412,6 +446,7 @@ def _merge(worktree: Path, pr: str, base: str, branch: str, retries: int, wait: 
         if attempt == retries:
             break
         _git(worktree, "fetch", "-q", "origin", base)
+        _views().reset(worktree)   # the refreshed views back at HEAD: a local change would stop the merge
         m = _git(worktree, "merge", "--no-edit", f"origin/{base}", check=False)
         if m.returncode:
             conflicted = _git(worktree, "diff", "--name-only", "--diff-filter=U").stdout.split()
@@ -424,9 +459,9 @@ def _merge(worktree: Path, pr: str, base: str, branch: str, retries: int, wait: 
             _git(worktree, "commit", "-q", "--no-edit")
         if refresh(worktree):
             raise AnswersError(f"{pr}: brain refresh failed after merging {base}: the worktree {worktree} is kept")
-        _git(worktree, "add", "-A")
-        if _git(worktree, "status", "--porcelain").stdout.strip():
-            _git(worktree, "commit", "-q", "-m", f"Merge {base} into the answers: views refreshed")
+        _stage_but_views(worktree)
+        if _git(worktree, "diff", "--cached", "--quiet", check=False).returncode:
+            _git(worktree, "commit", "-q", "-m", f"Merge {base} into the answers: refreshed")
         _git(worktree, "push", "-q", "origin", branch)
         log.append(f"merged {base} into {branch}, refreshed, pushed")
         time.sleep(wait * (attempt + 1))
@@ -598,18 +633,21 @@ def _record_from_main(root: Path, caps: list[dict], out: _Batch, *, owner: str, 
     _append(RECORDED, [{"v": 1, "id": c["id"], "at": out.at, "ddr": c["ddr"], "captured_at": c.get("at") or "",
                         "pr": url, "branch": branch} for c in written])
     merged, log = (_merge(worktree, url, base, branch, retries, wait) if merge else (False, []))
+    landed: dict = {}
     if merged:
         _git(root, "worktree", "remove", "--force", str(worktree), check=False)
         _git(root, "branch", "-D", branch, check=False)
+        landed = _land_after(root)
+        log.append(f"views: {landed.get('state') or '?'}" + (f" ({landed['detail']})" if landed.get("detail") else ""))
     out.pr = {"pr": url, "branch": branch, "worktree": str(worktree), "recorded": [c["ddr"] for c in written],
-              "merged": merged, "log": log}
+              "merged": merged, "log": log, "views": landed}
 
 
 def _commit_and_push(worktree: Path, branch: str, written: list[dict], owner: str) -> str:
     """The default flow's worktree, its answers written: refreshed, committed, pushed; the PR's title."""
     if refresh(worktree):
         raise AnswersError(f"brain refresh failed in {worktree}: fix it there, or remove the worktree")
-    _git(worktree, "add", "-A")
+    _stage_but_views(worktree)
     heads = ", ".join(dict.fromkeys(c.get("header") or c["ddr"] for c in written))
     title = f"{owner}'s answers: {heads}"[:120]
     _git(worktree, "commit", "-q", "-m", f"{title} (question tool, captured)")
@@ -661,7 +699,17 @@ def _not_pending(c: dict, ddr: dict, again: bool, out: _Batch) -> bool:
 
 
 def _refuse_dirty(top: Path, branch: str) -> None:
-    if _git(top, "status", "--porcelain").stdout.strip():
+    """Refused when ``top`` holds a change of its own; the generated views a refresh left in the working tree (an
+    earlier answers' commit kept them out) are not one."""
+    fields = iter(_git(top, "status", "--porcelain", "-z").stdout.split("\0"))
+    paths = []
+    for entry in fields:
+        if len(entry) > 3:
+            paths.append(entry[3:])
+            if entry[0] in "RC":   # a rename or a copy: its original path follows, with no status
+                paths.append(next(fields, ""))
+    views = set(_views()._views_of(top, paths))
+    if [p for p in paths if p not in views]:
         raise AnswersError(f"{top} ({branch}) holds uncommitted changes: commit them first, so that the answers' "
                            "commit holds the answers alone (its DDRs are on this branch only)")
 
@@ -701,7 +749,7 @@ def _record_in_branch(top: Path, branch: str, caps: list[dict], out: _Batch, *, 
             return
         if refresh(top):
             raise AnswersError(f"brain refresh failed in {top}")
-        _git(top, "add", "-A")
+        _stage_but_views(top)
         heads = ", ".join(dict.fromkeys(c.get("header") or c["ddr"] for c in written))
         _git(top, "commit", "-q", "-m", f"{owner}'s answers: {heads}"[:120] + " (question tool, captured, in branch)")
     except Exception as exc:

@@ -45,7 +45,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import guards, paths, sessions
+from . import config, guards, paths, sessions
 
 NAME_SAFE = re.compile(r"[^a-z0-9-]+")
 BRIEF_SUFFIX = ".brief.txt"   # beside the note; not *.md: the guard never reads it as a note
@@ -180,8 +180,12 @@ def _app(host: str) -> tuple[dict, object, dict]:
     return index, meta, me
 
 
-def _child_advice(state: str) -> str:
-    """What a blocking child needs before its parent's archive."""
+def _child_advice(state: str, waits: str = "") -> str:
+    """What a blocking child needs before its parent's archive; ``waits``: the question it still waits on from the
+    owner (brain.asks), which no archive may lose."""
+    if waits:
+        return (f"it waits on {config.name_of()}'s answer to « {waits} »: relay the question, and detach it rather "
+                "than archive it until it is answered")
     if state in ("idle", "ended"):
         return "archive it once its work is merged and verified, else detach it"
     if state == "unknown":
@@ -190,14 +194,27 @@ def _child_advice(state: str) -> str:
     return "detach it"   # running, asking, stale, starting: it works, or may
 
 
-def children(host: str, index: dict, meta, now: float | None = None) -> list[dict]:
+def _waits(host: str) -> str:
+    """The question session ``host`` still waits on from the owner (brain.asks: its transcript), '' when none or
+    unreadable."""
+    from . import asks
+    try:
+        ask = asks.of_session(host)
+    except Exception:  # noqa: BLE001 - a transcript that cannot be read leaves the verdict as it was
+        return ""
+    return asks.cut(ask["text"], 200) if ask else ""
+
+
+def children(host: str, index: dict, meta, now: float | None = None, waits: bool = True) -> list[dict]:
     """Each session ``host`` started (the app's files' parent), as {id, name, state, verdict, advice}: ``verdict``
     ``archived``, ``detached`` (its own top level: the parent's archive leaves it) or ``blocking`` (any other: the
     app would archive it with its parent, or refuse the parent's archive while it works), ``advice`` what a blocking
-    one needs ('' otherwise). Only the session that started a child may detach it (detach_session), so the outgoing
+    one needs ('' otherwise), and ``waits`` when it still waits on the owner's answer to a question (its advice then
+    says to detach it, never to archive it; ``waits=False``, the guard's archive case, which reads the verdicts alone,
+    reads no transcript). Only the session that started a child may detach it (detach_session), so the outgoing
     coordinator detaches its live children before its successor archives it. An app file that cannot be read again
     (two folders, another id) is blocking and unknown: what cannot be read is never a guess."""
-    out = []
+    out, read = [], waits
     for h, m in sorted(index.items()):
         if m.get("parent") != host:
             continue
@@ -207,8 +224,12 @@ def children(host: str, index: dict, meta, now: float | None = None) -> list[dic
         else:
             st = guards.successor_state_of(mm, now)[0]
             verdict = "archived" if st == "archived" else "detached" if mm.get("detached") is True else "blocking"
-        out.append({"id": h, "name": str((mm or m).get("name") or ""), "state": st, "verdict": verdict,
-                    "advice": _child_advice(st) if verdict == "blocking" else ""})
+        asked = _waits(h) if read and verdict != "archived" else ""
+        row = {"id": h, "name": str((mm or m).get("name") or ""), "state": st, "verdict": verdict,
+               "advice": _child_advice(st, asked) if verdict == "blocking" else ""}
+        if asked:
+            row["waits"] = asked
+        out.append(row)
     return out
 
 
@@ -315,7 +336,8 @@ PAD = " " * 13   # under a line's value
 
 def _child_rows(kids: list[dict], me: str = "") -> list[str]:
     return [f"{PAD}- {c['id']} ({c['name'] or 'no name'}{', this session' * (c['id'] == me)}): {c['verdict']}"
-            + (f" ({c['state']}): {c['advice']}" if c["verdict"] == "blocking" else "") for c in kids]
+            + (f" ({c['state']}): {c['advice']}" if c["verdict"] == "blocking" else
+               f": waits on « {c['waits']} »" if c.get("waits") else "") for c in kids]
 
 
 def _children_line(r: dict) -> list[str]:

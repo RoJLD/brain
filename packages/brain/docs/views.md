@@ -89,7 +89,11 @@ brain --root <path> views --write --commit   # brain sync's writes, the audit vi
 `brain audit --write` when the root keeps `notes/audit.md` (`--no-audit`: not), clears the merge driver's marks once
 it passes, and lists every file it changed: the views and what sync derives with them (the features' statuses from
 merged PRs, a spec turned active, a default taken). `--commit` commits those files alone (`git commit --only`): a file
-that was already changed before it ran stays out, and nothing is committed when the check failed. Its check holds the
+that was already changed before it ran stays out, and nothing is committed when the check failed. What a run whose
+check failed wrote stays the writer's: each run keeps the files it changed, with their content's digest, in the
+worktree's own git folder (`brain-views-written`, never the tree), and the next run commits those still as it left
+them along with its own (« N of them by an earlier run not committed »); a file edited since by anyone else is no
+longer the writer's. The commit clears that ledger. Its check holds the
 views to the default branch's rules even on its `chore/views-<date>` branch: a view its sync left stale is an error
 there, as it would be on the default branch once the commit is merged. It says so when HEAD is not the default
 branch's tip (the views written are then that branch's), and `--commit` commits nothing when HEAD lacks that tip
@@ -99,11 +103,47 @@ a later merge overtakes before it lands is regenerated the same way: one run cov
 `--offline` skips gh and the fetch; `--force` writes with an engine other than `config.json` `engine.pin`, which
 otherwise refuses (below). `--commit`, `--no-audit`, `--offline` and `--force` go with `--write` (refused without it).
 
-Who runs it is the project's choice: the coordinator's merge step after a batch of merges, the owner, or later the
-merger of `brain ship` (a merge queue). Until it runs, the default branch's `brain check` warns of the stale views
-(fails under `views.strict`), which is the signal.
-A brain whose owner works on the default branch itself regenerates there with `brain sync` (or
+Until it runs, the default branch's `brain check` warns of the stale views (fails under `views.strict`), which is the
+signal. A brain whose owner works on the default branch itself regenerates there with `brain sync` (or
 `brain refresh --on-main`), as before.
+
+## The merger's step: `brain views --pr`
+
+Whoever merges writes the views, once its merges are done, and no one else (`wi-brain-views-single-writer`): a PR
+that carried fresh views raced the next merge, and main went red after every few merges under `views.strict`.
+`brain views --pr` is that step end to end, from any checkout of the repo (a main checkout included: it works in a
+worktree of its own):
+
+1. `origin/<default>` fetched; a worktree at its tip on `chore/views-<date>-<tip>`, in the system's temporary folder
+   (no checkout hook run);
+2. the writer there, `brain --root <worktree> views --write --commit` (a child Python of the running engine;
+   `--no-audit` and `--force` passed on); nothing changed: « the views are fresh », no PR, exit 0;
+3. its commit pushed, one PR opened, then merged at that head (`gh pr merge --match-head-commit`, the repo's first
+   allowed method) and read back (gh's state, else git: the head in the new tip). `--no-merge`: the PR left open,
+   exit 0;
+4. GitHub refusing the merge while the PR reads open and the tip has moved: the PR closed with a comment, its branch
+   deleted, and the writer again from the new tip; a merge that landed right after ours: the writer again too; three
+   rounds at most, then « run brain views --pr again » (exit 1). Refused at an unmoved tip (a required check, a rule):
+   the PR left open, exit 1;
+5. the worktree and its local branch removed whatever happens; the PR's branch once merged or closed. It never pushes
+   to the default branch itself (the pre-push guard refuses that anyway).
+
+`--json` prints `state` (`fresh`, `merged`, `opened`, `failed`), `ok`, `detail` and `prs` alone on stdout (the
+writer's lines go to stderr).
+
+Who calls it:
+
+- `brain ship --run`, the merge queue: once its run's merges are done, once per repo with a graph store it merged
+  into (`brain --root <main checkout> views --pr --json`); a views step that fails makes the run's exit 1 and says
+  why (`views` in its `--json`). Its catch-up merges of main into a PR leave the PR no view of its own: the views a
+  refresh or the merge changed are put back as main has them before the catch-up commit (`brain.views.take_base`);
+- the answers lane (`brain decision answer --captured`): its commits leave the views out (the in-branch flow too),
+  its retries put them back at HEAD before merging main, and once its PR merged it runs the writer
+  (`views` in the PR's result);
+- a coordinator merging by hand (`gh pr merge`): `brain views --pr` after its batch of merges.
+
+A lot's PR carries no view: `brain gate` unstages them, and a branch's `brain check` never asks for them. Starting
+the writer as a scheduled task or a service after every push to main is the owner's decision; nothing here does it.
 
 ## Written by the pinned engine only
 

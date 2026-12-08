@@ -1184,6 +1184,14 @@ by band, then the owner's order and the score; or by the score alone across the 
 `brain tui --sort queue:score`) and the morning batches (`brain decision batch --zen`: the band now always in the session). A denied tool call
 expires once every session it was refused in is archived or gone in the Claude desktop app.
 
+A session's question to the owner left unanswered (its wrap-up's ask, an open question tool, a closing question, with
+no message from the owner since: `brain.asks`) is an entry too, `ask-...`, a decision (an action when it falls in an
+owner-only category), blocking when the session stopped on it, from the transcripts of the last `--days` days: live
+and archived sessions alike, since an archived session's question is the one nothing else keeps. It is gone once the
+owner answers in that session, or with `brain queue done ID`. `brain next` ends with the same questions, counted, the
+oldest three named (`--json`: `session_asks`). With config.json `guards.archive_waits` on, the guard refuses to archive
+a session while it waits so (docs/guards.md, « The archive gate »).
+
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
 the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that
 two projects putting the same command to the owner on one day (the guard's « Ada's alone (install): install.ps1
@@ -1353,7 +1361,10 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   a stale one on the default branch (fails under `config.json` `views.strict`, the owner's opt-in; a `views:` line
   elsewhere), and `brain views --write --commit`, in a
   worktree at the default branch's tip after each merge, regenerates them, checks them by the default branch's rules
-  and commits them, never from a HEAD that lacks that tip (`brain.views`).
+  and commits them, never from a HEAD that lacks that tip (`brain.views`); what a run whose check failed wrote is
+  still committed by the next run. `brain views --pr` is the merger's step end to end, from any checkout: a worktree
+  of its own at the tip, the writer, its PR opened and merged at its head, again from a moved tip; `brain ship --run`
+  and the answers lane run it after their merges, and their own commits carry no view.
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
   merge base lost: the lines main added to the journals, decision logs, edge files and CHANGELOGs (as content, in any
   order), the fields main changed on the graph's nodes, the nodes main has (a removal by the branch passes); exit 1
