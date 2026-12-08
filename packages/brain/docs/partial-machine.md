@@ -94,7 +94,64 @@ clones   2 checkout(s) of the registry not on this machine: ...
 ```
 
 The installer's plan (`install.ps1 -Personal <brain>`) lists the same lines (its `clones` step). Clone what a session
-on this machine needs, beside the brain as the registry names it; the rest stays absent and is said so.
+on this machine needs with `brain projects clone` (below); the rest stays absent and is said so.
+
+## The repos root and `brain projects clone`
+
+A machine keeps the registry's checkouts in one folder, its **repos root**, declared in the brain's `config.json`
+under the machine's name (`brain doctor` prints it: `$BRAIN_MACHINE`, else the host name):
+
+```json
+"hosts": {"box1": {"repos_root": "~/code"}, "box2": {"repos_root": "D:/code"}}
+```
+
+It is absolute or `~` (`brain check` refuses another value). Undeclared, it is the folder the registry's checkout is
+in: the layout every registry already assumes (`root: ../lab` beside the brain), and the plan prints the line that
+declares it. The registry's relative paths resolve against it: the registry's own checkout is expected at
+`<repos root>/<its folder name>`, each project's `root` and each of its `repos:` read from there, as every other
+command reads them.
+
+```bash
+brain projects clone              # the plan: nothing is cloned
+brain projects clone --apply      # clones what the plan lists
+brain projects clone --project lab --json
+```
+
+```text
+root     /home/me/code (hosts.box1.repos_root)
+registry /home/me/code/brain, origin https://github.com/me/brain.git
+here     brain (project home's root: the registry's own checkout)
+clone    lab <- https://github.com/me/lab.git (project lab's root)
+clone    engine <- https://github.com/me/engine.git (project lab's repo)
+skipped  ../../far (project far's root: outside the repos root)
+plan     2 to clone: brain projects clone --apply clones them (git clone, each on its remote's default branch)
+```
+
+- **What is planned**: each project the registry loads (never one the brain only reads, a tombstone, a mount or the
+  notes home), or `--project`'s alone: its root, then its `repos:`. A production checkout (`production:`) is where a
+  service runs, a placement rather than a clone: it is not planned.
+- **here**: a folder is at the path. It is left alone, whatever it holds (a checkout on another branch, a shallow
+  clone, a plain folder): the command never pulls, switches or replaces.
+- **clone**: its remote is the registry's `origin` with its last segment replaced by the folder's name
+  (`.../me/brain.git` gives `.../me/lab.git`), the convention of repos that sit side by side under one owner. It is
+  printed without its user or password.
+- **skipped**: a path that leaves the repos root (`../../far`), an absolute one (another machine's drive), or no
+  `origin` on the registry's checkout to name a sibling from.
+- **`--apply`** clones each target the plan lists, the shallowest first (a repo nested in another one comes with it
+  and is then `here`): `git clone -- <remote> <tmp>`, a normal clone on the remote's default branch, never shallow and
+  never at a tag (the engine's clone included), into a temporary folder beside the target (`.brain-clone-<name>-<pid>`)
+  renamed to the target once complete: a run cut halfway leaves no folder at the target for the next plan to take for
+  a checkout. A failure is said, its temporary folder removed, and the next target goes on. No terminal prompt; each
+  clone is bounded (15 minutes).
+- **Exit codes**: 0 for a plan and for an apply whose clones all succeeded; 1 when a clone failed; 2 when the repos
+  root is not absolute or `~`, there is no registry, or (with `--apply`) the registry's checkout is not in the repos
+  root: the other commands read the registry's paths from its own folder and would not find the clones there. The plan
+  says it in a `refused` line.
+- **Credentials**: the command types none and stores none; the clone uses git's own (an SSH key, a credential
+  helper, a token the owner set). A machine that should reach only some repos holds a credential limited to them.
+
+The machine's other declarations (its role, the projects it holds, its harnesses) are added to the same `hosts` entry
+by the launch's own commands; until then the plan covers the whole registry, or `--project`'s.
 
 ## What this does not decide
 

@@ -1982,6 +1982,12 @@ passes). A home first seen with an anchor, or a name declared with one, that can
 the brain with the Python that reads it. `brain doctor` then says `identity  ok, no anchor (...): confirmed by
 hosts.<name>.local_id`.
 
+**The repos root** (`brain.projectclone`, wi-brain-projects-clone): `hosts.<name>.repos_root` in `config.json`
+(absolute or `~`) is the folder this machine keeps the registry's checkouts in, undeclared the folder the registry's
+checkout is in. `brain projects clone` plans each project's root and repo resolved against it (here, to clone or
+skipped) and `--apply` clones what is missing, each a normal clone on its remote's default branch; a repo already
+there is left alone ([docs/partial-machine.md](docs/partial-machine.md)).
+
 **The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
 `<machine>/<harness>/<account>` (`box1/claude-code/main`). `machine.json` holds an additive `seats` list, the accounts
 that work on this machine, each `{account, harness, provider, plan, default}`: the account an alias the owner
