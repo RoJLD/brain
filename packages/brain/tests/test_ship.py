@@ -404,6 +404,45 @@ def test_a_refresh_refused_for_the_engine_pin_says_so(tmp_path):
     assert "pins another engine" in rep.done[0]["reason"]
 
 
+def _store_at(top: Path) -> None:
+    (top / "notes" / "graph").mkdir(parents=True, exist_ok=True)
+    (top / "notes" / "graph" / "schema.yaml").write_text("x: 1\n", encoding="utf-8")
+
+
+def test_the_merger_writes_the_views_once_per_repo_after_its_merges(tmp_path):
+    """wi-brain-views-single-writer: the PRs carry no view; once the run's merges are done, brain views --pr runs
+    once per repo with a graph store it merged into, from its main checkout."""
+    landed = json.dumps({"state": "merged", "ok": True, "detail": "", "prs": ["https://github.com/x/y/pull/9"]})
+    hub, fake = _setup(tmp_path, 7, 8, rules=[(r"views --pr --json", ship.Result(0, landed))])
+    _store_at(tmp_path / "acme-lab")
+    _queue(tmp_path, 3, repo="acme/plain", hub=hub)   # a repo without a graph store: no views to write
+    rep = _merger(fake).run()
+    assert rep.ok and [d["status"] for d in rep.done] == ["merged"] * 3
+    assert len(fake.ran(r"-m brain --root .*acme-lab views --pr --json")) == 1 and not fake.ran("acme-plain views")
+    assert rep.views == [{"repo": "acme/lab", "ok": True, "state": "merged", "prs": ["https://github.com/x/y/pull/9"],
+                          "detail": "merged"}]
+    assert rep.to_json()["views"] == rep.views
+
+
+@pytest.mark.parametrize("answer", [
+    ship.Result(1, json.dumps({"state": "opened", "ok": False, "detail": "left open", "prs": []})),
+    ship.Result(0, "not json at all"),                                   # garbage: not written
+    ship.Result(124, "", "brain did not answer in 3600 s"),              # slow: not written
+])
+def test_views_not_written_by_the_merger_fail_its_run(tmp_path, answer):
+    hub, fake = _setup(tmp_path, 7, rules=[(r"views --pr --json", answer)])
+    _store_at(tmp_path / "acme-lab")
+    rep = _merger(fake).run()
+    assert rep.done[0]["status"] == "merged" and not rep.ok and rep.views[0]["ok"] is False
+
+
+def test_no_views_written_when_nothing_merged(tmp_path):
+    hub, fake = _setup(tmp_path, 7)
+    _store_at(tmp_path / "acme-lab")
+    rep = _merger(fake, _gate(blocks=("ci",))).run()
+    assert rep.done[0]["status"] == "refused" and not fake.ran("views --pr") and rep.views == []
+
+
 @pytest.mark.parametrize("check", [c for c in CHECKS if c != "fresh"])
 def test_every_block_of_the_merge_gate_refuses_the_pr(tmp_path, check):
     hub, fake = _setup(tmp_path, 7)

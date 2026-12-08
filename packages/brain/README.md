@@ -1352,7 +1352,10 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   a stale one on the default branch (fails under `config.json` `views.strict`, the owner's opt-in; a `views:` line
   elsewhere), and `brain views --write --commit`, in a
   worktree at the default branch's tip after each merge, regenerates them, checks them by the default branch's rules
-  and commits them, never from a HEAD that lacks that tip (`brain.views`).
+  and commits them, never from a HEAD that lacks that tip (`brain.views`); what a run whose check failed wrote is
+  still committed by the next run. `brain views --pr` is the merger's step end to end, from any checkout: a worktree
+  of its own at the tip, the writer, its PR opened and merged at its head, again from a moved tip; `brain ship --run`
+  and the answers lane run it after their merges, and their own commits carry no view.
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
   merge base lost: the lines main added to the journals, decision logs, edge files and CHANGELOGs (as content, in any
   order), the fields main changed on the graph's nodes, the nodes main has (a removal by the branch passes); exit 1

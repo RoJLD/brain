@@ -22,8 +22,9 @@ twice or more).
      branch is the base or the default branch, is refused: the merger pushes to the base repo's PR branch only;
   2. a scratch worktree of the PR's head (no checkout hook run); main merged into it when the head lacks it, with
      the repo's merge driver (a conflict it leaves fails the PR); in a repo with a graph store the views regenerated
-     once and the store checked (``brain refresh --offline``, else ``brain check`` when nothing was merged); after a
-     merge, ``brain merge-check`` (nothing of main lost);
+     once and the store checked (``brain refresh --offline``, else ``brain check`` when nothing was merged), then the
+     views put back as main has them before the catch-up commit (brain.views.take_base: the PR carries none of its
+     own); after a merge, ``brain merge-check`` (nothing of main lost);
   3. the targeted tests, ``brain test --changed <remote>/<base> --strict`` (a selection the evidence cannot answer
      runs the whole suite; its workers taken from the machine's test pool, brain.testpool);
   4. after a catch-up, the new head is gated like any head: for a public repo the public check stamps it before the
@@ -41,6 +42,10 @@ twice or more).
   flaky, one already there before the PR is main's own. Then the base is marked red and the run stops: main is
   never reverted by the merger, that is its owner's call. Every other pending batch is tested before the run ends
   (a smaller one too), and one that cannot be is marked ``untested``. Batches are counted per repo and base.
+
+  Then the views, once per repo with a graph store the run merged into (wi-brain-views-single-writer): ``brain views
+  --pr --json`` from its main checkout (brain.views.land: a worktree at the default branch's tip, the one writer,
+  its PR merged); one not written fails the run's exit (``views`` in the report).
 - ``--dry-run`` says what the merger would do, from the queue alone: no lock taken, no external call.
 
 The merger's own external calls (git, gh, the Python that runs brain and pytest) go through one injectable
@@ -85,6 +90,7 @@ GH_TIMEOUT = 120
 CHECK_TIMEOUT = 900
 TEST_TIMEOUT = 3600
 SUITE_TIMEOUT = 3600
+VIEWS_TIMEOUT = 3600        # brain views --pr: its writer, its PR merged, up to three rounds
 CI_WAIT = 3600              # the caught-up head's CI awaited this long at most
 CI_POLL = 30
 SCRATCH = "brain-ship-"
@@ -432,17 +438,19 @@ class Report:
     suites: list[dict] = field(default_factory=list)     # {"repo", "base", "sha", "prs", "result", "detail", "culprit"}
     untested: list[dict] = field(default_factory=list)   # {"repo", "base", "prs", "why"}
     waiting: list[dict] = field(default_factory=list)    # {"repo", "pr", "why"}: a red base's PRs left queued
+    views: list[dict] = field(default_factory=list)      # {"repo", "ok", "state", "prs", "detail"}: brain views --pr
     stopped: str = ""
     lines: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return not self.stopped and not self.untested and not self.waiting and \
-            all(d["status"] == "merged" for d in self.done) and all(s["result"] == "pass" for s in self.suites)
+            all(d["status"] == "merged" for d in self.done) and all(s["result"] == "pass" for s in self.suites) \
+            and all(v["ok"] for v in self.views)
 
     def to_json(self) -> dict:
         return {"ok": self.ok, "done": self.done, "suites": self.suites, "untested": self.untested,
-                "waiting": self.waiting, "stopped": self.stopped}
+                "waiting": self.waiting, "stopped": self.stopped, "views": self.views}
 
 
 def scratch_root() -> Path:
@@ -487,6 +495,7 @@ class Merger:
         self.lock: filelock.Lock | None = None
         self._pr_data: dict[tuple[str, int], dict] = {}
         self._methods: dict[str, str] = {}
+        self.merged_into: dict[str, Path] = {}   # each repo the run merged into: its main checkout
 
     # --- helpers ---
 
@@ -592,6 +601,9 @@ class Merger:
                       "engine)" if "engine.pin" in (r.err + r.out) else ""
                 raise StepFailed(f"brain refresh (the views regenerated once): {r.why()}{pin}")
         self._must("git add", self._git(scratch, "add", "-A"))
+        if (scratch / "notes" / "graph" / "schema.yaml").is_file():   # the views stay the one writer's (brain.views)
+            from . import views
+            views.take_base(scratch, base_ref)
         self._must("git commit (the catch-up)", self._git(
             scratch, "commit", "--no-edit", "-m", f"Merge {base_ref} into {branch or 'the PR'} (brain ship)"))
         return True
@@ -786,6 +798,7 @@ class Merger:
                    head=head, merged=after)
         self._git(top, "fetch", "--quiet", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}")
         self.batches.setdefault((repo.lower(), base), []).append(Merged(e, self._sha(top, f"{after}^1"), after))
+        self.merged_into.setdefault(repo, top)
         return "merged"
 
     # --- the batch's full suite, and the bisection ---
@@ -949,7 +962,28 @@ class Merger:
             raise
         finally:
             self._finish(failing)
+        self.land_views()
         return self.report
+
+    def land_views(self) -> None:
+        """Once the run's merges are done: each repo with a graph store it merged into gets its views written once on
+        its default branch, ``brain views --pr`` from its main checkout (brain.views.land: a worktree at the tip, the
+        writer, its PR merged); the PRs' own commits carried none (wi-brain-views-single-writer)."""
+        for repo, top in sorted(self.merged_into.items()):
+            if not (top / "notes" / "graph" / "schema.yaml").is_file():
+                continue
+            r = self.runner(self._brain("--root", str(top), "views", "--pr", "--json"), top, VIEWS_TIMEOUT)
+            try:   # --json: stdout holds the JSON alone (the writer's lines go to stderr)
+                data = json.loads(r.out) if r.out.strip() else {}
+            except ValueError:
+                data = {}
+            data = data if isinstance(data, dict) else {}
+            ok = r.ok and data.get("ok") is True
+            detail = str(data.get("detail") or data.get("state") or ("" if r.ok else r.why()))
+            self.report.views.append({"repo": repo, "ok": ok, "state": str(data.get("state") or ""),
+                                      "prs": data.get("prs") if isinstance(data.get("prs"), list) else [],
+                                      "detail": detail})
+            self._log(f"{repo}: views {'written' if ok else 'NOT written'} (brain views --pr): {detail or 'done'}")
 
 
 def plan(batch: int = BATCH) -> list[str]:

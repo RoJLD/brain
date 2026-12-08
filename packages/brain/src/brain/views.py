@@ -21,13 +21,29 @@ default branch (a local change to a file the merge brings would stop it, a view 
 included). ``brain gate`` does the first on a branch of a graph store (brain.gate) and names the second when the
 branch is behind its base. A branch that still commits its views keeps
 working: nothing refuses it, and the merge driver's view kind stays the fallback for its merges.
+
+One writer of the default branch's views (wi-brain-views-single-writer): whoever merges runs it once its merges are
+done. :func:`land` is that step end to end (``brain views --pr``): a worktree of its own at the default branch's tip,
+the writer there, its commit pushed on a ``chore/views-`` branch, its PR opened and merged at that head, again from
+the new tip when a merge landed meanwhile. ``brain ship --run`` runs it after the PRs it merged, and the answers lane
+after its own PR; the commits those make on a branch leave the views out (:func:`unstage`, :func:`take_base`). A run
+whose check failed leaves what it wrote in the working tree: :func:`remember` keeps those files in the worktree's git
+folder, so the next run still commits them as the writer's.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from . import actions, config, tidy
 from .mergedriver import GENERATED, HEAD_LINES
@@ -223,6 +239,21 @@ def reset(root: Path) -> list[str]:
     return [v for v in views if v not in left]
 
 
+def take_base(root: Path, base: str) -> list[str]:
+    """In a merge of ``base`` into a branch, not committed yet: every view the merge or a refresh changed put back as
+    ``base`` has it, in the index and the working tree, so that the merge commit carries no view of its own: the PR's
+    diff against ``base`` holds none, and the views stay the one writer's. A view ``base`` does not hold (new on the
+    branch) is left as it is. The views put back."""
+    views = sorted(set(touched(root)) | set(staged(root)) | set(_views_of(root, _paths(_git(
+        root, "diff", "--name-only", "--relative", "-z", base, "--")))))
+    if not views:
+        return []
+    there = sorted(set(_paths(_git(root, "ls-tree", "-r", "--name-only", "-z", base, "--", *views))))
+    if there:
+        actions.git(root, "checkout", "-q", base, "--", *there, timeout=60)
+    return there
+
+
 # --- the writer's side: what it changed, committed ---
 
 def dirty(root: Path) -> set[str]:
@@ -230,6 +261,66 @@ def dirty(root: Path) -> set[str]:
     diff = _paths(_git(root, "diff", "--name-only", "--relative", "-z", "HEAD", "--"))
     new = _paths(_git(root, "ls-files", "--others", "--exclude-standard", "-z"))
     return set(diff) | set(new)
+
+
+LEDGER = "brain-views-written"   # in the worktree's own git folder: what the writer wrote and has not committed
+
+
+def _ledger(root: Path) -> Path | None:
+    d = _git(root, "rev-parse", "--absolute-git-dir")
+    return Path(d) / LEDGER if d else None
+
+
+def _digest(f: Path) -> str:
+    """The file's sha256, '-' when it is gone (a deleted view is a write too)."""
+    import hashlib
+    try:
+        return hashlib.sha256(f.read_bytes()).hexdigest()
+    except OSError:
+        return "-"
+
+
+def _read_ledger(f: Path) -> dict[str, str]:
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    written = data.get("written") if isinstance(data, dict) and data.get("v") == 1 else None
+    return {str(k): str(v) for k, v in written.items()} if isinstance(written, dict) else {}
+
+
+def remember(root: Path, written: list[str]) -> None:
+    """The files a ``brain views --write`` run changed, kept with their content's digest in the worktree's git folder
+    (never the tree) until a commit takes them (:func:`forget`): a run whose check failed leaves them written, and the
+    next run, which finds them already changed, still knows them as the writer's (it used to report « 0 file(s)
+    changed » and commit nothing). Written atomically; a failure to write it is no failure of the writer."""
+    from . import stateio
+    f = _ledger(root)
+    if f is None or not written:
+        return
+    data = _read_ledger(f)
+    data.update({p: _digest(root / p) for p in written})
+    try:
+        stateio.write_atomic(f, json.dumps({"v": 1, "written": data}, indent=1, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
+def recall(root: Path) -> set[str]:
+    """The files an earlier writer run changed and left uncommitted, still as it wrote them (the same digest: a file
+    edited since by anyone else is no longer the writer's) and still changed from HEAD."""
+    f = _ledger(root)
+    if f is None:
+        return set()
+    still = dirty(root)
+    return {p for p, d in _read_ledger(f).items() if p in still and _digest(root / p) == d}
+
+
+def forget(root: Path) -> None:
+    f = _ledger(root)
+    if f is not None:
+        with contextlib.suppress(OSError):
+            f.unlink(missing_ok=True)
 
 
 def commit(root: Path, paths: list[str], message: str) -> str:
@@ -267,3 +358,214 @@ def status(root: Path, as_json: bool = False, out=None) -> int:
                      f"({', '.join(data['merge_marks'])}): brain refresh, or {WRITER} on the default branch")
     print("\n".join(lines), file=out)
     return 0
+
+
+# --- the merger's step: the writer end to end, its PR merged (brain views --pr) ---
+
+BRANCH = "chore/views-"   # the writer's branches, one per round (its date and the tip it starts from)
+ROUNDS = 3                # a merge that lands while the views PR merges: written again from the new tip, so often
+GIT_TIMEOUT, NET_TIMEOUT, WRITE_TIMEOUT = 60.0, 180.0, 1800.0
+MERGE_METHODS = (("mergeCommitAllowed", "--merge"), ("squashMergeAllowed", "--squash"),
+                 ("rebaseMergeAllowed", "--rebase"))
+Call = Callable[[list, Path, float], subprocess.CompletedProcess]
+
+
+@dataclass
+class Landed:
+    """What :func:`land` did. ``state``: ``fresh`` (nothing to write at the tip), ``merged``, ``opened`` (a PR left
+    open: ``--no-merge``, or GitHub refused the merge while the tip stood still) or ``failed``; ``ok`` whether the
+    merger may go on as if done; the PRs it opened; its lines."""
+    state: str = "failed"
+    ok: bool = False
+    detail: str = ""
+    prs: list[str] = field(default_factory=list)
+    lines: list[str] = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        return {"state": self.state, "ok": self.ok, "detail": self.detail, "prs": self.prs}
+
+
+def call(cmd: list, cwd: Path, timeout: float) -> subprocess.CompletedProcess:
+    """One external call (git, gh, the writer's Python), never a prompt: 124 when it does not end in time, 127 when
+    the tool cannot be started."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1", GIT_PAGER="cat")
+    try:
+        return subprocess.run([str(c) for c in cmd], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"{cmd[0]} did not end in {int(timeout)} s")
+    except OSError as exc:
+        return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]} could not start: {exc}")
+
+
+def _why(p: subprocess.CompletedProcess) -> str:
+    return " ".join(((p.stderr or "").strip() or (p.stdout or "").strip()).split())[:300] or f"exit {p.returncode}"
+
+
+def _sha(p: subprocess.CompletedProcess) -> str:
+    out = (p.stdout or "").strip().splitlines()
+    sha = out[-1].strip() if p.returncode == 0 and out else ""
+    return sha if len(sha) == 40 and all(c in "0123456789abcdef" for c in sha) else ""
+
+
+def writer(args: list[str], run: Call = call, out=None) -> Callable[[Path], int]:
+    """The writer in a worktree, as a child Python of this engine: ``python -m brain --root <worktree> <args>`` (the
+    worktree's root and nothing of this process's state); its output passed on (to ``out``, default stdout; its
+    stderr to stderr); its exit code."""
+    def write(wt: Path) -> int:
+        p = run([sys.executable, "-m", "brain", "--root", str(wt), *args], wt, WRITE_TIMEOUT)
+        for text, stream in ((p.stdout, out or sys.stdout), (p.stderr, sys.stderr)):
+            if text:
+                stream.write(text if text.endswith("\n") else text + "\n")
+        return p.returncode
+    return write
+
+
+def _method(run: Call, top: Path) -> str:
+    """The repo's first allowed merge method (gh repo view), ``--merge`` when gh cannot say."""
+    p = run(["gh", "repo", "view", "--json", ",".join(k for k, _ in MERGE_METHODS)], top, NET_TIMEOUT)
+    try:
+        data = json.loads(p.stdout) if p.returncode == 0 else {}
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    return next((flag for k, flag in MERGE_METHODS if data.get(k) is True), "--merge")
+
+
+def _read_back(run: Call, url: str, top: Path) -> tuple[str, str]:
+    """(the PR's state, its merge commit) as gh reads them; ('', '') when it cannot."""
+    p = run(["gh", "pr", "view", url, "--json", "state,mergeCommit"], top, NET_TIMEOUT)
+    try:
+        data = json.loads(p.stdout) if p.returncode == 0 else {}
+    except ValueError:
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    commit = data.get("mergeCommit") if isinstance(data.get("mergeCommit"), dict) else {}
+    oid = str(commit.get("oid") or "")
+    return str(data.get("state") or ""), oid if len(oid) == 40 else ""
+
+
+def _worktree(run: Call, top: Path, branch: str, ref: str) -> Path | str:
+    """A worktree of ``top`` on a new ``branch`` at ``ref``, in the system's temporary folder (no checkout hook run);
+    git's refusal as a string."""
+    folder = Path(tempfile.gettempdir()) / "brain-views"
+    folder.mkdir(parents=True, exist_ok=True)
+    wt = Path(tempfile.mkdtemp(prefix="wt-", dir=folder))
+    wt.rmdir()
+    hooks = tempfile.mkdtemp(prefix="brain-views-hooks-")
+    try:
+        p = run(["git", "-c", f"core.hooksPath={Path(hooks).as_posix()}", "worktree", "add", "-q", "-b", branch,
+                 str(wt), ref], top, GIT_TIMEOUT)
+    finally:
+        shutil.rmtree(hooks, ignore_errors=True)
+    return wt if p.returncode == 0 else f"git worktree add: {_why(p)}"
+
+
+def _remove(run: Call, top: Path, wt: Path, branch: str) -> None:
+    run(["git", "worktree", "remove", "--force", str(wt)], top, GIT_TIMEOUT)
+    if wt.exists():
+        shutil.rmtree(wt, ignore_errors=True)
+        run(["git", "worktree", "prune"], top, GIT_TIMEOUT)
+    run(["git", "branch", "-D", branch], top, GIT_TIMEOUT)
+
+
+def land(root: Path, write: Callable[[Path], int], *, merge: bool = True, rounds: int = ROUNDS,
+         remote: str = "origin", run: Call = call, say: Callable[[str], None] = print) -> Landed:
+    """``brain views --pr``, the merger's step once its merges are done: the default branch fetched, a worktree of
+    its own at that tip on a ``chore/views-`` branch, ``write`` run there (the writer with ``--commit``: nothing
+    committed when nothing changed or its check failed); its commit pushed, one PR opened and, unless ``merge`` is
+    off, merged at that head (``gh pr merge --match-head-commit``, the repo's allowed method) and read back. GitHub
+    refusing the merge because the tip moved: the PR closed, written again from the new tip; a merge that landed
+    meanwhile: written again too, at most ``rounds`` rounds in all. The worktree and its local branch are removed
+    whatever happens; the PR's branch once merged or closed. Never a push to the default branch itself."""
+    out = Landed()
+
+    def log(line: str) -> None:
+        out.lines.append(line)
+        say(line)
+
+    def end(state: str, ok: bool, detail: str = "") -> Landed:
+        out.state, out.ok, out.detail = state, ok, detail
+        if detail:
+            log(f"views --pr: {detail}")
+        return out
+
+    def git(cwd: Path, *a: str, timeout: float = GIT_TIMEOUT) -> subprocess.CompletedProcess:
+        return run(["git", *a], cwd, timeout)
+
+    p = git(root, "rev-parse", "--show-toplevel")
+    if p.returncode or not p.stdout.strip():
+        return end("failed", False, f"{root} is not a git checkout")
+    top = Path(p.stdout.strip())
+    default, _ = tidy.default_branch(top)
+    if not default:
+        return end("failed", False, "no default branch found (origin/HEAD, main or master)")
+    if git(top, "remote", "get-url", remote).returncode:
+        return end("failed", False, f"no remote {remote}: the views PR needs one")
+    method = _method(run, top) if merge else ""
+    for n in range(1, max(1, rounds) + 1):
+        f = git(top, "fetch", "-q", remote, default, timeout=NET_TIMEOUT)
+        if f.returncode:
+            return end("failed", False, f"git fetch {remote} {default}: {_why(f)}")
+        tip = _sha(git(top, "rev-parse", "--verify", f"{remote}/{default}^{{commit}}"))
+        if not tip:
+            return end("failed", False, f"{remote}/{default} cannot be read after the fetch")
+        branch = f"{BRANCH}{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{tip[:8]}"
+        wt = _worktree(run, top, branch, tip)
+        if isinstance(wt, str):
+            return end("failed", False, wt)
+        try:
+            log(f"views --pr: round {n}: the writer at {default} {tip[:8]}, in {wt} ({branch})")
+            rc = write(wt)
+            head = _sha(git(wt, "rev-parse", "HEAD"))
+            if head == tip:
+                if rc:
+                    return end("failed", False, f"the writer failed at {default} {tip[:8]} and committed nothing "
+                                                f"(exit {rc}; its lines above say why)")
+                log(f"views --pr: {default}'s views are fresh at {tip[:8]}: nothing to merge")
+                return end("fresh", True)
+            if not head or _sha(git(wt, "merge-base", tip, head)) != tip:
+                return end("failed", False, f"the writer left HEAD at {head[:8] or '?'}, not on {tip[:8]}")
+            pushed = git(wt, "push", "-q", remote, f"HEAD:refs/heads/{branch}", timeout=NET_TIMEOUT)
+            if pushed.returncode:
+                return end("failed", False, f"git push {branch}: {_why(pushed)}")
+            c = run(["gh", "pr", "create", "--base", default, "--head", branch, "--title",
+                     f"Views regenerated at {default} {tip[:8]} (brain views --pr)", "--body",
+                     f"The generated views written by the one writer at {default}'s tip {tip[:8]}, after the merges "
+                     f"before it (`brain views --write --commit`, docs/views.md): generated files only."],
+                    wt, NET_TIMEOUT)
+            url = (c.stdout or "").strip().splitlines()[-1].strip() if (c.stdout or "").strip() else ""
+            if c.returncode or not url.startswith("http"):
+                git(top, "push", "-q", remote, "--delete", branch, timeout=NET_TIMEOUT)
+                return end("failed", False, f"gh pr create: {_why(c)} (its branch deleted)")
+            out.prs.append(url)
+            log(f"views --pr: {url} opened ({head[:8]})")
+            if not merge:
+                return end("opened", True, f"{url} left open (--no-merge): merge it the project's way")
+            m = run(["gh", "pr", "merge", url, method, "--match-head-commit", head], top, NET_TIMEOUT)
+            state, oid = _read_back(run, url, top)
+            git(top, "fetch", "-q", remote, default, timeout=NET_TIMEOUT)
+            now = _sha(git(top, "rev-parse", "--verify", f"{remote}/{default}^{{commit}}"))
+            if state != "MERGED" and now and not git(top, "merge-base", "--is-ancestor", head, now).returncode:
+                state = "MERGED"   # gh cannot say, git can: the head is in the default branch
+            if state != "MERGED":
+                if state == "OPEN" and now and now != tip and n < rounds:   # overtaken: never close what merged
+                    run(["gh", "pr", "close", url, "--comment", f"{default} moved to {now[:8]} before this merged: "
+                         "written again from there (brain views --pr)."], top, NET_TIMEOUT)
+                    git(top, "push", "-q", remote, "--delete", branch, timeout=NET_TIMEOUT)
+                    log(f"views --pr: {default} moved to {now[:8]} before {url} merged: closed, written again")
+                    continue
+                why = _why(m) if m.returncode else f"the PR reads {state or 'unreadable'}"
+                return end("opened", False, f"{url} not merged ({why}): left open, merge it the project's way")
+            git(top, "push", "-q", remote, "--delete", branch, timeout=NET_TIMEOUT)
+            log(f"views --pr: {url} merged" + (f" ({oid[:8]})" if oid else ""))
+            if not oid or not now or now == oid:
+                return end("merged", True)
+            if n == rounds:
+                return end("merged", False, f"{default} moved again to {now[:8]} after {url} merged: its views may be "
+                                            "stale; run brain views --pr again")
+            log(f"views --pr: {default} moved to {now[:8]} meanwhile: written again from there")
+        finally:
+            _remove(run, top, wt, branch)
+    return out

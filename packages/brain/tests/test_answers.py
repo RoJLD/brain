@@ -216,6 +216,26 @@ def _fake_gh(calls, merges):
     return gh
 
 
+@pytest.fixture(autouse=True)
+def _landed(monkeypatch, tmp_path):
+    """The one writer after the answers' PR merged (``brain views --pr``, brain.views.land), faked: main's decision
+    queue written in a clone of origin and pushed, as its views PR would land it; each call's root recorded."""
+    calls = []
+
+    def land(root):
+        calls.append(root)
+        clone = tmp_path / f"writer-{len(calls)}"
+        subprocess.run(["git", "clone", "-q", run_git(root, "remote", "get-url", "origin").strip(), str(clone)],
+                       check=True, capture_output=True)
+        decisions.write_view(clone, "demo")
+        if run_git(clone, "status", "--porcelain").strip():
+            run_git(clone, "commit", "-qam", "Views regenerated (brain views --write)")
+            run_git(clone, "push", "-q", "origin", "HEAD:main")
+        return {"state": "merged", "ok": True, "detail": "", "prs": []}
+    monkeypatch.setattr(answers, "land_views", land)
+    return calls
+
+
 def _main(bare, path):
     return subprocess.run(["git", "--git-dir", str(bare), "show", f"main:{path}"], check=True, capture_output=True,
                           text=True, encoding="utf-8").stdout
@@ -226,7 +246,7 @@ def _refresh(worktree):
     return 0
 
 
-def test_captured_records_the_batch_in_one_pr(origin, monkeypatch, capsys, brain_home, tmp_path):
+def test_captured_records_the_batch_in_one_pr(origin, monkeypatch, capsys, brain_home, tmp_path, _landed):
     root, bare = origin
     (b,) = _batches(root)
     by_header = {q["header"]: q for q in b["questions"]}
@@ -257,6 +277,12 @@ def test_captured_records_the_batch_in_one_pr(origin, monkeypatch, capsys, brain
                              "via": "ask-tool"}  # and the session that recorded it (scale study gap 19)
     lone = yaml.safe_load(_main(bare, "records/ddr/ddr-2026-11-01-lone-question.yaml"))
     assert lone["answer"]["choices"] == ["No"] and lone["answer"]["notes"] == "not yet"
+    answers_commit = subprocess.run(["git", "--git-dir", str(bare), "log", "main", "--format=%H", "--grep",
+                                     "Ada's answers"], capture_output=True, text=True, check=True).stdout.split()[0]
+    files = subprocess.run(["git", "--git-dir", str(bare), "show", "--name-only", "--format=", answers_commit],
+                           capture_output=True, text=True, check=True).stdout.split()
+    assert files and all(f.startswith("records/ddr/") for f in files)   # the PR carries no view...
+    assert _landed == [root]   # ...the one writer writes main's once it merged
     assert "Answered, to integrate (2)" in _main(bare, "notes/decision_queue.md")
     assert branch.startswith("claude/answers-") and branch not in subprocess.run(
         ["git", "--git-dir", str(bare), "branch"], capture_output=True, text=True).stdout  # deleted once merged
@@ -612,6 +638,9 @@ def test_captured_records_in_the_asking_branch_when_only_it_holds_the_ddrs(origi
     assert "in branch" not in _branch_log(bare, "main")   # its upstream was main: pushed under its own name
     assert not (root / ".claude" / "worktrees").exists() or not any((root / ".claude" / "worktrees").iterdir())
     assert answers.unrecorded("s-1") == [] and answers.read(answers.RECORDED)[-1]["branch"] == "feat/asking"
+    assert run_git(wt, "show", "--name-only", "--format=", "HEAD").split() == [f"records/ddr/{new}.yaml"]
+    assert "notes/decision_queue.md" in run_git(wt, "status", "--porcelain")   # refreshed, left out of the commit
+    answers._refuse_dirty(wt, "feat/asking")   # a view the refresh left is no change of the session's own
 
 
 def test_a_mixed_batch_goes_where_each_ddr_lives_in_one_run(origin, monkeypatch, capsys, brain_home, tmp_path):
