@@ -422,6 +422,16 @@ def land_views(root: Path) -> dict:
                       say=lambda line: print(line, file=sys.stderr)).to_json()
 
 
+def _land_after(root: Path) -> dict:
+    """:func:`land_views` once the answers' PR merged (it carried no view); a failure said, never raised: the answers
+    stay recorded."""
+    try:
+        return land_views(root)
+    except Exception as exc:
+        return {"state": "failed", "ok": False, "detail": f"{type(exc).__name__}: {exc} (brain views --pr)",
+                "prs": []}
+
+
 def _merge(worktree: Path, pr: str, base: str, branch: str, retries: int, wait: float) -> tuple[bool, list[str]]:
     """Merge the PR, retrying when main moved: merge it into the branch (its side of every conflicted file but the
     records, then the views refreshed again), push, wait, try again. (merged, what happened)."""
@@ -627,11 +637,7 @@ def _record_from_main(root: Path, caps: list[dict], out: _Batch, *, owner: str, 
     if merged:
         _git(root, "worktree", "remove", "--force", str(worktree), check=False)
         _git(root, "branch", "-D", branch, check=False)
-        try:   # the PR carried no view: the one writer writes the default branch's now; the answers stay recorded
-            landed = land_views(root)
-        except Exception as exc:
-            landed = {"state": "failed", "ok": False, "detail": f"{type(exc).__name__}: {exc} (brain views --pr)",
-                      "prs": []}
+        landed = _land_after(root)
         log.append(f"views: {landed.get('state') or '?'}" + (f" ({landed['detail']})" if landed.get("detail") else ""))
     out.pr = {"pr": url, "branch": branch, "worktree": str(worktree), "recorded": [c["ddr"] for c in written],
               "merged": merged, "log": log, "views": landed}

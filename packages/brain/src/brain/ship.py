@@ -966,26 +966,14 @@ class Merger:
         return self.report
 
     def land_views(self) -> None:
-        """Once the run's merges are done: each repo with a graph store it merged into gets its views written once on
-        its default branch, ``brain views --pr`` from its main checkout (brain.views.land: a worktree at the tip, the
-        writer, its PR merged); the PRs' own commits carried none (wi-brain-views-single-writer)."""
+        """Each repo with a graph store the run merged into: ``brain views --pr`` once from its main checkout."""
+        from . import views
         for repo, top in sorted(self.merged_into.items()):
-            if not (top / "notes" / "graph" / "schema.yaml").is_file():
-                continue
-            r = self.runner(self._brain("--root", str(top), "views", "--pr", "--json"), top, VIEWS_TIMEOUT)
-            out = r.out.strip()   # --json: the JSON last (the writer's lines go to stderr; a stray line is skipped)
-            at = out.rfind("\n{")
-            try:
-                data = json.loads(out[at + 1:] if at >= 0 else out) if out else {}
-            except ValueError:
-                data = {}
-            data = data if isinstance(data, dict) else {}
-            ok = r.ok and data.get("ok") is True
-            detail = str(data.get("detail") or data.get("state") or ("" if r.ok else r.why()))
-            self.report.views.append({"repo": repo, "ok": ok, "state": str(data.get("state") or ""),
-                                      "prs": data.get("prs") if isinstance(data.get("prs"), list) else [],
-                                      "detail": detail})
-            self._log(f"{repo}: views {'written' if ok else 'NOT written'} (brain views --pr): {detail or 'done'}")
+            if (top / "notes" / "graph" / "schema.yaml").is_file():
+                r = self.runner(self._brain("--root", str(top), "views", "--pr", "--json"), top, VIEWS_TIMEOUT)
+                self.report.views.append({"repo": repo, **views.landed_of(r.out, r.ok, r.why())})
+                v = self.report.views[-1]
+                self._log(f"{repo}: views {'written' if v['ok'] else 'NOT written'} (brain views --pr): {v['detail']}")
 
 
 def plan(batch: int = BATCH) -> list[str]:

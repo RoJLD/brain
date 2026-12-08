@@ -11,7 +11,10 @@ import pytest
 
 from brain import cli, views
 from conftest import git_init, run_git
-from test_views import KANBAN, ROADMAP, _add_node, _git, brainrepo  # noqa: F401  (brainrepo: the fixture)
+import test_views
+from test_views import KANBAN, ROADMAP, _add_node, _git
+
+brainrepo = test_views.brainrepo   # the fixture: a brain on main with its views synced and committed
 
 
 def test_views_write_commits_next_time_what_a_run_whose_check_failed_wrote(brainrepo, make_repo, monkeypatch,

@@ -148,17 +148,22 @@ def _land(args, root: Path) -> int:
     return 0 if landed.ok else 1
 
 
-def cmd_views(args, root: Path) -> int:
-    """brain views (brain.views): listed, --unstage, --reset, --write (the one writer), or --pr (the writer end to
-    end, its PR merged)."""
+def _refuse_flags(args) -> None:
+    """The writer's flags without their mode: refused."""
     if args.no_merge and not args.pr:
         raise SystemExit("brain views: --no-merge goes with --pr")
     if args.pr and (args.commit or args.offline):
         raise SystemExit("brain views: --pr commits and fetches itself: --commit and --offline go with --write")
+    if not (args.write or args.pr) and (args.commit or args.no_audit or args.offline or args.force):
+        raise SystemExit("brain views: --commit, --no-audit, --offline and --force go with --write")
+
+
+def cmd_views(args, root: Path) -> int:
+    """brain views (brain.views): listed, --unstage, --reset, --write (the one writer), or --pr (the writer end to
+    end, its PR merged)."""
+    _refuse_flags(args)
     if args.pr:
         return _land(args, root)
-    if not args.write and (args.commit or args.no_audit or args.offline or args.force):
-        raise SystemExit("brain views: --commit, --no-audit, --offline and --force go with --write")
     if args.unstage or args.reset:
         done = views.unstage(root) if args.unstage else views.reset(root)
         what = ("unstaged (the working tree keeps them; the commit leaves them as HEAD has them)" if args.unstage

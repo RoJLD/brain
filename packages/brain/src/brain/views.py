@@ -390,6 +390,21 @@ class Landed:
         return {"state": self.state, "ok": self.ok, "detail": self.detail, "prs": self.prs}
 
 
+def landed_of(out: str, ok: bool, why: str = "") -> dict:
+    """``brain views --pr --json``'s answer as a caller reads it (brain ship): {ok, state, prs, detail}; its JSON is
+    the document that ends stdout (a stray line before it skipped); garbage, a failed or slow child: not ok."""
+    out = (out or "").strip()
+    at = out.rfind("\n{")
+    try:
+        data = json.loads(out[at + 1:] if at >= 0 else out) if out else {}
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    return {"ok": ok and data.get("ok") is True, "state": str(data.get("state") or ""),
+            "prs": data.get("prs") if isinstance(data.get("prs"), list) else [],
+            "detail": str(data.get("detail") or data.get("state") or ("" if ok else why)) or "done"}
+
+
 def call(cmd: list, cwd: Path, timeout: float) -> subprocess.CompletedProcess:
     """One external call (git, gh, the writer's Python), never a prompt: 124 when it does not end in time, 127 when
     the tool cannot be started."""
@@ -486,6 +501,135 @@ def _remove(run: Call, top: Path, wt: Path, branch: str) -> None:
     run(["git", "branch", "-D", branch], top, GIT_TIMEOUT)
 
 
+class _Landing:
+    """One run of :func:`land`: its repo, its default branch and remote, its result; a method per step, each
+    returning the run's :class:`Landed` when the run ends there, else None."""
+
+    def __init__(self, root: Path, write: Callable[[Path], int], merge: bool, rounds: int, remote: str, run: Call,
+                 say: Callable[[str], None]):
+        self.root, self.write, self.merge, self.rounds = root, write, merge, max(1, rounds)
+        self.remote, self.run, self.say = remote, run, say
+        self.out = Landed()
+        self.top, self.default, self.method = root, "", ""
+
+    def log(self, line: str) -> None:
+        self.out.lines.append(line)
+        self.say(line)
+
+    def end(self, state: str, ok: bool, detail: str = "") -> Landed:
+        self.out.state, self.out.ok, self.out.detail = state, ok, detail
+        if detail:
+            self.log(f"views --pr: {detail}")
+        return self.out
+
+    def git(self, cwd: Path, *a: str, timeout: float = GIT_TIMEOUT) -> subprocess.CompletedProcess:
+        return self.run(["git", *a], cwd, timeout)
+
+    def start(self) -> Landed | None:
+        """The repo, its default branch, its remote, the merge method; the earlier views PRs left open named."""
+        p = self.git(self.root, "rev-parse", "--show-toplevel")
+        if p.returncode or not p.stdout.strip():
+            return self.end("failed", False, f"{self.root} is not a git checkout")
+        self.top = Path(p.stdout.strip())
+        self.default, _ = tidy.default_branch(self.top)
+        if not self.default:
+            return self.end("failed", False, "no default branch found (origin/HEAD, main or master)")
+        if self.git(self.top, "remote", "get-url", self.remote).returncode:
+            return self.end("failed", False, f"no remote {self.remote}: the views PR needs one")
+        self.method = _method(self.run, self.top) if self.merge else ""
+        for url in _open_views_prs(self.run, self.top):   # an earlier run's PR left open: named, never merged over
+            self.log(f"views --pr: {url} is an earlier views PR still open: close it (this run writes from the tip)")
+        return None
+
+    def tip(self, fetch: bool = True) -> str:
+        if fetch:
+            f = self.git(self.top, "fetch", "-q", self.remote, self.default, timeout=NET_TIMEOUT)
+            if f.returncode:
+                self.end("failed", False, f"git fetch {self.remote} {self.default}: {_why(f)}")
+                return ""
+        tip = _sha(self.git(self.top, "rev-parse", "--verify", f"{self.remote}/{self.default}^{{commit}}"))
+        if not tip and fetch:
+            self.end("failed", False, f"{self.remote}/{self.default} cannot be read after the fetch")
+        return tip
+
+    def round(self, n: int) -> Landed | None:
+        """One round: the writer at the tip in a worktree of its own, removed after; None when another round is due."""
+        tip = self.tip()
+        if not tip:
+            return self.out
+        branch = f"{BRANCH}{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{tip[:8]}"
+        wt = _worktree(self.run, self.top, branch, tip)
+        if isinstance(wt, str):
+            return self.end("failed", False, wt)
+        try:
+            self.log(f"views --pr: round {n}: the writer at {self.default} {tip[:8]}, in {wt} ({branch})")
+            rc = self.write(wt)
+            head = _sha(self.git(wt, "rev-parse", "HEAD"))
+            if head == tip:
+                if rc:
+                    return self.end("failed", False, f"the writer failed at {self.default} {tip[:8]} and committed "
+                                                     f"nothing (exit {rc}; its lines above say why)")
+                self.log(f"views --pr: {self.default}'s views are fresh at {tip[:8]}: nothing to merge")
+                return self.end("fresh", True)
+            if not head or _sha(self.git(wt, "merge-base", tip, head)) != tip:
+                return self.end("failed", False, f"the writer left HEAD at {head[:8] or '?'}, not on {tip[:8]}")
+            url = self.publish(wt, branch, tip, head)
+            if not isinstance(url, str):
+                return url
+            return self.merged(n, url, branch, tip, head)
+        finally:
+            _remove(self.run, self.top, wt, branch)
+
+    def publish(self, wt: Path, branch: str, tip: str, head: str) -> str | Landed:
+        """The writer's commit pushed and its PR opened: its URL, else the run's end."""
+        pushed = self.git(wt, "push", "-q", self.remote, f"HEAD:refs/heads/{branch}", timeout=NET_TIMEOUT)
+        if pushed.returncode:
+            return self.end("failed", False, f"git push {branch}: {_why(pushed)}")
+        c = self.run(["gh", "pr", "create", "--base", self.default, "--head", branch, "--title",
+                      f"Views regenerated at {self.default} {tip[:8]} (brain views --pr)", "--body",
+                      f"The generated views written by the one writer at {self.default}'s tip {tip[:8]}, after the "
+                      "merges before it (`brain views --write --commit`, docs/views.md): generated files only."],
+                     wt, NET_TIMEOUT)
+        lines = (c.stdout or "").strip().splitlines()
+        url = lines[-1].strip() if lines else ""
+        if c.returncode or not url.startswith("http"):
+            self.git(self.top, "push", "-q", self.remote, "--delete", branch, timeout=NET_TIMEOUT)
+            return self.end("failed", False, f"gh pr create: {_why(c)} (its branch deleted)")
+        self.out.prs.append(url)
+        self.log(f"views --pr: {url} opened ({head[:8]})")
+        if not self.merge:
+            return self.end("opened", True, f"{url} left open (--no-merge): merge it the project's way")
+        return url
+
+    def merged(self, n: int, url: str, branch: str, tip: str, head: str) -> Landed | None:
+        """The PR merged at its head and read back (gh's state, else git's: the head in the default branch); an
+        overtaken one closed for another round; a merge that landed meanwhile: another round."""
+        m = self.run(["gh", "pr", "merge", url, self.method, "--match-head-commit", head], self.top, NET_TIMEOUT)
+        state, oid = _read_back(self.run, url, self.top)
+        self.git(self.top, "fetch", "-q", self.remote, self.default, timeout=NET_TIMEOUT)
+        now = self.tip(fetch=False)
+        if state != "MERGED" and now and not self.git(self.top, "merge-base", "--is-ancestor", head, now).returncode:
+            state = "MERGED"   # gh cannot say, git can: the head is in the default branch
+        if state != "MERGED":
+            if state == "OPEN" and now and now != tip and n < self.rounds:   # overtaken: never close what merged
+                self.run(["gh", "pr", "close", url, "--comment", f"{self.default} moved to {now[:8]} before this "
+                          "merged: written again from there (brain views --pr)."], self.top, NET_TIMEOUT)
+                self.git(self.top, "push", "-q", self.remote, "--delete", branch, timeout=NET_TIMEOUT)
+                self.log(f"views --pr: {self.default} moved to {now[:8]} before {url} merged: closed, written again")
+                return None
+            why = _why(m) if m.returncode else f"the PR reads {state or 'unreadable'}"
+            return self.end("opened", False, f"{url} not merged ({why}): left open, merge it the project's way")
+        self.git(self.top, "push", "-q", self.remote, "--delete", branch, timeout=NET_TIMEOUT)
+        self.log(f"views --pr: {url} merged" + (f" ({oid[:8]})" if oid else ""))
+        if not oid or not now or now == oid:
+            return self.end("merged", True)
+        if n == self.rounds:
+            return self.end("merged", False, f"{self.default} moved again to {now[:8]} after {url} merged: its views "
+                                             "may be stale; run brain views --pr again")
+        self.log(f"views --pr: {self.default} moved to {now[:8]} meanwhile: written again from there")
+        return None
+
+
 def land(root: Path, write: Callable[[Path], int], *, merge: bool = True, rounds: int = ROUNDS,
          remote: str = "origin", run: Call = call, say: Callable[[str], None] = print) -> Landed:
     """``brain views --pr``, the merger's step once its merges are done: the default branch fetched, a worktree of
@@ -495,96 +639,10 @@ def land(root: Path, write: Callable[[Path], int], *, merge: bool = True, rounds
     refusing the merge because the tip moved: the PR closed, written again from the new tip; a merge that landed
     meanwhile: written again too, at most ``rounds`` rounds in all. The worktree and its local branch are removed
     whatever happens; the PR's branch once merged or closed. Never a push to the default branch itself."""
-    out = Landed()
-    rounds = max(1, rounds)
-
-    def log(line: str) -> None:
-        out.lines.append(line)
-        say(line)
-
-    def end(state: str, ok: bool, detail: str = "") -> Landed:
-        out.state, out.ok, out.detail = state, ok, detail
-        if detail:
-            log(f"views --pr: {detail}")
-        return out
-
-    def git(cwd: Path, *a: str, timeout: float = GIT_TIMEOUT) -> subprocess.CompletedProcess:
-        return run(["git", *a], cwd, timeout)
-
-    p = git(root, "rev-parse", "--show-toplevel")
-    if p.returncode or not p.stdout.strip():
-        return end("failed", False, f"{root} is not a git checkout")
-    top = Path(p.stdout.strip())
-    default, _ = tidy.default_branch(top)
-    if not default:
-        return end("failed", False, "no default branch found (origin/HEAD, main or master)")
-    if git(top, "remote", "get-url", remote).returncode:
-        return end("failed", False, f"no remote {remote}: the views PR needs one")
-    method = _method(run, top) if merge else ""
-    for url in _open_views_prs(run, top):   # an earlier run's PR left open: named, never merged over
-        log(f"views --pr: {url} is an earlier views PR still open: close it (this run writes from the tip)")
-    for n in range(1, rounds + 1):
-        f = git(top, "fetch", "-q", remote, default, timeout=NET_TIMEOUT)
-        if f.returncode:
-            return end("failed", False, f"git fetch {remote} {default}: {_why(f)}")
-        tip = _sha(git(top, "rev-parse", "--verify", f"{remote}/{default}^{{commit}}"))
-        if not tip:
-            return end("failed", False, f"{remote}/{default} cannot be read after the fetch")
-        branch = f"{BRANCH}{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{tip[:8]}"
-        wt = _worktree(run, top, branch, tip)
-        if isinstance(wt, str):
-            return end("failed", False, wt)
-        try:
-            log(f"views --pr: round {n}: the writer at {default} {tip[:8]}, in {wt} ({branch})")
-            rc = write(wt)
-            head = _sha(git(wt, "rev-parse", "HEAD"))
-            if head == tip:
-                if rc:
-                    return end("failed", False, f"the writer failed at {default} {tip[:8]} and committed nothing "
-                                                f"(exit {rc}; its lines above say why)")
-                log(f"views --pr: {default}'s views are fresh at {tip[:8]}: nothing to merge")
-                return end("fresh", True)
-            if not head or _sha(git(wt, "merge-base", tip, head)) != tip:
-                return end("failed", False, f"the writer left HEAD at {head[:8] or '?'}, not on {tip[:8]}")
-            pushed = git(wt, "push", "-q", remote, f"HEAD:refs/heads/{branch}", timeout=NET_TIMEOUT)
-            if pushed.returncode:
-                return end("failed", False, f"git push {branch}: {_why(pushed)}")
-            c = run(["gh", "pr", "create", "--base", default, "--head", branch, "--title",
-                     f"Views regenerated at {default} {tip[:8]} (brain views --pr)", "--body",
-                     f"The generated views written by the one writer at {default}'s tip {tip[:8]}, after the merges "
-                     f"before it (`brain views --write --commit`, docs/views.md): generated files only."],
-                    wt, NET_TIMEOUT)
-            url = (c.stdout or "").strip().splitlines()[-1].strip() if (c.stdout or "").strip() else ""
-            if c.returncode or not url.startswith("http"):
-                git(top, "push", "-q", remote, "--delete", branch, timeout=NET_TIMEOUT)
-                return end("failed", False, f"gh pr create: {_why(c)} (its branch deleted)")
-            out.prs.append(url)
-            log(f"views --pr: {url} opened ({head[:8]})")
-            if not merge:
-                return end("opened", True, f"{url} left open (--no-merge): merge it the project's way")
-            m = run(["gh", "pr", "merge", url, method, "--match-head-commit", head], top, NET_TIMEOUT)
-            state, oid = _read_back(run, url, top)
-            git(top, "fetch", "-q", remote, default, timeout=NET_TIMEOUT)
-            now = _sha(git(top, "rev-parse", "--verify", f"{remote}/{default}^{{commit}}"))
-            if state != "MERGED" and now and not git(top, "merge-base", "--is-ancestor", head, now).returncode:
-                state = "MERGED"   # gh cannot say, git can: the head is in the default branch
-            if state != "MERGED":
-                if state == "OPEN" and now and now != tip and n < rounds:   # overtaken: never close what merged
-                    run(["gh", "pr", "close", url, "--comment", f"{default} moved to {now[:8]} before this merged: "
-                         "written again from there (brain views --pr)."], top, NET_TIMEOUT)
-                    git(top, "push", "-q", remote, "--delete", branch, timeout=NET_TIMEOUT)
-                    log(f"views --pr: {default} moved to {now[:8]} before {url} merged: closed, written again")
-                    continue
-                why = _why(m) if m.returncode else f"the PR reads {state or 'unreadable'}"
-                return end("opened", False, f"{url} not merged ({why}): left open, merge it the project's way")
-            git(top, "push", "-q", remote, "--delete", branch, timeout=NET_TIMEOUT)
-            log(f"views --pr: {url} merged" + (f" ({oid[:8]})" if oid else ""))
-            if not oid or not now or now == oid:
-                return end("merged", True)
-            if n == rounds:
-                return end("merged", False, f"{default} moved again to {now[:8]} after {url} merged: its views may be "
-                                            "stale; run brain views --pr again")
-            log(f"views --pr: {default} moved to {now[:8]} meanwhile: written again from there")
-        finally:
-            _remove(run, top, wt, branch)
-    return out
+    landing = _Landing(root, write, merge, rounds, remote, run, say)
+    done = landing.start()
+    for n in range(1, landing.rounds + 1):
+        if done is not None:
+            return done
+        done = landing.round(n)
+    return done if done is not None else landing.out
