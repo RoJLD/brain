@@ -353,12 +353,13 @@ def _sync_graph(args, project: projects.Project, root: Path, store: Path, layout
 
 
 def _views_held(root: Path, store: Path) -> int | None:
-    """None when the store's graph loads here: its views are written. Else its line said and the sync's code: 0 when
-    only the stores of projects not on this machine keep it from loading, else 1; either way no view is rewritten
-    from it (brain.partial, wi-brain-sync-partial-machine): a view derived from a graph that does not load would say
-    « not derived » over the good one."""
+    """None when the store's graph loads here, or fails for another reason than an edge to an id no store here holds
+    (its check says why, as before): its views are written. Else its line said and the sync's code: 0 when only the
+    stores of projects not on this machine keep it from loading, else 1; either way no view is rewritten from it
+    (brain.partial, wi-brain-sync-partial-machine): a view derived from a graph that does not load would say « not
+    derived » over the good one."""
     rep = partial.load(root, store)
-    if rep is None or rep.ok:
+    if rep is None or not rep.unknown:
         return None
     print(rep.line(_store_label(root, store)))
     return 0 if rep.only_absent else 1

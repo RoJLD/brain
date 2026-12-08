@@ -31,17 +31,19 @@ over the module map, and its board failed.
 
 `brain sync` now loads the store once its own passes ran (the specs turned active, the features' statuses, the
 priorities, `research_graph sync --write`, the records', links' and projects' generated nodes, all derived from the
-files, and which may be what makes it load again). When it does not load, none of its views is rewritten: the board
+files, and which may be what makes it load again). When it does not load because an edge names an id no store of
+this machine holds, none of its views is rewritten: the board
 and the roadmap, the module, plan, tech and docs views, `FEATURES.md`, the reference, the README, the render and
 `AGENTS.md` (the decision queue, a view of the records, is still written when low-stakes defaults were taken). One
 line says why:
 
 - only ids no store here holds, while a project is absent: `<store>: its graph does not load here: ... its views are
   left as they are, not a failure` (the sync's exit code is 0);
-- any other reason (an unknown edge type, a YAML error, an edge to an id in no store while every project is here):
+- such an edge while every project is here (an id in no store of the registry), or alongside another error:
   `<store>: its graph does not load (...; brain check says why): its views are left as they are`, exit 1.
 
-This holds on every machine: a view is never derived from a graph that does not load.
+A store that does not load for another reason only (an unknown edge type, a YAML error, a missing file) is synced as
+before, and its check says why.
 
 ## A repo whose checkout is not here: its previous links kept
 
@@ -55,10 +57,11 @@ them are kept from the generated files as they stand, an edge only while its oth
 or of the links. The line says `not on this machine: <repo>, its previous links kept (N node(s), M edge(s))`, and
 `brain check` derives the same, so the files are not stale on that machine.
 
-A repo that is here but whose default branch is behind origin's (fetched, not pulled) is read at
-`origin/<branch>`'s tip instead of its local branch, so that a stale clone does not drop the links main holds since:
-`<repo>: read at origin/main, its main here is N commit(s) behind (git pull)`. No fetch is made: origin's tip is the
-one of the last fetch. A linked worktree is read at its HEAD, as before.
+A repo that is here but whose default branch is behind origin's (fetched, not pulled) is still read at its local
+branch, since `brain check` reads its nodes' anchors in that checkout; the line says so, for the clone to be pulled
+before the views it writes are committed: `<repo>: its main here is N commit(s) behind origin/main: its links are
+derived from it and may drop what main holds since (git pull in <folder>, then brain sync)`. No fetch is made:
+origin's tip is the one of the last fetch. A linked worktree is read at its HEAD and never said behind.
 
 ## The sibling clones a second machine needs
 

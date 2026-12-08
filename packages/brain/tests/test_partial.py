@@ -158,16 +158,18 @@ def test_keep_previous_drops_an_edge_whose_other_end_is_gone():
     assert edges == [{"from": "feat-run", "to": "test:engine:t.py", "type": "tested_by"}]
 
 
-def test_a_repo_behind_origins_main_is_read_at_origins_tip(tmp_path, monkeypatch, make_repo, capsys):
+def test_a_repo_behind_origins_main_is_said(tmp_path, monkeypatch, make_repo, capsys):
     demo, upstream = _demo(tmp_path, monkeypatch, make_repo)
     make_repo.commit(upstream, {"tests/test_late.py": "from eng.core import run\n\n\ndef test_late():\n    run()\n"})
     run_git(tmp_path / "engine", "fetch", "-q")   # fetched, not pulled: its main is one commit behind origin's
     assert cli.main(["--project", "demo", "sync", "--offline"]) == 0
-    assert "; engine: read at origin/main, its main here is 1 commit(s) behind (git pull)" in capsys.readouterr().out
-    assert "test:engine:tests/test_late.py" in _generated(demo)[0]
-    run_git(tmp_path / "engine", "merge", "-q", "--ff-only", "origin/main")   # pulled: read at its own main, unsaid
+    assert ("; engine: its main here is 1 commit(s) behind origin/main: its links are derived from it and may drop "
+            "what main holds since (git pull in engine, then brain sync)") in capsys.readouterr().out
+    assert "test:engine:tests/test_late.py" not in _generated(demo)[0]   # its checkout, where check reads anchors
+    run_git(tmp_path / "engine", "merge", "-q", "--ff-only", "origin/main")   # pulled: derived again, nothing said
     assert cli.main(["--project", "demo", "sync", "--offline"]) == 0
     assert "behind" not in capsys.readouterr().out
+    assert "test:engine:tests/test_late.py" in _generated(demo)[0]
 
 
 def test_projects_absent_lists_the_roots_not_here(tmp_path, monkeypatch, capsys):

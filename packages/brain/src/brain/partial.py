@@ -10,10 +10,11 @@ and ``resume`` already say « not on this machine »; ``check``, ``sync`` and ``
 - :func:`load`: whether a store's graph loads here, with the other stores' nodes its edges name (brain.crossstore),
   and the ids its edges name that no store on this machine holds (:attr:`Load.unknown`).
 - ``brain sync`` never rewrites a generated view (the board, the module, plan, tech and docs views, FEATURES.md, the
-  reference, the README, the queue view, the render) from a store that does not load: the store's own passes, derived
-  from its files, still run (the graph sync, the records', links' and projects' nodes), the views are left as they
-  are and the line says why. A store that does not load only because its edges name ids of projects not on this
-  machine is not a failure of the sync; one that does not load for another reason still is.
+  reference, the README, the render) from a store that does not load because an edge names an id no store here
+  holds: the store's own passes, derived from its files, still run (the graph sync, the records', links' and
+  projects' nodes), the views are left as they are and the line says why. Not a failure of the sync when only that
+  keeps it from loading while a project is absent; a failure otherwise. A store that does not load for another reason
+  only is synced as before (its check says why).
 - ``brain check`` (and ``refresh``'s check) without ``--all``, on a machine where a project is absent: the edges whose
   end is in no store here are set aside as « not on this machine » (:func:`aside`: research_graph check is given those
   ids as another store's, labelled :data:`LABEL`), and every other check of the store still runs. ``brain check
