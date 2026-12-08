@@ -94,6 +94,9 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `alerts` | `$BRAIN_HOME/alerts` | sealed | truth-local | the alerts already raised |
 | `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id |
 | `facts.json` | `$BRAIN_HOME/facts.json` | sealed | derived | the machine's last facts with their source |
+| `content` | `$BRAIN_HOME/content` | sealed | derived | the snapshot of the brain's rules at main's commit, and the compiled content's work folders (brain.compiled) |
+| `compiled` | `$BRAIN_HOME/compiled` | sealed | derived | the compiled content the session start injects, each level within its budget |
+| `heartbeat.json` | `$BRAIN_HOME/heartbeat.json` | sealed | derived | this machine's heartbeat, in counts only (brain status --machines) |
 | `locks` | `$BRAIN_HOME/locks` | sealed | derived | the single-instance locks (the cockpit, the alerts pass) and their holder's pid; the merge queue's lease locks, `ship.lock` and `ship-queue.lock` (brain.filelock: holder, TTL, stale break; never on a network share) |
 | `probes` | `$BRAIN_HOME/probes` | sealed | derived | the dependency probes' last run |
 | `notify` | `$BRAIN_HOME/notify` | sealed | truth-local | the notifications' state, the quiet hours |
