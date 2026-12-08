@@ -1593,6 +1593,16 @@ The technical choices a project's bricks rest on are nodes of its graph once its
 - **`brain tech rings [--module M] [--expertise E]`** (bare `brain tech` too): the technologies by ring. `brain sync`
   writes the view `tech_rings.md` beside the store's board, and `brain check` names it when stale.
 
+## Concepts
+
+The ideas a project embodies are nodes of its graph once its store takes the `concept` layer (`research_graph --store
+notes/graph layers add concept --write`; [`docs/concepts.md`](docs/concepts.md)): a **Concept** (an idea, its
+definition required) and the **Mechanisms** that realise it (artificial, biological, mathematical or physical), with
+the analogies between mechanisms. They are written by `brain item add --type Concept|Mechanism` and `brain item link`.
+An `analogous_to` edge carries its `strength` (`formal`, `functional` or `metaphor`), a formal one its `mapping`:
+`brain item link` refuses to write one without them, and `brain check` refuses a store that holds one (the store
+schema's `edge_props:`).
+
 ## The rules across their sources
 
 The same rule is often written in several places, and the copies drift apart. **`brain rules diff`** compares them,

@@ -81,11 +81,13 @@ store of its own linked by `<project>:<id>` references). The catalogue holds the
 | `rules` | Rule | written |
 | `delivery` | Plugin, Skill, Hook, McpServer | written |
 | `tech` | Technology, ResearchQuestion, WatchSignal (a limit is an Assumption) | written (`brain tech add\|limit`; the rings view by `brain sync`, `packages/brain/docs/tech.md`) |
+| `concept` | Concept, Mechanism (analogies between mechanisms with their strength, mapping and limits) | written (`brain item add\|link`; its edge prop rules checked, `packages/brain/docs/concepts.md`) |
 
 Each layer file carries `name`, `version`, `title`, `requires` (the layers it needs), `mode` (`written`, `generated`
 with its `generator`, `projected`), `node_types` (each with a line that says what it is), `edge_types` (each with the
 `{from, to}` pairs it allows, `"*"` for any type, or none: not checked), `statuses`, `status_by_type`, `levels`,
-`required_props`, `ids`, `commands`, `views`, `checks`, `projection` (its GitNexus template and colours), `lifecycle`
+`required_props`, `edge_props` (the rules on its edges' props), `ids`, `commands`, `views`, `checks`, `projection`
+(its GitNexus template and colours), `lifecycle`
 (the typologies that may take it, the stages that propose it) and `examples`: fictitious nodes and edges, ids
 `example-*` (or a fictitious repo `example` where the engine fixes an id's shape: `repo-example`, `code:example:...`).
 The `lifecycle` ids (`software`, `api-cli`, `research`, ...; `explore`, `build`, `launch`, `deliver`; `*` for any)
@@ -121,6 +123,14 @@ research_graph --store notes/graph --repo-root . init --owner "Your name" --laye
 - **Endpoints.** `check` refuses an edge whose source or target type is outside every pair its type allows (exit 1).
   An edge type without pairs is not checked, nor an end of unknown type (another store's node); a type the store lacks
   never matches, and is there for when its layer joins. A schema without `endpoints:` is checked as before.
+- **Edge props.** `edge_props:` gives an edge type rules on its props: `required` (props it carries, non-empty),
+  `values` (`{prop: the values it may take}`) and `required_if` (`{prop: {value: the props that value requires}}`).
+  `check` refuses an edge that breaks one (exit 1), and `brain item link` (every writer of the `brain` command) refuses
+  to write it, nothing written. The `concept` layer's: an `analogous_to` needs its `strength` (`formal`, `functional`
+  or `metaphor`), a `formal` one its `mapping`; a `realizes` `degree` is `full` or `partial`. A rule key this engine
+  does not know is read and left out of the check; a schema without `edge_props:` checks none (an older engine ignores
+  the key). Adding a layer brings its rules for its new edges only: an edge type the store already has without rules
+  keeps its props unchecked. Two layers that state different rules for one edge are refused.
 - **A domain template** composes the catalogue's layers and adds its own layer file (`--layer-file PATH` here; in a
   `brain init` template, `graphs: [{name, store, layers: [...]}]`, its own layers in its folder's `layers/`). It never
   copies the base.

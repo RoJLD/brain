@@ -8,8 +8,9 @@ shape). The catalogue holds the layers real stores have proven; a domain templat
 layer file; the owner's own types go in a layer of their own (``local`` by convention), which nothing here touches.
 
 A store's schema.yaml is the union of its layers (:func:`compose`): a node type belongs to one layer only (two layers
-may share an edge name: an edge is a name), ``templates:`` records each layer's version and ``endpoints:`` the edge
-endpoints research_graph check verifies (validate.endpoint_errors). Adding a layer to a store is a plan, then its
+may share an edge name: an edge is a name), ``templates:`` records each layer's version, ``endpoints:`` the edge
+endpoints research_graph check verifies (validate.endpoint_errors) and ``edge_props:`` the rules on an edge type's props
+(schema.EdgeProps, validate.edge_prop_errors; one layer states an edge's rules). Adding a layer to a store is a plan, then its
 write (:func:`add_plan`): the schema's own text is kept, the new types, edges, statuses and layer appended, and the
 result checked by parsing it back and loading the store with it. Nothing is ever removed or renamed here: a type
 renamed or retired is a migration (brain template upgrade, a later item).
@@ -35,20 +36,20 @@ import yaml
 
 from . import yamlio
 from .loader import ValidationError, load_store
-from .schema import ANY, parse_schema
-from .validate import endpoint_errors
+from .schema import ANY, parse_edge_props, parse_schema
+from .validate import edge_prop_errors, endpoint_errors
 
 LAYERS = files(__package__) / "templates" / "layers"
 MODES = ("written", "generated", "projected")
 REQUIRED = ("name", "version", "title", "mode", "node_types", "statuses")
 KEYS = set(REQUIRED) | {"requires", "generator", "edge_types", "status_by_type", "levels", "required_props", "ids",
-                        "commands", "views", "checks", "projection", "lifecycle", "examples"}
+                        "commands", "views", "checks", "projection", "lifecycle", "examples", "edge_props"}
 NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 # the schema.yaml keys a composition writes, in order
 SCHEMA_KEYS = ("templates", "node_types", "edge_types", "statuses", "levels", "layers", "status_by_type",
-               "required_props", "endpoints")
+               "required_props", "endpoints", "edge_props")
 LIST_KEYS = ("templates", "node_types", "edge_types", "statuses", "levels")
-MAP_KEYS = ("layers", "status_by_type", "required_props", "endpoints")
+MAP_KEYS = ("layers", "status_by_type", "required_props", "endpoints", "edge_props")
 WIDTH = 120
 
 
@@ -71,6 +72,8 @@ class Layer:
     required_props: dict[str, tuple[str, ...]] = field(default_factory=dict)
     data: dict = field(default_factory=dict, compare=False)   # the file as read: commands, views, examples...
     source: str = ""
+    # edge -> the rules on its props as written ({required, values, required_if}: schema.EdgeProps), one of its edges
+    edge_props: dict[str, dict] = field(default_factory=dict)
 
     def lifecycle(self) -> dict:
         return self.data.get("lifecycle") or {}
@@ -161,11 +164,17 @@ def parse_layer(data, source: str = "") -> Layer:
     types = data["node_types"]
     statuses = _strs(data["statuses"], f"{where}: statuses")
     edges = {et: _pairs(et, spec, where) for et, spec in (data.get("edge_types") or {}).items()}
+    edge_props = data.get("edge_props") or {}
+    try:
+        parse_edge_props(edge_props, frozenset(edges), f"{where}: edge_props")
+    except ValueError as exc:
+        raise LayerError(str(exc).replace("unknown edge type", "not one of its edges")) from exc
     return Layer(name, data["version"], str(data["title"]), data["mode"], dict(types), edges, statuses,
                  _strs(data.get("requires"), f"{where}: requires"),
                  _per_type(data.get("status_by_type"), types, "status_by_type", where, statuses),
                  _strs(data.get("levels"), f"{where}: levels"),
-                 _per_type(data.get("required_props"), types, "required_props", where), data, source)
+                 _per_type(data.get("required_props"), types, "required_props", where), data, source,
+                 dict(edge_props))
 
 
 def load_layer_file(path: str | Path) -> Layer:
@@ -199,6 +208,7 @@ def catalogue() -> dict[str, Layer]:
             raise LayerError(f"templates/layers/{f.name}: holds layer {layer.name!r}")
         out[layer.name] = layer
     _one_layer_each(out.values(), "the catalogue: ")
+    _one_rule_each(out.values(), "the catalogue: ")
     unknown = [(la.name, r) for la in out.values() for r in la.requires if r not in out]
     if unknown:
         raise LayerError(f"layer {unknown[0][0]}: requires {unknown[0][1]!r}, which is not in the catalogue")
@@ -263,9 +273,11 @@ def _listed(value) -> list:
     return [] if value is None else list(value) if isinstance(value, list) else [value]
 
 
-def merged(data: dict, new: list[Layer], ends_for: set[str] | None = None) -> dict:
+def merged(data: dict, new: list[Layer], ends_for: set[str] | None = None,
+           props_for: set[str] | None = None) -> dict:
     """The schema data ``data`` becomes with the layers ``new`` added (``data`` empty: their composition). An empty
-    optional key stays out."""
+    optional key stays out. ``ends_for`` and ``props_for``: the edges whose endpoints and prop rules the layers bring
+    (None: every edge)."""
     out = dict(data)
     for key, of in _LISTS.items():
         value = _union([data.get(key) or []] + [of(la) for la in new])
@@ -280,13 +292,30 @@ def merged(data: dict, new: list[Layer], ends_for: set[str] | None = None) -> di
     ends = _grown_endpoints(data.get("endpoints") or {}, new, ends_for)
     if ends:
         out["endpoints"] = ends
+    rules = dict(data.get("edge_props") or {})
+    for la in new:
+        rules.update({et: r for et, r in la.edge_props.items() if props_for is None or et in props_for})
+    if rules:
+        out["edge_props"] = rules
     out["templates"] = list(data.get("templates") or []) + [la.ref() for la in new]
     return out
+
+
+def _one_rule_each(layers, where: str = "") -> None:
+    """An edge's prop rules come from one layer, or from layers that say the same."""
+    seen: dict[str, Layer] = {}
+    for la in layers:
+        for et, rules in la.edge_props.items():
+            if et in seen and seen[et].edge_props[et] != rules:
+                raise LayerError(f"{where}edge {et}: prop rules in layers {seen[et].name} and {la.name} differ: one "
+                                 "layer owns them")
+            seen.setdefault(et, la)
 
 
 def compose_layers(layers: list[Layer], owner: str | None = None) -> dict:
     """The schema data of ``layers`` (resolved), ``owner`` first when given; refused unless the loader accepts it."""
     _one_layer_each(layers, "")
+    _one_rule_each(layers)
     data = {**({"owner": owner} if owner else {}), **merged({}, layers)}
     parse_schema(data)
     return data
@@ -323,13 +352,15 @@ def _wrapped(head: str, items: list[str]) -> list[str]:
 
 
 def _entry(pad: str, key: str, value) -> list[str]:
-    """One entry of a mapping: a list of names wrapped, another value on its line, or as a block list when that line
-    would pass :data:`WIDTH`."""
+    """One entry of a mapping: a list of names wrapped, another value on its line, or as a block list (a block mapping)
+    when that line would pass :data:`WIDTH`."""
     if isinstance(value, list) and all(isinstance(x, str) for x in value):
         return _wrapped(f"{pad}{key}: ", [flow(x) for x in value])
     line = f"{pad}{key}: {flow(value)}"
-    if len(line) <= WIDTH or not isinstance(value, list):
+    if len(line) <= WIDTH or not isinstance(value, (list, dict)) or not value:
         return [line]
+    if isinstance(value, dict):
+        return [f"{pad}{key}:"] + [ln for k, v in value.items() for ln in _entry(pad + "  ", k, v)]
     return [f"{pad}{key}:"] + [f"{pad}  - {flow(x)}" for x in value]
 
 
@@ -575,13 +606,27 @@ def _edge_split(data: dict, new: list[Layer]) -> tuple[set[str], list[str]]:
     return {et for et in edges if et not in old or et in checked}, sorted(edges & old - checked)
 
 
+def _props_split(data: dict, new: list[Layer]) -> tuple[set[str], list[str]]:
+    """The edge types whose prop rules the layers bring (new to the store, or ruled there already), and those left
+    unchecked (in the store without rules: a layer never starts refusing the props of old edges)."""
+    old, ruled = set(data.get("edge_types") or []), set(data.get("edge_props") or {})
+    edges = {et for la in new for et in la.edge_props}
+    return {et for et in edges if et not in old or et in ruled}, sorted(edges & old - ruled)
+
+
+def _left_lines(left: list[str], left_props: list[str]) -> list[str]:
+    return ([f"edge type(s) {', '.join(left)} already in the store without endpoints: left unchecked"] if left else []) \
+        + ([f"edge type(s) {', '.join(left_props)} already in the store without prop rules: their props left "
+            "unchecked"] if left_props else [])
+
+
 def _wanted(data: dict, have: dict, new: list[Layer]) -> tuple[dict, list[str]]:
-    """The schema data once ``new`` is added, and the edge types left unchecked (in the store without endpoints: a
-    layer never starts checking old edges). An edge type the store checks already gets the new pairs: more pairs only
-    allow more, so no edge that passed is refused."""
-    ends_for, left = _edge_split(data, new)
+    """The schema data once ``new`` is added, and what is left unchecked, said (an edge type in the store without
+    endpoints or prop rules: a layer never starts checking old edges). An edge type the store checks already gets the
+    new pairs: more pairs only allow more, so no edge that passed is refused."""
+    (ends_for, left), (props_for, left_props) = _edge_split(data, new), _props_split(data, new)
     base = data if "templates" in data else {**data, "templates": [catalogue()[n].ref() for n in have["exact"]]}
-    return merged(base, new, ends_for), left
+    return merged(base, new, ends_for, props_for), _left_lines(left, left_props)
 
 
 def _rehearse(store: Path, after: str, want: dict, foreign=None) -> list[str]:
@@ -596,7 +641,8 @@ def _rehearse(store: Path, after: str, want: dict, foreign=None) -> list[str]:
                 + render(want)]
     try:
         schema = parse_schema(got)
-        return endpoint_errors(load_store(store, schema=schema, foreign=foreign), schema)
+        graph = load_store(store, schema=schema, foreign=foreign)
+        return endpoint_errors(graph, schema) + edge_prop_errors(graph, schema)
     except (ValueError, ValidationError) as exc:
         return [f"the store does not load with the planned schema: {exc}"]
 
@@ -636,8 +682,7 @@ def add_plan(store: str | Path, names, extra: dict[str, Layer] | None = None, fo
         plan.problems.append(f"{exc}: edit schema.yaml by hand; the composition is:\n" + render(want))
     plan.added = [la.name for la in new]
     plan.lines += [f"add layer {la.name} v{la.version} ({la.mode}): {', '.join(la.node_types)}" for la in new]
-    plan.lines += [f"edge type(s) {', '.join(left)} already in the store without endpoints: left unchecked"] if left \
-        else []
+    plan.lines += left
     plan.problems += [] if plan.problems else _rehearse(store, plan.after, want, foreign)
     return plan
 
@@ -685,9 +730,9 @@ def _upgrade_one(data: dict, la: Layer, plan: Plan) -> dict | None:
 
 def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
     """What upgrading the store's layers ``names`` to the catalogue's versions writes in its schema.yaml: the types,
-    edges, statuses, statuses by type, required props and endpoints the newer version adds (appended, the store's
-    text kept), its entry of ``layers:`` grown (the store's own types in it kept) and its ``templates:`` version moved
-    when it records one. A layer version only ever adds (the format rule): nothing is removed or renamed."""
+    edges, statuses, statuses by type, required props, endpoints and edge prop rules the newer version adds (appended,
+    the store's text kept; a rule the store holds for an edge is kept as it is), its entry of ``layers:`` grown (the
+    store's own types in it kept) and its ``templates:`` version moved when it records one. A layer version only ever adds (the format rule): nothing is removed or renamed."""
     store = Path(store)
     try:
         before = (store / "schema.yaml").read_bytes().decode("utf-8")
@@ -706,10 +751,11 @@ def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
     if not todo or plan.problems:
         return plan
     new = [la for la, _ in todo]
-    ends_for, left = _edge_split(data, new)
-    want = merged({k: v for k, v in data.items() if k != "templates"}, new, ends_for)
+    (ends_for, left), (props_for, left_props) = _edge_split(data, new), _props_split(data, new)
+    want = merged({k: v for k, v in data.items() if k != "templates"}, new, ends_for, props_for)
     want.pop("templates", None)
-    for key in ("status_by_type", "required_props"):   # a type the store has keeps its own entry (never narrowed)
+    # a type (an edge) the store has keeps its own entry (never narrowed)
+    for key in ("status_by_type", "required_props", "edge_props"):
         for t, v in (data.get(key) or {}).items():
             want[key][t] = v
     want["layers"] = {**(data.get("layers") or {}), **{la.name: got["types"] for la, got in todo}}
@@ -736,8 +782,7 @@ def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
                                                      if et not in (data.get("edge_types") or [])]
         was = f"v{got['from']}" if got["from"] is not None else "(no version recorded)"
         plan.lines.append(f"upgrade layer {la.name} {was} -> v{la.version}: {', '.join(said) or 'statuses'}")
-    if left:
-        plan.lines.append(f"edge type(s) {', '.join(left)} already in the store without endpoints: left unchecked")
+    plan.lines += _left_lines(left, left_props)
     plan.problems += _rehearse(store, plan.after, want, foreign)
     return plan
 
