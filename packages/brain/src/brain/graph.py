@@ -248,9 +248,30 @@ def _layer_ready(f: Path) -> Path:
     return f
 
 
+def check_edge_props(store: Path, edges: list[dict]) -> None:
+    """GraphError when an edge breaks its type's prop rules (schema.yaml ``edge_props``: the concept layer's
+    analogous_to needs its strength, a formal one its mapping): the writers' door, the rules research_graph check
+    applies to the store. Nothing is checked when the schema has none."""
+    schema = load_schema(store)
+    if not schema.get("edge_props"):
+        return
+    from research_graph.schema import parse_edge_props
+    try:
+        rules = parse_edge_props(schema["edge_props"], frozenset(schema.get("edge_types") or []))
+    except ValueError as exc:
+        raise GraphError(f"{store / 'schema.yaml'}: {exc}") from exc
+    said = [f"{e.get('from')} -> {e.get('to')}: {e.get('type')} {s}" for e in edges if e.get("type") in rules
+            for s in rules[e["type"]].errors(e.get("props"))]
+    if said:
+        raise GraphError("; ".join(said) + " (schema.yaml edge_props)")
+
+
 def append_edges(store: Path, edges: list[dict], file: str = "edges/work.yaml", note: str = "") -> None:
+    """Append ``edges`` under a ``# note`` line, refused whole (nothing written) when one breaks its type's prop rules
+    (:func:`check_edge_props`)."""
     if not edges:
         return
+    check_edge_props(store, edges)
     f = _layer_ready(layer_file(store, file))
     text, nl = _read(f)
     before = load_yaml_list(f)
@@ -293,6 +314,7 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
         if target not in index and target not in foreign:
             raise GraphError(f"{target}: unknown node (edge {etype} from {nid})")
         edges.append({"from": nid, "to": target, "type": etype})
+    check_edge_props(store, edges)   # before the node, so a refused edge leaves no node behind
     f = _layer_ready(f)
     text, nl = _read(f)
     before = load_yaml_list(f)

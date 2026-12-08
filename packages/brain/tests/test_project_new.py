@@ -33,7 +33,9 @@ def test_the_kinds_offered_are_code_products_and_research_with_a_template(cat):
 def test_the_answers_are_resolved_against_the_catalog(cat):
     a = project_new.resolve(cat, ["cli", "research"], "mvp")
     assert a.template == "cli" and a.lifecycle_stage == "build" and a.entries == ["software", "research"]
-    assert {"code", "research", "data"} <= set(a.layers) and a.missing == ["data", "fleet", "research", "rules"]
+    # concept: the layer proposed to research at build (wi-brain-concept-layer)
+    assert {"code", "research", "data"} <= set(a.layers) and a.missing == ["concept", "data", "fleet", "research",
+                                                                           "rules"]
     assert a.lifecycle() == {"typologies": ["cli", "research"], "stage": "build"}
     assert project_new.resolve(cat, ["trading"], "prototype").template == "research"
     assert project_new.resolve(cat, ["library"], "v1", template="cli").template == "cli"
