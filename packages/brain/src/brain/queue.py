@@ -30,6 +30,12 @@ stamps a denial or a guard refusal there (``queue-<month>.jsonl``) until it is d
 when the same session later ran the same call without an error (the permission was granted). The owner's own refusals
 ("doesn't want to proceed") are their answer already: not queued.
 
+A session's question to the owner left unanswered (wi-brain-queue-session-asks: its wrap-up's ask, an open question
+tool, a closing question, with no message from the owner since; brain.asks) is a ``decision`` too (an ``action`` when
+its text falls in an ``OWNER_ONLY`` category), its id ``ask-...``, read from the transcripts of the last ``--days``
+days, live sessions and archived ones alike: an archived session's question is the one a queue must not lose. It is
+gone once the owner answers in the session (unarchived first when archived), or with ``brain queue done ID``.
+
 Each entry says what it unblocks: the open items it is attached to (a DDR's ``links``, the items whose props name it,
 the items of its specs when it names none; the item a denial's worktree is named after) and every open item or
 pending milestone
@@ -539,7 +545,51 @@ def scan(days: int = DAYS, today: date | None = None, projects_dir: Path | None 
                         "sessions": sorted({r["session_id"] for r in live if r.get("session_id")}),
                         "cwds": sorted({str(r["cwd"]) for r in live if r.get("cwd")}), "branches": [],
                         "guard": live[-1]["guard"], "category": req.get("category", ""), "request": req})
-    return {"since": since, "denials": denials, "guards": guards, "expired": expired}
+    return {"since": since, "denials": denials, "guards": guards, "expired": expired,
+            "asks": session_asks(days, base, stamps)}
+
+
+def ask_id(a: dict) -> str:
+    """A session's question's queue id: stable while it waits (its session and the time it was asked)."""
+    return "ask-" + hashlib.sha1(f"{a.get('session')}|{a.get('at')}".encode("utf-8")).hexdigest()[:10]
+
+
+def session_asks(days: int = DAYS, projects_dir: Path | None = None, stamps: dict | None = None) -> list[dict]:
+    """The sessions' questions to the owner still unanswered (brain.asks.recent over the last ``days``), each with its
+    ``id``, its session's app id, title and archived flag when the desktop app knows it; those ``brain queue done``
+    stamped since they were asked left out."""
+    from . import asks, sessions
+    stamps = done_stamps() if stamps is None else stamps
+    try:
+        found = asks.recent(days, projects_dir=projects_dir)
+        app = {m.get("session"): m for m in (sessions.app_index() or {}).values() if m.get("session")}
+    except Exception:  # noqa: BLE001 - the queue never fails on a transcript or the app's files
+        return []
+    out = []
+    for a in found:
+        aid = ask_id(a)
+        if stamps.get(aid, "") >= str(a.get("at") or ""):
+            continue
+        m = app.get(a["session"]) or {}
+        out.append({**{k: v for k, v in a.items() if k != "path"}, "id": aid, "host_id": m.get("host_id") or "",
+                    "title": m.get("title") or "", "archived": bool(m.get("archived"))})
+    return out
+
+
+def _ask_entry(a: dict, g: Graph, today: date, owner: str) -> dict:
+    """A session's unanswered question's entry; ``owner``: the name its how text shows (config.name_of)."""
+    category = owner_only(a["text"])
+    who = a.get("host_id") or a["session"]
+    named = f"« {a['title']} » ({who})" if a.get("title") else who
+    how = (f"answer it in the session {named}" + (", unarchived first (it is archived)" if a.get("archived") else "")
+           + f"; or, answered elsewhere, brain queue done {a['id']}")
+    kind_text = {"wrap-up": "its wrap-up's question", "question": "its question tool",
+                 "closing": "its closing question"}.get(a.get("kind"), "its question")
+    return _entry("action" if category else "decision", "session", a["id"], a["text"], since=a.get("at") or "",
+                  today=today, g=g, attached=_worktree_items(g, [a.get("cwd") or ""]),
+                  detail=f"{kind_text}, {'archived' if a.get('archived') else 'live'} session {named}",
+                  sessions=[a["session"]], folders=[a["cwd"]] if a.get("cwd") else [], category=category, how=how,
+                  blocking=bool(a.get("blocked")) or None)   # a session stopped on it: blocking
 
 
 def guard_request(ref: str) -> tuple[dict, dict]:
@@ -839,13 +889,18 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
         if note:
             notes.append(note)
     guards = expired = 0
-    if transcripts and ("permission" in kinds or "action" in kinds):
+    if transcripts and kinds:
         scanned = scanned if scanned is not None else scan(days, today)
         place = placer or Placer([project])
         carried = _carried([project])
         for d in scanned["denials"]:
             if d["id"] not in carried and place(d["cwds"][0] if d["cwds"] else "") == project.name:
                 e = _denial_entry(d, g, today, config.name_of())
+                if e["kind"] in kinds:
+                    entries.append(e)
+        for a in scanned.get("asks") or []:   # the sessions' unanswered questions (wi-brain-queue-session-asks)
+            if place(a.get("cwd") or "") == project.name:
+                e = _ask_entry(a, g, today, config.name_of())
                 if e["kind"] in kinds:
                     entries.append(e)
         guards = sum(1 for r in scanned["guards"] if place(str(r.get("cwd") or "")) == project.name)
@@ -907,7 +962,7 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
     today = today or date.today()
     owner = config.owner_of()
     if scanned is None:
-        scanned = scan(days, today) if transcripts else {"denials": [], "guards": []}
+        scanned = scan(days, today) if transcripts else {"denials": [], "guards": [], "asks": []}
     place = Placer(list(projects_list) + ([only] if only is not None else []))
     targets = [only] if only is not None else [p for p in projects_list if p.root.is_dir()]
     out = [build(p, kinds=kinds, days=days, today=today, with_graph=with_graph, transcripts=transcripts,
@@ -915,6 +970,8 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
     carried = _carried(list(projects_list) + ([only] if only is not None else []))
     rest = [_denial_entry(d, Graph(), today, config.name_of()) for d in scanned["denials"]
             if d["id"] not in carried and not place(d["cwds"][0] if d["cwds"] else "")]
+    rest += [_ask_entry(a, Graph(), today, config.name_of()) for a in scanned.get("asks") or []
+             if not place(a.get("cwd") or "")]
     rest = rank([e for e in rest if e["kind"] in kinds], Graph(), {}, today, order_stamps())
     for e in rest:
         e["project"] = OUTSIDE
@@ -929,6 +986,7 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
 
 LEGEND = ["  a decision: brain decision answer ID <option>; an action done or a permission granted: "
           "brain queue done ID; your own order: brain queue order ID N [--band now|week|later]",
+          "  a session's question (ask-): answer it in that session; answered elsewhere: brain queue done ID",
           "  brain queue --explain: each entry's score terms; --json: its how, detail, terms and what it holds up"]
 TERMS = ("priority", "count", "slip", "milestone", "deadline", "effort", "age", "blocking")
 
@@ -977,7 +1035,7 @@ def render(data: dict, width: int = 118, outside: int = 0, legend: bool = True, 
                  + (f" #{e['order']}" if e.get("order") is not None else ""))
         age = f"{e['age_days']} d" if e.get("age_days") is not None else "-"
         text = e["title"] + (f" -> recommended: {e['recommended']}" if e.get("recommended") else "")
-        if e["source"] == "denial":
+        if e["source"] in ("denial", "session"):   # a session's question: which session, live or archived
             text = f"{e['title']} ({e['detail']})"
         lines.append(_cut(f"  {e.get('score', 0):>5g} {e['unblocks']:>3}  {tag:<17} {e['id']}{flags} {age}: "
                           f"{' '.join(text.split())}", width))
@@ -1101,9 +1159,10 @@ def add(root: Path, *, kind: str, title: str, what: str, at: str, context: str =
 def done(root: Path, ref: str, *, at: str, note: str = "", by: str = "") -> str:
     """The owner did an action or granted a permission (``by``: config.json's owner by default). A DDR of kind action
     or permission is answered (the model in charge then checks the effect and acknowledges it); a denial or a guard
-    refusal (perm-, guard-) is stamped in the ledger until it is denied again."""
+    refusal (perm-, guard-) is stamped in the ledger until it is denied again; a session's question (ask-), until it
+    is asked again."""
     by = by or config.owner_of()
-    if ref.startswith(("perm-", "guard-")):
+    if ref.startswith(("perm-", "guard-", "ask-")):
         d = paths.ledger_dir()
         d.mkdir(parents=True, exist_ok=True)
         row = {"at": at, "event": "queue-done", "id": ref, "by": by}
