@@ -1575,6 +1575,21 @@ What each finished item teaches is a node of the graph, so it can be found, coun
   Markdown, read only. **`brain lint lessons`**: the lessons a script could check (guard candidates) and those that
   should say why not.
 
+## Technologies
+
+The technical choices a project's bricks rest on are nodes of its graph once its store takes the `tech` layer
+(`research_graph --store notes/graph layers add tech --write`), at zero token ([`docs/tech.md`](docs/tech.md)):
+
+- **`brain tech add tech-ID`**: a Technology node with its ring (adopt, trial, assess, hold, superseded), its
+  kind, licence, vendor, locality, switching cost, modules and aliases, and its edges: the ADR that chose it, what
+  uses it, what it needs, the choice it is an alternative to (why not now, what would reopen it). Every target is
+  checked before anything is written. **`brain tech limit TECH`**: a ceiling, an Assumption the premises' evaluator
+  reads (watchable, or checkable with a `v1:` check).
+- **`brain tech why|alternatives|deps|dependents TECH`**: why it was chosen (its ADRs, limits, users), its
+  alternatives (why not now, the trigger, the bench, what blocks them), what it needs and what needs it.
+- **`brain tech rings [--module M] [--expertise E]`** (bare `brain tech` too): the technologies by ring. `brain sync`
+  writes the view `tech_rings.md` beside the store's board, and `brain check` names it when stale.
+
 ## The rules across their sources
 
 The same rule is often written in several places, and the copies drift apart. **`brain rules diff`** compares them,

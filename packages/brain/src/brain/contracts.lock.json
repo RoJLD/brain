@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "20349c1ab14e49d9",
+   "digest": "d9cae8baac20b3d4",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -302,6 +302,14 @@
     "task add": "--area --context --due --every --id --json --milestone --priority --project --scheduled --start --waiting-for <title>",
     "task defer": "--due --json --project --start --to <id>",
     "task done": "--json --outcome --project <id>",
+    "tech": "--expertise --json --module --project --write",
+    "tech add": "--adr --alias --alternative-to --depends-on --expertise --kind --licence --local --module --no-local --project --ring --since --switching-cost --title --trigger --url --used-by --vendor --why-not-now <id>",
+    "tech alternatives": "--json --project <tech>",
+    "tech dependents": "--json --project <tech>",
+    "tech deps": "--json --project <tech>",
+    "tech limit": "--check --failure-mode --measured-by --metric --project --slug --statement --threshold <tech>",
+    "tech rings": "--expertise --json --module --project --write",
+    "tech why": "--json --project <tech>",
     "telemetry": "",
     "telemetry status": "--dir --json --stale-hours --timeout --url",
     "telemetry summary": "--days --dir --json --session --top",
@@ -383,7 +391,7 @@
    "where": "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"
   },
   "graph-layers": {
-   "digest": "c20e1d2f95501d28",
+   "digest": "e69658c67ef75af1",
    "kind": "format",
    "schema": "",
    "surface": {
@@ -400,6 +408,7 @@
     "records": "v1 75a86409f69566f1",
     "research": "v1 34c6dd9a7bf06161",
     "rules": "v1 70fe01eb89d21e5b",
+    "tech": "v1 4eb76aa1f97fcff8",
     "work": "v1 2eb3536036359741"
    },
    "v": null,
