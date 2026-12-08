@@ -3,6 +3,20 @@
 The repo's two distributions share one tag series: a tag `vX.Y.Z` is both `research-graph` X.Y.Z and `brain` X.Y.Z
 (`packages/brain/CHANGELOG.md` for the brain command).
 
+## 0.10.0 — 2026-12-09
+
+### Added
+
+- The `concept` layer in the catalogue (version 1): Concept (`definition` required) and Mechanism (`kind` required) nodes; `realizes`, `analogous_to`, `special_case_of`, `derived_from`, `requires`, `enables`, `implements`, `instance_of` and `defined_in` edges with their endpoints, `uses` and `tests` unchecked (their names shared with the research layer) (`wi-brain-concept-layer`).
+- `edge_props:` in a store's `schema.yaml`: the rules on an edge type's props (`required`, `values`, `required_if`), carried by a layer and composed by `layers compose|add|upgrade`; `check` refuses an edge that breaks one. The concept layer's: an `analogous_to` needs its `strength` (formal, functional or metaphor), a formal one its `mapping`; a `realizes` `degree` is full or partial. A rule key this engine does not know is read and left out of the check (`wi-brain-concept-layer`).
+- The `tech` layer in the catalogue (version 1, requires `decisions` v2): Technology (ring, kind required), ResearchQuestion and WatchSignal nodes; `alternative_to`, `limited_by` (to an Assumption), `benchmarked_by` and `watched_by` edges with their endpoints, and `used_by`, `implemented_by`, `blocked_by`, `cites`, `depends_on` unchecked (their names shared with other layers) (`wi-brain-tech-graph`).
+
+### Fixes
+
+- `research_graph layers add` and `layers upgrade` rehearse the planned schema with the `--foreign-store` stores given,
+  as `check` loads the store: a store with an edge to another store's id could not take a layer or move one
+  (`wi-brain-tech-graph`).
+
 ## 0.9.0 — 2026-12-07
 
 - No change in `research-graph`: the version moves with the shared tag.
