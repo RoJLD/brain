@@ -205,15 +205,16 @@ def _waits(host: str) -> str:
     return asks.cut(ask["text"], 200) if ask else ""
 
 
-def children(host: str, index: dict, meta, now: float | None = None) -> list[dict]:
+def children(host: str, index: dict, meta, now: float | None = None, waits: bool = True) -> list[dict]:
     """Each session ``host`` started (the app's files' parent), as {id, name, state, verdict, advice}: ``verdict``
     ``archived``, ``detached`` (its own top level: the parent's archive leaves it) or ``blocking`` (any other: the
     app would archive it with its parent, or refuse the parent's archive while it works), ``advice`` what a blocking
     one needs ('' otherwise), and ``waits`` when it still waits on the owner's answer to a question (its advice then
-    says to detach it, never to archive it). Only the session that started a child may detach it (detach_session), so the outgoing
+    says to detach it, never to archive it; ``waits=False``, the guard's archive case, which reads the verdicts alone,
+    reads no transcript). Only the session that started a child may detach it (detach_session), so the outgoing
     coordinator detaches its live children before its successor archives it. An app file that cannot be read again
     (two folders, another id) is blocking and unknown: what cannot be read is never a guess."""
-    out = []
+    out, read = [], waits
     for h, m in sorted(index.items()):
         if m.get("parent") != host:
             continue
@@ -223,11 +224,11 @@ def children(host: str, index: dict, meta, now: float | None = None) -> list[dic
         else:
             st = guards.successor_state_of(mm, now)[0]
             verdict = "archived" if st == "archived" else "detached" if mm.get("detached") is True else "blocking"
-        waits = _waits(h) if verdict != "archived" else ""
+        asked = _waits(h) if read and verdict != "archived" else ""
         row = {"id": h, "name": str((mm or m).get("name") or ""), "state": st, "verdict": verdict,
-               "advice": _child_advice(st, waits) if verdict == "blocking" else ""}
-        if waits:
-            row["waits"] = waits
+               "advice": _child_advice(st, asked) if verdict == "blocking" else ""}
+        if asked:
+            row["waits"] = asked
         out.append(row)
     return out
 

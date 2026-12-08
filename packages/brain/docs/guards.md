@@ -764,7 +764,7 @@ while its target waits on the owner (`brain.guards.archive_waits`):
 |---|---|
 | a question to the owner with no answer from them since: its wrap-up's `ask` (or a wrap-up marked `blocked`), an open question tool, a closing message whose last line is a question | its transcript, found through the app's file (`cliSessionId`), by `brain.asks` |
 | a PR neither merged nor closed | its app file's `prs[].state` |
-| a DDR it asked still pending | the answers ledger (`ddr-<month>.jsonl`, `asked.by` or `asked.host_id`) |
+| a DDR it asked still pending | the registered projects' `records/ddr` (`asked.by` or `asked.host_id`, `status: pending`: what `brain queue` lists) |
 
 Only the owner's own message answers a question (`turnOrigin: human`, its text left once the app's
 `<system-reminder>` blocks are taken out); another session's message, a notice (a child's report, a task's end, the

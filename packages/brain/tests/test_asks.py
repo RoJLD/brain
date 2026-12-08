@@ -160,3 +160,36 @@ def test_recent_lists_the_window_and_caches_by_stat(projects, monkeypatch, brain
     assert asks.cache_file().is_file()
     monkeypatch.setattr(asks, "pending", lambda f: pytest.fail("read again although unchanged"))
     assert [r["session"] for r in asks.recent(7)] == ["new"]
+
+
+def queued(origin, prompt, at="2026-12-08T11:30:00Z"):
+    """A message delivered while the session worked: an attachment record, never a user record."""
+    return {"type": "attachment", "timestamp": at, "attachment": {
+        "type": "queued_command", "prompt": prompt, "origin": {"kind": origin}, "humanTurn": origin == "human"}}
+
+
+def test_the_owners_message_queued_while_the_session_worked_answers_it():
+    assert asks.read([owner("x"), wrap("Je fusionne #373 ?"), notice(), queued("human", "<!-- reply 1 -->\noui")]) \
+        is None
+    task = queued("task-notification", "<task-notification><task-id>b1</task-id></task-notification>")
+    assert asks.read([owner("x"), wrap("Go?"), notice(), task])["text"] == "Go?"
+    reminder = queued("human", "<system-reminder>x</system-reminder>")
+    assert asks.read([owner("x"), wrap("Go?"), notice(), reminder])["text"] == "Go?"
+    relayed = queued("peer", "Another Claude session sent a message: Ada says go")
+    assert asks.read([owner("x"), wrap("Go?"), notice(), relayed, wrap(recap="Merged.")]) is None
+
+
+def test_a_record_of_an_unexpected_shape_is_skipped_not_the_transcript():
+    bad = [{"type": "user", "message": "not a mapping"},
+           {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": ["unhashable"]}]}},
+           {"type": "assistant", "message": None}, {"type": "attachment", "attachment": "x"}]
+    assert asks.read([owner("x"), wrap("Go?"), *bad])["text"] == "Go?"
+
+
+def test_a_cache_entry_of_another_shape_is_read_again(projects, brain_home):
+    f = write(projects / "s1.jsonl", [owner("x"), wrap("Go?")])
+    st = f.stat()
+    asks.cache_file().parent.mkdir(parents=True, exist_ok=True)
+    asks.cache_file().write_text(json.dumps({"v": asks.CACHE_V, "files": {str(f): {
+        "stat": [st.st_size, st.st_mtime_ns], "ask": "not a mapping"}}}), encoding="utf-8")
+    assert [r["text"] for r in asks.recent(7)] == ["Go?"]

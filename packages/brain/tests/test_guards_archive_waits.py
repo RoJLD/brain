@@ -87,18 +87,29 @@ def test_on_an_answer_relayed_by_message_clears_it_at_the_next_wrap_up(lab, gate
     assert passed(arc(lab, K))
 
 
-def test_on_an_open_pr_and_a_pending_ddr_are_named(lab, gate):
+def test_on_an_open_pr_and_a_pending_ddr_are_named(lab, gate, monkeypatch):
+    """The DDRs are the registered projects' records (what brain queue lists), never the capture's ledger, whose
+    pending rows nothing settles."""
     work(lab, K, prs=["MERGED", "OPEN"])
     transcript(lab, K, wrap())
+    root = lab.cwd / "proj"
+    ddrs = root / "records" / "ddr"
+    ddrs.mkdir(parents=True)
+    reg = lab.cwd / "projects.yaml"
+    reg.write_text(f"proj: {{root: {root.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    for name, status, by in (("x", "pending", {"by": CLI[K]}), ("y", "answered", {"by": CLI[K]}),
+                             ("z", "pending", {"by": "someone-else", "host_id": K}), ("w", "pending", {"by": "other"})):
+        (ddrs / f"ddr-2026-12-08-{name}.yaml").write_text(json.dumps(
+            {"id": f"ddr-2026-12-08-{name}", "status": status, "asked": by}), encoding="utf-8")
+    (ddrs / "broken.yaml").write_text(f"{CLI[K]}: [unclosed", encoding="utf-8")
     ledger = lab.home / "ledger"
     ledger.mkdir(parents=True, exist_ok=True)
-    asked = {"id": "ddr-2026-12-08-x", "status": "pending", "asked": {"by": CLI[K], "at": "2026-12-08T11:00:00Z"}}
-    answered = {"id": "ddr-2026-12-08-y", "status": "pending", "asked": {"by": CLI[K]}}
-    (ledger / "ddr-2026-12.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (
-        asked, answered, {**answered, "status": "answered"})), encoding="utf-8")
+    (ledger / "ddr-2026-12.jsonl").write_text(json.dumps(
+        {"id": "ddr-2026-12-08-y", "status": "pending", "asked": {"by": CLI[K]}}) + "\n", encoding="utf-8")
     reason = refused(arc(lab, K), "its PR(s) acme/x#11 neither merged nor closed",
-                     "the DDR(s) it asked ddr-2026-12-08-x still pending")
-    assert "ddr-2026-12-08-y" not in reason
+                     "the DDR(s) it asked ddr-2026-12-08-x, ddr-2026-12-08-z still pending")
+    assert "ddr-2026-12-08-y" not in reason and "ddr-2026-12-08-w" not in reason
 
 
 def test_on_any_caller_and_any_case_is_refused(lab, gate):
@@ -119,3 +130,12 @@ def test_the_owners_override_lifts_it_and_is_logged(lab, gate, monkeypatch):
 def test_a_target_that_is_no_app_id_is_left_to_the_archive_case(lab, gate):
     assert guards.archive_waits(arc(lab, "f1-tree")) == ""
     assert guards.archive_waits(arc(lab, R)) == ""   # running, no question: the archive case says why it asks
+
+
+def test_off_the_archive_case_reads_no_transcript(lab, monkeypatch):
+    """The archive case reads the children's verdicts alone: their questions only with the key on, or for brain
+    handover check."""
+    from brain import asks
+    monkeypatch.setattr(asks, "of_session", lambda h: pytest.fail(f"read {h}'s transcript"))
+    work(lab, K, prs=["MERGED"])
+    assert passed(arc(lab, K))

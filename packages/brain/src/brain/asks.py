@@ -17,7 +17,9 @@ waits on:
 - a message from the owner clears it, whatever it says. Only the owner's own message counts: a user record whose
   ``turnOrigin`` (or ``origin.kind``) is ``human``, not ``isMeta`` nor a compaction summary, with text left once the
   app's ``<system-reminder>`` blocks are taken out. A message from another session (``peer``), a background task's
-  notice, the app's own reminders (``host_synthetic``) or a scheduled run never answer the owner's question.
+  notice, the app's own reminders (``host_synthetic``) or a scheduled run never answer the owner's question. A
+  message delivered while the session worked is not a user record but an ``attachment`` of type ``queued_command``
+  (its ``origin.kind``): the owner's answers too, another session's makes the turn a relayed answer's.
   Transcripts written before ``turnOrigin`` existed fall back on the text: a prompt that does not start with ``<`` or
   ``[`` and is not « Another Claude session ... ».
 
@@ -54,13 +56,18 @@ _REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S
 _QUESTION_END = ("?", "？")
 
 
+def _content(rec: dict):
+    msg = rec.get("message")
+    return msg.get("content") if isinstance(msg, dict) else None
+
+
 def _blocks(rec: dict) -> list[dict]:
-    content = (rec.get("message") or {}).get("content")
+    content = _content(rec)
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
 def _text(rec: dict) -> str:
-    content = (rec.get("message") or {}).get("content")
+    content = _content(rec)
     if isinstance(content, str):
         return content
     return "\n".join(str(b.get("text") or "") for b in _blocks(rec) if b.get("type") == "text")
@@ -139,6 +146,8 @@ class _Reader:
         kind = rec.get("type")
         if kind == "user":
             (self._prompt if is_prompt(rec) else self._results)(rec)
+        elif kind == "attachment":
+            self._queued(rec.get("attachment"))
         elif kind == "assistant" and self.started:
             at = str(rec.get("timestamp") or "")
             for b in _blocks(rec):
@@ -147,10 +156,23 @@ class _Reader:
                 elif b.get("type") == "text" and str(b.get("text") or "").strip():
                     self.turn_text, self.turn_at = str(b.get("text")), at
 
+    def _queued(self, att) -> None:
+        """A message delivered while the session worked (an ``attachment`` record of type ``queued_command``, never a
+        user record): the owner's own (``origin.kind`` human) answers the question; another session's makes the turn
+        a relayed answer's."""
+        if not isinstance(att, dict) or att.get("type") != "queued_command" or not self.started:
+            return
+        origin = att.get("origin").get("kind") if isinstance(att.get("origin"), dict) else ""
+        text = _REMINDER_RE.sub("", str(att.get("prompt") or "")).strip()
+        if origin in OWNER_ORIGINS and text and not text.startswith(COMPACT):
+            self._set(None)
+        elif origin in PEER_ORIGINS:
+            self.turn_origin = "peer"
+
     def _results(self, rec: dict) -> None:
         """A question tool's answer clears its question."""
         for b in _blocks(rec):
-            tid = b.get("tool_use_id")
+            tid = str(b.get("tool_use_id") or "")
             if b.get("type") != "tool_result" or tid not in self.open_tools:
                 continue
             self.open_tools.discard(tid)
@@ -227,11 +249,20 @@ def _records(path: Path, max_bytes: int | None):
 
 def read(records) -> dict | None:
     """The pending question of these records (a whole transcript, oldest first), None when none."""
+    return _read(records).end()
+
+
+def _read(records) -> _Reader:
+    """The reader fed with ``records``; a record of an unexpected shape is skipped, never the whole transcript."""
     r = _Reader()
     for rec in records:
-        if isinstance(rec, dict):
+        if not isinstance(rec, dict):
+            continue
+        try:
             r.feed(rec)
-    return r.end()
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return r
 
 
 def pending(path: Path) -> dict | None:
@@ -241,9 +272,7 @@ def pending(path: Path) -> dict | None:
         recs, cut = _records(path, limit)
         if recs is None:
             return None
-        r = _Reader()
-        for rec in recs:
-            r.feed(rec)
+        r = _read(recs)
         out = r.end()
         if not cut or r.decided:
             return out
@@ -310,7 +339,8 @@ def recent(days: float = 7, now: float | None = None, projects_dir: Path | None 
     fresh, out = {}, []
     for f, stamp in _window(base, now - days * 86400):
         hit = cache.get(str(f))
-        entry = hit if isinstance(hit, dict) and hit.get("stat") == stamp else _entry(f, stamp)
+        good = isinstance(hit, dict) and hit.get("stat") == stamp and isinstance(hit.get("ask"), (dict, type(None)))
+        entry = hit if good else _entry(f, stamp)
         fresh[str(f)] = entry
         if entry.get("ask"):
             out.append({"session": f.stem, "path": str(f), "cwd": entry.get("cwd") or "", **entry["ask"]})
