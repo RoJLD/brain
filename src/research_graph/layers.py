@@ -584,8 +584,9 @@ def _wanted(data: dict, have: dict, new: list[Layer]) -> tuple[dict, list[str]]:
     return merged(base, new, ends_for), left
 
 
-def _rehearse(store: Path, after: str, want: dict) -> list[str]:
-    """The planned text read back and the store loaded with it: what would break."""
+def _rehearse(store: Path, after: str, want: dict, foreign=None) -> list[str]:
+    """The planned text read back and the store loaded with it (``foreign``: the ids of the other stores its edges may
+    name, as research_graph check reads them): what would break."""
     try:
         got = yamlio.loads(after) or {}
     except yaml.YAMLError:
@@ -595,7 +596,7 @@ def _rehearse(store: Path, after: str, want: dict) -> list[str]:
                 + render(want)]
     try:
         schema = parse_schema(got)
-        return endpoint_errors(load_store(store, schema=schema), schema)
+        return endpoint_errors(load_store(store, schema=schema, foreign=foreign), schema)
     except (ValueError, ValidationError) as exc:
         return [f"the store does not load with the planned schema: {exc}"]
 
@@ -612,9 +613,10 @@ def _to_add(data: dict, have: dict, names, extra) -> tuple[list[Layer], list[str
              if la.name in own - present])
 
 
-def add_plan(store: str | Path, names, extra: dict[str, Layer] | None = None) -> Plan:
+def add_plan(store: str | Path, names, extra: dict[str, Layer] | None = None, foreign=None) -> Plan:
     """What adding the layers ``names`` (and what they require) to ``store`` writes in its schema.yaml: the text with
-    the additions appended, read back and the store loaded with it; ``problems`` say why it cannot be written."""
+    the additions appended, read back and the store loaded with it (``foreign``: the ids of the other stores its edges
+    may name, loader.read_foreign); ``problems`` say why it cannot be written."""
     store = Path(store)
     try:
         before = (store / "schema.yaml").read_bytes().decode("utf-8")   # its line ends as they are (CRLF kept)
@@ -636,7 +638,7 @@ def add_plan(store: str | Path, names, extra: dict[str, Layer] | None = None) ->
     plan.lines += [f"add layer {la.name} v{la.version} ({la.mode}): {', '.join(la.node_types)}" for la in new]
     plan.lines += [f"edge type(s) {', '.join(left)} already in the store without endpoints: left unchecked"] if left \
         else []
-    plan.problems += [] if plan.problems else _rehearse(store, plan.after, want)
+    plan.problems += [] if plan.problems else _rehearse(store, plan.after, want, foreign)
     return plan
 
 
@@ -681,7 +683,7 @@ def _upgrade_one(data: dict, la: Layer, plan: Plan) -> dict | None:
     return {"types": mine + new_types, "new": new_types, "from": recorded}
 
 
-def upgrade_plan(store: str | Path, names) -> Plan:
+def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
     """What upgrading the store's layers ``names`` to the catalogue's versions writes in its schema.yaml: the types,
     edges, statuses, statuses by type, required props and endpoints the newer version adds (appended, the store's
     text kept), its entry of ``layers:`` grown (the store's own types in it kept) and its ``templates:`` version moved
@@ -736,7 +738,7 @@ def upgrade_plan(store: str | Path, names) -> Plan:
         plan.lines.append(f"upgrade layer {la.name} {was} -> v{la.version}: {', '.join(said) or 'statuses'}")
     if left:
         plan.lines.append(f"edge type(s) {', '.join(left)} already in the store without endpoints: left unchecked")
-    plan.problems += _rehearse(store, plan.after, want)
+    plan.problems += _rehearse(store, plan.after, want, foreign)
     return plan
 
 

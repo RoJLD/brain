@@ -15,7 +15,7 @@ import yaml
 from research_graph import layers
 from research_graph.cli import main
 from research_graph.code_layer import structure_errors
-from research_graph.loader import load_store
+from research_graph.loader import load_store, read_foreign
 from research_graph.schema import parse_schema
 from research_graph.validate import check_wiring, endpoint_errors
 
@@ -23,9 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BRAIN_DEFAULT = ROOT / "packages" / "brain" / "src" / "brain" / "templates" / "schemas" / "default.yaml"
 RG_DEFAULT = files("research_graph") / "templates" / "schema.yaml"
 SHAPE = ("node_types", "edge_types", "statuses", "levels", "layers", "status_by_type", "required_props")
-# the 13 layers the spec's catalogue proved in real stores (§3.3), and lessons, which the brain's base already holds
+# the 13 layers the spec's catalogue proved in real stores (§3.3), lessons, which the brain's base already holds, and
+# tech (wi-brain-tech-graph: the technologies, their alternatives, limits and watch)
 CATALOGUE = {"work", "decisions", "records", "ideas", "research", "data", "code", "docs_tests", "features",
-             "operations", "fleet", "rules", "delivery", "lessons"}
+             "operations", "fleet", "rules", "delivery", "lessons", "tech"}
 
 
 def _template(text: str) -> dict:
@@ -186,6 +187,30 @@ def test_adding_a_layer_keeps_the_schema_s_text_and_records_the_layers(tmp_path,
     assert main(args + ["check"]) == 0
     assert main(args + ["layers", "add", "research"]) == 0
     assert "layer research: already in the store" in capsys.readouterr().out
+
+
+def test_adding_or_upgrading_a_layer_loads_the_store_with_its_foreign_stores(tmp_path, capsys):
+    """A store whose edge names another store's id loads in check with --foreign-store; the plan of layers add and
+    upgrade rehearses it the same way (wi-brain-tech-graph: a store with a cross-store edge could not take a layer)."""
+    store = _init(tmp_path / "me", "--owner", "Ada")
+    other = _init(tmp_path / "ops")
+    (other / "nodes" / "work.yaml").write_text("- {id: wi-ops, type: WorkItem, status: todo, title: Ops}\n",
+                                               encoding="utf-8")
+    (store / "nodes" / "work.yaml").write_text("- {id: wi-me, type: WorkItem, status: todo, title: Me}\n",
+                                               encoding="utf-8")
+    (store / "edges.yaml").write_text("- {from: wi-me, to: wi-ops, type: depends_on}\n", encoding="utf-8")
+    args = ["--store", str(store), "--repo-root", str(tmp_path / "me")]
+    capsys.readouterr()
+    assert main(args + ["layers", "add", "tech"]) == 1
+    assert "unknown target 'wi-ops'" in capsys.readouterr().err
+    foreign = ["--foreign-store", f"ops={other}"]
+    assert main(args + foreign + ["layers", "add", "tech", "--write"]) == 0, capsys.readouterr().err
+    assert "Technology" in yaml.safe_load((store / "schema.yaml").read_text(encoding="utf-8"))["node_types"]
+    assert main(args + foreign + ["check"]) == 0
+    text = (store / "schema.yaml").read_text(encoding="utf-8")   # a v1 tech layer the upgrade must grow
+    (store / "schema.yaml").write_text(text.replace("  - cites\n", "").replace(", cites", ""), encoding="utf-8")
+    assert "does not load" in " ".join(layers.upgrade_plan(store, ["tech"]).problems)
+    assert layers.upgrade_plan(store, ["tech"], read_foreign([("ops", other)])).problems == []
 
 
 def test_a_layer_whose_types_the_store_has_is_refused_and_nothing_written(tmp_path, capsys):

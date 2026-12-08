@@ -532,7 +532,7 @@ def _layers_propose(args, have) -> int:
 
 
 def _layers_add(args, have) -> int:
-    plan = layers.add_plan(args.store, args.names, _layer_files(args))
+    plan = layers.add_plan(args.store, args.names, _layer_files(args), _foreign(args))
     for line in plan.lines:
         print(line)
     print(plan.diff(), end="")
@@ -548,7 +548,7 @@ def _layers_add(args, have) -> int:
 
 
 def _layers_upgrade(args, have) -> int:
-    plan = layers.upgrade_plan(args.store, args.names)
+    plan = layers.upgrade_plan(args.store, args.names, _foreign(args))
     for line in plan.lines:
         print(line)
     print(plan.diff(), end="")
