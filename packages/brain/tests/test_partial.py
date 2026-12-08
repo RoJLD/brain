@@ -117,7 +117,8 @@ def _demo(tmp_path, monkeypatch, make_repo):
     demo = make_repo("demo", {"notes/graph/schema.yaml": schema, "notes/graph/nodes/work.yaml": CODED,
                               "notes/graph/edges.yaml": CODED_EDGES, "README.md": "# demo\n\nAbout wi-b.\n"})
     upstream = make_repo("upstream", ENGINE)
-    subprocess.run(["git", "clone", "-q", str(upstream), str(tmp_path / "engine")], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", str(upstream), str(tmp_path / "engine")], check=True, capture_output=True,
+                   timeout=60)
     reg = tmp_path / "brain" / "projects.yaml"
     reg.parent.mkdir()
     reg.write_text(f"demo: {{root: {demo.as_posix()}, repos: [., ../engine]}}\n", encoding="utf-8")
