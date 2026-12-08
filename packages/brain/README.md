@@ -1184,6 +1184,14 @@ by band, then the owner's order and the score; or by the score alone across the 
 `brain tui --sort queue:score`) and the morning batches (`brain decision batch --zen`: the band now always in the session). A denied tool call
 expires once every session it was refused in is archived or gone in the Claude desktop app.
 
+A session's question to the owner left unanswered (its wrap-up's ask, an open question tool, a closing question, with
+no message from the owner since: `brain.asks`) is an entry too, `ask-...`, a decision (an action when it falls in an
+owner-only category), blocking when the session stopped on it, from the transcripts of the last `--days` days: live
+and archived sessions alike, since an archived session's question is the one nothing else keeps. It is gone once the
+owner answers in that session, or with `brain queue done ID`. `brain next` ends with the same questions, counted, the
+oldest three named (`--json`: `session_asks`). With config.json `guards.archive_waits` on, the guard refuses to archive
+a session while it waits so (docs/guards.md, « The archive gate »).
+
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
 the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that
 two projects putting the same command to the owner on one day (the guard's « Ada's alone (install): install.ps1

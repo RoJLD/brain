@@ -350,3 +350,27 @@ def test_predecessor_line_archive_only_once_none_of_its_children_blocks(lab):
     lab.put(X, parent=E, name="cousin", detached=True)
     out = "\n".join(succession.lines(succession.check(F)))
     assert f"predecessor  {E}: none of its children blocks: an incoming coordinator archives it first" in out
+
+
+# --- a child that waits on the owner's answer (wi-brain-archive-gate) ---
+
+def _asking(lab, host, ask="Je lance la v1 ?"):
+    from test_guards_archive_waits import transcript, wrap
+    transcript(lab, host, wrap(ask))
+
+
+def test_a_child_waiting_on_the_owner_is_told_to_detach_not_archive(lab, capsys):
+    _asking(lab, K)
+    kids = {c["id"]: c for c in succession.check(F)["children"]}
+    assert kids[K]["verdict"] == "blocking" and kids[K]["waits"] == "Je lance la v1 ?"
+    assert kids[K]["advice"] == ("it waits on Ada's answer to « Je lance la v1 ? »: relay the question, and detach it "
+                                 "rather than archive it until it is answered")
+    assert "waits" not in kids[R]
+
+
+def test_a_detached_child_waiting_on_the_owner_does_not_block_but_is_named(lab):
+    lab.put(K, parent=F, name="rc-guard", detached=True)
+    _asking(lab, K, "Go?")
+    r = succession.check(F)
+    assert K not in r["blocking"]
+    assert any(line.endswith(f"- {K} (rc-guard): detached: waits on « Go? »") for line in succession.lines(r))

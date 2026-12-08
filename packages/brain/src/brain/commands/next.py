@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import lots, nextrelease, planclaims, priorities, waves
+from .. import lots, nextrelease, planclaims, priorities, queue, waves
 from ._common import _project, _repos, _store
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -32,7 +32,9 @@ USAGE = """\
                  not validated (by level, the first ones: brain item priority validates them; --json: proposals);
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
                  skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
-                 claims that cannot be read said (the plan degraded; --json: claims)
+                 claims that cannot be read said (the plan degraded; --json: claims); last, the questions sessions
+                 asked {owner} in the last 7 days, live or archived, still unanswered (brain.asks; --json:
+                 session_asks)
 """
 
 
@@ -74,9 +76,11 @@ def cmd_next(args, root: Path) -> int:
     wp = _lots(args, root, store, rep, merged, view)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     lane = priorities.rows(pl.nodes, pl.ranker)   # the priorities proposed, to validate (wi-brain-priority-proposal)
+    asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
-                                "proposals": lane, "claims": view.as_dict()}, indent=2, ensure_ascii=False))
+                                "proposals": lane, "claims": view.as_dict(), "session_asks": asked}, indent=2,
+                         ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
         if rep["current"] is not None:   # under the current wave's head
@@ -84,8 +88,21 @@ def cmd_next(args, root: Path) -> int:
                         + _merged_line(merged[0]) + view.lines(lots.open_of(counted, rep["current"]["id"]))]
         at = next((k for k, line in enumerate(out) if line.startswith("Next:")), len(out))
         line = priorities.lane_line(lane, rep["owner"])
-        print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])))
+        print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])
+                        + asks_lines(asked, rep["owner"])))
     return 0
+
+
+def asks_lines(asked: list[dict], owner: str, first: int = 3) -> list[str]:
+    """The sessions' questions to the owner still unanswered, counted, the oldest ``first`` named ([] when none)."""
+    if not asked:
+        return []
+    out = [f"Sessions waiting on {owner}'s answer ({len(asked)}, last {queue.DAYS} d; brain queue lists them):"]
+    for a in asked[:first]:
+        who = a.get("title") or a.get("host_id") or a["session"][:8]
+        out.append(f"  {a['id']} {a.get('at', '')[:10]} {who}{' (archived)' if a.get('archived') else ''}: "
+                   f"{' '.join(str(a.get('text') or '').split())[:120]}")
+    return out
 
 
 def _merged_line(m: dict) -> list[str]:

@@ -137,7 +137,10 @@ nobody asks it again.
 - **Never** a session with uncommitted changes or with unmerged or unverified work, the merging session itself
   included: it is finished first, or its report says what is left. **Never another session that is running
   (mid-turn)**: a coordinator waits for its child's turn to end. The self-archive is the one mid-turn archive allowed:
-  the merging session makes it as the final tool call of its turn, nothing after it.
+  the merging session makes it as the final tool call of its turn, nothing after it. **Never a session that waits on
+  the owner**: a question with no answer from them (its wrap-up's ask, a question tool, a closing question; `brain
+  queue` lists them), a proposal card not taken, a pending DDR it asked. Relay the question to the owner and detach it
+  rather than archive it; with config.json `guards.archive_waits` on, the guard refuses that archive and says why.
 - **No background task left**: stop the session's background tasks (TaskStop) before its cleanup deletes their
   logs or venvs, and before the archive: the app refuses to archive a session with live work, and a background wait
   whose log is gone never ends on its own (wave 0.3.2). A background wait has a deadline and exits when its file or

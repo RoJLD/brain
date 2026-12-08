@@ -1,0 +1,366 @@
+"""A session's question to the owner left unanswered (wi-brain-archive-gate, wi-brain-queue-session-asks), read from
+its Claude Code transcript (``~/.claude/projects/<project>/<session>.jsonl``) at zero token, read only.
+
+A session asks the owner in three ways: the wrap-up's ``ask`` (the box under its last message), a question tool
+(``AskUserQuestion``) still open, or a closing message whose last line is a question. Nothing else records it: a
+session archived while it waited loses the question. This module says which question, if any, a transcript still
+waits on:
+
+- a wrap-up with an ``ask`` (or marked ``blocked``) sets the pending question; a later wrap-up without one clears it
+  only in a turn another session's message started (``peer``: an answer relayed by its coordinator, say): a turn a
+  notice started (a child's report, a background task's end, the app's reminder) leaves the question pending, since a
+  session rarely asks again what it asked before (a coordinator's question was seen to stay unanswered over three
+  such turns);
+- a question tool's call sets it, its answer (the tool's result) clears it;
+- a turn with no wrap-up whose last line is a question sets it (``closing``), in an interactive session only: a
+  session every prompt of which a program wrote (``turnOrigin`` ``sdk``) asks no one;
+- a message from the owner clears it, whatever it says. Only the owner's own message counts: a user record whose
+  ``turnOrigin`` (or ``origin.kind``) is ``human``, not ``isMeta`` nor a compaction summary, with text left once the
+  app's ``<system-reminder>`` blocks are taken out. A message from another session (``peer``), a background task's
+  notice, the app's own reminders (``host_synthetic``) or a scheduled run never answer the owner's question. A
+  message delivered while the session worked is not a user record but an ``attachment`` of type ``queued_command``
+  (its ``origin.kind``): the owner's answers too, another session's makes the turn a relayed answer's.
+  Transcripts written before ``turnOrigin`` existed fall back on the text: a prompt that does not start with ``<`` or
+  ``[`` and is not « Another Claude session ... ».
+
+The format is not a public API (brain.transcript): every field is read with a default, an unknown record skipped.
+
+:func:`pending` reads one transcript's tail, then more of it until the tail holds a record that decides (an owner's
+message, a wrap-up, a question tool, a closing question). :func:`of_host` maps the desktop app's ``local_`` id to its
+transcript through the app's own file (brain.sessions). :func:`recent` lists the pending questions of every transcript
+written in the last days, cached by file and stat (``<BRAIN_HOME>/cache/asks.json``); the guards pass ``cached=False``
+since a session may write the cache.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+from . import paths
+
+WRAP_UP = "mcp__ccd_turn__wrap_up"
+ASK_TOOLS = ("AskUserQuestion",)
+OWNER_ORIGINS = ("human",)
+PEER_ORIGINS = ("peer",)
+CLEARING_ORIGINS = ("human", "peer")   # the turns whose wrap-up without a question clears the pending one
+PROGRAM_ORIGINS = ("sdk",)   # a prompt a program wrote (claude -p, an SDK run): no one reads its questions
+COMPACT = "This session is being continued from a previous conversation"
+TAILS = (256 * 1024, 4 * 1024 * 1024)   # the tails read before the whole file, in bytes
+TEXT_MAX = 600   # a question kept, at most (characters)
+CACHE_V = 1
+_REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
+_QUESTION_END = ("?", "？")
+
+
+def _content(rec: dict):
+    msg = rec.get("message")
+    return msg.get("content") if isinstance(msg, dict) else None
+
+
+def _blocks(rec: dict) -> list[dict]:
+    content = _content(rec)
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _text(rec: dict) -> str:
+    content = _content(rec)
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(b.get("text") or "") for b in _blocks(rec) if b.get("type") == "text")
+
+
+def _origin(rec: dict) -> str:
+    o = rec.get("turnOrigin")
+    if not o and isinstance(rec.get("origin"), dict):
+        o = rec["origin"].get("kind")
+    return str(o or "")
+
+
+def cut(text: str, n: int = TEXT_MAX) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def is_prompt(rec: dict) -> bool:
+    """A user record that is a prompt (an owner's message, another session's, a notice), not a tool's result."""
+    return rec.get("type") == "user" and not any(b.get("type") == "tool_result" for b in _blocks(rec))
+
+
+def owner_message(rec: dict) -> bool:
+    """Whether ``rec`` is a message the owner typed (the module docstring)."""
+    if not is_prompt(rec) or rec.get("isMeta") or rec.get("isCompactSummary"):
+        return False
+    text = _text(rec)
+    left = _REMINDER_RE.sub("", text).strip()
+    if not left or left.startswith(COMPACT):
+        return False
+    origin = _origin(rec)
+    if origin:
+        return origin in OWNER_ORIGINS
+    head = text.strip()
+    return not head.startswith(("<", "[")) and "Another Claude session" not in head[:80]
+
+
+def _peer_text(rec: dict) -> bool:
+    """A message another session sent, by its text (a transcript before ``turnOrigin``)."""
+    return _text(rec).lstrip().startswith("Another Claude session")
+
+
+def closing_question(text: str) -> str:
+    """The last line of a final message when it is a question, '' otherwise."""
+    lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    last = lines[-1].rstrip("*_` ")
+    return lines[-1] if last.endswith(_QUESTION_END) else ""
+
+
+class _Reader:
+    """The pending question along the records, oldest first (the module docstring)."""
+
+    def __init__(self) -> None:
+        self.pending: dict | None = None
+        self.decided = False          # a record that decides was seen (after the first prompt, in a tail)
+        self.interactive = False
+        self.started = False          # a prompt was seen: what came before it in a tail is a cut turn
+        self.turn_wrap = False
+        self.turn_text = ""
+        self.turn_at = ""
+        self.turn_origin = ""
+        self.open_tools: set[str] = set()
+
+    def _set(self, pending: dict | None) -> None:
+        self.pending, self.decided = pending, True
+
+    def _close_turn(self) -> None:
+        q = closing_question(self.turn_text) if self.started and not self.turn_wrap else ""
+        if q and self.interactive:
+            self._set({"kind": "closing", "text": cut(q), "at": self.turn_at, "blocked": False})
+        self.turn_wrap, self.turn_text, self.turn_at = False, "", ""
+
+    def feed(self, rec: dict) -> None:
+        kind = rec.get("type")
+        if kind == "user":
+            (self._prompt if is_prompt(rec) else self._results)(rec)
+        elif kind == "attachment":
+            self._queued(rec.get("attachment"))
+        elif kind == "assistant" and self.started:
+            at = str(rec.get("timestamp") or "")
+            for b in _blocks(rec):
+                if b.get("type") == "tool_use":
+                    self._tool(b, at)
+                elif b.get("type") == "text" and str(b.get("text") or "").strip():
+                    self.turn_text, self.turn_at = str(b.get("text")), at
+
+    def _queued(self, att) -> None:
+        """A message delivered while the session worked (an ``attachment`` record of type ``queued_command``, never a
+        user record): the owner's own (``origin.kind`` human) answers the question; another session's makes the turn
+        a relayed answer's."""
+        if not isinstance(att, dict) or att.get("type") != "queued_command" or not self.started:
+            return
+        origin = att.get("origin").get("kind") if isinstance(att.get("origin"), dict) else ""
+        text = _REMINDER_RE.sub("", str(att.get("prompt") or "")).strip()
+        if origin in OWNER_ORIGINS and text and not text.startswith(COMPACT):
+            self._set(None)
+        elif origin in PEER_ORIGINS:
+            self.turn_origin = "peer"
+
+    def _results(self, rec: dict) -> None:
+        """A question tool's answer clears its question."""
+        for b in _blocks(rec):
+            tid = str(b.get("tool_use_id") or "")
+            if b.get("type") != "tool_result" or tid not in self.open_tools:
+                continue
+            self.open_tools.discard(tid)
+            if self.pending and self.pending.get("tool_use_id") == tid:
+                self._set(None)
+
+    def _prompt(self, rec: dict) -> None:
+        """A prompt ends the turn before it; the owner's own clears the question."""
+        origin = _origin(rec)
+        peer_ = origin in PEER_ORIGINS or _peer_text(rec)
+        if rec.get("isMeta") and not origin and not peer_:   # a skill's text, a usage notice: inside the turn
+            return
+        if self.started:
+            self._close_turn()
+        self.started = True
+        self.turn_origin = "peer" if peer_ else origin
+        self.interactive = self.interactive or origin not in PROGRAM_ORIGINS
+        if owner_message(rec):
+            self._set(None)
+
+    def _wrap(self, inp: dict, at: str) -> None:
+        """A wrap-up: its question (or its blocked recap) waits; without one, it clears only a relayed answer's turn."""
+        self.turn_wrap = True
+        ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
+        if ask or blocked:
+            self._set({"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked,
+                       "recap": cut(recap, 300)})
+        elif self.turn_origin in CLEARING_ORIGINS:
+            self._set(None)
+
+    def _tool(self, b: dict, at: str) -> None:
+        """A wrap-up or a question tool's call."""
+        name, inp = str(b.get("name") or ""), b.get("input") if isinstance(b.get("input"), dict) else {}
+        if name == WRAP_UP:
+            self._wrap(inp, at)
+        elif name in ASK_TOOLS:
+            qs = inp.get("questions") if isinstance(inp.get("questions"), list) else []
+            tid = str(b.get("id") or "")
+            self.open_tools.add(tid)
+            self._set({"kind": "question", "at": at, "blocked": True, "tool_use_id": tid,
+                       "text": cut(" / ".join(str(q.get("question") or "") for q in qs if isinstance(q, dict)))})
+
+    def end(self) -> dict | None:
+        if self.started:
+            self._close_turn()
+        p = self.pending
+        return {k: v for k, v in p.items() if k != "tool_use_id"} if p else None
+
+
+def _records(path: Path, max_bytes: int | None):
+    """The complete records of a transcript's last ``max_bytes`` (the whole file for None), oldest first."""
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as fh:
+            cut = max_bytes is not None and size > max_bytes
+            if cut:
+                fh.seek(size - max_bytes)
+            chunk = fh.read()
+    except OSError:
+        return None, False
+    lines = chunk.split(b"\n")[1 if cut else 0:]
+    out = []
+    for raw in lines:
+        if not raw.strip():
+            continue
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out, cut
+
+
+def read(records) -> dict | None:
+    """The pending question of these records (a whole transcript, oldest first), None when none."""
+    return _read(records).end()
+
+
+def _read(records) -> _Reader:
+    """The reader fed with ``records``; a record of an unexpected shape is skipped, never the whole transcript."""
+    r = _Reader()
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        try:
+            r.feed(rec)
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return r
+
+
+def pending(path: Path) -> dict | None:
+    """The question ``path`` (a transcript) still waits on: {kind, text, at, blocked, recap?}, None when none. Its
+    tail first (:data:`TAILS`), then the whole file when the tail holds no record that decides."""
+    for limit in (*TAILS, None):
+        recs, cut = _records(path, limit)
+        if recs is None:
+            return None
+        r = _read(recs)
+        out = r.end()
+        if not cut or r.decided:
+            return out
+    return None
+
+
+def of_host(host_id: str) -> tuple[str, Path | None]:
+    """(the transcript's session id, its path) of the desktop app's session ``host_id`` (its app file's
+    ``cliSessionId``), ('', None) when the app's file is not here or names none, (id, None) without a transcript."""
+    from . import sessions
+    sid = str(sessions.app_meta(host_id).get("session") or "")
+    return sid, (paths.find_transcript(sid) if sid else None)
+
+
+def of_session(host_id: str) -> dict | None:
+    """The question the app's session ``host_id`` waits on (:func:`pending` of its transcript), None when none or
+    when its transcript is not on this machine."""
+    _, f = of_host(host_id)
+    return pending(f) if f is not None else None
+
+
+def cache_file() -> Path:
+    return paths.brain_home() / "cache" / "asks.json"
+
+
+def _load_cache() -> dict:
+    try:
+        data = json.loads(cache_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data.get("files", {}) if isinstance(data, dict) and data.get("v") == CACHE_V else {}
+
+
+def _save_cache(files: dict) -> None:
+    f = cache_file()
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"v": CACHE_V, "files": files}, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, f)
+    except OSError:
+        pass
+
+
+def _cwd(path: Path) -> str:
+    """The folder a transcript's session ran in: the ``cwd`` of its first record that has one."""
+    recs, _ = _records(path, TAILS[0])
+    for rec in reversed(recs or []):
+        if isinstance(rec.get("cwd"), str) and rec["cwd"]:
+            return rec["cwd"]
+    return ""
+
+
+def recent(days: float = 7, now: float | None = None, projects_dir: Path | None = None,
+           cached: bool = True) -> list[dict]:
+    """The pending questions of the main transcripts written in the last ``days``: [{session, path, cwd, kind, text,
+    at, blocked, recap?}], oldest first. A transcript is read again only when its size or time changed
+    (:func:`cache_file`), unless ``cached`` is False."""
+    now = time.time() if now is None else now
+    base = projects_dir or paths.projects_dir()
+    if not base.is_dir():
+        return []
+    cache = _load_cache() if cached else {}
+    fresh, out = {}, []
+    for f, stamp in _window(base, now - days * 86400):
+        hit = cache.get(str(f))
+        good = isinstance(hit, dict) and hit.get("stat") == stamp and isinstance(hit.get("ask"), (dict, type(None)))
+        entry = hit if good else _entry(f, stamp)
+        fresh[str(f)] = entry
+        if entry.get("ask"):
+            out.append({"session": f.stem, "path": str(f), "cwd": entry.get("cwd") or "", **entry["ask"]})
+    if cached and fresh != cache:
+        _save_cache(fresh)
+    return sorted(out, key=lambda a: a.get("at") or "")
+
+
+def _window(base: Path, since: float):
+    """(transcript, [size, mtime_ns]) of each main transcript under ``base`` written after ``since``."""
+    for f in sorted(base.glob("*/*.jsonl")):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if st.st_mtime >= since:
+            yield f, [st.st_size, st.st_mtime_ns]
+
+
+def _entry(f: Path, stamp: list) -> dict:
+    """A transcript's cache entry: its stat, its pending question, its folder when it has one."""
+    ask = pending(f)
+    return {"stat": stamp, "ask": ask, "cwd": _cwd(f) if ask else ""}
