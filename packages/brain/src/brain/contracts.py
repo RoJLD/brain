@@ -217,6 +217,19 @@ def graph_layers() -> dict[str, str]:
     return out
 
 
+def _jsonld_v() -> int:
+    from . import jsonld
+    return jsonld.V
+
+
+def _jsonld_surface() -> dict:
+    """What a brain-graph-jsonld reader keeps reading (brain.jsonld): the format's name, its prefixes, fields, header
+    type and the standard IRIs its types and edges take; a store's own types, edges and props are its data."""
+    from . import jsonld
+    return {"format": jsonld.FORMAT, "prefixes": jsonld.PREFIXES, "fields": jsonld.FIELDS, "aliases": jsonld.ALIASES,
+            "header": jsonld.HEADER, "type_classes": jsonld.TYPE_CLASSES, "edge_iris": jsonld.EDGE_IRIS}
+
+
 def _none() -> None:
     return None
 
@@ -269,6 +282,8 @@ def _registry() -> tuple[Contract, ...]:
                  research_graph_surface),
         Contract("graph-layers", "format", "research_graph's layer catalogue (templates/layers/<name>.yaml, each "
                  "with its version)", _none, graph_layers),
+        Contract("graph-jsonld", "format", "brain graph export --format jsonld's document (brain-graph-jsonld, its "
+                 "header's brain:v)", _jsonld_v, _jsonld_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above
