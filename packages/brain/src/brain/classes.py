@@ -158,6 +158,13 @@ ENGINE_STORES = {
                           "this machine's first sight: its name, OS install anchor (a sha256) and local id"),
     "facts.json": Known("$BRAIN_HOME/facts.json", "sealed", "derived",
                         "the machine's last facts with their source (brain doctor)"),
+    "content": Known("$BRAIN_HOME/content", "sealed", "derived",
+                     "the snapshot of the brain's rules at main's commit, and the compiled content's work folders "
+                     "(brain.compiled)"),
+    "compiled": Known("$BRAIN_HOME/compiled", "sealed", "derived",
+                      "the compiled content the session start injects, each level within its budget (brain.compiled)"),
+    "heartbeat.json": Known("$BRAIN_HOME/heartbeat.json", "sealed", "derived",
+                            "this machine's heartbeat, in counts only (brain.compiled, brain status --machines)"),
     "locks": Known("$BRAIN_HOME/locks", "sealed", "derived",
                    "the single-instance locks (the cockpit, the alerts pass) and their holder's pid (brain.shutdown); "
                    "the merge queue's lease locks, ship.lock and ship-queue.lock (brain.filelock)"),

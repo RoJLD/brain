@@ -25,6 +25,12 @@ def _config(tmp_path, monkeypatch, ipc=None):
     return config.load()
 
 
+@pytest.fixture(autouse=True)
+def no_read_server(monkeypatch):
+    """No test here probes the machine's real port 8792 (brain serve's): what answers there is not this test's."""
+    monkeypatch.setattr(ipchealth, "probe_serve", lambda port=0, token=True: ("OFF", "serve: nothing answers"))
+
+
 @pytest.fixture
 def no_docker(monkeypatch):
     monkeypatch.setattr(ipchealth, "_docker", lambda argv: (None, ""))

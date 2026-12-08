@@ -1658,6 +1658,43 @@ least `overlap.warn` (20 %) of the smaller one's (`brain.overlap`, docs/overlap.
 check). It is a warning, never an error; the roots, the exclusions and the levels are `config.json` `overlap` keys,
 and the review's procedure lens is given the pairs a PR's files take part in.
 
+## The compiled content: the rules off the hot path
+
+By default the session start injects `config.json`'s `rules` as the brain's checkout has them: its working copy,
+whatever its branch and its edits. Under **`config.json` `compiled.on`** (off by default; `brain.compiled`,
+wi-brain-compiled-content) it injects what a job compiled before:
+
+- **The job** runs detached at each session end (`compile.sh`), or now with **`brain rules compile`** (`--no-fetch`;
+  `--clear` removes what it wrote). It fetches the brain's `origin/main` (`compiled.ref`: another remote branch, or a
+  frozen commit, a sha or a `vX.Y.Z` tag, never fetched), copies `config.json`, its `rules` and its subject list as
+  committed at that commit into `<BRAIN_HOME>/content/current` (with a `sha` file), and writes
+  `<BRAIN_HOME>/compiled` (the layout is in [docs/formats.md](docs/formats.md#the-machines-files)). A fetch that fails
+  is no failure: the last commit fetched is used, and the injected text says so in its first line. Only approved text
+  is injected as an instruction: main's snapshot, or this machine's own files; what the job adds (the offline line,
+  the held-out line, the machine's facts) follows a fixed template with its names filtered.
+- **One hook per level**, each within its cap, so Claude Code's cut at 10,000 characters per hook never reaches
+  another level: `inject-rules.sh` the global rules, `inject-level.sh machine` this machine's own rules file
+  (`<BRAIN_HOME>/machine/rules.md`) and its facts, dated (`brain doctor`'s `facts.json`), `inject-level.sh project` the
+  project-on-machine file (`<BRAIN_HOME>/machine/projects/<project>.md`, the project found from the event's folder).
+  The hooks read those files in bash builtins: no network, no probe, no Python; a content older than 7 days is said
+  in one line.
+- **The budget**: `compiled.caps` (global 9,000, machine 2,000, project 2,000 characters; 10,000 at most) and
+  `compiled.total` (12,000 per session). Over it, the preferences are held out, the global level's from its end
+  first, into the folder's `index.md`, which the injected text names; a locked line (`<!-- lock -->`) or a guardrail
+  (a rule that touches a `guardrail` subject of the subject list, `brain rules diff`'s) is never cut. With no subject
+  list nothing is a preference. A subagent gets the locks, the guardrails and the machine's facts only
+  (`compiled.subagents` `all`: the session's global text).
+- **`brain rules explain`** (`--project`, `--json`) says what the session start injects here and why: the ref and
+  sha, the fetch, each level's size against its cap with its locks, guardrails and preferences, the total, what a
+  subagent gets and what was held out; `--check` exits 1 when a lock or a guardrail is over the budget.
+- **The heartbeat**: the job writes `<BRAIN_HOME>/heartbeat.json`, in counts only (the engine and `engine.min`, the
+  rules' sha and fetch, the last memory sync's counts). **`brain status --machines`** lists it with those of the
+  brain repo's `origin/machines/<name>` branches (`machines/<name>/heartbeat.json`, published there by `brain adopt`
+  when it comes), with one alert for a machine silent for more than 7 days.
+
+Turned off, the session start reads the rules as before at once: `inject-rules.sh` checks `compiled.on` itself, and
+the level hooks and the job are registered only while it is on.
+
 ## Schedules and the alerts pass
 
 A project's `schedules:` entry in the registry declares the brain commands a machine's scheduler runs, `{name:
@@ -2440,6 +2477,18 @@ config.json `ipc.require_token`, its export's header given by `brain ipc otel-he
 never typed by hand: config.json `adapters.claude.telemetry` says them, `brain ipc claude-settings` renders them and
 `install.ps1` adds them to the user settings (additions only), `otelHeadersHelper` included once the collector
 requires the token (docs/mcp.md, « Claude Code's export settings »).
+
+### The brain's read API: `brain serve`
+
+`brain serve` keeps the brain loaded in one process and answers reads on loopback in JSON
+([`docs/serve.md`](docs/serve.md), `brain.readapi`, the contract `brain-api/v1`): `/v1/health`, `/v1/projects`,
+`/v1/items` (the filters of `brain items`), `/v1/items/<id>`, `/v1/queue` and `/v1/decisions/pending`, each
+`?project=<id>`, each body the command's own `--json` document in an envelope `{v, generated_at, project,
+source_mtime, data}`. Each project's graph is loaded once and its answers kept until its files change, so a read takes
+milliseconds instead of a command's seconds. It is read only (GET and HEAD), binds a loopback address only, requires
+the machine's token on every path but `/v1/health`, refuses a foreign Host, Origin or Sec-Fetch-Site, sends no CORS
+header, and refuses a project of the personal sphere. It starts no service: the hub page's bridge starts it as its
+child (`--parent-pid`), and it prints its URL as one JSON line once bound.
 
 ### Claude Code's telemetry: `brain telemetry`
 

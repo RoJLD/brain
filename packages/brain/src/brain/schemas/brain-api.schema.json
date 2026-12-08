@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/brain-api.schema.json",
+  "title": "brain-api/v1, an answer of brain serve's read API",
+  "description": "The public contract of brain serve (brain.readapi; packages/brain/docs/serve.md): every answer is JSON, either an envelope (status 200) whose data is the command's own --json document for the same read, or an error with its HTTP status. The paths it serves are $defs.paths. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an endpoint or a key added is additive; a key removed or renamed, or a path's meaning changed, is a new id (brain-api/v2) served beside v1 for a transition. tests/fixtures/formats/brain-api/v1/ holds an envelope and an error.",
+  "type": "object",
+  "required": ["v"],
+  "properties": {
+    "v": {"enum": ["brain-api/v1"], "description": "The contract's id."},
+    "generated_at": {"type": "string", "format": "date-time", "description": "When the answer was computed (UTC); a kept answer keeps its time."},
+    "project": {"type": ["string", "null"], "description": "The registry id the read is of; null for a read of no project (health, projects) or of every one (all=1)."},
+    "source_mtime": {"type": ["string", "null"], "format": "date-time", "description": "The newest modification time of the files the read depends on (UTC); null when it reads no project's files."},
+    "data": {"description": "The read itself: the command's own --json document (brain items, item show, queue, decision pending), or the server's for health and projects."},
+    "redacted": {"type": "integer", "minimum": 1, "description": "Present only when the secret scan dropped lines from data: how many."},
+    "error": {
+      "type": "object",
+      "required": ["status", "code", "message"],
+      "description": "A refused or failed request.",
+      "properties": {
+        "status": {"type": "integer", "minimum": 400, "maximum": 599, "description": "The HTTP status, repeated."},
+        "code": {"type": "string", "minLength": 1, "description": "bad_request, unauthorized, forbidden, personal_sphere, not_found, method_not_allowed, payload_too_large, read_failed, internal_error; a reader treats an unknown code by its status."},
+        "message": {"type": "string", "description": "What to tell a person; not for a program to parse."}
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"required": ["data"]}, "then": {"$ref": "#/$defs/envelope"}}
+  ],
+  "$defs": {
+    "paths": {
+      "description": "The paths of brain-api/v1, each answered to GET and HEAD; {id} is a node id (no slash). Every path but /v1/health needs the machine's token.",
+      "enum": ["/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending"]
+    },
+    "envelope": {
+      "description": "An answer with status 200.",
+      "required": ["v", "generated_at", "project", "source_mtime", "data"]
+    },
+    "health": {
+      "description": "data of /v1/health.",
+      "type": "object",
+      "required": ["engine", "api", "graph_loaded"],
+      "properties": {
+        "engine": {"type": "string", "description": "The engine's version."},
+        "api": {"enum": ["brain-api/v1"]},
+        "graph_loaded": {"type": "boolean", "description": "Whether a project's graph is loaded (a first read is fast)."}
+      }
+    },
+    "projects": {
+      "description": "data of /v1/projects: the registry's projects; one of the personal sphere carries its id and personal: true only.",
+      "type": "object",
+      "required": ["default", "projects"],
+      "properties": {
+        "default": {"type": ["string", "null"], "description": "The project a read without ?project= is of."},
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "personal"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "title": {"type": "string"},
+              "personal": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }
+  }
+}
