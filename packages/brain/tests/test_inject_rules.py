@@ -75,10 +75,12 @@ def test_two_files_one_without_its_last_newline(tmp_path):
 
 def test_the_hook_starts_no_process():
     """wi-brain-hook-timeout-trace: each fork cost 35 to 90 ms on Windows at rest, seconds under load (10.5 s against
-    the 10 s timeout on 2026-11-27); the one subshell left reads a floor section that names "only"."""
+    the 10 s timeout on 2026-11-27); the two subshells left read a floor section that names "only" and, when the
+    compiled content's stamp is there and config.json names it, its compiled.on (wi-brain-compiled-content)."""
     code = "\n".join(line.split("  #")[0] for line in SCRIPT.read_text(encoding="utf-8").splitlines()
                      if not line.lstrip().startswith("#"))
-    assert code.count("$(") == 1 and '[[ $json == *\'"floor"\'* && $json == *\'"only"\'* ]]' in code
+    assert code.count("$(") == 2 and '[[ $json == *\'"floor"\'* && $json == *\'"only"\'* ]]' in code
+    assert '[[ $json == *\'"compiled"\'* ]] && [ -f "$home/compiled/stamp" ] && [ -n "$(floor_setting' in code
     for word in ("tr ", "sed ", "awk ", "grep ", "dirname", "cat ", "`"):
         assert word not in code, word
 

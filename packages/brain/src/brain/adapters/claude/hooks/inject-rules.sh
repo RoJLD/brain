@@ -10,8 +10,12 @@
 # the rules). The one awk left reads a "floor" section, started only when config.json names both "floor" and "only".
 # A run that printed the rules leaves <BRAIN_HOME>/session-rules/<session_id>.ok, the id read from the event's JSON on
 # stdin: the budget watch (budget.sh) says at the session's first tool call when its start left none.
+# The compiled content (brain.compiled, config.json compiled.on): when config.json names "compiled", the job's stamp is
+# there and compiled.on is true (floor_setting's awk, started only then), the global level is the job's file instead:
+# <BRAIN_HOME>/compiled/<project>/global.txt (subagent.txt for a subagent), the rules of main's snapshot, never the
+# working copy's; a line says when it is more than 7 days old. Anything missing, and the rules are read as before.
 set -euo pipefail
-{ . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; floor_setting() { :; }; }; } 2>/dev/null  # brain_t0, selftime_bash, floor_setting
+{ . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; floor_setting() { :; }; compiled_pick() { compiled_dir=; }; compiled_stale() { stale_days=; }; }; } 2>/dev/null  # brain_t0, selftime_bash, floor_setting, compiled_pick, compiled_stale
 
 event="${1:-SessionStart}"
 root="${CLAUDE_PLUGIN_ROOT:-${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/..}"
@@ -44,42 +48,59 @@ fi
 
 rules=() json=
 if [ -f "$config" ]; then slurp "$config"; json=${slurped//[$'\r\n']/}; fi
-# The hook contract brain sync renders beside this script (hooks/contract.txt, brain.render.hook_contract): its "rule"
-# lines are config.json's "rules", read without parsing JSON. It is read only for the config the plugin was rendered
-# from as it was then: no BRAIN_CONFIG or CLAUDE_BRAIN_DIR naming another, and a contract newer than config.json (a
-# rules edit since the render is read from config.json at once). Otherwise, with another format, or with no contract
-# (the engine's own copy, a plugin rendered before 0.3.2), the first "rules" array of config.json.
-contract="$root/hooks/contract.txt" form=
-if [ -f "$contract" ]; then IFS= read -r form < "$contract" || :; fi
-form=${form%$'\r'}
-if [ -f "$config" ] && [ "$form" = "#brain.hook-contract/v1" ] && [ -z "${BRAIN_CONFIG:-}${CLAUDE_BRAIN_DIR:-}" ] \
-   && [ "$contract" -nt "$config" ]; then
-  folder_of "$config"
-  while IFS= read -r line || [ -n "$line" ]; do
-    line=${line%$'\r'}
-    case $line in 'rule '?*) [ -f "$folder/${line#rule }" ] && rules+=("$folder/${line#rule }") ;; esac
-  done < "$contract"
-elif [ -f "$config" ]; then
-  folder_of "$config"
-  list='"rules"[[:space:]]*:[[:space:]]*\[([^]]*)\]'
-  if [[ $json =~ $list ]]; then
-    items=${BASH_REMATCH[1]}
-    item='^[^"]*"([^"]+)"(.*)$'
-    while [[ $items =~ $item ]]; do
-      [ -f "$folder/${BASH_REMATCH[1]}" ] && rules+=("$folder/${BASH_REMATCH[1]}")
-      items=${BASH_REMATCH[2]}
-    done
-  fi
+compiled_dir= stale_days= payload= payload_read=
+if [[ $json == *'"compiled"'* ]] && [ -f "$home/compiled/stamp" ] && [ -n "$(floor_setting "$config" on compiled)" ]; then
+  # the event's JSON read now (its "cwd" picks the project), not after the print as below
+  if [ ! -t 0 ]; then IFS= read -r -d '' -t 2 payload || :; payload_read=1; fi
+  compiled_pick "$home/compiled" "$payload"
+  f=global.txt
+  [ "$event" != SubagentStart ] || f=subagent.txt
+  [ -f "$compiled_dir/$f" ] || compiled_dir=
 fi
-[ ${#rules[@]} -gt 0 ] || rules=("$root/rules/global.md")
-
-# The rules' text: CR dropped (CRLF checkouts), tabs made spaces, a blank line between two files.
 text=
-for i in "${!rules[@]}"; do
-  [ "$i" -eq 0 ] || text+=$'\n'
-  slurp "${rules[$i]}"
+if [ -n "$compiled_dir" ]; then
+  compiled_stale "$home/compiled"
+  slurp "$compiled_dir/$f"
+  [ -z "$stale_days" ] \
+    || text="The compiled rules are $stale_days days old: the job that writes them has not run since (brain rules explain)."$'\n'
   text+=$slurped
-done
+else
+  # The hook contract brain sync renders beside this script (hooks/contract.txt, brain.render.hook_contract): its "rule"
+  # lines are config.json's "rules", read without parsing JSON. It is read only for the config the plugin was rendered
+  # from as it was then: no BRAIN_CONFIG or CLAUDE_BRAIN_DIR naming another, and a contract newer than config.json (a
+  # rules edit since the render is read from config.json at once). Otherwise, with another format, or with no contract
+  # (the engine's own copy, a plugin rendered before 0.3.2), the first "rules" array of config.json.
+  contract="$root/hooks/contract.txt" form=
+  if [ -f "$contract" ]; then IFS= read -r form < "$contract" || :; fi
+  form=${form%$'\r'}
+  if [ -f "$config" ] && [ "$form" = "#brain.hook-contract/v1" ] && [ -z "${BRAIN_CONFIG:-}${CLAUDE_BRAIN_DIR:-}" ] \
+     && [ "$contract" -nt "$config" ]; then
+    folder_of "$config"
+    while IFS= read -r line || [ -n "$line" ]; do
+      line=${line%$'\r'}
+      case $line in 'rule '?*) [ -f "$folder/${line#rule }" ] && rules+=("$folder/${line#rule }") ;; esac
+    done < "$contract"
+  elif [ -f "$config" ]; then
+    folder_of "$config"
+    list='"rules"[[:space:]]*:[[:space:]]*\[([^]]*)\]'
+    if [[ $json =~ $list ]]; then
+      items=${BASH_REMATCH[1]}
+      item='^[^"]*"([^"]+)"(.*)$'
+      while [[ $items =~ $item ]]; do
+        [ -f "$folder/${BASH_REMATCH[1]}" ] && rules+=("$folder/${BASH_REMATCH[1]}")
+        items=${BASH_REMATCH[2]}
+      done
+    fi
+  fi
+  [ ${#rules[@]} -gt 0 ] || rules=("$root/rules/global.md")
+
+  # The rules' text: CR dropped (CRLF checkouts), tabs made spaces, a blank line between two files.
+  for i in "${!rules[@]}"; do
+    [ "$i" -eq 0 ] || text+=$'\n'
+    slurp "${rules[$i]}"
+    text+=$slurped
+  done
+fi
 text=${text//$'\r'/}
 text=${text//$'\t'/ }
 # A floor-only machine (config.json "floor": {"only": true} at its top level, brain/floor.py) gets the locked rules
@@ -109,10 +130,9 @@ text=${text//$'\n'/\\n}
 
 printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$event" "$text"
 # The session's mark: its id from the event's JSON, read from a pipe or a file (never a terminal), 2 s at most; none
-# when no rule was read (no rules file: budget.sh then says the rules are missing).
-if [ -n "$text" ] && [ ! -t 0 ]; then
-  payload=
-  IFS= read -r -d '' -t 2 payload || :
+# when no rule was read (no rules file: budget.sh then says the rules are missing). The compiled branch read it already.
+if [ -n "$text" ] && { [ -n "$payload_read" ] || [ ! -t 0 ]; }; then
+  [ -n "$payload_read" ] || { IFS= read -r -d '' -t 2 payload || :; }
   re_sid='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9._-]+)"'
   if [[ $payload =~ $re_sid ]]; then
     { [ -d "$home/session-rules" ] || mkdir -p "$home/session-rules"; } 2>/dev/null \
