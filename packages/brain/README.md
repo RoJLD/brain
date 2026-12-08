@@ -1999,9 +1999,10 @@ ID when ID is closed on the planning repo's `origin` default branch as last fetc
 the claim: run `brain close` again once that PR is merged and pulled, as close-item's step 5 does from the main
 checkout); its plan, without `--write`, lists it; the step comes after the journal's line and before tidy. The
 merger (`brain ship --run`), after `gh pr merge`, releases in a repo that holds a registered project's graph store
-(the planning repo) the project's claims whose item the merge commit's graph holds closed, so a merge that closes
-nothing (an engine PR, a coordinator's batch, a lot's early PR) releases nothing. Kept, each said with why (`claim:
-kept ...`): an item still open there, a claim taken after the merge (its `at`, the claiming machine's clock, later
+(the planning repo) the project's claims whose item the merge closed (closed in the merge commit's graph, open in
+its first parent's), so a merge that closes nothing (an engine PR, a coordinator's batch, a lot's early PR) releases
+nothing, and an item closed long before keeps a claim taken since. Kept, each said with why (`claim: kept ...`): an
+item not closed there, a claim taken after the merge (its `at`, the claiming machine's clock, later
 than the PR's `mergedAt`; the merger's own clock after the merge when gh gives none), one whose time cannot be read,
 one written by a newer engine (`claim/v2`), one that moved otherwise. Only the claims on `origin` are released
 (`brain claim`'s default, the remote the planner reads). Claims on or off is each machine's (`coordination.claims`,

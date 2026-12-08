@@ -946,8 +946,8 @@ def test_the_default_claim_step_reads_the_project_whose_store_the_repo_holds(tmp
     from brain import claims, config, projects
     calls = []
 
-    def fake_release(store, project, *, merged_at, at_ref):   # release_on_merge's own keywords: a rename fails here
-        calls.append((project, merged_at, at_ref))
+    def fake_release(store, project, *, merged_at, at_ref, since):   # release_on_merge's keywords: a rename fails
+        calls.append((project, merged_at, at_ref, since))
         return [f"claim: released {project}/wi-a (s)"]
     monkeypatch.setattr(claims, "release_on_merge", fake_release)
     other = git_init(tmp_path / "engine")
@@ -959,7 +959,7 @@ def test_the_default_claim_step_reads_the_project_whose_store_the_repo_holds(tmp
     on = SimpleNamespace(data={"coordination": {"claims": "on"}})
     monkeypatch.setattr(config, "load", lambda root=None: on)
     assert ship.default_release(git_repo, "2030-01-05T12:00:00Z", "c0ffee") == ["claim: released lab/wi-a (s)"]
-    assert calls == [("lab", "2030-01-05T12:00:00Z", "c0ffee")]
+    assert calls == [("lab", "2030-01-05T12:00:00Z", "c0ffee", "c0ffee^1")]   # closed by the merge: vs its parent
     calls.clear()
     assert ship.default_release(other, "2030-01-05T12:00:00Z", "c0ffee") == [] and calls == []   # no store there
     assert ship.default_release(git_repo, "2030-01-05T12:00:00Z", "") == [] and calls == []   # no commit

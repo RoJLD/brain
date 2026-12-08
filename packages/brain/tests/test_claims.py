@@ -605,20 +605,20 @@ def test_the_merge_releases_another_seats_live_claim_of_a_closed_item_and_no_oth
     claims.take(a, "lab", ["wi-a"], seat=A, lot="lot-a", session=SID_A, branch="claude/x", now=T0)
     claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/x", now=T0)   # a lot: one branch
     assert any(k.endswith(" refs/claims/lab/wi-a") for k in claims.held())
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=lambda ids: {"wi-a"} & set(ids))
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="on main", closed=lambda ids: {"wi-a"} & set(ids))
     assert [(c.item, c.seat) for c in done] == [("wi-a", A)]   # seat B's machine; the lease still runs
     assert [(c.item, why) for c, why in kept] == [
-        ("wi-b", "its item is still open on main: released once the PR that closes it merges")]
+        ("wi-b", "its item is not closed on main: released once the PR that closes it merges")]
     assert list(_remote_refs(bare)) == ["refs/claims/lab/wi-b"]
     assert not any(k.endswith(" refs/claims/lab/wi-a") for k in claims.held())   # this machine's record follows
-    assert claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed, items=["wi-a"]) == ([], [])
+    assert claims.on_merge(b, "lab", merged_at=MERGED, where="on main", closed=_all_closed, items=["wi-a"]) == ([], [])
 
 
 def test_the_project_bounds_the_release(remote):
     a, b, bare = remote
     claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
     claims.take(a, "web", ["wi-a"], seat=A, session=SID_A, now=T0)   # another project, the same item id
-    done, _ = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
+    done, _ = claims.on_merge(b, "lab", merged_at=MERGED, where="on main", closed=_all_closed)
     assert [c.ref for c in done] == ["refs/claims/lab/wi-a"]
     assert list(_remote_refs(bare)) == ["refs/claims/web/wi-a"]
 
@@ -628,12 +628,12 @@ def test_a_claim_after_the_merge_or_of_a_newer_engine_stays_and_the_plan_deletes
     claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0 + timedelta(hours=3))
     _push_claim(a, claims.Claim("lab", "wi-b", A, at=claims.iso(T0), lease_until=claims.iso(T0), v=2))
     claims.take(a, "web", ["wi-a"], seat=A, session=SID_A, now=T0)
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="on main", closed=_all_closed)
     assert done == [] and len(_remote_refs(bare)) == 3
     why = dict((c.item, w) for c, w in kept)
     assert why["wi-a"] == "taken 2026-12-07T13:00:00Z, after the merge (2026-12-07T12:00:00Z): another piece of work"
     assert why["wi-b"] == "claim/v2, written by a newer engine: brain update"
-    done, kept = claims.on_merge(b, "web", merged_at=MERGED, where="main", closed=_all_closed, write=False)
+    done, kept = claims.on_merge(b, "web", merged_at=MERGED, where="on main", closed=_all_closed, write=False)
     assert [c.item for c in done] == ["wi-a"] and kept == [] and len(_remote_refs(bare)) == 3   # the plan
 
 
@@ -652,7 +652,7 @@ def test_a_claim_renewed_meanwhile_goes_from_its_new_sha_and_one_moved_otherwise
                 c.sha = taken[0].sha   # wi-b reads at a sha it never held: no renewal explains it
         return rows
     monkeypatch.setattr(claims, "read", read)
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="on main", closed=_all_closed)
     assert [c.item for c in done] == ["wi-a"]
     assert [c.item for c, _ in kept] == ["wi-b"] and kept[0][1].startswith("not released (")
     assert list(_remote_refs(bare)) == ["refs/claims/lab/wi-b"]
@@ -661,17 +661,17 @@ def test_a_claim_renewed_meanwhile_goes_from_its_new_sha_and_one_moved_otherwise
 def test_garbage_a_hung_push_and_an_unreadable_merge_time_never_release_wrongly(remote, monkeypatch):
     a, b, bare = remote
     _garbage_claim(a, "refs/claims/web/wi-a")
-    done, kept = claims.on_merge(b, "web", merged_at=MERGED, where="main", closed=_all_closed)
+    done, kept = claims.on_merge(b, "web", merged_at=MERGED, where="on main", closed=_all_closed)
     assert done == [] and "cannot be read" in kept[0][1]   # its time unknown: never taken for one before the merge
     with pytest.raises(claims.ClaimError) as exc:
-        claims.on_merge(b, "lab", merged_at="junk", where="main", closed=_all_closed)
+        claims.on_merge(b, "lab", merged_at="junk", where="on main", closed=_all_closed)
     assert exc.value.code == 2
     claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
 
     def hung(*args, **kw):
         raise claims.ClaimError("git push did not answer in 30 s (the remote unreachable?): claims fail closed", 2)
     monkeypatch.setattr(claims, "_push", hung)
-    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="main", closed=_all_closed)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, where="on main", closed=_all_closed)
     assert done == [] and "did not answer" in kept[0][1] and "refs/claims/lab/wi-a" in _remote_refs(bare)
 
 
@@ -682,6 +682,8 @@ def test_closed_at_reads_the_graph_a_commit_holds(remote):
     assert claims.default_ref(a.repo) == "origin/main"
     first = _close_on_main(a.repo, "wi-a")
     (store / "nodes" / "bad.yaml").write_text("{: [ not yaml", encoding="utf-8")   # a file that is not YAML: skipped
+    (store / "nodes" / "old").mkdir()   # a subfolder: the engine's graph never reads it, nor does closed_at
+    (store / "nodes" / "old" / "copy.yaml").write_text("- {id: wi-zz, type: WorkItem, status: done}\n", encoding="utf-8")
     run_git(a.repo, "add", "-A")
     second = _close_on_main(a.repo, "wi-b", status="dropped")
     ids = ["wi-a", "wi-b", "wi-zz"]
@@ -708,8 +710,8 @@ def test_release_on_merge_is_silent_off_public_or_out_of_git_and_says_a_remote_d
     assert claims.release_on_merge(tmp_path, "repo", **kw) == []   # no git checkout: no claim lives there
     assert claims.release_on_merge(store, "repo", write=False, **kw) == [f"claim: to release repo/wi-a ({A}, lot lot-a)"]
     assert claims.release_on_merge(store, "repo", at_ref=first, **kw) == [
-        f"claim: kept repo/wi-a ({A}): its item is still open on main at the merge {first[:8]}: released once the PR "
-        "that closes it merges"]
+        f"claim: kept repo/wi-a ({A}): its item is not closed on {first[:8]}: released once the PR that closes it "
+        "merges"]
     line, = claims.release_on_merge(store, "repo", **{**kw, "merged_at": ""})   # garbage from the PR: said
     assert line.startswith("claim: not released (the merge's time") and "brain claim wi-a --break" in line
     from brain import public
@@ -758,7 +760,7 @@ def test_brain_close_releases_the_claim_once_the_close_is_on_main_between_journa
     claims.take(b, "repo", ["wi-b"], seat=B, session=SID_B, branch="claude/x", now=T0)
     base = ["--root", str(a.repo), "close", "wi-a", "--pr", "repo #7", "--repo-dir", str(a.repo)]
     assert cli.main([*base, "--no-tidy"]) == 0
-    assert f"claim: kept repo/wi-a ({B}): its item is still open on origin/main" in capsys.readouterr().out
+    assert f"claim: kept repo/wi-a ({B}): its item is not closed on origin/main" in capsys.readouterr().out
     assert cli.main([*base, "--write"]) == 0   # the close is written here, not on main yet: the claim stays
     out = capsys.readouterr().out.splitlines()
     steps = [ln.split(":")[0] for ln in out if ln.startswith(("closed:", "journal:", "claim:", "tidy:"))]
@@ -805,9 +807,17 @@ def test_the_merger_releases_the_claims_of_the_items_its_merge_closed(remote, se
     sha = _close_on_main(a.repo, "wi-a")
     assert ship.default_release(a.repo, MERGED, sha) == [
         f"claim: released repo/wi-a ({B})",
-        f"claim: kept repo/wi-b ({B}): its item is still open on main at the merge {sha[:8]}: released once the PR "
-        "that closes it merges"]
+        f"claim: kept repo/wi-b ({B}): its item is not closed by the merge {sha[:8]}: released once the PR that "
+        "closes it merges"]
     assert list(_remote_refs(bare)) == ["refs/claims/repo/wi-b"]
+    claims.take(b, "repo", ["wi-a"], seat=B, session=SID_B, now=T0)   # wi-a, done on main, claimed to reopen it
+    later = _close_on_main(a.repo)   # another merge, closing nothing
+    assert ship.default_release(a.repo, MERGED, later) == [
+        f"claim: kept repo/wi-a ({B}): its item is not closed by the merge {later[:8]}: released once the PR that "
+        "closes it merges",
+        f"claim: kept repo/wi-b ({B}): its item is not closed by the merge {later[:8]}: released once the PR that "
+        "closes it merges"]
+    assert len(_remote_refs(bare)) == 2
     assert ship.default_release(a.repo, MERGED, "") == []   # no merge commit: nothing read
 
 
