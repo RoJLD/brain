@@ -10,6 +10,5 @@
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { brain_python() { return 1; }; }; } 2>/dev/null  # brain_t0, brain_python
 home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
 root="${CLAUDE_PLUGIN_ROOT:-${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/..}"
-brain_python "$home/venv/Scripts/python.exe" "$home/venv/bin/python" "${BRAIN_PYTHON:-}" python3 python \
-  && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/compile.py" session-end >/dev/null 2>&1
+brain_python "$home/venv/Scripts/python.exe" "$home/venv/bin/python" "${BRAIN_PYTHON:-}" python3 python && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/compile.py" session-end >/dev/null 2>&1
 exit 0

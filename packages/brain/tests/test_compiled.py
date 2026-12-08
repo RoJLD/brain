@@ -337,8 +337,23 @@ def _hook(script, args, env, cwd=None, stdin=""):
     full = {k: v for k, v in os.environ.items() if k not in ("BRAIN_CONFIG", "CLAUDE_BRAIN_DIR")}
     full.update({"CLAUDE_PLUGIN_ROOT": PLUGIN.as_posix(), **env})
     r = subprocess.run([_bash(), (HOOKS / script).as_posix(), *args], capture_output=True, text=True, env=full,
-                       cwd=cwd, input=stdin, encoding="utf-8", check=True)
+                       cwd=cwd, input=stdin, encoding="utf-8", check=True, timeout=60)
     return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout.strip() else None
+
+
+def test_compile_sh_runs_the_decision_and_prints_nothing(ada, brain_home):
+    """The SessionEnd launcher: Python decides (compiled.on off here: the folder left is removed), prints nothing,
+    exits 0; with no Python found it does nothing and still exits 0."""
+    import sys
+
+    compiled.run(_cfg(ada), fetch=False)
+    env = {"BRAIN_CONFIG": str(ada / "config.json"), "BRAIN_HOME": str(brain_home), "BRAIN_PYTHON": sys.executable}
+    assert _hook("compile.sh", [], env, stdin='{"session_id": "s-1"}') is None
+    assert not (Path(brain_home) / "compiled").exists()
+    compiled.run(_cfg(ada), fetch=False)
+    none = {**env, "BRAIN_PYTHON": "", "BRAIN_HOME": str(Path(brain_home) / "elsewhere"), "PATH": "/nowhere"}
+    assert _hook("compile.sh", [], none) is None
+    assert (Path(brain_home) / "compiled").exists()
 
 
 def _on(repo, on=True):

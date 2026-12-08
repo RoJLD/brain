@@ -469,6 +469,28 @@ def _last_ok(h: Path) -> str:
     return str(old.get("fetched_at") or "")
 
 
+def _index(held: list[Seg]) -> str:
+    """The held-out rules, read on demand; '' when none was held out."""
+    if not held:
+        return ""
+    return ("# Rules held out of the injection\n\nOver this session's budget (brain rules explain); read them when a "
+            "task touches them.\n" + "".join(f"\n## {s.level}: {s.heading or '(top)'} (line {s.line})\n\n{s.text}"
+                                             for s in held))
+
+
+def _write_texts(out: Path, files: dict[str, str]) -> None:
+    """Each file written; ``index.md`` empty is removed (a run that held nothing out leaves none)."""
+    for name, text in files.items():
+        if name == "index.md" and not text:
+            (out / name).unlink(missing_ok=True)
+        else:
+            (out / name).write_text(text, encoding="utf-8", newline="\n")
+
+
+def _units(segs: list[Seg]) -> dict[str, int]:
+    return {c: sum(1 for s in segs if s.cls == c) for c in ("lock", "guardrail", "preference")}
+
+
 def compile_project(name: str, st: Settings, glob: list[Seg], head: str, machine: list[Seg], facts: str,
                     project_text: str, subjects, out: Path, snap: Snapshot) -> dict:
     """One project's directory (see the module's docstring); its meta.json returned."""
@@ -478,27 +500,11 @@ def compile_project(name: str, st: Settings, glob: list[Seg], head: str, machine
     texts, held, over = fit(levels, {"global:head": head, "machine": facts}, st.caps, st.total, index)
     guards = [s for s in glob if s.cls in ("lock", "guardrail", "heading", "blank")]
     sub = (head + join(guards) if st.subagents == "guards" else texts["global"]) + facts
-    files = {"global.txt": texts["global"], "machine.txt": texts["machine"], "project.txt": texts["project"],
-             "subagent.txt": sub}
-    if held:
-        files["index.md"] = "# Rules held out of the injection\n\nOver this session's budget (brain rules explain); " \
-            "read them when a task touches them.\n" + "".join(
-                f"\n## {s.level}: {s.heading or '(top)'} (line {s.line})\n\n{s.text}" for s in held)
-    for f in ("global.txt", "machine.txt", "project.txt", "subagent.txt", "index.md"):
-        if f in files:
-            (out / f).write_text(files[f], encoding="utf-8", newline="\n")
-        else:
-            (out / f).unlink(missing_ok=True)
-    count = {}
-    for k, segs in levels.items():
-        c = {"lock": 0, "guardrail": 0, "preference": 0}
-        for s in segs:
-            if s.cls in c:
-                c[s.cls] += 1
-        count[k] = c
+    _write_texts(out, {"global.txt": texts["global"], "machine.txt": texts["machine"],
+                       "project.txt": texts["project"], "subagent.txt": sub, "index.md": _index(held)})
     meta = {"v": V, "project": name, "at": _now(), "ref": snap.ref, "sha": snap.sha, "fetch": snap.fetch,
             "subjects": subjects is not None, "subagents": st.subagents, "total": st.total, "over": over,
-            "levels": {k: {"chars": len(texts[k]), "cap": st.caps[k], "units": count[k],
+            "levels": {k: {"chars": len(texts[k]), "cap": st.caps[k], "units": _units(levels[k]),
                            "held": sum(1 for s in held if s.level == k)} for k in LEVELS},
             "subagent_chars": len(sub),
             "held": [{"level": s.level, "heading": s.heading, "line": s.line,
