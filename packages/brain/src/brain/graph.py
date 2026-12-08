@@ -230,6 +230,61 @@ def _check_status(store: Path, node: dict) -> None:
 
 LAYERS = ("nodes", "edges")
 
+# The file-per-item store (wi-brain-graph-file-per-item, docs/formats.md « A node's own files »): a node of the work
+# layer may live in nodes/<id>.yaml, a list holding that one node, and the curated edges it is the source of in
+# edges/<id>.yaml. Every engine reads both (the loader globs nodes/*.yaml and edges/*.yaml), so no key or version
+# says so: the writers route to them once the store holds one (brain graph split makes them, brain.graphsplit).
+WORK_NODES = "nodes/work.yaml"
+WORK_EDGES = "edges/work.yaml"
+OWN_TYPES = ("WorkItem", "Spec", "Milestone")
+OWN_ID_MAX = 120
+_OWN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_WINDOWS_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
+
+
+def own_name_problem(store: Path, nid: str) -> str:
+    """Why ``nid`` cannot have its own files in ``store`` ('' when it can): a character outside A-Z, a-z, 0-9, ``.``,
+    ``-`` and ``_``, a leading ``_`` or ``.``, a trailing ``.``, more than :data:`OWN_ID_MAX` characters, a Windows
+    device name, or another file of that name in nodes/ or edges/ (a layer's, never written into)."""
+    if not _OWN_ID_RE.match(nid) or nid.endswith("."):
+        return "not a file name (A-Z, a-z, 0-9, '.', '-' and '_' only, no leading '_' or '.', no trailing '.')"
+    if len(nid) > OWN_ID_MAX:
+        return f"longer than {OWN_ID_MAX} characters"
+    if nid.split(".")[0].lower() in _WINDOWS_NAMES:
+        return "a Windows device name"
+    for layer in LAYERS:
+        f = store / layer / f"{nid}.yaml"
+        if f.exists() and not is_own_file(f, nid):
+            return f"{layer}/{nid}.yaml is another file (a layer's)"
+    return ""
+
+
+def is_own_file(f: Path, nid: str) -> bool:
+    """True when ``f`` is ``nid``'s own file: named after it and holding nothing but its node (in nodes/), or nothing
+    but edges whose source it is (in edges/; an empty one too)."""
+    if f.stem != nid or not f.is_file():
+        return False
+    entries = load_yaml_list(f)
+    if f.parent.name == "nodes":
+        return len(entries) == 1 and isinstance(entries[0], dict) and str(entries[0].get("id")) == nid
+    return all(isinstance(e, dict) and str(e.get("from")) == nid for e in entries)
+
+
+def owns_files(index: dict, node_type: str) -> bool:
+    """True when the store holds a node of ``node_type`` in its own file (``index``: :func:`node_index`'s): its new
+    nodes of that type go to theirs."""
+    return any(f.stem == nid and f.parent.name == "nodes" and n.get("type") == node_type
+               for nid, (f, n) in index.items())
+
+
+def _own_edges_file(store: Path, src) -> str:
+    """``edges/<src>.yaml`` when ``src`` lives in its own node file and nothing else holds that name, else ''."""
+    src = str(src)
+    if not _OWN_ID_RE.match(src) or len(src) > OWN_ID_MAX or not is_own_file(store / "nodes" / f"{src}.yaml", src):
+        return ""
+    edges = store / "edges" / f"{src}.yaml"
+    return f"edges/{src}.yaml" if not edges.exists() or is_own_file(edges, src) else ""
+
 
 def layer_file(store: Path, file: str) -> Path:
     """A layer file of the store, ``nodes/<name>.yaml`` or ``edges/<name>.yaml``, relative to it. Anything else is
@@ -248,23 +303,35 @@ def _layer_ready(f: Path) -> Path:
     return f
 
 
-def append_edges(store: Path, edges: list[dict], file: str = "edges/work.yaml", note: str = "") -> None:
+def append_edges(store: Path, edges: list[dict], file: str = WORK_EDGES, note: str = "") -> None:
+    """Append edges at the end of ``file``, under a ``# <note>`` line. Edges given to the work layer's file
+    (:data:`WORK_EDGES`) whose source lives in its own node file go to that source's own edges file instead."""
     if not edges:
         return
+    groups: dict[str, list[dict]] = {}
+    for e in edges:
+        groups.setdefault((_own_edges_file(store, e.get("from")) if file == WORK_EDGES else "") or file, []).append(e)
+    for name, group in groups.items():
+        _append_edges(store, group, name, note)
+
+
+def _append_edges(store: Path, edges: list[dict], file: str, note: str) -> None:
     f = _layer_ready(layer_file(store, file))
-    text, nl = _read(f)
+    text, nl = _read(f) if f.exists() else ("", _read(store / WORK_EDGES)[1])
     before = load_yaml_list(f)
     text = _open_list(text)
     block = (f"\n# {note}\n" if note else "\n") + "".join(render_edge(e) for e in edges)
-    _write_checked(f, text + block, before + edges, nl)
+    _write_checked(f, text + (block if text else block.lstrip("\n")), before + edges, nl)
 
 
 def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", status: str = "todo",
              props: dict | None = None, spec: str = "", after: list[str] | None = None, milestone: str = "",
-             adr: str = "", anchor: str = "", file: str = "nodes/work.yaml", edges_file: str = "edges/work.yaml",
+             adr: str = "", anchor: str = "", file: str = WORK_NODES, edges_file: str = WORK_EDGES,
              today: str | None = None, foreign: dict | frozenset = frozenset()) -> dict:
     """A new node and its edges (spec, after, milestone, adr); an edge's target may be another store's id of
-    ``foreign`` (brain.crossstore.registry_ids)."""
+    ``foreign`` (brain.crossstore.registry_ids). A node of :data:`OWN_TYPES` given the work layer's file
+    (:data:`WORK_NODES`) goes to its own file, ``nodes/<id>.yaml``, once the store holds a node of its type in its own
+    file and its id can name one (:func:`own_name_problem`); its edges then go to ``edges/<id>.yaml``."""
     f, _ = layer_file(store, file), layer_file(store, edges_file)   # both checked before the node is written
     index = node_index(store)
     if nid in index:
@@ -293,8 +360,12 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
         if target not in index and target not in foreign:
             raise GraphError(f"{target}: unknown node (edge {etype} from {nid})")
         edges.append({"from": nid, "to": target, "type": etype})
-    f = _layer_ready(f)
     text, nl = _read(f)
+    if file == WORK_NODES and node_type in OWN_TYPES and owns_files(index, node_type) \
+            and not own_name_problem(store, nid):
+        f = store / "nodes" / f"{nid}.yaml"   # a new file, in the shared file's line endings
+        text = ""
+    f = _layer_ready(f)
     before = load_yaml_list(f)
     text = _open_list(text)
     _write_checked(f, text + render_node(node), before + [node], nl)

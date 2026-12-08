@@ -22,7 +22,8 @@ import yaml
 
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 RACY_NS = 2_000_000_000   # 2 s: a coarse file system clock (FAT, some network shares) ticks at 2 s
-MAX_ENTRIES = 1024
+# a file-per-item store has a node file per item: 1,246 of them thrashed a cap of 1,024 (1.5 s a re-read, not 0.15 s)
+MAX_ENTRIES = 8192
 
 # os.path.normcase(abspath) -> (size, mtime_ns, read_at_ns, digest, pickled data)
 _memo: dict[str, tuple[int, int, int, bytes, bytes]] = {}

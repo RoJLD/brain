@@ -863,6 +863,9 @@ brain graphs [--project P | --all] [--json]    # every graph in one list: each s
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
                                                # the store as one JSON-LD document (docs/graph-export.md): local
                                                # context, schema.org, SKOS, PROV-O; private stores at most
+brain graph split [--write] [--json]           # the work nodes to their own files, nodes/<id>.yaml, and their
+                                               # edges to edges/<id>.yaml (docs/formats.md, « A node's own
+                                               # files »): a plan, then --write; the writers follow
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
 ```

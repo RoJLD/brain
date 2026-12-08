@@ -1,5 +1,6 @@
 """``brain graph``: a graph store through an adapter (wi-brain-graph-adapters); ``export --format jsonld``, the first
-slice (brain.jsonld, docs/graph-export.md)."""
+slice (brain.jsonld, docs/graph-export.md); ``split``, the store's work nodes to their own files (brain.graphsplit,
+wi-brain-graph-file-per-item)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import sys
 from pathlib import Path
 
 from .. import __version__, config, jsonld, projects, stateio
-from ._common import _project, _store, _store_label
+from ._common import _print_json, _project, _store, _store_label
 
 ORDER = 195   # its place in brain --help's list of commands (brain.commands), after brain graphs and workspace
 USAGE_ORDER = 225   # its usage lines' place in brain --help's epilog, after brain graphs and workspace
@@ -20,6 +21,10 @@ USAGE = """\
                  at an @id (an edge's props left out, counted); --select ids, aliases or type:T (comma separated or
                  repeated) and the nodes --hops edges away; --out writes the file whole (else stdout). A store above
                  the ceiling (private by default; never confidential, sealed or secret) is refused (exit 2)
+  brain graph split [--store S] [--write] [--json]   the store's work nodes (WorkItem, Spec, Milestone) to their own
+                 files, nodes/<id>.yaml, and the edges of edges/work.yaml they are the source of to edges/<id>.yaml
+                 (docs/formats.md, « A node's own files »): a plan, then --write; the same nodes and edges after, else
+                 nothing is written (exit 1); a run cut midway is resumed by running it again
 """
 
 
@@ -92,7 +97,8 @@ def cmd_export(args, root: Path) -> int:
 
 
 def register(sub, ctx) -> None:
-    gr = sub.add_parser("graph", help="a graph store through an adapter: export (JSON-LD)").add_subparsers(
+    gr = sub.add_parser("graph", help="a graph store through an adapter: export (JSON-LD), split (its "
+                                                                "work nodes to their own files)").add_subparsers(
         dest="graph_cmd", required=True)
     ex = gr.add_parser("export", help="the store as one JSON-LD document (brain-graph-jsonld v 1, "
                                       "docs/graph-export.md)")
@@ -109,9 +115,54 @@ def register(sub, ctx) -> None:
                                                   "default: stdout")
     ex.add_argument("--ceiling", choices=list(jsonld.CEILINGS), default=jsonld.DEFAULT_CEILING,
                     help="the highest class of a store this export lets out (default private; never above)")
+    sp = gr.add_parser("split", help="the store's work nodes to their own files, nodes/<id>.yaml and edges/<id>.yaml "
+                                     "(a plan, then --write)")
+    sp.add_argument("--store", default=argparse.SUPPRESS,
+                    help="the graph store (default: the project's first store; same as brain --store)")
+    sp.add_argument("--write", action="store_true", help="write the files (default: the plan only)")
+    sp.add_argument("--json", action="store_true", help="the plan as JSON")
+
+
+def cmd_split(args, root: Path) -> int:
+    from .. import graphsplit
+    store = _store(args, root)
+    label = _store_label(root, store)
+    if not (store / "schema.yaml").is_file() or not (store / "nodes").is_dir():
+        print(f"brain graph split: {label}: no graph store here (no schema.yaml or no nodes/)", file=sys.stderr)
+        return 1
+    try:
+        plan = graphsplit.plan(store)
+    except graphsplit.SplitError as exc:
+        print(f"brain graph split: {label}: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        _print_json({**plan.as_dict(), "store": label, "written": bool(args.write and plan.writes)})
+    else:
+        moved = ", ".join(f"{f} {len(ids)}" for f, ids in plan.moved.items()) or "none"
+        print(f"graph split: {label}: {plan.nodes} node(s) to their own files (from {moved}; {len(plan.resumed)} "
+              f"already there), {plan.edges} edge(s) to their source's ({plan.edges_resumed} already there); "
+              f"{len(plan.own)} own file(s), {len(plan.shared)} shared file(s) rewritten")
+        for nid, why in plan.kept:
+            print(f"  kept in its shared file: {nid}: {why}")
+    if not plan.writes:
+        return 0
+    if not args.write:
+        if not args.json:
+            print("plan only: --write writes it")
+        return 0
+    try:
+        graphsplit.write(plan)
+    except OSError as exc:   # a full disk, a file it cannot replace: what is written is resumed by a new run
+        print(f"brain graph split: {label}: stopped: {exc}; run it again to resume", file=sys.stderr)
+        return 1
+    if not args.json:
+        print("graph split: written; then brain sync and brain check")
+    return 0
 
 
 def run(args, root: Path) -> int:
+    if args.graph_cmd == "split":
+        return cmd_split(args, root)
     if args.select:
         args.select = [t for group in args.select for t in group]
     if args.hops < 0 or (args.hops and not args.select):
