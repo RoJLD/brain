@@ -392,8 +392,12 @@ def test_inject_level_prints_its_level_for_the_folders_project(ada, brain_home, 
     (home / "machine" / "rules.md").write_text('- A "machine" rule \\ here.\n', encoding="utf-8")
     (home / "machine" / "projects" / "alpha.md").write_text("- Alpha's local rule.\n", encoding="utf-8")
     compiled.run(_cfg(ada), fetch=False)
-    env = {"BRAIN_HOME": str(brain_home)}
+    _on(ada)
+    env = {"BRAIN_HOME": str(brain_home), "BRAIN_CONFIG": str(ada / "config.json")}
     assert _hook("inject-level.sh", ["SessionStart", "machine"], env) == '- A "machine" rule \\ here.\n'
+    _on(ada, on=False)   # off: nothing at once, the compiled folder still there
+    assert _hook("inject-level.sh", ["SessionStart", "machine"], env) is None
+    _on(ada)
 
     def event(folder):   # Claude Code's own spelling of the folder, JSON-escaped (E:\\x)
         return json.dumps({"session_id": "s-1", "cwd": str(folder)})
@@ -408,8 +412,11 @@ def test_inject_level_prints_its_level_for_the_folders_project(ada, brain_home, 
     assert _hook("inject-level.sh", ["SessionStart", "machine"], env) is None
 
 
-def test_the_level_hook_starts_no_process():
+def test_the_level_hook_starts_no_process_before_the_stamp():
+    """Its only subshells read config.json's compiled.on (brain_config, floor_setting), after the stamp's test: a
+    machine with nothing compiled pays no fork."""
     code = "\n".join(line.split("  #")[0] for line in (HOOKS / "inject-level.sh").read_text(encoding="utf-8")
                      .splitlines() if not line.lstrip().startswith("#"))
-    for word in ("$(", "tr ", "sed ", "awk ", "grep ", "dirname", "cat ", "`"):
+    assert code.count("$(") == 2 and code.index('compiled/stamp" ] || exit 0') < code.index("$(")
+    for word in ("tr ", "sed ", "awk ", "grep ", "dirname", "cat ", "`"):
         assert word not in code, word

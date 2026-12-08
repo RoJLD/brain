@@ -107,7 +107,7 @@ def settings(cfg: config.Config) -> Settings:
     raw = raw if isinstance(raw, dict) else {}
     caps = dict(CAPS)
     for k, v in (raw.get("caps") or {}).items():
-        if k in caps and isinstance(v, int) and 0 < v <= HOOK_CUT:
+        if k in caps and type(v) is int and 0 < v <= HOOK_CUT:   # a bool is no cap
             caps[k] = v
     total = raw.get("total")
     sub = raw.get("subagents")
@@ -212,7 +212,12 @@ def _swap(new: Path, current: Path, old: Path) -> None:
     shutil.rmtree(old, ignore_errors=True)
     if current.exists():
         current.rename(old)
-    new.rename(current)
+    try:
+        new.rename(current)
+    except OSError:   # a reader holding a file open on Windows: the old one back, never no folder at all
+        if old.exists() and not current.exists():
+            old.rename(current)
+        raise
     shutil.rmtree(old, ignore_errors=True)
 
 
@@ -500,6 +505,7 @@ def compile_project(name: str, st: Settings, glob: list[Seg], head: str, machine
     texts, held, over = fit(levels, {"global:head": head, "machine": facts}, st.caps, st.total, index)
     guards = [s for s in glob if s.cls in ("lock", "guardrail", "heading", "blank")]
     sub = (head + join(guards) if st.subagents == "guards" else texts["global"]) + facts
+    over = over or len(sub) > st.caps["global"]   # a subagent's hook is cut at 10,000 too: its guards are never cut
     _write_texts(out, {"global.txt": texts["global"], "machine.txt": texts["machine"],
                        "project.txt": texts["project"], "subagent.txt": sub, "index.md": _index(held)})
     meta = {"v": V, "project": name, "at": _now(), "ref": snap.ref, "sha": snap.sha, "fetch": snap.fetch,
@@ -623,8 +629,9 @@ def machines(cfg: config.Config, h: Path | None = None, now: float | None = None
     except (CompileError, OSError, subprocess.TimeoutExpired):
         refs = []
     for ref in refs:
-        name = safe(ref.rsplit("/", 1)[-1])
-        if not name or name in out:
+        rest = ref.split("machines/", 1)[-1]
+        name = safe(rest)
+        if not name or name != rest or name in out:   # machines/a/b, or a name the filter changes: not a machine
             continue
         try:
             hb = json.loads(_git(top, "show", f"{ref}:machines/{name}/heartbeat.json"))

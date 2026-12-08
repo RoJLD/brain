@@ -61,9 +61,7 @@ text=
 if [ -n "$compiled_dir" ]; then
   compiled_stale "$home/compiled"
   slurp "$compiled_dir/$f"
-  [ -z "$stale_days" ] \
-    || text="The compiled rules are $stale_days days old: the job that writes them has not run since (brain rules explain)."$'\n'
-  text+=$slurped
+  text=$slurped
 else
   # The hook contract brain sync renders beside this script (hooks/contract.txt, brain.render.hook_contract): its "rule"
   # lines are config.json's "rules", read without parsing JSON. It is read only for the config the plugin was rendered
@@ -122,6 +120,9 @@ if [ -n "$floor_only" ]; then
   done <<< "$text"
   text=$kept
 fi
+# the compiled content's age, said after the floor's filter so a floor-only machine hears it too
+[ -z "$stale_days" ] \
+  || text="The compiled rules are $stale_days days old: the job that writes them has not run since (brain rules explain)."$'\n'$text
 # JSON string: backslashes and quotes escaped, newlines as \n, the last line ended.
 if [ -n "$text" ] && [ "${text: -1}" != $'\n' ]; then text+=$'\n'; fi
 text=${text//\\/\\\\}
