@@ -1,0 +1,10 @@
+{
+  "v": "brain-api/v1",
+  "error": {
+    "status": 403,
+    "code": "personal_sphere",
+    "message": "life belongs to the personal sphere: brain serve answers it by its structure only",
+    "hint": "a key a newer engine may add: a reader ignores it"
+  },
+  "served_by": "a key a newer engine may add at the top"
+}

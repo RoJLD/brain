@@ -7,6 +7,13 @@
    "v": 1,
    "where": "records/ar/<yyyy-mm>.jsonl"
   },
+  "brain-api": {
+   "digest": "775fd4f4823ac83a",
+   "kind": "interface",
+   "schema": "schemas/brain-api.schema.json",
+   "v": 1,
+   "where": "brain serve's HTTP read API: its paths, envelope and error (brain-api/v<N>)"
+  },
   "catalogue": {
    "digest": "daf909ccceb8aed3",
    "kind": "format",
@@ -15,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "4442b50100a1e883",
+   "digest": "8c2536f13117bdab",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -277,6 +284,7 @@
     "scopes": "--archived --deny --depth --json --lang --project --scope --types",
     "seat": "--json",
     "seat set": "--apply --default --harness --json --plan --provider --remove <account>",
+    "serve": "--host --parent-pid --port --project --watch",
     "session-archive": "",
     "session-archive run": "--dry-run --json --max --project",
     "session-archive status": "--json --project",

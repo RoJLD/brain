@@ -2470,6 +2470,18 @@ never typed by hand: config.json `adapters.claude.telemetry` says them, `brain i
 `install.ps1` adds them to the user settings (additions only), `otelHeadersHelper` included once the collector
 requires the token (docs/mcp.md, « Claude Code's export settings »).
 
+### The brain's read API: `brain serve`
+
+`brain serve` keeps the brain loaded in one process and answers reads on loopback in JSON
+([`docs/serve.md`](docs/serve.md), `brain.readapi`, the contract `brain-api/v1`): `/v1/health`, `/v1/projects`,
+`/v1/items` (the filters of `brain items`), `/v1/items/<id>`, `/v1/queue` and `/v1/decisions/pending`, each
+`?project=<id>`, each body the command's own `--json` document in an envelope `{v, generated_at, project,
+source_mtime, data}`. Each project's graph is loaded once and its answers kept until its files change, so a read takes
+milliseconds instead of a command's seconds. It is read only (GET and HEAD), binds a loopback address only, requires
+the machine's token on every path but `/v1/health`, refuses a foreign Host, Origin or Sec-Fetch-Site, sends no CORS
+header, and refuses a project of the personal sphere. It starts no service: the hub page's bridge starts it as its
+child (`--parent-pid`), and it prints its URL as one JSON line once bound.
+
 ### Claude Code's telemetry: `brain telemetry`
 
 The sovereign stack's collector stores what Claude Code exports (its OTLP metrics and events) as JSON lines under
