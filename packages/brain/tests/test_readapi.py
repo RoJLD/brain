@@ -163,7 +163,7 @@ def test_read_only_no_cors_and_a_strict_query(httpd):
         assert _get(httpd, path)[0] == 404, path
     for path in ("/v1/items?foo=1", "/v1/items?text=a&text=b", "/v1/items?status=nope", "/v1/items?all=maybe",
                  "/v1/items?limit=-1", "/v1/queue?status=todo", "/v1/items?project=../x", "/v1/items?prop=a%20b",
-                 "/v1/items?" + "x" * (readapi.MAX_QUERY + 1)):
+                 "/v1/items?wave=", "/v1/items?status=", "/v1/items?" + "x" * (readapi.MAX_QUERY + 1)):
         status, doc, _ = _get(httpd, path)
         assert status == 400 and doc["error"]["code"] == "bad_request", path
     assert _get(httpd, "/v1/items?project=nowhere")[0] == 404
