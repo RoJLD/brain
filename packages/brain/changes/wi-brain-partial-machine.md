@@ -1,6 +1,6 @@
 section: Fixes
 
-- A machine that holds part of the registry (`brain.partial`, docs/partial-machine.md): `brain check`, `sync` and
+- A partial machine, with only some of the registry's projects (`brain.partial`, docs/partial-machine.md): `brain check`, `sync` and
   `refresh` say once which projects are not on this machine; `brain check` sets aside an edge to an id no store here
   holds and that bears an absent project's name (and no longer present project's name over it) as « not on this
   machine » instead of an error (a typo or an alias of the store's own node is still one), while `brain check --all`
