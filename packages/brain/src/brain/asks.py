@@ -138,47 +138,56 @@ class _Reader:
     def feed(self, rec: dict) -> None:
         kind = rec.get("type")
         if kind == "user":
-            if not is_prompt(rec):
-                for b in _blocks(rec):
-                    if b.get("type") == "tool_result" and b.get("tool_use_id") in self.open_tools:
-                        self.open_tools.discard(b.get("tool_use_id"))
-                        if self.pending and self.pending.get("tool_use_id") == b.get("tool_use_id"):
-                            self._set(None)
-                return
-            origin = _origin(rec)
-            if rec.get("isMeta") and not origin and not _peer_text(rec):   # a skill's text, a usage notice
-                return
-            if self.started:
-                self._close_turn()
-            self.started = True
-            self.turn_origin = "peer" if origin in PEER_ORIGINS or _peer_text(rec) else origin
-            if origin not in PROGRAM_ORIGINS:
-                self.interactive = True
-            if owner_message(rec):
-                self._set(None)
-            return
-        if kind != "assistant" or not self.started:
-            return
-        at = str(rec.get("timestamp") or "")
+            (self._prompt if is_prompt(rec) else self._results)(rec)
+        elif kind == "assistant" and self.started:
+            at = str(rec.get("timestamp") or "")
+            for b in _blocks(rec):
+                if b.get("type") == "tool_use":
+                    self._tool(b, at)
+                elif b.get("type") == "text" and str(b.get("text") or "").strip():
+                    self.turn_text, self.turn_at = str(b.get("text")), at
+
+    def _results(self, rec: dict) -> None:
+        """A question tool's answer clears its question."""
         for b in _blocks(rec):
-            if b.get("type") == "tool_use":
-                name, inp = str(b.get("name") or ""), b.get("input") if isinstance(b.get("input"), dict) else {}
-                if name == WRAP_UP:
-                    self.turn_wrap = True
-                    ask, blocked = str(inp.get("ask") or ""), bool(inp.get("blocked"))
-                    if ask or blocked:
-                        self._set({"kind": "wrap-up", "text": cut(ask or inp.get("recap") or ""), "at": at,
-                                   "blocked": blocked, "recap": cut(inp.get("recap") or "", 300)})
-                    elif self.turn_origin in CLEARING_ORIGINS:
-                        self._set(None)
-                elif name in ASK_TOOLS:
-                    qs = inp.get("questions") if isinstance(inp.get("questions"), list) else []
-                    text = " / ".join(str(q.get("question") or "") for q in qs if isinstance(q, dict))
-                    self.open_tools.add(str(b.get("id") or ""))
-                    self._set({"kind": "question", "text": cut(text), "at": at, "blocked": True,
-                               "tool_use_id": str(b.get("id") or "")})
-            elif b.get("type") == "text" and str(b.get("text") or "").strip():
-                self.turn_text, self.turn_at = str(b.get("text")), at
+            tid = b.get("tool_use_id")
+            if b.get("type") != "tool_result" or tid not in self.open_tools:
+                continue
+            self.open_tools.discard(tid)
+            if self.pending and self.pending.get("tool_use_id") == tid:
+                self._set(None)
+
+    def _prompt(self, rec: dict) -> None:
+        """A prompt ends the turn before it; the owner's own clears the question."""
+        origin = _origin(rec)
+        peer_ = origin in PEER_ORIGINS or _peer_text(rec)
+        if rec.get("isMeta") and not origin and not peer_:   # a skill's text, a usage notice: inside the turn
+            return
+        if self.started:
+            self._close_turn()
+        self.started = True
+        self.turn_origin = "peer" if peer_ else origin
+        self.interactive = self.interactive or origin not in PROGRAM_ORIGINS
+        if owner_message(rec):
+            self._set(None)
+
+    def _tool(self, b: dict, at: str) -> None:
+        """A wrap-up or a question tool's call."""
+        name, inp = str(b.get("name") or ""), b.get("input") if isinstance(b.get("input"), dict) else {}
+        if name == WRAP_UP:
+            self.turn_wrap = True
+            ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
+            if ask or blocked:
+                self._set({"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked,
+                           "recap": cut(recap, 300)})
+            elif self.turn_origin in CLEARING_ORIGINS:
+                self._set(None)
+        elif name in ASK_TOOLS:
+            qs = inp.get("questions") if isinstance(inp.get("questions"), list) else []
+            tid = str(b.get("id") or "")
+            self.open_tools.add(tid)
+            self._set({"kind": "question", "at": at, "blocked": True, "tool_use_id": tid,
+                       "text": cut(" / ".join(str(q.get("question") or "") for q in qs if isinstance(q, dict)))})
 
     def end(self) -> dict | None:
         if self.started:
@@ -295,23 +304,29 @@ def recent(days: float = 7, now: float | None = None, projects_dir: Path | None 
         return []
     cache = _load_cache() if cached else {}
     fresh, out = {}, []
+    for f, stamp in _window(base, now - days * 86400):
+        hit = cache.get(str(f))
+        entry = hit if isinstance(hit, dict) and hit.get("stat") == stamp else _entry(f, stamp)
+        fresh[str(f)] = entry
+        if entry.get("ask"):
+            out.append({"session": f.stem, "path": str(f), "cwd": entry.get("cwd") or "", **entry["ask"]})
+    if cached and fresh != cache:
+        _save_cache(fresh)
+    return sorted(out, key=lambda a: a.get("at") or "")
+
+
+def _window(base: Path, since: float):
+    """(transcript, [size, mtime_ns]) of each main transcript under ``base`` written after ``since``."""
     for f in sorted(base.glob("*/*.jsonl")):
         try:
             st = f.stat()
         except OSError:
             continue
-        if now - st.st_mtime > days * 86400:
-            continue
-        key, stamp = str(f), [st.st_size, st.st_mtime_ns]
-        hit = cache.get(key)
-        if isinstance(hit, dict) and hit.get("stat") == stamp:
-            entry = hit
-        else:
-            ask = pending(f)
-            entry = {"stat": stamp, "ask": ask, "cwd": _cwd(f) if ask else ""}
-        fresh[key] = entry
-        if entry.get("ask"):
-            out.append({"session": f.stem, "path": key, "cwd": entry.get("cwd") or "", **entry["ask"]})
-    if cached and fresh != cache:
-        _save_cache(fresh)
-    return sorted(out, key=lambda a: a.get("at") or "")
+        if st.st_mtime >= since:
+            yield f, [st.st_size, st.st_mtime_ns]
+
+
+def _entry(f: Path, stamp: list) -> dict:
+    """A transcript's cache entry: its stat, its pending question, its folder when it has one."""
+    ask = pending(f)
+    return {"stat": stamp, "ask": ask, "cwd": _cwd(f) if ask else ""}
