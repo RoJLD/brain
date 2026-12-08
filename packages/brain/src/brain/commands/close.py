@@ -16,7 +16,10 @@ USAGE = """\
                  [--json]   an item's definition of done from its merged PR, at zero token: the item closed with the
                  PR and its merge's date (the PR's title as the outcome), the journal's line, the features its title
                  or body names (feat-x: have) set, its changelog fragment checked, the milestones it leaves with no
-                 open item listed with their trigger, its worktree and branch removed by brain tidy's plan, where the
+                 open item listed with their trigger, the item's claim released when claims are on and the item is
+                 closed on origin's default branch (any seat's; one taken after the merge stays; a remote that
+                 cannot be read is said, and stops nothing; --json's claims), its worktree and branch removed by
+                 brain tidy's plan, where the
                  PR's merge stands for the 24 h idle rule: a worktree no desktop-app session knows goes at once, the
                  head branch counts as merged when its tip is on the PR's head commit (squash or rebase merges);
                  kept, with why: an unmerged branch, a dirty, locked or leased worktree, one holding files git ignores
@@ -62,7 +65,8 @@ def cmd_close(args, root: Path) -> int:
         project = _project(args, root)
         own = store.resolve() in {s.resolve() for s in projects.stores_of(project)}
         p = closing.plan(store, args.id, pr, repo_dir, outcome=args.outcome or "", do_tidy=not args.no_tidy,
-                         lifecycle=project.lifecycle if own else None, cat=typologies.load(config.load(root)))
+                         lifecycle=project.lifecycle if own else None, cat=typologies.load(config.load(root)),
+                         project=project.name, root=root, look=not args.write)
     except (closing.CloseError, graph.GraphError, typologies.CatalogError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
@@ -85,7 +89,7 @@ def cmd_close(args, root: Path) -> int:
 
 def register(sub, ctx) -> None:
     cl = sub.add_parser("close", help="an item's definition of done from its merged PR: closed, journal, features, "
-                                      "fragment, milestones, tidy; the plan, then --write")
+                                      "fragment, milestones, its claim released, tidy; the plan, then --write")
     cl.add_argument("id", help="the item")
     cl.add_argument("--pr", required=True, help='"repo #N" (a repo of the project), or N: the repo of the current '
                                                 "folder (--repo NAME instead)")

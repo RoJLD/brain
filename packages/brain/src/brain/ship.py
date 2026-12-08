@@ -33,6 +33,8 @@ twice or more).
      git's own merge of the base into the reviewed head, brain.mergeready.carried_review); then the gate's stamp is
      written and ``gh pr merge N --match-head-commit <head>`` runs with the repo's allowed merge method, and the PR
      is read back: merged at that head, or failed while still open; any other answer stops the run.
+  5. once merged, the claims of the items its merge commit closed in a project's graph released
+     (brain.claims.release_merged: claims on, any seat's, the merge as the proof); a failure stops nothing.
 
   A PR that fails a step, or whose step raises, is marked failed with its reason and the merger goes on with the
   next. Every ``--batch`` PRs merged in a repo onto one base (5 by default), the full suite runs once on that base
@@ -470,15 +472,22 @@ def default_public(repo: str) -> bool:
     return public.is_public(repo, config.load())
 
 
+def default_release(top: Path, merged_at: str, commit: str) -> list[str]:
+    """The merger's claim step after a merge: brain.claims.release_merged (wi-brain-claims-release-on-merge)."""
+    from . import claims
+    return claims.release_merged(top, merged_at, commit)
+
+
 class Merger:
-    """The merger's run over the queue. ``runner``, ``gate``, ``suite``, ``is_public`` and ``sleep`` are injectable
-    (the tests fake git, gh and pytest); ``say`` takes each progress line."""
+    """The merger's run over the queue. ``runner``, ``gate``, ``suite``, ``is_public``, ``sleep`` and ``release`` (the
+    claim step after a merge, :func:`default_release`) are injectable (the tests fake git, gh and pytest); ``say``
+    takes each progress line."""
 
     def __init__(self, runner: Runner = run, gate=default_gate, suite=default_suite, batch: int = BATCH,
                  python: str = "", say: Callable[[str], None] = print, force: bool = False,
                  is_public: Callable[[str], bool] = default_public, sleep: Callable[[float], None] = time.sleep,
-                 ci_wait: float = CI_WAIT):
-        self.runner, self.gate, self.suite = runner, gate, suite
+                 ci_wait: float = CI_WAIT, release: Callable[[Path, str, str], list[str]] = default_release):
+        self.runner, self.gate, self.suite, self.release = runner, gate, suite, release
         self.batch = max(1, int(batch))
         self.python = python or sys.executable
         self.say, self.force, self.is_public, self.sleep, self.ci_wait = say, force, is_public, sleep, ci_wait
@@ -486,6 +495,7 @@ class Merger:
         self.batches: dict[tuple[str, str], list[Merged]] = {}
         self.lock: filelock.Lock | None = None
         self._pr_data: dict[tuple[str, int], dict] = {}
+        self._merged_at: dict[tuple[str, int], str] = {}   # gh's mergedAt of each PR this run merged
         self._methods: dict[str, str] = {}
 
     # --- helpers ---
@@ -708,7 +718,7 @@ class Merger:
         r = self.runner([_gh(), "pr", "merge", str(pr), "--repo", repo, self._method(repo), "--match-head-commit",
                          head], top, GH_TIMEOUT)
         try:
-            data = gh_pr(self.runner, pr, repo, "state,mergeCommit,headRefOid")
+            data = gh_pr(self.runner, pr, repo, "state,mergeCommit,headRefOid,mergedAt")
         except ShipError as exc:
             raise Stop(f"{repo}#{pr}: gh pr merge answered {r.why() if not r.ok else 'done'}, and the PR cannot be "
                        f"read back ({exc}): check it by hand") from None
@@ -719,6 +729,7 @@ class Merger:
         commit = data.get("mergeCommit") if isinstance(data.get("mergeCommit"), dict) else {}
         oid = str(commit.get("oid") or "")
         if state == "MERGED" and data.get("headRefOid") == head and SHA.fullmatch(oid):
+            self._merged_at[_key(repo, pr)] = str(data.get("mergedAt") or "")
             return oid
         raise Stop(f"{repo}#{pr}: after gh pr merge the PR reads {state or '?'} at {str(data.get('headRefOid'))[:8]} "
                    f"(merged at {head[:8]} expected): check it by hand")
@@ -785,8 +796,20 @@ class Merger:
         self._done(e, "merged", ("caught up with main, gated again and merged" if merged else "checked and merged"),
                    head=head, merged=after)
         self._git(top, "fetch", "--quiet", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}")
+        self._claims(e, top, after)
         self.batches.setdefault((repo.lower(), base), []).append(Merged(e, self._sha(top, f"{after}^1"), after))
         return "merged"
+
+    def _claims(self, e: dict, top: Path, commit: str) -> None:
+        """The claims the merge releases (:func:`default_release`: those of the items its commit closed), said; a
+        failure is said and stops nothing. The merge's time is gh's ``mergedAt``, else this clock after the merge."""
+        when = self._merged_at.get(_key(str(e["repo"]), int(e["pr"]))) or _now()
+        try:
+            lines = self.release(top, when, commit)
+        except Exception as exc:  # noqa: BLE001 - the merge stands whatever its claim step does
+            lines = [f"claim: not released ({type(exc).__name__}: {exc})"]
+        for line in lines:
+            self._log(f"{e['repo']}#{e['pr']}: {line}")
 
     # --- the batch's full suite, and the bisection ---
 
