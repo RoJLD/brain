@@ -1,0 +1,76 @@
+# A layer of the catalogue (research_graph layers); docs: README.md, « Graph templates ».
+# The technology layer: the technical choices a store's bricks rest on, their alternatives with the conditions that
+# would reopen them, their research questions and what to watch. A limit of a technology is an Assumption of the
+# decisions layer (class checkable or watchable, props metric, threshold, failure_mode, measured_by), reached by
+# limited_by: the premises' evaluator reads it, and the operations layer keeps its own Limit (a stage's budget).
+# Edge names shared with other layers (used_by, implemented_by, blocked_by, cites, depends_on) declare no pairs here:
+# their endpoints stay those of the layers that own them; the names this layer brings are checked.
+name: tech
+version: 1
+title: "The technologies: the choices the bricks rest on, their rings, limits, alternatives, research questions and
+  watch"
+requires: [decisions]
+mode: written
+node_types:
+  Technology: "a technical choice (a library, a format, a service, a protocol, a model, a hardware class): props ring
+    (adopt, trial, assess, hold, superseded), kind, licence, vendor, local, switching_cost, url, since, modules,
+    expertise"
+  ResearchQuestion: "an open problem a choice waits on (a lock): props problem, impact_if_solved, horizon
+    (engineering, lab-spike, research)"
+  WatchSignal: "what to watch for a technology or a question: props source (github-releases, arxiv, rss, hn,
+    huggingface, manual), repo, query or feed, action"
+edge_types:
+  alternative_to:
+    - {from: [Technology], to: [Technology], why: "an alternative -> the choice in force (props why_not_now,
+        trigger: what would reopen it)"}
+  limited_by:
+    - {from: [Technology], to: [Assumption], why: "a technology -> a ceiling of it, an Assumption (props metric,
+        threshold, failure_mode, measured_by)"}
+  benchmarked_by:
+    - {from: [Technology], to: "*", why: "an alternative -> the item or experiment that benches it"}
+  watched_by:
+    - {from: [Technology, ResearchQuestion], to: [WatchSignal], why: "a technology or a question -> what to watch"}
+  used_by: {why: "a technology -> what uses it (a feature, a project, a code ref); its modules are props.modules"}
+  implemented_by: {why: "a technology -> the package that implements it (the dependency watch's Package nodes)"}
+  blocked_by: {why: "an alternative -> the research question or the item that blocks it"}
+  cites: {why: "a research question -> a source of the reference library (a paper, a record)"}
+  depends_on: {why: "a technology -> a technology it needs (a real constraint: replacing it reopens this one)"}
+statuses: [active, retired, open, resolved, dropped]
+status_by_type:
+  Technology: [active, retired]
+  ResearchQuestion: [open, active, resolved, dropped]
+  WatchSignal: [active, retired]
+required_props:
+  Technology: [ring, kind]
+  ResearchQuestion: [problem]
+  WatchSignal: [source]
+ids: {Technology: "tech-<slug> (frozen; its other names are aliases)", ResearchQuestion: "rq-<slug>",
+      WatchSignal: "watch-<slug>"}
+commands: ["brain tech add|limit", "brain tech why|alternatives|deps|dependents <tech>",
+           "brain tech rings [--module M] [--expertise E] [--write]", "brain item add --type ResearchQuestion|WatchSignal",
+           "brain item link ALT alternative_to TECH --prop why_not_now=... --prop trigger=..."]
+views: ["the technologies by ring and module (brain tech rings; tech_rings.md beside the store's board, written by brain sync)"]
+checks: ["a technology without its ring or kind (required props)", "an alternative_to, limited_by or watched_by edge
+         outside its endpoints", "an unknown ring (brain tech rings shows it as other)"]
+projection: {gitnexus: research-graph, colors: {Technology: "#0ea5e9", ResearchQuestion: "#a855f7",
+             WatchSignal: "#14b8a6"}}
+lifecycle: {typologies: ["*"], proposed_at: [launch, deliver]}
+examples:
+  nodes:
+    - {id: example-tech-yaml-in-git, type: Technology, status: active, title: "YAML in git as the store's truth",
+       props: {ring: adopt, kind: format, licence: MIT, local: true, switching_cost: high}}
+    - {id: example-tech-graph-database, type: Technology, status: active, title: "An embedded graph database",
+       props: {ring: assess, kind: library, local: true, switching_cost: medium}}
+    - {id: asm-example-two-hops, type: Assumption, status: holds, title: "No query needs more than two hops",
+       props: {statement: "the store's queries walk two hops at most", class: watchable, kind: measure,
+               metric: "hops per query", threshold: 2}}
+    - {id: example-rq-multi-hop, type: ResearchQuestion, status: open, title: "Do multi-hop queries pay their cost?",
+       props: {problem: "a query over three hops on the whole store", horizon: engineering}}
+    - {id: example-watch-graph-db-releases, type: WatchSignal, status: active, title: "The graph database's releases",
+       props: {source: github-releases, repo: example/graph-db, action: review}}
+  edges:
+    - {from: example-tech-graph-database, to: example-tech-yaml-in-git, type: alternative_to,
+       props: {why_not_now: "no query needs more than two hops", trigger: "a query over three hops"}}
+    - {from: example-tech-yaml-in-git, to: asm-example-two-hops, type: limited_by}
+    - {from: example-tech-graph-database, to: example-rq-multi-hop, type: blocked_by}
+    - {from: example-tech-graph-database, to: example-watch-graph-db-releases, type: watched_by}
