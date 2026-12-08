@@ -31,6 +31,7 @@ class Report:
     stores: int = 0
     cross: list[str] = field(default_factory=list)      # "<label>: a -> b (b in <label>)"
     dangling: list[str] = field(default_factory=list)   # "<label>: a -> b: b is in no store of the registry ..."
+    ends: list[str] = field(default_factory=list)       # the id in no store, of each line of dangling, in its order
 
 
 def _key(store: Path) -> str:
@@ -150,4 +151,5 @@ def check(projs: list[projects.Project]) -> Report:
                     rep.cross.append(f"{line} ({end} in {where[str(end)]})")
                 else:
                     rep.dangling.append(f"{line}: {end} is in no store of the registry on this machine")
+                    rep.ends.append(str(end))
     return rep

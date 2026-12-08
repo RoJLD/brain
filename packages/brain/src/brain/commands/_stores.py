@@ -409,17 +409,18 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
         return rc
     if _graph_views(args, root, store):   # derived from the files: they may be what makes the store load again
         return 1
-    held = _views_held(root, store)
-    if held is not None:   # never a view rewritten from a store that does not load
-        return held
-    if features.has_type(graph.load_schema(store)) and _features_view(args, root, store, write=True):
-        return 1   # after the links: FEATURES.md shows them
-    _write_module_view(project, root, store)
-    _write_plan_view(project, root, store)
-    _write_tech_view(project, root, store)
-    _write_docs_view(project, root, store)   # after the links graph: its Doc nodes and documented_in edges
-    _write_reference(project, root, store)
-    _write_readme(args, root)   # after FEATURES.md and the links graph: its recap and graph block read them
+    held = _views_held(root, store)   # never a view rewritten from the graph of a store that does not load
+    if held is None:
+        if features.has_type(graph.load_schema(store)) and _features_view(args, root, store, write=True):
+            return 1   # after the links: FEATURES.md shows them
+        _write_module_view(project, root, store)
+        _write_plan_view(project, root, store)
+        _write_tech_view(project, root, store)
+        _write_docs_view(project, root, store)   # after the links graph: its Doc nodes and documented_in edges
+        _write_reference(project, root, store)
+        _write_readme(args, root)   # after FEATURES.md and the links graph: its recap and graph block read them
+    # the views that do not read the store's graph: written whether it loads or not (the registry's tree, the
+    # records' queue, the source's render), so a sync leaves the root's check green
     if scopes.view_applies(root) and scopes.write_view(root):   # a brain's own root, once a tree is declared
         print(f"view: {scopes.VIEW} written")
     if ddrs:
@@ -429,6 +430,8 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
         return 1
     for line in render.keep_current(root, project.name, fix=True):   # AGENTS.md and the like, here
         print(line)
+    if held is not None:
+        return held
     return graph.research_graph(root, store, *layout, "kanban", "--write")
 
 
@@ -706,12 +709,15 @@ def _cross_store(projs: list[projects.Project], every: bool) -> list[str]:
     if rep.cross:
         print(f"cross-store edges: {len(rep.cross)} (an edge's end held by another store of the registry)")
     gone = [p.name for p in projs if not p.root.is_dir()]
-    if rep.dangling and gone and not every:   # their ends may be in those projects' stores (brain.partial)
-        print(f"not on this machine: {len(rep.dangling)} cross-store edge(s) name an id in no store here, set aside "
-              f"(e.g. {rep.dangling[0]}): the stores of the {len(gone)} project(s) not on this machine may hold them "
-              "(brain check --all, on a machine that holds them all, checks them)")
-        return []
-    for line in rep.dangling if not every else []:
+    dangling = rep.dangling
+    if dangling and gone and not every:   # an end that bears an absent project's name is its (brain.partial)
+        theirs = [line for line, end in zip(rep.dangling, rep.ends, strict=True) if partial.bearer(end, gone)]
+        dangling = [line for line in rep.dangling if line not in theirs]
+        if theirs:
+            print(f"not on this machine: {len(theirs)} cross-store edge(s) name an id of the project(s) not on this "
+                  f"machine, set aside (e.g. {theirs[0]}) (brain check --all, on a machine that holds them all, "
+                  "checks them)")
+    for line in dangling if not every else []:
         print(f"warning: edge {line} (its store's check refuses it)")
     return [f"edge {line}" for line in rep.dangling] if every else []
 

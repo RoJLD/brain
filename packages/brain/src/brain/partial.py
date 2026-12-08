@@ -8,17 +8,20 @@ and ``resume`` already say « not on this machine »; ``check``, ``sync`` and ``
 - :func:`absent` and :func:`summary`: the registered projects whose root is not on this machine, said in one line by
   ``brain check``, ``sync`` and ``refresh`` (never when every root is here).
 - :func:`load`: whether a store's graph loads here, with the other stores' nodes its edges name (brain.crossstore),
-  and the ids its edges name that no store on this machine holds (:attr:`Load.unknown`).
-- ``brain sync`` never rewrites a generated view (the board, the module, plan, tech and docs views, FEATURES.md, the
-  reference, the README, the render) from a store that does not load because an edge names an id no store here
+  and the ids its edges name that no store on this machine holds (:attr:`Load.unknown`); of those, the ids of a
+  project not on this machine: an id that bears its name (:func:`bearer`, :attr:`Load.owners`).
+- ``brain sync`` never rewrites a view derived from the graph (the board, the module, plan, tech and docs views,
+  FEATURES.md, the reference, the README) of a store that does not load because an edge names an id no store here
   holds: the store's own passes, derived from its files, still run (the graph sync, the records', links' and
-  projects' nodes), the views are left as they are and the line says why. Not a failure of the sync when only that
-  keeps it from loading while a project is absent; a failure otherwise. A store that does not load for another reason
-  only is synced as before (its check says why).
-- ``brain check`` (and ``refresh``'s check) without ``--all``, on a machine where a project is absent: the edges whose
-  end is in no store here are set aside as « not on this machine » (:func:`aside`: research_graph check is given those
-  ids as another store's, labelled :data:`LABEL`), and every other check of the store still runs. ``brain check
-  --all`` stays strict: the merger's machine holds every project, and an edge to an id in no store is an error there.
+  projects' nodes), and so do the views that do not read its graph (the render, AGENTS.md, the decision queue); the
+  graph's views are left as they are and the line says why. Not a failure of the sync when every such id is an absent
+  project's; a failure otherwise (a typo, an alias of the store's own node). A store that does not load for another
+  reason only is synced as before (its check says why).
+- ``brain check`` (and ``refresh``'s check) without ``--all``, on a machine where a project is absent: an edge whose
+  end is in no store here and bears an absent project's name is set aside as « not on this machine » (:func:`aside`:
+  research_graph check is given those ids as another store's, labelled :data:`LABEL`), and every other check of the
+  store still runs; any other unknown id is an error as before. ``brain check --all`` stays strict: the merger's
+  machine holds every project, and an edge to an id in no store is an error there.
 - The links graph (brain.links): a repo of the project whose checkout is not here keeps its previous Doc, Test and
   Workflow nodes and their edges (:func:`keep_previous`), said, instead of being dropped from the generated files.
 """
@@ -35,7 +38,36 @@ from pathlib import Path
 from . import projects
 
 LABEL = "not-on-this-machine"   # research_graph's --foreign-store label of the ids set aside
-_UNKNOWN = re.compile(r"^edge .*: unknown (?:source|target) '([^']*)'")
+# research_graph's error for an edge's end no store holds, the id last: an error that goes on after it (an alias hint,
+# « (an alias of 'x': ...) », research_graph.aliases.hint) names one of the store's own nodes, never set aside
+_UNKNOWN = re.compile(r"^edge .*: unknown (?:source|target) '([^']*)'$")
+_TOKENS = re.compile(r"[a-z0-9]+")
+
+
+def _key(name: str) -> str:
+    """A project's name as an id bears it: lower case, its separators dropped (data-studio: datastudio)."""
+    return "".join(_TOKENS.findall(name.lower()))
+
+
+def bearer(nid: str, names: list[str]) -> str:
+    """The project of ``names`` whose name ``nid`` bears as one or more whole segments of the id, separators aside
+    (``wi-lab-datastudio-packaging`` and ``wi-data-studio-x`` bear data-studio, ``wi-datastudios`` does not); ''
+    when it bears none. The registry declares no id prefix: by convention a project's ids name it, and this is how an
+    id no store here holds is read as an absent project's rather than a typo of the store's own."""
+    keys = {_key(n): n for n in names if _key(n)}
+    if not keys:
+        return ""
+    longest = max(map(len, keys))
+    tokens = _TOKENS.findall(str(nid).lower())
+    for i in range(len(tokens)):
+        joined = ""
+        for tok in tokens[i:]:
+            joined += tok
+            if len(joined) > longest:
+                break
+            if joined in keys:
+                return keys[joined]
+    return ""
 
 
 def absent(root: Path | None) -> list[projects.Project]:
@@ -106,35 +138,51 @@ def summary(root: Path | None) -> str:
     base = _base(root)
     names = ", ".join(f"{p.name} ({_shown(p.root, base)})" for p in gone)
     return (f"not on this machine: {len(gone)} project(s) of the registry, {names}: their stores and repos are not "
-            "read here: check sets aside an edge to an id no store here holds, and sync leaves the views of a store "
-            "that does not load as they are (brain check --all, on a machine that holds them all, stays strict)")
+            "read here: check sets aside an edge to an id of theirs (one that bears their name), and sync leaves the "
+            "graph's views of a store that does not load as they are (brain check --all, on a machine that holds "
+            "them all, stays strict)")
 
 
 @dataclass
 class Load:
     """What loading a store here found: ``errors`` (research_graph's), ``unknown`` the ids its edges name that no store
-    on this machine holds, ``absent`` the projects not on this machine."""
+    on this machine holds, ``absent`` the projects not on this machine, ``owners`` {id: the absent project it bears}
+    for the ids of ``unknown`` that bear one (:func:`bearer`): the only ones set aside."""
     errors: list[str] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
     absent: list[str] = field(default_factory=list)
+    owners: dict[str, str] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
         return not self.errors
 
     @property
+    def aside_ids(self) -> list[str]:
+        """The ids set aside as not on this machine: those that bear an absent project's name."""
+        return sorted(self.owners)
+
+    def refs(self) -> int:
+        """The edges' ends that name an id set aside."""
+        return sum(1 for e in self.errors if (m := _UNKNOWN.match(e)) and m.group(1) in self.owners)
+
+    @property
     def only_absent(self) -> bool:
-        """It does not load only because its edges name ids no store here holds, while a project is absent: those
-        ids may be that project's (not on this machine), not an error of the store."""
-        return bool(self.errors) and bool(self.absent) and all(_UNKNOWN.match(e) for e in self.errors)
+        """It does not load only because its edges name ids of the projects not on this machine (each bears an absent
+        project's name): not an error of the store. A typo, an alias of the store's own node or an id that bears no
+        absent project is still one."""
+        return bool(self.errors) and self.refs() == len(self.errors)
+
+    def named(self) -> str:
+        """The absent projects the ids set aside bear, by name."""
+        return ", ".join(sorted(set(self.owners.values())))
 
     def line(self, label: str) -> str:
         """What sync says of a store that does not load: why its views are left as they are."""
         if self.only_absent:
             return (f"{label}: its graph does not load here: {len(self.errors)} edge(s) name {len(self.unknown)} "
-                    f"id(s) no store on this machine holds ({_some(self.unknown)}), in the stores of the "
-                    f"{len(self.absent)} project(s) not on this machine: its views are left as they are, not a "
-                    "failure")
+                    f"id(s) of the project(s) not on this machine ({self.named()}: {_some(self.unknown)}): its "
+                    "views are left as they are, not a failure")
         return (f"{label}: its graph does not load ({len(self.errors)} error(s): {'; '.join(self.errors[:2])}; brain "
                 "check says why): its views are left as they are")
 
@@ -165,7 +213,9 @@ def load(root: Path | None, store: Path) -> Load | None:
     else:
         return Load()
     unknown = sorted({m.group(1) for m in map(_UNKNOWN.match, errors) if m})
-    return Load(errors, unknown, [p.name for p in absent(root)])
+    gone = [p.name for p in absent(root)]
+    owners = {nid: who for nid in unknown if (who := bearer(nid, gone))}
+    return Load(errors, unknown, gone, owners)
 
 
 def for_check(root: Path | None, store: Path, strict: bool) -> Load | None:
@@ -176,24 +226,24 @@ def for_check(root: Path | None, store: Path, strict: bool) -> Load | None:
 
 @contextmanager
 def aside(rep: Load | None):
-    """research_graph's options that set aside the ids a store's edges name and no store here holds (``rep``, of
-    :func:`for_check`), while a project is absent: a temporary store of those ids, labelled :data:`LABEL`, with the
-    line that says so; ([], '') for None, a store that loads, or no project absent. Used as a context: the temporary
-    store lives while research_graph check runs."""
-    if rep is None or not rep.unknown or not rep.absent:
+    """research_graph's options that set aside the ids a store's edges name, that no store here holds and that bear
+    the name of a project not on this machine (``rep``, of :func:`for_check`): a temporary store of those ids,
+    labelled :data:`LABEL`, with the line that says so; ([], '') for None, a store that loads, or no such id. Any other
+    unknown id (a typo, an alias of the store's own node) is left to research_graph check, an error as before. Used as
+    a context: the temporary store lives while research_graph check runs."""
+    ids = rep.aside_ids if rep is not None else []
+    if not ids:
         yield [], ""
         return
     import yaml
     with tempfile.TemporaryDirectory(prefix="brain-aside-") as tmp:
         (Path(tmp) / "nodes").mkdir()
-        nodes = [{"id": nid, "title": "not on this machine"} for nid in rep.unknown]
+        nodes = [{"id": nid, "title": "not on this machine"} for nid in ids]
         (Path(tmp) / "nodes" / "aside.yaml").write_text(yaml.safe_dump(nodes, sort_keys=False), encoding="utf-8")
-        refs = sum(1 for e in rep.errors if _UNKNOWN.match(e))
         yield (["--foreign-store", f"{LABEL}={tmp}"],
-               f"not on this machine: {refs} edge(s) name {len(rep.unknown)} id(s) no store here holds "
-               f"({_some(rep.unknown)}), set aside, not counted as errors: the stores of the {len(rep.absent)} "
-               "project(s) not on this machine may hold them (brain check --all, on a machine that holds them all, "
-               "checks them)")
+               f"not on this machine: {rep.refs()} edge(s) name {len(ids)} id(s) of the project(s) not on this "
+               f"machine ({rep.named()}: {_some(ids)}), set aside, not counted as errors (brain check --all, on "
+               "a machine that holds them all, checks them)")
 
 
 def keep_previous(previous: tuple[list[dict], list[dict]], repos: list[str], now_ids: set[str],

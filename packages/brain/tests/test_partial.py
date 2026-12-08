@@ -1,8 +1,9 @@
 """A machine that holds part of the registry (brain.partial): wi-brain-check-partial-machine,
 wi-brain-sync-partial-machine and wi-brain-refresh-missing-repo. brain check and sync say once which projects are not
-on this machine; check sets aside an edge to an id no store here holds (check --all stays strict); sync never rewrites
-a view from a store that does not load; the links graph keeps the previous links of a repo whose checkout is not here,
-and reads a repo whose main is behind origin's at origin's tip. Run with the real research_graph engine."""
+on this machine; check sets aside an edge to an absent project's id, never a typo or an alias of the store's own node
+(check --all stays strict); sync never rewrites a graph's view from a store that does not load, and still writes the
+others; the links graph keeps the previous links of a repo whose checkout is not here, and says a repo whose main is
+behind origin's. Run with the real research_graph engine."""
 
 from __future__ import annotations
 
@@ -59,14 +60,62 @@ def test_check_says_an_edge_to_an_absent_projects_id_is_not_on_this_machine(tmp_
     assert cli.main(["--project", "home", "check"]) == 0
     out = capsys.readouterr().out
     assert out.count("not on this machine: 1 project(s) of the registry, other (") == 1   # said once
-    assert ("not on this machine: 1 edge(s) name 1 id(s) no store here holds (wi-other-step), set aside, not counted "
-            "as errors") in out
+    assert ("not on this machine: 1 edge(s) name 1 id(s) of the project(s) not on this machine (other: wi-other-step), "
+            "set aside, not counted as errors") in out
     assert "graph-check OK" in out
     # every other check of the store still runs: a real error is still one
     with (tmp_path / "home" / "notes" / "graph" / "edges" / "work.yaml").open("a", encoding="utf-8") as f:
         f.write("- {from: wi-a, to: ms-home, type: no_such_type}\n")
     assert cli.main(["--project", "home", "check"]) == 1
     assert "unknown type 'no_such_type'" in capsys.readouterr().err
+
+
+TYPO = TO_OTHER + "- {from: wi-a, to: wi-typo-step, type: depends_on}\n"   # an id that bears no absent project
+
+
+def test_check_still_refuses_a_typo_while_a_project_is_absent(tmp_path, monkeypatch, capsys):
+    _home(tmp_path, monkeypatch, TYPO)
+    assert cli.main(["--project", "home", "check"]) == 1
+    cap = capsys.readouterr()
+    assert "name 1 id(s) of the project(s) not on this machine (other: wi-other-step), set aside" in cap.out
+    assert "unknown target 'wi-typo-step'" in cap.err and "unknown target 'wi-other-step'" not in cap.err
+
+
+def test_check_still_refuses_an_alias_of_the_stores_own_node(tmp_path, monkeypatch, capsys):
+    root, store = _home(tmp_path, monkeypatch, "- {from: wi-a, to: wi-other-old, type: part_of}\n")
+    # ms-home answers to wi-other-old: research_graph's error goes on with its hint, and that id bears « other »
+    (store / "nodes" / "work.yaml").write_text(HOME_NODES.replace("title: Home milestone}",
+                                                                  "title: Home milestone, props: {aliases: "
+                                                                  "[wi-other-old]}}"), encoding="utf-8")
+    assert cli.main(["--project", "home", "check"]) == 1
+    cap = capsys.readouterr()
+    assert "unknown target 'wi-other-old' (an alias of 'ms-home'" in cap.err
+    assert "set aside" not in cap.out
+    rep = partial.load(None, store)
+    assert rep.unknown == [] and not rep.only_absent   # never read as an absent project's id
+    assert cli.main(["--project", "home", "sync", "--offline"]) == 1   # its graph's views held, a failure
+
+
+def test_bearer_reads_an_absent_projects_name_in_an_id():
+    gone = ["data-studio", "lab", "atlas"]
+    assert partial.bearer("wi-lab-datastudio-packaging", ["data-studio"]) == "data-studio"
+    assert partial.bearer("wi-data-studio-x", gone) == "data-studio"
+    assert partial.bearer("wi-lab-settings-app", gone) == "lab"
+    assert partial.bearer("les-atlas_2", gone) == "atlas"
+    assert partial.bearer("wi-datastudios", gone) == ""   # a whole segment, never a part of one
+    assert partial.bearer("wi-home-typo", gone) == "" and partial.bearer("wi-x", []) == ""
+
+
+def test_the_registry_check_sets_aside_only_an_absent_projects_ends(tmp_path, monkeypatch, capsys):
+    from brain import projects
+    from brain.commands import _stores
+    _home(tmp_path, monkeypatch, TYPO)
+    assert _stores._cross_store(list(projects.load(None).values()), False) == []
+    out = capsys.readouterr().out
+    assert ("not on this machine: 1 cross-store edge(s) name an id of the project(s) not on this machine, set aside "
+            "(e.g. home:notes/graph: wi-a -> wi-other-step") in out
+    assert "warning: edge home:notes/graph: wi-a -> wi-typo-step: wi-typo-step is in no store" in out
+    assert len(_stores._cross_store(list(projects.load(None).values()), True)) == 2   # --all: both errors
 
 
 def test_check_all_stays_strict_on_the_mergers_machine(tmp_path, monkeypatch, capsys):
@@ -89,11 +138,30 @@ def test_sync_leaves_the_views_of_a_store_that_does_not_load_for_an_absent_proje
     board = _board(root, store)
     assert cli.main(["--project", "home", "sync", "--offline"]) == 0   # not a failure: the store is not wrong here
     out = capsys.readouterr().out
-    assert ("notes/graph: its graph does not load here: 1 edge(s) name 1 id(s) no store on this machine holds "
-            "(wi-other-step), in the stores of the 1 project(s) not on this machine: its views are left as they are")\
-        in out
+    assert ("notes/graph: its graph does not load here: 1 edge(s) name 1 id(s) of the project(s) not on this machine "
+            "(other: wi-other-step): its views are left as they are, not a failure") in out
     assert "kanban --write" not in out
     assert (root / "notes" / "kanban_graph.md").read_text(encoding="utf-8") == board   # never « not derived »
+
+
+def test_sync_still_writes_the_views_that_do_not_read_the_graph(tmp_path, monkeypatch, capsys):
+    from brain.commands import _stores
+    root, store = _home(tmp_path, monkeypatch, TO_OTHER)
+    board = _board(root, store)
+    kept = []
+    monkeypatch.setattr(_stores.render, "keep_current",
+                        lambda r, name, fix: kept.append((name, fix)) or ["AGENTS.md written"])
+    assert cli.main(["--project", "home", "sync", "--offline"]) == 0
+    assert kept == [("home", True)] and "AGENTS.md written" in capsys.readouterr().out   # the render's step ran
+    assert (root / "notes" / "kanban_graph.md").read_text(encoding="utf-8") == board   # the graph's view held
+
+
+def test_sync_fails_on_a_typo_while_a_project_is_absent(tmp_path, monkeypatch, capsys):
+    root, store = _home(tmp_path, monkeypatch, TYPO)
+    board = _board(root, store)
+    assert cli.main(["--project", "home", "sync", "--offline"]) == 1
+    assert "notes/graph: its graph does not load (2 error(s):" in capsys.readouterr().out
+    assert (root / "notes" / "kanban_graph.md").read_text(encoding="utf-8") == board
 
 
 def test_sync_leaves_the_views_of_a_store_that_does_not_load_and_fails(tmp_path, monkeypatch, capsys):
@@ -211,3 +279,24 @@ def test_the_installers_plan_lists_the_clones_this_machine_lacks(tmp_path, monke
         assert "once the command is installed (-Apply)" in res.stdout
     else:
         assert "clone    ../other (project other's root: not on this machine)" in res.stdout, res.stdout
+
+
+@pytest.mark.skipif(not PWSH or sys.platform == "win32", reason="a POSIX shell script stands for the command")
+@pytest.mark.parametrize(("code", "said", "shown"), [
+    (2, "brain: error: unrecognized arguments: --absent", "has no projects --absent yet (an older engine)"),
+    (1, "error: projects.yaml: not a mapping", "clones   brain projects --absent failed (exit 1), the clones not listed:"),
+])
+def test_the_installers_clones_step_tells_an_older_engine_from_a_failure(tmp_path, code, said, shown):
+    fake = tmp_path / "python"
+    fake.write_text(f"#!/bin/sh\necho '{said}' >&2\nexit {code}\n", encoding="utf-8")
+    fake.chmod(0o755)
+    text = INSTALLER.read_text(encoding="utf-8-sig")
+    block = text[text.index("# --- the clones step"):text.index("# --- end of the clones step")] + "Show-Clones\n"
+    script = tmp_path / "clones.ps1"
+    script.write_text(f"$ErrorActionPreference = 'Stop'\n$repo = '{tmp_path}'\n$venv_python = '{fake}'\n" + block,
+                      encoding="utf-8")
+    res = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                         capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr   # never an install failure
+    assert shown in res.stdout, res.stdout
+    assert (said in res.stdout) == (code != 2)   # a failure shows the command's output

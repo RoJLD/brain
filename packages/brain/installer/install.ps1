@@ -60,7 +60,7 @@
                    one lacks (each project's root and each repo the registry names, relative to its folder: ../lab,
                    ../engine); said, never cloned: clone what a session here needs (packages/brain/docs/
                    partial-machine.md). A brain command older than the flag only says so
-      stamps      with a personal brain and -Apply: brain check --public --refresh, by the engine just installed: each
+      stamps       with a personal brain and -Apply: brain check --public --refresh, by the engine just installed: each
                    local checkout of config.json public.repos (the registry's repos whose remote is one) checked with
                    its history and stamped again, since the push guard refuses a stamp another engine made; a HEAD
                    already stamped is left, a checkout with uncommitted work skipped and named, a finding said (never
@@ -952,7 +952,8 @@ function Set-Schedules {
 function Show-Clones {
     # brain projects --absent for the personal brain's registry: the sibling clones a second machine needs that this
     # one lacks (its roots and repos, relative to the registry's folder; wi-brain-refresh-missing-repo). Said in the
-    # plan and at -Apply, never cloned, never a failure; a command older than the flag (argparse's exit 2) only says so.
+    # plan and at -Apply, never cloned, never an install failure: a command older than the flag (argparse refuses it,
+    # exit 2) only says so; another failure is said with its exit code and the command's output.
     if (-not (Test-Path $venv_python)) {
         "clones   the registry's roots and repos not on this machine (brain projects --absent), once the command is installed (-Apply)"
         return
@@ -962,11 +963,16 @@ function Show-Clones {
         ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" } })
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    if ($code -ne 0) {
+    if ($code -eq 0) {
+        $out
+        return
+    }
+    if ($code -eq 2 -and ($out -join "`n") -match "unrecognized arguments: --absent|invalid choice: 'projects'") {
         'clones   the installed brain command has no projects --absent yet (an older engine): brain status names the projects not found on this machine'
         return
     }
-    $out
+    "clones   brain projects --absent failed (exit $code), the clones not listed:"
+    $out | ForEach-Object { "         $_" }
 }
 # --- end of the clones step ---
 

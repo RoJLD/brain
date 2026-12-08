@@ -20,8 +20,9 @@ USAGE = """\
                         the features' statuses from merged PRs (gh; not with --offline) and FEATURES.md, kanban --write;
                         at a root several projects share, each one's stores (the root's own passes are its owner's);
                         on a machine that holds part of the registry, one line names the projects not on this
-                        machine, and a store whose graph does not load has none of its views rewritten (not a
-                        failure when only their stores keep it from loading; docs/partial-machine.md)
+                        machine, and a store whose graph does not load because an edge names an id no store here
+                        holds has none of its graph's views rewritten (not a failure when each such id bears an
+                        absent project's name; docs/partial-machine.md)
 """
 
 
