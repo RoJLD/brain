@@ -5,7 +5,7 @@
 
 1. **versions**: both ``__version__``, the research-graph pin, ``brain_version``, the install lines of the READMEs,
    docs/install.md and docs/pilot.md, the stranger test's default ``--ref`` and its usage line: only the patterns that
-   name the version being replaced (``@vP``, ``--branch vP``, ``blob/vP``, ``here vP``, ``# brain P``...), so that a
+   name the version being replaced (``@vP``, ``--branch vP``, ``--detach vP``, ``blob/vP``, ``here vP``, ``# brain P``...), so that a
    past release's mention in prose stays;
 2. **freeze**: ``installer/freeze_store.py vP``, the store and the formats the previous release wrote (skipped when its
    store is already frozen, or with ``--no-freeze``);
@@ -74,6 +74,7 @@ def _patterns(prev: str, new: str) -> list[tuple[str, str]]:
     p = re.escape(prev)
     return [(rf'__version__ = "{p}"', f'__version__ = "{new}"'), (rf"brain_version={p}\b", f"brain_version={new}"),
             (rf"@v{p}\b", f"@v{new}"), (rf"--branch v{p}\b", f"--branch v{new}"), (rf"blob/v{p}\b", f"blob/v{new}"),
+            (rf"--detach v{p}\b", f"--detach v{new}"),   # docs/install.md: the clone switched to the tag
             (rf"\(here v{p}\)", f"(here v{new})"), (rf"# brain {p}\b", f"# brain {new}"),
             (rf"--ref v{p}\b", f"--ref v{new}"), (rf'default="v{p}"', f'default="v{new}"')]
 

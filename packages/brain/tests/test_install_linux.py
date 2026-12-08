@@ -48,6 +48,7 @@ def test_the_desktop_apps_remote_cli_is_found_the_newest_version_first(tmp_path)
     newest = _program(cli / "2.1.30" / "claude")     # or a folder holding claude: 2.1.30 > 2.1.9, not as text
     _program(cli / "2.1.31.partial")                 # a name that is no version is never taken
     (cli / "2.2.0").mkdir()                          # a version folder without the program is skipped
+    _program(cli / "99999999999")                    # a number [int] cannot hold is no version: skipped, no error
     assert _find(home) == [str(newest)]
 
 
@@ -67,6 +68,8 @@ def test_the_installer_looks_for_the_remote_cli_after_the_path_and_the_desktop_a
              text.index("$Claude = Find-RemoteClaude @($home_claude, (Join-Path $HOME '.claude'))"),
              text.index("throw 'Claude Code CLI not found")]
     assert steps == sorted(steps)
+    guarded = text[:steps[2]].rstrip().splitlines()[-2:]                # only when nothing found it before
+    assert guarded[0].strip() == "if (-not $Claude) {", guarded
     assert "~/.claude/remote/ccd-cli/" in text.split("#>")[0]           # the script's help says where it looks
 
 
@@ -76,11 +79,18 @@ def _clones(guide: str) -> list[str]:
 
 def test_the_guide_clones_the_engine_on_its_default_branch_into_a_folder_named_brain():
     guide = GUIDE.read_text(encoding="utf-8")
+    version = re.search(r'__version__ = "([^"]+)"', (ROOT / "packages/brain/src/brain/__init__.py").read_text(
+        encoding="utf-8")).group(1)
     clones = _clones(guide)
     assert len(clones) == 2, clones                                      # Windows, then Linux
     for line in clones:
         assert "--depth" not in line and "--branch" not in line and "--single-branch" not in line, line
         assert re.search(r"""(?:\$HOME\\|~/)brain"?\s*(?:#|$)""", line), line
+        # then the tag's installer (main may name a release not tagged yet), then back on the default branch
+        block = guide[guide.index(line):].split("```")[0].splitlines()
+        assert re.search(rf"switch --detach v{re.escape(version)}$", block[1]), block
+        assert "install.ps1" in block[2] and "install.ps1" in block[3] and "-Apply" in block[3], block
+        assert re.search(r"switch -$", block[4]), block
     assert "brain-engine" not in guide
     for line in guide.splitlines():                                     # the installer and the locks read from there
         if "packages" in line and ("installer" in line or "locks" in line) and ("$HOME" in line or "~/" in line):
@@ -96,7 +106,8 @@ def test_every_python_the_engine_declares_is_in_a_ci_matrix_up_to_the_newest():
     jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
     floor = re.search(r'requires-python = ">=3\.(\d+)"', (ROOT / "packages/brain/pyproject.toml").read_text(
         encoding="utf-8")).group(1)
-    assert _matrix(jobs["test"]) == [f"3.{m}" for m in range(int(floor), 15)]   # the floor to 3.14, each one
+    tested = sorted(int(v.split(".")[1]) for v in _matrix(jobs["test"]))
+    assert tested == list(range(int(floor), tested[-1] + 1)) and tested[-1] >= 14, tested   # the floor up, no gap
     linux = jobs["brain-linux"]                       # the brain suite on Linux, where 3.14 was the system Python
     assert linux["runs-on"].startswith("ubuntu") and "3.14" in _matrix(linux)
     assert all("matrix.python-version" in str(s.get("with", {}).get("python-version", ""))

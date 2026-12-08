@@ -32,19 +32,24 @@ git --version
 ### 2. The brain command
 
 The installer makes a venv of its own in `~/.brain\venv` (where the hooks look for it), copies the `brain` launcher
-into `~/.brain\bin` and adds that folder alone to your user PATH. It prints a plan first; `-Apply` does it. It
-installs the release its checkout names, from that release's tag (here v0.9.0):
+into `~/.brain\bin` and adds that folder alone to your user PATH. It prints a plan first; `-Apply` does it. Run it
+from the tag you were given (here v0.9.0), then put the clone back on its default branch:
 
 ```powershell
 git clone https://github.com/RoJLD/brain.git "$HOME\brain"
+git -C "$HOME\brain" switch --detach v0.9.0
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain\packages\brain\installer\install.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain\packages\brain\installer\install.ps1" -Apply
+git -C "$HOME\brain" switch -
 ```
 
-A full clone, on its default branch, in a folder named `brain`: `brain status` reads the repo's default branch there
-(a shallow clone of a tag has none, and says `no default branch`), and a brain whose registry names the engine finds
-it beside itself (`../brain`, next to `~/my-brain` below). With a brain of your own, the installer takes the tag its
-`config.json` pins instead, its signature checked (section 3).
+A full clone in a folder named `brain`, left on its default branch: `brain status` reads the repo's default branch
+there (a shallow clone of a tag has none, and says `no default branch`), and a brain whose registry names the engine
+finds it beside itself (`../brain`, next to `~/my-brain` below). The installer installs the release its checkout names,
+so it runs from the tag: `main` may already name a release not tagged yet. For a later tag, `git -C "$HOME\brain"
+fetch --tags` first, then the same lines with it. With a brain of your own (section 4), the installer takes the tag
+its `config.json` pins instead (`engine.pin`), and checks its signature when your brain lists the releasers' keys
+(`allowed_signers`; « Upgrade, uninstall » below).
 
 `-ExecutionPolicy Bypass` applies to that one run only; it changes no setting. The `-Apply` reads this machine's
 profile once the command is installed (`brain profile render`, with or without a brain of your own yet) and installs
@@ -67,8 +72,8 @@ Add `"brain[tui] @ ..."` for the cockpit's full-screen app (Textual); without it
 
 From 0.9.0 on, a tag carries its dependency lock (`packages/brain/locks`: every package pinned with the sha256 of
 each of its files), and the installer and `brain update` install from it: pip refuses a file the lock does not hold.
-By hand, from the clone above at the tag's files (`git -C "$HOME\brain" switch --detach vX.Y.Z` first, `git -C
-"$HOME\brain" switch -` after, back on its default branch):
+By hand, from the clone above at the tag's files (`git -C "$HOME\brain" fetch --tags` and `git -C "$HOME\brain"
+switch --detach vX.Y.Z` first, `git -C "$HOME\brain" switch -` after, back on its default branch):
 
 ```powershell
 $py = "$HOME\.brain\venv\Scripts\python.exe"; $tag = "vX.Y.Z"; $locks = "$HOME\brain\packages\brain\locks"
@@ -206,13 +211,15 @@ echo 'export BRAIN_MACHINE=my-server' >> ~/.profile
 
 With the installer (a plan, then `-Apply`): its venv in `~/.brain/venv`, the `brain` command linked into
 `~/.local/bin`, which Ubuntu's `~/.profile` puts on the PATH at the next login once the folder exists. The clone is
-the Windows section's: full, on its default branch, in `~/brain`; the installer installs the release its checkout
-names (here v0.9.0):
+the Windows section's: full, in `~/brain`, the installer run from the tag (here v0.9.0), the clone then back on its
+default branch:
 
 ```bash
 git clone https://github.com/RoJLD/brain.git ~/brain
+git -C ~/brain switch --detach v0.9.0
 pwsh -NoProfile -File ~/brain/packages/brain/installer/install.ps1
 pwsh -NoProfile -File ~/brain/packages/brain/installer/install.ps1 -Apply
+git -C ~/brain switch -
 exec bash -l               # a login shell again: ~/.local/bin, created by -Apply, is now on the PATH
 brain --version
 ```
@@ -320,8 +327,9 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
 - **Upgrade by hand** (0.2.2, and any version where `brain update --help` fails): the same `pip install` with the new
   tag, in the venv, for instance
   `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.9.0#subdirectory=packages/brain"`
-  (or `install.ps1 -Apply` from a clone of that tag, which also swaps the launcher), then `brain --version`,
-  `engine.pin` moved and committed as above, then `brain sync` in your brain.
+  (or `install.ps1 -Apply` from the clone at that tag, which also swaps the launcher: with a brain of your own it
+  installs `engine.pin`, so move the pin first), then `brain --version`, `engine.pin` moved and committed as above,
+  then `brain sync` in your brain.
 - **Uninstall**: `claude plugin uninstall brain-core@brain` and `claude plugin marketplace remove brain`, delete
   `~/.brain` (the venv, the ledgers, the pointer) and remove `~/.brain\bin` from your user PATH. Your brain repo is
   yours to keep.

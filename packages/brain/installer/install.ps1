@@ -331,7 +331,8 @@ function Find-RemoteClaude([string[]]$dirs) {
     $found = foreach ($dir in @($dirs | Where-Object { $_ } | Select-Object -Unique)) {
         $cli = Join-Path (Join-Path $dir 'remote') 'ccd-cli'
         foreach ($item in @(Get-ChildItem -LiteralPath $cli -Force -ErrorAction SilentlyContinue)) {
-            if ($item.Name -notmatch '^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?$') { continue }
+            # each part 9 digits at most: [int] holds it (a longer number is no version here, skipped like the rest)
+            if ($item.Name -notmatch '^v?(\d{1,9})(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?$') { continue }
             $key = [version]::new([int]$Matches[1], [int]("0$($Matches[2])"), [int]("0$($Matches[3])"), [int]("0$($Matches[4])"))
             $path = if (-not $item.PSIsContainer) { $item.FullName } else {
                 @('claude', 'claude.exe') | ForEach-Object { Join-Path $item.FullName $_ } |
