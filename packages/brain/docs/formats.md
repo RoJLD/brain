@@ -306,6 +306,21 @@ entry whose account is not an alias is skipped, never used. `<BRAIN_HOME>/facts.
 `nodes-file@<ref>:<sha256[:12]>`, declared or unknown; rewritten by each `brain doctor`. The status document's `brain`
 block gains `hardware` (`ecc`, `battery`, each true, false or null, and their sources), an optional key.
 
+The compiled content (`brain.compiled`, wi-brain-compiled-content; derived, rewritten whole by each `brain rules
+compile`, never edited): `<BRAIN_HOME>/content/current/` holds `config.json`, its `rules` and its
+`rules_diff.subjects` at the ref's commit, each at its path in the repo, with `sha` (one line) and `meta.json` (`v: 1`,
+`ref`, `sha`, `at`, `fetch`, `files`). `<BRAIN_HOME>/compiled/` holds `stamp` (the job's time in epoch seconds, one
+line: the hooks read it in bash builtins), `paths.tsv` (`<folder>\t<project>` per line, the folder lowercased and `/`
+separated, the longest first), `state.json` (`v: 1`, `at`, `ref`, `sha`, `fetch` ok, failed, frozen or skipped,
+`fetch_error`, `fetched_at`, `projects`, `over`), and one folder per project (`_default` for a folder of no project):
+`global.txt`, `machine.txt`, `project.txt`, `subagent.txt`, `index.md` when a preference was held out, and
+`meta.json` (`v: 1`, the levels' sizes, caps and units, `held`). The hooks read the text files only, never a `v`: a
+later layout that changes them takes another folder name. `<BRAIN_HOME>/heartbeat.json` (`v: 1`): `machine`, `at`,
+`engine`, `engine_min_ok`, `rules` (`sha` cut to 12, `fetch`, `at`) and `memory` (the last sync's `at`, `result` and
+counts): counts and filtered names only (`[a-z0-9._-]`, 60 characters), no path, URL, note name or identity. `brain
+status --machines` reads it, and a `machines/<name>/heartbeat.json` on each `origin/machines/<name>` branch (their
+publication is brain adopt's, S6); one of a `v` it does not know is skipped.
+
 ### The log class: rotation and retention
 
 A log is appended to, never rewritten. A JSON-lines ledger (the exec, capture, guards, queue, answers and cockpit

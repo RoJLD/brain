@@ -104,3 +104,34 @@ floor_setting() {
     }
     if (on) print 1 }' "$1" 2>/dev/null || :
 }
+
+# compiled_pick BASE [PAYLOAD]: the compiled content's folder for the session's folder (brain.compiled.project_for)
+# into $compiled_dir: the first line of BASE/paths.tsv (longest first) whose folder holds the session's folder, else
+# BASE/_default. The folder is the hook event's "cwd" (PAYLOAD, its JSON: Claude Code's own spelling, E:\\x; Git
+# Bash's $PWD spells a folder under one of its mounts /tmp/... or /usr/...), else $PWD; lowercased, / separated and
+# /e/... read as e:/.... compiled_stale BASE: the job's age in whole days into $stale_days when BASE/stamp is older
+# than 7 days ('' otherwise); printf's %(%s)T reads the clock without a fork.
+compiled_pick() {
+  local here=$PWD prefix name re_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"]+)"'
+  if [[ ${2:-} =~ $re_cwd ]]; then here=${BASH_REMATCH[1]//\\\\//}; fi
+  here=${here//\\//}
+  here=${here,,}
+  [[ $here =~ ^/([a-z])(/.*)?$ ]] && here="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"
+  here=${here%/}
+  compiled_dir="$1/_default"
+  [ -s "$1/paths.tsv" ] || return 0
+  while IFS=$'\t' read -r prefix name || [ -n "$prefix" ]; do
+    name=${name%$'\r'}
+    if [ -n "$prefix" ] && [ -n "$name" ] && [[ $here == "$prefix" || $here == "$prefix"/* ]] \
+       && [ -d "$1/$name" ]; then compiled_dir="$1/$name"; return 0; fi
+  done < "$1/paths.tsv"
+}
+compiled_stale() {
+  local stamp= now
+  stale_days=
+  { IFS= read -r stamp < "$1/stamp"; } 2>/dev/null || :
+  stamp=${stamp%$'\r'}
+  [[ $stamp =~ ^[0-9]+$ ]] || return 0
+  printf -v now '%(%s)T' -1
+  if (( now - stamp > 7 * 86400 )); then stale_days=$(( (now - stamp) / 86400 )); fi
+}

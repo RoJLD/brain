@@ -406,6 +406,27 @@
         "owner_strict": {"type": "boolean", "description": "true: the owner's gestures brain.gestures marks strict are refused too (docs/guards.md, the owner's gestures): at the guard brain vault reseal --apply, and vault open, drill, device init and forget-previous, update, uninstall --apply and queue apply, which their commands refuse in an agent's session already; at the command line itself brain usage allow, brain schedule install --apply and brain vault reseal --apply in an agent's session (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT or BRAIN_AGENT_SESSION set), past the hook. Default false: the guard refuses what 0.5.0 refused."}
       }
     },
+    "compiled": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The compiled content (brain.compiled, brain rules compile and explain; spec one-brain §4.7): the session start injects the rules of main as committed, compiled off the hot path into <BRAIN_HOME>/compiled by a detached job at SessionEnd, one hook per level, within a budget. Off by default: the session start reads config.json's rules from the working copy, as before.",
+      "properties": {
+        "on": {"type": "boolean", "description": "true: the SessionEnd hook starts the job (fetch, the snapshot of main in <BRAIN_HOME>/content/current, each level within its cap and the session's total, the heartbeat), inject-rules.sh reads its global level, inject-level.sh its machine and project-on-machine levels (registered only then). Default false."},
+        "ref": {"type": "string", "minLength": 1, "description": "The commit the rules are read at: a remote branch fetched first (default origin/main; main for a repo with no remote), or a frozen commit, a 40-hex sha or a vX.Y.Z tag, never fetched."},
+        "caps": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Each level's cap in characters, at most 10000 (Claude Code cuts a hook's text there): over it, the preferences are held out from the level's end; a lock or a guardrail never.",
+          "properties": {
+            "global": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "The global rules; default 9000."},
+            "machine": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "This machine's rules file and its facts; default 2000."},
+            "project": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "The project-on-machine file; default 2000."}
+          }
+        },
+        "total": {"type": "integer", "minimum": 1, "description": "The session's budget in characters, every level together; default 12000. Over it, the preferences are held out (the global level's first) into an index read on demand; a lock or a guardrail never (brain rules explain --check fails)."},
+        "subagents": {"enum": ["guards", "all"], "description": "What a subagent gets: guards (default, the spec's) the locks, the guardrails and the machine's facts; all the session's global level and the facts."}
+      }
+    },
     "floor": {
       "type": "object", "additionalProperties": false,
       "description": "The locked floor (brain.floor, the owner's R21): the rules marked <!-- lock --> and the guard's refusals that hold them.",
