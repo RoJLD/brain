@@ -33,10 +33,8 @@ twice or more).
      git's own merge of the base into the reviewed head, brain.mergeready.carried_review); then the gate's stamp is
      written and ``gh pr merge N --match-head-commit <head>`` runs with the repo's allowed merge method, and the PR
      is read back: merged at that head, or failed while still open; any other answer stops the run.
-  5. once merged, with claims on (brain.claims.mode), in a repo that holds a registered project's graph store, the
-     claims of that project whose branch is the PR's head branch released, any seat's, the merge as the proof
-     (:func:`default_release`, wi-brain-claims-release-on-merge); a claim taken after the merge stays, and a remote
-     that cannot be read is said and stops nothing (the claim's lease ends it).
+  5. once merged, the claims its branch held in the repo of a project's graph released (brain.claims.release_merged:
+     claims on, any seat's, the merge as the proof); a failure is said and stops nothing.
 
   A PR that fails a step, or whose step raises, is marked failed with its reason and the merger goes on with the
   next. Every ``--batch`` PRs merged in a repo onto one base (5 by default), the full suite runs once on that base
@@ -475,28 +473,9 @@ def default_public(repo: str) -> bool:
 
 
 def default_release(top: Path, branch: str, merged_at: str) -> list[str]:
-    """The merger's claim step after a merge (wi-brain-claims-release-on-merge; brain.claims.release_on_merge): in
-    the repo of ``top``, when it holds a registered project's graph store (its planning repo, where its claims live),
-    the claims of that project whose branch is the merged PR's head ``branch`` (any seat's, taken before the merge)
-    released. The lines to say; nothing when claims are off or the repo holds no store; never raises. A PR of
-    another repo (the engine's, before the planning repo's PR that closes the item) releases nothing: ``brain close``
-    releases the item's claim by its id."""
-    from . import claims, config, projects
-    try:
-        if not branch or claims.mode(config.load().data)[0] == "off":
-            return []
-        main = paths.main_checkout(top)
-        if main is None:
-            return []
-        out = []
-        for p in projects.load().values():
-            store = next((s for s in projects.stores_of(p) if s.is_dir() and paths.main_checkout(s) == main), None)
-            if store is not None:
-                out += claims.release_on_merge(store, p.name, merged_at=merged_at, branch=branch)
-        return out
-    except Exception as exc:  # noqa: BLE001 - the merge stands: the claim's lease ends it otherwise
-        return [f"claim: not released ({type(exc).__name__}: {exc}): its lease runs out, or brain claim --break "
-                "takes it down then"]
+    """The merger's claim step after a merge: brain.claims.release_merged (wi-brain-claims-release-on-merge)."""
+    from . import claims
+    return claims.release_merged(top, branch, merged_at)
 
 
 class Merger:
@@ -828,7 +807,7 @@ class Merger:
         when = self._merged_at.get(key) or _now()
         try:
             lines = self.release(top, branch, when)
-        except Exception as exc:  # noqa: BLE001 - an injected step that fails never fails the merge
+        except Exception as exc:  # noqa: BLE001 - the merge stands whatever its claim step does
             lines = [f"claim: not released ({type(exc).__name__}: {exc})"]
         for line in lines:
             self._log(f"{e['repo']}#{e['pr']}: {line}")

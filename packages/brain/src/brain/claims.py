@@ -704,28 +704,56 @@ def on_merge(st: Store, project: str, *, merged_at: str, items: list[str] = (), 
     done: list[Claim] = []
     kept: list[tuple[Claim, str]] = []
     for c in picked:
-        at = parse_time(c.at)
-        if at is None:
-            kept.append((c, f"its time {c.at or '(none)'} cannot be read: not known to be before the merge"))
-            continue
-        if at > merged:
-            kept.append((c, f"taken {c.at}, after the merge ({iso(merged)}): another piece of work"))
-            continue
-        if not write:
-            done.append(c)
-            continue
-        try:
-            why = _push(st, c.ref, "", c.sha)
-        except ClaimError as exc:
-            why = str(exc)
+        why = _after(c, merged) or (_delete(st, c) if write else "")
         if why:
-            kept.append((c, f"not released ({why})"))
+            kept.append((c, why))
         else:
             done.append(c)
     if write and done:
         _cache_clear(st)
         _drop_held(st, [c.ref for c in done])
     return done, kept
+
+
+def _after(c: Claim, merged: datetime) -> str:
+    """Why ``c`` is not known to be taken before the merge ('' when it is)."""
+    at = parse_time(c.at)
+    if at is None:
+        return f"its time {c.at or '(none)'} cannot be read: not known to be before the merge"
+    return f"taken {c.at}, after the merge ({iso(merged)}): another piece of work" if at > merged else ""
+
+
+def _delete(st: Store, c: Claim) -> str:
+    """``c`` deleted from the sha it holds: '' when done, else why not (a lost race or the remote's refusal)."""
+    try:
+        why = _push(st, c.ref, "", c.sha)
+    except ClaimError as exc:
+        why = str(exc)
+    return f"not released ({why})" if why else ""
+
+
+def release_merged(top: Path, branch: str, merged_at: str) -> list[str]:
+    """The merger's step after a merge (brain.ship.default_release): in the repo of ``top``, when it holds a
+    registered project's graph store (its planning repo, where its claims live), the claims of that project whose
+    branch is the merged PR's head ``branch`` (any seat's, taken before the merge) released. The lines to say; nothing
+    when claims are off or the repo holds no store; never raises. A PR of another repo (the engine's, before the
+    planning repo's PR that closes the item) releases nothing: ``brain close`` releases the item's claim by its id."""
+    from . import config, paths, projects
+    try:
+        if not branch or mode(config.load().data)[0] == "off":
+            return []
+        main = paths.main_checkout(top)
+        if main is None:
+            return []
+        out = []
+        for p in projects.load().values():
+            store = next((s for s in projects.stores_of(p) if s.is_dir() and paths.main_checkout(s) == main), None)
+            if store is not None:
+                out += release_on_merge(store, p.name, merged_at=merged_at, branch=branch)
+        return out
+    except Exception as exc:  # noqa: BLE001 - the merge stands: the claim's lease ends it otherwise
+        return [f"claim: not released ({type(exc).__name__}: {exc}): its lease runs out, or brain claim --break "
+                "takes it down then"]
 
 
 def release_on_merge(store_dir: Path, project: str, *, merged_at: str, items: list[str] = (), branch: str = "",

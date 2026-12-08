@@ -176,9 +176,7 @@ def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str 
     _features(p, index)
     _fragments(p)
     _milestones(p, store)
-    if project and look and not p.problems:
-        p.claims = claims.release_on_merge(store, project, merged_at=pr.merged_at, items=[item], write=False,
-                                           root=root)
+    p.claims = _claims_plan(p, store, look)
     if do_tidy and repo_dir is not None:
         _tidy(p, repo_dir)
     elif do_tidy:
@@ -238,6 +236,15 @@ def _milestones(p: Plan, store: Path) -> None:
                       and (nodes.get(i) or {}).get("status") in OPEN)
         trigger = " ".join(str((node.get("props") or {}).get("trigger") or "").split())
         p.milestones.append(Milestone(mid, str(node.get("title") or ""), trigger, left))
+
+
+def _claims_plan(p: Plan, store: Path, look: bool) -> list[str]:
+    """The claim the merge would release, for the plan (none looked for without a project, with --write or a
+    refused plan)."""
+    if not p.project or not look or p.problems:
+        return []
+    return claims.release_on_merge(store, p.project, merged_at=p.pr.merged_at, items=[p.item], write=False,
+                                   root=p.root)
 
 
 def _tidy(p: Plan, repo_dir: Path) -> None:
