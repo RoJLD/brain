@@ -143,7 +143,7 @@ def test_the_script_names_no_root_command_it_would_run():
 def _shq(value: str) -> str:
     body = re.search(r"^shq\(\) \{\n.*?^\}\n", TEXT, re.S | re.M).group(0)
     script = body + 'shq "$1"\n'
-    return subprocess.run([SH, "-c", script, "shq", value], capture_output=True, text=True, check=True,
+    return subprocess.run([SH, "-c", script, "shq", value], capture_output=True, text=True, check=True, timeout=30,
                           env={"PATH": os.environ["PATH"]}).stdout
 
 
@@ -153,7 +153,8 @@ def _shq(value: str) -> str:
                                    "back\\slash `tick`", "*?[glob]"])
 def test_shq_round_trips_through_a_shell(value):
     quoted = _shq(value)
-    back = subprocess.run([SH, "-c", f"printf '%s' {quoted}"], capture_output=True, text=True, check=True).stdout
+    back = subprocess.run([SH, "-c", f"printf '%s' {quoted}"], capture_output=True, text=True, check=True,
+                          timeout=30).stdout
     assert back == value
 
 
@@ -319,7 +320,7 @@ def test_the_installer_lines_quote_a_personal_folder_and_verify_the_tag(machine)
     out = machine.run("--personal", weird, "--tag", "v1.2.3", "--engine-dir", str(machine.home / "engine")).stdout
     plan = next(line for line in out.splitlines() if line.rstrip().endswith("# the plan: read it"))
     personal = plan.split(" -Personal ", 1)[1].split("  ")[0].strip()
-    back = subprocess.run([SH, "-c", f"printf '%s' {personal}"], capture_output=True, text=True).stdout
+    back = subprocess.run([SH, "-c", f"printf '%s' {personal}"], capture_output=True, text=True, timeout=30).stdout
     assert back == weird
     assert "verify-tag v1.2.3" in out and "gpg.ssh.allowedSignersFile=" in out
     assert "git clone --branch v1.2.3 https://github.com/RoJLD/brain.git" in out
@@ -329,7 +330,8 @@ def test_the_installer_lines_quote_a_personal_folder_and_verify_the_tag(machine)
 @needs_posix
 def test_run_from_its_checkout_it_names_that_checkout_and_its_version(machine):
     out = machine.run().stdout
-    version = re.search(r'__version__ = "([^"]+)"', (PACKAGE / "src" / "brain" / "__init__.py").read_text()).group(1)
+    init = (PACKAGE / "src" / "brain" / "__init__.py").read_text(encoding="utf-8")
+    version = re.search(r'__version__ = "([^"]+)"', init).group(1)
     assert out.startswith(f"brain preflight v{version}:")
     assert f"pwsh -NoProfile -File {PACKAGE / 'installer' / 'install.ps1'}" in out
     assert "git clone" not in out
