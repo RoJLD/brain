@@ -67,7 +67,8 @@ def test_the_rules_are_optional_and_checked_for_shape():
     for bad, says in (({"edge_props": {"z": {}}}, "unknown edge type 'z'"),
                       ({"edge_props": ["e"]}, "a mapping of names"),
                       ({"edge_props": {"e": {"required": "x"}}}, r"edge_props\[e\].required: a list of names"),
-                      ({"edge_props": {"e": {"values": {"x": "1"}}}}, r"values\[x\]: a list of names"),
+                      ({"edge_props": {"e": {"values": {"x": "1"}}}}, r"values\[x\]: a list of values"),
+                      ({"edge_props": {"e": {"values": {"x": [{"a": 1}]}}}}, r"values\[x\]: a list of values"),
                       ({"edge_props": {"e": {"required_if": {"x": ["y"]}}}}, r"required_if\[x\]: a mapping")):
         with pytest.raises(ValueError, match=says):
             parse_schema({**base, **bad})
@@ -80,6 +81,21 @@ def test_a_rule_key_of_a_later_engine_is_read_never_refused():
                       "edge_props": {"e": {"required": ["x"], "types": {"x": "number"}}}})
     assert s.edge_prop_errors("e", {"x": "not a number"}) == []
     assert s.edge_prop_errors("e", {}) == ["needs prop x"]
+    # numbers in a value list (a later layer's year, a score) are read as text, never refused
+    n = parse_schema({"node_types": ["A"], "edge_types": ["e"], "statuses": ["s"],
+                      "edge_props": {"e": {"values": {"year": [2014, 2015]}}}})
+    assert n.edge_prop_errors("e", {"year": 2014}) == [] and n.edge_prop_errors("e", {"year": "2014"}) == []
+    assert n.edge_prop_errors("e", {"year": 1999}) == ["prop year is 1999, not one of 2014, 2015"]
+
+
+def test_a_block_rendered_rule_keeps_its_odd_keys_as_text():
+    """A value used as a key (yes, on, 1.0) reads back as written, not as a bool or a number."""
+    data = {"node_types": ["A"], "edge_types": ["e"], "statuses": ["s"],
+            "edge_props": {"e": {"required_if": {"answer_given_by_the_reviewer": {"yes": ["why_the_reviewer_said_so"],
+                                                                                   "on": ["the_switch_position"],
+                                                                                   "1.0": ["the_version_note"]}}}}}
+    text = layers.render(data)
+    assert yaml.safe_load(text) == data and max(map(len, text.splitlines())) <= layers.WIDTH
 
 
 # --- research_graph check -----------------------------------------------------------------------------------------
@@ -190,6 +206,21 @@ def test_adding_the_layer_writes_its_rules_and_the_store_s_own_edge_keeps_none(t
     assert "analogous_to already in the store without prop rules: their props left unchecked" in capsys.readouterr().out
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert "analogous_to" not in data.get("edge_props", {}) and data["edge_props"]["realizes"]
+
+
+def test_adding_the_layer_keeps_a_rule_the_store_states_for_one_of_its_edges(tmp_path, capsys):
+    """A store that already rules analogous_to (its own layer) takes the concept layer: its rule is kept as written,
+    the plan is not refused, and the layer's other rules are added."""
+    root = tmp_path / "own"
+    assert main(["--store", str(root / "graph"), "--repo-root", str(root), "init"]) == 0
+    path = root / "graph" / "schema.yaml"
+    text = path.read_text(encoding="utf-8").replace("edge_types: [", "edge_types: [analogous_to, ", 1)
+    path.write_text(text + "edge_props:\n  analogous_to: {required: [strength, breaks_at]}\n", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["--store", str(root / "graph"), "layers", "add", "concept", "--write"]) == 0, capsys.readouterr()
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert data["edge_props"]["analogous_to"] == {"required": ["strength", "breaks_at"]}
+    assert data["edge_props"]["realizes"] == {"values": {"degree": ["full", "partial"]}}
 
 
 def test_an_upgrade_keeps_the_store_s_own_rules(tmp_path):

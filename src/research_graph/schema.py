@@ -156,6 +156,14 @@ def _names(value, where: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _values(value, where: str) -> tuple[str, ...]:
+    """A prop's allowed values: a list of scalars (names, numbers), compared as text with the prop's value, so a later
+    layer that lists numbers is read, never refused."""
+    if not isinstance(value, list) or not all(isinstance(k, (str, int, float)) and str(k) for k in value):
+        raise ValueError(f"{where}: a list of values")
+    return tuple(str(k) for k in value)
+
+
 def _mapping(value, where: str) -> dict:
     if not isinstance(value, dict) or not all(isinstance(k, str) and k for k in value):
         raise ValueError(f"{where}: a mapping of names")
@@ -173,7 +181,7 @@ def parse_edge_props(raw, edge_types, where: str = "schema edge_props") -> dict[
             raise ValueError(f"{where}: unknown edge type {et!r}")
         here = f"{where}[{et}]"
         entry = _mapping(entry, here)
-        values = {k: _names(v, f"{here}.values[{k}]")
+        values = {k: _values(v, f"{here}.values[{k}]")
                   for k, v in _mapping(entry.get("values") or {}, f"{here}.values").items()}
         required_if: dict[str, dict[str, tuple[str, ...]]] = {}
         for k, by in _mapping(entry.get("required_if") or {}, f"{here}.required_if").items():

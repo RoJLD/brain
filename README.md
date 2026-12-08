@@ -124,13 +124,13 @@ research_graph --store notes/graph --repo-root . init --owner "Your name" --laye
   An edge type without pairs is not checked, nor an end of unknown type (another store's node); a type the store lacks
   never matches, and is there for when its layer joins. A schema without `endpoints:` is checked as before.
 - **Edge props.** `edge_props:` gives an edge type rules on its props: `required` (props it carries, non-empty),
-  `values` (`{prop: the values it may take}`) and `required_if` (`{prop: {value: the props that value requires}}`).
+  `values` (`{prop: the values it may take}`, names or numbers, compared as text) and `required_if` (`{prop: {value: the props that value requires}}`).
   `check` refuses an edge that breaks one (exit 1), and `brain item link` (every writer of the `brain` command) refuses
   to write it, nothing written. The `concept` layer's: an `analogous_to` needs its `strength` (`formal`, `functional`
   or `metaphor`), a `formal` one its `mapping`; a `realizes` `degree` is `full` or `partial`. A rule key this engine
   does not know is read and left out of the check; a schema without `edge_props:` checks none (an older engine ignores
   the key). Adding a layer brings its rules for its new edges only: an edge type the store already has without rules
-  keeps its props unchecked. Two layers that state different rules for one edge are refused.
+  keeps its props unchecked, and a rule the store already states for an edge is kept as written. Two layers that state different rules for one edge are refused.
 - **A domain template** composes the catalogue's layers and adds its own layer file (`--layer-file PATH` here; in a
   `brain init` template, `graphs: [{name, store, layers: [...]}]`, its own layers in its folder's `layers/`). It never
   copies the base.

@@ -293,8 +293,9 @@ def merged(data: dict, new: list[Layer], ends_for: set[str] | None = None,
     if ends:
         out["endpoints"] = ends
     rules = dict(data.get("edge_props") or {})
-    for la in new:
-        rules.update({et: r for et, r in la.edge_props.items() if props_for is None or et in props_for})
+    for la in new:   # a rule the schema holds already is kept (never replaced: the text keeps it too)
+        rules.update({et: r for et, r in la.edge_props.items() if (props_for is None or et in props_for)
+                      and et not in rules})
     if rules:
         out["edge_props"] = rules
     out["templates"] = list(data.get("templates") or []) + [la.ref() for la in new]
@@ -360,7 +361,7 @@ def _entry(pad: str, key: str, value) -> list[str]:
     if len(line) <= WIDTH or not isinstance(value, (list, dict)) or not value:
         return [line]
     if isinstance(value, dict):
-        return [f"{pad}{key}:"] + [ln for k, v in value.items() for ln in _entry(pad + "  ", k, v)]
+        return [f"{pad}{key}:"] + [ln for k, v in value.items() for ln in _entry(pad + "  ", flow(k), v)]
     return [f"{pad}{key}:"] + [f"{pad}  - {flow(x)}" for x in value]
 
 
