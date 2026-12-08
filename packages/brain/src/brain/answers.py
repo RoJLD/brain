@@ -708,7 +708,7 @@ def _refuse_dirty(top: Path, branch: str) -> None:
             paths.append(entry[3:])
             if entry[0] in "RC":   # a rename or a copy: its original path follows, with no status
                 paths.append(next(fields, ""))
-    views = set(_views()._views_of(top, paths))
+    views = {p for p in _views()._views_of(top, paths) if not _views().carried(p)}   # a carried stub is data
     if [p for p in paths if p not in views]:
         raise AnswersError(f"{top} ({branch}) holds uncommitted changes: commit them first, so that the answers' "
                            "commit holds the answers alone (its DDRs are on this branch only)")
