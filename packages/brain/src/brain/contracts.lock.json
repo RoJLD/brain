@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "8c2536f13117bdab",
+   "digest": "d7dc09a6de894f5e",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -342,7 +342,7 @@
     "vault reseal": "--apply --identity --project <stores>",
     "vault seal": "--adapter --out --project <paths> <store>",
     "vault status": "--json --project",
-    "views": "--commit --force --json --no-audit --offline --project --reset --unstage --write",
+    "views": "--commit --force --json --no-audit --no-merge --offline --pr --project --reset --unstage --write",
     "wave": "",
     "wave add": "--parent --project --title --week <version>",
     "wave check": "--project --tag <version>",
