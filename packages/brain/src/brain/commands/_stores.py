@@ -708,18 +708,16 @@ def _cross_store(projs: list[projects.Project], every: bool) -> list[str]:
     rep = crossstore.check([p for p in projs if p.root.is_dir()])
     if rep.cross:
         print(f"cross-store edges: {len(rep.cross)} (an edge's end held by another store of the registry)")
-    gone = [p.name for p in projs if not p.root.is_dir()]
-    dangling = rep.dangling
-    if dangling and gone and not every:   # an end that bears an absent project's name is its (brain.partial)
-        theirs = [line for line, end in zip(rep.dangling, rep.ends, strict=True) if partial.bearer(end, gone)]
-        dangling = [line for line in rep.dangling if line not in theirs]
-        if theirs:
-            print(f"not on this machine: {len(theirs)} cross-store edge(s) name an id of the project(s) not on this "
-                  f"machine, set aside (e.g. {theirs[0]}) (brain check --all, on a machine that holds them all, "
-                  "checks them)")
-    for line in dangling if not every else []:
+    if every:
+        return [f"edge {line}" for line in rep.dangling]
+    theirs, dangling = partial.split_dangling(rep.dangling, rep.ends, [p.name for p in projs if not p.root.is_dir()])
+    if theirs:   # an end that bears an absent project's name is its (brain.partial)
+        print(f"not on this machine: {len(theirs)} cross-store edge(s) name an id of the project(s) not on this "
+              f"machine, set aside (e.g. {theirs[0]}) (brain check --all, on a machine that holds them all, checks "
+              "them)")
+    for line in dangling:
         print(f"warning: edge {line} (its store's check refuses it)")
-    return [f"edge {line}" for line in rep.dangling] if every else []
+    return []
 
 
 def _moved_names(root: Path | None) -> list[str]:

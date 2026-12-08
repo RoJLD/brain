@@ -143,6 +143,14 @@ def summary(root: Path | None) -> str:
             "them all, stays strict)")
 
 
+def split_dangling(lines: list[str], ends: list[str], gone: list[str]) -> tuple[list[str], list[str]]:
+    """The registry check's dangling cross-store edges (brain.crossstore.Report: each line and the id in no store it
+    names), split into those whose id bears the name of a project of ``gone`` (not on this machine: set aside) and the
+    others (warned as before)."""
+    theirs = [line for line, end in zip(lines, ends, strict=True) if bearer(end, gone)]
+    return theirs, [line for line in lines if line not in theirs]
+
+
 @dataclass
 class Load:
     """What loading a store here found: ``errors`` (research_graph's), ``unknown`` the ids its edges name that no store
