@@ -2380,23 +2380,29 @@ def _pending_ddrs_of(sid: str, host: str) -> list[str]:
     """The DDRs the session (transcript ``sid`` or app id ``host``) asked that are still pending in the records of the
     registered projects (``records/ddr``, what ``brain queue`` lists): a file is parsed only when its bytes name one
     of the two ids."""
+    from . import projects
+    roots = {p.root for p in projects.load().values()}
+    found = (_pending_ddr(f, sid, host) for r in sorted(roots) for f in sorted((r / "records" / "ddr").glob("*.yaml")))
+    return sorted({i for i in found if i})
+
+
+def _pending_ddr(f, sid: str, host: str) -> str:
+    """The id of DDR file ``f`` when it is pending and was asked by ``sid`` or ``host``, else ''; parsed only when its
+    bytes name one of them."""
     from yaml import YAMLError
-    from . import graph, projects
+    from . import graph
     keys = [k.encode("utf-8") for k in (sid, host) if k]
-    out, roots = set(), {p.root for p in projects.load().values()}
-    for f in (f for r in sorted(roots) for f in sorted((r / "records" / "ddr").glob("*.yaml"))):
-        try:
-            if not any(k in f.read_bytes() for k in keys):
-                continue
-            d = graph.load_yaml_file(f)
-        except (OSError, ValueError, YAMLError):
-            continue
-        if not isinstance(d, dict) or d.get("status") != "pending":
-            continue
-        asked = d.get("asked") if isinstance(d.get("asked"), dict) else {}
-        if (sid and asked.get("by") == sid) or (host and asked.get("host_id") == host):
-            out.add(str(d.get("id") or f.stem))
-    return sorted(out)
+    try:
+        if not any(k in f.read_bytes() for k in keys):
+            return ""
+        d = graph.load_yaml_file(f)
+    except (OSError, ValueError, YAMLError):
+        return ""
+    if not isinstance(d, dict) or d.get("status") != "pending":
+        return ""
+    asked = d.get("asked") if isinstance(d.get("asked"), dict) else {}
+    mine = (sid and asked.get("by") == sid) or (host and asked.get("host_id") == host)
+    return str(d.get("id") or f.stem) if mine else ""
 
 
 def archive_waits(payload: dict) -> str:
