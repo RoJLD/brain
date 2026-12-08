@@ -19,7 +19,11 @@ updates the ref only from the value the push names, atomically):
             releases what this call took, so a lot holds all its items or none;
   renew     move the ref from the sha it holds to a new claim commit, its lease pushed forward (the seat's own);
   release   delete the ref from the sha it holds (the seat's own);
-  break     the same delete, only once ``lease_until`` has passed (any seat): a stale claim.
+  break     the same delete, only once ``lease_until`` has passed (any seat): a stale claim;
+  on merge  the same delete, any seat's and whatever its lease, once the item's PR merged (:func:`on_merge`,
+            wi-brain-claims-release-on-merge): ``brain close --write`` releases the claim of the item it closes, the
+            merger (brain.ship) after ``gh pr merge`` those whose branch is the PR's head branch in the repo that
+            holds the project's graph; a claim taken after the merge stays.
 
 **The lease** is :data:`LEASE` (6 h) by default (``--lease-hours``, kept in the held record). The Claude Code Stop
 hook (brain.capture.stop calls :func:`hook`, which reads :func:`due`) renews the claims its session took once half
@@ -677,6 +681,75 @@ def break_(st: Store, project: str, items: list[str], *, now: datetime | None = 
         out.append(c)
     _cache_clear(st)
     _drop_held(st, [c.ref for c in out])
+    return out
+
+
+# --- the release on merge (wi-brain-claims-release-on-merge) ---
+
+def on_merge(st: Store, project: str, *, merged_at: str, items: list[str] = (), branch: str = "",
+             write: bool = True) -> tuple[list[Claim], list[tuple[Claim, str]]]:
+    """(released, kept with why): the claims of ``project`` that ``items`` name or whose ``branch`` is the merged
+    PR's head branch, **any seat's**, each deleted from the sha it holds; the merge is the proof (the caller read the
+    PR merged at ``merged_at``), so the lease does not matter. A claim taken after the merge (a new piece of work on
+    the item, or a branch of the same name) is kept, and so is one whose time cannot be read or that moved
+    meanwhile; ``write`` false lists what would go (the plan). ClaimError (2) when the remote cannot be read."""
+    project = check_name("project", project)
+    merged = parse_time(merged_at)
+    if merged is None:
+        raise ClaimError(f"the merge's time {merged_at!r} cannot be read: no claim released", 2)
+    names = set(items)
+    if not names and not branch:
+        return [], []
+    picked = [c for c in read(st) if c.project == project and (c.item in names or (branch and c.branch == branch))]
+    done: list[Claim] = []
+    kept: list[tuple[Claim, str]] = []
+    for c in picked:
+        at = parse_time(c.at)
+        if at is None:
+            kept.append((c, f"its time {c.at or '(none)'} cannot be read: not known to be before the merge"))
+            continue
+        if at > merged:
+            kept.append((c, f"taken {c.at}, after the merge ({iso(merged)}): another piece of work"))
+            continue
+        if not write:
+            done.append(c)
+            continue
+        try:
+            why = _push(st, c.ref, "", c.sha)
+        except ClaimError as exc:
+            why = str(exc)
+        if why:
+            kept.append((c, f"not released ({why})"))
+        else:
+            done.append(c)
+    if write and done:
+        _cache_clear(st)
+        _drop_held(st, [c.ref for c in done])
+    return done, kept
+
+
+def release_on_merge(store_dir: Path, project: str, *, merged_at: str, items: list[str] = (), branch: str = "",
+                     write: bool = True, root: Path | None = None, cfg_data: dict | None = None) -> list[str]:
+    """The closing paths' step (``brain close --write``, the merger after ``gh pr merge``): :func:`on_merge` on the
+    planning repo of ``store_dir``, said in lines (``claim: ...``). Nothing at all when claims are off; never raises:
+    a remote that cannot be read is a line saying the claim waits for ``brain claim --break`` or its lease, and the
+    caller's other steps go on."""
+    from . import config
+    try:
+        on, _why = mode(config.load(root).data if cfg_data is None else cfg_data)
+        if on == "off":
+            return []
+        st = planning_store(store_dir, "origin", root)
+        done, kept = on_merge(st, project, merged_at=merged_at, items=list(items), branch=branch, write=write)
+    except ClaimError as exc:
+        return [f"claim: not released ({exc}): its lease runs out, or brain claim --break takes it down then"]
+    except Exception as exc:  # noqa: BLE001 - an optional step: the close and the merge stand without it
+        return [f"claim: not released ({type(exc).__name__}: {exc}): its lease runs out, or brain claim --break "
+                "takes it down then"]
+    verb = "released" if write else "to release"
+    out = [f"claim: {verb} {c.project}/{c.item} ({c.seat or 'an unknown seat'}"
+           + (f", lot {c.lot}" if c.lot else "") + ")" for c in done]
+    out += [f"claim: kept {c.project}/{c.item} ({c.seat or 'an unknown seat'}): {why}" for c, why in kept]
     return out
 
 

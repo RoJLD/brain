@@ -886,3 +886,76 @@ def test_every_brain_ship_line_of_the_docs_passes_the_real_parser():
             p.parse_args(words[1:])
         except SystemExit:
             pytest.fail(f"{name}: {line!r} does not parse")
+
+
+# --- the claims a merge releases (wi-brain-claims-release-on-merge) ---
+
+
+def test_a_merge_releases_its_branchs_claims_and_a_refused_pr_releases_none(tmp_path):
+    hub, fake = _setup(tmp_path, 7, 8)
+    block = next(c for c in CHECKS if c != "fresh")
+    asked, lines = [], []
+
+    def gate(top, pr, slug, remote, view):   # PR 8 refused by the gate: never merged, nothing released
+        return _gate(blocks=(block,) if int(pr) == 8 else ())(top, pr, slug, remote, view)
+
+    def release(top, branch, merged_at):
+        asked.append((Path(top).name, branch, merged_at))
+        return [f"claim: released lab/wi-{branch}"]
+    rep = _merger(fake, gate, release=release, say=lines.append).run()
+    assert [d["status"] for d in rep.done] == ["merged", "refused"]
+    assert [a[:2] for a in asked] == [("acme-lab", "feat-7")]   # the merged PR only, its head branch
+    assert asked[0][2]   # a time: gh's mergedAt, else the merger's clock right after the merge
+    assert "acme/lab#7: claim: released lab/wi-feat-7" in lines
+
+
+def test_a_claim_step_that_fails_never_fails_the_merge(tmp_path):
+    hub, fake = _setup(tmp_path, 7)
+    lines = []
+
+    def release(top, branch, merged_at):
+        raise RuntimeError("boom")
+    rep = _merger(fake, release=release, say=lines.append).run()
+    assert [d["status"] for d in rep.done] == ["merged"] and rep.ok
+    assert any("claim: not released (RuntimeError: boom)" in ln for ln in lines)
+
+
+def test_the_merge_time_given_to_the_claim_step_is_ghs_merged_at(tmp_path):
+    hub, fake = _setup(tmp_path, 7)
+    view = hub.view
+
+    def with_time(cmd, cwd):
+        r = view(cmd, cwd)
+        data = json.loads(r.out)
+        if data["state"] == "MERGED":
+            data["mergedAt"] = "2030-01-05T12:00:00Z"
+        return ship.Result(0, json.dumps(data))
+    fake.rules.insert(0, (r"^gh pr view", with_time))
+    asked = []
+    _merger(fake, release=lambda top, branch, when: asked.append(when) or []).run()
+    assert asked == ["2030-01-05T12:00:00Z"]
+
+
+def test_the_default_claim_step_reads_the_project_whose_store_the_repo_holds(tmp_path, monkeypatch, git_repo):
+    from types import SimpleNamespace
+
+    from brain import claims, config, projects
+    calls = []
+    monkeypatch.setattr(claims, "release_on_merge", lambda store, project, **kw: calls.append(
+        (store, project, kw)) or [f"claim: released {project}/wi-a (s)"])
+    other = git_init(tmp_path / "engine")
+    reg = {"lab": SimpleNamespace(name="lab", stores=[git_repo / "notes" / "graph"], root=git_repo),
+           "web": SimpleNamespace(name="web", stores=[other / "notes" / "graph"], root=other)}
+    monkeypatch.setattr(projects, "load", lambda root=None: reg)
+    monkeypatch.setattr(config, "load", lambda root=None: SimpleNamespace(data={"coordination": {"claims": "on"}}))
+    assert ship.default_release(git_repo, "claude/x", "2030-01-05T12:00:00Z") == ["claim: released lab/wi-a (s)"]
+    assert [(p, kw["branch"], kw["merged_at"]) for _, p, kw in calls] == [("lab", "claude/x", "2030-01-05T12:00:00Z")]
+    calls.clear()
+    assert ship.default_release(other, "claude/x", "2030-01-05T12:00:00Z") == [] and calls == []   # no store there
+    assert ship.default_release(git_repo, "", "2030-01-05T12:00:00Z") == [] and calls == []   # no branch
+    monkeypatch.setattr(config, "load", lambda root=None: SimpleNamespace(data={"coordination": {"claims": "off"}}))
+    assert ship.default_release(git_repo, "claude/x", "2030-01-05T12:00:00Z") == [] and calls == []   # off
+    monkeypatch.setattr(config, "load", lambda root=None: SimpleNamespace(data={"coordination": {"claims": "on"}}))
+    monkeypatch.setattr(projects, "load", lambda root=None: (_ for _ in ()).throw(OSError("registry gone")))
+    line, = ship.default_release(git_repo, "claude/x", "2030-01-05T12:00:00Z")
+    assert line.startswith("claim: not released (OSError: registry gone)")

@@ -897,7 +897,8 @@ the PR's title or body names with a status (`feat-x: have`, or a feature's `publ
 sync-prs` sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
 checked (a fragment of the PR named after the item, `<ID>.md` or `<ID>-<section>.md`: none is said, never refused);
 each milestone the item is `part_of` that it leaves with no open member, listed with its trigger (reaching it stays a
-judgement: `brain item set MS status=reached`); then `brain tidy`'s plan of the PR's repo narrowed to its head branch
+judgement: `brain item set MS status=reached`); the item's claim released when claims are on (« The release on
+merge » below); then `brain tidy`'s plan of the PR's repo narrowed to its head branch
 and the worktrees on it, where the PR's merge stands for tidy's 24-hour idle rule: a worktree made with `git worktree
 add` that no session of the desktop app knows goes at once, and the head branch counts as merged when its tip is on
 the head commit the PR merged (`headRefOid`: a squash or rebase merge leaves no ancestry). Never an unmerged branch or
@@ -1393,7 +1394,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   targeted tests (`--strict`). A caught-up head is a new head, gated like any other: the public check's stamp before
   its push for a public repo, its CI awaited (none for a no-CI repo), the merge gate again with nothing waived (its
   review carried only when
-  it is git's own merge of main into the reviewed head). Then `gh pr merge --match-head-commit` and the PR read back.
+  it is git's own merge of main into the reviewed head). Then `gh pr merge --match-head-commit` and the PR read back,
+  and, with claims on, the claims its merge releases (« The release on merge »).
   A PR that fails is marked with its reason and the next goes on; every `--batch N` PRs merged per repo and base (5),
   the full suite runs once, a confirmed bisection names the culprit when it fails, and the base's PRs wait until
   `brain ship --run --force`. `brain ship --list [--json]` shows the queue, `brain ship --run --dry-run` the plan.
@@ -1986,8 +1988,20 @@ read-only, show the plan degraded with one line that says why; `brain brief`, wh
 seen. `brain next --json` and `brain wave plan --json` carry `claims` (`mode`, `why`, `state`: off, read or
 unreadable, `remote`, `read_at`, `error`, `held`, `stale`, `mine`); `brain next`'s waves a `claimed` group and its rows
 a `claim`; `brain wave plan`'s `claimed_after`; `brain brief --json` a `claim` (`read_at`, `mark`). With claims off
-nothing is read and their text is unchanged (the `--json` keys are there, empty or off). The release on merge
-(close-item, the merger) is wi-brain-claims-release-on-merge's.
+nothing is read and their text is unchanged (the `--json` keys are there, empty or off).
+
+**The release on merge** (`brain.claims.on_merge`, wi-brain-claims-release-on-merge; spec-brain-multi-seat § 3.2). A
+claim left after its item's PR merged would hold the item until its lease runs out (6 h): the two closing paths take it
+down, the merge as the proof, so it is any seat's and whatever its lease, each deleted from the sha it holds (a
+compare-and-swap, like `--release`). `brain close ID --pr "repo #N" --write` releases the claim of ID (its plan, without
+`--write`, lists it), after the journal's line and before tidy; the merger (`brain ship --run`), after `gh pr merge`,
+releases in a repo that holds a registered project's graph store (the planning repo, where the claims live) that
+project's claims whose branch is the PR's head branch, so a PR of another repo (the engine's, before the planning
+repo's PR that closes the item) releases nothing. A claim taken after the merge (its `at` later than the PR's
+`mergedAt`: another piece of work, or a branch of the same name) stays, and so does one whose time cannot be read or
+that moved meanwhile, each said with why (`claim: kept ...`). With claims off nothing is read and nothing is said; a
+remote that cannot be read is one line (`claim: not released (...)`) and stops neither the close nor the merge: the
+lease, or `brain claim --break` once it has run out, ends the claim then.
 
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a

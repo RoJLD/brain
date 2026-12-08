@@ -14,6 +14,9 @@ From the merged PR (``gh pr view``: its title, body, merge date, head branch and
   (``<item>.md``, ``<item>-<section>.md``); none is said, never refused;
 - the milestones it moves checked: each milestone the item is ``part_of`` with no open member left is listed with its
   trigger, for a judgement (a trigger is prose: reaching it stays a ``brain item set``);
+- the item's claim released (brain.claims.release_on_merge, wi-brain-claims-release-on-merge), when claims are on:
+  any seat's, whatever its lease, the merge as the proof; a claim taken after the merge stays; a remote that cannot
+  be read is said and stops nothing;
 - its worktree and branch removed by brain tidy's own plan, narrowed to the PR's head branch (never an unmerged branch,
   a dirty or locked worktree, one an open session holds or the shell stands in: the plan says to cd out of it); the
   PR's merge stands for tidy's idle rule (wi-brain-tidy-at-close), so a worktree no session is known to hold goes at
@@ -33,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from . import closemerged, features, graph, milestones, notes, tidy, typologies
+from . import claims, closemerged, features, graph, milestones, notes, tidy, typologies
 
 REF = re.compile(r"^\s*(?:(?P<repo>[\w.-]+)\s+)?#?(?P<n>\d+)\s*$")
 OPEN = ("todo", "doing", "blocked", "pending")   # an open member keeps its milestone from being reached
@@ -91,6 +94,9 @@ class Plan:
     tidy_note: str = ""
     problems: list[str] = field(default_factory=list)        # what refuses --write
     owner: str = ""          # why a PR does not close it: the owner's clause (a life item), '' when none
+    project: str = ""        # the project whose claim of the item the merge releases ('' : none looked for)
+    root: Path | None = None   # the brain whose config.json says whether claims are on
+    claims: list[str] = field(default_factory=list)          # the claim step's lines (brain.claims.release_on_merge)
 
     @property
     def closes(self) -> bool:
@@ -108,7 +114,7 @@ class Plan:
                 "fragments": self.fragments, "other_fragments": self.other_fragments,
                 "milestones": [{"id": m.id, "title": m.title, "trigger": m.trigger, "open": m.open}
                                for m in self.milestones],
-                "tidy": steps, "tidy_note": self.tidy_note, "problems": self.problems}
+                "tidy": steps, "tidy_note": self.tidy_note, "claims": self.claims, "problems": self.problems}
 
 
 def parse_ref(text: str, repo: str = "") -> tuple[str, int]:
@@ -147,14 +153,17 @@ def read_pr(repo: str, repo_dir: Path, number: int, fetch=None) -> PR:
 
 
 def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str = "",
-         do_tidy: bool = True, lifecycle=None, cat: typologies.Catalog | None = None) -> Plan:
+         do_tidy: bool = True, lifecycle=None, cat: typologies.Catalog | None = None, project: str = "",
+         root: Path | None = None, look: bool = True) -> Plan:
     """What ``brain close`` does for ``item`` closed by ``pr`` (merged), the graph at ``store``; ``lifecycle``, its
     project's when the store is that project's own, and ``cat`` the brain's typology catalog (config.json's ids
     too). An item that takes the owner's clause (a life item) is left open with a note: the rest (features, tidy)
-    still runs."""
+    still runs. ``project`` (its name) has :func:`write` release the claim of the item (brain.claims, when claims are
+    on: any seat's, taken before the merge), and the plan list it unless ``look`` is false (``--write``: one read of
+    the remote, not two)."""
     index = graph.node_index(store, generated=False)
     node = index.get(item, (None, {}))[1] or {}
-    p = Plan(item, str(node.get("status") or ""), pr)
+    p = Plan(item, str(node.get("status") or ""), pr, project=project, root=root)
     p.problems = _problems(item, node, pr)
     props = node.get("props") or {}
     mark = typologies.owner_clause(props, lifecycle, cat) if node and p.status in OPEN else None
@@ -167,6 +176,9 @@ def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str 
     _features(p, index)
     _fragments(p)
     _milestones(p, store)
+    if project and look and not p.problems:
+        p.claims = claims.release_on_merge(store, project, merged_at=pr.merged_at, items=[item], write=False,
+                                           root=root)
     if do_tidy and repo_dir is not None:
         _tidy(p, repo_dir)
     elif do_tidy:
@@ -265,8 +277,10 @@ def _nothing_to_tidy(head: str, default: str, repo_dir: Path, held: bool, oid: s
 
 
 def write(store: Path, journal: Path, p: Plan, today: str | None = None, title: str = "") -> list[str]:
-    """Apply the plan: the item closed, the features set, the journal's line, then tidy. One line each. The journal is
-    checked first: a close it could not historise would leave a re-run nothing to finish."""
+    """Apply the plan: the item closed, the features set, the journal's line, the item's claim released, then tidy.
+    One line each. The journal is checked first: a close it could not historise would leave a re-run nothing to
+    finish. The claim's step never stops the others: a remote it cannot reach is said, and tidy still runs; tidy runs
+    after it, so the planning repo's checkout is still there when the claim goes."""
     out: list[str] = []
     day = today or date.today().isoformat()
     if p.closes and not journal.is_file():
@@ -282,6 +296,8 @@ def write(store: Path, journal: Path, p: Plan, today: str | None = None, title: 
         new = notes.last_day(notes.read(journal)[0]) != day
         notes.journal_add(journal, [p.line], title=(title or f"{p.item} closed") if new else "", day=day)
         out.append(f"journal: {p.line}")
+    if p.project:
+        out += claims.release_on_merge(store, p.project, merged_at=p.pr.merged_at, items=[p.item], root=p.root)
     if p.tidy is not None and p.tidy.steps:
         out += [f"tidy: {x}" for x in tidy.apply_repo(p.tidy)]
         out += _kept(p.tidy)
@@ -310,6 +326,7 @@ def _plan_lines(p: Plan) -> list[str]:
     elif p.status:
         lines.append(f"already {p.status}: {p.item} (left as it is; no journal line)")
     lines += [f"feature: {f} {old} -> {new}" for f, old, new in p.features]
+    lines += p.claims
     if p.tidy is not None:
         lines += [f"tidy: remove {s.kind} {s.target} ({s.why})" for s in p.tidy.steps if s.remove]
         lines += [f"tidy: keep branch {s.target} ({s.why})" for s in p.tidy.of("branch", False)]

@@ -560,3 +560,154 @@ def test_a_create_that_finds_the_very_same_commit_there_is_no_creation(remote, m
     monkeypatch.setattr(claims, "_now", lambda: T0)   # one second, one payload: the same commit sha
     c = claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)[0]
     assert claims._push(a, c.ref, c.sha, "") == "already exists (up to date)"
+
+
+# --- the release on merge (wi-brain-claims-release-on-merge) ---
+
+MERGED = "2026-12-07T12:00:00Z"   # T0 + 2 h: the claims taken at T0 are older than the merge
+
+
+def _garbage_claim(st, bare, ref: str) -> None:
+    """A claim ref whose claim.json is no JSON: the remote answering garbage."""
+    blob = claims.git(st.repo, "hash-object", "-w", "--stdin", data="not json {").stdout.strip()
+    tree = claims.git(st.repo, "mktree", data=f"100644 blob {blob}\tclaim.json\n").stdout.strip()
+    commit = claims.git(st.repo, "commit-tree", tree, "-m", "garbage").stdout.strip()
+    run_git(st.repo, "push", "-q", "origin", f"{commit}:{ref}")
+
+
+def test_the_merge_releases_another_seats_live_claim_and_no_other(remote):
+    a, b, bare = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, lot="lot-a", session=SID_A, branch="claude/x", now=T0)
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/y", now=T0)
+    assert any(k.endswith(" refs/claims/lab/wi-a") for k in claims.held())
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, items=["wi-a"])   # seat B's machine; the lease runs
+    assert [(c.item, c.seat) for c in done] == [("wi-a", A)] and kept == []
+    assert list(_remote_refs(bare)) == ["refs/claims/lab/wi-b"]
+    assert not any(k.endswith(" refs/claims/lab/wi-a") for k in claims.held())   # this machine's record follows
+    assert claims.on_merge(b, "lab", merged_at=MERGED, items=["wi-a"]) == ([], [])   # gone: nothing, no error
+    assert claims.on_merge(b, "lab", merged_at=MERGED) == ([], [])   # nothing named: nothing read
+
+
+def test_the_merged_branch_picks_its_claims_and_the_project_bounds_them(remote):
+    a, b, bare = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, branch="claude/x", now=T0)
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/y", now=T0)
+    claims.take(a, "web", ["wi-a"], seat=A, session=SID_A, branch="claude/x", now=T0)   # another project, same branch
+    done, _ = claims.on_merge(b, "lab", merged_at=MERGED, branch="claude/x")
+    assert [c.ref for c in done] == ["refs/claims/lab/wi-a"]
+    assert sorted(_remote_refs(bare)) == ["refs/claims/lab/wi-b", "refs/claims/web/wi-a"]
+
+
+def test_a_claim_taken_after_the_merge_stays_and_the_plan_deletes_nothing(remote):
+    a, b, bare = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, branch="claude/x", now=T0 + timedelta(hours=3))
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, branch="claude/x", now=T0)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, branch="claude/x", write=False)
+    assert [c.item for c in done] == ["wi-b"] and len(_remote_refs(bare)) == 2   # the plan: listed, kept
+    assert [c.item for c, _ in kept] == ["wi-a"] and "after the merge (2026-12-07T12:00:00Z)" in kept[0][1]
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, branch="claude/x")
+    assert [c.item for c in done] == ["wi-b"] and list(_remote_refs(bare)) == ["refs/claims/lab/wi-a"]
+
+
+def test_a_claim_that_moved_meanwhile_or_reads_as_garbage_is_kept_and_the_others_go(remote, monkeypatch):
+    a, b, bare = remote
+    taken = claims.take(a, "lab", ["wi-a", "wi-b"], seat=A, session=SID_A, now=T0)
+    _garbage_claim(a, bare, "refs/claims/web/wi-a")
+    real = claims.read
+
+    def moved(st):   # wi-a renewed by its seat between the read and the delete: the read holds its old sha
+        rows = real(st)
+        for c in rows:
+            if c.item == "wi-a" and c.project == "lab":
+                c.sha = taken[1].sha
+        return rows
+    monkeypatch.setattr(claims, "read", moved)
+    done, kept = claims.on_merge(b, "lab", merged_at=MERGED, items=["wi-a", "wi-b"])
+    assert [c.item for c in done] == ["wi-b"]
+    assert [c.item for c, _ in kept] == ["wi-a"] and kept[0][1].startswith("not released (")
+    monkeypatch.setattr(claims, "read", real)
+    done, kept = claims.on_merge(b, "web", merged_at=MERGED, items=["wi-a"])
+    assert done == [] and "cannot be read" in kept[0][1]   # its time unknown: never taken for one before the merge
+    with pytest.raises(claims.ClaimError) as exc:
+        claims.on_merge(b, "lab", merged_at="junk", items=["wi-a"])
+    assert exc.value.code == 2
+
+
+def test_release_on_merge_is_silent_off_and_says_a_remote_down_slow_or_refusing(remote, tmp_path, monkeypatch):
+    a, _, bare = remote
+    store = a.repo / "notes" / "graph"
+    on, off = {"coordination": {"claims": "on"}}, {"coordination": {"claims": "off"}}
+    claims.take(a, "repo", ["wi-a"], seat=A, lot="lot-a", session=SID_A, now=T0)
+    assert claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=off) == []
+    assert claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], write=False, cfg_data=on) == [
+        f"claim: to release repo/wi-a ({A}, lot lot-a)"]
+    assert claims.release_on_merge(store, "repo", merged_at="", items=["wi-a"], cfg_data=on)[0].startswith(
+        "claim: not released (the merge's time")   # garbage from the PR: said, never raised
+    assert claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=on) == [
+        f"claim: released repo/wi-a ({A}, lot lot-a)"]
+    assert _remote_refs(bare) == {}
+    real_run = claims.subprocess.run
+
+    def slow(cmd, *args, **kw):
+        if "fetch" in cmd:
+            raise claims.subprocess.TimeoutExpired(cmd, kw.get("timeout") or 1)
+        return real_run(cmd, *args, **kw)
+    monkeypatch.setattr(claims.subprocess, "run", slow)
+    line, = claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=on)
+    assert "did not answer" in line and "brain claim --break" in line
+    monkeypatch.setattr(claims.subprocess, "run", real_run)
+    run_git(a.repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    line, = claims.release_on_merge(store, "repo", merged_at=MERGED, items=["wi-a"], cfg_data=on)
+    assert line.startswith("claim: not released (") and "fail closed" in line
+
+
+def _closable(repo) -> None:
+    """The planning repo's store with a schema and a journal: what brain close writes into."""
+    (repo / "notes" / "graph" / "schema.yaml").write_text(
+        "node_types: [WorkItem]\nedge_types: [part_of]\nstatuses: [todo, doing, done, dropped]\n", encoding="utf-8")
+    (repo / "notes" / "journal.md").write_text("# Journal\n\n## 2026-12-06 — Start\n\n- began\n", encoding="utf-8")
+
+
+def _merged_pr(monkeypatch, branch="claude/x"):
+    from brain import closing
+    monkeypatch.setattr(closing, "fetch_pr", lambda d, n: {
+        "number": n, "title": "A lands", "body": "", "state": "MERGED", "mergedAt": MERGED, "headRefName": branch,
+        "files": []})
+
+
+def test_brain_close_releases_the_items_claim_between_its_journal_line_and_tidy(remote, seats, monkeypatch, capsys):
+    a, b, bare = remote
+    _closable(a.repo)
+    claims.take(b, "repo", ["wi-a"], seat=B, session=SID_B, branch="claude/x", now=T0)   # the other machine's
+    claims.take(b, "repo", ["wi-b"], seat=B, session=SID_B, branch="claude/x", now=T0)
+    _merged_pr(monkeypatch)
+    base = ["--root", str(a.repo), "close", "wi-a", "--pr", "repo #7", "--repo-dir", str(a.repo)]
+    assert cli.main(base) == 0
+    assert f"claim: to release repo/wi-a ({B})" in capsys.readouterr().out
+    assert len(_remote_refs(bare)) == 2   # the plan deletes nothing
+    assert cli.main([*base, "--write"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert list(_remote_refs(bare)) == ["refs/claims/repo/wi-b"]   # only the item closed: never its branch's others
+    at = [i for i, ln in enumerate(out) if ln.startswith(("closed:", "journal:", "claim:", "tidy:", "no local"))]
+    assert [out[i].split(":")[0].split(" ")[0] for i in at][:3] == ["closed", "journal", "claim"], out
+    assert out[at[2]] == f"claim: released repo/wi-a ({B})"
+
+
+def test_brain_close_writes_everything_else_when_the_remote_is_down(remote, seats, monkeypatch, capsys, tmp_path):
+    a, _, _ = remote
+    _closable(a.repo)
+    run_git(a.repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    _merged_pr(monkeypatch)
+    assert cli.main(["--root", str(a.repo), "close", "wi-a", "--pr", "repo #7", "--repo-dir", str(a.repo),
+                     "--no-tidy", "--write"]) == 0
+    out = capsys.readouterr().out
+    assert "closed: wi-a" in out and "journal: " in out and "claim: not released (" in out
+    assert "status: done" in (a.repo / "notes" / "graph" / "nodes" / "work.yaml").read_text(encoding="utf-8")
+
+
+def test_brain_close_says_nothing_of_claims_when_they_are_off(git_repo, monkeypatch, capsys):
+    _closable(git_repo)
+    _merged_pr(monkeypatch)
+    assert cli.main(["--root", str(git_repo), "close", "wi-a", "--pr", "repo #7", "--repo-dir", str(git_repo),
+                     "--no-tidy", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["claims"] == []
