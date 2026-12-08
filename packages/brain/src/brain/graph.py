@@ -277,11 +277,12 @@ def owns_files(index: dict) -> bool:
                for nid, (f, n) in index.items())
 
 
-def _own_node_file(store: Path, file: str, node_type: str, nid: str, index: dict) -> Path | None:
-    """``nodes/<nid>.yaml`` when a new node given to :data:`WORK_NODES` goes to its own file, else None."""
+def _own_node_file(store: Path, file: str, node_type: str, nid: str, index: dict) -> tuple[Path, str] | None:
+    """(``nodes/<nid>.yaml``, its text: none yet) when a new node given to :data:`WORK_NODES` goes to its own file,
+    else None."""
     if file != WORK_NODES or node_type not in OWN_TYPES or not owns_files(index) or own_name_problem(store, nid):
         return None
-    return store / "nodes" / f"{nid}.yaml"
+    return store / "nodes" / f"{nid}.yaml", ""
 
 
 def _own_edges_file(store: Path, src) -> str:
@@ -369,9 +370,7 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
             raise GraphError(f"{target}: unknown node (edge {etype} from {nid})")
         edges.append({"from": nid, "to": target, "type": etype})
     text, nl = _read(f)
-    own = _own_node_file(store, file, node_type, nid, index)
-    if own:
-        f, text = own, ""   # a new file, in the shared file's line endings
+    f, text = _own_node_file(store, file, node_type, nid, index) or (f, text)   # a new own file: the shared nl
     f = _layer_ready(f)
     before = load_yaml_list(f)
     text = _open_list(text)

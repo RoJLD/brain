@@ -49,10 +49,10 @@ class Plan:
         return sum(len(v) for v in self.moved.values())
 
     def as_dict(self) -> dict:
-        rel = lambda f: f.relative_to(self.store).as_posix()   # noqa: E731
         return {"store": str(self.store), "nodes": self.nodes, "moved": self.moved, "resumed": self.resumed,
                 "kept": [{"id": i, "why": w} for i, w in self.kept], "edges": self.edges,
-                "edges_resumed": self.edges_resumed, "shared": [rel(f) for f in self.shared], "own": len(self.own)}
+                "edges_resumed": self.edges_resumed,
+                "shared": [f.relative_to(self.store).as_posix() for f in self.shared], "own": len(self.own)}
 
 
 def _hand_files(store: Path, layer: str) -> list[Path]:
