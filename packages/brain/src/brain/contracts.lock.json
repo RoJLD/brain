@@ -15,7 +15,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "76f80f3ae45bcbf5",
+   "digest": "4442b50100a1e883",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -264,7 +264,9 @@
     "review score": "--json --project --wave",
     "review stamp": "--contested --findings --fixed --high --item --note --pr --project --repo --stream --wave <head>",
     "rules": "",
+    "rules compile": "--clear --json --no-fetch --project",
     "rules diff": "--global --json --machine-rules --notes --project --project-rules --restricted-notes --subjects",
+    "rules explain": "--check --json --project",
     "sample": "--every --for --json --out --read",
     "schedule": "",
     "schedule install": "--apply --json --project",
@@ -298,7 +300,7 @@
     "standards rules": "--json --project --write",
     "standards score": "--json --project",
     "standards show": "--json --project <id>",
-    "status": "--all --json --project --quick --scope",
+    "status": "--all --json --machines --project --quick --scope",
     "sync": "--all --force --offline --project",
     "task": "",
     "task add": "--area --context --due --every --id --json --milestone --priority --project --scheduled --start --waiting-for <title>",
@@ -350,7 +352,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "bbc9eaf6bd7f53d4",
+   "digest": "97c9cda5f4a2edff",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,

@@ -8,7 +8,8 @@ Antigravity, Grok / Hermes decided 2026-10-30; formats checked in each tool's do
   elsewhere). It reproduces the hand-written step 1 byte for byte, so its files carry no marker: ``brain check``
   re-renders and refuses a hand edit. An opt-in hook (:data:`OPTIONAL_HOOKS`: the read hint, config.json
   ``hints.read``; the token guard's Read and Grep hook, ``guards.refuse_token_read``; the egress guard's hook on the
-  outbound tool calls, ``guards.egress.on``) is registered in the rendered
+  outbound tool calls, ``guards.egress.on``; the compiled content's level hooks and job, ``compiled.on``) is
+  registered in the rendered
   hooks.json only when the brain's config.json turns it on.
 - **agents**: the common base, in the project's repo: ``AGENTS.md``, the project's chain flattened (the global rules,
   each ancestor's, then the project's own CLAUDE.md, nearest last: AGENTS.md readers take the nearest file), the
@@ -130,7 +131,9 @@ def claude_hooks() -> Path:
 # rendered without the groups that run the script, so no session pays its cost; the script itself is still copied.
 OPTIONAL_HOOKS = {"readhint.sh": ("hints", "read"),
                   "tokenguard.sh": ("guards", "refuse_token_read"),   # brain.tokenguard's Read and Grep hook
-                  "egress.sh": ("guards", "egress", "on")}   # brain.egress's outbound tool calls
+                  "egress.sh": ("guards", "egress", "on"),   # brain.egress's outbound tool calls
+                  "inject-level.sh": ("compiled", "on"),     # brain.compiled's machine and project levels
+                  "compile.sh": ("compiled", "on")}          # brain.compiled's job, at SessionEnd
 
 
 def _own_config(src: neutral.Source) -> dict:

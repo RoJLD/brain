@@ -420,7 +420,7 @@ def test_the_read_hint_is_not_registered_by_default(ada, hints):
     hooks, files = _rendered_hooks(ada)
     assert not any("readhint" in c for c in _commands(hooks)) and "readhint.sh" in files
     engine = json.loads((render.claude_hooks() / "hooks.json").read_text(encoding="utf-8"))
-    optional = ("readhint", "tokenguard", "egress")   # brain.render.OPTIONAL_HOOKS: the guards' are off here too
+    optional = ("readhint", "tokenguard", "egress", "inject-level", "/compile.sh")   # brain.render.OPTIONAL_HOOKS
     assert _commands(hooks) == [c for c in _commands(engine) if not any(o in c for o in optional)]
     assert [g["matcher"] for g in hooks["hooks"]["PreToolUse"]] == \
         [g["matcher"] for g in engine["hooks"]["PreToolUse"]
@@ -429,7 +429,7 @@ def test_the_read_hint_is_not_registered_by_default(ada, hints):
 
 def test_hints_read_true_registers_the_read_hint(ada):
     cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
-    write(ada, {"config.json": json.dumps({**cfg, "hints": {"read": True},
+    write(ada, {"config.json": json.dumps({**cfg, "hints": {"read": True}, "compiled": {"on": True},
                                            "guards": {"refuse_token_read": True, "egress": {"on": True}}})})
     hooks, _ = _rendered_hooks(ada)
     hinted = [g["matcher"] for g in hooks["hooks"]["PreToolUse"]
@@ -438,6 +438,24 @@ def test_hints_read_true_registers_the_read_hint(ada):
     engine = render.claude_hooks() / "hooks.json"   # every optional hook on: the engine's file byte for byte
     out = {o.rel: o.text for o in render.render(ada, "claude").outputs}["plugins/ada-core/hooks/hooks.json"]
     assert out == neutral.lf(engine.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("compiled", [None, {"on": False}, {"on": True}])
+def test_the_compiled_contents_level_hooks_and_job_follow_its_key(ada, compiled):
+    """brain.compiled's level hooks (inject-level.sh, machine and project) and its SessionEnd job (compile.sh) are
+    registered only under compiled.on: off, no session start or end pays their cost; inject-rules.sh stays, and the
+    scripts ship either way."""
+    if compiled is not None:
+        cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
+        write(ada, {"config.json": json.dumps({**cfg, "compiled": compiled})})
+    hooks, files = _rendered_hooks(ada)
+    on = bool(compiled and compiled.get("on"))
+    cmds = _commands(hooks)
+    assert [c.rsplit("/", 1)[-1] for c in cmds if "inject-level.sh" in c or "/compile.sh" in c] == (
+        ['inject-level.sh" SessionStart machine', 'inject-level.sh" SessionStart project', 'compile.sh"']
+        if on else [])
+    assert any("inject-rules.sh" in c for c in cmds)
+    assert {"inject-level.sh", "compile.sh", "compile.py"} <= files
 
 
 @pytest.mark.parametrize("guards", [None, {"refuse_token_read": False}, {"refuse_token_read": True}])
