@@ -15,6 +15,9 @@ USAGE = """\
                  reads and never writes (access: read), then the tombstones (a project that ended: status merged,
                  split, became-process or archived); each one's aliases, label and fate (its lineage: where it
                  went); --keys: every key an entry may hold
+  brain projects --absent [--json]   the checkouts a second machine needs and this one lacks: each project whose
+                 root and each repo (repos:) whose checkout is not here, relative to the registry's folder (the
+                 installer's plan lists them; docs/partial-machine.md)
 """
 
 
@@ -24,6 +27,8 @@ def cmd_projects(args, root: Path) -> int:
         for k, text in projects.KEYS.items():
             print("\n".join(status._row(k, text)))
         return 0
+    if args.absent:
+        return _absent(args, root)
     one = getattr(args, "project_obj", None)
     projs = [one] if one else list(projects.load(root).values())
     read_only = [] if one else list(projects.readonly(root).values())
@@ -56,6 +61,24 @@ def cmd_projects(args, root: Path) -> int:
     return 0
 
 
+def _absent(args, root: Path) -> int:
+    """The checkouts this machine lacks for the registry (brain.partial.clones): one line each, or --json; exit 0."""
+    from .. import partial
+    found = partial.clones(root)
+    if args.json:
+        print(json.dumps({"absent": found}, ensure_ascii=False, indent=1, sort_keys=True))
+        return 0
+    if not found:
+        print("clones   every project's root and repo of the registry is on this machine")
+        return 0
+    for c in found:
+        what = f"project {c['project']}'s root" if c["kind"] == "root" else f"repo {c['name']} of project {c['project']}"
+        print(f"clone    {c['shown']} ({what}: not on this machine)")
+    print(f"clones   {len(found)} checkout(s) of the registry not on this machine: brain check and sync set their "
+          "stores and links aside (docs/partial-machine.md); clone them beside the brain to read them here")
+    return 0
+
+
 def _names(d: dict) -> None:
     """Its label, aliases and fate (its lineage in a line), when it declares any (brain.projectids)."""
     for key in ("label", "aliases", "fate"):
@@ -68,6 +91,9 @@ def register(sub, ctx) -> None:
     pj = sub.add_parser("projects", help="the project registry resolved (every project, or --project's)")
     pj.add_argument("--keys", action="store_true", help="every key a project's entry may hold, and what it holds")
     pj.add_argument("--json", action="store_true", help="stable keys")
+    pj.add_argument("--absent", action="store_true", help="the checkouts this machine lacks: each project whose root "
+                                                          "and each repo whose checkout is not here, as the registry "
+                                                          "names them (relative to its folder)")
 
 
 run = cmd_projects

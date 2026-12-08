@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "403ddbed86212daf",
+   "digest": "dfa51a5e11b5347c",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -234,7 +234,7 @@
     "project": "",
     "project add": "--apply --dir --existing --floor --interactive --kind --no-notes --parent --profile --project --read --stage --store --team --template --title -i <name>",
     "project new": "--apply --floor --kind --lang --name --owner --personal-data --project --residency --stage --template --tool <dir>",
-    "projects": "--json --keys --project",
+    "projects": "--absent --json --keys --project",
     "public": "",
     "public deny": "",
     "public deny render": "--apply --extend --format --json --out --project",
