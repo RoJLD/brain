@@ -165,27 +165,33 @@ def words(got: dict, name: str, rx: re.Pattern = WORD, allowed: tuple = ()) -> l
     return out
 
 
-def item_filters(got: dict) -> dict:
-    """``brain items``' keyword arguments (brain.reads.items) and the limit, from the query's filters."""
+def _props(got: dict) -> dict:
+    """``prop``'s filters: key -> None (the key is set) or the text its value contains."""
     props = {}
     for p in got.get("prop") or []:
         key, sep, value = p.partition("=")
         if not WORD.match(key.strip()):
             raise ApiError(400, f"prop: {key!r} is not a prop's name")
         props[key.strip()] = value if sep else None
-    text = (got.get("text") or [""])[0].strip()
+    return props
+
+
+def _limit(got: dict) -> int:
     limit = (got.get("limit") or ["0"])[0].strip()
     if not limit.isdigit() or int(limit) > 100_000:
         raise ApiError(400, "limit is a whole number (0: all)")
-    wave = (got.get("wave") or [""])[0].strip()
-    repo = (got.get("repo") or [""])[0].strip()
-    for name, v in (("wave", wave), ("repo", repo)):
-        if v and not WORD.match(v):
-            raise ApiError(400, f"{name}: {v!r} is not one")
+    return int(limit)
+
+
+def item_filters(got: dict) -> dict:
+    """``brain items``' keyword arguments (brain.reads.items) and the limit, from the query's filters."""
+    text = (got.get("text") or [""])[0].strip()
+    wave = (words(got, "wave") or [""])[0]
+    repo = (words(got, "repo") or [""])[0]
     return {"statuses": words(got, "status", allowed=STATUSES) or None, "every": flag(got, "all"),
-            "priorities": words(got, "priority") or None, "repo": repo or None, "props": props or None,
+            "priorities": words(got, "priority") or None, "repo": repo or None, "props": _props(got) or None,
             "text": text or None, "types": words(got, "type") or None, "wave": wave,
-            "milestones": words(got, "milestone") or None, "limit": int(limit)}
+            "milestones": words(got, "milestone") or None, "limit": _limit(got)}
 
 
 # --- the projects: the registry, the personal sphere, the watched files -----------------------------------------------
@@ -412,30 +418,13 @@ class Reader:
         private = self.private_ids()
         if endpoint == "/v1/items/{id}" and nid in private:
             raise ApiError(404, f"no such node in {p.name}")
+        reads_of = {"/v1/items": lambda: _items(p, stores, got, private),
+                    "/v1/items/{id}": lambda: _item(p, stores, nid, private),
+                    "/v1/queue": lambda: queue.build(p, transcripts=False),
+                    "/v1/decisions/pending": lambda: decisions.pending(p, decisions.KINDS)}
         with reads.memoized(c.memo):
             try:
-                if endpoint == "/v1/items":
-                    f = item_filters(got)
-                    limit = f.pop("limit")
-                    rows: list = []
-                    for store in stores:
-                        rows += reads.items(p.root, store, **f)
-                    rows = [r for r in rows if r.get("id") not in private]   # a foreign node of the personal sphere
-                    data = rows[:limit] if limit else rows
-                elif endpoint == "/v1/items/{id}":
-                    try:
-                        detail, _ = reads.item(p.root, stores, nid, git=False)
-                    except reads.ReadError as exc:
-                        if "no such node" in str(exc):
-                            raise ApiError(404, f"no such node in {p.name}") from None   # the id not echoed
-                        raise
-                    if detail.get("id") in private:   # an alias that answered to a personal node
-                        raise ApiError(404, f"no such node in {p.name}")
-                    data = {**detail, "history": None}
-                elif endpoint == "/v1/queue":
-                    data = queue.build(p, transcripts=False)
-                else:
-                    data = decisions.pending(p, decisions.KINDS)
+                data = reads_of[endpoint]()
             except reads.ReadError as exc:
                 raise ApiError(500, str(exc), "read_failed") from None
         return _dump(envelope(scrub(data, private), p.name, c.newest))
@@ -480,6 +469,33 @@ class Reader:
                 except Exception:   # noqa: BLE001 - a request will say why
                     continue
         return made
+
+
+def _items(p, stores: list[Path], got: dict, private: set[str]) -> list[dict]:
+    """``brain items --json``'s rows of the project's stores, without a foreign node of the personal sphere."""
+    from . import reads
+    f = item_filters(got)
+    limit = f.pop("limit")
+    rows: list = []
+    for store in stores:
+        rows += reads.items(p.root, store, **f)
+    rows = [r for r in rows if r.get("id") not in private]
+    return rows[:limit] if limit else rows
+
+
+def _item(p, stores: list[Path], nid: str, private: set[str]) -> dict:
+    """``brain item show --json`` without its history; 404 for no node, or one of the personal sphere (an alias may
+    answer to one), the asked id never echoed."""
+    from . import reads
+    try:
+        detail, _ = reads.item(p.root, stores, nid, git=False)
+    except reads.ReadError as exc:
+        if "no such node" in str(exc):
+            raise ApiError(404, f"no such node in {p.name}") from None
+        raise
+    if detail.get("id") in private:
+        raise ApiError(404, f"no such node in {p.name}")
+    return {**detail, "history": None}
 
 
 def _names(value, ids: set[str]) -> bool:
