@@ -70,12 +70,12 @@ def _entries(texts: dict[Path, str], layer: str) -> list:
     return out
 
 
-def _tidy(lines: list[str]) -> str:
-    """A shared file once entries are taken out: a dated note with no edge under it any more goes (with the blank
-    line above it), runs of blank lines become one, and the trailing ones go."""
+def _tidy(lines: list[str], drop: set[int] = frozenset()) -> str:
+    """A shared file once entries are taken out: the lines at ``drop`` go (the dated notes whose edges all moved, with
+    the blank line above each), runs of blank lines become one, and the trailing ones go."""
     out: list[str] = []
     for i, line in enumerate(lines):
-        if _NOTE_RE.match(line) and not _EDGE_RE.match(lines[i + 1] if i + 1 < len(lines) else ""):
+        if i in drop:
             if out and not out[-1].strip():
                 out.pop()
             continue
@@ -161,18 +161,25 @@ def _plan_edges(store: Path, p: Plan, own: set[str], before: dict, after: dict, 
     kept: list[str] = []
     added: dict[Path, list[str]] = {}
     last_note: dict[Path, str] = {}
-    note = ""
+    drop: set[int] = set()   # the kept lines of the notes whose edges all moved
+    note, group = "", [-1, 0, 0]   # the note, and its group: [its line in kept, edges kept, edges moved]
+
+    def close_group() -> None:
+        if group[0] >= 0 and group[2] and not group[1]:
+            drop.add(group[0])
+
     for line in text.split("\n"):
-        if _NOTE_RE.match(line):
-            note = line
-        elif not line.strip() or line.startswith("#"):
-            note = ""   # a blank line or another comment ends the note's group
+        if _NOTE_RE.match(line) or not line.strip() or line.startswith("#"):
+            close_group()   # a note, a blank line or another comment ends the group before
+            note, group = (line, [len(kept), 0, 0]) if _NOTE_RE.match(line) else ("", [-1, 0, 0])
         edge = (_try_load(line) or [None])[0] if _EDGE_RE.match(line) else None
         src = str(edge.get("from")) if isinstance(edge, dict) else ""
         target = store / "edges" / f"{src}.yaml"
         if src not in own or (target.exists() and not graph.is_own_file(target, src)):
+            group[1] += 1 if _EDGE_RE.match(line) else 0
             kept.append(line)
             continue
+        group[2] += 1
         if target in before and _canon(edge) in {_canon(e) for e in (graph.load_yaml(before[target]) or [])}:
             p.edges_resumed += 1
             continue
@@ -186,8 +193,9 @@ def _plan_edges(store: Path, p: Plan, own: set[str], before: dict, after: dict, 
             last_note[target] = note
         lines.append(line)
         p.edges += 1
+    close_group()
     if p.edges or p.edges_resumed:
-        after[shared] = _tidy(kept)
+        after[shared] = _tidy(kept, drop)
         p.shared.append(shared)
     for target, lines in added.items():
         after[target] = "\n".join(lines) + "\n"

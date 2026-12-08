@@ -23,19 +23,25 @@ def _text(f):
 
 @pytest.fixture
 def busy(store):
-    """The work store with more edges: two writers' dated notes, a hand-written edge and a non-work source."""
+    """The work store with more edges: two writers' dated notes, a hand-written edge, a note over an edge that moves
+    and one that stays (its source a generated node), and a dated comment over the node file's items."""
     graph.add_item(store, "wi-three", "Third", after=["wi-one"], milestone="ms-x", today="2026-11-01")
     graph.link(store, "wi-two", "depends_on", "wi-one", today="2026-11-02")
     (store / "edges" / "work.yaml").write_text(_text(store / "edges" / "work.yaml")
-                                              + "\n# by hand\n- {from: ms-x, to: spec-x, type: specified_by}\n",
+                                              + "\n# by hand\n- {from: ms-x, to: spec-x, type: specified_by}\n"
+                                              + "\n# 2026-11-03: mixed\n- {from: wi-two, to: spec-x, type: about}\n"
+                                              + "- {from: adr-2026-10-30-x, to: wi-one, type: about}\n",
                                               encoding="utf-8")
+    nodes = store / "nodes" / "work.yaml"
+    nodes.write_text(_text(nodes).replace("# --- items ---", "# 2026-10-29: the first items\n# --- items ---"),
+                     encoding="utf-8")
     return store
 
 
 def test_split_moves_each_work_node_and_its_edges_and_the_graph_is_the_same(busy):
     before = _graph(busy)
     p = graphsplit.plan(busy)
-    assert p.nodes == 5 and p.edges == 5 and not p.kept
+    assert p.nodes == 5 and p.edges == 6 and not p.kept
     assert not (busy / "nodes" / "wi-one.yaml").exists()   # a plan writes nothing
     graphsplit.write(p)
     assert _graph(busy) == before
@@ -43,12 +49,17 @@ def test_split_moves_each_work_node_and_its_edges_and_the_graph_is_the_same(busy
                                                      "   title: \"First: with a colon, and a comma\",\n"
                                                      "   props: {priority: P0, theme: \"3.1\", idea: \"Ada, 2026-10-30\"}}\n")
     assert yaml.safe_load(_text(busy / "nodes" / "work.yaml")) is None   # only the comments are left
-    assert "# --- items ---" in _text(busy / "nodes" / "work.yaml")
+    assert "# 2026-10-29: the first items\n# --- items ---" in _text(busy / "nodes" / "work.yaml")   # kept
     assert _text(busy / "edges" / "wi-three.yaml") == ("# 2026-11-01: wi-three (brain item add)\n"
                                                        "- {from: wi-three, to: wi-one, type: depends_on}\n"
                                                        "- {from: wi-three, to: ms-x, type: part_of}\n")
     assert _text(busy / "edges" / "wi-one.yaml") == "- {from: wi-one, to: spec-x, type: specified_by}\n"
-    assert _text(busy / "edges" / "work.yaml") == "# Work edges\n\n# by hand\n"   # the notes left with no edge go
+    assert _text(busy / "edges" / "work.yaml") == ("# Work edges\n\n# by hand\n\n# 2026-11-03: mixed\n"
+                                                   "- {from: adr-2026-10-30-x, to: wi-one, type: about}\n")
+    # the notes left with no edge went; one over an edge that stays stays, and goes with the one that moved
+    assert _text(busy / "edges" / "wi-two.yaml") == ("# 2026-11-02: wi-two (brain item link)\n"
+                                                     "- {from: wi-two, to: wi-one, type: depends_on}\n\n"
+                                                     "# 2026-11-03: mixed\n- {from: wi-two, to: spec-x, type: about}\n")
     assert _text(busy / "nodes" / "_generated_decisions.yaml").startswith("- {id: adr-2026-10-30-x")   # untouched
     assert graphsplit.plan(busy).writes == {}   # a second run has nothing to do
 
@@ -145,7 +156,7 @@ def test_the_command_plans_then_writes(busy, capsys):
     assert not (busy / "nodes" / "wi-one.yaml").exists()
     assert cli.main(["--root", str(root), "graph", "split", "--store", str(busy), "--write", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["nodes"] == 5 and data["edges"] == 5 and data["written"] is True
+    assert data["nodes"] == 5 and data["edges"] == 6 and data["written"] is True
     assert data["shared"] == ["nodes/work.yaml", "edges/work.yaml"]
     assert (busy / "nodes" / "wi-one.yaml").exists()
     assert cli.main(["--root", str(root), "graph", "split", "--store", str(busy)]) == 0
