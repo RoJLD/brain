@@ -23,9 +23,10 @@ USAGE = """\
   brain projects clone [--apply] [--json]   the clone plan of this machine: each project's root and repo (or
                  --project's), resolved against the machine's repos root (config.json hosts.<machine>.repos_root,
                  else the folder the registry's checkout is in), here (left alone), to clone (its remote: the
-                 registry's origin with the folder's name) or skipped; --apply clones them, each a normal clone on
-                 its remote's default branch (exit 1 when one fails; 2 when the repos root is not usable or the
-                 registry's checkout is not in it)
+                 registry's origin with the folder's name) or skipped; production checkouts are not planned;
+                 --apply clones them, each a normal clone on its remote's default branch (exit 1 when one fails; 2
+                 when the repos root is not usable or there is no registry, and with --apply when the registry's
+                 checkout is not in the repos root)
 """
 
 
@@ -85,7 +86,8 @@ def _absent(args, root: Path) -> int:
         what = f"project {c['project']}'s root" if c["kind"] == "root" else f"repo {c['name']} of project {c['project']}"
         print(f"clone    {c['shown']} ({what}: not on this machine)")
     print(f"clones   {len(found)} checkout(s) of the registry not on this machine: brain check and sync set their "
-          "stores and links aside (docs/partial-machine.md); brain projects clone plans them, --apply clones them")
+          "stores and links aside (docs/partial-machine.md); brain projects clone plans the roots and repos "
+          "(not the production checkouts), --apply clones them")
     return 0
 
 
@@ -93,8 +95,11 @@ def _clone(args, root: Path) -> int:
     """The clone plan of this machine (brain.projectclone); --apply clones what it lists."""
     from .. import projectclone as pc
     one = getattr(args, "project_obj", None)
+    # --project moved root to the project's own folder, which may hold a projects.yaml and config.json of its own:
+    # the plan reads the registry the project came from, and its config
+    base = (one.registry_dir or root) if one else root
     try:
-        plan = pc.plan(root, one.name if one else None)
+        plan = pc.plan(base, one.name if one else None)
     except pc.RootError as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 2
@@ -161,7 +166,7 @@ def register(sub, ctx) -> None:
                                        "against its repos root; --apply clones what is not here")
     cl.add_argument("--apply", action="store_true", help="clone what the plan lists (git clone, a normal clone on "
                                                          "the remote's default branch)")
-    cl.add_argument("--json", action="store_true", help="stable keys: v, machine, repos_root, registry, origin, "
+    cl.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys: v, machine, repos_root, registry, origin, "
                                                         "misplaced, targets, counts, applied, results")
 
 

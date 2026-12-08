@@ -18,6 +18,7 @@ neither reports the absent projects as errors nor writes views that would drop w
 | `brain sync` (and `refresh`'s sync) | a store whose graph does not load because an edge names an id no store here holds has none of its graph's views rewritten (below) |
 | the links graph (`brain sync`) | a repo whose checkout is absent keeps its previous links (below) |
 | `brain projects --absent [--json]` | the checkouts this machine lacks: each project's root and each repo, relative to the registry's folder |
+| `brain projects clone [--apply] [--json]` | the clone plan against the machine's repos root, then the clones (below); a production checkout `--absent` lists is not planned |
 
 The registry's check (`brain check` in a brain's own root) says the cross-store edges whose end is an absent project's
 id in one `not on this machine` line rather than one warning per edge; the others are warned as before.

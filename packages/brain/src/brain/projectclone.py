@@ -49,7 +49,7 @@ TIMEOUT_S = 900
 HERE, CLONE, SKIPPED = "here", "clone", "skipped"
 TMP_PREFIX = ".brain-clone-"
 _ABSOLUTE = re.compile(r"^(~([/\\].*)?|/.*|[A-Za-z]:[/\\].*)$")
-_USERINFO = re.compile(r"(?<=//)[^/@\s]+@")
+_USERINFO = re.compile(r"(?<=//)[^/\s]*@")   # up to the last @ before the path: a raw @ in a password too
 _LAST = re.compile(r"^(?P<head>.*[/:\\])(?P<name>[^/:\\]+?)(?P<git>\.git)?[/\\]*$")
 
 
@@ -123,7 +123,8 @@ def repos_root(cfg_data: dict | None, me: str, registry_main: Path | None) -> Ro
     """This machine's repos root: declared, else the folder the registry's main checkout sits in."""
     value = declared_root(cfg_data, me)
     if value is not None:
-        return Root(Path(os.path.abspath(os.path.expanduser(value))), True, f"hosts.{me}.{KEY}")
+        # resolved as the registry's checkout is (a junction, a symlink or a subst drive reads as its target in both)
+        return Root(Path(os.path.expanduser(value)).resolve(), True, f"hosts.{me}.{KEY}")
     if registry_main is None:
         raise RootError(f"no registry found and no config.json hosts.{me}.{KEY}: nothing to resolve the paths against")
     return Root(registry_main.parent, False, "not declared: the folder the registry's checkout is in")
@@ -158,13 +159,18 @@ def _declared_paths(name: str, entry: dict, p: projects.Project) -> list[tuple[s
     for r in p.repos if isinstance(p.repos, list) else []:
         rel = r if isinstance(r, str) else r.get("path") if isinstance(r, dict) else None
         if isinstance(rel, str) and rel:
-            out.append(("repo", rel if os.path.isabs(os.path.expanduser(rel)) else f"{root}/{rel}"))
+            out.append(("repo", rel if _absolute(rel) else f"{root}/{rel}"))
     return out
 
 
+def _absolute(rel: str) -> bool:
+    """An absolute path on any machine's OS (``/srv/x``, ``D:/x``, ``~/x``), whatever this one is: never resolved
+    against the repos root (os.path.isabs reads ``/srv/x`` as relative on Windows from Python 3.13)."""
+    return bool(_ABSOLUTE.match(rel)) or os.path.isabs(os.path.expanduser(rel))
+
+
 def _target(project: str, kind: str, rel: str, plan: Plan, base: Path, registry_main: Path | None) -> Target:
-    raw = os.path.expanduser(rel)
-    if os.path.isabs(raw) or _ABSOLUTE.match(rel):
+    if _absolute(rel):
         return Target(project, kind, rel, "", SKIPPED, note="an absolute path: not resolved against the repos root")
     path = Path(os.path.normpath(base / rel))
     if not _inside(path, plan.root.path) or _norm(path) == _norm(plan.root.path):
@@ -236,7 +242,9 @@ def _rmtree(path: Path) -> None:
 
 
 def _clone(url: str, target: Path, runner) -> tuple[bool, str]:
-    """``url`` cloned to ``target``: into a temporary folder beside it, then renamed. (done, what to say)."""
+    """``url`` cloned to ``target``: into a temporary folder beside it, then renamed. (done, what to say). On a
+    failure the temporary folder goes, and so do the parent folders this call made (left empty)."""
+    made = [d for d in reversed(target.parents) if not d.exists()]   # the outermost first
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.parent / f"{TMP_PREFIX}{target.name}-{os.getpid()}"
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
@@ -244,28 +252,43 @@ def _clone(url: str, target: Path, runner) -> tuple[bool, str]:
         res = runner(["git", "clone", "--quiet", "--", url, str(tmp)], timeout=TIMEOUT_S, text=True,
                      encoding="utf-8", errors="replace", env=env, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
-        _rmtree(tmp)
-        return False, f"git clone did not finish: {type(exc).__name__}"
+        return _undo(tmp, made, f"git clone did not finish: {type(exc).__name__}")
     if res.returncode != 0:
-        _rmtree(tmp)
         lines = [ln.strip() for ln in redact(res.stderr or res.stdout or "").splitlines() if ln.strip()]
-        return False, f"git clone failed (exit {res.returncode}): {' / '.join(lines[-2:]) or 'no output'}"
+        return _undo(tmp, made, f"git clone failed (exit {res.returncode}): {' / '.join(lines[-2:]) or 'no output'}")
     try:
         os.replace(tmp, target)
     except OSError as exc:
-        _rmtree(tmp)
-        return False, f"cloned, but not moved into place ({type(exc).__name__}: {exc})"
+        return _undo(tmp, made, f"cloned, but not moved into place ({type(exc).__name__}: {exc})")
     return True, "cloned"
+
+
+def _undo(tmp: Path, made: list[Path], line: str) -> tuple[bool, str]:
+    """A failed clone's traces removed: its temporary folder, then the parents made for it, the innermost first."""
+    _rmtree(tmp)
+    for d in reversed(made):
+        try:
+            d.rmdir()   # only an empty one
+        except OSError:
+            break
+    return False, line
 
 
 def apply(p: Plan, runner=None) -> list[dict]:
     """Each ``clone`` target of ``p`` cloned, the shallowest first; [{rel, done, line}]. A target that is there by
-    then (it came with the repo it is nested in) is left alone."""
+    then (it came with the repo it is nested in) is left alone; one nested in a target whose clone failed is not
+    tried, so that no folder is made at the failed target (its parents would be, and the next plan would read it as
+    here)."""
     from .engineclone import bounded
     runner = runner or bounded
-    out = []
+    out, failed = [], []
     for t in sorted((t for t in p.targets if t.state == CLONE), key=lambda t: len(Path(t.path).parts)):
         target = Path(t.path)
+        outer = next((f for f in failed if _inside(target, Path(f.path))), None)
+        if outer is not None:
+            out.append({"rel": t.rel, "done": False, "line": f"not tried: inside {outer.rel}, whose clone failed"})
+            failed.append(t)
+            continue
         if target.exists():
             t.state, t.note = HERE, "came with the repo it is in"
             out.append({"rel": t.rel, "done": True, "line": t.note})
@@ -273,6 +296,8 @@ def apply(p: Plan, runner=None) -> list[dict]:
         done, line = _clone(t._url, target, runner)
         if done:
             t.state = HERE
+        else:
+            failed.append(t)
         out.append({"rel": t.rel, "done": done, "line": line})
     return out
 

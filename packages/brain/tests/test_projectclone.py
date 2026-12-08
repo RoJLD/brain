@@ -116,6 +116,14 @@ def test_a_siblings_remote_is_the_registrys_origin_with_its_folders_name(origin,
 def test_a_remotes_user_and_password_are_never_shown():
     assert pc.redact(f"{CREDS}/lab.git") == "https://github.example/o/lab.git"
     assert pc.redact("git@github.example:o/lab.git") == "git@github.example:o/lab.git"   # ssh's user is no secret
+    raw_at = "https://u:p@ss@github.example/o/lab.git"   # a raw @ in a password: all of it goes  # gitleaks:allow
+    assert pc.redact(raw_at) == "https://github.example/o/lab.git"
+
+
+@pytest.mark.parametrize("rel", ["/srv/x", "D:/x", "D:\\x", "~/x"])
+def test_an_absolute_path_on_any_os_is_never_resolved_against_the_root(rel):
+    assert pc._absolute(rel)   # /srv/x too on Windows, where os.path.isabs reads it as relative from Python 3.13
+    assert not pc._absolute("../x") and not pc._absolute("x/y")
 
 
 @pytest.mark.parametrize("value, ok", [
@@ -238,6 +246,74 @@ def test_a_repo_nested_in_another_comes_with_it(machine, monkeypatch):
     assert results[1]["line"] == "came with the repo it is in"
 
 
+def test_a_failed_outer_clone_leaves_no_folder_its_nested_repo_would_make(machine):
+    """The nested repo is not tried: its parents would be made at the failed target, which the next plan would read
+    as here (review finding 1)."""
+    (machine["reg"] / "projects.yaml").write_text("lab:\n  root: ../lab\n  repos: [., cells/one]\n", encoding="utf-8")
+    calls = []
+
+    def refused(argv, **kw):
+        calls.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 128, "", "fatal: repository not found\n")
+
+    results = pc.apply(pc.plan(None), runner=refused)
+    assert len(calls) == 1 and [r["done"] for r in results] == [False, False]
+    assert results[1]["line"] == "not tried: inside lab, whose clone failed"
+    assert not (machine["repos"] / "lab").exists()
+    assert _states(pc.plan(None))["lab"] == ("lab", "clone")
+
+
+def test_a_failed_clone_removes_the_parent_folders_it_made(machine):
+    (machine["reg"] / "projects.yaml").write_text("lab:\n  root: ../group/sub/lab\n", encoding="utf-8")
+    (machine["repos"] / "group").mkdir()   # there before: kept
+
+    def refused(argv, **kw):
+        return subprocess.CompletedProcess(argv, 128, "", "fatal: repository not found\n")
+
+    assert [r["done"] for r in pc.apply(pc.plan(None), runner=refused)] == [False]
+    assert (machine["repos"] / "group").is_dir() and not (machine["repos"] / "group" / "sub").exists()
+
+
+def test_project_reads_the_registry_it_came_from_not_the_projects_own(machine, monkeypatch, capsys):
+    """--project moves the root to the project's folder; one that holds a projects.yaml of its own is still planned
+    from the brain's registry (review finding 2)."""
+    lab = machine["repos"] / "lab"
+    lab.mkdir()
+    (lab / "projects.yaml").write_text("mine:\n  root: ../elsewhere\n", encoding="utf-8")
+    monkeypatch.delenv("BRAIN_PROJECTS")   # the registry found from --root, as on a machine
+    capsys.readouterr()
+    assert cli.main(["--root", str(machine["reg"]), "--project", "lab", "projects", "clone", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert Path(out["registry"]) == machine["reg"].resolve()
+    assert {t["rel"]: t["state"] for t in out["targets"]} == {"lab": "here", "engine": "clone"}
+
+
+def test_json_before_the_subcommand_is_kept_and_its_keys_are_stable(machine, capsys):
+    capsys.readouterr()
+    assert cli.main(["projects", "--json", "clone"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert sorted(out) == ["applied", "counts", "machine", "misplaced", "origin", "registry", "repos_root", "results",
+                           "targets", "v"]
+    assert out["v"] == 1 and out["machine"] == "box1" and out["applied"] is False and out["misplaced"] == ""
+    assert out["repos_root"] == {"path": machine["repos"].resolve().as_posix(), "declared": True,
+                                 "source": "hosts.box1.repos_root"}
+    assert out["counts"] == {"clone": 2, "here": 1, "skipped": 1}
+    assert sorted(out["targets"][0]) == ["kind", "note", "path", "project", "rel", "remote", "state"]
+
+
+def test_project_between_projects_and_clone_narrows_the_plan(machine, capsys):
+    capsys.readouterr()
+    assert cli.main(["projects", "--project", "lab", "clone", "--json"]) == 0
+    assert {t["project"] for t in json.loads(capsys.readouterr().out)["targets"]} == {"lab"}
+
+
+def test_a_home_relative_root_is_expanded(machine, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    plan = pc.plan(None, cfg_data={"hosts": {"box1": {"repos_root": "~/repos"}}})
+    assert plan.root.path == machine["repos"].resolve() and plan.misplaced == ""
+
+
 def test_an_undeclared_root_is_the_registrys_folder_and_the_plan_says_how_to_declare_it(machine, tmp_path,
                                                                                          monkeypatch, capsys):
     _config(tmp_path, monkeypatch, None)
@@ -315,7 +391,7 @@ def test_no_origin_is_said_and_skips_the_clone(machine):
 def test_the_absent_lists_last_line_names_the_clone_command(machine, capsys):
     capsys.readouterr()
     assert cli.main(["projects", "--absent"]) == 0
-    assert "brain projects clone plans them, --apply clones them" in capsys.readouterr().out
+    assert "brain projects clone plans the roots and repos (not the production checkouts)" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a drive letter: Windows only")
