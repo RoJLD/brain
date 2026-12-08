@@ -147,7 +147,9 @@ exception, carried like data (`brain.views.CARRIED`): the decision stubs, `notes
 `brain adr new` writes hand edges (`decided_by`) that name the new ADR's stub, so a PR that left it to the writer would
 merge a graph that does not load until the writer runs. `--unstage` leaves it staged, the gate asks to commit it as
 any change and never names it among the views a branch committed, a catch-up's `take_base` keeps the branch's (the
-merge's refresh holds both sides' stubs), and the answers lane commits it. Starting
+merge's refresh holds both sides' stubs), and the answers lane commits it. The price: two PRs that each add an ADR
+both append to that file, and GitHub, which runs no merge driver, shows the second one conflicting until it is caught
+up (`brain views --reset`, `git merge origin/<default>`, `brain refresh`, then commit the stub it rewrote). Starting
 the writer as a scheduled task or a service after every push to main is the owner's decision; nothing here does it.
 
 ## Written by the pinned engine only

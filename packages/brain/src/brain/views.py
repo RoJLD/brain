@@ -366,9 +366,12 @@ def status(root: Path, as_json: bool = False, out=None) -> int:
              f"place: {where.line(strict(root))}"]
     lines += [f"  {p}" + ("  (changed here" + (", staged" if p in data["staged"] else "") + ")"
                           if p in data["changed"] else "") for p in data["tracked"]]
-    if where.where == "branch" and data["staged"]:
-        lines.append(f"staged: {len(data['staged'])} view(s); brain views --unstage keeps them out of the commit "
+    out_of_it = [p for p in data["staged"] if not carried(p)]
+    if where.where == "branch" and out_of_it:
+        lines.append(f"staged: {len(out_of_it)} view(s); brain views --unstage keeps them out of the commit "
                      "(committing them is allowed too: the merge driver keeps one side)")
+    if where.where == "branch" and len(out_of_it) < len(data["staged"]):
+        lines.append("carried: the decision stubs staged stay in the commit, as data (the graph needs them to load)")
     if data["merge_marks"]:
         lines.append(f"merge driver: {len(data['merge_marks'])} kept from one side at the last merge "
                      f"({', '.join(data['merge_marks'])}): brain refresh, or {WRITER} on the default branch")
