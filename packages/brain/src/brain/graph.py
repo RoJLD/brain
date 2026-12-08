@@ -332,6 +332,21 @@ def _append_edges(store: Path, edges: list[dict], file: str, note: str) -> None:
     _write_checked(f, text + (block if text else block.lstrip("\n")), before + edges, nl)
 
 
+def _new_edges(store: Path, nid: str, wanted: list[tuple[str, str]], index: dict, foreign) -> list[dict]:
+    """The edges of a new node, from its (target, type) pairs: an empty target skipped, an alias resolved to its id,
+    an unknown target refused (GraphError); ``foreign``'s ids taken as they are."""
+    edges = []
+    for target, etype in wanted:
+        if not target:
+            continue
+        if target not in foreign:
+            target = canonical(store, target, index)
+        if target not in index and target not in foreign:
+            raise GraphError(f"{target}: unknown node (edge {etype} from {nid})")
+        edges.append({"from": nid, "to": target, "type": etype})
+    return edges
+
+
 def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", status: str = "todo",
              props: dict | None = None, spec: str = "", after: list[str] | None = None, milestone: str = "",
              adr: str = "", anchor: str = "", file: str = WORK_NODES, edges_file: str = WORK_EDGES,
@@ -359,16 +374,8 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
         node["props"] = props
     _check_status(store, node)
     _check_size(node)
-    edges = []
-    for target, etype in ([(spec, "specified_by")] + [(a, "depends_on") for a in after or []]
-                          + [(milestone, "part_of"), (adr, "decided_by")]):
-        if not target:
-            continue
-        if target not in foreign:
-            target = canonical(store, target, index)
-        if target not in index and target not in foreign:
-            raise GraphError(f"{target}: unknown node (edge {etype} from {nid})")
-        edges.append({"from": nid, "to": target, "type": etype})
+    edges = _new_edges(store, nid, [(spec, "specified_by")] + [(a, "depends_on") for a in after or []]
+                       + [(milestone, "part_of"), (adr, "decided_by")], index, foreign)
     text, nl = _read(f)
     f, text = _own_node_file(store, file, node_type, nid, index) or (f, text)   # a new own file: the shared nl
     f = _layer_ready(f)
