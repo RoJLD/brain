@@ -15,7 +15,8 @@ would no longer satisfy is a **narrowing**:
   changed; the subschemas are walked (``properties``, ``$defs``, ``items``, ``additionalProperties``, ``allOf``,
   ``then``, ``else``, ``contains``), a boolean one as ``{}`` (true) or nothing (false);
 - schema.yaml: a node type, an edge type or a status removed, a status of a type removed (``status_by_type``, or a
-  type given a list it had not), a prop newly required (``required_props``);
+  type given a list it had not), a prop newly required (``required_props``), an edge type's prop rule newly stated
+  (``edge_props``: a prop newly required, a value removed or values newly listed, a prop a value newly requires);
 - either: the file removed or renamed (its readers look it up by its path), or one that cannot be read or compared
   (never a crash).
 
@@ -274,11 +275,39 @@ def _required_props(old: dict, new: dict) -> list[str]:
             if t in known and _lost(props, rp0.get(t))]
 
 
+def _entry(rules, key: str) -> dict:
+    got = rules.get(key) if isinstance(rules, dict) else None
+    return got if isinstance(got, dict) else {}
+
+
+def _edge_props(old: dict, new: dict) -> list[str]:
+    """edge_props (the rules on an edge type's props) of an edge type the old schema had: a prop newly required, a
+    prop's values newly listed or one lost, a prop newly required by a value."""
+    ep0, ep1 = _maps(old, new, "edge_props")
+    out: list[str] = []
+    for et, r1 in ep1.items():
+        if et not in _list(old.get("edge_types")):
+            continue
+        r0 = ep0.get(et) if isinstance(ep0.get(et), dict) else {}
+        r1 = r1 if isinstance(r1, dict) else {}
+        lost = _lost(r1.get("required"), r0.get("required"))
+        out += [f"edge_props.{et}: {', '.join(lost)} newly required"] if lost else []
+        v0, v1 = _entry(r0, "values"), _entry(r1, "values")
+        out += [f"edge_props.{et}.values.{k}: " + (f"{', '.join(_lost(v0[k], v))} removed" if k in v0 else
+                                                   f"restricted to {', '.join(map(str, _list(v)))}")
+                for k, v in v1.items() if k not in v0 or _lost(v0[k], v)]
+        q0, q1 = _entry(r0, "required_if"), _entry(r1, "required_if")
+        out += [f"edge_props.{et}.required_if.{k}.{val}: {', '.join(_lost(need, _entry(q0, k).get(val)))} newly "
+                "required" for k, by in q1.items() for val, need in (by.items() if isinstance(by, dict) else ())
+                if _lost(need, _entry(q0, k).get(val))]
+    return out
+
+
 def store_narrowed(old: dict, new: dict) -> list[str]:
     """What a graph store's schema.yaml change refuses that the old one accepted."""
     out = [f"{key}: {', '.join(_lost(old.get(key), new.get(key)))} removed"
            for key in ("node_types", "edge_types", "statuses") if _lost(old.get(key), new.get(key))]
-    return out + _by_type(old, new) + _required_props(old, new)
+    return out + _by_type(old, new) + _required_props(old, new) + _edge_props(old, new)
 
 
 # --- one file, a change, the Compat: line ----------------------------------------------------------------------------

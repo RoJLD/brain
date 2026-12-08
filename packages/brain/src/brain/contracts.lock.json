@@ -448,11 +448,12 @@
    "where": "brain graph export --format jsonld's document (brain-graph-jsonld, its header's brain:v)"
   },
   "graph-layers": {
-   "digest": "e69658c67ef75af1",
+   "digest": "76ebc472dde24df4",
    "kind": "format",
    "schema": "",
    "surface": {
     "code": "v1 6fc25f19b3695d56",
+    "concept": "v1 5ca2e79f6b8d1af1",
     "data": "v1 0e2275f0a8214ed9",
     "decisions": "v2 57ea2bb4bfd5b2b8",
     "delivery": "v1 6755cce1639f247b",
