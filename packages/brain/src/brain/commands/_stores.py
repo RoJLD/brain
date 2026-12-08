@@ -19,7 +19,7 @@ from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisio
                 pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
                 render, scopes,
                 sizing, skew, specs,
-                stacks, tidy, tiers, vault, views, waves)
+                stacks, techgraph, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
 from ._common import _now, _on_main, _project, _queue_changed, _repos, _scope, _store_label
 from .features import _features_view
@@ -55,6 +55,27 @@ def _write_module_view(project: projects.Project, root: Path, store: Path) -> No
     view = _module_view(project, root, store)
     if modules.applies(store, root) and modules.write(root, store, _store_label(root, store), view):
         print(f"view: {view} written")
+
+
+def _tech_view(project: projects.Project, root: Path, store: Path) -> str:
+    """The technology rings view of ``store``, relative to ``root``: beside the store's other views (brain.techgraph,
+    wi-brain-tech-graph)."""
+    return _store_label(root, projects.views_dir(project, store) / techgraph.FILE)
+
+
+def _tech_warnings(project: projects.Project, root: Path, store: Path, stale: views.Stale) -> None:
+    """brain check: the rings view, when the store has the tech layer and the view is stale, joins ``stale``."""
+    if techgraph.applies(store):
+        view = _tech_view(project, root, store)
+        if techgraph.stale(root, store, _store_label(root, store), view):
+            stale.add(view, "brain sync (or brain tech rings --write)")
+
+
+def _write_tech_view(project: projects.Project, root: Path, store: Path) -> None:
+    if techgraph.applies(store):
+        view = _tech_view(project, root, store)
+        if techgraph.write(root, store, _store_label(root, store), view):
+            print(f"view: {view} written")
 
 
 def _reference_applies(project: projects.Project, root: Path, store: Path) -> bool:
@@ -207,6 +228,7 @@ def _store_checks(project: projects.Project, root: Path, store: Path, stale: vie
     rc = _task_checks(project, root, store) or rc
     for line in _module_warnings(project, root, store, stale):   # every open item has its module (wi-brain-module-map)
         print(f"warning: {line}")
+    _tech_warnings(project, root, store, stale)   # the technology rings (wi-brain-tech-graph)
     for line in _docs_checks(project, root, store, stale):   # the docs to re-read (wi-brain-docs-graph)
         print(f"warning: {line}")
     for r in specs.readiness(root, store):
@@ -303,6 +325,7 @@ def _sync_store(args, root: Path, store: Path) -> int:
         print(_shared_line(project))
         _write_module_view(project, root, store)
         _write_plan_view(project, root, store)
+        _write_tech_view(project, root, store)
         return graph.research_graph(root, store, *layout, "kanban", "--write")
     ddrs = _take_defaults(root)
     queued = []
@@ -375,6 +398,7 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
         return 1   # after the links: FEATURES.md shows them
     _write_module_view(project, root, store)
     _write_plan_view(project, root, store)
+    _write_tech_view(project, root, store)
     _write_docs_view(project, root, store)   # after the links graph: its Doc nodes and documented_in edges
     _write_reference(project, root, store)
     _write_readme(args, root)   # after FEATURES.md and the links graph: its recap and graph block read them
