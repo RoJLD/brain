@@ -2324,7 +2324,8 @@ def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
     st = sessions.state_of(node, {}, now)
     if st not in RC_FINISHED:
         return f"{target} is {st}, not finished"
-    blocking = [c["id"] for c in succession.children(target, index, meta, now) if c["verdict"] == "blocking"]
+    blocking = [c["id"] for c in succession.children(target, index, meta, now, waits=False)
+                if c["verdict"] == "blocking"]
     if blocking:
         return (f"{target} has {len(blocking)} child session(s) neither archived nor detached, which the archive would "
                 f"take with it or which still work: {', '.join(blocking[:5])}")
@@ -2354,6 +2355,87 @@ def archive_ask(why: str) -> dict:
               f"{why}. Without a card it passes only for {ARCHIVE_BOUND}.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
                                    "permissionDecisionReason": " ".join(reason.split("\n"))}}
+
+
+# The archive gate (wi-brain-archive-gate, opt-in: config.json guards.archive_waits): a session's archive by another
+# session is refused while the target waits on the owner, whoever calls and whatever the case: a question at the end
+# of its transcript with no answer from the owner since (brain.asks), a PR its app file holds neither merged nor closed,
+# a DDR it asked still pending (the registered projects' records/ddr). Off by default: a patch release never newly
+# refuses.
+WAITS_KEY = "archive_waits"
+WAITS_CHECK = "archive-waits"   # BRAIN_GUARD_ALLOW=owner:archive-waits lifts it, the owner's alone
+
+
+def archive_waits_on(cfg=None) -> bool:
+    """config.json's ``guards.archive_waits`` is true (off by default; an unreadable config.json leaves it off)."""
+    try:
+        cfg = cfg if cfg is not None else config.load()
+        section = cfg.get("guards")
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(section, dict) and section.get(WAITS_KEY) is True
+
+
+def _pending_ddrs_of(sid: str, host: str) -> list[str]:
+    """The DDRs the session (transcript ``sid`` or app id ``host``) asked that are still pending in the records of the
+    registered projects (``records/ddr``, what ``brain queue`` lists): a file is parsed only when its bytes name one
+    of the two ids."""
+    from . import projects
+    roots = {p.root for p in projects.load().values()}
+    found = (_pending_ddr(f, sid, host) for r in sorted(roots) for f in sorted((r / "records" / "ddr").glob("*.yaml")))
+    return sorted({i for i in found if i})
+
+
+def _pending_ddr(f, sid: str, host: str) -> str:
+    """The id of DDR file ``f`` when it is pending and was asked by ``sid`` or ``host``, else ''; parsed only when its
+    bytes name one of them."""
+    from yaml import YAMLError
+    from . import graph
+    keys = [k.encode("utf-8") for k in (sid, host) if k]
+    try:
+        if not any(k in f.read_bytes() for k in keys):
+            return ""
+        d = graph.load_yaml_file(f)
+    except (OSError, ValueError, YAMLError):
+        return ""
+    if not isinstance(d, dict) or d.get("status") != "pending":
+        return ""
+    asked = d.get("asked") if isinstance(d.get("asked"), dict) else {}
+    mine = (sid and asked.get("by") == sid) or (host and asked.get("host_id") == host)
+    return str(d.get("id") or f.stem) if mine else ""
+
+
+def archive_waits(payload: dict) -> str:
+    """What the session an archive_session call targets waits on from the owner, '' when nothing (or when the target
+    is no app id: the archive case says why). Read from the desktop app's own file, the session's transcript and the
+    registered projects' DDR records; none of them is a session-written cache."""
+    from . import asks, sessions
+    target = (payload.get("tool_input") or {}).get("session_id")
+    if not isinstance(target, str) or not sessions.HOST_RE.match(target.strip()):
+        return ""
+    target = target.strip()
+    owner = config.name_of()
+    sid, f = asks.of_host(target)
+    waits = []
+    ask = asks.pending(f) if f is not None else None
+    if ask:
+        what = {"wrap-up": "the question of its wrap-up", "question": "its question tool, still open",
+                "closing": "the question that ends its last message"}.get(ask["kind"], "its question")
+        waits.append(f"{what}, « {asks.cut(ask['text'], 200)} » ({ask['at'][:16].replace('T', ' ')} UTC), has no "
+                     f"answer from {owner} since")
+    work = sessions.app_work(target) or {"prs": []}
+    open_prs = [f"{r or '?'}#{n or '?'}" for r, n, s in work["prs"] if s not in PR_DONE]
+    if open_prs:
+        waits.append(f"its PR(s) {', '.join(open_prs[:5])} neither merged nor closed")
+    ddrs = _pending_ddrs_of(sid, target)
+    if ddrs:
+        waits.append(f"the DDR(s) it asked {', '.join(ddrs[:5])} still pending")
+    if not waits:
+        return ""
+    return (f"{target} waits on {owner}: " + "; ".join(waits) + f". Relay it to {owner} and archive once it is "
+            f"answered (an answer relayed by message clears its question at its next wrap-up), the PR merged or "
+            f"closed, the DDR answered (brain queue lists them); or {owner} archives it in the app, or lifts this "
+            f"check with {ALLOW_ENV}=owner:{WAITS_CHECK} (config.json guards.{WAITS_KEY} turns it off)")
 
 
 # A case of set_remote_control's three exceptions -> the catalogue's gesture whose level says who confirms it
@@ -5212,6 +5294,26 @@ def _judge(stdin=None, stdout=None) -> int:
                 case, rc_why, rc_level = None, "the session tree or the ledger could not be read", None
         is_archive, archive_case, archive_why = ARCHIVE_TOOL.match(str(payload.get("tool_name") or "")), None, ""
         arc_level = None
+        if is_archive and archive_waits_on():
+            try:
+                t = time.perf_counter()
+                waits = archive_waits(payload)
+                _step("archive-waits", t)
+            except Exception as exc:   # an error is no refusal: the archive case below still bounds the call
+                _log("owner", exc)
+                waits = ""
+            if waits and ("owner" in ok or f"owner:{WAITS_CHECK}" in ok):
+                _record(payload, "owner", WAITS_CHECK, "overridden", waits, case="waits")
+            elif waits:
+                reason = f"{config.claude(config.load())['plugin']} guard: archive_session refused: {waits}."
+                clock = getattr(_local, "clock", None)
+                if clock is not None:   # decided: a deadline passing during the ledger's write still refuses
+                    clock.refused = f"archive_session refused: {waits}"
+                try:   # a refusal the ledger does not take is still a refusal
+                    _record(payload, "owner", WAITS_CHECK, "denied", waits, case="waits")
+                except Exception as exc:  # noqa: BLE001
+                    _log("owner", exc)
+                return _emit(stdout, "deny", reason)
         if is_archive:
             _mark("archive")
             try:

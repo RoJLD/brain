@@ -366,3 +366,47 @@ def test_cli_queue(tmp_path, monkeypatch, store, capsys):
     assert cli.main(["queue", "--all", "--no-graph"]) == 0
     out = capsys.readouterr().out
     assert "all: 4 waiting on Ada in 1 of 1 group(s)" in out and out.count("a decision: brain decision") == 1
+
+
+# --- the sessions' unanswered questions (wi-brain-queue-session-asks) ---
+
+def _asking_transcript(tmp_path, monkeypatch, cwd, name="s2", ask="Je lance la v1 ?"):
+    cfg = tmp_path / "claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    d = cfg / "projects" / "p2"
+    d.mkdir(parents=True, exist_ok=True)
+    recs = [{"type": "user", "turnOrigin": "human", "timestamp": "2026-11-02T09:00:00Z", "cwd": cwd,
+             "message": {"content": "build it"}},
+            {"type": "assistant", "timestamp": "2026-11-02T10:00:00Z", "cwd": cwd, "message": {"content": [
+                {"type": "tool_use", "id": "w1", "name": "mcp__ccd_turn__wrap_up",
+                 "input": {"recap": "Designed.", "ask": ask}}]}}]
+    (d / f"{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+
+
+def test_a_sessions_unanswered_question_is_a_decision_until_done(tmp_path, store, monkeypatch):
+    root = _root(store)
+    _graph(store)
+    _asking_transcript(tmp_path, monkeypatch, str(root / ".claude" / "worktrees" / "one-a1b2c3"))
+    _asking_transcript(tmp_path, monkeypatch, str(tmp_path / "elsewhere"), name="s3", ask="Rotate the API key?")
+    proj = projects.for_root(root)
+    data = queue.collect([proj], today=TODAY, with_graph=False)
+    [e] = [e for e in data[0]["entries"] if e["source"] == "session"]
+    assert e["id"].startswith("ask-") and e["kind"] == "decision" and e["title"] == "Je lance la v1 ?"
+    assert e["unblocked"] == ["wi-one"] and e["sessions"] == ["s2"] and "brain queue done" in e["how"]
+    assert e["detail"] == "its wrap-up's question, live session s2"
+    [other] = [x for x in data[1]["entries"] if x["source"] == "session"]   # outside every project
+    assert data[1]["project"] == queue.OUTSIDE and other["kind"] == "action"   # a key: the owner's alone
+    assert any(e["id"] in line for line in queue.render(data[0]))
+    print(queue.done(root, e["id"], at="2026-11-02T12:00:00Z"))
+    again = queue.collect([proj], today=TODAY, with_graph=False)
+    assert e["id"] not in {x["id"] for x in again[0]["entries"]}
+
+
+def test_brain_next_names_the_sessions_waiting(tmp_path, monkeypatch):
+    from brain.commands import next as next_cmd
+    assert next_cmd.asks_lines([], "Ada") == []
+    rows = [{"id": "ask-1", "session": "s2abcdef", "at": "2026-11-02T10:00:00Z", "text": "Go?", "archived": True,
+             "title": "New app"}]
+    assert next_cmd.asks_lines(rows, "Ada") == [
+        "Sessions waiting on Ada's answer (1, last 7 d; brain queue lists them):",
+        "  ask-1 2026-11-02 New app (archived): Go?"]
