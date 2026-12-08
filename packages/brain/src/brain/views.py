@@ -611,14 +611,7 @@ class _Landing:
         if state != "MERGED" and now and not self.git(self.top, "merge-base", "--is-ancestor", head, now).returncode:
             state = "MERGED"   # gh cannot say, git can: the head is in the default branch
         if state != "MERGED":
-            if state == "OPEN" and now and now != tip and n < self.rounds:   # overtaken: never close what merged
-                self.run(["gh", "pr", "close", url, "--comment", f"{self.default} moved to {now[:8]} before this "
-                          "merged: written again from there (brain views --pr)."], self.top, NET_TIMEOUT)
-                self.git(self.top, "push", "-q", self.remote, "--delete", branch, timeout=NET_TIMEOUT)
-                self.log(f"views --pr: {self.default} moved to {now[:8]} before {url} merged: closed, written again")
-                return None
-            why = _why(m) if m.returncode else f"the PR reads {state or 'unreadable'}"
-            return self.end("opened", False, f"{url} not merged ({why}): left open, merge it the project's way")
+            return self.refused(n, url, branch, tip, now, state, _why(m) if m.returncode else "")
         self.git(self.top, "push", "-q", self.remote, "--delete", branch, timeout=NET_TIMEOUT)
         self.log(f"views --pr: {url} merged" + (f" ({oid[:8]})" if oid else ""))
         if not oid or not now or now == oid:
@@ -628,6 +621,18 @@ class _Landing:
                                              "may be stale; run brain views --pr again")
         self.log(f"views --pr: {self.default} moved to {now[:8]} meanwhile: written again from there")
         return None
+
+    def refused(self, n: int, url: str, branch: str, tip: str, now: str, state: str, why: str) -> Landed | None:
+        """A PR that did not merge: overtaken (open, the tip moved, a round left) closed for another round; else left
+        open, said."""
+        if state == "OPEN" and now and now != tip and n < self.rounds:   # overtaken: never close what merged
+            self.run(["gh", "pr", "close", url, "--comment", f"{self.default} moved to {now[:8]} before this merged: "
+                      "written again from there (brain views --pr)."], self.top, NET_TIMEOUT)
+            self.git(self.top, "push", "-q", self.remote, "--delete", branch, timeout=NET_TIMEOUT)
+            self.log(f"views --pr: {self.default} moved to {now[:8]} before {url} merged: closed, written again")
+            return None
+        why = why or f"the PR reads {state or 'unreadable'}"
+        return self.end("opened", False, f"{url} not merged ({why}): left open, merge it the project's way")
 
 
 def land(root: Path, write: Callable[[Path], int], *, merge: bool = True, rounds: int = ROUNDS,
