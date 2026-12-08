@@ -171,17 +171,21 @@ class _Reader:
         if owner_message(rec):
             self._set(None)
 
+    def _wrap(self, inp: dict, at: str) -> None:
+        """A wrap-up: its question (or its blocked recap) waits; without one, it clears only a relayed answer's turn."""
+        self.turn_wrap = True
+        ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
+        if ask or blocked:
+            self._set({"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked,
+                       "recap": cut(recap, 300)})
+        elif self.turn_origin in CLEARING_ORIGINS:
+            self._set(None)
+
     def _tool(self, b: dict, at: str) -> None:
         """A wrap-up or a question tool's call."""
         name, inp = str(b.get("name") or ""), b.get("input") if isinstance(b.get("input"), dict) else {}
         if name == WRAP_UP:
-            self.turn_wrap = True
-            ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
-            if ask or blocked:
-                self._set({"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked,
-                           "recap": cut(recap, 300)})
-            elif self.turn_origin in CLEARING_ORIGINS:
-                self._set(None)
+            self._wrap(inp, at)
         elif name in ASK_TOOLS:
             qs = inp.get("questions") if isinstance(inp.get("questions"), list) else []
             tid = str(b.get("id") or "")
