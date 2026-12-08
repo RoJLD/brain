@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "5944e7c71c2c56d9",
+   "digest": "960e3af69f634eb3",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -130,6 +130,7 @@
     "gate": "--base --fail-fast --json --logs --project --python --repo-dir --skip --store --strict -n",
     "graph": "",
     "graph export": "--ceiling --format --hops --out --project --select --store",
+    "graph split": "--json --project --store --write",
     "graphs": "--all --json --project",
     "handover": "",
     "handover check": "--id --json --project --successor",
