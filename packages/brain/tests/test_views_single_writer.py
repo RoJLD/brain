@@ -11,7 +11,7 @@ import pytest
 
 from brain import cli, views
 from conftest import git_init, run_git
-from test_views import KANBAN, _add_node, _git, brainrepo  # noqa: F401  (brainrepo: the fixture)
+from test_views import KANBAN, ROADMAP, _add_node, _git, brainrepo  # noqa: F401  (brainrepo: the fixture)
 
 
 def test_views_write_commits_next_time_what_a_run_whose_check_failed_wrote(brainrepo, make_repo, monkeypatch,
@@ -135,6 +135,9 @@ class GitHub:
         if sub == ["pr", "close"]:
             self.prs[url]["state"] = "CLOSED"
             return self._ok(cmd)
+        if sub == ["pr", "list"]:
+            return self._ok(cmd, json.dumps([{"url": u, "headRefName": p["branch"]} for u, p in self.prs.items()
+                                             if p["state"] == "OPEN"]))
         return subprocess.CompletedProcess(cmd, 1, "", "unknown gh call")
 
 
@@ -176,7 +179,7 @@ def test_land_writes_merges_and_cleans_up_then_finds_the_views_fresh(landing):
     lines = []
     landed = views.land(repo, _writer, run=gh, say=lines.append)
     assert landed.ok and landed.state == "merged" and landed.prs == ["https://github.com/acme/b/pull/1"]
-    assert gh.calls == [["repo", "view"], ["pr", "create"], ["pr", "merge"], ["pr", "view"]]
+    assert gh.calls == [["repo", "view"], ["pr", "list"], ["pr", "create"], ["pr", "merge"], ["pr", "view"]]
     assert "wi-b" in _origin_file(bare, KANBAN)
     log = subprocess.run(["git", "--git-dir", str(bare), "log", "-1", "--format=%s", "main"], capture_output=True,
                          text=True, check=True).stdout
@@ -228,6 +231,29 @@ def test_land_no_merge_opens_the_pr_only(landing):
     landed = views.land(repo, _writer, merge=False, run=gh, say=lambda line: None)
     assert landed.ok and landed.state == "opened" and "left open (--no-merge)" in landed.detail
     assert ["pr", "merge"] not in gh.calls and ["repo", "view"] not in gh.calls and _origin_main(bare) == tip
+
+
+def test_land_names_an_earlier_views_pr_left_open(landing):
+    repo, bare = landing
+    _another_merge(repo, "wi-b")()
+    gh = GitHub(bare)
+    first = views.land(repo, _writer, merge=False, run=gh, say=lambda line: None)
+    _another_merge(repo, "wi-c")()
+    lines = []
+    second = views.land(repo, _writer, run=gh, say=lines.append, rounds=0)   # rounds 0 counts as 1
+    assert second.ok and second.state == "merged" and "wi-c" in _origin_file(bare, KANBAN)
+    assert f"views --pr: {first.prs[0]} is an earlier views PR still open: close it" in lines[0]
+
+
+def test_take_base_leaves_a_view_the_branch_retired(brainrepo, make_repo):
+    run_git(brainrepo, "checkout", "-q", "-b", "feat")
+    run_git(brainrepo, "rm", "-q", ROADMAP)
+    run_git(brainrepo, "commit", "-qm", "retire the roadmap view")
+    run_git(brainrepo, "checkout", "-q", "main")
+    make_repo.commit(brainrepo, {"README.md": "# b, moved\n"}, msg="main moved")
+    run_git(brainrepo, "checkout", "-q", "feat")
+    _git(brainrepo, "merge", "--no-ff", "--no-commit", "main")
+    assert ROADMAP not in views.take_base(brainrepo, "main") and not (brainrepo / ROADMAP).exists()
 
 
 def test_land_a_failed_writer_opens_nothing(landing):

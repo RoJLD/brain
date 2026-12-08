@@ -243,9 +243,14 @@ def take_base(root: Path, base: str) -> list[str]:
     """In a merge of ``base`` into a branch, not committed yet: every view the merge or a refresh changed put back as
     ``base`` has it, in the index and the working tree, so that the merge commit carries no view of its own: the PR's
     diff against ``base`` holds none, and the views stay the one writer's. A view ``base`` does not hold (new on the
-    branch) is left as it is. The views put back."""
+    branch) is left as it is, and so is one the branch deleted (gone from its HEAD and the working tree: a retired
+    view). The views put back."""
     views = sorted(set(touched(root)) | set(staged(root)) | set(_views_of(root, _paths(_git(
         root, "diff", "--name-only", "--relative", "-z", base, "--")))))
+    if not views:
+        return []
+    ours = set(_paths(_git(root, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *views)))
+    views = [v for v in views if v in ours or (root / v).exists()]
     if not views:
         return []
     there = sorted(set(_paths(_git(root, "ls-tree", "-r", "--name-only", "-z", base, "--", *views))))
@@ -446,6 +451,17 @@ def _read_back(run: Call, url: str, top: Path) -> tuple[str, str]:
     return str(data.get("state") or ""), oid if len(oid) == 40 else ""
 
 
+def _open_views_prs(run: Call, top: Path) -> list[str]:
+    """The open PRs from a ``chore/views-`` branch (an earlier run's, left open), as gh lists them; [] when it cannot."""
+    p = run(["gh", "pr", "list", "--state", "open", "--json", "url,headRefName"], top, NET_TIMEOUT)
+    try:
+        rows = json.loads(p.stdout) if p.returncode == 0 else []
+    except ValueError:
+        return []
+    return [str(r.get("url")) for r in rows if isinstance(rows, list) and isinstance(r, dict)
+            and str(r.get("headRefName") or "").startswith(BRANCH)] if isinstance(rows, list) else []
+
+
 def _worktree(run: Call, top: Path, branch: str, ref: str) -> Path | str:
     """A worktree of ``top`` on a new ``branch`` at ``ref``, in the system's temporary folder (no checkout hook run);
     git's refusal as a string."""
@@ -480,6 +496,7 @@ def land(root: Path, write: Callable[[Path], int], *, merge: bool = True, rounds
     meanwhile: written again too, at most ``rounds`` rounds in all. The worktree and its local branch are removed
     whatever happens; the PR's branch once merged or closed. Never a push to the default branch itself."""
     out = Landed()
+    rounds = max(1, rounds)
 
     def log(line: str) -> None:
         out.lines.append(line)
@@ -504,7 +521,9 @@ def land(root: Path, write: Callable[[Path], int], *, merge: bool = True, rounds
     if git(top, "remote", "get-url", remote).returncode:
         return end("failed", False, f"no remote {remote}: the views PR needs one")
     method = _method(run, top) if merge else ""
-    for n in range(1, max(1, rounds) + 1):
+    for url in _open_views_prs(run, top):   # an earlier run's PR left open: named, never merged over
+        log(f"views --pr: {url} is an earlier views PR still open: close it (this run writes from the tip)")
+    for n in range(1, rounds + 1):
         f = git(top, "fetch", "-q", remote, default, timeout=NET_TIMEOUT)
         if f.returncode:
             return end("failed", False, f"git fetch {remote} {default}: {_why(f)}")

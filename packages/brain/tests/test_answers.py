@@ -641,6 +641,27 @@ def test_captured_records_in_the_asking_branch_when_only_it_holds_the_ddrs(origi
     assert run_git(wt, "show", "--name-only", "--format=", "HEAD").split() == [f"records/ddr/{new}.yaml"]
     assert "notes/decision_queue.md" in run_git(wt, "status", "--porcelain")   # refreshed, left out of the commit
     answers._refuse_dirty(wt, "feat/asking")   # a view the refresh left is no change of the session's own
+    run_git(wt, "mv", f"records/ddr/{new}.yaml", "records/ddr/renamed.yaml")   # a rename: both its paths read
+    with pytest.raises(answers.AnswersError, match="holds uncommitted changes"):
+        answers._refuse_dirty(wt, "feat/asking")
+
+
+def test_captured_stays_recorded_when_the_views_writer_breaks(origin, monkeypatch, brain_home):
+    """The answers' PR merged, then brain views --pr raises: the answers stay recorded, the failure said."""
+    root, bare = origin
+    (b,) = _batches(root)
+    lone = next(q for q in b["questions"] if q["header"] == "Lone")
+    _hook(b["questions"], {lone["question"]: "Yes (Recommandé)"})
+    monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+
+    def broken(root):
+        raise OSError("no room left for the views worktree")
+    monkeypatch.setattr(answers, "land_views", broken)
+    out = answers.record_captured(_project(root), answers.unrecorded("s-1", "demo"), owner="Ada", session="s-1",
+                                  wait=0, at=AT)
+    assert out["merged"] and out["views"]["ok"] is False and "no room left" in out["views"]["detail"]
+    assert "views: failed (OSError: no room left" in " ".join(out["log"])
 
 
 def test_a_mixed_batch_goes_where_each_ddr_lives_in_one_run(origin, monkeypatch, capsys, brain_home, tmp_path):

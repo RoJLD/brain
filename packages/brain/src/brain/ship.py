@@ -973,8 +973,10 @@ class Merger:
             if not (top / "notes" / "graph" / "schema.yaml").is_file():
                 continue
             r = self.runner(self._brain("--root", str(top), "views", "--pr", "--json"), top, VIEWS_TIMEOUT)
-            try:   # --json: stdout holds the JSON alone (the writer's lines go to stderr)
-                data = json.loads(r.out) if r.out.strip() else {}
+            out = r.out.strip()   # --json: the JSON last (the writer's lines go to stderr; a stray line is skipped)
+            at = out.rfind("\n{")
+            try:
+                data = json.loads(out[at + 1:] if at >= 0 else out) if out else {}
             except ValueError:
                 data = {}
             data = data if isinstance(data, dict) else {}

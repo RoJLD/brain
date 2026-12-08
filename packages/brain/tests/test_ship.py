@@ -436,6 +436,14 @@ def test_views_not_written_by_the_merger_fail_its_run(tmp_path, answer):
     assert rep.done[0]["status"] == "merged" and not rep.ok and rep.views[0]["ok"] is False
 
 
+def test_a_stray_line_before_the_views_json_is_skipped(tmp_path):
+    landed = json.dumps({"state": "fresh", "ok": True, "detail": "", "prs": []}, indent=1)
+    hub, fake = _setup(tmp_path, 7, rules=[(r"views --pr --json", ship.Result(0, "warning: {a stray}\n" + landed))])
+    _store_at(tmp_path / "acme-lab")
+    rep = _merger(fake).run()
+    assert rep.ok and rep.views[0]["ok"] and rep.views[0]["state"] == "fresh"
+
+
 def test_no_views_written_when_nothing_merged(tmp_path):
     hub, fake = _setup(tmp_path, 7)
     _store_at(tmp_path / "acme-lab")

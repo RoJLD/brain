@@ -627,7 +627,11 @@ def _record_from_main(root: Path, caps: list[dict], out: _Batch, *, owner: str, 
     if merged:
         _git(root, "worktree", "remove", "--force", str(worktree), check=False)
         _git(root, "branch", "-D", branch, check=False)
-        landed = land_views(root)   # the PR carried no view: the one writer writes the default branch's now
+        try:   # the PR carried no view: the one writer writes the default branch's now; the answers stay recorded
+            landed = land_views(root)
+        except Exception as exc:
+            landed = {"state": "failed", "ok": False, "detail": f"{type(exc).__name__}: {exc} (brain views --pr)",
+                      "prs": []}
         log.append(f"views: {landed.get('state') or '?'}" + (f" ({landed['detail']})" if landed.get("detail") else ""))
     out.pr = {"pr": url, "branch": branch, "worktree": str(worktree), "recorded": [c["ddr"] for c in written],
               "merged": merged, "log": log, "views": landed}
@@ -691,8 +695,13 @@ def _not_pending(c: dict, ddr: dict, again: bool, out: _Batch) -> bool:
 def _refuse_dirty(top: Path, branch: str) -> None:
     """Refused when ``top`` holds a change of its own; the generated views a refresh left in the working tree (an
     earlier answers' commit kept them out) are not one."""
-    lines = _git(top, "status", "--porcelain", "-z").stdout.split("\0")
-    paths = [ln[3:] for ln in lines if len(ln) > 3]
+    fields = iter(_git(top, "status", "--porcelain", "-z").stdout.split("\0"))
+    paths = []
+    for entry in fields:
+        if len(entry) > 3:
+            paths.append(entry[3:])
+            if entry[0] in "RC":   # a rename or a copy: its original path follows, with no status
+                paths.append(next(fields, ""))
     views = set(_views()._views_of(top, paths))
     if [p for p in paths if p not in views]:
         raise AnswersError(f"{top} ({branch}) holds uncommitted changes: commit them first, so that the answers' "
