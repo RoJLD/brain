@@ -860,6 +860,9 @@ brain decision premises NODE [--json]          # what NODE rests on, what would 
 brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
                                                # generated, last commit), the catalogue's layers it lacks, the code
                                                # index, docgraph documents, the source files (docs/graphs.md)
+brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
+                                               # the store as one JSON-LD document (docs/graph-export.md): local
+                                               # context, schema.org, SKOS, PROV-O; private stores at most
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
 ```
