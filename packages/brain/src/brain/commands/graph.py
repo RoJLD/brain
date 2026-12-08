@@ -10,8 +10,8 @@ from pathlib import Path
 from .. import __version__, config, jsonld, stateio
 from ._common import _project, _store, _store_label
 
-ORDER = 193   # its place in brain --help's list of commands (brain.commands), before brain graphs
-USAGE_ORDER = 223   # its usage lines' place in brain --help's epilog, before brain graphs
+ORDER = 195   # its place in brain --help's list of commands (brain.commands), after brain graphs and workspace
+USAGE_ORDER = 225   # its usage lines' place in brain --help's epilog, after brain graphs and workspace
 USAGE = """\
   brain graph export --format jsonld [--store S] [--select TERM...] [--hops N] [--out FILE] [--ceiling public|private]
                  the store as one JSON-LD document (brain-graph-jsonld v 1, docs/graph-export.md), the standard
