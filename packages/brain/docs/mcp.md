@@ -183,6 +183,7 @@ token; its container runs as a user that is not root.
 | Service | Loopback | Token |
 |---|---|---|
 | `brain mcp serve --http` | always (it refuses another address) | always |
+| `brain serve` (the read API, [serve.md](serve.md)) | always (it refuses another address) | always, but `/v1/health` |
 | the collector (`otel-collector` of the sovereign bundle) | its ports published on 127.0.0.1 (`brain bundle plan` refuses another) | opt-in: `config.json` `"ipc": {"require_token": ["otel-collector"]}`, then `brain bundle apply` |
 | the other sovereign components (Prometheus, Loki, Grafana, Qdrant) | published on 127.0.0.1 | Grafana its own login; the others none |
 | GitNexus (the code index) | its port on loopback | none: GitNexus has no authentication of its own |

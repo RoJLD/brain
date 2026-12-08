@@ -1,0 +1,305 @@
+"""brain.readapi, ``brain serve``: the brain's resident read API on loopback, brain-api/v1 (wi-brain-api-serve,
+spec-brain-frontend §2): its answers are the commands' own --json documents in an envelope, its checks refuse a
+foreign Host, Origin or Sec-Fetch-Site, a missing token and any method but GET and HEAD, the personal sphere is
+refused and never leaks, and each project's graph is loaded once and read again when its files change."""
+
+import http.client
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from brain import cli, contracts, graph, ipcauth, ipchealth, readapi, reads, schema
+
+FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "brain-api" / "v1"
+SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"   # a key's shape, never a real one
+LIFE_ITEM = "wi-life-secret-plan"
+LIFE_TITLE = "Plan the private trip"
+
+
+@pytest.fixture
+def brain(tmp_path, monkeypatch, store):
+    """A registry of three projects: alpha (the server's own, the store fixture's root), life (under the scope tree's
+    sphere personal) and vault (a class floor of confidential), each with a store."""
+    root = store.parent.parent
+    for name in ("life", "vault"):
+        shutil.copytree(store, tmp_path / name / "notes" / "graph")
+    with open(tmp_path / "life" / "notes" / "graph" / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write(f"- {{id: {LIFE_ITEM}, type: WorkItem, status: todo, title: \"{LIFE_TITLE}\"}}\n")
+    (root / "config.json").write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}}), encoding="utf-8")
+    (root / "projects.yaml").write_text(
+        "alpha: {root: ., title: The alpha project}\n"
+        f"life: {{root: ../life, title: \"{LIFE_TITLE} and more\", parent: personal}}\n"
+        "vault: {root: ../vault, title: The vault, classes: {floor: confidential}}\n", encoding="utf-8")
+    (root / "scopes.yaml").write_text("v: 1\nscopes:\n  personal: {type: sphere, title: Personal}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(root / "config.json"))
+    monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+    monkeypatch.delenv("BRAIN_SCOPES", raising=False)
+    monkeypatch.setattr(graph, "research_graph_json", lambda *a: None)   # research_graph pending: not this test's
+    monkeypatch.chdir(root)
+    return root
+
+
+@pytest.fixture
+def httpd(brain):
+    ipcauth.init()
+    httpd = readapi.make(brain, "127.0.0.1", 0)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    yield httpd
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _get(httpd, path, headers=None, method="GET", body=None):
+    """(status, the parsed body or None, headers) of one request, with the machine's token unless told otherwise."""
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=60)
+    h = {"Authorization": f"Bearer {ipcauth.read()}", **(headers or {})}
+    conn.request(method, path, body=body, headers={k: v for k, v in h.items() if v is not None})
+    r = conn.getresponse()
+    raw = r.read()
+    out = r.status, (json.loads(raw) if raw else None), {k.lower(): v for k, v in r.getheaders()}
+    conn.close()
+    return out
+
+
+def _valid(doc):
+    assert schema.validate("brain-api", doc, schema.STRICT) == ([], []), doc
+
+
+# --- the answers: the commands' own documents in the envelope ---------------------------------------------------------
+
+def test_items_are_brain_items_rows_in_the_envelope(httpd, brain, store):
+    status, doc, headers = _get(httpd, "/v1/items")
+    assert status == 200 and headers["content-type"].startswith("application/json")
+    _valid(doc)
+    assert doc["v"] == "brain-api/v1" and doc["project"] == "alpha"
+    assert doc["source_mtime"] and doc["generated_at"]
+    assert doc["data"] == json.loads(json.dumps(reads.items(brain, store), default=str))   # brain items --json's rows
+    assert [r["id"] for r in doc["data"]] == ["wi-two", "wi-one"]   # doing first, as the command
+    assert [r["id"] for r in _get(httpd, "/v1/items?priority=P0")[1]["data"]] == ["wi-one"]
+    assert [r["id"] for r in _get(httpd, "/v1/items?status=doing&status=todo&limit=1")[1]["data"]] == ["wi-two"]
+    assert _get(httpd, "/v1/items?status=done")[1]["data"] == []
+    assert [r["id"] for r in _get(httpd, "/v1/items?prop=idea=Ada")[1]["data"]] == ["wi-one"]
+    assert [r["id"] for r in _get(httpd, "/v1/items?text=second&all=1")[1]["data"]] == ["wi-two"]
+    assert _get(httpd, "/v1/items?project=alpha")[1]["project"] == "alpha"
+
+
+def test_one_item_is_item_show_without_its_history(httpd, brain, store):
+    status, doc, _ = _get(httpd, "/v1/items/wi-one")
+    assert status == 200 and doc["project"] == "alpha"
+    _valid(doc)
+    assert doc["data"]["history"] is None
+    detail, _ = reads.item(brain, [store], "wi-one", git=False)
+    assert doc["data"]["decisions"] == json.loads(json.dumps(detail["decisions"], default=str))
+    status, doc, _ = _get(httpd, "/v1/items/wi-nope")
+    assert status == 404 and doc["error"]["code"] == "not_found"
+    _valid(doc)
+
+
+def test_the_queue_and_the_pending_decisions_are_their_commands_documents(httpd):
+    status, doc, _ = _get(httpd, "/v1/queue")
+    assert status == 200 and doc["project"] == "alpha"
+    assert schema.validate("queue", doc["data"], schema.STRICT) == ([], [])   # brain queue --json v1
+    assert doc["data"]["project"] == "alpha"
+    status, doc, _ = _get(httpd, "/v1/decisions/pending")
+    assert status == 200 and doc["data"]["project"] == "alpha" and "pending" in doc["data"]
+
+
+def test_health_needs_no_token_and_says_whether_a_graph_is_loaded(httpd):
+    status, doc, _ = _get(httpd, "/v1/health", {"Authorization": None})
+    assert status == 200 and doc["project"] is None and doc["source_mtime"] is None
+    assert doc["data"]["api"] == "brain-api/v1" and doc["data"]["graph_loaded"] is False
+    _get(httpd, "/v1/items")
+    assert _get(httpd, "/v1/health")[1]["data"]["graph_loaded"] is True
+    head = _get(httpd, "/v1/health", method="HEAD")
+    assert head[0] == 200 and head[1] is None and int(head[2]["content-length"]) > 0
+
+
+# --- the checks -------------------------------------------------------------------------------------------------------
+
+def test_the_token_is_required_everywhere_but_health(httpd):
+    for path in ("/v1/projects", "/v1/items", "/v1/items/wi-one", "/v1/queue", "/v1/decisions/pending"):
+        status, doc, headers = _get(httpd, path, {"Authorization": None})
+        assert status == 401 and doc["error"]["code"] == "unauthorized" and "data" not in doc, path
+        assert headers["www-authenticate"].startswith("Bearer")
+    assert _get(httpd, "/v1/items", {"Authorization": "Bearer " + "x" * 43})[0] == 401
+    assert _get(httpd, "/v1/items", {"Authorization": f"Basic {ipcauth.read()}"})[0] == 401
+
+
+def test_a_foreign_host_origin_or_site_is_refused_before_anything_is_read(httpd, monkeypatch):
+    monkeypatch.setattr(readapi.Reader, "answer", lambda *a: pytest.fail("read for a refused request"))
+    for headers in ({"Host": "evil.example:8792"}, {"Origin": "http://evil.example"}, {"Origin": "null"},
+                    {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}):
+        status, doc, _ = _get(httpd, "/v1/health", headers)
+        assert status == 403 and doc["error"]["code"] == "forbidden", headers
+
+
+def test_a_loopback_origin_and_a_same_origin_fetch_are_served(httpd):
+    for headers in ({"Origin": "http://localhost:3000"}, {"Origin": "http://127.0.0.1:5173"},
+                    {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "none"}, {"Host": "localhost:1"}):
+        assert _get(httpd, "/v1/items", headers)[0] == 200, headers
+
+
+def test_read_only_no_cors_and_a_strict_query(httpd):
+    for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS"):
+        status, doc, headers = _get(httpd, "/v1/items", method=method, body=b"{}" if method != "OPTIONS" else None)
+        assert status == 405 and headers["allow"] == "GET, HEAD" and doc["error"]["code"] == "method_not_allowed"
+        assert not any(k.startswith("access-control-") for k in headers), method
+    status, _, headers = _get(httpd, "/v1/items", {"Origin": "http://localhost:3000"})
+    assert status == 200 and not any(k.startswith("access-control-") for k in headers)
+    assert headers["cache-control"] == "no-store" and headers["x-content-type-options"] == "nosniff"
+    for path in ("/v1/other", "/v2/items", "/v1/items/a%2Fb", "/v1/items/a/b", "/v1/items/..", "/mcp"):
+        assert _get(httpd, path)[0] == 404, path
+    for path in ("/v1/items?foo=1", "/v1/items?text=a&text=b", "/v1/items?status=nope", "/v1/items?all=maybe",
+                 "/v1/items?limit=-1", "/v1/queue?status=todo", "/v1/items?project=../x", "/v1/items?prop=a%20b",
+                 "/v1/items?" + "x" * (readapi.MAX_QUERY + 1)):
+        status, doc, _ = _get(httpd, path)
+        assert status == 400 and doc["error"]["code"] == "bad_request", path
+    assert _get(httpd, "/v1/items?project=nowhere")[0] == 404
+    with socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=30) as sock:   # said, not sent
+        sock.sendall(f"GET /v1/items HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {ipcauth.read()}\r\n"
+                     f"Content-Length: {readapi.MAX_BODY + 1}\r\n\r\n".encode())
+        assert sock.recv(100).startswith(b"HTTP/1.1 413 ")
+
+
+def test_it_binds_loopback_only_and_never_without_a_token(brain):
+    with pytest.raises(ipcauth.TokenError, match="brain ipc token --init"):
+        readapi.make(brain, "127.0.0.1", 0)
+    ipcauth.init()
+    for host in ("0.0.0.0", "192.168.1.10", "::", "example.com"):
+        with pytest.raises(ValueError, match="loopback address only"):
+            readapi.make(brain, host, 0)
+    assert cli.main(["serve", "--host", "0.0.0.0"]) == 2
+
+
+def test_a_rotated_token_revokes_the_old_one_without_a_restart(httpd):
+    old = ipcauth.read()
+    ipcauth.token_file().unlink()
+    assert _get(httpd, "/v1/items", {"Authorization": f"Bearer {old}"})[0] == 401
+    ipcauth.init()
+    assert ipcauth.read() != old
+    assert _get(httpd, "/v1/items", {"Authorization": f"Bearer {old}"})[0] == 401
+    assert _get(httpd, "/v1/items")[0] == 200
+
+
+def test_every_answer_passes_the_secret_scan(httpd, store):
+    with open(store / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write(f"- {{id: wi-leak, type: WorkItem, status: todo, title: \"Leak\", props: {{note: \"{SECRET}\"}}}}\n")
+    status, doc, _ = _get(httpd, "/v1/items/wi-leak")   # item show carries the props
+    assert status == 200 and SECRET not in json.dumps(doc) and doc["redacted"] >= 1
+    assert doc["data"]["id"] == "wi-leak"
+    _valid(doc)
+
+
+# --- the personal sphere (FE-3: structure only, refused until its view lands) -----------------------------------------
+
+def test_a_project_of_the_personal_sphere_or_a_confidential_floor_is_refused(httpd):
+    for project in ("life", "vault"):
+        for path in ("/v1/items", "/v1/items/wi-one", "/v1/queue", "/v1/decisions/pending"):
+            status, doc, _ = _get(httpd, f"{path}?project={project}")
+            assert status == 403 and doc["error"]["code"] == "personal_sphere", (project, path)
+            _valid(doc)
+
+
+def test_nothing_of_the_personal_sphere_crosses_the_api(httpd):
+    """FE-3: no title, text or id of a personal project's content in any answer, the lists of every project included;
+    the registry shows the project's id and its mark only."""
+    bodies = []
+    for path in ("/v1/health", "/v1/projects", "/v1/items", "/v1/items?all=1", "/v1/queue", "/v1/queue?all=1",
+                 "/v1/decisions/pending", "/v1/decisions/pending?all=1", "/v1/items?project=life",
+                 f"/v1/items/{LIFE_ITEM}?project=life", f"/v1/items/{LIFE_ITEM}"):
+        status, doc, _ = _get(httpd, path)
+        bodies.append(json.dumps(doc))
+    text = "\n".join(bodies)
+    assert LIFE_ITEM not in text and LIFE_TITLE not in text and "life/notes" not in text.replace("\\\\", "/")
+    projects = {p["id"]: p for p in _get(httpd, "/v1/projects")[1]["data"]["projects"]}
+    assert projects["life"] == {"id": "life", "personal": True}
+    assert projects["vault"] == {"id": "vault", "personal": True}
+    assert projects["alpha"] == {"id": "alpha", "title": "The alpha project", "personal": False}
+    queue_all = _get(httpd, "/v1/queue?all=1")[1]
+    assert queue_all["project"] is None and [d["project"] for d in queue_all["data"]] == ["alpha"]
+    assert [d["project"] for d in _get(httpd, "/v1/decisions/pending?all=1")[1]["data"]] == ["alpha"]
+
+
+# --- the resident graph -----------------------------------------------------------------------------------------------
+
+def test_the_graph_is_loaded_once_and_an_answer_kept_until_a_file_changes(httpd, store, monkeypatch):
+    from research_graph import loader
+    loads = []
+    real = loader.load_store
+    monkeypatch.setattr(loader, "load_store", lambda *a, **k: loads.append(a[0]) or real(*a, **k))
+    first = _get(httpd, "/v1/items")[1]
+    assert _get(httpd, "/v1/items?priority=P0")[0] == 200 and _get(httpd, "/v1/items/wi-one")[0] == 200
+    assert len(loads) == 1                                           # three reads, one load of the store
+    again = _get(httpd, "/v1/items")[1]
+    assert again == first and len(loads) == 1                       # a kept answer: the same, not recomputed
+    work = store / "nodes" / "work.yaml"
+    with open(work, "a", encoding="utf-8") as fh:
+        fh.write("- {id: wi-three, type: WorkItem, status: todo, title: \"Third\"}\n")
+    st = work.stat()
+    os.utime(work, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+    after = _get(httpd, "/v1/items")[1]
+    assert [r["id"] for r in after["data"]] == ["wi-two", "wi-one", "wi-three"] and len(loads) == 2
+    assert after["source_mtime"] >= first["source_mtime"]
+
+
+def test_the_watch_makes_the_last_answers_again_after_a_change(httpd, store):
+    _get(httpd, "/v1/items")
+    reader = httpd.reader
+    assert reader.watch_once() == 0                                  # nothing changed
+    work = store / "nodes" / "work.yaml"
+    with open(work, "a", encoding="utf-8") as fh:
+        fh.write("- {id: wi-four, type: WorkItem, status: todo, title: \"Four\"}\n")
+    st = work.stat()
+    os.utime(work, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+    assert reader.watch_once() == 1
+    key = next(iter(reader.cache["alpha"].answers))
+    assert b"wi-four" in reader.cache["alpha"].answers[key][1]       # made before anyone asked
+
+
+# --- the command, the contract and the health check -------------------------------------------------------------------
+
+def test_serve_names_its_url_on_stdout_and_exits_with_its_parent(brain):
+    ipcauth.init()
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    out = io.StringIO()
+    t0 = time.monotonic()
+    assert readapi.serve(brain, "127.0.0.1", 0, watch_s=0.05, parent=child.pid, out=out) == 0
+    assert time.monotonic() - t0 < 30
+    line = json.loads(out.getvalue().splitlines()[0])
+    assert line["v"] == "brain-api/v1" and line["url"].startswith("http://127.0.0.1:") and line["pid"] == os.getpid()
+
+
+def test_the_contract_is_registered_with_its_paths_and_fixtures():
+    s = schema.load("brain-api")
+    assert tuple(s["$defs"]["paths"]["enum"]) == readapi.PATHS
+    assert s["properties"]["v"]["enum"] == [readapi.API] and schema.known_v("brain-api") == 1
+    c = {c.id: c for c in contracts.registry()}["brain-api"]
+    assert c.kind == "interface" and c.version() == 1 and c.schema == "schemas/brain-api.schema.json"
+    said = s["properties"]["error"]["properties"]["code"]["description"]
+    assert all(code in said for code in [*readapi.ERROR_CODES.values(), "personal_sphere", "read_failed"])
+    for name in ("older.json", "newer.json"):
+        doc = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+        assert schema.validate("brain-api", doc, schema.READ)[0] == []
+    assert schema.validate("brain-api", json.loads((FIXTURES / "older.json").read_text(encoding="utf-8")),
+                           schema.STRICT) == ([], [])
+    errors, _ = schema.validate("brain-api", {"v": "brain-api/v1", "data": []})   # an envelope lacks its keys
+    assert errors and all("missing" in e for e in errors)
+
+
+def test_brain_health_ipc_probes_the_read_server(httpd):
+    port = httpd.server_address[1]
+    assert ipchealth.probe_serve(port)[0] == "OK"
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        free = s.getsockname()[1]
+    assert ipchealth.probe_serve(free)[0] == "OFF"

@@ -570,6 +570,15 @@ Its fixtures, `tests/fixtures/formats/docgraph/v1/`, are a first producer's docu
 of its own, a need and a producer's own check (`newer`); `tests/test_docgraph.py` reads both clean. A brain holds no
 file of it (the upgrade test's `NOT_STORED`).
 
+**Out: the read API.** `brain-api/v1` ([serve.md](serve.md), wi-brain-api-serve) is what `brain serve` answers on loopback, published as `schemas/brain-api.schema.json` (registered in `SCHEMAS`, `brain-api`; the contract
+`brain-api`, an `interface`): its paths (`$defs.paths`), the envelope `{v, generated_at, project, source_mtime, data}`
+and the error `{v, error: {status, code, message}}`. Versioned by its id (`v: brain-api/v1`, an enum so that the
+validator's `known_v` reads 1), it allows a key it does not name at every level; `data` is each command's own `--json`
+document and follows that command's contract (`queue` v1 for `/v1/queue`). A path or a key added is additive; one
+removed or renamed is `brain-api/v2`, served beside v1 for a transition. Its fixtures, `tests/fixtures/formats/
+brain-api/v1/`, are an envelope (`older`) and an error with keys of a newer engine (`newer`); `tests/test_readapi.py`
+reads both. A brain holds no file of it.
+
 **Out and in: the module catalogue.** `catalogue/v1` ([catalogue.md](catalogue.md), wi-brain-catalogue-contract) is a
 catalogue of modules (bricks, modules, distributions, presets) any program may emit and an installer or a settings
 tab reads, published as `schemas/catalogue.schema.json` (registered in `SCHEMAS`, `catalogue`). Versioned by its id
@@ -769,7 +778,7 @@ and adds what nothing declared:
 |---|---|---|
 | `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects` and `template` |
 | `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>` |
-| `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; a hook file's format line |
+| `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); `brain serve`'s HTTP read API (`brain-api`: its paths, envelope and error, [serve.md](serve.md)); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; `brain-api/v<N>`'s `N` (`brain.readapi.API`); a hook file's format line |
 
 Each version is read from its one source, never retyped. A `--json` output the table does not name is the engine's
 own: its flag is in the CLI's contract, its keys may change. One is declared, with a schema, a `v` and a contract test
