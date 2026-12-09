@@ -102,47 +102,120 @@ def _text(v) -> bool:
     return isinstance(v, str) and bool(v.strip())
 
 
-def _tier_errors(d: dict, where: str) -> list[str]:
-    """The tier keys, as brain.tiers checks a capability's, except that every adapter has a fallback (core too)."""
+def _one_of(values: tuple, what: str = ""):
+    return lambda v, aid: None if v in values else f"{{v!r}} is not one of {', '.join(values)}{what}"
+
+
+def _format_ok(v) -> bool:
+    return (isinstance(v, dict) and set(v) == {"id", "v"} and _text(v.get("id")) and isinstance(v.get("v"), int)
+            and not isinstance(v.get("v"), bool))
+
+
+def _resources_ok(v) -> bool:
+    return isinstance(v, dict) and all(k in tiers.RESOURCES and isinstance(n, (int, float)) for k, n in v.items())
+
+
+def _rule(ok, message: str):
+    return lambda v, aid: None if ok(v) else message
+
+
+_LIST = _rule(lambda v: isinstance(v, list) and (not v or _strs(v)), "is a list of strings")
+# Each key's own rule, given its value and the adapter's id: None when it holds, else what is wrong ({v!r}: the value).
+# fallback and class_ceiling are the first refusal's (:func:`_refusals`), never a type error of their own.
+RULES = {
+    "genre": _one_of(GENRES, " (this engine's)"),
+    "direction": _one_of(DIRECTIONS),
+    "exit": _one_of(EXITS),
+    "source": _rule(_text, "is a text"),
+    "key": _rule(_text, "is a text"),
+    "select": _rule(lambda v: isinstance(v, dict), "is a mapping ({}: what the command selects)"),
+    "class_ceiling": lambda v, aid: None if not _text(v) or v in CEILINGS else
+    f"{{v!r}} is not one of {', '.join(CEILINGS)}",
+    "state": lambda v, aid: None if v in (STATE_NONE, f"{STATE_DIR}/{aid}") else
+    f"is {STATE_NONE} or {STATE_DIR}/{aid} (under $BRAIN_HOME), never another path",
+    "format": _rule(_format_ok, "is {id: NAME, v: N} (docs/formats.md)"),
+    "command": _rule(lambda v: _text(v) and v.startswith("brain "), "is the brain command line that runs it"),
+    "class": _one_of(tiers.CLASSES),
+    "profile": _one_of(tiers.PROFILES),
+    "provides": _LIST, "requires": _LIST, "recommend_when": _LIST, "owns": _LIST, "narrow_return": _LIST,
+    "resources": _rule(_resources_ok, f"is a mapping of {', '.join(tiers.RESOURCES)} to numbers"),
+    "title": _rule(_text, "is a text"),
+    "status": _one_of(("built", "planned")),
+    "install": _rule(lambda v: isinstance(v, dict) and not set(v) - {"pip"}, "is {pip: EXTRA}"),
+}
+
+
+def _key_errors(aid: str, d: dict, where: str) -> list[str]:
+    """Each key's own rule (:data:`RULES`), each requirement's and recommend_when clause's form."""
     errs = []
-    if "class" in d and d["class"] not in tiers.CLASSES:
-        errs.append(f"{where}: class {d['class']!r} is not one of {', '.join(tiers.CLASSES)}")
-    if "profile" in d and d["profile"] not in tiers.PROFILES:
-        errs.append(f"{where}: profile {d['profile']!r} is not one of {', '.join(tiers.PROFILES)}")
-    if d.get("class") == "core" and "profile" in d and d["profile"] != "lite":
-        errs.append(f"{where}: a core entry is in every profile (profile: lite)")
-    if d.get("profile") == "recommended" and "recommend_when" not in d:
-        errs.append(f"{where}: missing recommend_when (profile recommended)")
-    if "recommend_when" in d and d.get("profile") != "recommended":
-        errs.append(f"{where}: recommend_when is for profile recommended only")
-    for k in ("provides", "requires", "recommend_when", "owns", "narrow_return"):
-        if k in d and not (isinstance(d[k], list) and (not d[k] or _strs(d[k]))):
-            errs.append(f"{where}: {k} is a list of strings")
-    for r in d.get("requires") if isinstance(d.get("requires"), list) else []:
-        if isinstance(r, str) and not tiers.REQUIREMENT.match(r):
-            errs.append(f"{where}: requirement {r!r} is a fact name (git, docker, textual...) or env:NAME")
-    for c in d.get("recommend_when") if isinstance(d.get("recommend_when"), list) else []:
-        if isinstance(c, str) and not tiers.CLAUSE.match(c.strip()):
-            errs.append(f"{where}: recommend_when clause {c!r} is FACT, not FACT or FACT OP VALUE")
-    res = d.get("resources")
-    if "resources" in d and not (isinstance(res, dict) and all(k in tiers.RESOURCES and isinstance(v, (int, float))
-                                                               for k, v in res.items())):
-        errs.append(f"{where}: resources is a mapping of {', '.join(tiers.RESOURCES)} to numbers")
-    if "title" in d and not _text(d["title"]):
-        errs.append(f"{where}: title is a text")
-    if d.get("status", "built") not in ("built", "planned"):
-        errs.append(f"{where}: status is built or planned")
-    if d.get("status") == "planned" and not _text(d.get("item")):
-        errs.append(f"{where}: a planned adapter names the item that builds it")
-    inst = d.get("install", {})
-    if not isinstance(inst, dict) or set(inst) - {"pip"}:
-        errs.append(f"{where}: install is {{pip: EXTRA}}")
+    for k, rule in RULES.items():
+        why = rule(d[k], aid) if k in d else None
+        if why:
+            errs.append(f"{where}: {k} {why.replace('{v!r}', repr(d[k]))}")
+    reqs = d.get("requires") if isinstance(d.get("requires"), list) else []
+    errs += [f"{where}: requirement {r!r} is a fact name (git, docker, textual...) or env:NAME"
+             for r in reqs if isinstance(r, str) and not tiers.REQUIREMENT.match(r)]
+    clauses = d.get("recommend_when") if isinstance(d.get("recommend_when"), list) else []
+    errs += [f"{where}: recommend_when clause {c!r} is FACT, not FACT or FACT OP VALUE"
+             for c in clauses if isinstance(c, str) and not tiers.CLAUSE.match(c.strip())]
     return errs
 
 
+def _tier_errors(d: dict, where: str) -> list[str]:
+    """The tier keys' rules across keys, as brain.tiers checks a capability's, except that every adapter has a
+    fallback (core too)."""
+    checks = (
+        (d.get("class") == "core" and "profile" in d and d["profile"] != "lite",
+         "a core entry is in every profile (profile: lite)"),
+        (d.get("profile") == "recommended" and "recommend_when" not in d,
+         "missing recommend_when (profile recommended)"),
+        ("recommend_when" in d and d.get("profile") != "recommended", "recommend_when is for profile recommended only"),
+        (d.get("status") == "planned" and not _text(d.get("item")), "a planned adapter names the item that builds it"),
+    )
+    return [f"{where}: {msg}" for bad, msg in checks if bad]
+
+
+def _ceiling_errors(d: dict, where: str) -> list[str]:
+    """The third refusal: a ceiling above what the exit admits; an opt-in exit with nothing selected."""
+    ceiling, exit_ = d.get("class_ceiling"), d.get("exit")
+    if ceiling not in CEILINGS or exit_ not in EXITS:
+        return []
+    top = admits(exit_)
+    if not top or classes.RANK[ceiling] > classes.RANK[top]:
+        return [f"{where}: class_ceiling {ceiling} is above what the exit {exit_} admits ({top or 'nothing'}; "
+                "brain.classes.POLICY)"]
+    if opt_in(ceiling, exit_) and not d.get("select"):
+        return [f"{where}: a {ceiling} store reaches {exit_} only on opt-in: select names what is marked to leave"]
+    return []
+
+
+def _refusals(d: dict, where: str) -> list[str]:
+    """The contract's refusals: (1) no fallback or class ceiling, (2) owns without sync or a narrow return, (3) a
+    ceiling above its exit; and a built two-way sync (none before a view and a narrow return have worked,
+    spec-brain-second-brain 3.3.3)."""
+    direction = d.get("direction")
+    owns = d.get("owns") if isinstance(d.get("owns"), list) else []
+    back = d.get("narrow_return") if isinstance(d.get("narrow_return"), list) else []
+    errs = [f"{where}: no {k} (a graph adapter without a fallback or a class ceiling is refused: the fallback says "
+            "what replaces it, the ceiling the highest class it moves)"
+            for k in ("fallback", "class_ceiling") if not _text(d.get(k))]
+    checks = (
+        (owns and direction != "sync" and not back,
+         f"owns {', '.join(map(str, owns))} without direction sync or a declared narrow_return (the target owns a "
+         "field only where something comes back)"),
+        (back and direction != "export",
+         f"narrow_return is an export's (what comes back from its view), not a {direction}'s"),
+        (owns and direction == "query", "a query copies nothing, so it owns nothing"),
+        (direction == "sync" and d.get("status", "built") == "built",
+         "a built two-way sync is refused until a view and a narrow return have worked (declare it planned, with "
+         "its item)"),
+    )
+    return errs + [f"{where}: {msg}" for bad, msg in checks if bad] + _ceiling_errors(d, where)
+
+
 def shape(aid: str, d, where: str) -> list[str]:
-    """What is wrong with one declaration: its keys and types, then the contract's refusals (no fallback or ceiling;
-    owns without sync or a narrow return; a ceiling above its exit; a built two-way sync)."""
+    """What is wrong with one declaration: its keys and their types, then the contract's refusals (no fallback or
+    ceiling; owns without sync or a narrow return; a ceiling above its exit; a built two-way sync)."""
     if not isinstance(d, dict):
         return [f"{where}: a declaration is a mapping"]
     errs = []
@@ -150,64 +223,10 @@ def shape(aid: str, d, where: str) -> list[str]:
     if unknown:
         errs.append(f"{where}: unknown key(s) {', '.join(sorted(unknown))} (a graph adapter declares "
                     f"{', '.join(REQUIRED)}; optional {', '.join(OPTIONAL)})")
-    # 1. a declaration without a fallback or a class ceiling
-    for k in ("fallback", "class_ceiling"):
-        if not _text(d.get(k)):
-            errs.append(f"{where}: no {k} (a graph adapter without a fallback or a class ceiling is refused: "
-                        "the fallback says what replaces it, the ceiling the highest class it moves)")
     missing = [k for k in REQUIRED if k not in d and k not in ("fallback", "class_ceiling")]
     if missing:
         errs.append(f"{where}: missing {', '.join(missing)}")
-    if "genre" in d and d["genre"] not in GENRES:
-        errs.append(f"{where}: genre {d['genre']!r} is not one of {', '.join(GENRES)} (this engine's)")
-    direction = d.get("direction")
-    if "direction" in d and direction not in DIRECTIONS:
-        errs.append(f"{where}: direction {direction!r} is not one of {', '.join(DIRECTIONS)}")
-    exit_ = d.get("exit")
-    if "exit" in d and exit_ not in EXITS:
-        errs.append(f"{where}: exit {exit_!r} is not one of {', '.join(EXITS)}")
-    for k in ("source", "key"):
-        if k in d and not _text(d[k]):
-            errs.append(f"{where}: {k} is a text")
-    if "select" in d and not isinstance(d["select"], dict):
-        errs.append(f"{where}: select is a mapping ({{}}: what the command selects)")
-    ceiling = d.get("class_ceiling")
-    if _text(ceiling) and ceiling not in CEILINGS:
-        errs.append(f"{where}: class_ceiling {ceiling!r} is not one of {', '.join(CEILINGS)}")
-    state = d.get("state")
-    if "state" in d and state not in (STATE_NONE, f"{STATE_DIR}/{aid}"):
-        errs.append(f"{where}: state is {STATE_NONE} or {STATE_DIR}/{aid} (under $BRAIN_HOME), never another path")
-    fmt = d.get("format")
-    if "format" in d and not (isinstance(fmt, dict) and set(fmt) == {"id", "v"} and _text(fmt.get("id"))
-                              and isinstance(fmt.get("v"), int) and not isinstance(fmt.get("v"), bool)):
-        errs.append(f"{where}: format is {{id: NAME, v: N}} (docs/formats.md)")
-    if "command" in d and not (_text(d["command"]) and d["command"].startswith("brain ")):
-        errs.append(f"{where}: command is the brain command line that runs it")
-    errs += _tier_errors(d, where)
-    # 2. a non-empty owns without sync or a declared narrow return
-    owns = d.get("owns") if isinstance(d.get("owns"), list) else []
-    back = d.get("narrow_return") if isinstance(d.get("narrow_return"), list) else []
-    if owns and direction != "sync" and not back:
-        errs.append(f"{where}: owns {', '.join(map(str, owns))} without direction sync or a declared narrow_return "
-                    "(the target owns a field only where something comes back)")
-    if back and direction != "export":
-        errs.append(f"{where}: narrow_return is an export's (what comes back from its view), not a {direction}'s")
-    if owns and direction == "query":
-        errs.append(f"{where}: a query copies nothing, so it owns nothing")
-    # 3. a ceiling above what the exit admits
-    if ceiling in CEILINGS and exit_ in EXITS:
-        top = admits(exit_)
-        if not top or classes.RANK[ceiling] > classes.RANK[top]:
-            errs.append(f"{where}: class_ceiling {ceiling} is above what the exit {exit_} admits "
-                        f"({top or 'nothing'}; brain.classes.POLICY)")
-        elif opt_in(ceiling, exit_) and not d.get("select"):
-            errs.append(f"{where}: a {ceiling} store reaches {exit_} only on opt-in: select names what is marked "
-                        "to leave")
-    # no two-way sync before a view and a narrow return have worked (spec-brain-second-brain 3.3.3)
-    if direction == "sync" and d.get("status", "built") == "built":
-        errs.append(f"{where}: a built two-way sync is refused until a view and a narrow return have worked "
-                    "(declare it planned, with its item)")
-    return errs
+    return errs + _key_errors(aid, d, where) + _tier_errors(d, where) + _refusals(d, where)
 
 
 # --- the declarations ---------------------------------------------------------------------------------------------
@@ -327,23 +346,33 @@ def report(a: Adapter, facts: dict | None = None) -> dict:
             "state": folder, "verdict": verdict}
 
 
+def _requirement_text(reqs: dict) -> str:
+    if not reqs:
+        return "  requires nothing"
+    word = {True: "yes", False: "no", None: "unknown"}
+    return "  requires " + ", ".join(f"{k} {word[v]}" for k, v in reqs.items())
+
+
 def render(r: dict) -> list[str]:
     head = {"ok": "OK", "fallback": "FALLBACK", "unknown": "UNKNOWN", "planned": "PLANNED"}[r["verdict"]]
     what = (f"{r['direction']}, exit {r['exit']}, ceiling {r['class_ceiling']}, profile {r['profile']}"
             + (f", {r['origin']}" if r["origin"] != ENGINE else ""))
-    lines = [f"{r['id']} {head} ({what})" + (f": {r['item']}" if r["verdict"] == "planned" and r["item"] else "")]
-    if r["requires"]:
-        lines.append("  requires " + ", ".join(
-            f"{k} {'yes' if v else 'no' if v is False else 'unknown'}" for k, v in r["requires"].items()))
-    else:
-        lines.append("  requires nothing")
-    if r["missing"]:
-        lines.append(f"  fallback {r['fallback']}")
-    if r["state"]:
-        lines.append(f"  state    {r['state']['path']}" + ("" if r["state"]["exists"] else " (not created yet)"))
-    if r["command"]:
-        lines.append(f"  command  {r['command']}")
-    return lines
+    planned = f": {r['item']}" if r["verdict"] == "planned" and r["item"] else ""
+    st = r["state"]
+    tail = [(r["missing"], f"  fallback {r['fallback']}"),
+            (st, f"  state    {st['path']}" + ("" if st and st["exists"] else " (not created yet)") if st else ""),
+            (r["command"], f"  command  {r['command']}")]
+    return [f"{r['id']} {head} ({what}){planned}", _requirement_text(r["requires"])] + [line for on, line in tail if on]
+
+
+def _one(a: Adapter, facts: dict | None, named: bool) -> tuple[list[str], bool]:
+    """One adapter's lines (none under --all when it can run and its declaration passes) and whether it fails."""
+    r = report(a, facts)
+    own = shape(a.id, a.data, a.id)
+    if not named and r["verdict"] in ("ok", "planned") and not own:
+        return [], False   # --all, not named: silent when it can run, as the machine's other checks
+    lines = render(r) + [f"  refused  {e.split(': ', 1)[-1]} (brain check)" for e in own]
+    return lines, named and (r["verdict"] == "fallback" or bool(own))
 
 
 def health(root: Path | None, wanted: list[str], *, named: bool = True, facts: dict | None = None, out=None) -> int:
@@ -351,27 +380,24 @@ def health(root: Path | None, wanted: list[str], *, named: bool = True, facts: d
     it. Exit 1 when a named adapter lacks a requirement (its fallback holds) or its declaration is refused (with
     ``adapters``: any declaration); 0 otherwise, and always under --all (an indicator: a fallback is not a failure of
     the machine)."""
-    def say(line: str) -> None:
-        print(line, file=out or sys.stdout, flush=True)
-
     reg, errs = declared(root)
-    ids = list(reg) if (CHECK in wanted or not named) else [w for w in wanted if w in reg]
-    if not reg and named:
-        say(f"{CHECK} OFF (no graph adapter declared)")
-    if facts is None and any(not r.startswith("env:") for i in ids for r in reg[i].requires):
-        facts = _facts()
-    rc = 0
-    for i in ids:
-        r = report(reg[i], facts)
-        own = shape(i, reg[i].data, i)
-        if not named and r["verdict"] in ("ok", "planned") and not own:
-            continue   # --all, not named: silent when it can run, as the machine's other checks
-        for line in render(r) + [f"  refused  {e.split(': ', 1)[-1]} (brain check)" for e in own]:
-            say(line)
-        if named and (r["verdict"] == "fallback" or own):
-            rc = 1
-    if CHECK in wanted or not named:   # every declaration: what brain check refuses besides their shapes too
-        for e in errs:
-            say(f"{CHECK} error: {e} (brain check)")
-        rc = max(rc, 1 if errs and named else 0)
-    return rc
+    every = CHECK in wanted or not named
+    chosen = [reg[i] for i in (reg if every else wanted) if i in reg]
+    known = _facts_for(chosen, facts)
+    results = [_one(a, known, named) for a in chosen]
+    errs = errs if every else []   # every declaration: what brain check refuses beyond their shapes (an id twice)
+    for line in _lines(bool(reg) or not named, results, errs):
+        print(line, file=out or sys.stdout, flush=True)
+    return 1 if any(bad for _, bad in results) or (named and errs) else 0
+
+
+def _lines(any_declared: bool, results: list[tuple[list[str], bool]], errs: list[str]) -> list[str]:
+    head = [] if any_declared else [f"{CHECK} OFF (no graph adapter declared)"]
+    return head + [line for mine, _ in results for line in mine] + [f"{CHECK} error: {e} (brain check)" for e in errs]
+
+
+def _facts_for(chosen: list[Adapter], facts: dict | None) -> dict | None:
+    """The facts given, else the probe's (only when a requirement of theirs is a fact, not an env:NAME)."""
+    if facts is not None or not any(not r.startswith("env:") for a in chosen for r in a.requires):
+        return facts
+    return _facts()

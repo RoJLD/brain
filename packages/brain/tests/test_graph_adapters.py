@@ -169,6 +169,15 @@ def test_brain_health_adapters_lists_every_one_and_unknown_facts_say_so(brain, c
     assert all(f"{i} " in out for i in reg) and "adapters error: config.json: knowledge.adapters.no-fallback" in out
 
 
+def test_the_report_lines_say_planned_and_unknown():
+    planned = ga.render(ga.report(ga.Adapter("p", ga.OWNER, _decl(status="planned", item="wi-x")), {}))
+    assert planned[0] == "p PLANNED (export, exit machine, ceiling private, profile custom, config): wi-x"
+    unknown = ga.render(ga.report(ga.Adapter("u", ga.ENGINE, _decl(requires=["network"])), None))
+    assert unknown[:2] == ["u UNKNOWN (export, exit machine, ceiling private, profile custom)",
+                           "  requires network unknown"]
+    assert "select is a mapping ({}: what the command selects)" in _errs(select=[])
+
+
 def test_under_all_an_adapter_that_can_run_is_silent(brain, monkeypatch, capsys):
     monkeypatch.setenv("NOTES_VIEW_TOKEN", "set")
     assert ga.health(brain, [], named=False, facts={}) == 0
