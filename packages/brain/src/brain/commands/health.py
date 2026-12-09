@@ -55,13 +55,12 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     loopback and token when ipc is named or with --all, the unmerged idle branches (brain.branches) when branches is
     named or with --all, the graph adapters' declarations (brain.graphadapters) when one is named, adapters is
     named, or with --all."""
-    adapters = [n for n in args.stacks if n in graphadapters.names(root)]
+    adapters = [n for n in args.stacks if n in graphadapters.names(root)] if args.stacks else []
     names = [n for n in args.stacks if n not in (codeindex.CHECK, branches.CHECK,
                                                  *(m.CHECK for m in MACHINE_CHECKS), *adapters)]
     rc = stacks.main("health", names, args.all, root, project=project) if names or not args.stacks else 0
     rc = max(rc, _machine(args, root, project))
-    if adapters or args.all:
-        rc = max(rc, graphadapters.health(root, adapters, named=bool(adapters)))
+    rc = max(rc, _adapters(args, root, adapters))
     if not (codeindex.CHECK in args.stacks or args.all or (project and not args.stacks)):
         return rc
     try:
@@ -69,6 +68,14 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     except codeindex.CodeIndexError as exc:
         print(f"brain health: {exc}", file=sys.stderr)
         return 2
+
+
+def _adapters(args, root: Path | None, adapters: list[str]) -> int:
+    """The graph adapters named (brain.graphadapters), then, under --all, every other one, silent where it can run."""
+    rc = graphadapters.health(root, adapters) if adapters else 0
+    if args.all and graphadapters.CHECK not in adapters:
+        rc = max(rc, graphadapters.health(root, [], named=False, but=tuple(adapters)))
+    return rc
 
 
 def _machine(args, root: Path | None, project: str | None) -> int:

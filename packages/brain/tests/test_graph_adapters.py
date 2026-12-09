@@ -184,9 +184,28 @@ def test_under_all_an_adapter_that_can_run_is_silent(brain, monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "jsonld" not in out and "notes-view" not in out
     assert "adapters error:" in out   # the declarations' errors are said, never failed under --all
+    monkeypatch.delenv("NOTES_VIEW_TOKEN")
+    assert ga.health(brain, [], named=False, facts={}, but=("notes-view",)) == 0
+    assert "notes-view" not in capsys.readouterr().out   # reported once, by its name, not again under --all
+    assert ga.health(brain, [], named=False, facts={}) == 0
+    assert "notes-view FALLBACK" in capsys.readouterr().out
+
+
+def test_health_never_breaks_on_a_declaration_it_cannot_read(brain, monkeypatch, capsys):
+    def boom(root):
+        raise RuntimeError("broken")
+    monkeypatch.setattr(ga, "declared", boom)
+    assert ga.health(brain, ["jsonld"]) == 1 and ga.health(brain, [], named=False) == 0
+    assert "adapters error: the declarations cannot be read (RuntimeError: broken)" in capsys.readouterr().out
 
 
 def test_health_names_and_a_stack_of_another_name_are_kept_apart(brain):
     assert {"jsonld", "notes-view", ga.CHECK} <= ga.names(brain)
+    cfg = json.loads((brain / "config.json").read_text(encoding="utf-8"))
+    cfg["knowledge"]["adapters"]["sovereign"] = _decl()   # a bundle's name: refused, and brain health keeps the bundle
+    cfg["knowledge"]["adapters"]["vault"] = _decl()
+    (brain / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    assert "knowledge.adapters.sovereign: the name of a bundle" in " | ".join(ga.check(brain))
+    assert not {"sovereign", "vault"} & ga.names(brain)
     (brain / "config.json").write_text("{not json", encoding="utf-8")
     assert ga.CHECK in ga.names(brain)   # a broken file never breaks brain health

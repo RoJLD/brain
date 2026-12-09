@@ -260,9 +260,10 @@ def owner(root: Path | None) -> tuple[dict[str, Adapter], list[str]]:
 
 
 def _taken(root: Path | None) -> dict[str, str]:
-    """{name: what holds it}: the capabilities, the stacks and brain health's own check names."""
-    from . import branches, codeindex, ipchealth, sessionarchive, spool, stacks, vault
+    """{name: what holds it}: the capabilities, the stacks, the bundles and brain health's own check names."""
+    from . import branches, bundles, codeindex, ipchealth, sessionarchive, spool, stacks, vault
     taken = {c: "a capability" for c in tiers.capabilities()[0]}
+    taken.update({b: "a bundle" for b in bundles.names()})
     try:
         taken.update({s: "a stack" for s in stacks.load(root)})
     except stacks.StackError:
@@ -300,11 +301,14 @@ def check(root: Path | None) -> list[str]:
 
 
 def names(root: Path | None) -> set[str]:
-    """The ids brain health takes as adapters, with :data:`CHECK`; never raises (a broken file names none)."""
+    """The ids brain health takes as adapters, with :data:`CHECK`: never one another entry or check holds (brain
+    check refuses that id; brain health keeps reading the name as before). Never raises: a broken file names none."""
     try:
-        return set(declared(root)[0]) | {CHECK}
+        reg, _ = declared(root)
+        taken = _taken(root)
     except Exception:  # noqa: BLE001 - health never breaks on a declaration it cannot read; brain check says why
         return {CHECK}
+    return {i for i in reg if i not in taken} | {CHECK}
 
 
 # --- brain health -------------------------------------------------------------------------------------------------
@@ -375,25 +379,44 @@ def _one(a: Adapter, facts: dict | None, named: bool) -> tuple[list[str], bool]:
     return lines, named and (r["verdict"] == "fallback" or bool(own))
 
 
-def health(root: Path | None, wanted: list[str], *, named: bool = True, facts: dict | None = None, out=None) -> int:
+def health(root: Path | None, wanted: list[str], *, named: bool = True, facts: dict | None = None, out=None,
+           but: tuple = ()) -> int:
     """``brain health ID...`` (``adapters``: every one): each declaration's report, and what brain check refuses in
     it. Exit 1 when a named adapter lacks a requirement (its fallback holds) or its declaration is refused (with
     ``adapters``: any declaration); 0 otherwise, and always under --all (an indicator: a fallback is not a failure of
-    the machine)."""
-    reg, errs = declared(root)
-    every = CHECK in wanted or not named
-    chosen = [reg[i] for i in (reg if every else wanted) if i in reg]
+    the machine). ``but``: the ids left out (--all, after the named ones were reported)."""
+    got = _read(root, out)
+    if got is None:
+        return 1 if named else 0
+    reg, errs = got
+    chosen, errs = _pick(reg, errs, wanted, named, but)
     known = _facts_for(chosen, facts)
     results = [_one(a, known, named) for a in chosen]
-    errs = errs if every else []   # every declaration: what brain check refuses beyond their shapes (an id twice)
     for line in _lines(bool(reg) or not named, results, errs):
         print(line, file=out or sys.stdout, flush=True)
     return 1 if any(bad for _, bad in results) or (named and errs) else 0
 
 
+def _pick(reg: dict, errs: list[str], wanted: list[str], named: bool, but: tuple) -> tuple[list[Adapter], list[str]]:
+    """The adapters to report and the registry's errors to say: every declaration's (with ``adapters`` or --all, what
+    brain check refuses beyond their shapes: an id taken twice), else none."""
+    every = CHECK in wanted or not named
+    ids = reg if every else wanted
+    return [reg[i] for i in ids if i in reg and i not in but], (errs if every else [])
+
+
 def _lines(any_declared: bool, results: list[tuple[list[str], bool]], errs: list[str]) -> list[str]:
     head = [] if any_declared else [f"{CHECK} OFF (no graph adapter declared)"]
     return head + [line for mine, _ in results for line in mine] + [f"{CHECK} error: {e} (brain check)" for e in errs]
+
+
+def _read(root: Path | None, out) -> tuple[dict[str, Adapter], list[str]] | None:
+    """The declarations, or None once said why they cannot be read (brain health never breaks on one)."""
+    try:
+        return declared(root)
+    except Exception as exc:  # noqa: BLE001 - brain health never breaks on a declaration; brain check says why
+        print(f"{CHECK} error: the declarations cannot be read ({type(exc).__name__}: {exc})", file=out or sys.stdout)
+        return None
 
 
 def _facts_for(chosen: list[Adapter], facts: dict | None) -> dict | None:
