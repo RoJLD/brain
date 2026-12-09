@@ -219,6 +219,9 @@ ENGINE_STORES = {
     "cockpit": Known("$BRAIN_HOME/tui.json", "sealed", "truth-local", "the cockpit's settings"),
     "update-check": Known("$BRAIN_HOME/update.json", "sealed", "derived", "the last engine tags read, and when"),
     "net": Known("$BRAIN_HOME/net", "sealed", "truth-local", "the external services' circuit breakers (brain.net)"),
+    "watch": Known("$BRAIN_HOME/watch", "sealed", "truth-local",
+                   "the technology watch's history, one sqlite file per project: the entries fetched, deduplicated, "
+                   "and their matches (brain watch)"),
     "outbox": Known("$BRAIN_HOME/outbox", "sealed", "truth-local",
                     "the outbound calls that failed, waiting to be sent again (brain.outbox)"),
     "personal": Known("$BRAIN_HOME/personal.json", "sealed", "truth-local",
