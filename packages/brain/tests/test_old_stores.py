@@ -135,6 +135,27 @@ def test_items_are_read_and_written(old, capsys):
     assert brain(old, "check") == 0
 
 
+def test_a_split_store_is_read_and_written(old, capsys):
+    """brain graph split on a store a released engine wrote (wi-brain-graph-file-per-item): its work nodes go to their
+    own files, the checks pass, and the item writers follow them."""
+    store = old / "notes" / "graph"
+    before = {nid: node for nid, (_, node) in graph.node_index(store).items()}
+    assert brain(old, "graph", "split", "--write") == 0
+    out = capsys.readouterr().out
+    assert "node(s) to their own files" in out and clean(out)
+    assert (store / "nodes" / "wi-second.yaml").is_file()
+    assert {nid: node for nid, (_, node) in graph.node_index(store).items()} == before
+    commit(old, "brain graph split")
+    assert brain(old, "check") == 0, capsys.readouterr().out
+    assert brain(old, "item", "add", "wi-third", "--title", "A third item", "--after", "wi-second") == 0
+    assert (store / "nodes" / "wi-third.yaml").is_file() and (store / "edges" / "wi-third.yaml").is_file()
+    assert brain(old, "item", "close", "wi-second", "--pr", "ada/brain #2") == 0
+    where, node = graph.node_index(store)["wi-second"]
+    assert where == store / "nodes" / "wi-second.yaml" and node["status"] == "done"
+    assert brain(old, "items") == 0 and clean(capsys.readouterr().out)
+    assert brain(old, "sync") == 0 and brain(old, "check") == 0
+
+
 def test_lessons_are_listed_and_added_or_refused_with_the_way(old, capsys):
     """A store with the Lesson type takes a new lesson; one made before it lists nothing and refuses an add with
     the way to add the type (brain #33: it refused every store made before the PR, unread)."""

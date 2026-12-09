@@ -132,18 +132,33 @@ def _clear() -> None:
 
 def freshness(folder: Path, names: list[str]) -> dict | None:
     """``{commit, day, uncommitted}`` of the files ``names`` (relative to ``folder``): the last commit that touched
-    them, its day, and whether one of them has uncommitted changes. None when ``folder`` is not in a git checkout."""
+    them, its day, and whether one of them has uncommitted changes. None when ``folder`` is not in a git checkout.
+    The names go to git by batches of :data:`PATHS_PER_CALL` (a layer of own files, one per item, is thousands of
+    paths: one command line would pass Windows' 32,767 characters), the newest commit of the batches kept."""
     where = _top(str(folder))
     if where is None:
         return None
-    out = _git(folder, "log", "-1", "--format=%h %cs", "--", *names) if names else ""
-    if out is None:
-        return None
-    commit, _, day = out.strip().partition(" ")
+    found: dict[str, str] = {}   # each batch's last commit: its full sha -> "<short sha> <day>"
+    for i in range(0, len(names), PATHS_PER_CALL):
+        out = _git(folder, "log", "-1", "--format=%H %h %cs", "--", *names[i:i + PATHS_PER_CALL])
+        if out is None:
+            return None
+        if out.strip():
+            sha, _, rest = out.strip().partition(" ")
+            found[sha] = rest
+    newest = next(iter(found.values()), "")
+    if len(found) > 1:   # the newest of the batches' commits: children before parents, even within one second
+        newest = _git(folder, "log", "-1", "--topo-order", "--format=%h %cs", *found)
+        if newest is None:
+            return None
+    commit, _, day = newest.strip().partition(" ")
     dirty, prefix = _dirty(where[0]), where[1]
     mine = [(prefix + n).rstrip("/") for n in names]
     return {"commit": commit or None, "day": day or None,
             "uncommitted": any(m in dirty or any(d.startswith(m + "/") for d in dirty) for m in mine)}
+
+
+PATHS_PER_CALL = 200   # paths per git command line (freshness): 200 own files' paths stay far below Windows' limit
 
 
 # --- a store's layers ---------------------------------------------------------------------------------------------

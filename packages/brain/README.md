@@ -75,6 +75,12 @@ Linux). It prints a plan; `-Apply` does it. The launcher is replaced even while 
 .\packages\brain\installer\install.ps1 -Apply -Personal D:\me\brain   # and this personal brain's setup
 ```
 
+Before it, on a bare Linux machine (a server, an SSH host, a container): `sh packages/brain/installer/preflight.sh`,
+stage 0 of a launch, needs only a shell. It lists what the machine lacks with the command for each (one root line for the system
+packages, PowerShell and `gh` in your home without sudo, each archive checked against a sha256 the script pins), prints
+your gestures in order (sudo, the GitHub login, the installer, git's identity, the seat, the alerts pass), and changes
+nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)).
+
 ### Uninstall
 
 `brain uninstall` prints every trace of the brain on this machine that its store registry knows (`brain.uninstall`,
@@ -863,6 +869,9 @@ brain graphs [--project P | --all] [--json]    # every graph in one list: each s
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
                                                # the store as one JSON-LD document (docs/graph-export.md): local
                                                # context, schema.org, SKOS, PROV-O; private stores at most
+brain graph split [--write] [--json]           # the work nodes to their own files, nodes/<id>.yaml, and their
+                                               # edges to edges/<id>.yaml (docs/formats.md, « A node's own
+                                               # files »): a plan, then --write; the writers follow
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
 ```
@@ -1991,6 +2000,12 @@ the name with a fresh `BRAIN_HOME` stays a doubt (only a copied home, which noth
 passes). A home first seen with an anchor, or a name declared with one, that cannot be read here stays a doubt: run
 the brain with the Python that reads it. `brain doctor` then says `identity  ok, no anchor (...): confirmed by
 hosts.<name>.local_id`.
+
+**The repos root** (`brain.projectclone`, wi-brain-projects-clone): `hosts.<name>.repos_root` in `config.json`
+(absolute or `~`) is the folder this machine keeps the registry's checkouts in, undeclared the folder the registry's
+checkout is in. `brain projects clone` plans each project's root and repo resolved against it (here, to clone or
+skipped) and `--apply` clones what is missing, each a normal clone on its remote's default branch; a repo already
+there is left alone ([docs/partial-machine.md](docs/partial-machine.md)).
 
 **The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
 `<machine>/<harness>/<account>` (`box1/claude-code/main`). `machine.json` holds an additive `seats` list, the accounts

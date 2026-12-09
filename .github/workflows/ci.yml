@@ -16,7 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        # every Python the engine declares (requires-python >=3.10), the newest included: a Linux server's system
+        # Python is often newer than the one tested (3.14 on Ubuntu 26.04; wi-brain-install-linux-defects)
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -91,7 +93,8 @@ jobs:
         run: pytest packages/brain -p no:randomly -m docker
 
   brain-linux:
-    # Advisory until the brain command's suite is green on Linux (its tests were first run on Windows).
+    # Advisory until the brain command's suite is green on Linux (its tests were first run on Windows). Its check
+    # name is a required one of main's branch protection: it keeps no matrix (a matrix renames the check).
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -107,6 +110,49 @@ jobs:
         run: pytest packages/brain -p no:randomly -n auto -m "not docker"
       - name: Tests (docker)
         run: pytest packages/brain -p no:randomly -m docker
+
+  brain-linux-next:
+    # The same suite on Linux on the newest Python, a Linux server's system Python, which a first install found
+    # newer than any version tested (3.14 on Ubuntu 26.04; wi-brain-install-linux-defects). Advisory, as brain-linux.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: |
+          pip install --require-hashes -r packages/brain/locks/ci.txt
+          pip install --no-deps --no-build-isolation -e . -e packages/brain
+      - name: Tests
+        run: pytest packages/brain -p no:randomly -n auto -m "not docker"
+      - name: Tests (docker)
+        run: pytest packages/brain -p no:randomly -m docker
+
+  preflight:
+    # Stage 0 of a launch (wi-brain-launch-preflight; packages/brain/docs/launch.md): the POSIX script that runs before
+    # the engine exists, checked by shellcheck, its tests under dash with a PATH of stubs (skipped on Windows), then
+    # run in two bare distributions (images pinned by digest) and, on Ubuntu, followed to a machine it calls ready: its
+    # root line as root, its user-home installs (each archive checked against the sha256 the script pins) as a plain
+    # user, and the installer's plan under that pwsh.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Shellcheck
+        run: shellcheck --shell=sh --severity=style packages/brain/installer/preflight.sh packages/brain/tests/preflight_containers.sh
+      - name: Install
+        run: |
+          pip install --require-hashes -r packages/brain/locks/ci.txt
+          pip install --no-deps --no-build-isolation -e . -e packages/brain
+      - name: Tests (dash, a PATH of stubs)
+        working-directory: packages/brain
+        run: pytest tests/test_preflight.py -p no:randomly
+      - name: Two bare distributions, then Ubuntu taken to ready
+        run: sh packages/brain/tests/preflight_containers.sh
 
   compat-prev:
     # The upgrade test (wi-brain-upgrade-test; spec-brain-data-compat N8, COMPAT-2 and COMPAT-3), before any tag: the

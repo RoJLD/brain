@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "0b93ca22b2e75cbd",
+   "digest": "d0642317ae914873",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -130,6 +130,7 @@
     "gate": "--base --fail-fast --json --logs --project --python --repo-dir --skip --store --strict -n",
     "graph": "",
     "graph export": "--ceiling --format --hops --out --project --select --store",
+    "graph split": "--json --project --store --write",
     "graphs": "--all --json --project",
     "handover": "",
     "handover check": "--id --json --project --successor",
@@ -235,6 +236,7 @@
     "project add": "--apply --dir --existing --floor --interactive --kind --no-notes --parent --profile --project --read --stage --store --team --template --title -i <name>",
     "project new": "--apply --floor --kind --lang --name --owner --personal-data --project --residency --stage --template --tool <dir>",
     "projects": "--absent --json --keys --project",
+    "projects clone": "--apply --json --project",
     "public": "",
     "public deny": "",
     "public deny render": "--apply --extend --format --json --out --project",
@@ -374,7 +376,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "97c9cda5f4a2edff",
+   "digest": "b66a78402a379382",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,
