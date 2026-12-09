@@ -156,6 +156,39 @@ type, its fold and its per-store uniqueness):
   reads the store as before (it only does not resolve them); this engine reads every older store unchanged (no node
   had the prop). `brain wave rename` writes the old id there as well as in `renamed_from`, which stays the provenance.
 
+### A node's own files (the store)
+
+A node of the work layer (`WorkItem`, `Spec`, `Milestone`) may live in **`nodes/<id>.yaml`**, a YAML list holding that
+one node in the flow style the writers use, and the curated edges it is the source of in **`edges/<id>.yaml`**
+(`brain.graph`, `brain.graphsplit`, wi-brain-graph-file-per-item; a one-way door of the store's layout, decided by its
+ADR). Two lot PRs then collide only when they edit the same item, where every one used to write `nodes/work.yaml` and
+`edges/work.yaml`.
+
+- **No key and no version.** Every engine already reads every `nodes/*.yaml` and `edges/*.yaml` (the loader, `brain
+  graphs`, the features and the docs graph glob them), so a store split by this engine is read by an older one, and
+  a node an older engine appends to `nodes/work.yaml` afterwards leaves the store valid (`brain graph split` moves it
+  on its next run). An older engine's YAML memo holds 1,024 files: it reads a split store from disk on each pass
+  (measured on a store of 2,317 files: 4.7 s a pass against 0.5 s with this engine's 8,192), so a brain is split once
+  its machines run this engine.
+- **The writers route by what the store holds**, not by a key (`research_graph layers upgrade` writes `schema.yaml`
+  from its known keys and would drop one): a node of these types given to `nodes/work.yaml`, the default or named
+  (`brain item add`, `brain task`, `brain wave`, `brain milestone`, `brain audit`, a lesson's proposal), goes to its
+  own file once the store holds a node of any of these types in its own file; an edge given to `edges/work.yaml`
+  whose source has its own node file goes to `edges/<source>.yaml`. Any other file named (`--file`, the features',
+  lessons' and premises' files) is kept. A new own file takes the shared file's line endings.
+- **An id that cannot name a file** stays in the shared file: a character outside `A-Z a-z 0-9 . - _`, a leading `_`
+  or `.`, a trailing `.`, more than 120 characters, a Windows device name (`con`, `nul`, `com1`...), or the name of
+  another file of `nodes/` or `edges/` (a layer's, never written into). An own file holds that node alone (`nodes/`)
+  or edges whose source it is (`edges/`); anything else under that name is a layer file.
+- **The migration** is `brain graph split` (a plan, then `--write`): each such node of a hand-written node file (never
+  a `_generated_` one) moves to its own file, its block's text as it was; each edge of `edges/work.yaml` whose source
+  has or gets its own file moves to that source's, under the dated note (`# <day>: ...`) it was written under; a note
+  left with no edge goes. The whole result is parsed again first (the same nodes, each once, and the same edges, else
+  nothing is written, exit 1). The own files are written before the shared ones, each through a temporary file then
+  a rename: a run cut between two writes leaves a node in two files, which the loader refuses as a duplicate, and the
+  next run resumes it (a node or an edge already in its own file, equal, is only taken out of the shared file; a node
+  whose two copies differ is refused, both kept).
+
 ### Task fields (the store)
 
 A WorkItem or a Milestone that is its owner's task carries seven optional props (`brain.tasks`, wi-brain-task-fields,

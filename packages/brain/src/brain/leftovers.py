@@ -68,6 +68,7 @@ _NONE = re.compile(r"^none\.?$", re.IGNORECASE)
 # a node's id in a store's YAML: block (``- id: x``, ``  id: x``) or flow (``{id: x, ...}``), quoted or not
 _ID_LINE = re.compile(rb"(?:^|[{,])[ \t]*(?:-[ \t]+)?id:[ \t]*[\"']?([A-Za-z0-9_.:-]+)", re.MULTILINE)
 _NODE_START = re.compile(rb"^-[ \t]", re.MULTILINE)
+_OWN_FILE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9._]+)+$")   # nodes/<id>.yaml: a node in a file of its own
 
 
 class LeftoversError(Exception):
@@ -102,10 +103,12 @@ class Note:
 
 class Known:
     """The ids of the nodes of some stores, read once from their files' bytes, and each one's text (its prop
-    claims)."""
+    claims). A node in a file of its own (``nodes/<id>.yaml``, brain graph split's layout) is known by its file's name,
+    read only when a prop of it is asked: a store of thousands of item files stays inside the hook's deadline."""
 
     def __init__(self, stores=None, ids=None):
         self._blobs: list[bytes] = []
+        self._own: dict[str, Path] = {}   # an id -> its own file, not read yet
         self.ids: set[str] = set(ids or ())
         for store in stores or ():
             self._read(Path(store))
@@ -115,6 +118,10 @@ class Known:
         if not nodes.is_dir():
             return
         for f in sorted(nodes.rglob("*.yaml")):
+            if _OWN_FILE.match(f.stem) and f.stem.split("-", 1)[0] in ID_PREFIXES:
+                self._own.setdefault(f.stem, f)
+                self.ids.add(f.stem)
+                continue
             try:
                 blob = f.read_bytes()
             except OSError:
@@ -131,7 +138,13 @@ class Known:
         id_rx = re.compile(rb"(?:^|[{,])[ \t]*(?:-[ \t]+)?id:[ \t]*[\"']?" + re.escape(nid.encode()) + rb"[\"']?[ \t\r]*"
                            rb"(?:[,}]|$)", re.MULTILINE)
         key_rx = re.compile(rb"(?:^|[{,\s])" + re.escape(key.encode()) + rb"[ \t]*:", re.MULTILINE)
-        for blob in self._blobs:
+        blobs = self._blobs
+        if nid in self._own:
+            try:
+                blobs = [self._own[nid].read_bytes(), *blobs]
+            except OSError:
+                pass
+        for blob in blobs:
             m = id_rx.search(blob)
             if not m:
                 continue

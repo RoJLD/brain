@@ -62,6 +62,15 @@ def test_known_reads_block_and_flow_nodes_from_the_bytes(known):
     assert not known.has_prop("wi-lab-export-csv", "external_blocker")   # the next node's prop is not its own
 
 
+def test_a_node_in_a_file_of_its_own_is_known_by_its_name_and_read_for_its_props(store):
+    """brain graph split's layout, nodes/<id>.yaml: known without reading it; its props read when asked."""
+    (store / "nodes" / "wi-lab-split.yaml").write_text(
+        "- id: wi-lab-split\n  type: WorkItem\n  props:\n    open: which colour?\n", encoding="utf-8")
+    k = leftovers.known_ids([store])
+    assert "wi-lab-split" in k and k._own["wi-lab-split"].name == "wi-lab-split.yaml"
+    assert k.has_prop("wi-lab-split", "open") and not k.has_prop("wi-lab-split", "external_blocker")
+
+
 def test_known_ids_reads_the_registered_projects_stores(tmp_path, store, monkeypatch):
     reg = tmp_path / "projects.yaml"
     reg.write_text(f"proj: {{root: {(tmp_path / 'proj').as_posix()}}}\n", encoding="utf-8")
