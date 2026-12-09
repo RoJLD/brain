@@ -455,10 +455,14 @@ temporary folder, removed after).
 **Opening at a launch** is the vault's one unattended opening of a store's content: `brain secrets
 env` opens the names it is given with this machine's device key (then its previous one during a rotation) and prints
 `{"v": 1, "values": {VAR: value}, "missing": [VAR], "errors": {VAR: why}}` on its standard output, which must be a
-pipe: a console is refused, so a value never reaches a screen. A launcher reads it, sets the values in the environment
+pipe: a console is refused, so a value never reaches a screen (a terminal that hands programs a pipe, as Git Bash's
+mintty does without winpty, is not seen as one: never run it there by hand). A launcher reads it, sets the values in the environment
 of the process it starts, and of no other. `brain up` does the same for a stack that declares `secrets: {VAR: name}`
-(brain.stacks). Every opening is one line of `$BRAIN_HOME/vault/opens.jsonl`: the time, the name, its scope, the
+(brain.stacks), and never shows the output of such a stack's failed start (it may echo what it was given). Every opening is one line of `$BRAIN_HOME/vault/opens.jsonl`: the time, the name, its scope, the
 launcher's `--for` (an app, a stack), whether an agent's session variable was set, and the outcome; never a value.
+Each seal is a line there too (`action` seal or reseal, `replaced` when it took the place of a value), so a value an
+agent's session replaced shows. A name sealed in both scopes (another machine pushed a shared secret of a machine
+secret's name) is refused at a launch and named by `status`: remove one.
 
 - A launch started from an agent's session opens too (the app an agent launches gets its secrets), and says so in the
   log. The guard refuses `brain secrets env` typed in an agent's tool call, like every program that decrypts (T05).

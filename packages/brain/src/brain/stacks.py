@@ -352,10 +352,10 @@ def _open_secrets(s: Stack) -> dict:
     or that does not open is left out and named on stderr (the stack starts without it, as without its variable)."""
     if not s.secrets:
         return {}
-    from . import appsecrets, config, vault   # noqa: PLC0415 - brain.bundles imports this module
+    from . import appsecrets, config, keystore, vault   # noqa: PLC0415 - brain.bundles imports this module
     try:
         values, missing, errors = appsecrets.open_many(config.load(), list(s.secrets.values()), caller=s.name)
-    except vault.VaultError as exc:
+    except (vault.VaultError, keystore.KeystoreError, OSError) as exc:
         print(f"brain up {s.name}: its secrets did not open ({exc}); started without them", file=sys.stderr)
         return {}
     for var, name in s.secrets.items():
@@ -375,18 +375,24 @@ def _start(s: Stack, deadline: float) -> str:
     env = _open_secrets(s)
     if s.detach:
         try:
-            _spawn(argv, s.cwd, env) if env else _spawn(argv, s.cwd)   # no env: the call as before
+            if env:
+                _spawn(argv, s.cwd, env)
+            else:   # no secret: the call as before
+                _spawn(argv, s.cwd)
         except OSError as exc:
             return f"start failed: {exc}"
         finally:
             env = {}
         return ""
     left = max(deadline - _clock(), 1.0)
+    held = bool(env)
     code, out = _run(argv, s.cwd, left, env) if env else _run(argv, s.cwd, left)
     env = {}
     if code is None:
         return f"start did not finish in {s.timeout:g} s"
     if code:
+        if held:   # its output may echo a secret it was given: never shown (read its own log)
+            return f"start exited {code} (its output is not shown: the stack was given secrets)"
         line = useful_line(out)
         return f"start exited {code}" + (f": {line}" if line else "")
     return ""

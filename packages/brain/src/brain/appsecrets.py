@@ -33,7 +33,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, classes, config, paths, vault
+from . import __version__, classes, config, keystore, paths, vault
 
 SCOPES = ("machine", "shared")
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,99}$")         # a file name; an apps hub's manifests use the same
@@ -95,6 +95,9 @@ def _floors(cfg: config.Config, scope: str, recs: list[vault.Recipient]) -> None
                            f"key and the recovery key ({why})")
     if not any(r.kind == "recovery" for r in recs):
         raise SecretsError(f"a {scope} secret needs the recovery key among its recipients (brain vault status)")
+    if scope == "machine" and not any(r.kind == "device" for r in recs):
+        raise SecretsError("a machine secret needs this machine's own device key among its recipients: declare it "
+                           "(brain vault status prints the line), else nothing here could open it")
 
 
 def _files(cfg: config.Config) -> list[tuple[str, Path]]:
@@ -178,14 +181,17 @@ def _open_bytes(cfg: config.Config, ad: vault.Adapter, src: Path) -> bytes:
 
 
 def seal(cfg: config.Config, name: str, value: bytes, scope: str = "machine", adapter: str | None = None,
-         now: datetime | None = None, found: dict | None = None) -> dict:
+         now: datetime | None = None, found: dict | None = None, resealing: bool = False) -> dict:
     """Seal one value as the secret ``name`` of ``scope``: the sealed file and its manifest replace the old ones
-    atomically. Unattended: public keys only. A name sealed in the other scope is refused (one name, one secret)."""
+    atomically. Unattended: public keys only. A name sealed in the other scope is refused (one name, one secret),
+    unless ``resealing`` the copy already there. Each seal is a line of the openings' log (``action`` seal, whether
+    it replaced a value, whether an agent's session was set), never the value."""
     check_name(name)
     data = _value(value)
-    other = find(cfg, name)
-    if other and other[0] != scope:
+    other = [sc for sc, f in _files(cfg) if _name_of(f) == name and sc != scope]
+    if other and not resealing:
         raise SecretsError(f"{name} is already a {other[0]} secret: one name, one secret (remove it there first)")
+    replaced = (scope_dir(cfg, scope) / f"{name}.age").exists() or (scope_dir(cfg, scope) / f"{name}.gpg").exists()
     recs = recipients(cfg, scope)
     _floors(cfg, scope, recs)
     ad = vault.pick(cfg, recs, adapter, found)
@@ -212,6 +218,8 @@ def seal(cfg: config.Config, name: str, value: bytes, scope: str = "machine", ad
             stale.with_name(stale.name + ".json").unlink(missing_ok=True)
     os.replace(part, out)
     os.replace(mpart, out.with_name(out.name + ".json"))
+    _log({"at": man["sealed"], "name": name, "scope": scope, "action": "reseal" if resealing else "seal",
+          "replaced": replaced, "agent": vault.agent_session(), "ok": True})
     return man
 
 
@@ -228,10 +236,14 @@ def ask_value(name: str, read=None) -> bytes:
 
 
 def _log(entry: dict) -> None:
+    """One line of the openings' log; a log that cannot be written is said on stderr and stops nothing."""
     f = vault.vault_dir() / OPENS
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with f.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, sort_keys=True) + "\n")
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+    except OSError as exc:
+        print(f"brain secrets: the openings' log {f} could not be written ({type(exc).__name__})", file=sys.stderr)
 
 
 def open_many(cfg: config.Config, names: list[str], caller: str = "", now: datetime | None = None,
@@ -251,14 +263,17 @@ def open_many(cfg: config.Config, names: list[str], caller: str = "", now: datet
         if hit is None:
             missing.append(name)
             continue
+        if len({sc for sc, g in _files(cfg) if _name_of(g) == name}) > 1:
+            errors[name] = "sealed in both scopes: brain secrets status names them; remove one"
+            continue
         scope, f = hit
         entry = {"at": vault._iso(vault._now(now)), "name": name, "scope": scope, "for": caller, "agent": agent}
         try:
             ad = vault.adapter_of(f, found)
             values[name] = _value(_open_bytes(cfg, ad, f)).decode("utf-8")
             entry["ok"] = True
-        except (vault.VaultError, OSError) as exc:
-            errors[name] = str(exc) if isinstance(exc, vault.VaultError) else type(exc).__name__
+        except (vault.VaultError, keystore.KeystoreError, OSError) as exc:
+            errors[name] = str(exc) if not isinstance(exc, OSError) else type(exc).__name__
             entry.update(ok=False, error=errors[name])
         _log(entry)
     return values, missing, errors
@@ -299,7 +314,7 @@ def last_opens(limit: int = 2000) -> dict[str, dict]:
             e = json.loads(ln)
         except ValueError:
             continue
-        if isinstance(e, dict) and isinstance(e.get("name"), str):
+        if isinstance(e, dict) and isinstance(e.get("name"), str) and "action" not in e:   # an opening
             out[e["name"]] = e
     return out
 
@@ -327,11 +342,16 @@ def status(cfg: config.Config) -> dict:
         gone = sorted(n for n in had if n not in want)
         rows.append({"name": _name_of(f), "scope": scope, "file": str(f), "sealed": man.get("sealed", ""),
                      "recipients": sorted(had), "missing": missing, "gone": gone,
-                     "here": bool(dev_fp) and had.get(dev) == dev_fp,
+                     # this machine's recipient is among them, by name: after a rotation its old key still opens
+                     # it (the previous key) and missing names it until the re-seal
+                     "here": bool(dev_fp) and dev in had,
                      "opened": (opened.get(_name_of(f)) or {}).get("at", ""),
                      "manifest": bool(man)})
         if not man:
             errors.append(f"{f.name}: no manifest beside it (seal it again)")
+    names = [r["name"] for r in rows]
+    errors += [f"{n}: sealed in both scopes (a launch refuses it): remove one" for n in sorted(set(names))
+               if names.count(n) > 1]
     return {"v": 1, "device": dev, "secrets": rows, "errors": errors,
             "reseal": [r["name"] for r in rows if r["missing"] or r["gone"]]}
 
@@ -363,7 +383,7 @@ def reseal(cfg: config.Config, apply: bool = False, now: datetime | None = None,
         f = Path(r["file"])
         try:
             data = _open_bytes(cfg, vault.adapter_of(f, found), f)
-            seal(cfg, r["name"], data, r["scope"], now=now, found=found)
+            seal(cfg, r["name"], data, r["scope"], now=now, found=found, resealing=True)
             r["done"] = True
         except vault.VaultError as exc:
             r["error"] = str(exc)

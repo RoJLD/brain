@@ -68,7 +68,7 @@ def test_a_machine_secret_is_sealed_to_this_machine_and_the_recovery_key_only(se
     assert not values and "no identity matched" in errors["hub-bus-garden"]
     log = (brain_home / "vault" / "opens.jsonl").read_text(encoding="utf-8")
     assert VALUE.decode() not in log
-    rows = [json.loads(x) for x in log.splitlines()]
+    rows = [r for r in map(json.loads, log.splitlines()) if "action" not in r]   # the openings, not the seal
     assert [(r["name"], r["ok"], r["for"]) for r in rows] == [("hub-bus-garden", True, "garden"),
                                                               ("hub-bus-garden", False, "")]
 
@@ -237,3 +237,69 @@ def test_systemd_creds_keeps_the_value_off_the_command_line(brain_home, monkeypa
         b.file("../x")
     assert b.delete("device") and not b.delete("device")
     assert keystore.make("systemd-creds").name == "systemd-creds"
+
+
+# The review of the first draft (2026-12-09): each finding fixed keeps its test.
+
+def test_a_machine_secret_needs_this_machine_s_own_device_key(setup):
+    ad = fake()["age"]
+    hw = ad.keygen("hw")
+    cfg = setup(("box2", "recovery"))
+    data = json.loads((setup.root / config.FILE).read_text(encoding="utf-8"))
+    data["vault"]["recipients"]["yubi"] = {"kind": "hardware", "age": hw[1]}   # recovery + hardware meet the floor
+    (setup.root / config.FILE).write_text(json.dumps(data), encoding="utf-8")
+    cfg = config.load(setup.root)
+    with pytest.raises(appsecrets.SecretsError, match="own device key"):
+        appsecrets.seal(cfg, "x", VALUE, "machine", found=fake())
+
+
+def test_each_seal_is_logged_with_whether_it_replaced_a_value(setup, brain_home):
+    cfg = setup()
+    appsecrets.seal(cfg, "k", VALUE, found=fake())
+    appsecrets.seal(cfg, "k", VALUE + b"2", found=fake())
+    rows = [json.loads(x) for x in (brain_home / "vault" / "opens.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(r["action"], r["replaced"]) for r in rows] == [("seal", False), ("seal", True)]
+    assert VALUE.decode() not in json.dumps(rows)
+
+
+def test_a_name_in_both_scopes_is_refused_at_a_launch_and_named_by_status(setup):
+    cfg = setup()
+    appsecrets.seal(cfg, "dup", VALUE, "shared", found=fake())
+    appsecrets.seal(cfg, "dup", VALUE, "machine", found=fake(), resealing=True)   # as a pull would bring it
+    values, _, errors = appsecrets.open_many(cfg, ["dup"], found=fake())
+    assert not values and "both scopes" in errors["dup"]
+    assert any("dup: sealed in both scopes" in e for e in appsecrets.status(cfg)["errors"])
+
+
+def test_a_rotated_device_key_is_still_here_and_asks_a_reseal(setup):
+    cfg = setup()
+    appsecrets.seal(cfg, "m", VALUE, found=fake())
+    new = fake()["age"].keygen("box1-new")
+    data = json.loads((setup.root / config.FILE).read_text(encoding="utf-8"))
+    data["vault"]["recipients"]["box1"]["age"] = new[1]
+    (setup.root / config.FILE).write_text(json.dumps(data), encoding="utf-8")
+    row, = appsecrets.status(config.load(setup.root))["secrets"]
+    assert row["here"] and row["missing"] == ["box1"]
+
+
+def test_a_stack_given_secrets_never_shows_its_failed_start_s_output(setup, monkeypatch, tmp_path):
+    cfg = setup()
+    appsecrets.seal(cfg, "hub-bus-x", VALUE, found=fake())
+    s = stacks.Stack("x", "p", [sys.executable, "-c", "pass"], cwd=tmp_path, secrets={"PW": "hub-bus-x"})
+    monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout, env=None: (1, f"Error: {(env or {}).get('PW')}"))
+    why = stacks._start(s, stacks._clock() + 30)
+    assert why.startswith("start exited 1") and VALUE.decode() not in why and "not shown" in why
+
+
+def test_a_keystore_error_starts_the_stack_without_its_secrets(setup, monkeypatch, tmp_path, capsys):
+    setup()
+    s = stacks.Stack("x", "p", [sys.executable, "-c", "pass"], detach=True, cwd=tmp_path, secrets={"PW": "y"})
+
+    def broken(*a, **k):
+        raise keystore.KeystoreError("no keystore")
+
+    monkeypatch.setattr(appsecrets, "open_many", broken)
+    got = {}
+    monkeypatch.setattr(stacks, "_spawn", lambda argv, cwd, env=None: got.update(started=True, env=env))
+    assert stacks._start(s, 1e9) == "" and got == {"started": True, "env": None}
+    assert "did not open" in capsys.readouterr().err
