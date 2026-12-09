@@ -93,6 +93,11 @@ GESTURES: tuple[Gesture, ...] = (
             guard="strict"),
     Gesture(("vault", "reseal"), "keys", "it decrypts every sealed file with the device key to seal it again",
             flags=("--apply", "--identity"), decrypts=True),
+    Gesture(("secrets", "env"), "keys", "it opens the apps' secrets with the device key for a launcher (hub.ps1 "
+            "launch and brain up run it, never a session's tool call)", cli="none", decrypts=True),
+    Gesture(("secrets", "import"), "keys", "it reads the old store's plain secrets to seal them", decrypts=True),
+    Gesture(("secrets", "reseal"), "keys", "it opens every app secret with the device key to seal it again",
+            flags=("--apply",), decrypts=True),
     Gesture(("update",), "installer", "it installs a newer engine and moves the pin", unless=("--check",),
             guard="strict"),
     Gesture(("uninstall",), "installer", "it removes the brain from this machine", flags=("--apply",),
@@ -148,6 +153,7 @@ RUNS = {
     "session": "an agent's session",
     "terminal": "the owner's terminal",
     "elevated": "the owner's elevated terminal",
+    "launcher": "a launcher of the brain's apps (an apps hub's launch, brain up), whoever started it",
     "harness": "Claude Code's own confirmation (the app)",
 }
 # The owner's never-grantable categories (brain.permissions.NEVER, its first words; tests/test_gestures.py checks the
@@ -246,6 +252,14 @@ CATALOGUE: tuple[Automation, ...] = (
                floor="keys", commands=("brain vault device forget-previous",)),
     Automation("vault-reseal", "seal every sealed file again", "terminal", "manual", "manual", floor="keys",
                commands=("brain vault reseal --apply",)),
+    Automation("secrets-env", "open the apps' secrets for a launch", "launcher", "manual", "manual", floor="keys",
+               commands=("brain secrets env",),
+               note="hub.ps1 launch and brain up run it, also from a session's launch, each opening logged; never a "
+                    "session's own tool call"),
+    Automation("secrets-import", "seal the old store's plain secrets", "terminal", "manual", "manual", floor="keys",
+               commands=("brain secrets import",)),
+    Automation("secrets-reseal", "seal every app secret again", "terminal", "manual", "manual", floor="keys",
+               commands=("brain secrets reseal --apply",)),
     Automation("decrypt", "decrypt a sealed file or read a stored secret with another program", "terminal", "manual",
                "manual", floor="keys", commands=tuple(g.name for g in GESTURES if g.decrypts and g.program != "brain"),
                note="no agent session decrypts (T05): age, gpg, sops and the OS keystores' readers"),

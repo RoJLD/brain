@@ -6,6 +6,10 @@ One secret per name, readable by this machine's user only, never printed, never 
   this machine only (``CRED_PERSIST_LOCAL_MACHINE``), never roamed with the profile;
 - ``keychain``: macOS's ``security``, the value written through ``security -i``'s standard input;
 - ``secret-service``: Linux's libsecret through ``secret-tool``, the value on its standard input;
+- ``systemd-creds``: Linux's systemd credentials (``systemd-creds --user``, systemd 256 or later), each value encrypted
+  into ``$BRAIN_HOME/vault/creds/<key>.cred`` with the TPM2 chip when the machine has one, else systemd's host key:
+  for a Linux without a desktop keyring (a server); chosen by ``BRAIN_KEYSTORE`` until it is proven on a real TPM;
+  a fleet mixes machines with and without a TPM, since each machine's key is its own;
 - ``keyring``: the Python keyring package when it is importable (any system);
 - ``file``: ``$BRAIN_VAULT_IDENTITY_FILE``, a file the owner mounts (a container instance's Secret): read only;
 - ``memory``: a process-local dict, for the tests only (``BRAIN_KEYSTORE=memory``).
@@ -23,7 +27,7 @@ import subprocess
 import sys
 
 SERVICE = "brain-vault"
-BACKENDS = ("wincred", "keychain", "secret-service", "keyring", "file", "memory")
+BACKENDS = ("wincred", "keychain", "secret-service", "systemd-creds", "keyring", "file", "memory")
 
 
 class KeystoreError(RuntimeError):
@@ -218,6 +222,52 @@ class SecretService(Backend):
         return self.run(["secret-tool", "clear", "service", SERVICE, "account", key]).returncode == 0
 
 
+class SystemdCreds(Backend):
+    """systemd's credentials as a user (``systemd-creds --user``): each value encrypted to a file, bound to this
+    machine's TPM2 when it has one (``--with-key=auto``), the plain value only on the tool's standard input and
+    output."""
+    name = "systemd-creds"
+    run = staticmethod(_run)
+
+    def available(self):
+        return sys.platform.startswith("linux") and bool(shutil.which("systemd-creds"))
+
+    @staticmethod
+    def folder():
+        from . import paths   # noqa: PLC0415 - paths imports nothing of the vault
+        return paths.brain_home() / "vault" / "creds"
+
+    def file(self, key: str):
+        if not key or "/" in key or "\\" in key or key.startswith("."):
+            raise KeystoreError(f"systemd-creds: {key!r} is not a credential's name")
+        return self.folder() / f"{key}.cred"
+
+    def get(self, key):
+        f = self.file(key)
+        if not f.is_file():
+            return None
+        r = self.run(["systemd-creds", "--user", "decrypt", f"--name={key}", str(f), "-"])
+        return r.stdout.strip() or None if r.returncode == 0 else None
+
+    def set(self, key, value):
+        f = self.file(key)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        part = f.with_name(f.name + ".part")
+        r = self.run(["systemd-creds", "--user", "encrypt", "--with-key=auto", f"--name={key}", "-", str(part)],
+                     stdin=_one_line(value))
+        if r.returncode:
+            part.unlink(missing_ok=True)
+            raise KeystoreError(f"systemd-creds: encrypt failed (exit {r.returncode})")
+        os.replace(part, f)
+
+    def delete(self, key):
+        f = self.file(key)
+        if not f.is_file():
+            return False
+        f.unlink()
+        return True
+
+
 class Keyring(Backend):
     """The Python keyring package, whatever its backend."""
     name = "keyring"
@@ -252,8 +302,8 @@ def make(name: str) -> Backend:
         raise KeystoreError(f"unknown keystore {name!r} (one of {', '.join(BACKENDS)})")
     if name == "file":
         return File(os.environ.get("BRAIN_VAULT_IDENTITY_FILE", ""))
-    return {"wincred": WinCred, "keychain": Keychain, "secret-service": SecretService, "keyring": Keyring,
-            "memory": Memory}[name]()
+    return {"wincred": WinCred, "keychain": Keychain, "secret-service": SecretService, "systemd-creds": SystemdCreds,
+            "keyring": Keyring, "memory": Memory}[name]()
 
 
 def backend() -> Backend | None:

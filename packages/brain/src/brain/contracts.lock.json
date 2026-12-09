@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "ea6eeb797f884692",
+   "digest": "d0642317ae914873",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -286,6 +286,12 @@
     "scopes": "--archived --deny --depth --json --lang --project --scope --types",
     "seat": "--json",
     "seat set": "--apply --default --harness --json --plan --provider --remove <account>",
+    "secrets": "",
+    "secrets env": "--for --project <pairs>",
+    "secrets import": "--keep --project --shared <names>",
+    "secrets reseal": "--apply --project",
+    "secrets seal": "--adapter --machine --project --shared <name>",
+    "secrets status": "--json --project",
     "serve": "--host --parent-pid --port --project --watch",
     "session-archive": "",
     "session-archive run": "--dry-run --json --max --project",
