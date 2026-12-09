@@ -370,7 +370,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "b66a78402a379382",
+   "digest": "a6aa300f00560d92",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,

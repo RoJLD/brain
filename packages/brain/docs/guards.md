@@ -757,7 +757,9 @@ imports brain) and the floor is off, it asks too, and refuses `set_remote_contro
 ### The archive gate
 
 Opt-in, config.json `guards.archive_waits: true` (off by default: a patch release never newly refuses;
-wi-brain-archive-gate). Before the archive case, `archive_session` is refused, whoever calls and whatever the case,
+wi-brain-archive-gate). The key is in config.json's schema since 0.10.1 (0.10.0's check refused a config.json that
+held it: wi-brain-archive-waits-schema); like every `guards.*` key it is owner-only, so `brain config set` refuses it
+and the owner turns it on by a reviewed PR to config.json. Only `true` turns the gate on. Before the archive case, `archive_session` is refused, whoever calls and whatever the case,
 while its target waits on the owner (`brain.guards.archive_waits`):
 
 | What waits | Read from |
