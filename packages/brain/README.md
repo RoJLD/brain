@@ -1578,6 +1578,31 @@ those conditions before the calls, at zero token, from the files the guard reads
   started, or a prompt that names none marks nothing, and the guard refuses a session that runs the hook's entry by
   hand. `brain handover root` stays the fallback, `--clear` the undo.
 
+### A lot's leftovers
+
+What a lot leaves to whoever continues is named by a node of the graph before its session is archived, never left
+only in its shared note (`brain.leftovers`, wi-brain-lot-leftovers-harvest, format `leftovers/v1`): the close-item
+procedure ends the note with a `## Left` section, one line per point, its id first (`- wi-x: ...`, `- wi-y
+props.external_blocker: ...`, `- les-z: ...`), `now` for what the coordinator handles before the archive (ticked `[x]`
+then), or the single line `none`; the report's first line lists those ids, inside the 400 characters a coordinator is
+relayed. `brain leftovers` (machine-wide, zero token) checks it:
+
+- **`brain leftovers check [PATH...] [--session ID] [--archive] [--draft] [--json]`**: every point of a note's Left,
+  Not done, Follow-up and For whoever continues sections (any format, any heading level) names a node that exists in
+  the registered projects' stores (a prop it claims, `<id> props.<key>`, set on it), is `now` or `none`; the others
+  are listed with why (no node named, an unknown `wi-`/`ddr-`/`les-` id, a prop not set). `PATH` is a note or a
+  folder of notes; `--session` reads the notes an app session wrote (its transcript's `Write` calls in a shared notes
+  folder); `--archive` counts a `now` point not ticked, as the guard does; `--draft` prints a `brain item add` to
+  review per unresolved point, never run. Exit 1 on a point left to no item, 2 when nothing can be read.
+- **`brain leftovers line NOTE`**: the report's first line, `Left: wi-a, wi-b props.external_blocker, now (1)` or
+  `Left: none`.
+- **`brain leftovers sweep [--coordinator ID] [--draft] [--json]`**: the check over a coordinator's shared notes folder
+  (default this session's), `now` points counted: what to file before archiving its lots.
+
+With config.json `guards.archive_leftovers` at `refuse` (or `ask`), the guard refuses an `archive_session` (or asks
+the owner's card) while a note its target wrote leaves a point to no item ([`docs/guards.md`](docs/guards.md), « The
+leftovers gate »).
+
 ## Lessons
 
 What each finished item teaches is a node of the graph, so it can be found, counted and fixed, at zero token

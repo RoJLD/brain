@@ -230,6 +230,14 @@ def _jsonld_surface() -> dict:
             "header": jsonld.HEADER, "type_classes": jsonld.TYPE_CLASSES, "edge_iris": jsonld.EDGE_IRIS}
 
 
+def _leftovers_surface() -> dict:
+    """What a note's writer and a check's reader keep (brain.leftovers): the sections read, the id prefixes an unknown
+    id is an error with, the points' kinds and the report's keys."""
+    from . import leftovers
+    return {"format": leftovers.FORMAT, "sections": list(leftovers.SECTIONS), "id_prefixes": list(leftovers.ID_PREFIXES),
+            "kinds": list(leftovers.KINDS), "report": list(leftovers.REPORT_KEYS), "point": list(leftovers.POINT_KEYS)}
+
+
 def _none() -> None:
     return None
 
@@ -286,6 +294,9 @@ def _registry() -> tuple[Contract, ...]:
                  "with its version)", _none, graph_layers),
         Contract("graph-jsonld", "format", "brain graph export --format jsonld's document (brain-graph-jsonld, its "
                  "header's brain:v)", _jsonld_v, _jsonld_surface),
+        Contract("leftovers", "format", "a note's left sections (## Left, Not done, Follow-up, For whoever continues) "
+                 "and brain leftovers check --json (leftovers/v<N>)", _const_v("leftovers", "FORMAT"),
+                 _leftovers_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

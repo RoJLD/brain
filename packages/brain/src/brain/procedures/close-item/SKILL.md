@@ -117,6 +117,25 @@ item clauses <id>` lists them, from the item's `props.typology` or, without one,
 the docs in the same PR, the scout, the worktree) and closes with `--pr`; an item of another kind closes with
 `--evidence "<a render id, a document's version, a DDR>"` instead.
 
+**Leftovers, each named by a node** (format `leftovers/v1`). Whatever this item leaves (not done, a follow-up, a trap
+met, a gesture of the owner) becomes a node before the report, never prose only: an item (`brain item add`), a prop
+on one (`props.external_blocker`, `props.open`), a lesson (`brain lesson add` or `seen`) or a DDR (`brain decision
+ask`). When the brief gave a shared notes folder, the session's note there ends with a `## Left` section, one line per
+point, its id first, or the single line `none`:
+
+```markdown
+## Left
+- wi-x-csv-export: the CSV export, not started
+- wi-x-ui-page props.external_blocker: waits on the owner's install
+- les-x-merge-renumber: the ADR number taken twice at merge
+- now: the coordinator relays the renamed staging folder before the archive
+```
+
+A `now` point is the coordinator's to handle before it archives the session; it ticks it then (`- [x] now: ...`).
+`brain leftovers check <note>` exits 0 once every point of the note's Left, Not done, Follow-up and For whoever
+continues sections names an existing node, is `now` or `none` (`--draft` prints a `brain item add` to review for each
+one that does not).
+
 ## 4. Historised
 
 Add one dated entry to the project's journal (append-only: never edit a past entry): item ids, PR links, outcome,
@@ -142,6 +161,11 @@ nobody asks it again.
   the owner**: a question with no answer from them (its wrap-up's ask, a question tool, a closing question; `brain
   queue` lists them), a proposal card not taken, a pending DDR it asked. Relay the question to the owner and detach it
   rather than archive it; with config.json `guards.archive_waits` on, the guard refuses that archive and says why.
+- **Never a session whose leftovers are named by no node**: before archiving a child, the coordinator runs `brain
+  leftovers check --session <its app id>` (or `brain leftovers sweep` over its whole notes folder), files each point
+  it lists (step 3's leftovers) and names the id in the point, handles each `now` point and ticks it. With config.json
+  `guards.archive_leftovers` at `refuse` (or `ask`), the guard refuses that archive (or asks the owner's card) and
+  names the points.
 - **No background task left**: stop the session's background tasks (TaskStop) before its cleanup deletes their
   logs or venvs, and before the archive: the app refuses to archive a session with live work, and a background wait
   whose log is gone never ends on its own (wave 0.3.2). A background wait has a deadline and exits when its file or
@@ -180,7 +204,9 @@ what the repository or its history already records.
 
 ## Report
 
-End with one line per step - done, already done, not applicable (why) or blocked (what is missing) - a line
+Its first line is the leftovers' line, `brain leftovers line <note>` (`Left: wi-a, wi-b props.external_blocker, now
+(1)`, or `Left: none`): a coordinator is relayed the first 400 characters of a report, so the ids come first. Then
+end with one line per step - done, already done, not applicable (why) or blocked (what is missing) - a line
 `Scout: audit --diff exit N, M fixed, K deferred`, a line `Retro: friction N, lessons added or seen`
 (or `Retro: skipped (<why>)`), and the links: PR, journal entry, backlog item. Then, when this session merged its own
 PR, it archives itself (step 5): the report is its last message.
