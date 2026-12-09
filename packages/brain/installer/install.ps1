@@ -99,7 +99,8 @@
                    sync both ways by a reviewed PR (brain memory status / sync); -ExportMemory is the manual fallback:
                    it copies them back into the personal brain for a PR by hand
     ~/.claude is $env:CLAUDE_CONFIG_DIR when set. The Claude steps need the Claude Code CLI (on PATH, in the Claude
-    desktop app's data folder, or given with -Claude) and git access to the personal brain's private repository
+    desktop app's data folder, on a machine the app reaches over SSH its own copy under ~/.claude/remote/ccd-cli/
+    <version> (the newest), or given with -Claude) and git access to the personal brain's private repository
     without a prompt: gh auth login then gh auth setup-git, a credential Git Credential Manager already stores, or an
     SSH key loaded in ssh-agent.
 
@@ -322,6 +323,27 @@ function Get-LockGroups([string]$spec, [string]$dir) {
 }
 # --- end of the dependency lock ---
 
+function Find-RemoteClaude([string[]]$dirs) {
+    # The Claude desktop app's remote mode (a session it opens over SSH) puts its own CLI on that machine under
+    # ~/.claude/remote/ccd-cli/<version>, off the PATH (wi-brain-install-linux-defects, seen on Linux on 2026-12-08):
+    # <version> is the program itself or a folder holding claude. The newest version first; a name that is no version
+    # (a download in progress, say) is never taken.
+    $found = foreach ($dir in @($dirs | Where-Object { $_ } | Select-Object -Unique)) {
+        $cli = Join-Path (Join-Path $dir 'remote') 'ccd-cli'
+        foreach ($item in @(Get-ChildItem -LiteralPath $cli -Force -ErrorAction SilentlyContinue)) {
+            # each part 9 digits at most: [int] holds it (a longer number is no version here, skipped like the rest)
+            if ($item.Name -notmatch '^v?(\d{1,9})(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?$') { continue }
+            $key = [version]::new([int]$Matches[1], [int]("0$($Matches[2])"), [int]("0$($Matches[3])"), [int]("0$($Matches[4])"))
+            $path = if (-not $item.PSIsContainer) { $item.FullName } else {
+                @('claude', 'claude.exe') | ForEach-Object { Join-Path $item.FullName $_ } |
+                    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+            }
+            if ($path) { [pscustomobject]@{ key = $key; path = $path } }
+        }
+    }
+    @($found | Sort-Object key -Descending | Select-Object -First 1 -ExpandProperty path)
+}
+
 # The Claude steps: only for a personal brain whose config.json names its marketplace and rules.
 $names = if ($config -and $config.adapters) { $config.adapters.claude } else { $null }
 $claude_steps = $names -and $names.source -and $names.marketplace -and $names.plugin -and $config.rules
@@ -346,6 +368,10 @@ if ($claude_steps) {
         # The Claude desktop app keeps its own copy of the CLI under claude-code\<version>\<build>\: take the newest.
         $Claude = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Claude-Data\*\claude-code\*\*\claude.exe') -ErrorAction SilentlyContinue |
             Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (-not $Claude) {
+        # On a machine the desktop app reaches over SSH, its own CLI under ~/.claude/remote/ccd-cli/<version>.
+        $Claude = Find-RemoteClaude @($home_claude, (Join-Path $HOME '.claude')) | Select-Object -First 1
     }
     if (-not $Claude) { throw 'Claude Code CLI not found: install it, or pass -Claude <path to claude>' }
     "cli      $Claude"
