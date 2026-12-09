@@ -182,7 +182,7 @@ def parse(token: str, text: str):
         return _upcast(data)
     import yaml
     try:
-        data = yaml.safe_load(text)
+        data = graph.load_yaml(text)
     except yaml.YAMLError as exc:
         raise ValueError(f"{FILES[token][0]}: not readable YAML ({exc})") from None
     return data if isinstance(data, dict) else {}
