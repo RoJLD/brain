@@ -187,6 +187,37 @@ def test_the_contract_data_names_only_known_keys():
         assert configset.setting(k).kind == "path", k
 
 
+def test_guards_archive_waits_is_a_key_of_the_schema(tmp_path, monkeypatch, capsys):
+    """wi-brain-archive-waits-schema: guards.archive_waits (the archive gate, ARC-2) is a key of config.json's schema,
+    a boolean off by default and owner-only like every guards.* key: config.json holding it true passes the check and
+    turns the gate on, a config.json without it (as 0.10.0 wrote it) still passes with the gate off, a value that is
+    not a boolean fails the check, and brain config set refuses it as owner-only, never as an unknown key."""
+    from brain import guards
+    root = _brain(tmp_path, monkeypatch, CFG)   # no guards section: the store as the previous release wrote it
+    assert _run(root, "--check") == 0 and not guards.archive_waits_on()
+    capsys.readouterr()
+    assert _run(root, "get", "guards.archive_waits", "--json") == 0
+    got = _json(capsys)
+    assert (got["kind"], got["value"], got["default"], got["source"]) == ("bool", None, False, "default")
+    assert got["owner_only"] and not got["settable"]
+    assert _run(root, "set", "guards.archive_waits", "true", "--apply") == 1
+    err = capsys.readouterr().err
+    assert "guards.archive_waits is owner-only" in err and "not a key" not in err
+
+    root = _brain(tmp_path / "on", monkeypatch, {**CFG, "guards": {"archive_waits": True}})   # the owner's PR turns it on
+    assert _run(root, "--check") == 0 and guards.archive_waits_on()
+    capsys.readouterr()
+    assert _run(root, "get", "guards.archive_waits", "--json") == 0
+    got = _json(capsys)
+    assert (got["value"], got["source"]) == (True, "config.json")
+
+    root = _brain(tmp_path / "bad", monkeypatch, {**CFG, "guards": {"archive_waits": "yes"}})
+    capsys.readouterr()
+    assert _run(root, "--check") == 1
+    assert "error: config.json.guards.archive_waits: expected boolean, got str" in capsys.readouterr().out
+    assert not guards.archive_waits_on()   # what the gate reads stays off: only true turns it on
+
+
 def test_the_old_flags_still_work(tmp_path, monkeypatch, capsys):
     root = _brain(tmp_path, monkeypatch, CFG)
     assert _run(root, "--json") == 0 and _json(capsys)["errors"] == []
