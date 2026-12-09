@@ -367,7 +367,7 @@ def test_serve_exits_with_its_parent_when_its_stderr_pipe_is_gone(brain, monkeyp
     assert out.getvalue(), "brain serve did not start"
     err.dead = True        # the parent dies, and its end of the pipe with it
     parent.kill()
-    parent.wait()
+    parent.wait(timeout=10)
     assert done.wait(30), "brain serve kept running after its parent exited, its stderr gone"
 
 
