@@ -151,6 +151,8 @@ OWN = {
     "brain vault device init": lambda env: _vault(env, "brain vault device init"),
     "brain vault device forget-previous": lambda env: _vault(env, "brain vault device forget-previous"),
     "brain vault reseal --apply": lambda env: _vault(env, "brain vault reseal --apply"),
+    "brain secrets import": lambda env: _vault(env, "brain secrets import"),
+    "brain secrets reseal --apply": lambda env: _vault(env, "brain secrets reseal --apply"),
     "brain update": lambda env: detail.refused(env),
     "brain uninstall --apply": lambda env: detail.refused(env),
     "brain queue apply": lambda env: detail.refused(env),

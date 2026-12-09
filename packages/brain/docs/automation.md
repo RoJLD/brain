@@ -17,7 +17,8 @@ Each gesture has:
 - **its conditions**: what must hold at any level. A level changes who confirms, never the conditions: an archive at
   `auto` still needs the PRs merged and the worktree clean, a clone pull stays fast-forward only;
 - **where it runs**: `session` (an agent's session, under the conditions above), `terminal` (the owner's terminal),
-  `elevated` (their elevated terminal), `harness` (Claude Code's own confirmation: the Brain cannot raise it);
+  `elevated` (their elevated terminal), `harness` (Claude Code's own confirmation: the Brain cannot raise it),
+  `launcher` (a launcher of the brain's apps, `hub.ps1 launch` or `brain up`, whoever started it);
 - **its floor category**, for a gesture of the floor (AUTO-1, below), else none;
 - **its commands**: the owner's gestures of `brain.gestures.GESTURES` it covers (each one is in exactly one entry), or
   the commands that run it.
@@ -187,6 +188,9 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `vault-device-init` | terminal | manual | manual | keys | `brain vault device init` |
 | `vault-device-forget-previous` | terminal | manual | manual | keys | `brain vault device forget-previous` |
 | `vault-reseal` | terminal | manual | manual | keys | `brain vault reseal --apply` |
+| `secrets-env` | launcher | manual | manual | keys | `brain secrets env` (a launch's own call, each opening logged; never a session's tool call) |
+| `secrets-import` | terminal | manual | manual | keys | `brain secrets import` |
+| `secrets-reseal` | terminal | manual | manual | keys | `brain secrets reseal --apply` |
 | `decrypt` | terminal | manual | manual | keys | `age -d`, `gpg -d`, `sops -d`, `sops decrypt`, `sops exec-env`, `sops exec-file`, `secret-tool lookup`, `secret-tool search`, `security find-generic-password -w`, `security find-internet-password -w`, `get-secret`, `get-storedcredential` (no agent decrypts: T05) |
 | `elevated` | elevated | manual | manual | elevated | `brain floor lock --apply`, `brain floor unlock --apply` |
 | `rules-text` | terminal | manual | manual | rules | |

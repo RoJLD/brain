@@ -1,5 +1,5 @@
-"""A stand-in for age and age-keygen in the tests where age is not installed: the same command line (-e -r ... -o,
--d -i FILE|- -o, keygen and keygen -y), no cryptography at all. It checks the vault's wiring: every recipient passed,
+"""A stand-in for age and age-keygen in the tests where age is not installed: the same command line (-e -r ... [-o],
+-d -i FILE|- [-o], the input from a file or standard input, keygen and keygen -y), no cryptography at all. It checks the vault's wiring: every recipient passed,
 the identity read from standard input, a key that is not a recipient refused. Real sealing is tested with gpg (and
 with age when it is installed)."""
 
@@ -49,7 +49,7 @@ def main(args: list[str]) -> int:
         else:
             rest.append(a)
             i += 1
-    data = open(rest[0], "rb").read()
+    data = open(rest[0], "rb").read() if rest else sys.stdin.buffer.read()   # no input file: standard input
     if opts.get("mode") == "-e":
         out = MAGIC + "\n".join(opts["-r"]).encode() + b"\n--\n" + base64.b64encode(data)
     else:
@@ -59,6 +59,9 @@ def main(args: list[str]) -> int:
             print("age: error: no identity matched any of the recipients", file=sys.stderr)
             return 1
         out = base64.b64decode(body)
+    if "-o" not in opts:   # no output file: standard output
+        sys.stdout.buffer.write(out)
+        return 0
     with open(opts["-o"], "wb") as f:
         f.write(out)
     return 0

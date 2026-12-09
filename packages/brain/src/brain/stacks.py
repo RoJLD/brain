@@ -18,6 +18,9 @@ project's root. Stack names are global: ``depends_on`` may name another project'
         detach: false     # true: the start command keeps running (a desktop app): launched, not waited for
         watch: false      # true: the SessionStart hook reports it when it is down (on demand: false)
         placement: local  # where it runs; or {run: local, data: volume|home} (data: a bundle component's, below)
+        secrets: {HUB_BUS_PASSWORD: hub-bus-focus}   # VAR: an app secret (brain secrets), opened by this
+                          # machine's key into the start's environment only, each opening logged; one sealed nowhere
+                          # is left out and named (docs/vault.md, « The apps' secrets »)
         index: {api: 'http://127.0.0.1:4747', container: gitnexus}   # the stack brain index uses (brain.codeindex)
         class: service    # its tier (brain.tiers): class, profile, provides, requires, resources, fallback and,
         profile: recommended   # for recommended, recommend_when; brain check --all refuses a stack without them
@@ -63,7 +66,7 @@ from pathlib import Path
 from . import graph, paths, projects
 
 KEYS = {"depends_on", "cwd", "start", "stop", "health", "logs", "timeout", "detach", "watch", "placement", "index",
-        "bundle"}
+        "bundle", "secrets"}
 TIER_KEYS = {"class", "profile", "provides", "requires", "resources", "fallback", "recommend_when"}  # brain.tiers
 PLACEMENTS = {"local"}       # where a stack runs; ssh://HOST, k8s://CONTEXT and node:NAME are planned
 DATA = {"volume", "home"}    # where a bundle component's data lives: a Docker named volume, or under BRAIN_HOME
@@ -100,6 +103,7 @@ class Stack:
     tier: dict = field(default_factory=dict)   # its tier keys, checked by brain.tiers (brain check --all)
     bundle: str = ""                           # the Compose bundle it is a service of (brain.bundles)
     data: str = "volume"                       # where its data lives (placement.data): volume or home
+    secrets: dict = field(default_factory=dict)   # VAR -> an app secret (brain.appsecrets), opened into its start only
 
 
 # Side effects, replaced by fakes in the tests.
@@ -121,23 +125,26 @@ def _no_window() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _run(argv: list[str], cwd: Path | None, timeout: float) -> tuple[int | None, str]:
-    """(exit code, stdout and stderr) of ``argv``; exit code None when it did not finish within ``timeout``."""
+def _run(argv: list[str], cwd: Path | None, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
+    """(exit code, stdout and stderr) of ``argv``; exit code None when it did not finish within ``timeout``. ``env``:
+    variables added to this process's environment for that command only (a stack's secrets)."""
     try:
         p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout, stdin=subprocess.DEVNULL, creationflags=_no_window())
+                           timeout=timeout, stdin=subprocess.DEVNULL, creationflags=_no_window(),
+                           env={**os.environ, **env} if env else None)
     except subprocess.TimeoutExpired:
         return None, ""
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
-def _spawn(argv: list[str], cwd: Path | None) -> None:
-    """Launch ``argv`` detached from this process (a desktop app that keeps running), its output discarded."""
+def _spawn(argv: list[str], cwd: Path | None, env: dict | None = None) -> None:
+    """Launch ``argv`` detached from this process (a desktop app that keeps running), its output discarded; ``env``
+    as in ``_run``."""
     kw: dict = {"start_new_session": True}
     if os.name == "nt":
         kw = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
     subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     close_fds=True, **kw)
+                     close_fds=True, env={**os.environ, **env} if env else None, **kw)
 
 
 _clock = time.monotonic
@@ -194,6 +201,7 @@ def _stack(name: str, project: projects.Project, decl) -> Stack:
               run, dict(decl.get("index") or {}), {k: v for k, v in decl.items() if k in TIER_KEYS}, bundle, data)
     if not s.start:
         raise StackError(f"{where}: no start command")
+    s.secrets = _secrets(decl.get("secrets"), where)
     if not (s.health_urls or s.health_cmd):
         raise StackError(f"{where}: no health check (health.urls or health.cmd)")
     return s
@@ -322,18 +330,60 @@ def _log_line(s: Stack) -> str:
     return f" | log: {line}" if line else ""
 
 
+def _secrets(decl, where: str) -> dict:
+    """A stack's ``secrets``: {VAR: an app secret's name} (brain.appsecrets), opened into its start only."""
+    from . import appsecrets   # noqa: PLC0415 - brain.bundles imports this module
+    if decl is None:
+        return {}
+    if not isinstance(decl, dict):
+        raise StackError(f"{where}: secrets is a mapping VAR: secret-name")
+    out = {}
+    for var, name in decl.items():
+        if not isinstance(var, str) or not appsecrets.ENV_NAME.match(var):
+            raise StackError(f"{where}: secrets: {var!r} is not an environment variable's name")
+        if not isinstance(name, str) or not appsecrets.NAME.match(name):
+            raise StackError(f"{where}: secrets.{var}: {name!r} is not a secret's name (lower case, digits, - and _)")
+        out[var] = name
+    return out
+
+
+def _open_secrets(s: Stack) -> dict:
+    """The stack's secrets opened with this machine's device key, each opening logged; a secret sealed nowhere
+    or that does not open is left out and named on stderr (the stack starts without it, as without its variable)."""
+    if not s.secrets:
+        return {}
+    from . import appsecrets, config, vault   # noqa: PLC0415 - brain.bundles imports this module
+    try:
+        values, missing, errors = appsecrets.open_many(config.load(), list(s.secrets.values()), caller=s.name)
+    except vault.VaultError as exc:
+        print(f"brain up {s.name}: its secrets did not open ({exc}); started without them", file=sys.stderr)
+        return {}
+    for var, name in s.secrets.items():
+        if name in missing:
+            print(f"brain up {s.name}: secret {name} ({var}) is sealed nowhere (brain secrets status); started "
+                  "without it", file=sys.stderr)
+        elif name in errors:
+            print(f"brain up {s.name}: secret {name} ({var}) did not open: {errors[name]}", file=sys.stderr)
+    return {var: values[name] for var, name in s.secrets.items() if name in values}
+
+
 def _start(s: Stack, deadline: float) -> str:
-    """Run the start command: '' when it ran, else why not."""
+    """Run the start command, its secrets in its environment only: '' when it ran, else why not."""
     argv = _resolve(s.start)
     if not argv:
         return f"start command not found: {s.start[0]}"
+    env = _open_secrets(s)
     if s.detach:
         try:
-            _spawn(argv, s.cwd)
+            _spawn(argv, s.cwd, env) if env else _spawn(argv, s.cwd)   # no env: the call as before
         except OSError as exc:
             return f"start failed: {exc}"
+        finally:
+            env = {}
         return ""
-    code, out = _run(argv, s.cwd, max(deadline - _clock(), 1.0))
+    left = max(deadline - _clock(), 1.0)
+    code, out = _run(argv, s.cwd, left, env) if env else _run(argv, s.cwd, left)
+    env = {}
     if code is None:
         return f"start did not finish in {s.timeout:g} s"
     if code:
