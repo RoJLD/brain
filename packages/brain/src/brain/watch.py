@@ -22,7 +22,8 @@ a scheduled task: a schedule is the owner's decision.
 of brain.classes, sealed, truth-local), ``PRAGMA user_version`` :data:`VERSION`. An entry is deduplicated by its URL
 (:func:`url_key`: scheme, case of the host, default port, fragment, tracking parameters and a trailing slash folded),
 by its DOI and by its arXiv id (version dropped): an entry seen again, through any signal, is counted ``seen`` and
-not stored twice. One project's history never holds another's. Each signal's entries are written in one
+not stored twice, but its sighting by that signal is (``sightings``: every signal that fetched an entry owns it;
+the DOI and arXiv id come from the entry's own URL, never its text). One project's history never holds another's. Each signal's entries are written in one
 transaction: a run cut between two signals keeps the first whole and the second absent, never half. A file written
 by a newer engine (``user_version`` above this one's) is read-only: the commands that write refuse it.
 
@@ -48,6 +49,7 @@ written, shown ``other`` and treated as ``digest-only``.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import shlex
@@ -94,6 +96,8 @@ CREATE TABLE IF NOT EXISTS matches (
   entry INTEGER NOT NULL REFERENCES entries(id), signal TEXT NOT NULL, node TEXT NOT NULL, action TEXT NOT NULL,
   why TEXT NOT NULL, matched TEXT NOT NULL, applied TEXT, outcome TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (entry, signal, node));
+CREATE TABLE IF NOT EXISTS sightings (
+  entry INTEGER NOT NULL REFERENCES entries(id), signal TEXT NOT NULL, PRIMARY KEY (entry, signal));
 CREATE TABLE IF NOT EXISTS runs (
   signal TEXT PRIMARY KEY, at TEXT NOT NULL, status TEXT NOT NULL, new INTEGER NOT NULL DEFAULT 0,
   seen INTEGER NOT NULL DEFAULT 0, etag TEXT NOT NULL DEFAULT '', modified TEXT NOT NULL DEFAULT '');
@@ -217,32 +221,32 @@ def url_key(url: str) -> str:
     return urlunsplit(("", host, path, query, "")).lstrip("/")
 
 
-def ids_of(url: str, text: str = "") -> tuple[str | None, str | None]:
-    """(DOI, arXiv id) an entry carries in its URL, else its text; arXiv's version dropped, both lower-cased."""
-    arxiv = doi = None
-    for where in (url or "", text or ""):
-        m = _ARXIV.search(where)
-        if m and not arxiv:
-            arxiv = m.group(1).lower()
-        d = _DOI.search(where)
-        if d and not doi:
-            doi = d.group(1).rstrip(".,;)").lower()
-    return doi, arxiv
+def ids_of(url: str) -> tuple[str | None, str | None]:
+    """(DOI, arXiv id) an entry's own URL carries, arXiv's version dropped, both lower-cased. Never from its text: a
+    summary that cites a paper is not that paper."""
+    m, d = _ARXIV.search(url or ""), _DOI.search(url or "")
+    return (d.group(1).rstrip(".,;)").lower() if d else None), (m.group(1).lower() if m else None)
 
 
 def store_entries(con: sqlite3.Connection, signal: dict, entries: list[dict], at: str) -> tuple[int, int]:
     """Insert ``entries`` of ``signal`` (one transaction): (new, seen). A duplicate by URL, DOI or arXiv id, through
-    any signal, is seen, not stored."""
+    any signal, is seen, not stored; either way the signal's sighting of the entry is recorded (``sightings``), so
+    every signal that fetched it owns it."""
     new = 0
     with con:
         for e in entries:
-            doi, arxiv = ids_of(e["url"], f"{e.get('title', '')} {e.get('summary', '')}")
+            key = url_key(e["url"])
+            doi, arxiv = ids_of(e["url"])
             cur = con.execute(
                 "INSERT OR IGNORE INTO entries (url, url_key, doi, arxiv, title, summary, author, published, source, "
                 "signal, fetched) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (e["url"], url_key(e["url"]), doi, arxiv, e["title"], e.get("summary", "")[:SUMMARY],
+                (e["url"], key, doi, arxiv, e["title"], e.get("summary", "")[:SUMMARY],
                  e.get("author", ""), e.get("published", ""), signal["source"], signal["id"], at))
             new += cur.rowcount
+            row = con.execute("SELECT id FROM entries WHERE url_key = ? OR doi = ? OR arxiv = ? ORDER BY id LIMIT 1",
+                              (key, doi, arxiv)).fetchone()
+            if row is not None:
+                con.execute("INSERT OR IGNORE INTO sightings (entry, signal) VALUES (?, ?)", (row[0], signal["id"]))
     return new, len(entries) - new
 
 
@@ -473,7 +477,7 @@ def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bo
                     entries, etag, modified = feed(s["feed"], etag, modified)
             except net.Unavailable as exc:
                 row.update(status="failed", line=exc.line)
-            except (WatchError, OSError, subprocess.SubprocessError) as exc:
+            except (WatchError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
                 row.update(status="failed", line=" ".join(str(exc).split())[:240] or type(exc).__name__)
             else:
                 if entries is None:
@@ -499,14 +503,14 @@ def _holds(text: str, term: str) -> bool:
 def why(signal: dict, entry: dict) -> str:
     """Why ``entry`` belongs to ``signal`` ('' when it does not): see the module's « Match »."""
     text = f"{entry['title']} {entry['summary']} {entry['url']}".lower()
-    own = entry["signal"] == signal["id"]
+    own = signal["id"] in entry.get("signals", ()) or entry["signal"] == signal["id"]
     has_terms = bool(signal["terms"]) and all(_holds(text, t) for t in signal["terms"])
     if own and (not signal["terms"] or has_terms):
         return "fetched for it" + (f", its terms: {' '.join(signal['terms'])}" if signal["terms"] else "")
     if own:
         return ""
     repo = signal["repo"].lower()
-    if repo and (f"github.com/{repo}" in text or _holds(text, repo)):
+    if repo and re.search(rf"(?<![\w.-]){re.escape(repo)}(?![\w.-])", text):
         return f"names {signal['repo']}"
     if has_terms:
         return f"its terms: {' '.join(signal['terms'])}"
@@ -517,9 +521,12 @@ def why(signal: dict, entry: dict) -> str:
     return ""
 
 
-def _entries(con: sqlite3.Connection, since: str = "") -> list[dict]:
-    q = "SELECT * FROM entries" + (" WHERE fetched >= ?" if since else "") + " ORDER BY id"
-    return [dict(r) for r in con.execute(q, (since,) if since else ())]
+def _entries(con: sqlite3.Connection) -> list[dict]:
+    """The entries, each with ``signals``: every signal that fetched it."""
+    seen: dict[int, set[str]] = {}
+    for entry, sig in con.execute("SELECT entry, signal FROM sightings"):
+        seen.setdefault(entry, set()).add(sig)
+    return [{**dict(r), "signals": seen.get(r["id"], set())} for r in con.execute("SELECT * FROM entries ORDER BY id")]
 
 
 def match(store: Path, project: str) -> list[dict]:

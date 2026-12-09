@@ -56,7 +56,10 @@ def cmd_watch(args, root: Path) -> int:
                     else ["no new match"]
             return _out(args, found, lines)
         days = args.days
-        doc = watch.history(project, signal=args.signal or "", since=watch.since_days(days) if days else "",
+        if days is not None and days < 1:
+            print("brain: --days N: a number of days, 1 or more", file=sys.stderr)
+            return 2
+        doc = watch.history(project, signal=args.signal or "", since=watch.since_days(days) if days is not None else "",
                             limit=args.limit)
         return _out(args, doc, watch.render_history(doc))
     except (watch.WatchError, graph.GraphError) as exc:

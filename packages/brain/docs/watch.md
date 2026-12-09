@@ -68,6 +68,9 @@ truth-local; `PRAGMA user_version` 1). One project's history never holds another
   host's case and `www.`, a default port, the fragment, tracking parameters such as `utm_*`, and a trailing slash
   folded), by its DOI and by its arXiv id (its version dropped): the same release read through `gh api` and through
   the repo's Atom feed is one entry, counted `seen` by the second.
+  The DOI and the arXiv id come from the entry's own URL, never from its text: a post that cites a paper is not
+  that paper.
+- `sightings`: every signal that fetched each entry, so a signal owns an entry another signal stored first.
 - `matches`: one row per entry, signal and node, with the action, why it matched, when, and what applying it did.
 - `runs`: each signal's last fetch, its status, and the feed's `ETag` and `Last-Modified`.
 
@@ -95,6 +98,10 @@ It is attached to each node that watches the signal (`watched_by`), or to the si
 | `propose-item` | a WorkItem `wi-watch-<slug>-<hash>` (status todo, `props.idea`, `priority_proposed: P3`, `watch_signal`, `watch_url`, `watched`), once per entry |
 | `revisit-question` | `props.open` on the watching node, which the owner's queue reads (`brain queue`): « does it reopen NODE? evidence, not a switch ». Never a status or ring change: a matched release is evidence on a premise, not a decision. A node whose `open` is set keeps it |
 | `library-record` | nothing yet: it waits for the reference library (`brain library`), kept unapplied so the engine that has it applies it |
+
+A repo is named whole: `pallets/click` matches neither `pallets/clickhouse` nor `pallets/click-extra`. A run cut
+between a graph write and its match's record applies nothing twice: the next `--apply` finds the item proposed or
+the question open, and records that outcome.
 
 After an `--apply` that wrote the graph, `brain sync` then `brain check`, as after any item written by a command.
 

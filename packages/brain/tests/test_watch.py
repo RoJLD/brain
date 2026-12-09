@@ -152,7 +152,7 @@ def test_url_key_folds_scheme_host_port_tracking_and_slash():
         assert watch.url_key(same) == k
     assert watch.url_key("https://peps.python.org/pep-8108/?page=2") != k
     assert watch.ids_of("https://arxiv.org/pdf/2612.11746v3") == (None, "2612.11746")
-    assert watch.ids_of("https://doi.org/10.1000/ABC.1)", "")[0] == "10.1000/abc.1"
+    assert watch.ids_of("https://doi.org/10.1000/ABC.1)")[0] == "10.1000/abc.1"
 
 
 def test_terms_keep_a_quoted_phrase_and_survive_an_unclosed_quote():
@@ -427,3 +427,54 @@ def test_an_empty_history_file_reads_as_no_history(lab, capsys):
     assert brain("watch", "match", "--json") == 0
     assert _rows(capsys.readouterr().out) == []
     assert brain("watch", "fetch", "--signal", "watch-peps") == 0
+
+
+def test_every_signal_that_fetched_an_entry_owns_it_whatever_came_first(lab, capsys):
+    roots, _ = lab
+    # the releases signal first: the Atom signal (no repo, no query) only sees the two releases, yet owns them too
+    assert brain("watch", "fetch", "--signal", "watch-click-releases") == 0
+    assert brain("watch", "fetch", "--signal", "watch-click-atom", "--json") == 0
+    out = capsys.readouterr().out
+    assert '"seen": 2' in out
+    assert brain("watch", "match", "--json") == 0
+    atom = [m for m in _rows(capsys.readouterr().out) if m["signal"] == "watch-click-atom"]
+    assert len(atom) == 2 and {m["why"] for m in atom} == {"fetched for it"}
+
+
+def test_a_summary_citing_a_paper_is_not_that_paper(lab):
+    roots, _ = lab
+    con = watch.connect(watch.db_path("lab"))
+    post = {"url": "https://blog.example.org/a-post", "title": "A post",
+            "summary": "about https://arxiv.org/abs/2612.11746 and doi 10.1000/xyz"}
+    paper = {"url": "https://arxiv.org/abs/2612.11746v2", "title": "The paper"}
+    assert watch.store_entries(con, {"id": "watch-a", "source": "rss"}, [post, paper], "2026-12-09T08:00:00Z") == \
+        (2, 0)
+    con.close()
+
+
+@pytest.mark.parametrize("url, hit", [("https://github.com/pallets/click/releases/tag/8.5.1", True),
+                                      ("https://github.com/pallets/clickhouse/releases/tag/1.0", False),
+                                      ("https://github.com/pallets/click-extra/releases/tag/1.0", False),
+                                      ("https://github.com/pallets/click.js", False),
+                                      ("https://example.org/notes", False)])
+def test_a_repo_is_named_whole_never_as_a_prefix(url, hit):
+    sig = {"id": "watch-r", "repo": "pallets/click", "terms": [], "authors": []}
+    entry = {"signal": "watch-other", "signals": {"watch-other"}, "title": "t", "summary": "", "url": url,
+             "author": ""}
+    assert bool(watch.why(sig, entry)) is hit
+
+
+def test_a_connection_cut_mid_body_fails_its_signal_only(lab, capsys, monkeypatch):
+    import http.client
+
+    def cut(url, etag="", modified=""):
+        raise http.client.IncompleteRead(b"<rss", 100)
+    monkeypatch.setitem(watch.fetch.__kwdefaults__, "feed", cut)
+    assert brain("watch", "fetch", "--json") == 0
+    rows = {r["signal"]: r for r in _rows(capsys.readouterr().out)}
+    assert rows["watch-peps"]["status"] == "failed" and rows["watch-click-releases"]["status"] == "fetched"
+
+
+def test_list_refuses_days_below_one(lab, capsys):
+    assert brain("watch", "list", "--days", "0") == 2
+    assert "1 or more" in capsys.readouterr().err
