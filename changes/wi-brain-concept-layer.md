@@ -1,4 +1,0 @@
-section: Added
-
-- The `concept` layer in the catalogue (version 1): Concept (`definition` required) and Mechanism (`kind` required) nodes; `realizes`, `analogous_to`, `special_case_of`, `derived_from`, `requires`, `enables`, `implements`, `instance_of` and `defined_in` edges with their endpoints, `uses` and `tests` unchecked (their names shared with the research layer) (`wi-brain-concept-layer`).
-- `edge_props:` in a store's `schema.yaml`: the rules on an edge type's props (`required`, `values`, `required_if`), carried by a layer and composed by `layers compose|add|upgrade`; `check` refuses an edge that breaks one. The concept layer's: an `analogous_to` needs its `strength` (formal, functional or metaphor), a formal one its `mapping`; a `realizes` `degree` is full or partial. A rule key this engine does not know is read and left out of the check (`wi-brain-concept-layer`).
