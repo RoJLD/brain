@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "identity": {"owner": "Ada"},
+  "knowledge": {
+    "adapters": {
+      "notes-view": {
+        "genre": "graph", "title": "a view of marked notes in a third-party notes service",
+        "direction": "export", "exit": "third-party", "source": "notes", "key": "brain_id", "owns": [],
+        "select": {"share": "notes-view"}, "class_ceiling": "private", "state": "adapters/notes-view",
+        "class": "service", "profile": "custom", "provides": ["notes view"], "requires": ["env:NOTES_VIEW_TOKEN"],
+        "resources": {}, "fallback": "nothing: the core loses nothing"
+      },
+      "no-fallback": {
+        "genre": "graph", "title": "an export that says nothing of what replaces it",
+        "direction": "export", "exit": "machine", "source": "graph", "key": "id", "owns": [],
+        "select": {}, "class_ceiling": "private", "state": "none",
+        "class": "extra", "profile": "custom", "provides": ["x"], "requires": [], "resources": {}
+      },
+      "owns-no-return": {
+        "genre": "graph", "title": "an export whose target owns a field that never comes back",
+        "direction": "export", "exit": "machine", "source": "notes", "key": "id", "owns": ["status"],
+        "select": {}, "class_ceiling": "private", "state": "none",
+        "class": "extra", "profile": "custom", "provides": ["x"], "requires": [], "resources": {},
+        "fallback": "the store's YAML"
+      },
+      "above-exit": {
+        "genre": "graph", "title": "a third-party export of confidential notes",
+        "direction": "export", "exit": "third-party", "source": "notes", "key": "brain_id", "owns": [],
+        "select": {"share": "x"}, "class_ceiling": "confidential", "state": "none",
+        "class": "service", "profile": "custom", "provides": ["x"], "requires": [], "resources": {},
+        "fallback": "nothing"
+      }
+    }
+  }
+}

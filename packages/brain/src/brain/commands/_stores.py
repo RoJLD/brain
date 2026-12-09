@@ -649,6 +649,8 @@ def check_registry(root: Path | None, projs: list[projects.Project], every: bool
         print(f"waived: classes: {w}")
     errors += [f"classes: {e}" for e in data_classes.errors] + [f"vault: {e}" for e in vault.check(root)]
     errors += [f"tiers: {e}" for e in tiers.check(root)]
+    from .. import graphadapters   # the graph adapters' declarations (wi-brain-graph-adapters)
+    errors += [f"adapters: {e}" for e in graphadapters.check(root)]
     errors += _scopes_check(root)
     errors += [f"alerts: {e}" for e in alerts.check(projects.load(root))]
     from .. import schedule

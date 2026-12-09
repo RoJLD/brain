@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import branches, codeindex, config, ipchealth, projects, sessionarchive, spool, stacks, vault
+from .. import branches, codeindex, config, graphadapters, ipchealth, projects, sessionarchive, spool, stacks, vault
 from ._common import root_of
 
 ORDER = 340   # its place in brain --help's list of commands (brain.commands)
@@ -36,7 +36,11 @@ USAGE = """\
                                   warning as root), OFF where none runs; the name branches (or --all):
                                   each registry repo's branches not merged into its default branch and idle
                                   config.json branches.idle_days (14) days or more, with their last commit and PR
-                                  (brain.branches; --project P: P's repos), a warning, never a failure
+                                  (brain.branches; --project P: P's repos), a warning, never a failure; a
+                                  graph adapter's id (or adapters: every one; --all: those that cannot run):
+                                  its declaration against this machine (brain.graphadapters, docs/tiers.md):
+                                  each requirement met, missing or unknown, its fallback when one is missing,
+                                  its state folder; exit 1 when a named one lacks a requirement
 """
 
 # The machine's own checks, each named by its CHECK and run with --all: health(cfg, named=...) -> exit code.
@@ -49,11 +53,15 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     the vault's canaries when vault is named or with --all, the spool's last push when spool is named or with
     --all, the session archive's last run when session-archive is named or with --all, the local services'
     loopback and token when ipc is named or with --all, the unmerged idle branches (brain.branches) when branches is
-    named or with --all."""
+    named or with --all, the graph adapters' declarations (brain.graphadapters) when one is named, adapters is
+    named, or with --all."""
+    adapters = [n for n in args.stacks if n in graphadapters.names(root)]
     names = [n for n in args.stacks if n not in (codeindex.CHECK, branches.CHECK,
-                                                 *(m.CHECK for m in MACHINE_CHECKS))]
+                                                 *(m.CHECK for m in MACHINE_CHECKS), *adapters)]
     rc = stacks.main("health", names, args.all, root, project=project) if names or not args.stacks else 0
     rc = max(rc, _machine(args, root, project))
+    if adapters or args.all:
+        rc = max(rc, graphadapters.health(root, adapters, named=bool(adapters)))
     if not (codeindex.CHECK in args.stacks or args.all or (project and not args.stacks)):
         return rc
     try:
