@@ -75,6 +75,12 @@ Linux). It prints a plan; `-Apply` does it. The launcher is replaced even while 
 .\packages\brain\installer\install.ps1 -Apply -Personal D:\me\brain   # and this personal brain's setup
 ```
 
+Before it, on a bare Linux machine (a server, an SSH host, a container): `sh packages/brain/installer/preflight.sh`,
+stage 0 of a launch, needs only a shell. It lists what the machine lacks with the command for each (one root line for the system
+packages, PowerShell and `gh` in your home without sudo, each archive checked against a sha256 the script pins), prints
+your gestures in order (sudo, the GitHub login, the installer, git's identity, the seat, the alerts pass), and changes
+nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)).
+
 ### Uninstall
 
 `brain uninstall` prints every trace of the brain on this machine that its store registry knows (`brain.uninstall`,
