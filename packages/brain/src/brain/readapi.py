@@ -646,8 +646,11 @@ def _watch(httpd: HTTPServer, stop: threading.Event, parent: int) -> None:
     from .filelock import pid_alive
     while not stop.wait(httpd.reader.watch_s):
         if parent and not pid_alive(parent):
-            print(f"brain serve: its parent {parent} exited: stopping", file=sys.stderr)
+            # shut down first: a parent that read stderr through a pipe took it along, and a write to a pipe whose
+            # reader died raises, which would end this thread and leave the server running on, an orphan
             httpd.shutdown()
+            with contextlib.suppress(Exception):
+                print(f"brain serve: its parent {parent} exited: stopping", file=sys.stderr, flush=True)
             return
         with contextlib.suppress(Exception):
             httpd.reader.watch_once()
