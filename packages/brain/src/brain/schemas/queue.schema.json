@@ -24,7 +24,7 @@
       "type": "object",
       "required": ["id", "kind", "title", "minutes", "due", "band", "score", "how", "held", "project"],
       "properties": {
-        "id": {"type": "string", "minLength": 1, "description": "Stable while the entry waits: a DDR id, <item id>:<prop>, <spec id>:<label>, a denial's perm-... or a guard refusal's guard-...."},
+        "id": {"type": "string", "minLength": 1, "description": "Stable while the entry waits: a DDR id, <item id>:<prop>, <spec id>:<label>, a denial's perm-..., a guard refusal's guard-... or a session's unanswered question's ask-...."},
         "kind": {"enum": ["decision", "action", "permission"]},
         "title": {"type": "string"},
         "minutes": {"type": "integer", "minimum": 1, "description": "The owner's effort, stated or estimated."},

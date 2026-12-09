@@ -9,7 +9,7 @@ Your brain is yours: it lives in a folder and a git repo of your own, in your ow
 sends nothing anywhere (no telemetry, no account); its machine-local state lives in `~/.brain`. You hold your own keys.
 
 Read this page at the tag you install, `https://github.com/RoJLD/brain/blob/<tag>/docs/install.md` (for instance
-[`blob/v0.9.0`](https://github.com/RoJLD/brain/blob/v0.9.0/docs/install.md)): `main` may already describe commands
+[`blob/v0.10.0`](https://github.com/RoJLD/brain/blob/v0.10.0/docs/install.md)): `main` may already describe commands
 that your tag does not have.
 
 ## Windows
@@ -33,10 +33,10 @@ git --version
 
 The installer makes a venv of its own in `~/.brain\venv` (where the hooks look for it), copies the `brain` launcher
 into `~/.brain\bin` and adds that folder alone to your user PATH. It prints a plan first; `-Apply` does it. Take it
-from the tag you were given (here v0.9.0):
+from the tag you were given (here v0.10.0):
 
 ```powershell
-git clone --depth 1 --branch v0.9.0 https://github.com/RoJLD/brain.git "$HOME\brain-engine"
+git clone --depth 1 --branch v0.10.0 https://github.com/RoJLD/brain.git "$HOME\brain-engine"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain-engine\packages\brain\installer\install.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain-engine\packages\brain\installer\install.ps1" -Apply
 ```
@@ -47,14 +47,14 @@ the extras it wants in the same run: the default profile's is `tui`, the cockpit
 installs none). Open a new PowerShell window, then:
 
 ```powershell
-brain --version        # brain 0.9.0
+brain --version        # brain 0.10.0
 ```
 
 Without the installer, the same by hand (the venv must be `~/.brain\venv` for the hooks to find it):
 
 ```powershell
 py -3 -m venv "$HOME\.brain\venv"
-& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.9.0#subdirectory=packages/brain"
+& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.10.0#subdirectory=packages/brain"
 & "$HOME\.brain\venv\Scripts\brain.exe" --version
 ```
 
@@ -202,7 +202,7 @@ With the installer (a plan, then `-Apply`): its venv in `~/.brain/venv`, the `br
 `~/.local/bin`, which Ubuntu's `~/.profile` puts on the PATH at the next login once the folder exists:
 
 ```bash
-git clone --depth 1 --branch v0.9.0 https://github.com/RoJLD/brain.git ~/brain-engine
+git clone --depth 1 --branch v0.10.0 https://github.com/RoJLD/brain.git ~/brain-engine
 pwsh -NoProfile -File ~/brain-engine/packages/brain/installer/install.ps1
 pwsh -NoProfile -File ~/brain-engine/packages/brain/installer/install.ps1 -Apply
 exec bash -l               # a login shell again: ~/.local/bin, created by -Apply, is now on the PATH
@@ -213,7 +213,7 @@ By hand, without `pwsh`:
 
 ```bash
 python3 -m venv ~/.brain/venv
-~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.9.0#subdirectory=packages/brain"
+~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.10.0#subdirectory=packages/brain"
 mkdir -p ~/.local/bin && ln -sf ~/.brain/venv/bin/brain ~/.local/bin/brain
 exec bash -l               # Ubuntu's ~/.profile puts ~/.local/bin on the PATH once it exists
 brain --version
@@ -241,6 +241,14 @@ the machine's profile (Lite on a server: `-Tier lite`), and plans the schedules 
 existing remote takes the same two runs, or its own bootstrap (`pwsh ./install.ps1 -Apply` in it, when it has one).
 The registry's projects whose roots are not on this machine are said `not found on this machine` by `brain status`,
 `brain alerts` and `brain health`; nothing fails.
+
+**A second machine: the sibling clones.** The registry names its projects' roots and repos relative to the brain's
+folder (`root: ../lab`, `repos: [., ../engine]`). The installer's plan lists those this machine lacks (its `clones`
+lines), as `brain projects --absent` does; clone beside the brain the ones a session here needs. A machine that holds
+part of the registry is supported: `brain check`, `sync` and `refresh` say once which projects are not on it, set aside
+an edge to their ids, never rewrite a view from a store that does not load without them, and keep the previous links
+of a repo whose checkout is absent ([packages/brain/docs/partial-machine.md](../packages/brain/docs/partial-machine.md));
+`brain check --all`, on the machine that holds them all, stays strict.
 
 ### 4. Claude Code (optional)
 
@@ -301,7 +309,7 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   has closed, and opens the cockpit again.
 - **Upgrade by hand** (0.2.2, and any version where `brain update --help` fails): the same `pip install` with the new
   tag, in the venv, for instance
-  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.9.0#subdirectory=packages/brain"`
+  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.10.0#subdirectory=packages/brain"`
   (or `install.ps1 -Apply` from a clone of that tag, which also swaps the launcher), then `brain --version`,
   `engine.pin` moved and committed as above, then `brain sync` in your brain.
 - **Uninstall**: `claude plugin uninstall brain-core@brain` and `claude plugin marketplace remove brain`, delete

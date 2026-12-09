@@ -17,16 +17,17 @@ from research_graph.cli import main
 from research_graph.code_layer import structure_errors
 from research_graph.loader import load_store, read_foreign
 from research_graph.schema import parse_schema
-from research_graph.validate import check_wiring, endpoint_errors
+from research_graph.validate import check_wiring, edge_prop_errors, endpoint_errors
 
 ROOT = Path(__file__).resolve().parents[1]
 BRAIN_DEFAULT = ROOT / "packages" / "brain" / "src" / "brain" / "templates" / "schemas" / "default.yaml"
 RG_DEFAULT = files("research_graph") / "templates" / "schema.yaml"
 SHAPE = ("node_types", "edge_types", "statuses", "levels", "layers", "status_by_type", "required_props")
 # the 13 layers the spec's catalogue proved in real stores (§3.3), lessons, which the brain's base already holds, and
-# tech (wi-brain-tech-graph: the technologies, their alternatives, limits and watch)
+# tech (wi-brain-tech-graph: the technologies, their alternatives, limits and watch) and concept (wi-brain-concept-layer:
+# the concepts, the mechanisms that realise them and their analogies)
 CATALOGUE = {"work", "decisions", "records", "ideas", "research", "data", "code", "docs_tests", "features",
-             "operations", "fleet", "rules", "delivery", "lessons", "tech"}
+             "operations", "fleet", "rules", "delivery", "lessons", "tech", "concept"}
 
 
 def _template(text: str) -> dict:
@@ -71,7 +72,8 @@ def test_each_layer_s_examples_are_fictitious_and_pass_the_check(tmp_path, name)
     store = _store(tmp_path, layers.render(data), nodes, edges)
     graph = load_store(store)
     schema = parse_schema(data)
-    assert endpoint_errors(graph, schema) + structure_errors(graph) + check_wiring(graph, tmp_path) == []
+    assert endpoint_errors(graph, schema) + edge_prop_errors(graph, schema) + structure_errors(graph) + \
+        check_wiring(graph, tmp_path) == []
 
 
 def test_a_layer_file_is_checked():

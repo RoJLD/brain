@@ -326,10 +326,12 @@ def test_audit_measures_a_repo_without_a_store_against_the_one_whose_coderefs_na
 def test_sync_derives_the_other_repos_a_coderef_names_at_their_committed_state(tmp_path, monkeypatch, make_repo,
                                                                                 capsys):
     nodes = NODES.replace("code:demo:p/a.py", "code:engine:src/eng/core.py")
-    demo = make_repo("demo", {"notes/graph/schema.yaml": SCHEMA, "notes/graph/nodes/work.yaml": nodes,
+    demo = make_repo("demo", {"notes/graph/schema.yaml": SCHEMA.replace("[specified_by,",
+                                                                        "[implemented_by, specified_by,"),
+                              "notes/graph/nodes/work.yaml": nodes,
                               "notes/graph/edges.yaml": '- {from: wi-a, to: "code:engine:src/eng/core.py", '
                                                         'type: implemented_by}\n',
-                              "README.md": "# demo\n\nAbout wi-b.\n"})
+                              "README.md": "# demo\n\nAbout wi-b.\n"})   # a store that loads: sync writes its views
     engine = make_repo("engine", ENGINE)
     (engine / "tests" / "test_late.py").write_text("def test_late():\n    pass\n", encoding="utf-8")   # not committed
     reg = tmp_path / "brain" / "projects.yaml"
@@ -346,11 +348,11 @@ def test_sync_derives_the_other_repos_a_coderef_names_at_their_committed_state(t
     assert {"from": "wi-a", "to": "test:engine:tests/test_core.py", "type": "tested_by"} in edges
     assert cli.main(["--project", "demo", "check"]) == 0
     assert "stale" not in capsys.readouterr().out
-    # a CodeRef of a registered repo whose checkout is not here: left out, and said
+    # a CodeRef of a registered repo whose checkout is not here: its previous links kept (none yet), and said
     (demo / "notes" / "graph" / "nodes" / "more.yaml").write_text(
         '- {id: "code:gone:x.py", type: CodeRef, status: active, title: x}\n', encoding="utf-8")
     assert cli.main(["--project", "demo", "sync"]) == 0
-    assert "not on this machine, left out: gone" in capsys.readouterr().out
+    assert "not on this machine: gone, its previous links kept (0 node(s), 0 edge(s))" in capsys.readouterr().out
 
 
 LINKED = """\

@@ -24,6 +24,7 @@ from .validate import (
     check_coverage,
     check_wiring,
     decision_logs,
+    edge_prop_errors,
     endpoint_errors,
     unchecked_anchors,
 )
@@ -406,7 +407,8 @@ def main(argv: list[str] | None = None) -> int:
         problems += check_wiring(graph, args.repo_root)
         problems += structure_errors(graph)
         schema = load_schema(Path(args.store) / "schema.yaml")
-        problems += endpoint_errors(graph, schema) + premises.problems(graph, schema) + aliases.problems(graph)
+        problems += endpoint_errors(graph, schema) + edge_prop_errors(graph, schema)
+        problems += premises.problems(graph, schema) + aliases.problems(graph)
         advisories = check_consistency(graph) + orphan_code_refs(graph) + unchecked_anchors(graph, repos)
         advisories += premises.advisories(graph)
         views = kanban_stale(graph, args.repo_root, args.views) + roadmap_stale(graph, args.repo_root, args.views)
@@ -494,7 +496,8 @@ def _layer_lines(la) -> list[str]:
             for t, why in la.node_types.items()]
     out += [f"  -{et}-> " + ("; ".join(f"{layers.flow(p['from'])} -> {layers.flow(p['to'])}" for p in pairs)
                              or "not checked") for et, pairs in la.edges.items()]
-    out += [f"{key}: {'; '.join(la.data[key])}" for key in ("commands", "views", "checks") if la.data.get(key)]
+    out += [f"  {et} props: {layers.flow(rules)}" for et, rules in la.edge_props.items()]
+    out += [f"{key}:{'; '.join(la.data[key])}" for key in ("commands", "views", "checks") if la.data.get(key)]
     ex = la.data.get("examples") or {}
     return out + [f"examples: {len(ex.get('nodes') or [])} node(s), {len(ex.get('edges') or [])} edge(s), "
                   "fictitious"]

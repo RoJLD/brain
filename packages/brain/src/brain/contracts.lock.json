@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "960e3af69f634eb3",
+   "digest": "70ed5b6218efdf02",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -235,7 +235,7 @@
     "project": "",
     "project add": "--apply --dir --existing --floor --interactive --kind --no-notes --parent --profile --project --read --stage --store --team --template --title -i <name>",
     "project new": "--apply --floor --kind --lang --name --owner --personal-data --project --residency --stage --template --tool <dir>",
-    "projects": "--json --keys --project",
+    "projects": "--absent --json --keys --project",
     "public": "",
     "public deny": "",
     "public deny render": "--apply --extend --format --json --out --project",
@@ -351,7 +351,7 @@
     "vault reseal": "--apply --identity --project <stores>",
     "vault seal": "--adapter --out --project <paths> <store>",
     "vault status": "--json --project",
-    "views": "--commit --force --json --no-audit --offline --project --reset --unstage --write",
+    "views": "--commit --force --json --no-audit --no-merge --offline --pr --project --reset --unstage --write",
     "wave": "",
     "wave add": "--parent --project --title --week <version>",
     "wave check": "--project --tag <version>",
@@ -448,11 +448,12 @@
    "where": "brain graph export --format jsonld's document (brain-graph-jsonld, its header's brain:v)"
   },
   "graph-layers": {
-   "digest": "e69658c67ef75af1",
+   "digest": "76ebc472dde24df4",
    "kind": "format",
    "schema": "",
    "surface": {
     "code": "v1 6fc25f19b3695d56",
+    "concept": "v1 5ca2e79f6b8d1af1",
     "data": "v1 0e2275f0a8214ed9",
     "decisions": "v2 57ea2bb4bfd5b2b8",
     "delivery": "v1 6755cce1639f247b",

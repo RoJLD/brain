@@ -311,11 +311,31 @@ def _layer_ready(f: Path) -> Path:
     return f
 
 
+def check_edge_props(store: Path, edges: list[dict]) -> None:
+    """GraphError when an edge breaks its type's prop rules (schema.yaml ``edge_props``: the concept layer's
+    analogous_to needs its strength, a formal one its mapping): the writers' door, the rules research_graph check
+    applies to the store. Nothing is checked when the schema has none."""
+    schema = load_schema(store)
+    if not schema.get("edge_props"):
+        return
+    from research_graph.schema import parse_edge_props
+    try:
+        rules = parse_edge_props(schema["edge_props"], frozenset(schema.get("edge_types") or []))
+    except ValueError as exc:
+        raise GraphError(f"{store / 'schema.yaml'}: {exc}") from exc
+    said = [f"{e.get('from')} -> {e.get('to')}: {e.get('type')} {s}" for e in edges if e.get("type") in rules
+            for s in rules[e["type"]].errors(e.get("props"))]
+    if said:
+        raise GraphError("; ".join(said) + " (schema.yaml edge_props)")
+
+
 def append_edges(store: Path, edges: list[dict], file: str = WORK_EDGES, note: str = "") -> None:
-    """Append edges at the end of ``file``, under a ``# <note>`` line. Edges given to the work layer's file
-    (:data:`WORK_EDGES`) whose source lives in its own node file go to that source's own edges file instead."""
+    """Append ``edges`` at the end of ``file``, under a ``# <note>`` line, refused whole (nothing written) when one
+    breaks its type's prop rules (:func:`check_edge_props`). Edges given to the work layer's file (:data:`WORK_EDGES`)
+    whose source lives in its own node file go to that source's own edges file instead."""
     if not edges:
         return
+    check_edge_props(store, edges)
     groups: dict[str, list[dict]] = {}
     for e in edges:
         groups.setdefault((_own_edges_file(store, e.get("from")) if file == WORK_EDGES else "") or file, []).append(e)
@@ -376,6 +396,8 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
     _check_size(node)
     edges = _new_edges(store, nid, [(spec, "specified_by")] + [(a, "depends_on") for a in after or []]
                        + [(milestone, "part_of"), (adr, "decided_by")], index, foreign)
+    check_edge_props(store, edges)   # before the node, so a refused edge leaves no node behind
+    f = _layer_ready(f)
     text, nl = _read(f)
     f, text = _own_node_file(store, file, node_type, nid, index) or (f, text)   # a new own file: the shared nl
     f = _layer_ready(f)
