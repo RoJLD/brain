@@ -2,6 +2,107 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.10.0 — 2026-12-09 — the graph lot: tech and concept layers, compiled content, one writer of views, claims released on merge, the archive gate
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` and runs `brain sync`. A brain whose `config.json` declares
+   `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
+   commands this release adds are not there (`brain serve`, `brain tech`, `brain graph export`, `brain views --pr`,
+   `brain rules explain`). Do it on every machine before a brain writes what only 0.10.0 reads: the registered
+   `queue` schema changed (its `ask-...` entries, the questions a session still waits on).
+2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered (`inject-level.sh` when
+   `compiled.on` is set).
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`); by hand,
+   `brain check --public --history` in a checkout they skipped, before its next push.
+4. **Write the views after a hand merge**: lot and project PRs no longer carry the default branch's views, so whoever
+   merges by hand runs `brain views --pr` after a batch of merges (`brain ship --run` and the answers lane do it
+   themselves); until then `brain check` on the default branch names the stale views.
+
+Optional, each off until you set it in `config.json`: `guards.archive_waits: true` (the archive gate),
+`compiled.on` (the compiled content). With claims on, set `coordination.claims` the same on every machine: the
+release of a claim on merge is each machine's. Nothing to run for the rest.
+
+### Added
+
+- `brain serve`, the brain's resident read API on loopback, the public contract `brain-api/v1` (`brain.readapi`,
+  `schemas/brain-api.schema.json`, docs/serve.md; `wi-brain-api-serve`). `GET /v1/health`, `/v1/projects`,
+  `/v1/items`, `/v1/items/<id>`, `/v1/queue` and `/v1/decisions/pending`, each `?project=<id>`, answer the command's
+  own `--json` document in an envelope `{v, generated_at, project, source_mtime, data}`. Each project's graph is
+  loaded once and its answers kept until its files change: a kept read takes milliseconds instead of a command's
+  seconds. It is read only, loopback only, and needs the machine's token (all but `/v1/health`). A foreign Host,
+  Origin or Sec-Fetch-Site gets 403, and it sends no CORS header. A project of the personal sphere is refused until
+  its structure view lands. `--parent-pid` makes it exit with the process that started it. `brain health ipc` probes
+  its default port, 8792.
+- **The archive gate** (`wi-brain-archive-gate`, `wi-brain-queue-session-asks`): `brain.asks` reads, at zero token,
+  the question a session still waits on from the owner (its wrap-up's ask, an open question tool, a closing question)
+  from its transcript, cleared only by the owner's own message (`turnOrigin: human`, the app's reminders taken out) or
+  by a later wrap-up in a turn another session's message started (a relayed answer). With config.json
+  `guards.archive_waits: true` (opt-in, off by default), the guard refuses `archive_session` while its target waits on
+  the owner (that question, a PR neither merged nor closed, a DDR it asked still pending), saying what waits and how
+  to go on; `BRAIN_GUARD_ALLOW=owner:archive-waits` lifts it. `brain handover check` names a child's unanswered
+  question and tells to detach it rather than archive it. `brain queue` lists the unanswered questions of the live
+  and archived sessions of the last `--days` days (`ask-...` entries, `brain queue done` clears one) and `brain next`
+  ends with them (`--json`: `session_asks`).
+- A claim is released on merge (`wi-brain-claims-release-on-merge`): once an item is closed on main, `brain close ID
+  --pr "repo #N" --write` takes down its claim, and the merger (`brain ship --run`), after `gh pr merge` in the repo
+  that holds a project's graph, the claims of the items the merge closed; any seat's, whatever its lease (a claim
+  taken after the merge stays). `brain close --json` gains `claims`. With claims off nothing changes; claims on or
+  off is each machine's, so set `coordination.claims` on every machine; a remote that cannot be read is said and
+  stops neither the close nor the merge.
+- **The compiled content** (`wi-brain-compiled-content`, opt-in `config.json` `compiled.on`): a detached job at
+  each session end (`brain rules compile` now) writes the snapshot of main's rules (`<BRAIN_HOME>/content/current`,
+  fetched, never the working copy) and each level within its cap and the session's budget (`<BRAIN_HOME>/compiled`);
+  the session start reads only those files, in bash builtins, offline the last state with one line saying so; one
+  hook per level (global, machine, project-on-machine: `inject-level.sh`); over the budget the preferences are held
+  out to an index, a lock or a guardrail never; a subagent gets the locks, the guardrails and the machine's facts.
+  `brain rules explain` says what is injected and why (`--check` fails over the budget), and `brain status
+  --machines` lists each machine's heartbeat, in counts only.
+- The concept layer's writers' door: `brain item link`, `brain item add` and every writer of the store's edges refuse an edge that breaks its type's prop rules (the store schema's `edge_props:`: an `analogous_to` without its `strength`, a formal one without its `mapping`), and write nothing; `brain schema diff` reads a new edge prop rule as a narrowing (`docs/concepts.md`, `wi-brain-concept-layer`).
+- `brain graph export --format jsonld` (`wi-brain-graph-export-jsonld`, the first graph adapter slice): a graph store
+  as one JSON-LD 1.1 document, the format `brain-graph-jsonld` v 1 (docs/graph-export.md, docs/formats.md), the
+  standard library only. Its context is in the document, local (`brain:`, `node:`, `prop:` under `urn:brain:`, never a
+  public address), with schema.org, SKOS and PROV-O where they mean the same thing (a title `schema:name`, `aliases`
+  `skos:altLabel`, `produced_by` `prov:wasGeneratedBy`); each node once with its `@type`, fields and props, each edge
+  a property of its source pointing at an `@id` (every edge of a node pair kept; an edge's props left out, counted).
+  `--select` takes ids, aliases or `type:T`, `--hops N` the neighbours; `--out` writes the file whole. A store above
+  the class ceiling (`private` by default, `public` on demand; never confidential, sealed or secret) is refused,
+  exit 2.
+- `brain tech add|limit|why|alternatives|deps|dependents|rings`: the technology layer of a store, a Technology node and its edges written with every target checked first, a limit as an Assumption reached by `limited_by`, the readers at zero token, and the rings view `tech_rings.md` that `brain sync` writes beside the store's board and `brain check` names when stale (`docs/tech.md`, `wi-brain-tech-graph`).
+- `brain views --pr [--no-merge] [--json]`: the one writer of the default branch's views end to end, for whoever
+  merges, from any checkout of the repo: a worktree of its own at `origin/<default>`'s tip, `brain views --write
+  --commit` there, its commit pushed on `chore/views-<date>-<tip>`, one PR opened and merged at that head
+  (`gh pr merge --match-head-commit`), written again from the new tip when a merge lands meanwhile (three rounds at
+  most), the worktree and its branches removed. `brain ship --run` runs it once per repo with a graph store after its
+  merges (`views` in its report; one not written makes its exit 1), and so does `brain decision answer --captured`
+  once its PR merged. Their own commits carry no view: ship's catch-up puts the views back as main has them
+  (`brain.views.take_base`), the answers lane unstages them (docs/views.md, « The merger's step »;
+  `wi-brain-views-single-writer`).
+
+### Fixes
+
+- A partial machine, with only some of the registry's projects (`brain.partial`, docs/partial-machine.md): `brain check`, `sync` and
+  `refresh` say once which projects are not on this machine; `brain check` sets aside an edge to an id no store here
+  holds and that bears an absent project's name (and no longer present project's name over it) as « not on this
+  machine » instead of an error (a typo or an alias of the store's own node is still one), while `brain check --all`
+  stays strict (`wi-brain-check-partial-machine`);
+  `brain sync` no longer rewrites the graph's views (it wrote « Not derived » over the module map) of a store whose
+  graph does not load because an edge names an id no store here holds, still writes the views that do not read the
+  graph, and fails only when such an id is not an absent project's; a store that does not load for another reason (an
+  edge to an alias of its own node among them) is synced as before (`wi-brain-sync-partial-machine`); the links graph keeps the previous links of a repo whose checkout
+  is not here instead of dropping them, and says a repo whose main is behind origin's (pull it first); `brain projects
+  --absent` and the installer's plan (its `clones` step) list the sibling clones a second machine lacks
+  (`wi-brain-refresh-missing-repo`).
+- A lot's PR carries its decision stubs again (`notes/graph/nodes/_generated_decisions.yaml`, `brain.views.CARRIED`):
+  `brain views --unstage`, `brain gate`, `brain ship`'s catch-up and the answers lane left it to the writer, so a PR
+  that added an ADR merged a graph that did not load (its `decided_by` edges named a stub main lacked) until
+  `brain views --pr` ran (`wi-brain-views-single-writer`).
+- `brain views --write --commit` no longer reports « 0 file(s) changed » and commits nothing after a run whose check
+  failed: each run keeps the files it wrote, with their digest, in the worktree's git folder, and the next run commits
+  those still as it left them (`wi-brain-views-single-writer`).
+
 ## 0.9.0 — 2026-12-07 — The 1.0 release candidate: several seats on one brain (seat, pre-push guard, one merger, claims and the planner reading them), views kept out of lot commits, the egress guard, guard-asked DDR ids unique across the registry
 
 ### Upgrade
