@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "70ed5b6218efdf02",
+   "digest": "ea6eeb797f884692",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -236,6 +236,7 @@
     "project add": "--apply --dir --existing --floor --interactive --kind --no-notes --parent --profile --project --read --stage --store --team --template --title -i <name>",
     "project new": "--apply --floor --kind --lang --name --owner --personal-data --project --residency --stage --template --tool <dir>",
     "projects": "--absent --json --keys --project",
+    "projects clone": "--apply --json --project",
     "public": "",
     "public deny": "",
     "public deny render": "--apply --extend --format --json --out --project",
@@ -369,7 +370,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "97c9cda5f4a2edff",
+   "digest": "b66a78402a379382",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,
