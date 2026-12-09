@@ -259,7 +259,9 @@ The registry's projects whose roots are not on this machine are said `not found 
 
 **A second machine: the sibling clones.** The registry names its projects' roots and repos relative to the brain's
 folder (`root: ../lab`, `repos: [., ../engine]`). The installer's plan lists those this machine lacks (its `clones`
-lines), as `brain projects --absent` does; clone beside the brain the ones a session here needs. A machine that holds
+lines), as `brain projects --absent` does; `brain projects clone` plans them against the machine's repos root
+(`config.json` `hosts.<machine>.repos_root`, else the brain's folder) and `--apply` clones them, or `--project P`'s
+alone, for the ones a session here needs. A machine that holds
 part of the registry is supported: `brain check`, `sync` and `refresh` say once which projects are not on it, set aside
 an edge to their ids, never rewrite a view from a store that does not load without them, and keep the previous links
 of a repo whose checkout is absent ([packages/brain/docs/partial-machine.md](../packages/brain/docs/partial-machine.md));

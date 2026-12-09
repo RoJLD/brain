@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import sys
 from pathlib import Path
 
 from .. import projects, status
@@ -18,11 +20,20 @@ USAGE = """\
   brain projects --absent [--json]   the checkouts a second machine needs and this one lacks: each project whose
                  root and each repo (repos:) whose checkout is not here, relative to the registry's folder (the
                  installer's plan lists them; docs/partial-machine.md)
+  brain projects clone [--apply] [--json]   the clone plan of this machine: each project's root and repo (or
+                 --project's), resolved against the machine's repos root (config.json hosts.<machine>.repos_root,
+                 else the folder the registry's checkout is in), here (left alone), to clone (its remote: the
+                 registry's origin with the folder's name) or skipped; production checkouts are not planned;
+                 --apply clones them, each a normal clone on its remote's default branch (exit 1 when one fails; 2
+                 when the repos root is not usable or there is no registry, and with --apply when the registry's
+                 checkout is not in the repos root)
 """
 
 
 def cmd_projects(args, root: Path) -> int:
     """The registry resolved: every project, or --project's; --keys: what an entry may hold."""
+    if getattr(args, "projects_cmd", None) == "clone":
+        return _clone(args, root)
     if args.keys:
         for k, text in projects.KEYS.items():
             print("\n".join(status._row(k, text)))
@@ -75,8 +86,63 @@ def _absent(args, root: Path) -> int:
         what = f"project {c['project']}'s root" if c["kind"] == "root" else f"repo {c['name']} of project {c['project']}"
         print(f"clone    {c['shown']} ({what}: not on this machine)")
     print(f"clones   {len(found)} checkout(s) of the registry not on this machine: brain check and sync set their "
-          "stores and links aside (docs/partial-machine.md); clone them beside the brain to read them here")
+          "stores and links aside (docs/partial-machine.md); brain projects clone plans the roots and repos "
+          "(not the production checkouts), --apply clones them")
     return 0
+
+
+def _clone(args, root: Path) -> int:
+    """The clone plan of this machine (brain.projectclone); --apply clones what it lists."""
+    from .. import projectclone as pc
+    one = getattr(args, "project_obj", None)
+    # --project moved root to the project's own folder, which may hold a projects.yaml and config.json of its own:
+    # the plan reads the registry the project came from, and its config
+    base = (one.registry_dir or root) if one else root
+    try:
+        plan = pc.plan(base, one.name if one else None)
+    except pc.RootError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 2
+    if plan.registry is None:
+        print(f"brain: no project registry ({projects.REGISTRY}; $BRAIN_PROJECTS or $CLAUDE_BRAIN_DIR)", file=sys.stderr)
+        return 2
+    if args.apply and plan.misplaced:
+        print(f"brain: {plan.misplaced}", file=sys.stderr)
+        return 2
+    results = pc.apply(plan) if args.apply else []
+    if args.json:
+        print(json.dumps({**pc.describe(plan), "applied": bool(args.apply), "results": results}, ensure_ascii=False,
+                         indent=1, sort_keys=True))
+        return 1 if any(not r["done"] for r in results) else 0
+    _clone_text(pc, plan, results, args.apply)
+    return 1 if any(not r["done"] for r in results) else 0
+
+
+def _clone_text(pc, plan, results: list[dict], applied: bool) -> None:
+    said = {r["rel"]: r for r in results}
+    print(f"root     {plan.root.path.as_posix()} ({plan.root.source})")
+    if not plan.root.declared:
+        print(f"         declare it in config.json: {pc.declare_line(plan)}")
+    print(f"registry {plan.registry.as_posix()}" + (f", origin {pc.redact(plan.origin)}" if plan.origin else ", no origin"))
+    if plan.misplaced:
+        print(f"refused  {plan.misplaced}")
+    for t in plan.targets:
+        what = f"project {t.project}'s {t.kind}"
+        r = said.get(t.rel)
+        if r is not None:
+            print(f"{'cloned' if r['done'] else 'failed':<8} {t.rel} ({what}): {r['line']}")
+            continue
+        extra = f" <- {t.remote}" if t.remote else ""
+        print(f"{t.state:<8} {t.rel}{extra} ({what}" + (f": {t.note})" if t.note else ")"))
+    todo = plan.count(pc.CLONE)
+    if applied:
+        failed = sum(1 for r in results if not r["done"])
+        print(f"clones   {len(results) - failed} cloned, {failed} failed")
+    elif todo:
+        print(f"plan     {todo} to clone: brain projects clone --apply clones them (git clone, each on its remote's "
+              "default branch)")
+    else:
+        print("plan     nothing to clone: every checkout of the plan is here")
 
 
 def _names(d: dict) -> None:
@@ -94,6 +160,14 @@ def register(sub, ctx) -> None:
     pj.add_argument("--absent", action="store_true", help="the checkouts this machine lacks: each project whose root "
                                                           "and each repo whose checkout is not here, as the registry "
                                                           "names them (relative to its folder)")
+    pj.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
+    psub = pj.add_subparsers(dest="projects_cmd")
+    cl = psub.add_parser("clone", help="the clone plan of this machine: the registry's roots and repos resolved "
+                                       "against its repos root; --apply clones what is not here")
+    cl.add_argument("--apply", action="store_true", help="clone what the plan lists (git clone, a normal clone on "
+                                                         "the remote's default branch)")
+    cl.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys: v, machine, repos_root, registry, origin, "
+                                                        "misplaced, targets, counts, applied, results")
 
 
 run = cmd_projects
