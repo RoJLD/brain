@@ -928,6 +928,13 @@ its key (the last part of a Doc id) or the start of its title, and prints it dow
 When a session reads one of those files by hand anyway, a PreToolUse hint names the command that answers (below,
 « The Claude Code hooks »).
 
+`brain items --json` prints research_graph's item rows, and each row carries `props`, the item's props in full (`{}`
+without any; wi-brain-items-json-props): a program that ties items to its own parts reads a key of them there (a
+map's `props.map`, for example) instead of one `brain item show` per item. The keys of a row are additive only: one is
+added, none is renamed or removed (`tests/test_reads.py`). Props are the brain's own graph data, so the export goes
+only to the local caller, as `brain item show` prints them; `brain serve`'s `/v1/items` carries them too, on loopback,
+without the personal sphere's foreign nodes.
+
 ## Start your own brain
 
 ```bash
@@ -2374,7 +2381,13 @@ government, association, unit, office, team, folder, project, tenant); `config.j
 --all` (and a brain's own root) refuses an unknown parent, a cycle, an id used by a project and a container, an unknown
 type or one its parent does not accept, and a class floor under an ancestor's (a guard only tightens); it warns past six
 levels. `brain scopes [--scope REF] [--depth N] [--archived] [--lang fr] [--types] [--json]` prints the tree with the
-projects under each node, and `brain sync` writes `notes/scopes_graph.md` (generated, never edited). `brain status
+projects under each node; with `--json`, each node carries its class floor (wi-brain-scopes-json-floor): `floor`, its
+own `classes.floor` as declared (`null` without one), and `floor_effective` and `floor_from`, the strictest floor along
+its chain, itself included, and the node that sets it (what `brain classes` resolves; `null` without one), and the
+document's `classes` lists the classes weakest first, so that a reader folds a container at or above a class without
+retyping their order. A floor that is no class (`brain check` refuses it) is given as written in `floor` and left out of
+`floor_effective`: a reader that fails closed ranks it above every class. The keys are additive only
+(`tests/test_scopes.py`). `brain sync` writes `notes/scopes_graph.md` (generated, never edited). `brain status
 --scope REF` shows the projects of a node's subtree, with the totals when it holds several, and so do `brain resume`,
 `digest`, `queue`, `tui`, `usage`, `cost`, `audit` and `permissions` (with `--requests`, `permissions --scope` keeps its
 older meaning, a level's start): REF is an id, a path of ids (`pro/acme`), `global` (as `--all`), `.` (the project of the folder) or `..` (its parent); `--project` and `--all`
