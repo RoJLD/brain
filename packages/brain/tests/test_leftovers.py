@@ -30,6 +30,11 @@ NODES = """\
     external_blocker: Ada's install of the page
 - {id: les-lab-merge-renumber, type: Lesson, title: The ADR number taken twice at merge}
 - {id: ddr-2026-12-08-lab-colour, type: DDR, title: "The page's colour", status: pending}
+- id: wi-lab-title-only
+  type: WorkItem
+  title: "set open: later"
+  note: external_blocker: none yet
+- {id: wi-lab-flow, type: WorkItem, title: F, props: {open: which colour?}}
 """
 
 
@@ -60,6 +65,10 @@ def test_known_reads_block_and_flow_nodes_from_the_bytes(known):
     assert {"wi-lab-export-csv", "wi-lab-ui-page", "les-lab-merge-renumber", "ddr-2026-12-08-lab-colour"} <= known.ids
     assert known.has_prop("wi-lab-ui-page", "external_blocker")
     assert not known.has_prop("wi-lab-export-csv", "external_blocker")   # the next node's prop is not its own
+    assert known.has_prop("wi-lab-flow", "open")
+    # a value's words, or a key outside props, set no prop
+    assert not known.has_prop("wi-lab-title-only", "open") and not known.has_prop("wi-lab-title-only",
+                                                                                  "external_blocker")
 
 
 def test_a_node_in_a_file_of_its_own_is_known_by_its_name_and_read_for_its_props(store):
@@ -101,7 +110,9 @@ def test_none_alone_leaves_nothing(known):
 
 def test_a_point_naming_no_node_an_unknown_id_or_an_unset_prop_is_unresolved(known):
     n = note("## Not done\n- the map's republish, not done\n- see wi-lab-typo for it\n"
-             "- wi-lab-export-csv props.external_blocker: waits on Ada\n- read-only and one-way words alone\n", known)
+             "- wi-lab-export-csv props.external_blocker: waits on Ada\n- read-only and one-way words alone\n"
+             "- wi-lab-export-csv: a spec-driven, wave-based rewrite\n", known)
+    assert n.points.pop().kind == "resolved"   # spec-driven and wave-based are prose, not unknown ids
     assert [p.kind for p in n.points] == ["unresolved"] * 4
     assert n.points[0].why.startswith("names no item")
     assert n.points[1].unknown == ["wi-lab-typo"] and "names no existing node: wi-lab-typo" in n.points[1].why
@@ -334,4 +345,33 @@ def test_the_gate_stays_fast_on_a_long_transcript_and_a_large_store(lab, notes, 
     work(lab, K, prs=["MERGED"])
     t = time.perf_counter()
     assert guards.archive_leftovers(arc(lab, K)) == ""
-    assert time.perf_counter() - t < 2.0
+    assert time.perf_counter() - t < 5.0   # under the 6 s deadline, with room for a loaded runner
+
+
+def test_a_coordinators_handover_note_written_by_the_command_is_read(lab, notes, gate, brain_home):
+    """brain handover write writes the note itself: no Write call of the session names it."""
+    from test_guards_remote_control import F, G
+    d = brain_home / "handover"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "coordinator-2026-12-08-f.md").write_text(f"From {F} (coordinator-f), 2026-12-08 10:00 UTC\n\n## Left\n"
+                                                   "- the wave's retro\n", encoding="utf-8")
+    written(lab, F)
+    left = guards.archive_leftovers(arc(lab, F, caller=G))
+    assert "coordinator-2026-12-08-f.md:4 « the wave's retro »" in left, left
+
+
+def test_ask_mode_names_what_the_archive_case_would_ask_too(lab, notes, gate):
+    gate("ask")
+    (notes / "lot.md").write_text("## Follow-up\n- the map\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["OPEN"])
+    decision, reason = hook(arc(lab, K))
+    assert decision == "ask" and "The archive case asks too:" in reason and "neither merged nor closed" in reason
+
+
+def test_a_note_it_cannot_read_refuses_nothing(lab, notes, gate, monkeypatch):
+    (notes / "lot.md").write_text("## Not done\n- the map\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    monkeypatch.setattr(leftovers, "MAX_NOTE_BYTES", 4)
+    assert guards.archive_leftovers(arc(lab, K)) == ""

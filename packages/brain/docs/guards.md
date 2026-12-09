@@ -785,7 +785,7 @@ a note its target wrote leaves a point to no item (`brain.guards.archive_leftove
 
 | What is read | From |
 |---|---|
-| the target's notes | its transcript, found through its app file (`cliSessionId`): the Markdown files its `Write` calls created in a `side-session-notes` folder or in `<BRAIN_HOME>/handover`, that still exist. A note it only edited is another's |
+| the target's notes | its transcript, found through its app file (`cliSessionId`): the Markdown files its `Write` calls created in a `side-session-notes` folder or in `<BRAIN_HOME>/handover`, that still exist (only the lines that also hold a `Write` call are parsed), and its hand-over note (`brain handover write`'s, which no `Write` call names). A note it only edited is another's |
 | their points | each list item or paragraph under a heading whose title starts with Left, Leftovers, Not done, Follow-up(s) or (Findings) For whoever continues, at any heading level (format `leftovers/v1`, [formats.md](formats.md)) |
 | what exists | the node ids of every registered project's stores (`projects.yaml`), read from their files' bytes, no YAML loader; a prop a point claims (`<id> props.<key>`) in its node's own lines |
 
@@ -796,8 +796,9 @@ A point passes when it names at least one node that exists and no `wi-`, `ddr-`,
 go on: file each one (`brain item add`, `brain lesson add`, `brain decision ask`) and name its id in the point, tick a
 `now` point once handled, or write `none`; `brain leftovers check --session <id>` lists them and `--draft` drafts
 the items; or the owner archives it in the app, or lifts the check with `BRAIN_GUARD_ALLOW=owner:archive-leftovers`
-(logged `overridden`). A target that wrote no note passes. An error refuses nothing: the archive case still bounds
-the call. It stays inside the hook's tool deadline (6 s): a long transcript is searched with `mmap` for the notes
+(logged `overridden`). Under `ask`, the card also says what the archive case would ask (an open PR, a dirty folder,
+a blocking child). A target that wrote no note passes. An error, or a note it cannot read, refuses nothing: the
+archive case still bounds the call. An unknown id is a word of three parts at least (`spec-driven` is prose). It stays inside the hook's tool deadline (6 s): a long transcript is searched with `mmap` for the notes
 folders' names, and only those lines are parsed.
 
 The allow rules wait for the guard (`brain.permissions.GUARD_REQUIRED`, fail closed): an allow rule that lets

@@ -2471,14 +2471,17 @@ def archive_leftovers(payload: dict) -> str:
         return ""
     target = target.strip()
     files = leftovers.notes_of_session(target)
+    own = handover_note(target)   # brain handover write's note: written by the command, in no Write call
+    if own is not None and all(not _same(str(own), str(f)) for f in files):
+        files.append(own)
     if not files:
         return ""
-    notes = leftovers.check(files)
+    notes = [n for n in leftovers.check(files) if not n.error]   # a note it cannot read refuses nothing
     rep = leftovers.report(notes, now_open=True)
     if rep["ok"]:
         return ""
     owner = config.name_of()
-    n = rep["unresolved"] + rep["now"] + len(rep["errors"])
+    n = rep["unresolved"] + rep["now"]
     return (f"{target}'s note(s) leave {n} point(s) to no item: {leftovers.summary(notes, now_open=True)}. File each "
             f"(brain item add, brain lesson add, brain decision ask) and name its id in the point, tick a now point "
             f"[x] once handled, or write none (brain leftovers check --session {target} lists them, --draft drafts "
@@ -2508,6 +2511,14 @@ def _leftovers_gate(payload: dict, ok: set[str], stdout) -> int | None:
     decision = "ask" if mode == "ask" else "deny"
     what = "left to the owner's card" if decision == "ask" else "refused"
     reason = f"{config.claude(config.load())['plugin']} guard: archive_session {what}: {left}."
+    if decision == "ask":   # the card is the owner's only look: what the archive case would say goes with it
+        try:
+            case, why = archive(payload)
+        except Exception as exc:  # noqa: BLE001
+            _log("owner", exc)
+            case, why = None, "the session tree, the session's work or the ledger could not be read"
+        if not case:
+            reason += f" The archive case asks too: {why}."
     clock = getattr(_local, "clock", None)
     if clock is not None and decision == "deny":   # decided: a deadline passing during the ledger's write still refuses
         clock.refused = f"archive_session refused: {left}"

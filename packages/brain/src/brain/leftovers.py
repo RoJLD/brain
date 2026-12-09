@@ -55,6 +55,8 @@ NOTE_DIRS = ("side-session-notes",)   # a folder name that holds the desktop app
 WRITE_TOOLS = ("Write",)   # the tool calls that create a note (an Edit changes another's: not its own)
 REPORT_KEYS = ("v", "format", "unresolved", "now", "errors", "ok", "notes")   # brain leftovers check --json
 POINT_KEYS = ("section", "line", "text", "kind", "ids", "unknown", "props", "why", "shape")   # each point of a note
+_WRITE_MARKS = tuple(f'"name":"{t}"'.encode() for t in WRITE_TOOLS) + tuple(
+    f'"name": "{t}"'.encode() for t in WRITE_TOOLS)   # compact JSON (Claude Code's), or spaced
 MAX_NOTE_BYTES = 2 * 1024 * 1024   # a note past this is not read (reported, never parsed)
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
@@ -68,6 +70,7 @@ _NONE = re.compile(r"^none\.?$", re.IGNORECASE)
 # a node's id in a store's YAML: block (``- id: x``, ``  id: x``) or flow (``{id: x, ...}``), quoted or not
 _ID_LINE = re.compile(rb"(?:^|[{,])[ \t]*(?:-[ \t]+)?id:[ \t]*[\"']?([A-Za-z0-9_.:-]+)", re.MULTILINE)
 _NODE_START = re.compile(rb"^-[ \t]", re.MULTILINE)
+_PROPS = re.compile(rb"(?:^[ \t]+|[{,][ \t]*)props[ \t]*:", re.MULTILINE)
 _OWN_FILE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9._]+)+$")   # nodes/<id>.yaml: a node in a file of its own
 
 
@@ -137,7 +140,8 @@ class Known:
         flow-style node is one line)."""
         id_rx = re.compile(rb"(?:^|[{,])[ \t]*(?:-[ \t]+)?id:[ \t]*[\"']?" + re.escape(nid.encode()) + rb"[\"']?[ \t\r]*"
                            rb"(?:[,}]|$)", re.MULTILINE)
-        key_rx = re.compile(rb"(?:^|[{,\s])" + re.escape(key.encode()) + rb"[ \t]*:", re.MULTILINE)
+        # the key under the node's props: an indented line (block) or a key of its flow mapping, never a value's words
+        key_rx = re.compile(rb"(?:^[ \t]+|[{,][ \t]*)" + re.escape(key.encode()) + rb"[ \t]*:", re.MULTILINE)
         blobs = self._blobs
         if nid in self._own:
             try:
@@ -151,7 +155,8 @@ class Known:
             start = blob.rfind(b"\n", 0, m.start()) + 1
             nxt = _NODE_START.search(blob, m.end())
             text = blob[start:nxt.start() if nxt else len(blob)]
-            if key_rx.search(text):
+            props = _PROPS.search(text)   # only what follows the node's props key
+            if props and key_rx.search(text, props.end()):
                 return True
         return False
 
@@ -254,7 +259,8 @@ def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> 
         return p
     tokens = list(dict.fromkeys(t for t in _TOKEN.findall(words.replace("\\", "/"))))
     p.ids = [t for t in tokens if t in known]
-    p.unknown = [t for t in tokens if t not in known and t.split("-", 1)[0] in ID_PREFIXES]
+    # an unknown id: one of ID_PREFIXES and three parts at least, as every id has (spec-driven, wave-based are prose)
+    p.unknown = [t for t in tokens if t not in known and t.split("-", 1)[0] in ID_PREFIXES and t.count("-") >= 2]
     missing = []
     for nid, key in dict.fromkeys(_PROP.findall(words)):
         if nid in known and known.has_prop(nid, key):
@@ -424,7 +430,9 @@ def notes_in_transcript(transcript: Path) -> list[Path]:
                         pos = mm.find(mark, (e if e != -1 else size))
                 for s in sorted(starts):
                     e = mm.find(b"\n", s)
-                    found += _written(mm[s:e if e != -1 else size])
+                    e = e if e != -1 else size
+                    if any(mm.find(w, s, e) != -1 for w in _WRITE_MARKS):   # parsed only when a Write call is there
+                        found += _written(mm[s:e])
     except (OSError, ValueError):
         return []
     out = []
