@@ -93,20 +93,34 @@ jobs:
         run: pytest packages/brain -p no:randomly -m docker
 
   brain-linux:
-    # Advisory until the brain command's suite is green on Linux (its tests were first run on Windows). 3.14 beside
-    # 3.12: a Linux server's system Python, which a first install found newer than any version tested
-    # (wi-brain-install-linux-defects).
+    # Advisory until the brain command's suite is green on Linux (its tests were first run on Windows). Its check
+    # name is a required one of main's branch protection: it keeps no matrix (a matrix renames the check).
     runs-on: ubuntu-latest
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install --require-hashes -r packages/brain/locks/ci.txt
+          pip install --no-deps --no-build-isolation -e . -e packages/brain
+      - name: Tests
+        run: pytest packages/brain -p no:randomly -n auto -m "not docker"
+      - name: Tests (docker)
+        run: pytest packages/brain -p no:randomly -m docker
+
+  brain-linux-next:
+    # The same suite on Linux on the newest Python, a Linux server's system Python, which a first install found
+    # newer than any version tested (3.14 on Ubuntu 26.04; wi-brain-install-linux-defects). Advisory, as brain-linux.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.14"
       - name: Install
         run: |
           pip install --require-hashes -r packages/brain/locks/ci.txt

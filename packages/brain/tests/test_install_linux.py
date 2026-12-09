@@ -108,7 +108,14 @@ def test_every_python_the_engine_declares_is_in_a_ci_matrix_up_to_the_newest():
         encoding="utf-8")).group(1)
     tested = sorted(int(v.split(".")[1]) for v in _matrix(jobs["test"]))
     assert tested == list(range(int(floor), tested[-1] + 1)) and tested[-1] >= 14, tested   # the floor up, no gap
-    linux = jobs["brain-linux"]                       # the brain suite on Linux, where 3.14 was the system Python
-    assert linux["runs-on"].startswith("ubuntu") and "3.14" in _matrix(linux)
-    assert all("matrix.python-version" in str(s.get("with", {}).get("python-version", ""))
-               for s in linux["steps"] if "setup-python" in str(s.get("uses", "")))
+    # brain-linux is a required check of main's branch protection by that exact name: a matrix would rename it
+    # (« brain-linux (3.12) ») and the required check would never report; the newest Python has a job of its own
+    assert "strategy" not in jobs["brain-linux"]
+
+    def python_of(job: dict) -> str:
+        return next(str(s["with"]["python-version"]) for s in job["steps"] if "setup-python" in str(s.get("uses")))
+
+    assert python_of(jobs["brain-linux"]) == "3.12"
+    nxt = jobs["brain-linux-next"]                    # the brain suite on Linux, where 3.14 was the system Python
+    assert nxt["runs-on"].startswith("ubuntu") and python_of(nxt) == "3.14" and "strategy" not in nxt
+    assert [s.get("run") for s in nxt["steps"]] == [s.get("run") for s in jobs["brain-linux"]["steps"]]
