@@ -245,8 +245,8 @@ def gate(tmp_path, monkeypatch):
 
 
 def test_the_config_schema_declares_both_archive_gates():
-    """wi-brain-archive-waits-schema too: guards.archive_waits (read since 0.10.0) and guards.archive_leftovers
-    validate in strict mode; an unknown mode is refused by the schema (and read as off by the guard)."""
+    """guards.archive_leftovers validates in strict mode beside guards.archive_waits (main's key,
+    wi-brain-archive-waits-schema); an unknown mode is refused by the schema (and read as off by the guard)."""
     from brain import schema
     data = json.loads(BRAIN.read_text(encoding="utf-8"))
     data.setdefault("guards", {}).update({"archive_waits": True, "archive_leftovers": "refuse"})

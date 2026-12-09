@@ -8,6 +8,4 @@ section: Added
   leftovers sweep` checks a coordinator's whole notes folder. The close-item procedure ends a lot's note with a
   `## Left` section in that format and its report with that line. Opt-in, config.json `guards.archive_leftovers:
   "refuse"` (or `"ask"`): the guard refuses an `archive_session` (or asks the owner's card) while a note its target
-  wrote leaves a point to no item; `BRAIN_GUARD_ALLOW=owner:archive-leftovers` lifts it. The config schema also
-  declares `guards.archive_waits`, which 0.10.0 read but its schema refused, so the archive gate can be turned on
-  (`wi-brain-archive-waits-schema`).
+  wrote leaves a point to no item; `BRAIN_GUARD_ALLOW=owner:archive-leftovers` lifts it.
