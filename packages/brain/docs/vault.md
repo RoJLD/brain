@@ -77,7 +77,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `sessions` | `$BRAIN_HOME/sessions` | sealed | truth-local | the session records, the children's reports |
 | `resume` | `$BRAIN_HOME/resume` | sealed | derived | the resume packs |
 | `digest` | `$BRAIN_HOME/digest` | sealed | derived | the digests |
-| `vault` | `$BRAIN_HOME/vault` | sealed | truth-local | the sealed copies, the canaries, the device's public facts |
+| `vault` | `$BRAIN_HOME/vault` | sealed | truth-local | the sealed copies, the canaries, the device's public facts, the apps' machine secrets (sealed) and their openings' log |
 | `transcripts` | `~/.claude/projects` | sealed | external | the agent's transcripts |
 | `usage` | `$BRAIN_HOME/usage` | sealed | log | the token ledger's views, `quota.json`, the session starts, the audits |
 | `budget` | `$BRAIN_HOME/budget` | sealed | truth-local | the context budget watch's marks |
@@ -422,6 +422,88 @@ turn reports, reminders, prompt snapshots, connectors) is never read here. `brai
 gitleaks is missing or no run sealed anything for 7 days (`session_archive.max_age_days`); it says OFF while the
 archive is not enabled, and with `--all` it is silent then.
 
+## The apps' secrets: sealed per machine or shared, opened at a launch
+
+```text
+brain secrets status [--json]
+brain secrets seal NAME [--machine|--shared] [--adapter age|gpg]
+brain secrets env [--for APP] VAR=NAME...
+brain secrets import NAME... [--shared] [--keep]
+brain secrets reseal [--apply]
+```
+
+What an app needs to start (a broker's password, an API key, a push key) is one sealed file per secret, in one of two
+scopes, with a manifest beside it (`<name>.age.json`: its scope, its recipients' names, kinds and fingerprints, when it
+was sealed, the sealed file's sha256; never the value, never a hash of it):
+
+- **machine**: `$BRAIN_HOME/vault/secrets/<name>.age`, sealed to this machine's device key and the recovery key (and
+  the hardware keys), never in git. What only this machine uses: the passwords of its own broker on 127.0.0.1.
+- **shared**: `secrets/<name>.age` in the brain's repo, sealed to every device key and the recovery key (the
+  recipients of the store `app-secrets` when `classes.stores` declares it, class `confidential`; else the root's),
+  carried to every machine by `git pull`. What every machine uses: an API key, an app's push key. A machine removed
+  later still opens the copies in git's history: removing it means new values for the shared secrets, then a re-seal.
+
+A name is one secret: sealing it in the other scope is refused. A launch asks by name, the machine's scope first.
+
+**Sealing** needs no secret. `seal` reads the value on its standard input from a pipe (an installer that draws a
+password pipes it straight in: nothing on a command line, nothing printed), or asks it twice, hidden, in a terminal
+(never in an agent's session); its trailing line end is dropped; an empty value, a mismatch, a value over 64 KB or not
+UTF-8 is refused. The sealed file and its manifest replace the old ones at once. age reads the value on its standard
+input and writes the value it opens to its standard output: no file in clear (gpg, the fallback, goes through a private
+temporary folder, removed after).
+
+**Opening at a launch** is the vault's one unattended opening of a store's content: `brain secrets
+env` opens the names it is given with this machine's device key (then its previous one during a rotation) and prints
+`{"v": 1, "values": {VAR: value}, "missing": [VAR], "errors": {VAR: why}}` on its standard output, which must be a
+pipe: a console is refused, so a value never reaches a screen (a terminal that hands programs a pipe, as Git Bash's
+mintty does without winpty, is not seen as one: never run it there by hand). A launcher reads it, sets the values in the environment
+of the process it starts, and of no other. `brain up` does the same for a stack that declares `secrets: {VAR: name}`
+(brain.stacks), and never shows the output of such a stack's failed start (it may echo what it was given). Every opening is one line of `$BRAIN_HOME/vault/opens.jsonl`: the time, the name, its scope, the
+launcher's `--for` (an app, a stack), whether an agent's session variable was set, and the outcome; never a value.
+Each seal is a line there too (`action` seal or reseal, `replaced` when it took the place of a value), so a value an
+agent's session replaced shows. A name sealed in both scopes (another machine pushed a shared secret of a machine
+secret's name) is refused at a launch and named by `status`: remove one.
+
+- A launch started from an agent's session opens too (the app an agent launches gets its secrets), and says so in the
+  log. The guard refuses `brain secrets env` typed in an agent's tool call, like every program that decrypts (T05).
+- **The limit.** One user account is not a barrier between its own processes: the device key's keystore entry opens
+  for any process of the owner's session (the daily canary uses it unattended), and a process may read another's
+  environment. What the sealed store gives: nothing in clear on disk, in a backup, a synced folder or a copied profile;
+  one key per machine; every opening in one place; no value in a terminal or a transcript; a lost machine cut off by
+  removing its recipient. A hard barrier against agents is a separate account that alone holds the key (a hub service
+  account), not this.
+
+**Migrating the plain store.** `brain secrets import NAME...` (your own terminal: it reads a stored secret) takes each
+plain file of the old store (`$BRAIN_SECRET_<NAME>`, else `$BRAIN_HOME/secrets/<name>`), seals it, opens it back to
+compare, then deletes the plain file (`--keep` leaves it). Then remove the user variables the launchers fell back on.
+
+**Verifying.** `brain secrets status` decrypts nothing: for each secret, its scope, its recipients against its scope's
+current ones (`missing`: a recipient that cannot open it yet; `gone`: one no longer declared), whether this machine's
+device key is among them, and this machine's last opening of it. It exits 1 while one is to re-seal or has no manifest.
+That this machine's key opens what is sealed to it is the daily canary's proof (`brain health vault`).
+
+**Enrolling a machine.**
+
+1. On the new machine, in your own terminal: age installed, then `brain vault device init` (its keystore below); it
+   prints the public `age1...` key and the line that declares it.
+2. Declare it in a PR: `brain vault recipient add <machine> --kind device --age age1... --host <machine> --write`;
+   merge, pull on each machine.
+3. On a machine already enrolled, in your own terminal: `brain secrets reseal --apply` (it opens each shared secret and
+   seals it to the new set), then a PR with the re-sealed `secrets/` files.
+4. On the new machine: `git pull`, `brain vault canary`, `brain secrets status`: every shared secret says `here`. Its
+   machine secrets come from its own installers (the hub's bus: `bus\install.ps1 -Apply` draws its passwords).
+
+**Where each machine keeps its key.** The vault seals to public keys, so machines with and without a TPM mix in one
+brain: where each keeps its private half is its own business, and `brain vault status` says which keystore it uses.
+
+| Machine | Keystore |
+|---|---|
+| Windows | `wincred` (Credential Manager, DPAPI, this machine only) |
+| macOS | `keychain` |
+| Linux with a desktop | `secret-service` (`secret-tool`: GNOME Keyring, KWallet) |
+| Linux with a TPM2, without a desktop | `systemd-creds` (systemd 256 or later, `systemd-creds --user`): the key encrypted into `$BRAIN_HOME/vault/creds/device.cred`, bound to the TPM when there is one, else to systemd's host key; chosen with `BRAIN_KEYSTORE` set to `systemd-creds` before `brain vault device init` until it is proven on a real TPM |
+| Linux without a desktop nor a TPM, a container | `file`: `BRAIN_VAULT_IDENTITY_FILE`, a key file readable by you only (mode 600) on an encrypted disk |
+
 ## Once a year: the drill
 
 ```
@@ -504,5 +586,9 @@ as `/c/...` and needs a short path for its agent's sockets: the vault handles bo
 | `config.json` `spool` | optional: `stores` (the spool's set), `remote` (a folder), `keep` (3), `max_age_days` (7) |
 | `$BRAIN_HOME/spool/spool.json` | the spool's index: each sealed file's store, kind, sha256, bytes, when put and sent; the last push; `v` 1 through `brain.stateio` |
 | `$BRAIN_HOME/spool/<store>/` | the sealed copies waiting to leave, each with brain.vault's manifest |
+| `$BRAIN_HOME/vault/secrets/` | the apps' machine secrets, each `<name>.age` and its manifest (`brain secrets`) |
+| `secrets/` in the brain's repo | the apps' shared secrets, sealed, each with its manifest |
+| `$BRAIN_HOME/vault/opens.jsonl` | one line per opening of an app secret: time, name, scope, for whom, agent or not; never a value |
+| `$BRAIN_HOME/vault/creds/` | the `systemd-creds` keystore's encrypted entries (Linux) |
 | the OS keystore, `brain-vault/device` | the device key itself: never on disk in clear, never printed |
 | the OS keystore, `brain-vault/device-previous` | during a rotation only: the replaced key, until `forget-previous` |

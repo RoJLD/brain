@@ -40,6 +40,9 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain vault device init` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault device forget-previous` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault reseal --apply` (or `--identity`) | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
+| `brain secrets env` | keys | refuses, queued (it decrypts: T05) | runs: `hub.ps1 launch` and `brain up` call it for a launch, each opening logged |
+| `brain secrets import` | keys | refuses, queued (it reads a stored secret: T05) | refuses (its own check) |
+| `brain secrets reseal --apply` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain update` (but `--check`) | installer | refuses (strict) | refuses (its own check) |
 | `brain uninstall --apply` | installer | refuses (strict) | refuses (its own check) |
 | `brain queue apply` | actions | refuses (strict) | refuses (its own check) |
