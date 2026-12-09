@@ -165,7 +165,9 @@ def items(root: Path, store: Path, *, statuses=None, every: bool = False, priori
           milestones=None) -> list[dict]:
     """research_graph's item rows matching every filter, by status, priority and id: statuses (default the open
     ones; ``every``: all), priorities (P0..P3, P1? a proposal, none), repo, props (key -> None or a substring of its
-    value), text (every word), types (default WorkItem), the wave (id or release), milestones (part_of one of them)."""
+    value), text (every word), types (default WorkItem), the wave (id or release), milestones (part_of one of them).
+    Each row carries ``props``, the item's props in full ({} without any; wi-brain-items-json-props): the brain's
+    own graph data, printed to the caller as brain item show prints them."""
     from research_graph import query
     g = load(root, store)
     rows = query.list_items(g, statuses=None if every else (statuses or OPEN), priorities=priorities, repo=repo,
@@ -173,7 +175,13 @@ def items(root: Path, store: Path, *, statuses=None, every: bool = False, priori
                             types=types or ("WorkItem",), default_repo=root.resolve().name)
     if milestones:
         rows = [r for r in rows if set(milestones) & set(r["milestones"])]
-    return rows
+    return [{**r, "props": _props_of(g, r["id"])} for r in rows]
+
+
+def _props_of(g, nid: str) -> dict:
+    """A node's props as a new mapping, {} when it has none or they are not a mapping."""
+    p = g.nodes[nid].get("props") if nid in g else None
+    return dict(p) if isinstance(p, dict) else {}
 
 
 def _head(d: dict) -> list[str]:
