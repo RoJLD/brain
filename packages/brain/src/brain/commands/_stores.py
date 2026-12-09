@@ -17,7 +17,7 @@ from pathlib import Path
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
                 gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, ownerwaits, partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
-                render, scopes,
+                render, scopes, settingnodes,
                 sizing, skew, specs,
                 stacks, techgraph, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
@@ -398,6 +398,14 @@ def _graph_views(args, root: Path, store: Path) -> int:
             print(f"brain: projects graph not written: {exc}", file=sys.stderr)
             return 1
         print(f"projects graph: {n} node(s), {e} edge(s)")
+    if settingnodes.applies(project, store):   # the settings files as Setting nodes (brain.settingnodes)
+        try:
+            n, e, moved = settingnodes.write(root, store, project.name)
+        except Exception as exc:  # noqa: BLE001 - a settings file or node file that cannot be read: said, kept
+            print(f"brain: settings graph not written: {exc}", file=sys.stderr)
+            return 1
+        print(f"settings graph: {n} node(s), {e} edge(s)"
+              + (f", {moved} edge end(s) moved to a renamed key's id" if moved else ""))
     return 0
 
 
@@ -510,6 +518,12 @@ def _check_store(args, root: Path, store: Path) -> int:
                 stale.add(_store_label(root, store / f), "brain sync")
         except Exception as exc:  # noqa: BLE001 - a node file YAML cannot read: research_graph check reports it
             print(f"warning: the projects graph could not be checked: {exc}")
+    if settingnodes.applies(project, store):   # the Setting nodes, from the settings files and their history
+        try:
+            for f in settingnodes.stale(root, store, project.name):
+                stale.add(_store_label(root, store / f), "brain sync")
+        except Exception as exc:  # noqa: BLE001 - a settings file that cannot be read: brain config --check says why
+            print(f"warning: the settings graph could not be checked: {exc}")
     rc = _store_checks(project, root, store, stale) or rc
     readmes = _readme_checks(args, project, root, store)   # opt-in: a repo with readme.yaml (wi-brain-readme-sync)
     rc = (1 if readmes[0] else 0) or rc

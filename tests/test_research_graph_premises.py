@@ -137,22 +137,22 @@ def test_a_v1_store_still_loads_and_checks(tmp_path, capsys):
     assert _check(s, capsys)[0] == 0
 
 
-def test_upgrade_moves_a_recorded_v1_layer_to_v2(tmp_path, capsys):
+def test_upgrade_moves_a_recorded_v1_layer_to_the_catalogues(tmp_path, capsys):
     s = _store(tmp_path, [{"from": "wi-a", "to": "adr-2026-01-01-x", "type": "decided_by"}], nodes=NODES[:3],
                schema=V1_SCHEMA)
     before = (s / "schema.yaml").read_text(encoding="utf-8")
     plan = layers.upgrade_plan(s, ["decisions"])
     assert not plan.problems and plan.added == ["decisions"]
-    assert plan.lines[0].startswith("upgrade layer decisions v1 -> v2: type Assumption, edge rests_on")
+    assert plan.lines[0].startswith("upgrade layer decisions v1 -> v3: type Assumption, type Setting, edge rests_on")
     layers.write(plan)
     data = yaml.safe_load((s / "schema.yaml").read_text(encoding="utf-8"))
-    assert {"layer": "decisions", "version": 2} in data["templates"] and {"layer": "work", "version": 1} in \
+    assert {"layer": "decisions", "version": 3} in data["templates"] and {"layer": "work", "version": 1} in \
         data["templates"] and len(data["templates"]) == 2
-    assert data["layers"]["decisions"] == ["ADR", "Assumption"] and "affects" in data["endpoints"]
+    assert data["layers"]["decisions"] == ["ADR", "Assumption", "Setting"] and "affects" in data["endpoints"]
     assert all(ln in (s / "schema.yaml").read_text(encoding="utf-8").splitlines() for ln in before.splitlines()
                if ln.startswith("templates") or ln.startswith("  work"))
     parse_schema(data)
-    assert layers.upgrade_plan(s, ["decisions"]).lines == ["layer decisions: up to date (v2)"]
+    assert layers.upgrade_plan(s, ["decisions"]).lines == ["layer decisions: up to date (v3)"]
     assert _check(s, capsys)[0] == 0
 
 
@@ -168,7 +168,7 @@ def test_upgrade_keeps_a_hand_schema_s_own_types_in_the_layer(tmp_path):
     text = (s / "schema.yaml").read_text(encoding="utf-8")
     data = yaml.safe_load(text)
     assert text.startswith("# my own words\n") and "templates" not in data   # no version recorded where none was
-    assert data["layers"]["decisions"] == ["ADR", "Rule", "Assumption"]
+    assert data["layers"]["decisions"] == ["ADR", "Rule", "Assumption", "Setting"]
     assert data["status_by_type"]["ADR"] == ["active", "superseded", "retired"]   # the store's own entry kept
 
 

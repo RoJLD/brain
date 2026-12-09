@@ -52,9 +52,9 @@ PREFIX = "_generated_"
 SUFFIXES = (".md", ".yaml", ".yml")
 WRITER = "brain views --write"   # the one writer's command, named in the messages and the procedures
 # derived files a store needs to load, carried by the branch that makes them: a hand-written edge names their nodes
-# (brain adr new's decided_by edges name the ADR's stub), so a PR that left them to the writer would merge a graph
-# that does not load until the writer runs
-CARRIED = ("_generated_decisions.yaml",)
+# (brain adr new's decided_by edges name the ADR's stub; a premise names a Setting, brain.settingnodes), so a PR
+# that left them to the writer would merge a graph that does not load until the writer runs
+CARRIED = ("_generated_decisions.yaml", "_generated_settings.yaml")
 
 
 def carried(path: str) -> bool:

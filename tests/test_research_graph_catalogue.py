@@ -220,7 +220,7 @@ def test_a_layer_whose_types_the_store_has_is_refused_and_nothing_written(tmp_pa
     shutil.copy(BRAIN_DEFAULT, store / "schema.yaml")
     text = (store / "schema.yaml").read_text(encoding="utf-8").replace("{owner_line}", "")
     text = text.replace("  records: [DDR, Session, Action]\n", "").replace(
-        "  decisions: [ADR, Assumption]\n", "  decisions: [ADR, Assumption, DDR, Session, Action]\n")
+        "  decisions: [ADR, Assumption, Setting]\n", "  decisions: [ADR, Assumption, Setting, DDR, Session, Action]\n")
     (store / "schema.yaml").write_text(text, encoding="utf-8")
     plan = layers.add_plan(store, ["records"])
     assert plan.problems and "type(s) DDR, Session, Action already in the store (layer decisions)" in plan.problems[0]
