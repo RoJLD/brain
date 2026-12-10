@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "2d5b278a8440157e",
+   "digest": "e7be3b94cbc05787",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -306,7 +306,7 @@
     "sessions self": "--json",
     "sessions show": "--all --hours --json --no-briefs --report <ref>",
     "sessions tree": "--all --hours --json --no-briefs <ref>",
-    "ship": "--batch --dry-run --force --json --list --project --remote --repo-dir --run --slug <pr>",
+    "ship": "--batch --dry-run --force --json --list --project --remote --repo-dir --run --slug --train <pr>",
     "spec": "",
     "spec activate": "--all --json --project --write",
     "spec show": "--json --project --section --toc <ref>",
