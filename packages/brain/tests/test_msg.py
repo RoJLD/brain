@@ -399,12 +399,17 @@ def test_the_message_key_is_a_human_act_kept_apart_from_the_vault_s_device_key(f
         with pytest.raises(msg.MsgError, match="--rotate"):
             msg.key_init("alpha", adapter=fleet.fake)
         again = msg.key_init("alpha", rotate=True, adapter=fleet.fake)
-        assert set(keystore.Memory.data) == {msg.KEYSTORE_KEY, msg.KEYSTORE_KEY + "-previous", msg.SIGN_KEY,
-                                             msg.SIGN_KEY + "-previous"}
-        assert again["previous_sign"] == facts["sign"] != again["sign"]
+        # the old age key kept (it opens what was sealed to it); the old seed dropped: nothing signs with it again
+        assert set(keystore.Memory.data) == {msg.KEYSTORE_KEY, msg.KEYSTORE_KEY + "-previous", msg.SIGN_KEY}
+        assert again["previous_sign"] == facts["sign"] != again["sign"]   # its public half, to declare beside
 
 
-SIGN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
+def _sign_line(n: int = 7) -> str:
+    from brain import ed25519
+    return ed25519.public_line(ed25519.public_key(bytes([n]) * 32))
+
+
+SIGN = _sign_line()
 
 
 def test_declaring_keys_takes_public_keys_only(fleet):
@@ -679,3 +684,52 @@ def test_ssh_keygen_verifies_what_the_engine_signs():
     keys = {"alpha": [ed25519.public_line(ed25519.public_key(seed))]}
     assert sshsig.verify(b"a line", armored.encode(), keys, namespace="brain-msg") == ("alpha", "")
     assert sshsig.verify(b"another", armored.encode(), keys, namespace="brain-msg")[0] == ""
+
+
+def test_a_lone_surrogate_is_never_written_and_a_line_holding_one_is_refused_not_a_crash(fleet):
+    """JSON lets an escaped lone surrogate in (\\ud800); no UTF-8 text carries one, so it can be neither signed nor
+    shown: the writer refuses it, a reader skips the line and counts it, and verify never raises (review of #413)."""
+    fleet.key("alpha")
+    fleet.key("beta")
+    with fleet.on("alpha"):
+        who = msg.me()
+        for kw in ({"subject": "bad \ud800"}, {"subject": "s", "body": "bad \udfff"},
+                   {"subject": "s", "to": [{"kind": "role", "id": "x\ud800"}]}):
+            args = {"to": [{"kind": "all"}], "kind": "note", **kw}
+            with pytest.raises(msg.MsgError, match="not UTF-8"):
+                msg.build(who, cfg_data=fleet.config, **args)
+        good = msg.build(who, to=[{"kind": "machine", "id": "beta"}], kind="note", subject="fine", body="ok",
+                         cfg_data=fleet.config)
+        forged = {**good, "subject": "x\ud800y"}
+        keys, _ = msg.declared_keys(fleet.config)
+        assert msg.verify(forged, "alpha", keys)[0] == "bad"     # no UnicodeEncodeError
+        assert msg.problems(forged) and not msg.problems(good)
+        with pytest.raises(stream.StreamError, match="not UTF-8"):
+            stream.append(fleet.store(), "msg", "w", forged)
+        st = fleet.store()
+        stream.append(st, "msg", "w", good)
+        head = stream.tip(st)   # the forged line written as a raw writer would, escaped (ensure_ascii)
+        path = stream.path_of("msg", "w")
+        content = stream._read_blob(st, head, path) + (json.dumps(forged) + "\n").encode("ascii")
+        new = stream._commit(st, [head], {path: content}, "a forged line")
+        stream.git(st.repo, "update-ref", st.branch, new, head)
+        assert stream.push(st).pushed
+    with fleet.on("beta"):
+        st = fleet.store()
+        stream.fetch(st)
+        b = msg.board(st, fleet.config)
+        assert list(b.messages) == [good["id"]] and b.skipped == 1
+        msg.save_inbox(st, b, fleet.root)
+        code, out, err = _cli("--root", str(fleet.root), "msg", "list", "--json")
+        assert code == 0, err
+        assert [m["id"] for m in json.loads(out)["messages"]] == [good["id"]]
+
+
+def test_a_declared_signing_key_is_checked_whole_not_on_its_shape_alone(fleet):
+    ok = {"age": "age1" + "q" * 40, "sign": SIGN}
+    shaped_only = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 44   # the line's shape, not a key's blob
+    assert msg.SSH_PUB.match(shaped_only)
+    assert msg.check({"coordination": {"stream": {"keys": {"alpha": {**ok, "sign": shaped_only}}}}})
+    with pytest.raises(msg.MsgError, match="PUBLIC"):
+        msg.key_add_text(json.dumps({"v": 1}), "alpha", ok["age"], [shaped_only])
+    assert msg.check({"coordination": {"stream": {"keys": {"alpha": {**ok, "sign": [SIGN, _sign_line(9)]}}}}}) == []

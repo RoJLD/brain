@@ -276,7 +276,10 @@ def _line(record: dict) -> bytes:
     text = json.dumps(record, ensure_ascii=False, sort_keys=False, separators=(",", ":"))
     if "\n" in text or "\r" in text:   # json.dumps escapes them: a raw one would split the line
         raise StreamError("a stream line holds a raw newline")
-    return (text + "\n").encode("utf-8")
+    try:
+        return (text + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        raise StreamError("a stream line holds text that is not UTF-8 (a lone surrogate): nothing written") from None
 
 
 def append(st: Store, kind: str, writer: str, record: dict, message: str = "") -> str:

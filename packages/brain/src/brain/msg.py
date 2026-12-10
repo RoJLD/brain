@@ -77,7 +77,7 @@ SUBJECT_MAX = 200
 BODY_MAX = 64_000
 PLAIN_HEAD = "brain.msg/v1 body "
 KEYSTORE_KEY = "stream-msg"          # this machine's age identity: opens the bodies sealed to it
-SIGN_KEY = "stream-sign"             # this machine's ed25519 signing key (its OpenSSH private file, base64)
+SIGN_KEY = "stream-sign"             # this machine's ed25519 signing key: base64 of its 32-byte seed (brain.ed25519)
 SIG_NAMESPACE = "brain-msg"          # the sshsig namespace: a message signature verifies nowhere else
 SIG_ALG = "ssh-ed25519"
 SSH_PUB = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
@@ -187,8 +187,11 @@ def speaks_as_owner(text: str, cfg_data: dict | None = None) -> str:
 
 
 def refuse_text(subject: str, body: str, cfg_data: dict | None = None) -> None:
-    """MsgError when the subject or the body holds a secret (the whole message refused) or speaks as the owner."""
+    """MsgError when the subject or the body is not UTF-8 text (a lone surrogate), holds a secret (the whole message
+    refused) or speaks as the owner."""
     for where, text in (("subject", subject), ("body", body)):
+        if not utf8_ok(text or ""):
+            raise MsgError(f"refused: the {where} holds text that is not UTF-8 (a lone surrogate); nothing written")
         hits = secretscan.scan_lines(text or "")
         if hits:
             raise MsgError(f"refused: the {where}'s line {hits[0][0]} matches a secret pattern ({hits[0][1]}); "
@@ -208,10 +211,19 @@ def key_file() -> Path:
 
 def _sign_list(value) -> list[str] | None:
     """``sign``'s public keys (one, or a list: a rotated key kept so the lines it signed still verify), None when
-    one is not an ssh-ed25519 public key."""
+    one is not an ssh-ed25519 public key: its line's shape and its blob (brain.ed25519.parse_public_line), so a key
+    mistyped is refused when it is declared, never as a forgery of every line it would verify."""
+    from . import ed25519
     items = value if isinstance(value, list) else [value]
     out = [v.strip() for v in items if isinstance(v, str)]
-    return out if out and len(out) == len(items) and all(SSH_PUB.match(v) for v in out) else None
+    if not out or len(out) != len(items) or not all(SSH_PUB.match(v) for v in out):
+        return None
+    try:
+        for v in out:
+            ed25519.parse_public_line(v)
+    except ed25519.SigError:
+        return None
+    return out
 
 
 def declared_keys(cfg_data: dict | None) -> tuple[dict[str, dict], list[str]]:
@@ -387,9 +399,10 @@ def _sign_keygen(machine_name: str) -> tuple[str, str]:
 def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
     """This machine's two message keys created straight into the keystore (a human act: refused in an agent session):
     the age identity that opens the bodies sealed to it (``stream-msg``) and the ed25519 key that signs its lines
-    (``stream-sign``); their public facts. ``rotate`` replaces both, the old ones kept as ``<entry>-previous`` (the old
-    age key still opens what was sealed to it; declare the old signing key beside the new one, a list, so the lines
-    it signed still verify)."""
+    (``stream-sign``); their public facts. ``rotate`` replaces both: the old age key is kept as ``stream-msg-previous``
+    (it still opens what was sealed to it); the old signing seed is dropped (nothing signs with it again, and a line it
+    signed verifies with its public key alone: declare that one beside the new one, a list, while its lines must
+    verify)."""
     from . import keystore, vault
     vault.human_only("brain msg key init")
     ks = keystore.backend()
@@ -406,8 +419,6 @@ def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
     try:
         if current:
             ks.set(KEYSTORE_KEY + "-previous", current)
-        if current_sign:
-            ks.set(SIGN_KEY + "-previous", current_sign)
         ks.set(KEYSTORE_KEY, ident)
         ks.set(SIGN_KEY, sign_value)
     finally:
@@ -485,6 +496,8 @@ def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | No
     pubs = (keys.get(machine_name) or {}).get("sign") or []
     if not pubs:
         return "unknown-key", f"no signing key declared for {machine_name} (coordination.stream.keys)"
+    if not utf8_ok(rec):
+        return "bad", "it holds text that is not UTF-8 (a lone surrogate): it cannot carry a signature"
     body = payload(rec)
     digest = hashlib.sha256(body + s["data"].encode("utf-8") + "\n".join(pubs).encode("utf-8")).hexdigest()
     if cache is not None and cache.get(digest) in ("verified", "bad"):
@@ -586,6 +599,8 @@ def build(who: Me, *, to: list[dict], kind: str, subject: str = "", body: str = 
         rec["via"] = via
     if body:
         rec["seal"] = seal(body, rec["id"], seal_keys(rec["to"], who.machine, cfg_data), adapter)
+    if not utf8_ok(rec):   # a recipient, a via or a session id that is not UTF-8 text: never written, never signed
+        raise MsgError("refused: a header holds text that is not UTF-8 (a lone surrogate); nothing written")
     rec["sig"] = sign(rec, who.machine)   # last: it covers every other field, the seal included
     from . import schema
     errors, _ = schema.check("msg", rec)   # the writer is strict (schemas/msg.schema.json)
@@ -611,7 +626,19 @@ def problems(rec: dict) -> list[str]:
         out.append("to")
     if rec.get("kind") == "status" and rec.get("status") not in STATUSES:
         out.append("status")
+    if not utf8_ok(rec):
+        out.append("text that is not UTF-8 (a lone surrogate, written escaped)")
     return out
+
+
+def utf8_ok(value) -> bool:
+    """Whether every string of ``value`` (a line, its keys included) encodes to UTF-8: JSON lets a lone surrogate in
+    escaped (``\\ud800``), which no UTF-8 text can carry, so such a line can be neither signed nor shown."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except (UnicodeEncodeError, TypeError, ValueError):
+        return False
+    return True
 
 
 # --- reading: messages, threads, the inbox ---

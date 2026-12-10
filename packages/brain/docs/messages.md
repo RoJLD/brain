@@ -77,9 +77,11 @@ An agent session uses both (that is what reading and writing a message is), and 
    brain msg key add <machine> --age age1... --sign 'ssh-ed25519 AAAA...' --apply
    ```
 
-`brain msg key` shows this machine's keys and the keys declared. `--rotate` replaces both; the old ones stay as
-`<entry>-previous` (the old age key still opens what was sealed to it), and `brain msg key init --rotate` prints the
-new signing key beside the old one (`--sign` twice): declare both, so the lines the old key signed still verify.
+`brain msg key` shows this machine's keys and the keys declared. `--rotate` replaces both: the old age key stays as
+`stream-msg-previous` (it still opens what was sealed to it); the old signing seed is dropped (nothing signs with it
+again), and `brain msg key init --rotate` prints the new signing key beside the old one's public half (`--sign`
+twice): declare both, so the lines the old key signed still verify. A declared key is checked whole (its line and its
+blob) when `brain msg key add` or `brain check` reads it.
 
 ## The signature
 
