@@ -156,6 +156,24 @@ type, its fold and its per-store uniqueness):
   reads the store as before (it only does not resolve them); this engine reads every older store unchanged (no node
   had the prop). `brain wave rename` writes the old id there as well as in `renamed_from`, which stays the provenance.
 
+### Setting ids (the store)
+
+A Setting node's id (`brain.settingnodes`, wi-brain-config-key-nodes; a one-way door of the graph's schema, the
+settings layer v1) is **`cfg:<project>:<file>:<dotted.path>`**:
+
+- `<project>`: the project's registry id, so two brains' settings never share an id;
+- `<file>`: the settings file's token, `config` (`config.json`) or `permissions` (`permissions.yaml`); `projects`,
+  `packs` and `mcp` are kept for those registry files once each has a schema, and a later file takes a new token;
+- `<dotted.path>`: the key's parts joined by `.`, each written as is when it is `[A-Za-z0-9_-]+`, else every other
+  character percent-encoded byte by byte (UTF-8, `%2E` for a dot), so the id reads back to one path
+  (`brain.settingnodes.parse_id`).
+
+The id follows the key, not its birth: a key a config migration renames gets its new id, its old ones in
+`props.aliases`, and `brain sync` rewrites the hand edges that name an old one (the rename table,
+`brain.migrations.renamed`). Its files are `nodes/_generated_settings.yaml` and `edges/_generated_settings.yaml`, a
+view a branch carries (docs/views.md). An engine before the settings layer reads a store that holds them as one
+whose schema declares a type it does not generate: it loads them, never writes them.
+
 ### A node's own files (the store)
 
 A node of the work layer (`WorkItem`, `Spec`, `Milestone`) may live in **`nodes/<id>.yaml`**, a YAML list holding that
@@ -719,8 +737,11 @@ brain migrate --plan --json      # {engine, log, files: [{format, file, v, known
   that does not import it (a test refuses a step anywhere else). One step per format and version, one version up
   each, never past the version the engine reads and writes. A format's `reads` names an older version its reader
   still reads in place (`usage/sessions.json` v1 under `LEDGER_V` 2); every other version below the format's own has
-  its step (a test holds the registry to it). The engine ships none yet: no format has broken since its `v` was
-  written. The first breaking change adds its step, its `v/N+1` fixture, its `Compat: migration <id>` line and its
+  its step (a test holds the registry to it). A step that renames keys declares them
+  (`step("config", 1, "...", renames={"old.key": "new.key"})`, or `rename("config", 1, "...", {...})`, which moves
+  each value and the subtree under it): `brain.migrations.renamed(format)` is the rename table, old key to the key it
+  is now across the chain, which the Setting nodes follow (« Setting ids » above). The engine ships none yet: no
+  format has broken since its `v` was written. The first breaking change adds its step, its `v/N+1` fixture, its `Compat: migration <id>` line and its
   Upgrade line.
 - **The readers never save a version their data does not have.** `brain.stateio.load` and `brain.config.load` run a
   file's pending steps in memory when its `v` is below the engine's, so a command that loads it (the cockpit, a hook)

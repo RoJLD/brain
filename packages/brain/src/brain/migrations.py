@@ -109,6 +109,7 @@ class Step:
     to: int
     fn: Callable[[dict], dict]
     about: str
+    renames: tuple = ()   # ((old dotted key, new dotted key), ...): the keys this step renames (:func:`renamed`)
 
     @property
     def id(self) -> str:
@@ -133,12 +134,67 @@ def register(s: Step) -> Step:
     return s
 
 
-def step(fmt: str, frm: int, about: str):
-    """A decorator: the function becomes the step of ``fmt`` from ``frm`` to ``frm + 1``."""
+def step(fmt: str, frm: int, about: str, renames: dict[str, str] | None = None):
+    """A decorator: the function becomes the step of ``fmt`` from ``frm`` to ``frm + 1``; ``renames`` declares the
+    dotted keys it renames ({old: new}), the rename table brain.settingnodes follows (:func:`renamed`)."""
     def add(fn: Callable[[dict], dict]) -> Callable[[dict], dict]:
-        register(Step(fmt, frm, frm + 1, fn, about))
+        register(Step(fmt, frm, frm + 1, fn, about, tuple((renames or {}).items())))
         return fn
     return add
+
+
+def move(data: dict, old: str, new: str) -> None:
+    """The value at the dotted ``old`` key moved to ``new`` (the parents it needs made, the ones it leaves empty
+    removed); nothing when ``old`` is absent; ValueError when a part of ``new`` holds a value that is not an object."""
+    parts, node, trail = old.split("."), data, []
+    for p in parts[:-1]:
+        if not isinstance(node.get(p), dict):
+            return
+        trail.append((node, p))
+        node = node[p]
+    if parts[-1] not in node:
+        return
+    value = node.pop(parts[-1])
+    for parent, p in reversed(trail):
+        if parent[p]:
+            break
+        del parent[p]
+    to = data
+    for p in new.split(".")[:-1]:
+        if p not in to:
+            to[p] = {}
+        if not isinstance(to[p], dict):
+            raise ValueError(f"cannot rename {old} to {new}: {p} holds a value")
+        to = to[p]
+    to[new.split(".")[-1]] = value
+
+
+def rename(fmt: str, frm: int, about: str, renames: dict[str, str]) -> Step:
+    """A step that only renames keys: each dotted ``old`` key's value moved to ``new`` (the subtree under it with
+    it), registered with its rename table (:func:`renamed`)."""
+    pairs = tuple(renames.items())
+
+    def fn(data: dict) -> dict:
+        for old, new in pairs:
+            move(data, old, new)
+        return data
+    return register(Step(fmt, frm, frm + 1, fn, about, pairs))
+
+
+def renamed(fmt: str) -> dict[str, str]:
+    """The rename table of ``fmt``: each dotted key a step of its chain renamed -> the key it is now (a key renamed
+    twice maps to its last name; one renamed back to itself drops out). A key under a renamed one is renamed with
+    it: a reader maps the prefix (brain.settingnodes)."""
+    out: dict[str, str] = {}
+    for (f, _), s in sorted(STEPS.items(), key=lambda kv: kv[0][1]):
+        if f != fmt:
+            continue
+        for old, new in s.renames:
+            for k, v in list(out.items()):
+                if v == old:
+                    out[k] = new
+            out[old] = new
+    return {k: v for k, v in out.items() if k != v}
 
 
 # --- the steps: every one of the engine's, here (none yet: no format has broken since its v was written) ---

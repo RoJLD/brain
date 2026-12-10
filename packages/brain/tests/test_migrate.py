@@ -123,7 +123,7 @@ def test_every_older_version_has_a_step_or_is_read_in_place_by_its_reader():
 def test_every_step_lives_in_the_registry_module():
     """A step registered beside its reader exists only once that module is imported: brain migrate's own path
     imports few of them. So every step is in brain.migrations, which migrate, stateio and config import."""
-    calls = re.compile(r"\b(?:migrations\.)?(?:step|register)\(\s*(?:Step\(|[\"'])")
+    calls = re.compile(r"\b(?:migrations\.)?(?:step|register|rename)\(\s*(?:Step\(|[\"'])")
     found = [f.relative_to(SRC).as_posix() for f in (SRC / "brain").rglob("*.py")
              if f.name != "migrations.py" and calls.search(f.read_text(encoding="utf-8"))]
     assert found == []
