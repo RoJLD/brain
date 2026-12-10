@@ -40,6 +40,7 @@ class FakeCbm:
 
 
 OFF = {k: "false" for k in cbm.OFF}
+LOADED = 60   # a call's deadline when the fake answers: its answer is the test, not the time it takes under load
 
 
 # --- its settings ---
@@ -94,7 +95,9 @@ def test_a_slow_garbled_or_failing_server_is_one_line_and_never_left_running(tmp
     fake = FakeCbm(tmp_path, monkeypatch, settings=OFF, mode=mode)
     s = cbm.Session()
     with pytest.raises(cbm.CbmError, match=message):
-        s.call("index_status", {"project": P, "format": "json"}, timeout=2)
+        # the deadline is the test only for the server that never answers: the others answer at once, under a
+        # deadline a loaded machine (the suite under -n 8) meets
+        s.call("index_status", {"project": P, "format": "json"}, timeout=2 if mode == "slow" else LOADED)
     s.close()
     assert s._p.poll() is not None
     assert fake.calls() == ["index_status"]
@@ -303,7 +306,7 @@ def test_a_server_that_ended_is_said_to_every_later_call(tmp_path, monkeypatch):
     s = cbm.Session()
     for _ in range(2):   # the end is seen again, at once, not after a second deadline
         with pytest.raises(cbm.CbmError, match="the server ended"):
-            s.call("index_status", {"project": P}, timeout=5)
+            s.call("index_status", {"project": P}, timeout=LOADED)
     s.close()
 
 
