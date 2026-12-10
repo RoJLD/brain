@@ -26,6 +26,12 @@ def _chain(prs) -> str:
     return hashlib.sha1(",".join(str(p) for p in prs).encode()).hexdigest()
 
 
+def _ran(fake, *words) -> list[list[str]]:
+    """The calls of ``words`` (``gh pr merge``), the tool by its name whatever its path (``...\\gh.exe`` on
+    Windows)."""
+    return [c for c in fake.calls if Path(c[0]).stem.lower() == words[0] and c[1:len(words)] == list(words[1:])]
+
+
 class World:
     """The hub, the runner, the queue and a fake integration: each car's chain commit names the cars merged up to it
     (``chains``); ``conflict`` and ``as_text`` make a car conflict with the driver or as text."""
@@ -95,9 +101,9 @@ def test_a_green_train_merges_each_car_at_its_own_head_with_no_push_and_one_proo
     m, go = w.run()
     assert go and w.status() == {1: "merged", 2: "merged", 3: "merged"}
     assert w.proofs == [[1, 2, 3]]                       # one proof, on the train's head
-    assert w.hub.pushes == [] and not w.fake.ran(r"git push")
-    merges = w.fake.ran(r"gh pr merge")
-    assert [c.split()[3] for c in merges] == ["1", "2", "3"] and all(c.endswith(HEAD) for c in merges)
+    assert w.hub.pushes == [] and not _ran(w.fake, "git", "push")
+    merges = _ran(w.fake, "gh", "pr", "merge")
+    assert [c[3] for c in merges] == ["1", "2", "3"] and all(c[-1] == HEAD for c in merges)
     rep = m.report.trains[0]
     assert rep.cars == [1, 2, 3] and rep.merged == [1, 2, 3] and rep.proof == "pass" and rep.head == _chain([1, 2, 3])
     e = {int(x["pr"]): x for x in ship.entries()}
@@ -202,7 +208,7 @@ def test_a_flaky_proof_names_no_guilty_car_and_sends_the_cars_one_by_one(tmp_pat
     m, _ = w.run(prove=w.prover(answers=[("fail", "1 failed"), ("pass", "green")]))
     rep = m.report.trains[0]
     assert rep.culprit is None and rep.merged == [] and sorted(rep.solo) == [1, 2] and "flaky" in rep.detail
-    assert w.status() == {1: "queued", 2: "queued"} and not w.fake.ran(r"gh pr merge")
+    assert w.status() == {1: "queued", 2: "queued"} and not _ran(w.fake, "gh", "pr", "merge")
 
 
 @pytest.mark.parametrize("answers", [[("error", "pytest: no answer in 3600 s")],
@@ -210,7 +216,7 @@ def test_a_flaky_proof_names_no_guilty_car_and_sends_the_cars_one_by_one(tmp_pat
 def test_a_proof_that_cannot_run_sends_the_cars_one_by_one(tmp_path, answers):
     w = World(tmp_path, [1, 2, 3])
     m, _ = w.run(prove=w.prover(answers=answers))
-    assert w.status() == {1: "queued", 2: "queued", 3: "queued"} and not w.fake.ran(r"gh pr merge")
+    assert w.status() == {1: "queued", 2: "queued", 3: "queued"} and not _ran(w.fake, "gh", "pr", "merge")
     assert sorted(m.report.trains[0].solo) == [1, 2, 3]
 
 
@@ -245,7 +251,7 @@ def test_a_merge_refused_twice_fails_that_car_and_sends_the_rest_to_the_next_tra
     m, _ = w.run(sleep=slept.append)
     assert w.status() == {1: "merged", 2: "failed", 3: "merged"}
     assert m.report.trains[0].back == [3] and slept == [mergetrain.MERGE_RETRY]
-    assert len(w.fake.ran(r"gh pr merge 2 ")) == 2
+    assert len([c for c in _ran(w.fake, "gh", "pr", "merge") if c[3] == "2"]) == 2
 
 
 def test_a_merge_refused_once_while_github_computes_merges_on_the_retry(tmp_path):
