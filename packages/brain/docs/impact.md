@@ -85,6 +85,25 @@ touched symbols no CodeRef names (2; the graph does not see them): src/lab/core.
 - **Touched symbols no CodeRef names**: code the graph does not see; a CodeRef on them (`brain features link --code`)
   brings them into the next impact.
 
+## The settings a change sets
+
+A change to the brain's own `config.json` or `permissions.yaml` (the repo whose store holds the Setting nodes,
+docs/premises.md) adds a section: the Setting nodes whose value differs from the base to the change, key by key
+(the values as the nodes show them: a masked key `<masked>`, an object or a long list none; an object that changed
+only through its keys is left to them), each with the ADRs it is
+`decided_by` (also listed among the ADRs to re-read, `via` the setting) and the choices that rest on it or are
+revisited when it changes (its premises, with what they hold).
+
+```
+[ ] settings changed (1): the decisions behind them, the choices resting on them
+    cfg:alpha:config:engine.pin: "v1.0.0" -> "v2.0.0"; decided by adr-2026-10-30-pin-the-engine
+      rests_on by adr-2026-11-01-strict-views (holds v1.0.0)
+```
+
+`--json` gives them as `settings`: `{id, key, file, from, to, decided_by, resting: [{id, type, holds, when, then}]}`
+(an added key). A side that cannot be read is said under `stores`. The walk from there to every decision a change
+reopens, by effect, is `wi-brain-decision-impact`'s.
+
 ## Where it is read
 
 - **A PR body** (`--markdown`): the same checklist under a `### Impact (brain impact --diff)` heading, each entry a

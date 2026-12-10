@@ -76,6 +76,8 @@ their default.
 | projects.yaml | the brain's root | none yet | a project key (`KEYS`; `standards` since 0.3.2, `parent`, `classes`, `formats` and `migrations` since 0.4.0, `lifecycle` since 0.4.1 (its `typologies` read: an older engine notes the key, refuses it in strict mode, so a registry declares it once every machine runs 0.4.1), its own keys and those of their entries a note too), a `repos:` key (`REPO_KEYS`; `tools` since 0.3.2, its slots, keys and formats a note too): a note, kept. `access` is a key that **narrows**: a brain that does not know it (0.2.8 and before) keeps the note (in CI: refused, so a brain repo whose CI runs 0.2.8 goes red) and reads an `access: read` entry as a full project, at the registry's root with the default store, journal and decision log, so such an entry lands in a registry only once every machine runs brain 0.3.0 or later. `aliases`, `label` and `status` (since 0.6.0, brain.projectids): an older engine notes them; `status` **narrows** too: an older engine reads a tombstone (a status other than `active`, holding no root) as a project at the registry's folder, sharing the owner's root and so refused for want of its own files when it comes after the owner's entry (listed first, it would take the root over: append a tombstone, never insert it above the project rooted at the registry's folder), so a tombstone lands in a registry only once every machine runs 0.6.0; a status this engine does not know is a note (strict, CI: an error) and the entry is never loaded. `lineage` (a list of events, brain.projectids; on any project entry, a read-only one and a tombstone) and `repos` on a tombstone (names only) since the release after 0.8.0: an older engine notes `lineage` on a live entry (strict, CI: refused) and refuses both on a tombstone as live keys, so they land once every machine runs it; this engine notes a single mapping in place of the list and an unknown event kind or key (strict: an error), so a later minor may add kinds | - |
 | scopes.yaml | beside config.json (config.json `scopes`, `$BRAIN_SCOPES`; [the README](../README.md#the-scope-tree)) | `v` | a container's unknown key: a note, kept (in strict mode, CI: `brain check --all` reports it); the keys the inheritance resolver will read (`rules`, `notify`, `quiet`, `capabilities`, `never`, `budgets`, `members`, `language`) are accepted as declared; a container's `aliases` is known since 0.6.0 (brain.projectids: an older engine notes it, and does not resolve it) | refused |
 | graph export (`brain-graph-jsonld`) | a JSON-LD 1.1 document `brain graph export --format jsonld` writes (stdout or `--out`; [graph-export.md](graph-export.md)), never read back into a store; the engine's reader is `brain.jsonld.read` | `brain:v` 1, with `brain:format`, in the header (the first object of `@graph`, typed `brain:GraphExport`); the context's prefixes (`brain:`, `node:`, `prop:` under `urn:brain:`) and terms are fixed by `v` | a header key, a prop or an edge type this engine does not know: read as it is (a prop is `prop:<key>`, an edge any other key); a key starting with `@` is JSON-LD's | refused (`brain.jsonld.read` raises: a reader never guesses a newer shape); another format too |
+| graph adapter declaration (`graph-adapter`) | the engine's `src/brain/tiers.yaml` `adapters:` and a brain's `config.json` `knowledge.adapters` (a mapping `{id: declaration}`; [tiers.md](tiers.md#graph-adapters), brain.graphadapters) | v 1, the shape's (`brain.graphadapters.SHAPE_V`): no `v` in the file; the engine's entries move with the engine, and a change of the keys is a new shape v by an ADR | refused by `brain check` (a declaration never narrows silently): an owner writes a key a later engine adds only once every machine runs it. A `genre` or an `exit` this engine does not know is refused the same way (a later genre is its own); `knowledge.adapters` as a list of names (before the declarations) stays valid and declares nothing | - |
+| graph import (`md-records`) | read: Markdown records with a YAML front matter (an id, typed links) under an import adapter's `select` (`from`, `dirs`, `links`, `resolve`, `names`); written: a generated store, `$BRAIN_HOME/adapters/<id>/graph` or `--out`, with its `import.json` ([graph-import.md](graph-import.md), brain.mdrecords) | v 1, the declaration's `format: {id: md-records, v: 1}` and the store's `import.json` (`format`, `v`) | a front-matter key: a prop of the node; a `select` key: refused (a select never narrows silently) | refused (`brain graph import` names the formats it reads); a store of the same format at the target is replaced whole at each run, never read back |
 | claim (`claim/v1`) | `claim.json`, the one file of the root commit a ref `refs/claims/<project>/<item>` points at, on the planning repo's remote ([the README](../README.md), « Claims »; wi-brain-claims, OW-1); fixture `tests/fixtures/claims/claim-v1.json` | `v` 1 | kept and reported (`brain claims` names it; a renew keeps it) | read as it is (a release, a break or a release on merge deletes it from its sha, the last one never a newer `v`'s; a renew rewrites the known fields and keeps the others) |
 | a note's leftovers (`leftovers/v1`) | a session's shared note (the desktop app's `side-session-notes/<coordinator>/<lot>.md`, a hand-over note), Markdown written by the session ([the README](../README.md), « A lot's leftovers »; wi-brain-lot-leftovers-harvest); its sections whose heading starts with Left, Leftovers, Not done, Follow-up(s) or (Findings) For whoever continues; `brain leftovers check --json`'s report (`v`, `format`, `unresolved`, `now`, `errors`, `ok`, `notes`) | none in the note: the section's grammar is `leftovers/v1` (`brain.leftovers.FORMAT`; a point names a node id, `<id> props.<key>`, `now`, `[x] now` or `none`); the report's `v` 1 | a heading, a list marker or a word it does not know is prose: a point naming no node stays unresolved, never guessed | - (a note carries no `v`: a later grammar reads v1's points as they are) |
 
@@ -155,6 +157,24 @@ type, its fold and its per-store uniqueness):
 - **Compatibility**: it is a prop, so no file changes shape. An engine before it keeps `aliases` as an unknown prop and
   reads the store as before (it only does not resolve them); this engine reads every older store unchanged (no node
   had the prop). `brain wave rename` writes the old id there as well as in `renamed_from`, which stays the provenance.
+
+### Setting ids (the store)
+
+A Setting node's id (`brain.settingnodes`, wi-brain-config-key-nodes; a one-way door of the graph's schema, the
+settings layer v1) is **`cfg:<project>:<file>:<dotted.path>`**:
+
+- `<project>`: the project's registry id, so two brains' settings never share an id;
+- `<file>`: the settings file's token, `config` (`config.json`) or `permissions` (`permissions.yaml`); `projects`,
+  `packs` and `mcp` are kept for those registry files once each has a schema, and a later file takes a new token;
+- `<dotted.path>`: the key's parts joined by `.`, each written as is when it is `[A-Za-z0-9_-]+`, else every other
+  character percent-encoded byte by byte (UTF-8, `%2E` for a dot), so the id reads back to one path
+  (`brain.settingnodes.parse_id`).
+
+The id follows the key, not its birth: a key a config migration renames gets its new id, its old ones in
+`props.aliases`, and `brain sync` rewrites the hand edges that name an old one (the rename table,
+`brain.migrations.renamed`). Its files are `nodes/_generated_settings.yaml` and `edges/_generated_settings.yaml`, a
+view a branch carries (docs/views.md). An engine before the settings layer reads a store that holds them as one
+whose schema declares a type it does not generate: it loads them, never writes them.
 
 ### A node's own files (the store)
 
@@ -422,6 +442,7 @@ foreign one is never written here.
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
 | `outbox.put`, `outbox.replay` | `outbox/queue.json` | truth-local | through `brain.stateio`; a newer brain's is read-only (nothing queued, said) |
 | `ship.entries`, `ship.enqueue`, `ship.update`, `ship.set_red` | `ship/queue.json` | truth-local | through `brain.stateio`, each write under the lock `ship-queue.lock`; its `entries` and its `red` bases keep the keys they do not know |
+| `watch.connect` (`fetch`, `score`, `match --apply`, `list`) | `watch/<project>.sqlite` | truth-local | SQLite, not `brain.stateio`: `PRAGMA user_version` 2 ([watch.md](watch.md); 1 had no `scores` table, added at its first open for a write, in one transaction); a newer engine's is read, never written (« written by a newer brain »), a file that is not SQLite is named and left as it is; each signal's entries in one transaction; losing it costs the history (the sources are read again, the matches applied again) |
 
 ## The hook contract
 
@@ -718,8 +739,11 @@ brain migrate --plan --json      # {engine, log, files: [{format, file, v, known
   that does not import it (a test refuses a step anywhere else). One step per format and version, one version up
   each, never past the version the engine reads and writes. A format's `reads` names an older version its reader
   still reads in place (`usage/sessions.json` v1 under `LEDGER_V` 2); every other version below the format's own has
-  its step (a test holds the registry to it). The engine ships none yet: no format has broken since its `v` was
-  written. The first breaking change adds its step, its `v/N+1` fixture, its `Compat: migration <id>` line and its
+  its step (a test holds the registry to it). A step that renames keys declares them
+  (`step("config", 1, "...", renames={"old.key": "new.key"})`, or `rename("config", 1, "...", {...})`, which moves
+  each value and the subtree under it): `brain.migrations.renamed(format)` is the rename table, old key to the key it
+  is now across the chain, which the Setting nodes follow (« Setting ids » above). The engine ships none yet: no
+  format has broken since its `v` was written. The first breaking change adds its step, its `v/N+1` fixture, its `Compat: migration <id>` line and its
   Upgrade line.
 - **The readers never save a version their data does not have.** `brain.stateio.load` and `brain.config.load` run a
   file's pending steps in memory when its `v` is below the engine's, so a command that loads it (the cockpit, a hook)

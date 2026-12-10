@@ -83,6 +83,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `budget` | `$BRAIN_HOME/budget` | sealed | truth-local | the context budget watch's marks |
 | `session-rules` | `$BRAIN_HOME/session-rules` | sealed | truth-local | the rules injection's marks per session (inject-rules.sh writes `<session>.ok`, budget.sh `<session>.seen`) |
 | `forecast` | `$BRAIN_HOME/forecast` | sealed | derived | the forecasts |
+| `adapters` | `$BRAIN_HOME/adapters` | sealed | derived | the graph adapters' state, one folder per adapter: a target's id table, rebuilt when lost ([tiers.md](tiers.md#graph-adapters)) |
 | `announce` | `$BRAIN_HOME/announce` | sealed | truth-local | the decisions already announced to a session |
 | `handover` | `$BRAIN_HOME/handover` | sealed | truth-local | the hand-over notes and their mirror |
 | `inbox` | `$BRAIN_HOME/inbox` | sealed | log | the owner's messages to sessions |
@@ -124,6 +125,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `cockpit` | `$BRAIN_HOME/tui.json` | sealed | truth-local | the cockpit's settings |
 | `update-check` | `$BRAIN_HOME/update.json` | sealed | derived | the last engine tags read |
 | `net` | `$BRAIN_HOME/net` | sealed | truth-local | the external services' circuit breakers (`brain.net`) |
+| `watch` | `$BRAIN_HOME/watch` | sealed | truth-local | the technology watch's history, one sqlite file per project (`brain watch`) |
 | `outbox` | `$BRAIN_HOME/outbox` | sealed | truth-local | the outbound calls that failed, waiting to be sent again (`brain.outbox`) |
 | `personal` | `$BRAIN_HOME/personal.json` | sealed | truth-local | the pointer to the personal brain |
 | `profile` | `$BRAIN_HOME/profile.json` | sealed | truth-local | the machine's frozen tier profile |

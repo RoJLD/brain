@@ -1,0 +1,34 @@
+[
+ {
+  "url": "https://api.github.com/repos/pallets/click/releases/436175847",
+  "html_url": "https://github.com/pallets/click/releases/tag/8.5.1",
+  "id": 436175847,
+  "tag_name": "8.5.1",
+  "name": "8.5.1",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-11-06T06:28:51Z",
+  "published_at": "2026-11-06T17:38:44Z",
+  "body": "This is the Click 8.5.1 fix release, which fixes bugs but does not otherwise change behavior and should not result in breaking changes compared to the latest feature release.\r\n\r\nPyPI: https://pypi.org/project/click/8.5.1/\r\nChanges: https://click.palletsprojects.com/page/changes/#version-8-5-1\r\nMilestone: https://github.com/pallets/click/milestone/66\r\n\r\n- Fix `copy.deepcopy()` and `pickle` on a `Pa",
+  "author": {
+   "login": "github-actions[bot]",
+   "type": "Bot"
+  }
+ },
+ {
+  "url": "https://api.github.com/repos/pallets/click/releases/374801977",
+  "html_url": "https://github.com/pallets/click/releases/tag/8.5.0",
+  "id": 374801977,
+  "tag_name": "8.5.0",
+  "name": "8.5.0",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-08-22T04:41:37Z",
+  "published_at": "2026-08-27T04:00:53Z",
+  "body": "This is the Click 8.5.0 feature release. A feature release may include new features, remove previously deprecated code, add new deprecation, or introduce potentially breaking changes.\r\n\r\nWe encourage everyone to upgrade. You can read more about our [Version Support Policy][version] on our website.\r\n\r\n[version]: https://palletsprojects.com/versions\r\n\r\nPyPI: https://pypi.org/project/click/8.5.0/\r\nCh",
+  "author": {
+   "login": "github-actions[bot]",
+   "type": "Bot"
+  }
+ }
+]

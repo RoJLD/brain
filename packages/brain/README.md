@@ -869,6 +869,13 @@ brain graphs [--project P | --all] [--json]    # every graph in one list: each s
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
                                                # the store as one JSON-LD document (docs/graph-export.md): local
                                                # context, schema.org, SKOS, PROV-O; private stores at most
+brain graph import ADAPTER [--from DIR] [--out DIR] [--dry-run] [--json]
+                                               # an import adapter's Markdown records (front-matter ids and typed
+                                               # links, md-records v 1) into a generated store of its own, the source
+                                               # only read; what is left out in import.json (docs/graph-import.md)
+brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
+                                               # knowledge.adapters) against this machine: its requirements, its
+                                               # fallback, its state folder (docs/tiers.md)
 brain graph split [--write] [--json]           # the work nodes to their own files, nodes/<id>.yaml, and their
                                                # edges to edges/<id>.yaml (docs/formats.md, « A node's own
                                                # files »): a plan, then --write; the writers follow
@@ -927,6 +934,13 @@ no wave whose free-text `props.wave` names that release. `brain spec show --sect
 its key (the last part of a Doc id) or the start of its title, and prints it down to the next heading of its level.
 When a session reads one of those files by hand anyway, a PreToolUse hint names the command that answers (below,
 « The Claude Code hooks »).
+
+`brain items --json` prints research_graph's item rows, and each row carries `props`, the item's props in full (`{}`
+without any; wi-brain-items-json-props): a program that ties items to its own parts reads a key of them there (a
+map's `props.map`, for example) instead of one `brain item show` per item. The keys of a row are additive only: one is
+added, none is renamed or removed (`tests/test_reads.py`). Props are the brain's own graph data, so the export goes
+only to the local caller, as `brain item show` prints them; `brain serve`'s `/v1/items` carries them too, on loopback,
+without the personal sphere's foreign nodes.
 
 ## Start your own brain
 
@@ -2145,7 +2159,13 @@ in order: the base preset, `config.json` `tier.components` (every machine's defa
 machine), both accepting module ids, expanded to their capabilities (a capability named directly wins), then the hard
 dependencies pulled. A capability declares `depends_on` (hard: pulled when it is on) and `uses` (soft: a provider it
 reads, its `fallback` otherwise) in `tiers.yaml`; a module depends on another by its registry entry's `depends_on` or
-through its capabilities'. `brain mod list | show ID | explain ID` read; `brain mod enable ID [--apply]` pulls the hard
+through its capabilities'. The registry's third genre is the graph adapters (`brain.graphadapters`,
+[docs/tiers.md](docs/tiers.md#graph-adapters)): `tiers.yaml` `adapters:` and `config.json` `knowledge.adapters`
+declare each translation between research_graph's model and another graph (direction, exit, stable key, the fields
+the target owns, selection, class ceiling, requirements, fallback, state under `$BRAIN_HOME/adapters/<id>/`);
+`brain check` refuses one without a fallback or a ceiling, one whose target owns a field with no sync or narrow
+return, and a ceiling above what its exit admits; the JSON-LD export is the first (`brain health jsonld`).
+`brain mod list | show ID | explain ID` read; `brain mod enable ID [--apply]` pulls the hard
 dependencies and shows the cost, `brain mod disable ID [--cascade] [--apply]` is refused while a module that is on
 needs it (`--cascade` turns those off too); `--apply` writes this machine's `profile.json`, a second apply changes
 nothing. `explain` shows the scopes' `capabilities` (require, forbid) as declared: the scope tree reserves the key, its
@@ -2289,6 +2309,14 @@ schema declares its type. A doc, an item or an ADR then links to `project-<id>`,
 says where it went; `brain check` says when the files are stale. To opt in, the schema adds the type `Project`, the
 statuses `merged`, `split` and `became-process`, and the edge types `spans`, `merged_into`, `split_from` and `became`.
 
+**Setting nodes.** A store whose schema declares the type `Setting` (the settings layer v1: `brain init`'s, or
+`research_graph layers add settings --write`) gets from `brain sync` one node per key of the brain's
+`config.json` and `permissions.yaml`, `cfg:<project>:<file>:<dotted.path>`, in `nodes/_generated_settings.yaml` and
+`edges/_generated_settings.yaml` (`brain.settingnodes`): props `key`, `file`, `source` (the file, else `default`),
+`value`; edges `decided_by` the ADRs of the change that last set the key (from git: the ADR headings that PR
+appended). A premise names them (`brain decision premise add ADR --rests-on cfg:...`), `brain impact --diff` lists the
+ones a change sets, and a key a config migration renames keeps its edges (docs/premises.md, docs/formats.md).
+
 Ids and aliases are one namespace across the registry and `scopes.yaml` (a container takes `aliases` too):
 `brain check --all` refuses an alias that is another node's id or alias, its own id, not kebab-case from a letter (2
 to 40 characters), or `global`, and a tombstone that still holds a live key (a root, a store, a production checkout:
@@ -2399,7 +2427,13 @@ government, association, unit, office, team, folder, project, tenant); `config.j
 --all` (and a brain's own root) refuses an unknown parent, a cycle, an id used by a project and a container, an unknown
 type or one its parent does not accept, and a class floor under an ancestor's (a guard only tightens); it warns past six
 levels. `brain scopes [--scope REF] [--depth N] [--archived] [--lang fr] [--types] [--json]` prints the tree with the
-projects under each node, and `brain sync` writes `notes/scopes_graph.md` (generated, never edited). `brain status
+projects under each node; with `--json`, each node carries its class floor (wi-brain-scopes-json-floor): `floor`, its
+own `classes.floor` as declared (`null` without one), and `floor_effective` and `floor_from`, the strictest floor along
+its chain, itself included, and the node that sets it (what `brain classes` resolves; `null` without one), and the
+document's `classes` lists the classes weakest first, so that a reader folds a container at or above a class without
+retyping their order. A floor that is no class (`brain check` refuses it) is given as written in `floor` and left out of
+`floor_effective`: a reader that fails closed ranks it above every class. The keys are additive only
+(`tests/test_scopes.py`). `brain sync` writes `notes/scopes_graph.md` (generated, never edited). `brain status
 --scope REF` shows the projects of a node's subtree, with the totals when it holds several, and so do `brain resume`,
 `digest`, `queue`, `tui`, `usage`, `cost`, `audit` and `permissions` (with `--requests`, `permissions --scope` keeps its
 older meaning, a level's start): REF is an id, a path of ids (`pro/acme`), `global` (as `--all`), `.` (the project of the folder) or `..` (its parent); `--project` and `--all`

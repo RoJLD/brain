@@ -568,20 +568,37 @@ def select(ref: str, root: Path | None = None, here: str = "") -> tuple[str, lis
 # --- the views: brain scopes, notes/scopes_graph.md ---
 
 def describe(tree: Tree, lang: str = "en", archived: bool = False, top: str = GLOBAL) -> dict:
-    """The tree with stable keys, from ``top``: what brain scopes --json prints."""
+    """The tree with stable keys, from ``top``: what brain scopes --json prints. Each node carries its class floor
+    (wi-brain-scopes-json-floor): ``floor``, its own ``classes.floor`` as declared (None without one), and
+    ``floor_effective`` / ``floor_from``, the strictest class floor along its chain, itself included, and the node
+    that sets it (what brain classes resolves; None without one); ``classes`` lists the classes weakest first."""
+    from .classes import CLASSES
+
     def one(nid: str) -> dict:
         n = tree.nodes[nid]
+        own = n.data.get("classes")
+        effective, source = floor(tree, nid)
         return {"id": nid, "kind": n.kind, "type": n.type, "label": tree.label(n.type, lang), "title": n.title,
                 "parent": n.parent, "path": tree.path(nid), "depth": tree.depth(nid), "status": n.status,
                 "children": tree.children(nid, archived),
                 "projects": len([x for x in tree.projects_under(nid, archived) if x != nid]),
-                "also_under": list(n.data.get("also_under") or []) if n.kind == "container" else []}
+                "also_under": list(n.data.get("also_under") or []) if n.kind == "container" else [],
+                "floor": _own_floor(own), "floor_effective": effective or None, "floor_from": source or None}
     ids = tree.subtree(top, archived)
-    return {"present": tree.present, "file": str(tree.file) if tree.file else None,
+    return {"present": tree.present, "file": str(tree.file) if tree.file else None, "classes": list(CLASSES),
             "global": {"children": tree.children(GLOBAL, archived),
                        "projects": len(tree.projects_under(GLOBAL, archived))},
             "nodes": [one(x) for x in ids],
             "types": {k: {lang_: v.get(lang_, "") for lang_ in LANGS} for k, v in tree.types.items()}}
+
+
+def _own_floor(classes) -> str | None:
+    """A node's own ``classes.floor`` as declared, as text (None without one). A value that is no class (which brain
+    check refuses) is given as written: floor_effective ignores it, so a reader that fails closed ranks a floor it does
+    not know above every class."""
+    if not isinstance(classes, dict) or classes.get("floor") is None:
+        return None
+    return str(classes["floor"])
 
 
 def render(tree: Tree, lang: str = "en", archived: bool = False, depth: int | None = None,

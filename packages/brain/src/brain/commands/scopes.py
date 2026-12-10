@@ -16,8 +16,9 @@ USAGE = """\
                  placed by their parent: in projects.yaml, each node's type label (config.json scope_types renames
                  them) and the projects under it; --scope: one node's subtree (an id, a path pro/acme, global, . or ..); --types:
                  the type catalogue; --deny: the terms public.deny_from_tree adds to public.deny.repos (the projects
-                 under a class floor of private or stricter, and their repos). Without scopes.yaml or parent:, every
-                 project sits under Global
+                 under a class floor of private or stricter, and their repos); --json: each node's class floor too
+                 (floor, its own; floor_effective and floor_from, the strictest along its chain and who sets it).
+                 Without scopes.yaml or parent:, every project sits under Global
 """
 
 
@@ -81,7 +82,8 @@ def register(sub, ctx) -> None:
                                                          "accepts")
     sc.add_argument("--deny", action="store_true", help="the terms config.json public.deny_from_tree adds to "
                                                         "public.deny.repos: the private projects and their repos")
-    sc.add_argument("--json", action="store_true", help="stable keys")
+    sc.add_argument("--json", action="store_true", help="stable keys, each node's class floor among them (floor, "
+                                                        "floor_effective, floor_from)")
 
 
 run = cmd_scopes

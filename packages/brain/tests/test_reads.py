@@ -124,6 +124,26 @@ def test_items_filters(store, capsys):
     assert rc == 0 and out.startswith("wi-two") and "... 2 more: --limit 0 lists them all" in out
 
 
+# The keys of a brain items --json row, frozen: a program reads them (wi-brain-items-json-props). Additive only.
+ITEM_ROW_KEYS = {"id", "type", "status", "title", "priority", "priority_proposed", "repos", "milestones", "blockers",
+                 "external_blocker", "props"}
+
+
+def test_items_json_rows_carry_the_items_props(store, capsys):
+    root = _brain(store)
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {id: wi-mapped, type: WorkItem, status: todo, title: \"Mapped\",\n"
+                "   props: {map: \"part:web-app\", note: \"line one\\nsaid \\\"hi\\\" at 50% for $HOME <&amp;>\"}}\n")
+    rows = {r["id"]: r for r in json.loads(_run(capsys, root, "items", "--json")[1])}
+    assert all(ITEM_ROW_KEYS <= set(r) for r in rows.values())
+    assert rows["wi-one"]["props"] == {"priority": "P0", "theme": "3.1", "idea": "Ada, 2026-10-30"}
+    assert rows["wi-two"]["props"] == {}   # no props: an empty mapping, never absent
+    assert rows["wi-mapped"]["props"]["map"] == "part:web-app"
+    assert rows["wi-mapped"]["props"]["note"] == 'line one\nsaid "hi" at 50% for $HOME <&amp;>'   # round-trips
+    rc, out, _ = _run(capsys, root, "items")   # the text rows are unchanged
+    assert rc == 0 and "wi-mapped" in out and "part:web-app" not in out
+
+
 def test_items_of_a_wave_by_release_or_id_and_by_free_text(store, capsys):
     root = _brain(store)
     for ref in ("0.9.0", "wave-0.9.0"):

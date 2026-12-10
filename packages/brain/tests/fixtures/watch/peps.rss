@@ -1,0 +1,28 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0">
+  <channel>
+    <title>Newest Python PEPs</title>
+    <link>https://peps.python.org/</link>
+    <description>Newest Python Enhancement Proposals (PEPs): Information on new language features and some meta-information like release procedure and schedules.</description>
+    <atom:link href="https://peps.python.org/peps.rss" rel="self"/>
+    <docs>https://cyber.harvard.edu/rss/rss.html</docs>
+    <language>en</language>
+    <lastBuildDate>Tue, 08 Dec 2026 19:52:55 GMT</lastBuildDate>
+    <item>
+      <title>PEP 8108: 2027 Term Steering Council election</title>
+      <link>https://peps.python.org/pep-8108/</link>
+      <description>This document describes the schedule and other details of the 2026 election for the Python steering council, as specified in PEP 13. This is the steering council election for the 2027 term (i.e. Python 3.16).</description>
+      <author>Ada Example</author>
+      <guid isPermaLink="true">https://peps.python.org/pep-8108/</guid>
+      <pubDate>Mon, 09 Nov 2026 00:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>PEP 852: Asynchronous functions in the C API</title>
+      <link>https://peps.python.org/pep-0852/</link>
+      <description>This PEP describes a new suite of functions in the C API to interact with coroutines. For example:</description>
+      <author>Bo Sample</author>
+      <guid isPermaLink="true">https://peps.python.org/pep-0852/</guid>
+      <pubDate>Mon, 02 Nov 2026 00:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -168,6 +168,44 @@ def test_brain_scopes_and_status_scope(brain, monkeypatch, capsys):
         cli.main(["--root", root, "status", "--scope", "acme"])
 
 
+# The keys brain scopes --json prints, frozen: a program reads them (wi-brain-scopes-json-floor). Additive only: a new
+# key joins these sets, an old one is never renamed or removed.
+SCOPES_KEYS = {"present", "file", "classes", "global", "nodes", "types", "scope"}
+NODE_KEYS = {"id", "kind", "type", "label", "title", "parent", "path", "depth", "status", "children", "projects",
+             "also_under", "floor", "floor_effective", "floor_from"}
+
+
+def test_brain_scopes_json_exports_each_nodes_class_floor(brain, capsys):
+    brain("alpha: {root: ., parent: finance}\nbeta: {root: ../beta, parent: home, classes: {floor: private}}\n"
+          "gamma: {root: ../gamma}\n")
+    _tree(brain.root, TREE.replace("title: Personal", "title: 'Home \"50%\" $HOME <&amp;>'"))
+    assert scopes.check(brain.root)[0] == []
+    assert cli.main(["--root", str(brain.root), "scopes", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert set(data) == SCOPES_KEYS and data["classes"] == ["public", "private", "confidential", "sealed",
+                                                            "resident", "secret"]
+    nodes = {n["id"]: n for n in data["nodes"]}
+    assert all(set(n) == NODE_KEYS for n in data["nodes"])
+    floors = {x: (n["floor"], n["floor_effective"], n["floor_from"]) for x, n in nodes.items()}
+    assert floors == {
+        "pro": (None, None, None), "home": (None, None, None),
+        "acme": ("confidential", "confidential", "acme"),    # its own
+        "finance": (None, "confidential", "acme"),           # inherited along its chain
+        "alpha": (None, "confidential", "acme"),             # a project under it
+        "beta": ("private", "private", "beta"),              # a project's own floor (projects.yaml)
+        "gamma": (None, None, None)}
+    assert nodes["home"]["title"] == 'Home "50%" $HOME <&amp;>'   # the text round-trips through JSON as written
+    from brain import classes
+    assert classes.floor(config.load(brain.root), "alpha") == ("confidential", "acme")   # what brain classes resolves
+
+
+def test_brain_scopes_json_gives_a_floor_that_is_no_class_as_written(brain):
+    _tree(brain.root, "v: 1\nscopes:\n  odd: {type: sphere, classes: {floor: top}}\n")
+    data = scopes.describe(scopes.load(brain.root))
+    odd = next(n for n in data["nodes"] if n["id"] == "odd")
+    assert (odd["floor"], odd["floor_effective"], odd["floor_from"]) == ("top", None, None)   # brain check refuses it
+
+
 def test_resume_and_digest_take_scope(brain, monkeypatch, capsys):
     from brain import digest, resume
     brain("alpha: {root: ., parent: pro}\nbeta: {root: ../beta, parent: acme}\ngamma: {root: ../gamma}\n")

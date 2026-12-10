@@ -14,7 +14,8 @@ USAGE = """\
   brain items [--status S]... [--all] [--priority P]... [--wave X.Y.Z|ID] [--milestone M]... [--prop K[=TEXT]]...
                  [--text WORDS] [--type T]... [--repo R] [--limit N] [--json]   the items matching every filter
                  (default: the open ones), by status, priority and id; --wave: the wave's items now (carried in
-                 included) and those whose free-text props.wave names it
+                 included) and those whose free-text props.wave names it; --json: each row carries the item's props
+                 in full (the brain's own data, printed to the caller as brain item show prints them)
 """
 
 
@@ -58,7 +59,7 @@ def register(sub, ctx) -> None:
     it.add_argument("--type", action="append", help="node type (default WorkItem; repeatable)")
     it.add_argument("--repo", help="props.repo / repos, or the repo of props.pr; else the store's own repo")
     it.add_argument("--limit", type=_whole, default=0, help="the first N rows only (0: all)")
-    it.add_argument("--json", action="store_true", help="research_graph's item rows")
+    it.add_argument("--json", action="store_true", help="research_graph's item rows, each with the item's props")
 
 
 run = cmd_items

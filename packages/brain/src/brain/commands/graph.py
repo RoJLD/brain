@@ -1,11 +1,13 @@
 """``brain graph``: a graph store through an adapter (wi-brain-graph-adapters); ``export --format jsonld``, the first
-slice (brain.jsonld, docs/graph-export.md); ``split``, the store's work nodes to their own files (brain.graphsplit,
-wi-brain-graph-file-per-item)."""
+slice (brain.jsonld, docs/graph-export.md); ``import ADAPTER``, an import adapter's records into a generated store
+of its own (brain.mdrecords, docs/graph-import.md); ``split``, the store's work nodes to their own files
+(brain.graphsplit, wi-brain-graph-file-per-item)."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import __version__, config, jsonld, projects, stateio
@@ -21,6 +23,12 @@ USAGE = """\
                  at an @id (an edge's props left out, counted); --select ids, aliases or type:T (comma separated or
                  repeated) and the nodes --hops edges away; --out writes the file whole (else stdout). A store above
                  the ceiling (private by default; never confidential, sealed or secret) is refused (exit 2)
+  brain graph import ADAPTER [--from DIR] [--out DIR] [--dry-run] [--json]   an import adapter's records into a
+                 generated store of its own (docs/graph-import.md): the adapter declared in config.json
+                 knowledge.adapters (direction import, format md-records v 1: Markdown records with a YAML front
+                 matter, their ids and typed links); the source is only read; the store, replaced whole at each run,
+                 goes to $BRAIN_HOME/adapters/<id>/graph (state adapters/<id>) or --out; import.json says what was
+                 read (the commit) and what was left out (no id, a duplicate id, a link to an absent record)
   brain graph split [--store S] [--write] [--json]   the store's work nodes (WorkItem, Spec, Milestone) to their own
                  files, nodes/<id>.yaml, and the edges of edges/work.yaml they are the source of to edges/<id>.yaml
                  (docs/formats.md, « A node's own files »): a plan, then --write; the same nodes and edges after, else
@@ -97,8 +105,9 @@ def cmd_export(args, root: Path) -> int:
 
 
 def register(sub, ctx) -> None:
-    gr = sub.add_parser("graph", help="a graph store through an adapter: export (JSON-LD), split (its "
-                                                                "work nodes to their own files)").add_subparsers(
+    gr = sub.add_parser("graph", help="a graph store through an adapter: export (JSON-LD), import (records "
+                                      "into a generated store), split (its work nodes to their own files)"
+                        ).add_subparsers(
         dest="graph_cmd", required=True)
     ex = gr.add_parser("export", help="the store as one JSON-LD document (brain-graph-jsonld v 1, "
                                       "docs/graph-export.md)")
@@ -115,6 +124,15 @@ def register(sub, ctx) -> None:
                                                   "default: stdout")
     ex.add_argument("--ceiling", choices=list(jsonld.CEILINGS), default=jsonld.DEFAULT_CEILING,
                     help="the highest class of a store this export lets out (default private; never above)")
+    im = gr.add_parser("import", help="an import adapter's records into a generated store of its own "
+                                      "(docs/graph-import.md)")
+    im.add_argument("adapter", metavar="ADAPTER", help="the import adapter's id (config.json knowledge.adapters)")
+    im.add_argument("--from", dest="source", metavar="DIR",
+                    help="the records' root (default: the declaration's select.from, relative to the brain's root)")
+    im.add_argument("--out", metavar="DIR", help="the store to write (default: $BRAIN_HOME/adapters/<id>/graph when "
+                                                 "its state is adapters/<id>)")
+    im.add_argument("--dry-run", action="store_true", help="read and report; write nothing")
+    im.add_argument("--json", action="store_true", help="the report as JSON")
     sp = gr.add_parser("split", help="the store's work nodes to their own files, nodes/<id>.yaml and edges/<id>.yaml "
                                      "(a plan, then --write)")
     sp.add_argument("--store", default=argparse.SUPPRESS,
@@ -159,9 +177,95 @@ def cmd_split(args, root: Path) -> int:
     return code
 
 
+IMPORTERS = {"md-records": "mdrecords"}   # an import format's id -> the module of brain that reads it
+
+
+def _import_adapter(root: Path, aid: str):
+    """The declaration ``aid`` and its importer module, or graphadapters/mdrecords' refusal (RecordsError)."""
+    import importlib
+
+    from .. import graphadapters, mdrecords
+    reg, _ = graphadapters.declared(root)
+    a = reg.get(aid)
+    if a is None:
+        raise mdrecords.RecordsError(f"no graph adapter {aid!r} declared (tiers.yaml adapters, config.json "
+                                     "knowledge.adapters; brain health adapters lists them)")
+    refused = graphadapters.shape(aid, a.data, aid)
+    if refused:
+        raise mdrecords.RecordsError(f"{aid}: its declaration is refused: {refused[0].split(': ', 1)[-1]} "
+                                     "(brain check)")
+    if a.get("direction") != "import":
+        raise mdrecords.RecordsError(f"{aid}: direction {a.get('direction')}, not import")
+    if a.status == "planned":
+        raise mdrecords.RecordsError(f"{aid}: planned ({a.get('item') or 'no item'}), not built")
+    fmt = a.get("format") or {}
+    name = IMPORTERS.get(fmt.get("id"))
+    mod = importlib.import_module(f"brain.{name}") if name else None
+    if mod is None or fmt.get("v") != mod.V:
+        known = ", ".join(f"{k} v {importlib.import_module(f'brain.{n}').V}" for k, n in IMPORTERS.items())
+        raise mdrecords.RecordsError(f"{aid}: format {fmt.get('id')} v {fmt.get('v')}: this engine imports {known}")
+    return a, mod
+
+
+def _import_out(args, a) -> Path:
+    from .. import graphadapters, mdrecords
+    if args.out:
+        return Path(args.out).resolve()
+    if a.get("state") == f"{graphadapters.STATE_DIR}/{a.id}":
+        return graphadapters.state_dir(a.id) / "graph"
+    raise mdrecords.RecordsError(f"{a.id}: state none: --out names the store to write")
+
+
+def _import_lines(aid: str, res, out: Path | None, written: bool) -> list[str]:
+    c = res.counts()
+    at = (f" @ {res.commit[:12]}" + (" (uncommitted changes)" if res.dirty else "")) if res.commit else ""
+    to = (f" -> {out.as_posix()}" + ("" if written else " (dry run, nothing written)")) if out else ""
+    lines = [f"graph import {aid}: {c['records']} record(s), {c['edges']} edge(s) from {res.root.as_posix()}{at}{to}"]
+    left = [(c["no_id"], "file(s) without a front-matter id"), (c["unreadable"], "front matter(s) that do not parse"),
+            (c["duplicates"], "duplicate id(s), the first file kept"),
+            (c["dropped_links"], "link(s) to an id no record has"), (c["unresolved"], "resolve(s) with several records"),
+            (c["collapsed"], "second key(s) between two records (one edge per pair)"),
+            (c["missing_dirs"], "declared folder(s) missing")]
+    said = [f"{n} {what}" for n, what in left if n]
+    if said:
+        lines.append(f"  left out: {'; '.join(said)} (import.json, or --json, lists them)")
+    return lines
+
+
+def cmd_import(args, root: Path) -> int:
+    from .. import mdrecords
+    try:
+        a, mod = _import_adapter(root, args.adapter)
+        sel = mod.select(a.get("select"), root, args.source)
+        out = _import_out(args, a) if args.out or not args.dry_run else None
+        if out is not None:
+            mod.guard(out, sel.root)
+        res = mod.read(sel)
+        if not res.files:
+            raise mod.RecordsError(f"no record under {sel.root.as_posix()} ({', '.join(sel.dirs)})")
+        written = False
+        if not args.dry_run:
+            mod.write(res, out, {"adapter": a.id, "engine": __version__,
+                                 "imported_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            written = True
+    except mdrecords.RecordsError as exc:
+        print(f"brain graph import: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:   # a full disk, a folder it cannot replace: the previous store stays (mdrecords.write)
+        print(f"brain graph import: not written: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        _print_json({**res.as_dict(), "adapter": a.id, "out": str(out) if out else None, "written": written})
+    else:
+        print("\n".join(_import_lines(a.id, res, out, written)))
+    return 0
+
+
 def run(args, root: Path) -> int:
     if args.graph_cmd == "split":
         return cmd_split(args, root)
+    if args.graph_cmd == "import":
+        return cmd_import(args, root)
     if args.select:
         args.select = [t for group in args.select for t in group]
     if args.hops < 0 or (args.hops and not args.select):

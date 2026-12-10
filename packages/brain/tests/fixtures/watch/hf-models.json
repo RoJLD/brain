@@ -1,0 +1,40 @@
+[
+ {
+  "_id": "6b16dce08beda1cf71c97bb8",
+  "id": "google/magenta-realtime-3",
+  "likes": 246,
+  "private": false,
+  "downloads": 1660,
+  "tags": [
+   "magenta-realtime-3",
+   "tflite",
+   "text-to-audio",
+   "audio-to-audio",
+   "arxiv:2508.04651",
+   "arxiv:2508.05207"
+  ],
+  "pipeline_tag": "audio-to-audio",
+  "library_name": "magenta-realtime-3",
+  "createdAt": "2026-12-07T16:20:48.000Z",
+  "modelId": "google/magenta-realtime-3"
+ },
+ {
+  "_id": "6b0ea1dd0d53138214429798",
+  "id": "google/medgemma-2-26B-A4B-it",
+  "likes": 778,
+  "private": false,
+  "downloads": 9070,
+  "tags": [
+   "transformers",
+   "safetensors",
+   "gemma4",
+   "image-text-to-text",
+   "conversational",
+   "arxiv:2604.05081"
+  ],
+  "pipeline_tag": "image-text-to-text",
+  "library_name": "transformers",
+  "createdAt": "2026-12-01T10:30:53.000Z",
+  "modelId": "google/medgemma-2-26B-A4B-it"
+ }
+]

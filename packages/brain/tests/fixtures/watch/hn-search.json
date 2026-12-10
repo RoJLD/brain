@@ -1,0 +1,44 @@
+{
+ "hitsPerPage": 2,
+ "nbHits": 4739,
+ "nbPages": 500,
+ "page": 0,
+ "query": "sqlite",
+ "params": "query=sqlite&tags=story&hitsPerPage=2&advancedSyntax=true&analyticsTags=backend",
+ "hits": [
+  {
+   "author": "ada_example",
+   "created_at": "2026-12-10T04:06:14Z",
+   "created_at_i": 1796875574,
+   "num_comments": 0,
+   "objectID": "50833349",
+   "points": 8,
+   "story_id": 50833349,
+   "title": "Dbshare.town publishes SQLite databases via AT Protocol and Bluesky",
+   "updated_at": "2026-12-10T10:04:37Z",
+   "url": "https://simonwillison.net/2026/Dec/9/dbshare-town/",
+   "_tags": [
+    "story",
+    "author_ada_example",
+    "story_50833349"
+   ]
+  },
+  {
+   "author": "bo_sample",
+   "created_at": "2026-12-09T17:32:46Z",
+   "created_at_i": 1796837566,
+   "num_comments": 0,
+   "objectID": "50825662",
+   "points": 2,
+   "story_id": 50825662,
+   "title": "Teaching distributed SQLite to agree on what time it is",
+   "updated_at": "2026-12-09T23:15:06Z",
+   "url": "https://philipotoole.com/teaching-distributed-sqlite-to-agree-on-what-time-it-is/",
+   "_tags": [
+    "story",
+    "author_bo_sample",
+    "story_50825662"
+   ]
+  }
+ ]
+}

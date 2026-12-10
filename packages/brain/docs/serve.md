@@ -40,7 +40,7 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
 |---|---|---|
 | `/v1/health` | `{engine, api, graph_loaded}`: the engine's version and whether a graph is loaded; served **without the token** | none |
 | `/v1/projects` | `{default, projects: [{id, title, personal}]}`: the registry. A project of the personal sphere carries `{id, personal: true}` only | none |
-| `/v1/items` | `brain items --json`'s rows | `status`, `priority`, `prop` (`K` or `K=TEXT`), `type`, `milestone` (repeatable); `text`, `wave`, `repo`, `all` (`1`: every status), `limit` |
+| `/v1/items` | `brain items --json`'s rows, each with the item's `props` in full | `status`, `priority`, `prop` (`K` or `K=TEXT`), `type`, `milestone` (repeatable); `text`, `wave`, `repo`, `all` (`1`: every status), `limit` |
 | `/v1/items/<id>` | `brain item show --json`, `history` null (git is not read) | `project` |
 | `/v1/queue` | `brain queue --json` v1 without the transcripts' denied calls (`--no-transcripts`) | `project`; `all=1`: every project's documents, as `--all` |
 | `/v1/decisions/pending` | `brain decision pending --json` | `project`; `all=1`: every project's |

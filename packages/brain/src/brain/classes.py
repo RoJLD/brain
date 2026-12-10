@@ -138,6 +138,9 @@ ENGINE_STORES = {
     "session-rules": Known("$BRAIN_HOME/session-rules", "sealed", "truth-local",
                            "the rules injection's marks per session (inject-rules.sh, budget.sh)"),
     "forecast": Known("$BRAIN_HOME/forecast", "sealed", "derived", "the forecasts, one folder per project"),
+    "adapters": Known("$BRAIN_HOME/adapters", "sealed", "derived",
+                      "the graph adapters' state, one folder per adapter (a target's id table, rebuilt when lost: "
+                      "brain.graphadapters)"),
     "announce": Known("$BRAIN_HOME/announce", "sealed", "truth-local",
                       "the mid-session marks: the decisions already announced to a session"),
     "handover": Known("$BRAIN_HOME/handover", "sealed", "truth-local",
@@ -219,6 +222,9 @@ ENGINE_STORES = {
     "cockpit": Known("$BRAIN_HOME/tui.json", "sealed", "truth-local", "the cockpit's settings"),
     "update-check": Known("$BRAIN_HOME/update.json", "sealed", "derived", "the last engine tags read, and when"),
     "net": Known("$BRAIN_HOME/net", "sealed", "truth-local", "the external services' circuit breakers (brain.net)"),
+    "watch": Known("$BRAIN_HOME/watch", "sealed", "truth-local",
+                   "the technology watch's history, one sqlite file per project: the entries fetched, deduplicated, "
+                   "and their matches (brain watch)"),
     "outbox": Known("$BRAIN_HOME/outbox", "sealed", "truth-local",
                     "the outbound calls that failed, waiting to be sent again (brain.outbox)"),
     "personal": Known("$BRAIN_HOME/personal.json", "sealed", "truth-local",

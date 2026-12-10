@@ -338,6 +338,39 @@ def test_serve_names_its_url_on_stdout_and_exits_with_its_parent(brain):
     assert line["v"] == "brain-api/v1" and line["url"].startswith("http://127.0.0.1:") and line["pid"] == os.getpid()
 
 
+class _Pipe(io.StringIO):
+    """stderr read through a pipe: once its reader has died (dead), every write raises."""
+    dead = False
+
+    def write(self, s):
+        if self.dead:
+            raise OSError(22, "Invalid argument")
+        return super().write(s)
+
+
+def test_serve_exits_with_its_parent_when_its_stderr_pipe_is_gone(brain, monkeypatch):
+    # wi-brain-api-serve-parent-watch: the parent read stderr through a pipe and died with it; the watch's own message
+    # raised, its thread ended and the server ran on, an orphan. It shuts down first now.
+    ipcauth.init()
+    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    out, err = io.StringIO(), _Pipe()
+    monkeypatch.setattr(sys, "stderr", err)
+    done = threading.Event()
+
+    def run():
+        readapi.serve(brain, "127.0.0.1", 0, watch_s=0.05, parent=parent.pid, out=out)
+        done.set()
+    threading.Thread(target=run, daemon=True).start()
+    t0 = time.monotonic()
+    while not out.getvalue() and time.monotonic() - t0 < 30:
+        time.sleep(0.05)
+    assert out.getvalue(), "brain serve did not start"
+    err.dead = True        # the parent dies, and its end of the pipe with it
+    parent.kill()
+    parent.wait(timeout=10)
+    assert done.wait(30), "brain serve kept running after its parent exited, its stderr gone"
+
+
 def test_the_contract_is_registered_with_its_paths_and_fixtures():
     s = schema.load("brain-api")
     assert tuple(s["$defs"]["paths"]["enum"]) == readapi.PATHS

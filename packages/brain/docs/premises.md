@@ -116,9 +116,48 @@ The `--json` keys are a public contract (`v` 1, keys only added): `brain decisio
 revisit_when, affects, rested_on_by, revisited_by, affected_by`; `brain decision premise list` prints `v, node,
 premises, counts`. Each premise: `from, to, type, props, shown, end`, and `assumption` when its other end is one.
 
+## The Setting node
+
+A configuration value is a node a premise can name (`wi-brain-config-key-nodes`, the settings layer v1,
+`brain.settingnodes`). `brain sync` writes one **Setting** per key of the brain's settings files that have a schema,
+`config.json` (`brain config --keys`) and `permissions.yaml`, into `nodes/_generated_settings.yaml` and their
+`decided_by` edges into `edges/_generated_settings.yaml` of the brain's own store whose schema declares the type
+(`brain init` declares it; an older store: `research_graph layers add settings --write`, which needs the
+decisions layer v2). It is a layer of its own, not a type of decisions, so a store at decisions v2 stays as it is.
+
+```yaml
+- {id: "cfg:brain:config:guards.refuse_token_read", type: Setting, status: active,
+   title: "config.json guards.refuse_token_read",
+   props: {key: guards.refuse_token_read, file: config.json, source: config.json, value: true}}
+```
+
+- **The id**: `cfg:<project>:<file>:<dotted.path>`, the project's registry id, the file's token (`config`,
+  `permissions`; `projects`, `packs` and `mcp` kept for the registry files once they have a schema), the key's path.
+  A part that is not `[A-Za-z0-9_-]+` (a map entry named `web.fetch`) is percent-encoded byte by byte
+  (`never.web%2Efetch.why`), so an id reads back to one path. docs/formats.md, « Setting ids », is the contract.
+- **The keys**: every key the schema names, set or not (`source: default` for one the file does not hold), and the
+  entries of a map the file holds, with the keys under them it holds. A masked key (schemas/config.settings.json)
+  shows `<masked>` and lists no entry, as `brain config list` shows it.
+- **The props**: `key`, `file`, `source`, and `value` (a scalar, or a list of at most 20 scalars; a longer list gives
+  `items`, its count; an object neither: its keys are nodes).
+- **`decided_by`**: the ADRs of the change that last set the key's value, read from git. A change is a PR: each
+  commit of the first-parent line from the merge base with the default branch (a merge is its whole PR), and the
+  branch's own work from that merge base to the working tree, as one. Its ADRs are the headings it appends to the
+  decision log; of those, the ones whose added text names the key (its dotted path; a one-part key in backticks),
+  else all of them. A change that appends no ADR decides nothing. The same edges come out on a branch and after its
+  merge, so the file a branch carries (`brain.views.CARRIED`) is the one the default branch regenerates.
+- **A premise on a setting**: `brain decision premise add ADR --rests-on cfg:brain:config:views.strict --holds true`.
+  A Setting may carry premises itself (« this budget rests on the 1M window »): it is a decision-bearing node.
+- **A renamed key keeps its edges**: a config migration that renames a key declares it (`brain.migrations.rename`,
+  or `step(..., renames={old: new})`); `brain.migrations.renamed` is the rename table. The Setting takes its new id,
+  its old ids in `aliases`, and `brain sync` rewrites the store's hand edge files that name an old id. A removed key's
+  node goes: a premise that named it is dangling, which `brain check` refuses by name.
+- **A change of a setting**: `brain impact --diff` lists the Settings whose value it changes, with the ADRs behind
+  them and the choices resting on them (docs/impact.md).
+
 ## What comes next
 
-Settings (`cfg:<project>:<file>:<key>`, generated from `config.json`) so that a premise can name a configuration
-value (`wi-brain-config-key-nodes`); the evaluator of the checks (`wi-brain-premise-evaluator`); the impact walk that
-lists the decisions a change reopens, by effect (`wi-brain-decision-impact`); the premises of the past ADRs, proposed
-from their « Revisit if » (`wi-brain-premises-backfill`, `brain adr revisit` is its parser).
+The evaluator of the checks (`wi-brain-premise-evaluator`; a `check` names a key, `config KEY OP V`, and reads the
+Setting's value); the impact walk that lists the decisions a change reopens, by effect (`wi-brain-decision-impact`,
+from the settings entry adapter of `brain impact --diff`); the premises of the past ADRs, proposed from their
+« Revisit if » (`wi-brain-premises-backfill`, `brain adr revisit` is its parser).

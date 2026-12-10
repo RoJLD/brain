@@ -17,7 +17,7 @@ from pathlib import Path
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
                 gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, ownerwaits, partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
-                render, scopes,
+                render, scopes, settingnodes,
                 sizing, skew, specs,
                 stacks, techgraph, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
@@ -398,6 +398,14 @@ def _graph_views(args, root: Path, store: Path) -> int:
             print(f"brain: projects graph not written: {exc}", file=sys.stderr)
             return 1
         print(f"projects graph: {n} node(s), {e} edge(s)")
+    if settingnodes.applies(project, store):   # the settings files as Setting nodes (brain.settingnodes)
+        try:
+            n, e, moved = settingnodes.write(root, store, project.name)
+        except settingnodes.read_errors() as exc:   # a settings file or a node file that cannot be read: said, kept
+            print(f"brain: settings graph not written: {exc}", file=sys.stderr)
+            return 1
+        print(f"settings graph: {n} node(s), {e} edge(s)"
+              + (f", {moved} edge end(s) moved to a renamed key's id" if moved else ""))
     return 0
 
 
@@ -510,6 +518,12 @@ def _check_store(args, root: Path, store: Path) -> int:
                 stale.add(_store_label(root, store / f), "brain sync")
         except Exception as exc:  # noqa: BLE001 - a node file YAML cannot read: research_graph check reports it
             print(f"warning: the projects graph could not be checked: {exc}")
+    if settingnodes.applies(project, store):   # the Setting nodes, from the settings files and their history
+        try:
+            for f in settingnodes.stale(root, store, project.name):
+                stale.add(_store_label(root, store / f), "brain sync")
+        except settingnodes.read_errors() as exc:   # a settings file that cannot be read: brain config --check says why
+            print(f"warning: the settings graph could not be checked: {exc}")
     rc = _store_checks(project, root, store, stale) or rc
     readmes = _readme_checks(args, project, root, store)   # opt-in: a repo with readme.yaml (wi-brain-readme-sync)
     rc = (1 if readmes[0] else 0) or rc
@@ -571,14 +585,21 @@ def _judged(root: Path, store: Path, stale: views.Stale, rep: partial.Load | Non
 
 
 def _features_stale(args, root: Path, store: Path) -> bool:
-    """Whether the root's FEATURES.md exists and is not the render of the store's Feature nodes."""
+    """Whether the root's FEATURES.md exists and is not the render of the store's Feature nodes: the render the writer
+    (brain features render --write) writes there, so the public render in a clone of a public repo (config.json
+    public.repos), with the full render accepted too unless features.public_strict, as brain features render checks."""
     from ._common import _root_repo
     target = root / features.VIEW
     if not target.is_file():
         return False
     repo = _root_repo(args, root).lower()
-    want = features.render(features.load_store(store, _root_repo(args, root)), repo, _store_label(root, store))
-    return bool(features.check_view(target.read_text(encoding="utf-8"), want))
+    cfg = config.load(root)
+    public = features.public_checkout(root, cfg)
+    m = features.load_store(store, _root_repo(args, root))
+    label = _store_label(root, store)
+    want = features.render(m, repo, label, public=public)
+    also = features.also_accepted(m, repo, label, public, features.public_strict(cfg))
+    return bool(features.check_view(target.read_text(encoding="utf-8"), want, also))
 
 
 def _views_verdict(project: projects.Project, root: Path, store: Path, where: views.Place, stale: views.Stale,
@@ -649,6 +670,8 @@ def check_registry(root: Path | None, projs: list[projects.Project], every: bool
         print(f"waived: classes: {w}")
     errors += [f"classes: {e}" for e in data_classes.errors] + [f"vault: {e}" for e in vault.check(root)]
     errors += [f"tiers: {e}" for e in tiers.check(root)]
+    from .. import graphadapters   # the graph adapters' declarations (wi-brain-graph-adapters)
+    errors += [f"adapters: {e}" for e in graphadapters.check(root)]
     errors += _scopes_check(root)
     errors += [f"alerts: {e}" for e in alerts.check(projects.load(root))]
     from .. import schedule
