@@ -126,10 +126,11 @@ def parent_of(env=None, now: float | None = None) -> dict:
     The tree's sources, the first that knows wins: the app's file of this session, its SessionStart event, then the
     brief hash, with the transcripts written since this session started scanned again in memory (the token ledger is
     as ``brain usage`` last left it, often before this session started; a Linux host the desktop app drives remotely
-    has no app file and knows the parent only from there); nothing is saved. Never a wrong parent: a session the app
-    detached to the top level has none (a hand-over's successor), and neither has one whose parent the app archived
-    or whose SessionEnd the ledger holds (:func:`alive`: a hand-over's predecessor, on a host where detaching is not
-    seen)."""
+    has no app file and knows the parent only from there); nothing is saved. Never a dead or detached link: a session
+    the app detached to the top level has none (a hand-over's successor), and neither has one whose parent the app
+    archived or whose SessionEnd the ledger holds (:func:`alive`). Where detaching is not seen (no app file), a
+    hand-over's successor gets its predecessor while that one lives: it did start the successor, but it is not its
+    coordinator, so brain.brief.default_coordinator never names it (a hand-over's task names no item of its own)."""
     env = os.environ if env is None else env
     me = here(env)
     from . import usage

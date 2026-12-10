@@ -116,16 +116,31 @@ def brief_key(text: str) -> str:
     return hashlib.sha1(_norm(t)[:200].encode("utf-8")).hexdigest()[:16]
 
 
+_PREAMBLE_RE = re.compile(r"^(?:task class|context budget|master budget|budget)\b", re.IGNORECASE)
+_ULTRACODE_RE = re.compile(r"^ultracode\b[\s:.,;-]*", re.IGNORECASE)
+
+
 def task_item(text: str) -> str:
-    """The item a session's task is about: the first ``wi-``/``ms-``/``spec-`` id on the first non-blank line of its
-    task (after ``Task:`` in a sub-session's prompt), as a lot's « You are the lot for wi-x »; '' when that line names
-    none, as a hand-over's « you are coordinator-s3m, taking over from … ». Never an id the background or the rest of
-    the task cites (its subgraph's neighbours, the items in flight; wi-brain-brief-self-coordinator)."""
+    """The item a session's task is about: the first ``wi-``/``ms-``/``spec-`` id of the first paragraph of the task
+    proper, as a lot's « You are the lot for wi-x »; '' when that paragraph names none, as a hand-over's « you are the
+    successor coordinator, taking over from … ». The task proper starts after ``Task:`` in a sub-session's prompt (the
+    background is skipped) and after its preamble lines: blank ones, an ``ultracode`` keyword (the words after it on
+    its line start the task), a task class or a budget line. Never an id the background or a later paragraph cites
+    (its subgraph's neighbours, the items in flight; wi-brain-brief-self-coordinator)."""
     t = str(text or "")
     if _SIDE in t and "\nTask:" in t:
         t = t.split("\nTask:", 1)[1]
-    line = next((x for x in t.splitlines() if x.strip()), "")
-    m = _ID_RE.search(line)
+    para: list[str] = []
+    for raw in t.splitlines():
+        line = raw.strip()
+        if not para:
+            line = _ULTRACODE_RE.sub("", line)
+            if not line or _PREAMBLE_RE.match(line):
+                continue
+        elif not line:
+            break
+        para.append(line)
+    m = _ID_RE.search(" ".join(para))
     return m.group(0) if m else ""
 
 

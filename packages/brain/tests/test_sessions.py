@@ -810,7 +810,8 @@ def test_sessions_self_refuses_an_id_inherited_from_another_sessions_shell(app, 
 
 TASK = "You are the lot for wi-brain-x (P2); its neighbours are wi-brain-y and wi-brain-z.\n\nRead your brief first."
 LOT_BG = "Background (from the session that started this one):\nThe wave holds wi-brain-w.\n\nTask:\n"
-HANDOVER = "You are coordinator-c2, taking over from the first coordinator.\n\n1. The lots in flight: wi-brain-x."
+HANDOVER = ("ultracode: you are the successor coordinator, taking over from the first one.\n\n"
+            "1. The lots in flight: wi-brain-x.")
 G_CLI = "dddddddd-0000-4000-8000-000000000004"
 
 
@@ -837,6 +838,14 @@ def test_task_item_is_the_first_id_on_the_tasks_first_line():
     assert usage.task_item(LOT_BG + TASK) == "wi-brain-x"
     assert usage.task_item("\n\nFix ms-brain-y now, then wi-brain-z.") == "ms-brain-y"
     assert usage.task_item(LOT_BG + HANDOVER) == "" and usage.task_item("") == ""
+    # round 2, finding 1: the real prompts' three forms, their preamble lines skipped
+    assert usage.task_item("ultracode\n\nYou are the lot session for `wi-brain-foo` (P2).\n\nwi-brain-bar.") == \
+        "wi-brain-foo"
+    assert usage.task_item("Task class: standard. Context budget: 400k.\n\nYou are the lot for wi-brain-foo.") == \
+        "wi-brain-foo"
+    assert usage.task_item(LOT_BG + "ultracode: you are the lot for wi-brain-foo\nwith wi-brain-bar.\n\n"
+                           "wi-brain-baz") == "wi-brain-foo"
+    assert usage.task_item("ultracode\nTask class strategic\nBudget 600k\n\nRead it.\n\nThen wi-brain-foo.") == ""
 
 
 def test_parent_of_reads_the_apps_file_and_never_a_detached_or_archived_parent(app, brain_home):
@@ -851,7 +860,8 @@ def test_parent_of_reads_the_apps_file_and_never_a_detached_or_archived_parent(a
     app(CHILD, C_CLI, parent=MASTER, name="f1-tree", detached=True)   # a hand-over's successor, detached
     p = sessions.parent_of(_env(CHILD, C_CLI))
     assert p["id"] == "" and "detached" in p["why"]
-    assert brief.default_coordinator("wi-brain-x", _env(CHILD, C_CLI)) == (CHILD, "")   # finding 2: itself
+    who, why = brief.default_coordinator("wi-brain-x", _env(CHILD, C_CLI))   # finding 2: itself, never silently
+    assert who == CHILD and "names no item" in why
     app(CHILD, C_CLI, parent=MASTER, name="f1-tree")
     app(MASTER, M_CLI, archived=True)
     p = sessions.parent_of(_env(CHILD, C_CLI))
@@ -903,11 +913,25 @@ def test_a_successor_never_names_its_ended_predecessor(brain_home, tmp_path):
 
 
 def test_a_successor_with_a_live_predecessor_names_itself(brain_home, tmp_path):
+    """Round 2, point 4: where detaching is not seen, parent_of gives a successor its live predecessor (it did start
+    it), and the brief never names it: a hand-over's task names no item of its own; the warning says so."""
     from brain import brief
     _remote_family(brain_home, tmp_path, task=HANDOVER)
     child = _env(CHILD, C_CLI)
     assert sessions.parent_of(child)["id"] == MASTER and sessions.parent_of(child)["task"] == ""
-    assert brief.default_coordinator("wi-brain-x", child) == (CHILD, "")
+    who, why = brief.default_coordinator("wi-brain-x", child)
+    assert who == CHILD and "names no item" in why and "--coordinator" in why
+
+
+def test_a_relay_names_itself_before_its_first_start_session(brain_home, tmp_path):
+    """Round 2, finding 3: a relay writes its first lot's brief before any start_session (no child yet): an item
+    that is not its own task names the relay; only its own task's item names the live parent."""
+    from brain import brief
+    _remote_family(brain_home, tmp_path, task="Coordinate wi-brain-x's wave.")
+    relay = _env(CHILD, C_CLI)
+    assert sessions.parent_of(relay)["kids"] == 0
+    assert brief.default_coordinator("wi-brain-y", relay) == (CHILD, "")
+    assert brief.default_coordinator("wi-brain-x", relay) == (MASTER, "")
 
 
 def test_a_relay_coordinator_names_itself_for_its_lots(brain_home, tmp_path):

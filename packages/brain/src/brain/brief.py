@@ -256,9 +256,12 @@ def default_coordinator(nid: str, env=None) -> tuple[str, str]:
     warning or ''). A lot that briefs its own task (``nid`` is the item its task is about, brain.usage.task_item, as
     when it refreshes its brief) and started no session itself reports to its live parent (brain.sessions.parent_of):
     the parent's id. Every other case names the session that runs ``brain brief`` (``$CLAUDE_CODE_HOST_SESSION_ID``),
-    as it coordinates the new lot: a coordinator, a relay that started sessions, a hand-over's successor (detached, or
-    its predecessor ended), a brief of another item. When a session another one started briefs its own task and no
-    live parent is known here, its own id comes with a warning that says why and asks for ``--coordinator``."""
+    as it coordinates the new lot: a coordinator, a relay that started sessions or briefs an item that is not its own
+    task (before any start_session too), a hand-over's successor (its task names no item, so its live predecessor,
+    which parent_of may give where detaching is not seen, is never named), a brief of another item. Never a silent
+    fallback: a session another one started, that started none itself, gets a warning with its own id when it briefs
+    its own task and no live parent is known here, or when its task names no item (a lot whose prompt the task
+    reader cannot place); the warning says why and asks for ``--coordinator``."""
     env = os.environ if env is None else env
     own = str(env.get("CLAUDE_CODE_HOST_SESSION_ID") or "")
     from . import sessions
@@ -274,6 +277,10 @@ def default_coordinator(nid: str, env=None) -> tuple[str, str]:
         return own, (f"the coordinator is this session's own id: it was started by another one and no live parent "
                      f"is known here ({parent['why']}); a lot refreshing its brief passes --coordinator (the local_ "
                      "id its task names)")
+    if parent["child"] and not parent["kids"] and not parent["task"]:
+        return own, ("the coordinator is this session's own id: it was started by another one and its task's first "
+                     "paragraph names no item, so a lot's own task cannot be told; a lot refreshing its brief passes "
+                     "--coordinator (the local_ id its task names)")
     return own, ""
 
 

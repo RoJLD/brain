@@ -1545,8 +1545,10 @@ and its recap.
   `--parent` prints instead the app id of the live session that started this one, the coordinator its reports go
   to: the app's file of this session, its SessionStart event, else the token ledger's brief hash with the transcripts
   written since this session started read again in memory (a Linux host the desktop app drives remotely has no app
-  file). Never a wrong parent: none for a session the app detached to the top level (a hand-over's successor), nor
-  for one whose parent the app archived or whose SessionEnd the ledger holds (a hand-over's predecessor). Exit 1,
+  file). Never a dead or detached link: none for a session the app detached to the top level (a hand-over's
+  successor), nor for one whose parent the app archived or whose SessionEnd the ledger holds. Where detaching is not
+  seen, a hand-over's successor gets its predecessor while it lives (`brain brief` never names it: a hand-over's task
+  names no item of its own). Exit 1,
   with the reason, when none is known (`--json`: `parent`, `source`, `child`, `task`, the item its task is about,
   and `why`).
 
