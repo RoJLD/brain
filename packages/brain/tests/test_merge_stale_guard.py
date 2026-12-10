@@ -135,8 +135,77 @@ def test_a_failed_fetch_reads_the_base_as_last_fetched(two, monkeypatch):
     _land(theirs, make_repo, {LOG: _log("theirs")})
     run_git(ours, "fetch", "-q")
     run_git(ours, "merge", "-q", "origin/main", "-X", "ours", "-m", "merge")
+    _age_fetch_head(ours)
     monkeypatch.setattr(mergecheck, "_fetch", lambda repo, base, timeout: "timed out")
     assert "(git fetch failed: timed out; origin/main as last fetched)" in _push(ours)
+
+
+def _age_fetch_head(repo, seconds=None):
+    """The checkout's last fetch made ``seconds`` old (default: past FRESH_S): the guard fetches again."""
+    import os
+    import time
+    path = repo / run_git(repo, "rev-parse", "--git-path", "FETCH_HEAD").strip()
+    when = time.time() - (mergecheck.FRESH_S + 60 if seconds is None else seconds)
+    os.utime(path, (when, when))
+
+
+def _clean_merge_then_main_moves(two):
+    """A branch whose merge of main lost nothing; main moved since, on another file, and the checkout has not
+    fetched it: only a fresh origin/main can tell whether the push is safe."""
+    ours, theirs, make_repo = two
+    make_repo.commit(ours, {LOG: _log("ours")})
+    _land(theirs, make_repo, {LOG: _log("theirs")})
+    run_git(ours, "fetch", "-q")
+    _merge(ours, make_repo, "origin/main", _log("ours", "theirs"))
+    _land(theirs, make_repo, {"src/b.py": "y = 1\n"})
+    return ours
+
+
+@pytest.mark.parametrize("how, fetch, left", [
+    ("no time left", lambda repo, base, timeout: "", 5.0),
+    ("the fetch timed out", lambda repo, base, timeout: "git fetch origin: timed out", 25.0),
+    ("the fetch failed", lambda repo, base, timeout: "could not read from remote repository", 25.0),
+])
+def test_a_base_not_refreshed_never_passes(two, monkeypatch, how, fetch, left):
+    """Review, round 1 (HIGH): a push whose check found nothing lost passed against an origin/main never refreshed, a
+    false ok. Not refreshed, it is refused, with the way out: fetch in a call of its own, then push again."""
+    ours = _clean_merge_then_main_moves(two)
+    _age_fetch_head(ours)
+    monkeypatch.setattr(mergecheck, "_fetch", fetch)
+    monkeypatch.setattr(guards._local, "clock", _Clock(left), raising=False)
+    reason = _push(ours)
+    assert reason and "origin/main could not be refreshed" in reason, how
+    assert "git fetch origin main (in a call of its own), then push again" in reason
+
+
+def test_a_base_fetched_moments_ago_is_not_fetched_again_and_passes(two, monkeypatch):
+    """The way out of that refusal: the fetch the checkout just ran is read (FETCH_HEAD, FRESH_S), no second fetch,
+    even with no time left for one."""
+    ours = _clean_merge_then_main_moves(two)
+    run_git(ours, "fetch", "-q", "origin", "main")
+    fetches = []
+    monkeypatch.setattr(mergecheck, "_fetch", lambda repo, base, timeout: fetches.append(timeout) or "")
+    monkeypatch.setattr(guards._local, "clock", _Clock(5.0), raising=False)
+    assert _push(ours) is None and fetches == []
+    _age_fetch_head(ours)   # older than FRESH_S: fetched again (here: no time left, so refused)
+    assert "could not be refreshed" in _push(ours)
+    run_git(ours, "fetch", "-q")   # a plain git fetch names main too
+    assert _push(ours) is None and fetches == []
+    monkeypatch.setattr(guards._local, "clock", _Clock(25.0), raising=False)
+    assert _push(ours) is None and len(fetches) == 1   # time for its own fetch: it runs it (a PR lands in seconds)
+
+
+def test_a_fetch_head_of_another_branch_or_remote_is_not_fresh(two):
+    ours = _clean_merge_then_main_moves(two)
+    run_git(ours, "fetch", "-q", "origin", "main")
+    assert mergecheck._fresh(ours, "origin/main")
+    assert not mergecheck._fresh(ours, "origin/other")   # not the branch fetched
+    run_git(ours, "remote", "add", "mirror", str(ours))
+    assert not mergecheck._fresh(ours, "mirror/main")   # not the remote fetched
+    _age_fetch_head(ours, mergecheck.FRESH_S - 30)
+    assert mergecheck._fresh(ours, "origin/main")
+    _age_fetch_head(ours, mergecheck.FRESH_S + 30)
+    assert not mergecheck._fresh(ours, "origin/main")
 
 
 def test_a_field_only_main_changed_is_refused_one_both_changed_is_not():
@@ -264,34 +333,58 @@ def _real_shaped(rng, ids, status, extra):
     return "\n".join(out) + "\n"
 
 
-@pytest.mark.parametrize("seed", range(40))
-def test_item_by_item_and_whole_reads_agree_on_a_real_shaped_store(seed, monkeypatch):
-    """The coordinator's ask: the narrowed parse finds the same lost fields and node ids as the whole one, on a store
-    of the real shape, whatever main, the branch and the resolution did (fields changed, reverted or kept, nodes
-    added, dropped or removed on purpose). Each run draws its own case."""
+def _some(rng, items, share):
+    """The items ``rng`` keeps, each with the chance ``share``."""
+    return [x for x in items if rng.random() < share]
+
+
+def _drawn_case(seed):
+    """(base, merge base, ours, result) texts of one drawn case: main changes fields and adds nodes, the branch
+    changes others and removes a few on purpose, the resolution takes main's side but reverts some of its changes
+    and drops some nodes."""
     import random
     rng = random.Random(seed)
     ids = [f"wi-brain-{i}" for i in range(60)]
     main_ids = ids + [f"wi-brain-new-{i}" for i in range(rng.randint(0, 3))]
     main_status = {nid: rng.choice(["done", "doing"]) for nid in rng.sample(ids, 6)}
     main_extra = {nid: f"main {nid}" for nid in rng.sample(ids, 4)}
-    ours_ids = [nid for nid in ids if rng.random() > 0.05]   # the branch removes a few on purpose
+    ours_ids = _some(rng, ids, 0.95)
     ours_status = {nid: "blocked" for nid in rng.sample(ours_ids, 3)}
-    # the resolution: main's side, with some of its changes reverted and some nodes dropped
-    keep = [nid for nid in main_ids if nid in ours_ids or nid not in ids]
-    keep = [nid for nid in keep if rng.random() > 0.05]
-    res_status = {nid: s for nid, s in main_status.items() if rng.random() > 0.4} | ours_status
-    res_extra = {nid: e for nid, e in main_extra.items() if rng.random() > 0.4}
-    texts = [_real_shaped(random.Random(seed), main_ids, main_status, main_extra),
-             _real_shaped(random.Random(seed), ids, {}, {}),
-             _real_shaped(random.Random(seed), ours_ids, ours_status, {}),
-             _real_shaped(random.Random(seed), keep, res_status, res_extra)]
-    assert all(mergecheck._blocks(t) is not None for t in texts)   # read item by item, not whole
-    assert mergecheck.lost_nodes(*texts) == _whole(*texts, monkeypatch)
+    keep = _some(rng, [nid for nid in main_ids if nid in ours_ids or nid not in ids], 0.95)
+    res_status = dict(_some(rng, list(main_status.items()), 0.6)) | ours_status
+    res_extra = dict(_some(rng, list(main_extra.items()), 0.6))
+    return [_real_shaped(random.Random(seed), main_ids, main_status, main_extra),
+            _real_shaped(random.Random(seed), ids, {}, {}),
+            _real_shaped(random.Random(seed), ours_ids, ours_status, {}),
+            _real_shaped(random.Random(seed), keep, res_status, res_extra)]
+
+
+def _whole_losses(texts, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(mergecheck, "_blocks", lambda text: None)
-        whole = mergecheck._node_losses("n.yaml", texts[:2], texts[2], texts[3])
-    assert mergecheck._node_losses("n.yaml", texts[:2], texts[2], texts[3]) == whole
+        return mergecheck._node_losses("n.yaml", texts[:2], texts[2], texts[3])
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_item_by_item_and_whole_reads_agree_on_a_real_shaped_store(seed, monkeypatch):
+    """The coordinator's ask: the narrowed parse finds the same lost fields and node ids as the whole one, on a store
+    of the real shape, whatever main, the branch and the resolution did. Each run draws its own case."""
+    texts = _drawn_case(seed)
+    assert all(mergecheck._blocks(t) is not None for t in texts)   # read item by item, not whole
+    assert mergecheck.lost_nodes(*texts) == _whole(*texts, monkeypatch)
+    assert mergecheck._node_losses("n.yaml", texts[:2], texts[2], texts[3]) == _whole_losses(texts, monkeypatch)
+
+
+@pytest.mark.parametrize("nid", ["wi-x y", '"wi-a b"', "'wi-q'", "wi-c#d"])
+def test_an_id_the_regex_cannot_read_whole_is_read_whole_and_its_loss_found(nid, monkeypatch):
+    """Review, round 1: « wi-x y » was cut to « wi-x », and the item-by-item read missed that the resolution dropped
+    it, where the whole read refused. Such an id now sends the file to the whole read."""
+    mb = _store(_rows(5))
+    base = mb + "- {id: %s, type: WorkItem, status: todo}\n" % nid
+    texts = [base, mb, mb, mb]   # main added the node; the resolution dropped it
+    assert mergecheck._blocks(base) is None
+    got = mergecheck.lost_nodes(*texts)
+    assert got == _whole(*texts, monkeypatch) and len(got[1]) == 1, got
 
 
 def test_only_the_nodes_main_changed_are_parsed(monkeypatch):
@@ -319,6 +412,8 @@ def test_a_block_style_file_is_read_item_by_item():
     "- {type: WorkItem, id: wi-a}\n",                 # the id not first
     "- {id: true}\n",                                 # a word YAML reads otherwise
     "- {id: 'wi-a'}\n",                               # a quoted id the regex does not read
+    "- {id: wi-a b, x: 1}\n",                         # an id with a space (review, round 1)
+    "- id: wi-a#b\n  x: 1\n",                         # a block id with a hash in it: not a comment
 ])
 def test_a_file_of_any_other_shape_is_read_whole(text, monkeypatch):
     assert mergecheck._blocks(text) is None
@@ -350,6 +445,7 @@ def test_out_of_time_for_the_fetch_the_check_reads_the_base_as_last_fetched(two,
     _land(theirs, make_repo, {LOG: _log("theirs")})
     run_git(ours, "fetch", "-q")
     run_git(ours, "merge", "-q", "origin/main", "-X", "ours", "-m", "merge")
+    _age_fetch_head(ours)
     fetches = []
     monkeypatch.setattr(mergecheck, "_fetch", lambda repo, base, timeout: fetches.append(timeout) or "")
     monkeypatch.setattr(guards._local, "clock", _Clock(5.0), raising=False)

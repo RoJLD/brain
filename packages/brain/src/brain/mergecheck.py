@@ -171,8 +171,12 @@ def _flatten(data) -> dict[str, dict]:
 # a file of any other shape is parsed whole, as before.
 
 _ITEM = re.compile(r"^-(?:[ \t]|$)")   # a top-level item starts at column 0
-_BLOCK_ID = re.compile(r"^-[ \t]+id:[ \t]*\"?([^\",}\s#]+)")   # its id in block style; _ID reads the flow style
-_PLAIN_ID = re.compile(r"[A-Za-z][\w.:/-]*")   # an id YAML reads back as the same string
+# an item's id, read only when it is a plain word followed by what ends it there (a comma or the brace in the flow
+# style, the line's end or a comment in the block style): « wi-x y » or a quoted id is not read, the file read whole
+# (review of wi-brain-push-guard-merge-timeout: a regex cut « wi-x y » to « wi-x » and missed its loss)
+_WORD = r"([A-Za-z](?:[\w.:/-]*[\w./-])?)"   # never ending on a colon (a mapping's)
+_FLOW_ID = re.compile(rf"^-[ \t]*\{{[ \t]*id:[ \t]+{_WORD}[ \t]*[,}}]")
+_BLOCK_ID = re.compile(rf"^-[ \t]+id:[ \t]+{_WORD}(?:[ \t]+#.*)?[ \t]*$")
 _YAML_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}   # a plain word YAML reads otherwise
 _REFERENCE = re.compile(r"(?:^|[\s:,\[{])[&*!][\w-]")   # an anchor, an alias or a tag: a node may read another's
 
@@ -204,9 +208,9 @@ def _blocks(text: str) -> dict[str, str] | None:
 
 def _item_id(line: str) -> str:
     """The id an item's first line names, when YAML reads it back as the same plain word; else ''."""
-    m = _ID.match(line) or _BLOCK_ID.match(line)
+    m = _FLOW_ID.match(line) or _BLOCK_ID.match(line)
     nid = m.group(1) if m else ""
-    return nid if _PLAIN_ID.fullmatch(nid) and nid.lower() not in _YAML_WORDS else ""
+    return nid if nid.lower() not in _YAML_WORDS else ""
 
 
 def _block_fields(blocks: dict[str, str], nid: str) -> dict:
@@ -365,16 +369,46 @@ def _fetch(repo: Path, base: str, timeout: float = FETCH_TIMEOUT) -> str:
     return "" if code == 0 else (err.decode("utf-8", "replace").strip().splitlines() or [f"exit {code}"])[-1]
 
 
+FRESH_S = 60   # a fetch the push guard cannot run is not needed when this checkout fetched that recently (_fresh)
+
+
+def _fresh(repo: Path, base: str) -> bool:
+    """Whether this checkout fetched the remote ``base`` (origin/main) less than FRESH_S seconds ago: its FETCH_HEAD
+    (written by every git fetch, an unchanged ref included; one per worktree) is that recent and names the branch,
+    from the remote's URL, at the commit the remote-tracking ref holds. Anything else, or anything unreadable: not
+    fresh (the guard fetches)."""
+    remote, _, branch = base.partition("/")
+    if not branch or remote not in set(git(repo, "remote").split()):
+        return False
+    url = git(repo, "remote", "get-url", remote, allow=(0, 2)).strip().rstrip("/").removesuffix(".git")
+    name = git(repo, "rev-parse", "--git-path", "FETCH_HEAD").strip()
+    path = Path(name) if Path(name).is_absolute() else repo / name
+    try:
+        if not url or time.time() - path.stat().st_mtime > FRESH_S:
+            return False
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    sha = _rev(repo, base)
+    return bool(sha) and any(ln.startswith(sha) and ln.endswith(f"branch '{branch}' of {url}") for ln in lines)
+
+
 def _fetch_base(repo: Path, base: str, timeout: float) -> str:
-    """The base fetched again within ``timeout`` seconds (none: no fetch); '' when done, else why not, for the
-    refusal's note. Its time is the exec event's step FETCH_STEP."""
+    """The base fetched again within ``timeout`` seconds (none: no fetch); '' when it is fresh, else why not (stale
+    refuses then). A fetch that could not run or failed still counts as fresh when this checkout fetched the base
+    moments ago (_fresh): the way out of the refusal, « fetch in a call of its own, then push again ». Never instead of
+    a fetch that can run: a PR lands in seconds. Its time is the exec event's step FETCH_STEP."""
     from . import selftime
     t0 = time.perf_counter()
     try:
-        if timeout <= 0:
-            return "no git fetch: the push guard's deadline left no time for it"
-        err = _fetch(repo, base, timeout)
-        return f"git fetch failed: {err}" if err else ""
+        if timeout > 0:
+            err = _fetch(repo, base, timeout)
+            if not err:
+                return ""
+            why = f"git fetch failed: {err}"
+        else:
+            why = "no git fetch: the push guard's deadline left no time for it"
+        return "" if _fresh(repo, base) else why
     finally:
         selftime.step(FETCH_STEP, time.perf_counter() - t0)
 
@@ -397,14 +431,28 @@ def stale(repo: Path, head: str, project: projects.Project | None = None, base: 
     on the branch that ``pushed``, the remote branch, lacks; or nothing lost or moved under it). In order: the
     resolution lost a line or a node of what it merged; it lost one of a fresh base (when not behind); the base has
     moved since the merge on a watched file the merge itself resolved (changed against both its parents). The fetch
-    gets ``fetch_timeout`` seconds (the push guard: what its deadline leaves); none left, the base as last fetched,
-    said in the refusal's note."""
+    gets ``fetch_timeout`` seconds (the push guard: what its deadline leaves). A base that could not be refreshed (no
+    time left, the fetch failed), unless this checkout fetched it less than FRESH_S seconds ago (_fresh), never passes: the check still says what it finds against the base as last fetched, else refuses, « fetch, then
+    retry » (review of wi-brain-push-guard-merge-timeout: an unrefreshed base read as fresh was a false ok)."""
     base = base or default_base(repo)
     if not _rev(repo, base) or not merged_base(repo, _rev(repo, base), head, pushed)[0]:
         return ""   # no merge of the base as last fetched: none of a fresher one either, and no fetch paid
     why_fetch = _fetch_base(repo, base, fetch_timeout) if fetch else ""
     if fetch and fetched is not None:
-        fetched.append(base)   # the caller's other refs need no fetch
+        fetched.append(base)   # the caller's other refs need no fetch (a first ref not refreshed is refused)
+    why = _stale_against(repo, head, project, base, pushed, why_fetch)
+    if why or not why_fetch:
+        return why
+    remote = base.partition("/")[0]
+    return (f"{base} could not be refreshed ({why_fetch}), so the merge cannot be checked against a fresh {base}: "
+            f"git fetch {remote} {base.partition('/')[2]} (in a call of its own), then push again within "
+            f"{FRESH_S} s (the guard reads that fetch when it cannot run its own)")
+
+
+def _stale_against(repo: Path, head: str, project: projects.Project | None, base: str, pushed: str,
+                   why_fetch: str) -> str:
+    """stale's three checks against ``base`` as it stands (fetched or not: ``why_fetch`` says why not, in a refusal's
+    note)."""
     base_sha = _rev(repo, base)
     m, p2 = merged_base(repo, base_sha, head, pushed)
     if not m:
