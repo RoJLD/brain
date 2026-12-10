@@ -104,7 +104,8 @@ def _write(args, root: Path) -> int:
     after = views.dirty(root)
     written = sorted((after - before) | (earlier & after))
     views.remember(root, written)
-    kept = [p for p in written if views.is_view(p, views.head_at(root, p))]
+    pats = views.declared_patterns(root)
+    kept = [p for p in written if views.is_generated(p, views.head_at(root, p), pats)]
     print(f"views --write: {len(written)} file(s) changed ({len(kept)} view(s))"
           + (f", {len(earlier & after)} of them by an earlier run not committed" if earlier & after else "")
           + "".join(f"\n  {p}" for p in written))
