@@ -116,8 +116,9 @@ brain merge-check            # then push
 merge-check` shipped: nothing ran it. So a `git push` runs it on each branch whose newest merge of the base is not on
 the remote branch yet. A merge already pushed was checked when it went, and main moving under an open PR is `brain
 merge-ready`'s to say. A branch with no such merge, a tag (full or short name) and a deletion pass, and they pay no
-fetch. The guard fetches the base again, once per push (20 seconds at most; past that, or on a failed fetch, it reads
-the base as last fetched and says so). It then refuses the push in three cases:
+fetch. The guard fetches the base again, once per push. The fetch gets 20 seconds at most, and never more than the
+push's deadline leaves once 8 seconds are kept for the rest of the check; under 1 second it is not run. Past that, or
+on a failed fetch, the guard reads the base as last fetched and says so. It then refuses the push in three cases:
 
 - the merge lost a line of an append-only file, or a node, of the commit of the base it merged;
 - not behind, it lost one of a fresh base;
@@ -128,6 +129,14 @@ the base as last fetched and says so). It then refuses the push in three cases:
 A field both sides changed on a node stays `brain merge-check`'s « check it by eye », never a refusal. A merge that
 resolved nothing, followed by the branch's own change to a file main moves, passes: GitHub's merge keeps both. The
 override is the owner's: `BRAIN_GUARD_ALLOW=merges:stale`.
+
+Its cost does not grow with the branch (wi-brain-push-guard-merge-timeout). A branch that carried merges of main was
+once refused 8 times in a row, past the push's 25 s deadline, on a loaded Windows machine. The walk of the branch's
+merges now stops at the newest merge that brought the base in: a fixed number of git calls, not two per merge. A
+store's node file is read item by item, so only the nodes main changed are parsed. A file of another shape is still
+parsed whole: one not a plain list, an id not on its item's first line, an anchor or an alias. Measured on a
+personal brain's 2.5 MB `work.yaml`, a push's check went from 2.0 s to 0.4 s. The exec event's step `merges:fetch`
+(`brain perf --categories`) shows the fetch's own time.
 
 ### The merge gate: `brain merge-ready <pr>`
 

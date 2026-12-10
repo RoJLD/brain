@@ -135,7 +135,7 @@ def test_a_failed_fetch_reads_the_base_as_last_fetched(two, monkeypatch):
     _land(theirs, make_repo, {LOG: _log("theirs")})
     run_git(ours, "fetch", "-q")
     run_git(ours, "merge", "-q", "origin/main", "-X", "ours", "-m", "merge")
-    monkeypatch.setattr(mergecheck, "_fetch", lambda repo, base: "timed out")
+    monkeypatch.setattr(mergecheck, "_fetch", lambda repo, base, timeout: "timed out")
     assert "(git fetch failed: timed out; origin/main as last fetched)" in _push(ours)
 
 
@@ -146,3 +146,172 @@ def test_a_field_only_main_changed_is_refused_one_both_changed_is_not():
     assert mergecheck._lost({"lost_ids": [], "lost": [{**lost, "both": False}]}) == [
         "graph/nodes/work.yaml: wi-a status: done"]
     assert mergecheck._lost({"lost_ids": [], "lost": [{**lost, "both": True}]}) == []
+
+
+# --- the push guard within its deadline on a branch that merged main often (wi-brain-push-guard-merge-timeout) -----
+# On 2026-12-09 a branch that carried merges of main was refused 8 times in a row, out of the push's 25 s deadline:
+# the check made two git calls per merge of the branch, parsed the 2.5 MB node file whole four to six times per
+# check, and gave its fetch 20 of the 25 s.
+
+
+def _merges_of_main(two, n):
+    """A branch that merged main ``n`` times, main moving between each (lots that merged main to catch up); the last merge
+    resolves the changelog by hand."""
+    ours, theirs, make_repo = two
+    for i in range(n):
+        make_repo.commit(ours, {f"src/o{i}.py": "x = 1\n"})
+        _land(theirs, make_repo, {f"src/t{i}.py": "x = 1\n"})
+        run_git(ours, "fetch", "-q")
+        _merge(ours, make_repo, "origin/main")
+    make_repo.commit(ours, {LOG: _log("ours")})
+    _land(theirs, make_repo, {LOG: _log("theirs")})
+    run_git(ours, "fetch", "-q")
+    _merge(ours, make_repo, "origin/main", _log("ours", "theirs"))
+    return ours
+
+
+def _git_calls(monkeypatch):
+    calls = []
+    real = mergecheck.git
+    monkeypatch.setattr(mergecheck, "git", lambda repo, *args, **kw: calls.append(args) or real(repo, *args, **kw))
+    return calls
+
+
+@pytest.mark.parametrize("merges", [1, 12])
+def test_the_checks_git_calls_do_not_grow_with_the_merges_of_main(two, monkeypatch, merges):
+    """Each merge read cost two git calls, for every merge of the branch: 40 merges, 107 calls (26 now, whatever
+    their number)."""
+    ours = _merges_of_main(two, merges)
+    calls = _git_calls(monkeypatch)
+    assert _push(ours) is None
+    assert len(calls) <= 30, calls
+    assert sum(a[:1] == ("merge-base",) for a in calls) <= 8, calls   # not one per merge of the branch
+
+
+def test_the_newest_merge_that_brought_main_in_is_still_the_one_read(two):
+    """The walk now stops at the first merge that brought the base in: the one the whole walk took."""
+    ours = _merges_of_main(two, 3)
+    base = run_git(ours, "rev-parse", "origin/main").strip()
+    newest = run_git(ours, "rev-parse", "HEAD").strip()
+    assert mergecheck.sides(ours, base, False)["ours"] == run_git(ours, "rev-parse", f"{newest}^1").strip()
+    assert mergecheck.merged_base(ours, base, "HEAD") == (newest, run_git(ours, "rev-parse", f"{newest}^2").strip())
+
+
+def _store(rows):
+    """A node file of flow-style items, as the brain's stores write them."""
+    return "# Work layer\n" + "".join(
+        "- {id: %s, type: WorkItem, status: %s, title: \"%s\",\n   props: {priority: %s}}\n" % r for r in rows)
+
+
+def _rows(n=300, **change):
+    """``n`` nodes; ``s5=("status", "done")`` sets node 5's status."""
+    out = [[f"wi-{i}", "todo", f"item {i}", "P2"] for i in range(n)]
+    for i, (k, v) in change.items():
+        out[int(i[1:])][{"status": 1, "title": 2, "priority": 3}[k]] = v
+    return [tuple(x) for x in out]
+
+
+NEW = ("wi-new", "todo", "new", "P1")
+
+
+def _whole(base, mb, ours, result, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(mergecheck, "_blocks", lambda text: None)   # the file read whole, as before
+        return mergecheck.lost_nodes(base, mb, ours, result)
+
+
+@pytest.mark.parametrize("case, want", [
+    ("reverted", ([("wi-5", "status", "done")], [])),   # the resolution kept the merge base's status
+    ("kept", ([], [])),
+    ("dropped", ([], ["wi-7"])),                         # a node both sides had, dropped by the resolution
+    ("branch-removed", ([], [])),                        # the branch removed wi-7 on purpose
+    ("both", ([("wi-5", "status", "done")], [])),        # the branch changed the same field (merge-check's « by eye »)
+    ("added-dropped", ([], ["wi-new"])),                 # main's new node lost
+])
+def test_a_node_file_read_item_by_item_says_what_the_whole_read_says(case, want, monkeypatch):
+    mb = _store(_rows())
+    main = _rows(s5=("status", "done"))
+    base = _store(main + [NEW])
+    ours, result = mb, base
+    if case == "reverted":
+        result = _store(_rows() + [NEW])
+    elif case == "dropped":
+        result = _store([r for r in main if r[0] != "wi-7"] + [NEW])
+    elif case == "branch-removed":
+        ours = _store([r for r in _rows() if r[0] != "wi-7"])
+        result = _store([r for r in main if r[0] != "wi-7"] + [NEW])
+    elif case == "both":
+        ours = _store(_rows(s5=("status", "doing")))
+        result = _store(_rows(s5=("status", "doing")) + [NEW])
+    elif case == "added-dropped":
+        result = _store(main)
+    got = mergecheck.lost_nodes(base, mb, ours, result)
+    assert got == want
+    assert got == _whole(base, mb, ours, result, monkeypatch)
+
+
+def test_only_the_nodes_main_changed_are_parsed(monkeypatch):
+    """The cost: 300 nodes, one changed by main; the parse reads that node's item, never the file."""
+    mb, base = _store(_rows()), _store(_rows(s5=("status", "done")))
+    parsed = []
+    real = mergecheck.graph.load_yaml
+    monkeypatch.setattr(mergecheck.graph, "load_yaml", lambda text: parsed.append(len(text)) or real(text))
+    assert mergecheck.lost_nodes(base, mb, mb, mb) == ([("wi-5", "status", "done")], [])
+    assert parsed and max(parsed) < 200 and len(parsed) <= 3, parsed
+    parsed.clear()
+    lost, _ = mergecheck._node_losses("n.yaml", [base, mb], mb, mb)
+    assert lost[0]["both"] is False and max(parsed) < 200, parsed
+
+
+def test_a_block_style_file_is_read_item_by_item():
+    text = "# nodes\n- id: wi-a\n  status: todo\n- id: wi-b\n  status: done\n"
+    assert mergecheck._blocks(text) == {"wi-a": "- id: wi-a\n  status: todo", "wi-b": "- id: wi-b\n  status: done"}
+
+
+@pytest.mark.parametrize("text", [
+    "nodes:\n- {id: wi-a}\n",                         # not a plain list
+    "- {id: wi-a, x: &v 1}\n- {id: wi-b, x: *v}\n",   # an anchor and its alias: one node reads another's
+    "- {id: wi-a}\n- {id: wi-a}\n",                   # an id twice
+    "- {type: WorkItem, id: wi-a}\n",                 # the id not first
+    "- {id: true}\n",                                 # a word YAML reads otherwise
+    "- {id: 'wi-a'}\n",                               # a quoted id the regex does not read
+])
+def test_a_file_of_any_other_shape_is_read_whole(text, monkeypatch):
+    assert mergecheck._blocks(text) is None
+    base = text.replace("wi-a", "wi-c")
+    assert mergecheck.lost_nodes(base, text, text, text) == _whole(base, text, text, text, monkeypatch)
+
+
+class _Clock:
+    """A guard run's clock (guards._Clock) with ``left`` seconds to its deadline."""
+
+    def __init__(self, left):
+        self.start, self._left = guards.time.perf_counter(), left
+
+    def limit(self):
+        return self._left
+
+
+@pytest.mark.parametrize("left, budget", [(None, 20.0), (25.0, 17.0), (12.0, 4.0), (8.5, 0.0), (-1.0, 0.0)])
+def test_the_fetch_gets_what_the_deadline_leaves(monkeypatch, left, budget):
+    monkeypatch.setattr(guards._local, "clock", _Clock(left) if left is not None else None, raising=False)
+    assert guards._fetch_budget(mergecheck.FETCH_TIMEOUT) == pytest.approx(budget, abs=0.1)
+
+
+def test_out_of_time_for_the_fetch_the_check_reads_the_base_as_last_fetched(two, monkeypatch):
+    """Little time left: no fetch (a slow one ran the push past its deadline, refused again and again); the check
+    still judges against the base as last fetched, and says so."""
+    ours, theirs, make_repo = two
+    make_repo.commit(ours, {LOG: _log("ours")})
+    _land(theirs, make_repo, {LOG: _log("theirs")})
+    run_git(ours, "fetch", "-q")
+    run_git(ours, "merge", "-q", "origin/main", "-X", "ours", "-m", "merge")
+    fetches = []
+    monkeypatch.setattr(mergecheck, "_fetch", lambda repo, base, timeout: fetches.append(timeout) or "")
+    monkeypatch.setattr(guards._local, "clock", _Clock(5.0), raising=False)
+    reason = _push(ours)
+    assert fetches == [] and "lost 1 line(s)" in reason
+    assert "(no git fetch: the push guard's deadline left no time for it; origin/main as last fetched)" in reason
+    monkeypatch.setattr(guards._local, "clock", _Clock(25.0), raising=False)
+    _push(ours)
+    assert len(fetches) == 1 and 16 < fetches[0] <= 17

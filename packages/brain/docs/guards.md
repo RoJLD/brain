@@ -1038,7 +1038,8 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
 - **A merge resolution against a stale main** (`merges:stale`; wi-brain-merge-stale-main-2): a `git push` of a
   branch whose merge of the base is not on the remote yet runs `brain merge-check` against the base as merged and
   a fresh one, and refuses a lost line or node, or a file the merge resolved that the base has moved on since
-  (docs/merge-driver.md). Override,
+  (docs/merge-driver.md). Its fetch gets what the push's deadline leaves past 8 s, never more than 20 s, and its cost
+  does not grow with the merges of the branch (wi-brain-push-guard-merge-timeout). Override,
   the owner's: `BRAIN_GUARD_ALLOW=merges:stale`.
 
 - **A merge on a machine that is not the merger** (`merges:merger`; wi-brain-ship-lock-repo, central mode): with
