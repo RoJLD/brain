@@ -21,7 +21,7 @@ import networkx as nx
 import yaml
 
 from . import yamlio
-from .validate import _key, _node_decision_date_counts, decision_logs
+from .validate import _key, _node_decision_date_counts, decision_files, decision_logs  # noqa: F401
 
 _HEADING_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s*[—:\-]*\s*(.*?)\s*$")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -79,13 +79,11 @@ def decision_stubs(
 ) -> list[dict]:
     """SDR/ADR stubs to cover the deficit (headings - existing nodes) per (file, date), for each decision log the store
     covers (``logs``, relative to the repo root; None: notes/scientific_decisions.md and notes/decisions.md), each stub
-    anchored at its log's path."""
+    anchored at its log's path; a log's fragments (research_graph.fragments) each as a log of its own, its stub's id
+    the fragment's."""
     existing = _node_decision_date_counts(graph)
     out: list[dict] = []
-    for rel, ntype in decision_logs(logs):
-        f = repo_root / rel
-        if not f.exists():
-            continue
+    for rel, ntype, f, frag in decision_files(repo_root, logs):
         by_date: dict[str, list[str]] = {}
         for date, title in _headings(f):
             by_date.setdefault(date, []).append(title)
@@ -96,7 +94,7 @@ def decision_stubs(
                 slug = _slug(title) if title else "entry"
                 out.append(
                     {
-                        "id": f"{ntype.lower()}-{date}-{slug}",
+                        "id": frag.id if frag is not None else f"{ntype.lower()}-{date}-{slug}",
                         "type": ntype,
                         "title": (title or f"{ntype} {date}")[:90],
                         "status": "active",

@@ -218,6 +218,55 @@ ADR). Two lot PRs then collide only when they edit the same item, where every on
   next run resumes it (a node or an edge already in its own file, equal, is only taken out of the shared file; a node
   whose two copies differ is refused, both kept).
 
+### A log's fragments (the journal, the decision log)
+
+A journal (`notes/journal.md`) or a decision log (`notes/decisions.md`, `notes/scientific_decisions.md`) may be kept as
+**one file per entry** in the folder of its name, `notes/journal/` and `notes/decisions/` (`research_graph.fragments`,
+`brain.notes`, wi-brain-log-fragments; a one-way door of the logs' layout, decided by its ADR; the contract
+`log-fragment` of the registry). Two lot PRs that each add an entry then add two files: GitHub merges them without the
+merge driver, which it never runs, where every one used to append to the same end of the same file.
+
+```markdown
+---
+format: 1
+kind: adr
+at: 2026-12-10T18:03:11.000000Z
+---
+
+## 2026-12-10 — The title
+
+**Context.** ...
+```
+
+- **The switch is the folder.** `brain journal add` and `brain adr new` (and `brain decision apply`, `brain close`'s
+  journal line) write a fragment once the log's folder exists, and never touch the legacy file again; without the
+  folder they append to the log as before. A folder needs a file to be in git: its `README.md` (any file without a
+  front matter) is not a fragment. No key in `config.json`: what the repository holds says it, as for a node's own
+  files.
+- **Its name is its id**: `<kind>-<date>-<slug>.md`, research_graph sync's id for its heading (`adr-2026-12-10-the-title`),
+  `-1`, `-2`... when the log, in either form, already holds it. Two branches that each add the same title the same day
+  collide on the file name, a real conflict. Its ADR node anchors at the fragment's own path
+  (`notes/decisions/<id>.md#<date>-<slug>`), which an older engine resolves too.
+- **The front matter**: `format` (this format's version, `1`), `kind` (`journal`, `adr` or `sdr`), `at` (when it was
+  written, UTC: the order of a day's entries) and, for a continuation, `continues`. **A key it does not know is kept
+  and read**, reported as a warning by `brain check`; **a newer `format`** is read as text (its heading and its body)
+  and reported as a warning: upgrade the engine. A fragment with no heading, a kind other than its log's, an id that is
+  not a portable file name or not the one its heading gives, and a continuation of an entry the log does not hold are
+  errors of `brain check`.
+- **A continuation**: `brain journal add` without `--title` writes the lines as a fragment of their own,
+  `<entry id>.cont-<HHMMSS>-<4 hex>.md`, with no heading and `continues: <entry id>` (the day's last entry, in either
+  form): two lots that add lines to the same entry still write two files.
+- **The order**: the legacy file's entries as they are, each followed by its continuations; then the fragments by
+  (date, `at`, id), each followed by its continuations by `at`. `brain journal last`, `brain adr show`, `brain resume`,
+  `brain digest`, `brain adr revisit` and `target`, the pins, the review's decision gate (a head's fragments through
+  `git ls-tree`), the MCP server's decision index, `brain status`, an AR's ADRs (`added_adrs`, the fragments a commit
+  added) and research_graph's coverage and ADR stubs read both forms in this order (`brain.notes.log_text`,
+  `log_sections`).
+- **A fragment is written whole or not at all**: a temporary file beside it, then linked to its name, refused when the
+  name is taken; a line matching a secret pattern is refused, as in the log.
+- **No migration of the legacy file**: it stays as it is, frozen; the merge driver's log kind keeps merging it for an
+  older branch. `brain check` scans the fragments' folders for conflict markers too.
+
 ### Task fields (the store)
 
 A WorkItem or a Milestone that is its owner's task carries seven optional props (`brain.tasks`, wi-brain-task-fields,

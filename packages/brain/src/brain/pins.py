@@ -206,9 +206,11 @@ def decisions_of(project, logs: list[tuple[str, str]] | None = None) -> dict[str
 
 
 def _read(path: Path) -> str:
+    """The whole log, both forms (brain.notes.log_text); '' when it cannot be read."""
+    from . import notes
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        return notes.log_text(path)
+    except (OSError, UnicodeDecodeError):
         return ""
 
 

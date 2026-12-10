@@ -339,14 +339,14 @@ def _entries(logs: list[Path], root: Path | None) -> tuple[list[str], list[tuple
     """(the logs read, relative; each ADR with its log's path), an id two logs give read once, from the first."""
     used, entries, seen = [], [], set()
     for log in logs:
-        if not log or not log.is_file():
+        if not log or not (log.is_file() or notes.fragmented(log)):
             continue
         rel = targets._rel(log, root)
         used.append(rel)
-        for a in notes.adr_entries(log.read_text(encoding="utf-8")):
+        for a in notes.log_sections(log):   # both forms: the log's ADRs, then its fragments'
             if a["id"] not in seen:
                 seen.add(a["id"])
-                entries.append((rel, a))
+                entries.append((targets._rel(Path(a["file"]), root) if Path(a["file"]) != log else rel, a))
     return used, entries
 
 

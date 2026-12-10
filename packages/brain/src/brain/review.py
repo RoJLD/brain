@@ -359,12 +359,23 @@ def _project_of(repo: Path):
 
 
 def _logs_at(repo: Path, head: str, p, top: Path) -> list[tuple[str, str]]:
-    """The project's decision logs as the head holds them, with their kind."""
+    """The project's decision logs as the head holds them, with their kind: each the whole log, its fragments
+    composed after it (brain.notes.compose)."""
+    from research_graph import fragments as frags
+
+    from . import notes
     out = []
     for log in p.decision_logs or [p.decisions]:
         lr = _rel(Path(log), top) if log else None
         text = _show(repo, head, lr) if lr else None
-        out.append((text or "", "sdr" if Path(log).name == "scientific_decisions.md" else "adr"))
+        folder = Path(lr).with_suffix("").as_posix() if lr else ""
+        r = subprocess.run(["git", "ls-tree", "--name-only", head, f"{folder}/"], cwd=repo, capture_output=True,
+                           timeout=60) if folder else None
+        names = [n for n in (r.stdout.decode("utf-8", "replace").splitlines() if r and r.returncode == 0 else [])
+                 if n.endswith(".md")]
+        got = [frags.from_text(Path(n), _show(repo, head, n) or "") for n in names]
+        text = notes.compose(text or "", frags.order([f for f in got if f is not None]))
+        out.append((text, "sdr" if Path(log).name == "scientific_decisions.md" else "adr"))
     return out
 
 

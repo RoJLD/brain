@@ -470,10 +470,11 @@ class Server:
                 raise RpcError(INVALID_PARAMS, refused)
             text, failed = self.brain(argv)
             return None if failed else text
+        from . import notes
         f = self.root / DECISIONS
-        if not f.is_file():
+        if not (f.is_file() or notes.fragmented(f)):
             return None
-        rows = [f"- {d} — {t}" for d, t in ADR_HEADING.findall(f.read_text(encoding="utf-8"))]
+        rows = [f"- {d} — {t}" for d, t in ADR_HEADING.findall(notes.log_text(f))]   # both forms
         return "# The decision log\n\n" + "\n".join(rows) + "\n"
 
     def prompts(self) -> list[dict]:

@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actions, config, decisions, graph, midsession, milestones, paths, projects, records, revisit
+from . import actions, config, decisions, graph, midsession, milestones, notes, paths, projects, records, revisit
 
 BUDGET = 3000  # tokens; 0: no limit
 CHARS_PER_TOKEN = 4
@@ -317,11 +317,12 @@ def _git(project: projects.Project, offline: bool) -> Section:
 
 
 def journal_entries(path: Path | None) -> list[tuple[str, list[list[str]]]]:
-    """The journal's ``## `` entries in file order: (heading, its bullets, each with its continuation lines)."""
-    if not path or not path.is_file():
+    """The journal's ``## `` entries in reading order, both forms (brain.notes.log_text): (heading, its bullets, each
+    with its continuation lines)."""
+    if not path or not (path.is_file() or notes.fragmented(path)):
         return []
     out: list[tuple[str, list[list[str]]]] = []
-    for ln in path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n"):
+    for ln in notes.log_text(path).split("\n"):
         if ln.startswith("## "):
             out.append((ln[3:].strip(), []))
         elif not out or not ln.strip():
