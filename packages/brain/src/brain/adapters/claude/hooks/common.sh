@@ -1,16 +1,16 @@
 # What the hooks share in bash, sourced by each one on its first line; builtins only, no fork.
 #
-# The self-timing (brain/selftime.py, wi-brain-self-timing): brain_t0 is the hook's start; a hook that runs Python
+# The self-timing (brain/selftime.py): brain_t0 is the hook's start; a hook that runs Python
 # passes it as BRAIN_HOOK_T0, so its one exec event, written by Python, counts the interpreter's start; a hook that
 # ends in bash calls selftime_bash TASK, which appends the event to
 # <BRAIN_HOME>/ledger/engine/exec-bash-<yyyy-mm-dd>.jsonl: one printf >> per event, which bash opens O_APPEND (whole lines with several writers at once, on Windows too). One
-# file a day, not a month (wi-brain-hook-timeout-trace): on Windows an append to a file of 5 MB or more cost ~0.29 s
+# file a day, not a month: on Windows an append to a file of 5 MB or more cost ~0.29 s
 # (the scan of the whole file on its close, measured 2026-11-27: 1 MB 0.04 s, 43 MB 0.29 s) and seconds under load;
 # a day's file stays near 1.5 MB.
 # BRAIN_SELFTIME=0 turns it off; it never fails the hook. brain_version is the engine's (tests/test_selftime.py checks
 # it against brain.__version__).
 #
-# The hook contract (wi-brain-hook-contracts, docs/formats.md « The hook contract »): BRAIN_HOOK_VERSION, exported,
+# The hook contract (docs/formats.md « The hook contract »): BRAIN_HOOK_VERSION, exported,
 # gives the Python a hook starts this file's brain_version, so the SessionStart health reports a plugin copy older or
 # newer than the engine it runs on. Every hook spells <BRAIN_HOME> as ${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}, the
 # folder Python's Path.home() names on Windows.
@@ -43,7 +43,7 @@ selftime_bash() {
 # brain_python CANDIDATE...: sets brain_py to the first candidate that is a Python, without a fork (was $(command -v),
 # ~55 ms on Windows): a path is tested with -x, a bare name looked up in PATH by hash; the Windows Store stubs
 # (WindowsApps) are skipped, and so is a candidate whose file name holds no python (nor is py or pypy*): a
-# BRAIN_PYTHON set to true.exe would make every guard pass (wi-brain-unadopted-floor). Returns 1 when none is.
+# BRAIN_PYTHON set to true.exe would make every guard pass. Returns 1 when none is.
 brain_python() {
   local py base locked="${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/locked-python"
   # The locked guard's copy (brain floor lock) names its own interpreter beside this file: its hooks run the copy's

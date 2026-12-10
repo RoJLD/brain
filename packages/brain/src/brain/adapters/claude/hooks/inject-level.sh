@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Print one level of the compiled content as hook context (brain.compiled, wi-brain-compiled-content): $1 the event
+# Print one level of the compiled content as hook context (brain.compiled): $1 the event
 # (SessionStart), $2 the level, machine (this machine's own rules file and its dated facts) or project (the
 # project-on-machine file of the session's project). One hook per level, so Claude Code's cut of a hook's text at
 # 10,000 characters never reaches another level's text; each file is already within its cap and the session's total

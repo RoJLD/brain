@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "eb02d7b6ddcabd7b",
+   "digest": "92bb05178804abab",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -149,7 +149,7 @@
     "identity unsigned": "--json --project --write",
     "impact": "--backend --depth --diff --json --markdown --project --repo-dir",
     "index": "--all --backend --project --serve --stale --stop <repos>",
-    "init": "--apply --catalogue --examples --interactive --kind --name --owner --preset --project --stage --template --tenant --tier --with --without -i <dir>",
+    "init": "--apply --catalogue --examples --interactive --kind --name --owner --preset --project --public --stage --template --tenant --tier --with --without -i <dir>",
     "ipc": "",
     "ipc claude-settings": "--json --settings",
     "ipc otel-headers": "",
