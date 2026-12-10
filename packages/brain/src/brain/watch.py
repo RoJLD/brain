@@ -46,6 +46,13 @@ its URL or text; a Hugging Face repo as ``huggingface.co/<repo>``), when it hold
 - ``library-record``: waits for the reference library (``brain library``, not in this engine): kept unapplied, so the
   engine that has it applies it.
 
+**The rubric** (:func:`score`, ``brain watch score``): a signal with ``props.rubric`` is a broad feed; its entries
+that no other signal places are scored 0 to 10 by the local model (Ollama at ``$OLLAMA_HOST``, :func:`ask_model`),
+newest first, :data:`MAX_SCORED` per run, one topic once (:func:`same_topic`), the ``quota`` best at or above the
+``threshold`` kept; ``match`` takes a broad feed's own entries only through their kept score. A model host off this
+machine is refused unless the egress guard's allow list names it. The scores live in the history's ``scores`` table
+(version 2; a version 1 history steps up at its first open for a write, :data:`MIGRATIONS`).
+
 **Vocabularies are v1 and kept open on read**: a ``source`` or an ``action`` this engine does not know is kept as
 written, shown ``other`` and treated as ``digest-only``.
 """
@@ -55,6 +62,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import os
 import re
 import shlex
 import sqlite3
@@ -85,7 +93,7 @@ _clock = time.monotonic
 ACTIONS = ("propose-item", "library-record", "revisit-question", "digest-only")   # v1
 DEFAULT_ACTION = "digest-only"
 OTHER = "other"
-VERSION = 1
+VERSION = 2            # 1: entries, sightings, matches, runs; 2: scores (the rubric)
 MAX_BYTES = 5_000_000   # a feed's body, at most
 PER_FETCH = 30          # releases read per repo per run
 TIMEOUT_S = 30
@@ -114,6 +122,27 @@ CREATE TABLE IF NOT EXISTS runs (
   signal TEXT PRIMARY KEY, at TEXT NOT NULL, status TEXT NOT NULL, new INTEGER NOT NULL DEFAULT 0,
   seen INTEGER NOT NULL DEFAULT 0, etag TEXT NOT NULL DEFAULT '', modified TEXT NOT NULL DEFAULT '');
 """
+SCORES = """
+CREATE TABLE IF NOT EXISTS scores (
+  entry INTEGER NOT NULL REFERENCES entries(id), signal TEXT NOT NULL, score INTEGER NOT NULL,
+  why TEXT NOT NULL DEFAULT '', model TEXT NOT NULL, topic INTEGER, kept INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL,
+  PRIMARY KEY (entry, signal));
+"""
+SCHEMA += SCORES
+# the step that moves a history up from a version, run in one transaction at its first open for a write
+MIGRATIONS = {1: SCORES}
+# the rubric (wi-brain-tech-watch-rubric): a signal with props.rubric is a broad feed, its entries scored by a local
+# model, those the graph cannot place
+DEFAULT_MODEL = "qwen3:latest"
+DEFAULT_THRESHOLD = 6
+DEFAULT_QUOTA = 10       # entries kept per signal and run, the best scores first
+MAX_SCORED = 30          # entries scored per signal and run
+SCORE_TIMEOUT_S = 300    # the first call loads the model
+TOPIC_SIMILAR = 0.6      # two titles whose words overlap this much (Jaccard) are one topic, scored once
+OLLAMA_ENV = "OLLAMA_HOST"
+OLLAMA_DEFAULT = "http://localhost:11434"
+_STOP = frozenset("a an and are as at be by for from has have how in into is it its new of on or the this to was "
+                  "what when why with you your".split())
 
 
 class WatchError(ValueError):
@@ -133,6 +162,14 @@ def _list(value) -> list[str]:
     if isinstance(value, list):
         return [str(v).strip() for v in value if str(v).strip()]
     return [v.strip() for v in str(value).split(",") if v.strip()]
+
+
+def _int(value, default: int, lo: int, hi: int) -> int:
+    """A prop read as an integer within [lo, hi]; the default when it is absent or not a number."""
+    try:
+        return max(lo, min(hi, int(str(value).strip())))
+    except (TypeError, ValueError):
+        return default
 
 
 def terms(query) -> list[str]:
@@ -176,6 +213,10 @@ def signals(store: Path) -> list[dict]:
                     "feed": str(p.get("feed") or "").strip(), "query": str(p.get("query") or "").strip(),
                     "terms": terms(p.get("query")), "authors": _list(p.get("authors")),
                     "action": str(p.get("action") or DEFAULT_ACTION),
+                    "rubric": " ".join(str(p.get("rubric") or "").split()),
+                    "threshold": _int(p.get("threshold"), DEFAULT_THRESHOLD, 0, 10),
+                    "quota": _int(p.get("quota"), DEFAULT_QUOTA, 1, MAX_SCORED),
+                    "model": str(p.get("model") or DEFAULT_MODEL).strip(),
                     "watched": sorted(dict.fromkeys(watched.get(nid, [])))})
     return out
 
@@ -213,7 +254,14 @@ def connect(path: Path, write: bool = True) -> sqlite3.Connection | None:
         with con:
             con.executescript(SCHEMA)
             con.execute(f"PRAGMA user_version = {VERSION}")
+    elif write and v < VERSION:   # an older engine's history: its steps up, each in one transaction
+        for frm in range(v, VERSION):
+            con.executescript(f"BEGIN; {MIGRATIONS[frm]} PRAGMA user_version = {frm + 1}; COMMIT;")
     return con
+
+
+def _tables(con: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
 def url_key(url: str) -> str:
@@ -627,6 +675,11 @@ def why(signal: dict, entry: dict) -> str:
     text = f"{entry['title']} {entry['summary']} {entry['url']}".lower()
     own = signal["id"] in entry.get("signals", ()) or entry["signal"] == signal["id"]
     has_terms = bool(signal["terms"]) and all(_holds(text, t) for t in signal["terms"])
+    if own and signal.get("rubric"):   # a broad feed: its entries go only through the rubric's score
+        sc = (entry.get("scores") or {}).get(signal["id"])
+        if sc and sc["kept"]:
+            return f"scored {sc['score']}/10 by {sc['model']}: {sc['why']}".rstrip(": ")
+        return ""
     if own and signal["source"] in SERVER_QUERY:
         return "fetched for it" + (f", its query: {signal['query']}" if signal["query"] else "")
     if own and (not signal["terms"] or has_terms):
@@ -649,11 +702,150 @@ def why(signal: dict, entry: dict) -> str:
 
 
 def _entries(con: sqlite3.Connection) -> list[dict]:
-    """The entries, each with ``signals``: every signal that fetched it."""
+    """The entries, each with ``signals`` (every signal that fetched it) and ``scores`` ({signal: its score row}, a
+    history before version 2 has none)."""
     seen: dict[int, set[str]] = {}
     for entry, sig in con.execute("SELECT entry, signal FROM sightings"):
         seen.setdefault(entry, set()).add(sig)
-    return [{**dict(r), "signals": seen.get(r["id"], set())} for r in con.execute("SELECT * FROM entries ORDER BY id")]
+    scores: dict[int, dict[str, dict]] = {}
+    if "scores" in _tables(con):
+        for r in con.execute("SELECT * FROM scores"):
+            scores.setdefault(r["entry"], {})[r["signal"]] = dict(r)
+    return [{**dict(r), "signals": seen.get(r["id"], set()), "scores": scores.get(r["id"], {})}
+            for r in con.execute("SELECT * FROM entries ORDER BY id")]
+
+
+# --- the rubric: broad feeds scored by a local model ------------------------------------------------------------------
+
+def words(title: str) -> frozenset[str]:
+    """A title's topic: its words of three letters or more, lower-cased, common ones left out."""
+    return frozenset(w for w in re.findall(r"[a-z0-9]{3,}", title.lower()) if w not in _STOP)
+
+
+def same_topic(a: frozenset[str], b: frozenset[str]) -> bool:
+    return bool(a and b) and len(a & b) / len(a | b) >= TOPIC_SIMILAR
+
+
+def ollama_url() -> str:
+    host = (os.environ.get(OLLAMA_ENV) or OLLAMA_DEFAULT).strip().rstrip("/")
+    return host if "://" in host else f"http://{host}"
+
+
+SYSTEM = ('You score one item against a reader\'s rubric. Answer only JSON: {"score": <integer 0 to 10>, "why": '
+          '"<one short sentence>"}.')
+
+
+def _post(url: str, body: dict) -> bytes:
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json", "User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=SCORE_TIMEOUT_S) as resp:   # noqa: S310 (the owner's model host)
+        return resp.read(MAX_BYTES)
+
+
+def ask_model(model: str, rubric: str, entry: dict, post=_post) -> tuple[int, str]:
+    """One entry scored by the local model (Ollama's chat API, JSON out, temperature 0, no thinking): (0 to 10, why).
+    An answer that is not that JSON raises WatchError."""
+    body = {"model": model, "stream": False, "think": False, "format": "json",
+            "options": {"temperature": 0, "num_predict": 200},
+            "messages": [{"role": "system", "content": SYSTEM},
+                         {"role": "user", "content": f"Rubric: {rubric}\n\nItem title: {entry['title']}\n"
+                                                     f"Item summary: {entry.get('summary') or '-'}"}]}
+    url = ollama_url() + "/api/chat"
+    raw = net.call(f"http:{urlsplit(url).hostname or 'ollama'}", lambda: post(url, body))
+    try:
+        content = json.loads(raw.decode("utf-8"))["message"]["content"]
+        out = json.loads(content)
+        score = int(out["score"])
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise WatchError(f"the model answered no score ({type(exc).__name__})") from exc
+    if not 0 <= score <= 10:
+        raise WatchError(f"the model answered {score}, not 0 to 10")
+    return score, " ".join(str(out.get("why") or "").split())[:200]
+
+
+def _model_refused() -> str:
+    """'' when the model's host stays on the machine or is one the owner listed for the egress guard, else why
+    not: the rubric and the entries would leave it."""
+    from . import config, egress
+    host = urlsplit(ollama_url()).hostname or ""
+    if host in egress.LOCAL_HOSTS:
+        return ""
+    try:
+        allow = egress.settings(config.load().data)["allow"]
+    except Exception:   # noqa: BLE001 (no brain config: nothing listed)
+        allow = []
+    if egress.allowed(f"web:{host}", allow):
+        return ""
+    return (f"{OLLAMA_ENV} names {host}, not this machine: the rubric and the entries would leave it; list "
+            f"web:{host} in config.json guards.egress.allow")
+
+
+def score(store: Path, project: str, only: list[str] | None = None, *, ask=ask_model) -> list[dict]:
+    """Score the entries of each rubric signal (props.rubric) that the graph cannot place: no other signal matches
+    them. Newest first, :data:`MAX_SCORED` per signal and run; an entry whose title is the same topic as one scored
+    (:func:`same_topic`) takes its score without a call; the ``quota`` best at or above the ``threshold`` are kept.
+    One row per signal {signal, status (scored, skipped, failed), scored, kept, same_topic, line}."""
+    sigs = signals(store)
+    if only:
+        unknown = sorted(set(only) - {s["id"] for s in sigs})
+        if unknown:
+            raise WatchError(f"{', '.join(unknown)}: not an active WatchSignal of {store}")
+    broad = [s for s in sigs if s["rubric"] and (not only or s["id"] in only)]
+    others = [s for s in sigs if not s["rubric"]]
+    refused = _model_refused()
+    con = connect(db_path(project))
+    at = _stamp(faults.now().astimezone(timezone.utc))
+    rows = []
+    try:
+        entries = _entries(con)
+        for s in broad:
+            row = {"signal": s["id"], "status": "scored", "scored": 0, "kept": 0, "same_topic": 0, "line": ""}
+            rows.append(row)
+            if refused:
+                row.update(status="skipped", line=refused)
+                continue
+            mine = [e for e in entries if s["id"] in e["signals"] and s["id"] not in e["scores"]
+                    and not any(why(o, e) for o in others)]
+            mine.sort(key=lambda e: (e["published"] or e["fetched"], e["id"]), reverse=True)
+            topics = [(words(e["title"]), e["id"], sc["score"], sc["why"]) for e in entries
+                      for sig, sc in e["scores"].items() if sig == s["id"]]
+            done: list[dict] = []
+            for e in mine[:MAX_SCORED]:
+                w = words(e["title"])
+                twin = next((t for t in topics if same_topic(w, t[0])), None)
+                if twin:
+                    done.append({"entry": e["id"], "score": twin[2], "why": f"same topic as #{twin[1]}",
+                                 "topic": twin[1]})
+                    row["same_topic"] += 1
+                    continue
+                try:
+                    sc, reason = ask(s["model"], s["rubric"], e)
+                except net.Unavailable as exc:
+                    row.update(status="failed", line=exc.line)
+                    break
+                except (WatchError, OSError, http.client.HTTPException) as exc:
+                    row.update(status="failed", line=" ".join(str(exc).split())[:240] or type(exc).__name__)
+                    break
+                done.append({"entry": e["id"], "score": sc, "why": reason, "topic": None})
+                topics.append((w, e["id"], sc, reason))
+                row["scored"] += 1
+            best = sorted((d for d in done if d["topic"] is None and d["score"] >= s["threshold"]),
+                          key=lambda d: (-d["score"], d["entry"]))[:s["quota"]]
+            kept = {d["entry"] for d in best}
+            with con:
+                con.executemany("INSERT OR IGNORE INTO scores (entry, signal, score, why, model, topic, kept, at) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                [(d["entry"], s["id"], d["score"], d["why"], s["model"], d["topic"],
+                                  int(d["entry"] in kept), at) for d in done])
+            row["kept"] = len(kept)
+            over = sum(1 for d in done if d["topic"] is None and d["score"] >= s["threshold"]) - len(kept)
+            row["line"] = (row["line"] or
+                           f"{row['scored']} scored by {s['model']}, {row['same_topic']} same topic, "
+                           f"{len(kept)} kept at {s['threshold']}/10 or more" +
+                           (f", {over} over the quota of {s['quota']}" if over > 0 else ""))
+    finally:
+        con.close()
+    return rows
 
 
 def match(store: Path, project: str) -> list[dict]:

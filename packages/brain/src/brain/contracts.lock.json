@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "62d3afe7e921023f",
+   "digest": "9aa9f526dd2702a2",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -363,6 +363,7 @@
     "watch fetch": "--force --json --project --signal",
     "watch list": "--days --json --limit --project --signal",
     "watch match": "--apply --json --project",
+    "watch score": "--json --project --signal",
     "watch signals": "--json --project",
     "wave": "",
     "wave add": "--parent --project --title --week <version>",

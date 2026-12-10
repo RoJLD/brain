@@ -263,12 +263,12 @@ def test_a_history_of_a_newer_engine_is_read_only(lab, capsys):
     path.parent.mkdir(parents=True)
     con = sqlite3.connect(path)
     con.executescript(watch.SCHEMA)
-    con.execute("PRAGMA user_version = 2")
+    con.execute(f"PRAGMA user_version = {watch.VERSION + 1}")
     con.commit()
     con.close()
     assert brain("watch", "list") == 0
     assert brain("watch", "fetch") == 1
-    assert "written by a newer brain (v 2" in capsys.readouterr().err
+    assert f"written by a newer brain (v {watch.VERSION + 1}" in capsys.readouterr().err
 
 
 def test_a_file_that_is_not_sqlite_is_named_not_overwritten(lab, capsys):
