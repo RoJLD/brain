@@ -134,6 +134,35 @@ def rest_effect(props: dict, ch: Changed) -> tuple[str, str]:
     return "weakens", f"rests on {ch.id}, which changes"
 
 
+def _met(head: str, state) -> tuple[str, str]:
+    """A ``done``, ``wave-closed`` or ``published`` trigger: met when the state is done, reached, published..."""
+    if isinstance(state, str) and state.strip().lower() in MET:
+        return "enables", f"{head}: now {state}"
+    return REVIEW, f"{head}: not met (now {state})"
+
+
+def _past(head: str, state, kind: str, arg: str) -> tuple[str, str]:
+    """An ``above:N`` or ``below:N`` trigger against the new value."""
+    v, n = _num(state), _num(arg)
+    if v is None:
+        return REVIEW, f"{head}: no value to compare"
+    if (v > n) if kind == "above" else (v < n):
+        return "enables", f"{head}: now {state}"
+    return REVIEW, f"{head}: not met (now {state})"
+
+
+def _trigger(head: str, when: str, state, today: str) -> tuple[str, str]:
+    """The v1 trigger ``when`` against the state, for a node that changes."""
+    kind, _, arg = when.partition(":")
+    if when in ("done", "wave-closed", "published"):
+        return _met(head, state)
+    if kind in ("above", "below") and _num(arg) is not None:
+        return _past(head, state, kind, arg)
+    if kind == "after" and arg:
+        return ("enables", f"{head}: past") if today >= arg else (REVIEW, f"{head}: not yet")
+    return REVIEW, head + (": a judgement" if when == "judgement" else "")
+
+
 def revisit_effect(props: dict, ch: Changed, state, today: str) -> tuple[str, str]:
     """(effect, why) of a ``revisit_when`` into the changed node: ``enables`` when its trigger is met."""
     when = str(props.get("when") or "").strip()
@@ -144,19 +173,7 @@ def revisit_effect(props: dict, ch: Changed, state, today: str) -> tuple[str, st
         return REVIEW, f"{head}; {ch.id} is removed: the trigger names a node gone"
     if when == "changed":
         return "enables", f"{head}: {'it would' if ch.how == 'asked' else 'it does'}"
-    met = isinstance(state, str) and state.strip().lower() in MET
-    if when in ("done", "wave-closed", "published"):
-        return ("enables", f"{head}: now {state}") if met else (REVIEW, f"{head}: not met (now {state})")
-    kind, _, arg = when.partition(":")
-    if kind in ("above", "below") and _num(arg) is not None:
-        v = _num(state)
-        if v is None:
-            return REVIEW, f"{head}: no value to compare"
-        hit = v > _num(arg) if kind == "above" else v < _num(arg)
-        return ("enables", f"{head}: now {state}") if hit else (REVIEW, f"{head}: not met (now {state})")
-    if kind == "after" and arg:
-        return ("enables", f"{head}: past") if today >= arg else (REVIEW, f"{head}: not yet")
-    return REVIEW, head + (": a judgement" if when == "judgement" else "")
+    return _trigger(head, when, state, today)
 
 
 # --- the walk ---------------------------------------------------------------------------------------------------------
@@ -189,25 +206,27 @@ def _premise_rows(g, ch: Changed, into: list[dict], depth: int, store: str, toda
     return out
 
 
+def _gone(ch: Changed) -> bool:
+    return ch.how == "removed" or (isinstance(ch.after, str) and ch.after.strip().lower() in GONE)
+
+
 def _edge_rows(g, ch: Changed, depth: int, store: str) -> list[dict]:
     """The ``decided_by`` and ``implemented_by`` into the changed node; out of a Setting, the ADRs that decided it."""
-    out = []
-    gone = ch.how == "removed" or (isinstance(ch.after, str) and ch.after.strip().lower() in GONE)
-    for s, _, a in g.in_edges(ch.id, data=True):
-        et = a.get("type")
-        if et == "decided_by":
-            out.append(_row(g, s, "weakens" if gone else REVIEW, et, ch.id,
-                            f"decided by {ch.id}" + (", now gone" if gone else ""), depth, store))
-        elif et == "implemented_by":
-            out.append(_row(g, s, "weakens" if gone else REVIEW, et, ch.id,
-                            f"implemented by {ch.id}" + (", now gone" if gone else ""), depth, store))
+    gone, words = _gone(ch), {"decided_by": "decided by", "implemented_by": "implemented by"}
+    out = [_row(g, s, "weakens" if gone else REVIEW, a.get("type"), ch.id,
+                f"{words[a.get('type')]} {ch.id}" + (", now gone" if gone else ""), depth, store)
+           for s, _, a in g.in_edges(ch.id, data=True) if a.get("type") in words]
     if g.nodes[ch.id].get("type") == "Setting" and ch.how != "at-stake":
-        for _, d, a in g.out_edges(ch.id, data=True):
-            if a.get("type") == "decided_by":
-                out.append(_row(g, d, "weakens" if ch.how != "asked" else REVIEW, "decided_by", ch.id,
-                                f"decided {ch.id}" + (f": {ch.before!s} -> {ch.after!s}" if ch.how != "asked" else ""),
-                                depth, store))
+        out += _decider_rows(g, ch, depth, store)
     return out
+
+
+def _decider_rows(g, ch: Changed, depth: int, store: str) -> list[dict]:
+    """Out of a changed Setting: the ADRs that decided its value, weakened when it moves (asked: to review)."""
+    asked = ch.how == "asked"
+    move = "" if asked else f": {ch.before!s} -> {ch.after!s}"
+    return [_row(g, d, REVIEW if asked else "weakens", "decided_by", ch.id, f"decided {ch.id}{move}", depth, store)
+            for _, d, a in g.out_edges(ch.id, data=True) if a.get("type") == "decided_by"]
 
 
 def _adr_rows(g, ch: Changed, out_affects: list[dict], depth: int, store: str) -> list[dict]:
@@ -232,31 +251,41 @@ def _adr_rows(g, ch: Changed, out_affects: list[dict], depth: int, store: str) -
     return out
 
 
-def walk(g, changed: list[Changed], depth: int = DEPTH, store: str = "", today: str = "") -> list[dict]:
-    """The decision-bearing nodes the ``changed`` nodes put at stake in graph ``g``, one row each (the strongest
-    effect, then the nearest), by effect, then depth, then id."""
+def _tables(g) -> tuple[dict, dict]:
+    """({to: the premise edges into it}, {ADR: the affects out of it}) of the store's premise table."""
     from research_graph import premises as rp
-    today = today or date.today().isoformat()
     into, affects = defaultdict(list), defaultdict(list)
     for e in rp.table(g):
         into[e["to"]].append(e)
         if e["type"] == rp.AFFECTS:
             affects[e["from"]].append(e)
+    return into, affects
+
+
+def _stronger(row: dict, kept: dict | None) -> bool:
+    return kept is None or (RANK[row["effect"]], row["depth"]) < (RANK[kept["effect"]], kept["depth"])
+
+
+def _step(g, ch: Changed, d: int, into: dict, affects: dict, store: str, today: str) -> list[dict]:
+    """The rows one changed node gives, itself left out."""
+    rows = _premise_rows(g, ch, into.get(ch.id, []), d, store, today)
+    if ch.id in g:
+        rows += _edge_rows(g, ch, d, store) + _adr_rows(g, ch, affects.get(ch.id, []), d, store)
+    return [r for r in rows if r["id"] != ch.id]
+
+
+def walk(g, changed: list[Changed], depth: int = DEPTH, store: str = "", today: str = "") -> list[dict]:
+    """The decision-bearing nodes the ``changed`` nodes put at stake in graph ``g``, one row each (the strongest
+    effect, then the nearest), by effect, then depth, then id."""
+    today = today or date.today().isoformat()
+    into, affects = _tables(g)
     found: dict[str, dict] = {}
     seen = {c.id for c in changed}
     frontier = [(c, 1) for c in changed]
     while frontier:
         ch, d = frontier.pop(0)
-        if ch.id not in g and not into.get(ch.id):
-            continue
-        rows = _premise_rows(g, ch, into.get(ch.id, []), d, store, today)
-        if ch.id in g:
-            rows += _edge_rows(g, ch, d, store) + _adr_rows(g, ch, affects.get(ch.id, []), d, store)
-        for row in rows:
-            if row["id"] == ch.id:
-                continue
-            kept = found.get(row["id"])
-            if kept is None or (RANK[row["effect"]], row["depth"]) < (RANK[kept["effect"]], kept["depth"]):
+        for row in _step(g, ch, d, into, affects, store, today):
+            if _stronger(row, found.get(row["id"])):
                 found[row["id"]] = row
             if d < depth and row["effect"] in ONWARD and row["id"] not in seen:
                 seen.add(row["id"])
@@ -421,39 +450,50 @@ def ddr_records(top: Path, new: str, paths: list[str]) -> list[Changed]:
     return out
 
 
+def _report_entries(rep) -> list[Changed]:
+    """The CodeRefs, Settings and Doc sections brain impact's report already names."""
+    out = [Changed(t["ref"], "removed" if t["via"].startswith("removed") else "changed", source="code")
+           for t in rep.coderefs]
+    out += [Changed(s["id"], "changed", s["from"], s["to"], "config") for s in rep.settings]
+    return out + [Changed(d["id"], "removed" if d["why"] == "removed by this change" else "changed", source="doc")
+                  for d in rep.docs if d["id"] and d["why"] in ("changed here", "removed by this change")]
+
+
+def _store_entries(store: Path | None, top: Path, base: str, new: str, paths: list[str]) -> list[Changed]:
+    """The ADRs the decision log gains and the nodes of the store's hand node files, when the store is in the
+    changed repo."""
+    from . import settingnodes
+    if store is None:
+        return []
+    try:
+        rel = store.resolve().relative_to(top.resolve()).as_posix()
+    except ValueError:
+        return []
+    _, logs = settingnodes._adrs(store)
+    prefix = "nodes/" if rel == "." else f"{rel}/nodes/"
+    nodes = [p for p in paths if p.startswith(prefix) and p.endswith(".yaml")
+             and not Path(p).name.startswith("_generated")]
+    return appended_adrs(top, base, new, [p for p in logs if p in paths]) + graph_nodes(top, base, new, nodes)
+
+
+def _lock_entries(paths: list[str], g) -> list[Changed]:
+    """The Package nodes anchored in a changed lock."""
+    locks = {p for p in paths if LOCKS.search(p)}
+    if not locks or g is None:
+        return []
+    return [Changed(n, "changed", source="lock") for n, a in g.nodes(data=True)
+            if a.get("type") == "Package" and str(a.get("anchor") or "").split("#", 1)[0] in locks]
+
+
 def from_report(rep, store: Path | None, top: Path, base: str, new: str, changes, g) -> list[Changed]:
     """The changed nodes of brain impact's report ``rep`` and its ``changes``, by the entry adapters (one per id, the
     first adapter's)."""
-    from . import settingnodes
-    out: list[Changed] = []
-    out += [Changed(t["ref"], "removed" if t["via"].startswith("removed") else "changed", source="code")
-            for t in rep.coderefs]
-    out += [Changed(s["id"], "changed", s["from"], s["to"], "config") for s in rep.settings]
-    out += [Changed(d["id"], "removed" if d["why"] == "removed by this change" else "changed", source="doc")
-            for d in rep.docs if d["id"] and d["why"] in ("changed here", "removed by this change")]
     paths = sorted({x for ch in changes for x in (ch.old, ch.new) if x})
-    if store is not None:
-        try:
-            rel = store.resolve().relative_to(top.resolve()).as_posix()
-        except ValueError:
-            rel = None
-        if rel is not None:
-            _, logs = settingnodes._adrs(store)
-            out += appended_adrs(top, base, new, [p for p in logs if p in paths])
-            nodes = [p for p in paths if p.startswith(f"{rel}/nodes/" if rel != "." else "nodes/")
-                     and p.endswith(".yaml") and not Path(p).name.startswith("_generated")]
-            out += graph_nodes(top, base, new, nodes)
+    out = _report_entries(rep) + _store_entries(store, top, base, new, paths)
     out += ddr_records(top, new, [p for p in paths if p.startswith("records/ddr/") and p.endswith(".yaml")])
-    locks = {p for p in paths if LOCKS.search(p)}
-    if locks and g is not None:
-        out += [Changed(n, "changed", source="lock") for n, a in g.nodes(data=True)
-                if a.get("type") == "Package" and str(a.get("anchor") or "").split("#", 1)[0] in locks]
-    seen, uniq = set(), []
-    for c in out:
-        if c.id not in seen:
-            seen.add(c.id)
-            uniq.append(c)
-    return uniq
+    out += _lock_entries(paths, g)
+    seen: set[str] = set()
+    return [c for c in out if not (c.id in seen or seen.add(c.id))]
 
 
 # --- the text view ----------------------------------------------------------------------------------------------------
