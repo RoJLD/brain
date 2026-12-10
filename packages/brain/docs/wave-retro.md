@@ -14,7 +14,8 @@ of gathering the same numbers by hand. It writes nothing but, with `--seen`, the
 - to the day it was reached itself, or tomorrow while it is pending.
 
 A PR merged on the day a wave closes counts in the next one, so two waves never share a PR. `--since DAY` and `--until
-DAY` (`YYYY-MM-DD`) replace either end; a wave with no wave before it needs `--since`.
+DAY` (`YYYY-MM-DD`) replace either end; a wave with no wave before it needs `--since`. A dropped wave was never
+closed: the wave after it counts from the wave before it, and it is never « the wave before ».
 
 The repos are the project's (each repo of its registry entry), or the checkouts `--repo-dir` names (`--repo` names
 them, in order). Each is read on its default branch as last fetched (`origin/HEAD`, else `origin/main`): run `git
@@ -28,7 +29,7 @@ The PRs merged in the window are the commits of the default branch's first-paren
 | Measure | How |
 |---|---|
 | **Rounds** | A commit of the PR's branch (`M^1..M^2`) that merges the default branch in: one of its parents is on the default branch's first-parent line. A squash merge keeps no branch: its rounds are not known, counted apart. |
-| **What a round resolved** | The files `git diff-tree --cc` lists for it: the merge differs from every parent there, so a person or the merge driver resolved them (a clean merge of distinct hunks lists none). |
+| **What a round resolved** | The files the merge of its two parents leaves conflicted when plain git replays it (`git merge-tree --write-tree`, git 2.38 or later, with the repo's configured merge drivers turned off): a person or a merge driver resolved them. A file git merged alone (distinct hunks) is not one, and a file a merge driver merges locally still is (a hosted merge that does not run the driver marks the PR conflicting). With an older git, the files `git diff-tree --cc` lists instead, which counts clean merges of one file's distinct hunks too. |
 | **File classes** | `log` (a CHANGELOG, a decisions log, a journal, a changelog fragment folder), `graph` (a graph store's YAML: a `graph/` folder), `generated` (a lock, `_generated_*`, `FEATURES.md`, `AGENTS.md`, a `*_graph.md` view, `decision_queue.md`, `docs/reference/`), `registry` (`VERSION`, a `run-tests` script), `doc` (Markdown, `docs/`), else `code`. |
 | **Round kinds** | `source` (only log, graph and generated files: a hot file to remove at its source), `doc` (a doc or a registry, no code), `code`, `nothing` (a merge for freshness). |
 | **Against the wave before** | The same counts over the window of the wave before it (not with `--since`). |
@@ -57,7 +58,9 @@ A lesson watches a threshold by its `props.retro_check` (one key, or several com
 listed with the lessons that watch it. `--seen` marks each of them seen again from the wave (`brain lesson seen <id>
 --from <wave>`: `seen` + 1 and a `learned_from` edge to the wave), which files its fix item, or raises it, once the
 lesson recurs (docs/lessons.md, « Recurrence »). A lesson already seen from that wave (its `learned_from` edge is there)
-is not counted again: a second run, or a second threshold it watches, leaves it as it is.
+is not counted again: a second run, or a second threshold it watches, leaves it as it is. `--seen` is refused with
+`--since` or `--until`: a window of one's own is not the wave's. A `retro_check` key that is no threshold is listed
+(« unknown retro_check: <lesson>: <key> »), never matched.
 
 ## The JSON (format 1)
 
@@ -65,8 +68,13 @@ is not counted again: a second run, or a second threshold it watches, leaves it 
 (per repo), `summary` (`prs`, `squash`, `with_round`, `rounds`, `max_rounds`, `rounds_per_pr`, `kinds`, `files`),
 `before` (the same, for the wave before, or null), `prs` (each with its `rounds`: `sha`, `kind`, `files`), `hot`,
 `monoliths`, `renumbers`, `changelog_rounds`, `surfaces` (per item: `prs`, `predicted`, `strong`, `touched`, `hits`,
-`found`, `precision`, `recall`), `surface_totals`, `stale` (by priority), `decided` and `crossed` (`key`, `value`,
-`means`, `lessons`, `seen`, `already`). A later format adds keys; it does not rename them.
+`found`, `precision`, `recall`), `surface_totals`, `stale` (by priority), `decided`, `crossed` (`key`, `value`,
+`means`, `lessons`, `seen`, `already`) and `unknown_checks`.
+
+The rule for what format 1 does not know: a reader ignores a key it does not know and treats an enum value it does
+not know (a round `kind`, a file `class`, a threshold `key`) as unknown, never as an error; a change that adds keys or
+values keeps `format` 1; a change that renames or removes a key, or changes what a value means, bumps `format`, and a
+reader refuses a `format` it does not know.
 
 ## Limits
 

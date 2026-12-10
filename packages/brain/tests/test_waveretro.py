@@ -100,6 +100,7 @@ def engine(tmp_path, monkeypatch):
         monkeypatch.setenv(k, v)
     repo = git_init(tmp_path / "engine")
     _commit(repo, {"README.md": "engine\n", "CHANGELOG.md": "# Changelog\n", "hub.py": "x = 0\n",
+                   "shared.py": "".join(f"line{i} = {i}\n" for i in range(12)),
                    "changes/README.md": "fragments\n"}, "base", "2030-01-01")
     _branch(repo, "early", {"docs/a.md": "a\n"}, "2030-01-01")
     _land(repo, 1, "early", "Before the window", "2030-01-01")
@@ -109,18 +110,21 @@ def engine(tmp_path, monkeypatch):
     for n in range(11, 15):
         _merge_main(repo, f"b{n}", {"hub.py": f"x = {n}  # after {n - 1}\n"}, "2030-01-03")
         _land(repo, n, f"b{n}", f"Hub {n}", "2030-01-03")
-    _branch(repo, "b2", {"CHANGELOG.md": "# Changelog\n- two\n", "src/two.py": "two = 2\n"}, "2030-01-04")
+    lines = [f"line{i} = {i}\n" for i in range(12)]
+    _branch(repo, "b2", {"CHANGELOG.md": "# Changelog\n- two\n", "src/two.py": "two = 2\n",
+                         "shared.py": "".join(lines[:-1] + ["line11 = 'main'\n"])}, "2030-01-04")
     _branch(repo, "b3", {"CHANGELOG.md": "# Changelog\n- three\n", "changes/wi-log.md": "section: Added\n\n- x\n"},
             "2030-01-04")
-    _branch(repo, "b4", {"src/four.py": "four = 4\n"}, "2030-01-04")
+    _branch(repo, "b4", {"src/four.py": "four = 4\n", "shared.py": "".join(["line0 = 'b4'\n"] + lines[1:])},
+            "2030-01-04")
     _land(repo, 2, "b2", "Two", "2030-01-04")
     _merge_main(repo, "b3", {"CHANGELOG.md": "# Changelog\n- two\n- three\n"}, "2030-01-04")
     _land(repo, 3, "b3", "Three", "2030-01-04")
-    _merge_main(repo, "b4", {}, "2030-01-04")   # a clean merge of main: a round that resolved nothing
+    _merge_main(repo, "b4", {}, "2030-01-04")   # git merges shared.py alone: a round that resolved nothing
     _land(repo, 4, "b4", "Four", "2030-01-04")
     _commit(repo, {"src/five.py": "five = 5\n"}, "Squashed five (#5)", "2030-01-05")
-    _commit(repo, {"docs/adr.md": "ADR-012\n"}, "The map's ADR is ADR-012: #4 took ADR-011", "2030-01-06")
-    _commit(repo, {"docs/adr2.md": "ADR-010\n"}, "ADR-010: the map, its first draft", "2030-01-06")
+    _commit(repo, {"docs/adr.md": "ADR-012\n"}, "The export's ADR is ADR-012: #4 took ADR-011", "2030-01-06")
+    _commit(repo, {"docs/adr2.md": "ADR-010\n"}, "ADR-010: the export, its first draft", "2030-01-06")
     _branch(repo, "late", {"docs/late.md": "late\n"}, "2030-01-12")
     _land(repo, 8, "late", "After the window", "2030-01-12")
     return repo
@@ -164,7 +168,7 @@ def test_the_window_reads_the_wave_s_prs_and_their_rounds(root, engine):
     by = {p.number: p for p in r.prs}
     assert [x.files for x in by[11].rounds] == [["hub.py"]] and by[11].rounds[0].kind == "code"
     assert by[3].rounds[0].files == ["CHANGELOG.md"] and by[3].rounds[0].kind == "source"
-    assert by[4].rounds[0].files == [] and by[4].rounds[0].kind == "nothing"
+    assert by[4].rounds[0].files == [] and by[4].rounds[0].kind == "nothing"   # shared.py merged by git, not a person
     assert by[10].rounds == [] and by[5].squash and by[3].fragments == ["changes/wi-log.md"]
 
 
@@ -173,7 +177,7 @@ def test_hot_files_monoliths_changelog_rounds_and_renumbers(root, engine):
     assert r.hot()[0] == {"file": "engine:hub.py", "class": "code", "prs": 4}
     assert waveretro.monoliths(r.prs) == [{"file": "engine:hub.py", "class": "code", "prs": 4}]
     assert waveretro.changelog_rounds(r.prs) == 1
-    assert len(r.renumbers) == 1 and r.renumbers[0].endswith("The map's ADR is ADR-012: #4 took ADR-011")
+    assert len(r.renumbers) == 1 and r.renumbers[0].endswith("The export's ADR is ADR-012: #4 took ADR-011")
 
 
 def test_surfaces_stale_items_and_decided_but_not_applied(root, engine):
@@ -253,13 +257,78 @@ def test_classify(path, cls):
 
 
 @pytest.mark.parametrize("message,hit", [
-    ("The splash import is ADR-102, not ADR-100 (the stages lot holds 100)", True),
-    ("App insides: its ADR is ADR-093 (demo-apps#140 took ADR-092)", True),
-    ("Renumber the page spec's ADR to 087 (main took 085 and 086)", True),
-    ("Ecosystem map, what changed: ADR-069 becomes ADR-070", True),
-    ("The verdicts are ADR-104: the open demo-apps#160 claims ADR-103 first", True),
-    ("Ecosystem map: the levels and ids, v1 (ADR-086)", False),
+    ("The widget log is ADR-031, not ADR-029 (the parser lot holds 029)", True),
+    ("Export page: its ADR is ADR-044 (demo-apps#12 took ADR-043)", True),
+    ("Renumber the importer's ADR to 052 (main took 050 and 051)", True),
+    ("Search filters: ADR-017 becomes ADR-018", True),
+    ("The scheduler is ADR-061: the open demo-apps#20 claims ADR-060 first", True),
+    ("Report view: the columns and ids, v1 (ADR-070)", False),
     ("Hub took 3 tries, not 2", False),   # no ADR named
 ])
 def test_renumbers_adr(message, hit):
     assert waveretro.renumbers_adr(message) is hit
+
+
+def test_a_dropped_wave_is_skipped_and_the_wave_before_is_measured(root, engine):
+    store = root / "notes" / "graph"
+    work = store / "nodes" / "work.yaml"
+    work.write_text(work.read_text("utf-8").replace(
+        "- {id: wave-s3, type: Milestone, status: pending, title: Wave s3, props: {kind: wave, seq: 3}}",
+        "- {id: wave-s3, type: Milestone, status: dropped, title: Wave s3, props: {kind: wave, seq: 3,\n"
+        "   reached: \"2030-01-11: dropped\"}}\n"
+        "- {id: wave-s4, type: Milestone, status: pending, title: Wave s4, props: {kind: wave, seq: 4}}"),
+        encoding="utf-8", newline="\n")
+    r = waveretro.retro(store, [("engine", engine)], "wave-s4", root, today="2030-01-20")
+    assert (r.since, r.until, r.previous) == ("2030-01-10", "2030-01-21", "wave-s2")   # not the dropped s3
+    assert [p.number for p in r.prs] == [8]
+    assert r.before["wave"] == "wave-s2" and (r.before["prs"], r.before["rounds"]) == (9, 6)
+    data = r.as_dict()
+    assert data["before"]["since"] == "2030-01-02" and data["before"]["kinds"]["code"] == 4
+    assert "the wave before (wave-s2, 2030-01-02..2030-01-10): 6 round(s) over 9 PR(s)" in "\n".join(
+        waveretro.render(r))
+
+
+def _pr(n, *rounds):
+    return waveretro.PR("engine", n, f"PR {n}", f"sha{n}", "2030-01-03",
+                        rounds=[waveretro.Round(f"r{n}{i}", files) for i, files in enumerate(rounds)])
+
+
+def test_the_thresholds_no_fixture_crosses():
+    r = waveretro.Retro("wave-s2", "1.1.0", "2030-01-02", "2030-01-10", "reached")
+    r.prs = [_pr(1, ["notes/graph/nodes/work.yaml"], ["notes/journal.md"]), _pr(2, ["src/a.py"])]
+    r.surfaces = [{"item": f"wi-{i}", "prs": [], "predicted": 10, "strong": 1, "touched": 2, "hits": 1, "found": 0,
+                   "precision": 0.1, "recall": 0.0} for i in range(3)]
+    crossed = dict(waveretro._crossings(r))
+    assert crossed["rounds-per-pr"] == "1.5" and crossed["source-rounds"] == "2/3"
+    assert crossed["surface-precision"] == "10%"
+    r.surfaces = r.surfaces[:2]   # under MIN_ITEMS measured: precision is not judged
+    r.prs = [_pr(1, ["src/a.py"]), _pr(2)]
+    assert waveretro._crossings(r) == []
+
+
+def test_an_unknown_retro_check_is_said_and_seen_refuses_a_window_of_its_own(root, engine):
+    store = root / "notes" / "graph"
+    f = store / "nodes" / "lessons.yaml"
+    f.write_text(f.read_text("utf-8").replace('retro_check: "changelog-rounds, adr-renumbers"',
+                                              'retro_check: "changelog-rounds, adr-renumber"'),
+                 encoding="utf-8", newline="\n")
+    r = _retro(root, engine)
+    assert r.unknown == ["les-demo-log-race: adr-renumber"] and r.as_dict()["unknown_checks"] == r.unknown
+    assert {c["key"]: c["lessons"] for c in r.crossed}["adr-renumbers"] == []
+    assert any(line.startswith("unknown retro_check: les-demo-log-race: adr-renumber") for line in
+               waveretro.render(r))
+    with pytest.raises(waveretro.RetroError, match="not with --since or --until"):
+        _retro(root, engine, since="2030-01-02", seen=True)
+
+
+def test_a_merge_driver_that_resolves_alone_still_counts(tmp_path, monkeypatch):
+    """The replay turns the repo's merge drivers off: the file a driver would merge is still a conflict."""
+    for k, v in GIT_ENV.items():
+        monkeypatch.setenv(k, v)
+    repo = git_init(tmp_path / "drv")
+    _commit(repo, {"log.md": "a\n", ".gitattributes": "log.md merge=union-ish\n"}, "base", "2030-01-01")
+    run_git(repo, "config", "merge.union-ish.driver", "true")   # « resolves » everything, as a driver would
+    _branch(repo, "x", {"log.md": "a\nx\n"}, "2030-01-02")
+    _commit(repo, {"log.md": "a\ny\n"}, "main side", "2030-01-02")
+    assert waveretro.conflicts(repo, "x", "main") == []   # without turning it off, the driver hides the conflict
+    assert waveretro.conflicts(repo, "x", "main", waveretro._no_drivers(repo)) == ["log.md"]

@@ -9,10 +9,12 @@ In each repo read (the project's, or ``--repo-dir``), the PRs merged on the defa
 window (a merge commit ``Merge pull request #N``, or a squash commit ``Title (#N)``, as brain.closemerged reads them):
 
 - **rounds**: a commit of a PR's branch (``M^1..M^2``) that merges the default branch in (a parent on its first-parent
-  line). The files a round **resolved** are those ``git diff-tree --cc`` lists for it: the merge differs from every
-  parent there, so a person or the merge driver resolved them. Each file is classed (:func:`classify`: log, graph,
-  generated, registry, doc, code) and each round by what it resolved: ``source`` (log, graph and generated files only:
-  a hot file to remove at its source), ``doc`` (docs or a registry, no code), ``code``, ``nothing`` (a merge for
+  line). The files a round **resolved** are those the merge of its two parents leaves conflicted when plain git
+  replays it (``git merge-tree --write-tree``, the repo's merge drivers turned off): a person or a merge driver
+  resolved them; a file git merged alone is not one. A git older than 2.38 cannot replay it: then the files
+  ``git diff-tree --cc`` lists (which counts clean merges of one file's distinct hunks too). Each file is classed
+  (:func:`classify`: log, graph, generated, registry, doc, code) and each round by what it resolved: ``source``
+  (log, graph and generated files only: a hot file to remove at its source), ``doc`` (docs or a registry, no code), ``code``, ``nothing`` (a merge for
   freshness). A squash merge keeps no branch: its rounds are not known;
 - **hot files**: the files resolved by the most PRs' rounds; a **monolith candidate** is a code file resolved in the
   rounds of :data:`MONOLITH_PRS` PRs or more;
@@ -35,6 +37,7 @@ or raises its fix item when it recurs. Writes nothing else.
 from __future__ import annotations
 
 import re
+import subprocess
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -65,10 +68,10 @@ THRESHOLDS = {   # key (a lesson's props.retro_check) -> what crossing it means
     "decided-not-applied": f"a DDR answered over {DECIDED_DAYS} days ago whose item is still todo",
 }
 DAY = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
-RENUMBER = re.compile(r"(?i)\brenumber")   # « Renumber: ADR-068 is ADR-071 », « the ADR renumbered 074 »
+RENUMBER = re.compile(r"(?i)\brenumber")   # « Renumber: ADR-020 is ADR-023 », « the ADR renumbered 031 »
 ADR_NUMBER = re.compile(r"(?i)\bADR[- ]?\d+\b")
-RACE = re.compile(r"(?i)\b(?:took|taken|claims?|holds?|becomes)\s+(?:ADR[- ]?)?\d+\b|"   # « #140 took ADR-092 »
-                  r",\s*not\s+(?:ADR[- ]?)?\d+\b")   # « the splash import is ADR-102, not ADR-100 »
+RACE = re.compile(r"(?i)\b(?:took|taken|claims?|holds?|becomes)\s+(?:ADR[- ]?)?\d+\b|"   # « #12 took ADR-043 »
+                  r",\s*not\s+(?:ADR[- ]?)?\d+\b")   # « the widget log is ADR-031, not ADR-029 »
 LOG_NAMES = re.compile(r"(?i)^(changelog|decisions|journal|history)([._-].*)?\.(md|txt|ya?ml)$")
 GENERATED = re.compile(r"(?i)(^|/)(_generated_[^/]*|[^/]*\.lock(\.json)?|[^/]*-lock\.(json|ya?ml)|features\.md|"
                        r"agents\.md|[^/]*_graph\.md|decision_queue\.md)$")
@@ -152,7 +155,8 @@ class Retro:
     stale: dict[str, list[dict]] = field(default_factory=dict)  # priority -> [{id, title, age}]
     decided: list[dict] = field(default_factory=list)           # {ddr, answered, items}
     before: dict | None = None                                  # the wave before's summary, same measure
-    crossed: list[dict] = field(default_factory=list)           # {key, value, means, lessons, seen}
+    crossed: list[dict] = field(default_factory=list)           # {key, value, means, lessons, seen, already}
+    unknown: list[str] = field(default_factory=list)            # "<lesson>: <key>": a retro_check key of no threshold
 
     @property
     def summary(self) -> dict:
@@ -171,7 +175,7 @@ class Retro:
                 "hot": self.hot(), "monoliths": monoliths(self.prs), "renumbers": self.renumbers,
                 "changelog_rounds": changelog_rounds(self.prs), "surfaces": self.surfaces,
                 "surface_totals": surface_totals(self.surfaces), "stale": self.stale, "decided": self.decided,
-                "crossed": self.crossed}
+                "crossed": self.crossed, "unknown_checks": self.unknown}
 
 
 def _day(text) -> str:
@@ -188,7 +192,7 @@ def _check_day(text: str, flag: str) -> str:
 
 def window(plan: waves.Plan, wid: str, today: str, since: str = "", until: str = "") -> tuple[str, str, str]:
     """(since, until, the wave before): the days the wave ``wid`` spans, ``until`` exclusive."""
-    order = plan.waves
+    order = plan.live   # a dropped wave was never closed: the wave after it counts from the one before it
     before = order[order.index(wid) - 1] if wid in order and order.index(wid) > 0 else ""
     start = _check_day(since, "--since") if since else _day((plan.nodes.get(before) or {}).get("props", {}).get(
         "reached") if before else "")
@@ -209,15 +213,46 @@ def _first_parents(repo: Path, end: str) -> set[str]:
     return set(_git(repo, "rev-list", "--first-parent", end).split())
 
 
-def _rounds(repo: Path, base: str, tip: str, line: set[str]) -> list[Round]:
-    """The merges of the default branch into a PR's branch (``base..tip``), each with the files it resolved."""
+def _no_drivers(repo: Path) -> list[str]:
+    """``-c merge.<name>.driver=false`` for each merge driver the repo's config names: the replay merges as plain git
+    does, so a file a driver resolves on its own still counts as a conflict (the driver resolves it locally; a
+    hosted merge that does not run it marks the PR conflicting)."""
+    try:
+        rows = _git(repo, "config", "--get-regexp", r"^merge\..*\.driver$").splitlines()
+    except CloseError:   # none configured: git config exits 1
+        return []
+    return [x for row in rows if row.split() for x in ("-c", f"{row.split()[0]}=false")]
+
+
+def conflicts(repo: Path, ours: str, theirs: str, drivers: list[str] | None = None) -> list[str] | None:
+    """The files a merge of ``theirs`` into ``ours`` leaves conflicted, as plain git merges them (``git merge-tree
+    --write-tree``, git 2.38 or later); None when this git cannot tell (an older git)."""
+    cmd = ["git", "-C", str(repo), *(drivers or []), "merge-tree", "--write-tree", "--name-only", "--no-messages",
+           ours, theirs]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode not in (0, 1):   # 1: conflicts; anything else: this git has no --write-tree, or it failed
+        return None
+    return sorted(dict.fromkeys(x for x in r.stdout.splitlines()[1:] if x.strip()))
+
+
+def _rounds(repo: Path, base: str, tip: str, line: set[str], drivers: list[str] | None = None) -> list[Round]:
+    """The merges of the default branch into a PR's branch (``base..tip``), each with the files it resolved: those
+    the merge of its parents leaves conflicted (:func:`conflicts`; a file git merged alone is not one), else, with a
+    git too old to tell, those ``git diff-tree --cc`` lists."""
     out = []
     for row in _git(repo, "rev-list", "--reverse", "--merges", "--parents", f"{base}..{tip}").splitlines():
         shas = row.split()
         if len(shas) < 3 or not any(p in line for p in shas[2:]):
             continue   # a merge of another branch, not of the default one
-        files = [f for f in _git(repo, "diff-tree", "--cc", "--no-commit-id", "--name-only", "-r",
-                                 shas[0]).splitlines() if f.strip()]
+        main = next(p for p in shas[2:] if p in line)
+        files = conflicts(repo, shas[1], main, drivers)
+        if files is None:
+            files = [f for f in _git(repo, "diff-tree", "--cc", "--no-commit-id", "--name-only", "-r",
+                                     shas[0]).splitlines() if f.strip()]
         out.append(Round(shas[0], files))
     return out
 
@@ -229,6 +264,7 @@ def read_repo(repo: Path, name: str, since: str, until: str) -> tuple[list[PR], 
     log = _git(repo, "log", "--first-parent", "--reverse", "--diff-merges=first-parent", "--no-renames",
                "--name-status", f"--format={END}%H{SEP}%P{SEP}%cs{SEP}%B{SEP}", *span, end)
     line = _first_parents(repo, end)
+    drivers = _no_drivers(repo)
     prs = []
     for record in log.split(END):
         if record.count(SEP) < 4:
@@ -242,7 +278,7 @@ def read_repo(repo: Path, name: str, since: str, until: str) -> tuple[list[PR], 
         item = PR(name, pr[0], pr[1], sha.strip(), day, sorted({p for _, p in rows}),
                   [p for s, p in rows if s == "A" and closemerged.is_fragment(p)], squash=len(ps) < 2)
         if len(ps) >= 2:
-            item.rounds = _rounds(repo, ps[0], ps[1], line)
+            item.rounds = _rounds(repo, ps[0], ps[1], line, drivers)
         prs.append(item)
     renumbers = []
     for record in _git(repo, "log", "--no-merges", f"--format={END}%H{SEP}%B", *span, end).split(END):
@@ -406,16 +442,20 @@ def _crossings(r: Retro) -> list[tuple[str, str]]:
     return out
 
 
-def watching(store: Path) -> dict[str, list[str]]:
-    """Threshold key -> the lessons of the store that watch it (props.retro_check), archived ones left out."""
+def watching(store: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """(threshold key -> the lessons of the store that watch it (props.retro_check), archived ones left out; the
+    ``<lesson>: <key>`` pairs whose key is no threshold of :data:`THRESHOLDS`)."""
     out: dict[str, list[str]] = defaultdict(list)
+    unknown = []
     for n in resume.Store.load(store).of_type(lessons.LESSON):
         if n.get("status") == "archived":
             continue
         for key in str((n.get("props") or {}).get("retro_check") or "").split(","):
-            if key.strip():
+            if key.strip() in THRESHOLDS:
                 out[key.strip()].append(n["id"])
-    return out
+            elif key.strip():
+                unknown.append(f"{n['id']}: {key.strip()}")
+    return out, unknown
 
 
 def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | None = None, since: str = "",
@@ -423,6 +463,9 @@ def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | Non
     """The retro of the wave ``ref`` (its id or release) over ``repos`` ((name, checkout)); ``seen`` marks the
     lessons of each threshold crossed seen again."""
     today = today or date.today().isoformat()
+    if seen and (since or until):
+        raise RetroError("--seen counts a lesson against the wave: not with --since or --until (a window of your "
+                         "own is not the wave's)")
     plan = waves.load(store, root)
     wid = plan.resolve(ref)
     if not wid:
@@ -449,7 +492,7 @@ def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | Non
     out.surfaces = surfaces(store, out.prs)
     out.stale = stale_items(plan, end)
     out.decided = decided_not_applied(root, plan, end)
-    watch = watching(store)
+    watch, out.unknown = watching(store)
     st = resume.Store.load(store)
     done = {e["from"] for e in st.edges if e.get("to") == wid and e.get("type") == lessons.LEARNED}
     for key, value in _crossings(out):
@@ -527,4 +570,5 @@ def render(r: Retro, every: bool = False) -> list[str]:
         lines.append(f"threshold crossed: {c['key']} ({c['value']}): {c['means']}; {tail}")
     if not r.crossed:
         lines.append("no threshold crossed")
+    lines += [f"unknown retro_check: {x} (no such threshold: {', '.join(THRESHOLDS)})" for x in r.unknown]
     return lines
