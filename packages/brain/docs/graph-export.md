@@ -1,4 +1,4 @@
-# Graph export: a store as one JSON-LD document
+# Graph export: a store as one JSON-LD document, or one lens document
 
 `brain graph export --format jsonld` (`brain.jsonld`, wi-brain-graph-export-jsonld) writes a graph store as one
 JSON-LD 1.1 document, the format `brain-graph-jsonld` v 1 ([formats.md](formats.md#the-formats)). It is the first
@@ -8,7 +8,13 @@ network, nothing fetched.
 
 ```text
 brain graph export --format jsonld [--store S] [--select TERM...] [--hops N] [--out FILE] [--ceiling public|private]
+brain graph export --format lens [--ttl-hours H] [the same options]
+brain graph export --to ADAPTER [--ttl-hours H] [the same options]
 ```
+
+`--format lens` writes the lens document a graph gateway serves ([« The lens document »](#the-lens-document)); `--to
+ADAPTER` exports through a declared export adapter ([« Through an adapter »](#through-an-adapter)). The options
+below, the class ceiling and the selection are the same for both formats.
 
 - `--store S`: the graph store (default: the project's first store; `brain --store S graph export` too). `--project P`
   names the project, before or after the subcommand.
@@ -100,12 +106,110 @@ tests check, on the frozen store of the last release). A document of another for
 - **Edge props** (the decision premises' `kind`, `holds`, `when`): left out, counted. A later `v` may carry them
   (JSON-LD-star's `@annotation` once it is a standard, or reification), as an addition.
 - **Import**: the document is an export; a store is never written from one.
-- **Other targets** (LadybugDB, Neo4j CSV, the A1 gateway): the later slices, each its own `--format` or `--to`,
-  each declared in the tier registry as a graph adapter.
+- **Other targets** (LadybugDB, Neo4j CSV): the later slices, each its own `--format` or `--to`, each declared in the
+  tier registry as a graph adapter. A graph gateway reads the lens document (below).
+
+## The lens document
+
+`brain graph export --format lens` (`brain.lensgraph`, wi-brain-graph-export-a1) writes the store as one JSON document
+in the shape a graph gateway serves to its viewers and agents, the one GitNexus' web view reads from `/api/graph`:
+`{lens, nodes, relationships, meta}`, the format `brain-graph-lens` v 1. A gateway reads the file as one more lens,
+as it is: it neither copies the store nor learns its YAML, and the store stays the truth.
+
+```json
+{
+  "lens": {"name": "notes/graph", "backend": "brain", "schema_type": "domain"},
+  "nodes": [
+    {"id": "wi-export", "label": "CodeElement",
+     "properties": {"name": "Export the graph", "domainType": "WorkItem", "community": "WorkItem",
+                    "status": "todo", "priority": "P2", "links": "[\"a\", \"b\"]"}},
+    {"id": "wi-parent", "label": "CodeElement",
+     "properties": {"name": "A step of another store", "domainType": "WorkItem", "community": "WorkItem",
+                    "status": "doing", "foreign": true, "store": "parent:notes/graph"}}
+  ],
+  "relationships": [
+    {"id": "wi-export->wi-parent:depends_on", "sourceId": "wi-export", "targetId": "wi-parent",
+     "type": "depends_on", "confidence": 1.0, "reason": "an edge of the store"}
+  ],
+  "meta": {
+    "format": "brain-graph-lens", "v": 1, "engine": "0.10.1", "project": "brain", "store": "notes/graph",
+    "class": "private", "select": [], "hops": 0, "node_count": 2, "edge_count": 1, "foreign_nodes": 1,
+    "truncated": false, "edge_props_left_out": 0, "edges_outside": 0,
+    "freshness": {"source": "content", "generated_at": "2026-12-10T14:00:00Z", "source_commit": "64b0f796",
+                  "source_mtime": "2026-12-10T13:39:48Z", "uncommitted": false, "ttl_hours": 24,
+                  "age_hours": 0.34, "stale": null,
+                  "reason": "a snapshot: its age is now minus generated_at, read at read time; ..."}
+  }
+}
+```
+
+- **A node** `{id, label, properties}`: `id` the node's own id (the adapter's `key`; the target never gives one
+  back), `label` `CodeElement` (the gateway's one node label: a viewer colours by `domainType`). `properties`:
+  `name` (the title, else the id), `domainType` and `community` (the type), `filePath` (the anchor), `status`,
+  `level`, `repo`, then each prop under its key: a text, a number or a boolean as it is, any other value (a list, a
+  mapping) its JSON text, a date its ISO text. A prop named like one of these (or starting with `prop_`) is written
+  `prop_<key>`. A field or prop with no value (null, an empty text) is left out, never an invented `""` a viewer would
+  colour as a value.
+- **Another store's node** an edge of the store names is a node too, `foreign: true` with its store's label (its
+  type, title and status as that store gives them), so no relationship points at nothing. Its class is held to the
+  same ceiling as the store's (« The class ceiling »).
+- **A relationship** `{id, sourceId, targetId, type, confidence, reason}` per edge of the store's files: two of one
+  pair are both kept, the second id numbered `#2`; `confidence` 1.0 (an edge of the store is a fact, not a guess).
+  An edge's props are left out, counted (`meta.edge_props_left_out`, said on stderr). An edge of a selected node
+  whose other end `--select` left out is left out too, counted (`meta.edges_outside`).
+- **meta**: the format and its `v` (a reader checks both first), the engine, project, store and class, the
+  selection, the counts, `truncated` false, and `freshness`.
+- **Deterministic** but for `meta.freshness.generated_at` and `age_hours`: UTF-8, two spaces of indent, a final
+  newline; nodes by id, relationships in the files' order.
+
+### Its freshness
+
+The store declares its own age in `meta.freshness`, so a gateway never reads it from the file's mtime (a copy, a
+container image or a checkout gives the file a new mtime without changing its content):
+
+- `source` `content`: the age is the document's, not the file's;
+- `generated_at`: when the export ran (UTC, ISO 8601);
+- `source_commit`, `source_mtime`: the last commit that touched the store's files and its time; null outside git;
+- `uncommitted`: whether one of those files has changes no commit holds (then the content is newer than
+  `source_mtime`);
+- `ttl_hours`: the owner's declared refresh (`--ttl-hours`, else null);
+- `age_hours`: the content's age when the file was written (`generated_at` minus `source_mtime`);
+- `stale`: null. A snapshot's staleness is decided at read time (now minus `generated_at`, against `ttl_hours`),
+  never frozen into the file as a green that turns false; `reason` says so.
+
+`brain.lensgraph.read` turns a document back into its meta, the store's own nodes and the edges (the round trip the
+tests check, on the frozen store of the last release). A document of another format, or of a higher `v`, is refused.
+
+## Through an adapter
+
+`brain graph export --to ADAPTER` exports through a declared export adapter (`tiers.yaml` `adapters`, the engine's:
+`jsonld`, `lens`; `config.json` `knowledge.adapters`, the owner's; [tiers.md](tiers.md#graph-adapters)):
+
+- its `format` picks the writer (`brain-graph-jsonld` v 1 or `brain-graph-lens` v 1); `--format`, if given, must
+  agree;
+- the ceiling is the stricter of `--ceiling` and its `class_ceiling` (never above `private`, whatever it declares);
+- the file goes to `--out`, else, when its `state` is `adapters/<id>`, to
+  `$BRAIN_HOME/adapters/<id>/<project>--<store>.json` (`.jsonld` for JSON-LD), the store's label made a file name.
+
+It exits 1, writing nothing, on an adapter no registry declares, a declaration `brain check` refuses, a direction
+other than `export`, a `planned` adapter, a format this engine does not write, or `state: none` without `--out`.
+An owner's declaration for a gateway on this machine:
+
+```json
+"knowledge": {"adapters": {"hub": {
+  "genre": "graph", "title": "the Brain as one lens of a hub's graph gateway", "direction": "export",
+  "exit": "machine", "source": "graph", "key": "id", "owns": [], "select": {}, "class_ceiling": "private",
+  "state": "adapters/hub", "format": {"id": "brain-graph-lens", "v": 1},
+  "command": "brain graph export --to hub --ttl-hours 24", "class": "extra", "profile": "custom",
+  "provides": ["the hub's view of the Brain"], "requires": [], "resources": {},
+  "fallback": "the hub shows no Brain lens; the store's own files stay the truth"}}}
+```
 
 ## Its declaration
 
 The export is the first graph adapter (wi-brain-graph-adapters): `tiers.yaml` declares it as `jsonld` (an export,
 exit `machine`, ceiling `private`, the format `brain-graph-jsonld` v 1, profile lite, no requirement), checked by
 `brain check` and reported by `brain health jsonld` ([tiers.md](tiers.md#graph-adapters)). A test holds the
-declaration to the code: its ceiling is the export's highest, its format and `v` the module's.
+declaration to the code: its ceiling is the export's highest, its format and `v` the module's. The lens document is
+declared beside it as `lens` (the same keys, the format `brain-graph-lens` v 1), held to `brain.lensgraph` the same
+way.
