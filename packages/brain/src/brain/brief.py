@@ -16,8 +16,8 @@ The brief holds, in this order:
 - while config.json ``usage.guard.wave_quota`` is set (wi-brain-wave-quota-gate), how many streams fit now: the
   coordinator's live streams under ``max_streams``, and the streams at this item's estimate that keep the week's
   forecast at its reset under ``ask_over_pct`` (brain.wavegate.room, what the governor checks at the start);
-- the coordinator's app session id (``--coordinator``, else :func:`default_coordinator`: the parent of a session
-  another one started when the item is its own task, as when a lot refreshes its brief; otherwise
+- the coordinator's app session id (``--coordinator``, else :func:`default_coordinator`: the live parent of a lot
+  that briefs its own task and started no session itself, as when it refreshes its brief; otherwise
   ``$CLAUDE_CODE_HOST_SESSION_ID``, the session that runs ``brain brief`` and so coordinates the new lot;
   wi-brain-brief-self-coordinator), with the line that tells the sub-session to sign with its own id, read by
   ``brain sessions self`` (wi-brain-brief-own-id), and the shared notes folder (``--notes``, else the desktop app's
@@ -252,26 +252,28 @@ def _find(p: projects.Project, nid: str) -> tuple[resume.Store, dict, Path]:
 # --- the session ---------------------------------------------------------------------------------------------
 
 def default_coordinator(nid: str, env=None) -> tuple[str, str]:
-    """The coordinator a brief names without ``--coordinator`` (wi-brain-brief-self-coordinator): (its app id, why
-    none when ''). A session another one started that briefs its own task (an item its first prompt names, as when a
-    lot refreshes its brief) reports to its parent (brain.sessions.parent_of), never to itself: the parent's id, or
-    none when the parent is not known on this machine. Otherwise the session that runs ``brain brief`` coordinates
-    the new lot: its own id (``$CLAUDE_CODE_HOST_SESSION_ID``)."""
+    """The coordinator a brief names without ``--coordinator`` (wi-brain-brief-self-coordinator): (its app id, a
+    warning or ''). A lot that briefs its own task (``nid`` is the item its task is about, brain.usage.task_item, as
+    when it refreshes its brief) and started no session itself reports to its live parent (brain.sessions.parent_of):
+    the parent's id. Every other case names the session that runs ``brain brief`` (``$CLAUDE_CODE_HOST_SESSION_ID``),
+    as it coordinates the new lot: a coordinator, a relay that started sessions, a hand-over's successor (detached, or
+    its predecessor ended), a brief of another item. When a session another one started briefs its own task and no
+    live parent is known here, its own id comes with a warning that says why and asks for ``--coordinator``."""
     env = os.environ if env is None else env
     own = str(env.get("CLAUDE_CODE_HOST_SESSION_ID") or "")
     from . import sessions
     try:
         parent = sessions.parent_of(env)
     except Exception as exc:  # noqa: BLE001 - an unreadable ledger leaves the parent unknown, never stops a brief
-        parent = {"id": "", "items": [], "child": str(env.get(sessions.CHILD_ENV) or "").strip() not in ("", "0"),
-                  "error": f"{type(exc).__name__}: {_short(exc, 80)}"}
-    own_task = nid in parent["items"]
-    if parent["id"] and own_task:
+        return own, (f"the coordinator is this session's own id: its parent could not be read "
+                     f"({type(exc).__name__}: {_short(exc, 80)}); a lot refreshing its brief passes --coordinator")
+    own_task = not parent["kids"] and nid == parent["task"]
+    if own_task and parent["id"]:
         return parent["id"], ""
-    if not parent["id"] and parent["child"] and (own_task or not parent["items"]):
-        read = f" ({parent['error']})" if parent.get("error") else ""
-        return "", (f"no coordinator id: this session was started by another one and its parent is not known "
-                    f"here{read}: pass --coordinator (the local_ id its task names), never this session's own")
+    if own_task and parent["child"]:
+        return own, (f"the coordinator is this session's own id: it was started by another one and no live parent "
+                     f"is known here ({parent['why']}); a lot refreshing its brief passes --coordinator (the local_ "
+                     "id its task names)")
     return own, ""
 
 
@@ -401,12 +403,12 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
     cls = classes[task_class]
     budget = budget or cls.get("budget") or CEILING
     warnings += budget_warnings(budget, opts)
-    why = ""
     if not coordinator:
         coordinator, why = default_coordinator(nid)
+        if why:
+            warnings.append(why)
     if not coordinator:
-        warnings.append(why or "no coordinator id: pass --coordinator (the app's local_ id of the session that "
-                               "reviews)")
+        warnings.append("no coordinator id: pass --coordinator (the app's local_ id of the session that reviews)")
     notes = notes or notes_folder(coordinator)
     from . import collisions
     rep = collisions_report if collisions_report is not None else collisions.report([p], frontier=True)

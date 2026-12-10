@@ -387,8 +387,11 @@ writes the brief a coordinator hands to a sub-session, so that it edits only wha
   verifiers and skeptics; every other role on the session's model; null drops a role), the `model` an Agent call or a
   workflow agent passes, and what `brain usage --by role` counts the agents against;
 - the cost estimate of `brain cost estimate`;
-- the coordinator's app session id (`--coordinator`, else `$CLAUDE_CODE_HOST_SESSION_ID`, the session that runs the
-  command), which also tells the sub-session to sign its reports with its own id, read by `brain sessions self`, and
+- the coordinator's app session id (`--coordinator`; else, for a lot that briefs its own task, the item its task is
+  about, and started no session itself, its live parent as `brain sessions self --parent` reads it; else
+  `$CLAUDE_CODE_HOST_SESSION_ID`, the session that runs the command and so coordinates the new lot, with a warning
+  when it is a lot whose live parent is not known on the machine), which also tells the sub-session to sign its
+  reports with its own id, read by `brain sessions self`, and
   the shared notes folder (`--notes`, else the desktop app's folder for that session when it exists);
 - the item's subgraph (every edge in and out, the other node's type, status, title and anchor);
 - its line of `brain collisions`;

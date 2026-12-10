@@ -808,7 +808,10 @@ def test_sessions_self_refuses_an_id_inherited_from_another_sessions_shell(app, 
 
 # --- the parent: the coordinator a child reports to (wi-brain-brief-self-coordinator) ---
 
-TASK = "You are the lot for wi-brain-x (P2). Report to your coordinator."
+TASK = "You are the lot for wi-brain-x (P2); its neighbours are wi-brain-y and wi-brain-z.\n\nRead your brief first."
+LOT_BG = "Background (from the session that started this one):\nThe wave holds wi-brain-w.\n\nTask:\n"
+HANDOVER = "You are coordinator-c2, taking over from the first coordinator.\n\n1. The lots in flight: wi-brain-x."
+G_CLI = "dddddddd-0000-4000-8000-000000000004"
 
 
 def _env(host, sid, child=True):
@@ -816,66 +819,124 @@ def _env(host, sid, child=True):
     return {**env, sessions.CHILD_ENV: "1"} if child else env
 
 
-def _linux_family(brain_home, tmp_path):
-    """svc-03's case: a Linux host the desktop app drives has no app file, its SessionStart events name no parent,
-    and the token ledger was last written before the child started; only the transcripts tell the family."""
-    _transcript(tmp_path, M_CLI, _prompt("Coordinate."), _asst("m1", 100_000, _call("s1", prompt=TASK)))
-    _transcript(tmp_path, C_CLI, _prompt(SIDE + TASK))
+def _remote_family(brain_home, tmp_path, task=TASK, ended=False):
+    """A Linux host the desktop app drives remotely: no app file, SessionStart events that name no parent, and a
+    token ledger last written before the child started; only the transcripts tell the family (the brief hash).
+    ``ended``: the master's SessionEnd is in the ledger (archived, as a hand-over's predecessor)."""
+    _transcript(tmp_path, M_CLI, _prompt("Coordinate."), _asst("m1", 100_000, _call("s1", prompt=task)))
+    _transcript(tmp_path, C_CLI, _prompt(LOT_BG + task))
     _events(brain_home, {"at": _iso_ago(600), "event": "session_start", "session_id": M_CLI, "host_id": MASTER},
             {"at": _iso_ago(60), "event": "session_start", "session_id": C_CLI, "host_id": CHILD})
+    if ended:
+        _events(brain_home, {"at": _iso_ago(30), "event": "session_end", "session_id": M_CLI, "reason": "other"})
 
 
-def test_parent_of_reads_the_apps_file_and_a_detached_session_has_none(app, brain_home):
+def test_task_item_is_the_first_id_on_the_tasks_first_line():
+    """Review of #422, finding 4: the item a task is about, never one the background or the rest of the task cites."""
+    from brain import usage
+    assert usage.task_item(LOT_BG + TASK) == "wi-brain-x"
+    assert usage.task_item("\n\nFix ms-brain-y now, then wi-brain-z.") == "ms-brain-y"
+    assert usage.task_item(LOT_BG + HANDOVER) == "" and usage.task_item("") == ""
+
+
+def test_parent_of_reads_the_apps_file_and_never_a_detached_or_archived_parent(app, brain_home):
+    """Review of #422, findings 1 and 2: a hand-over's successor (detached) and a session whose parent the app
+    archived have no parent; a coordinator counts its children."""
+    from brain import brief
     _family(app)
-    assert sessions.parent_of(_env(CHILD, C_CLI)) == {"id": MASTER, "source": "app", "items": [], "child": True}
-    assert sessions.parent_of(_env(MASTER, M_CLI, child=False))["id"] == ""
+    assert sessions.parent_of(_env(CHILD, C_CLI)) == {"id": MASTER, "source": "app", "task": "", "child": True,
+                                                      "kids": 0, "why": ""}
+    master = sessions.parent_of(_env(MASTER, M_CLI, child=False))
+    assert master["id"] == "" and master["kids"] == 2 and "no source names its parent" in master["why"]
     app(CHILD, C_CLI, parent=MASTER, name="f1-tree", detached=True)   # a hand-over's successor, detached
-    assert sessions.parent_of(_env(CHILD, C_CLI))["id"] == ""
+    p = sessions.parent_of(_env(CHILD, C_CLI))
+    assert p["id"] == "" and "detached" in p["why"]
+    assert brief.default_coordinator("wi-brain-x", _env(CHILD, C_CLI)) == (CHILD, "")   # finding 2: itself
+    app(CHILD, C_CLI, parent=MASTER, name="f1-tree")
+    app(MASTER, M_CLI, archived=True)
+    p = sessions.parent_of(_env(CHILD, C_CLI))
+    assert p["id"] == "" and "archived or ended" in p["why"]
 
 
 def test_parent_of_reads_the_brief_hash_without_the_apps_files(brain_home, tmp_path):
     """The transcripts written since the child started are read again, in memory: the parent's start_session call
     and the child's first prompt share the brief hash; the token ledger is never written."""
     from brain import usage
-    _linux_family(brain_home, tmp_path)
-    assert sessions.parent_of(_env(CHILD, C_CLI)) == {"id": MASTER, "source": "briefs", "items": ["wi-brain-x"],
-                                                      "child": True}
+    _remote_family(brain_home, tmp_path)
+    assert sessions.parent_of(_env(CHILD, C_CLI)) == {"id": MASTER, "source": "briefs", "task": "wi-brain-x",
+                                                      "child": True, "kids": 0, "why": ""}
     assert not usage.ledger_file().exists()
-    assert sessions.parent_of(_env(MASTER, M_CLI, child=False))["id"] == ""
+    master = sessions.parent_of(_env(MASTER, M_CLI, child=False))
+    assert master["id"] == "" and master["kids"] == 1
 
 
-def test_a_brief_of_a_childs_own_task_names_its_parent_never_itself(brain_home, tmp_path, monkeypatch):
-    """The report seen on 2026-11-23: a child that refreshed its brief named itself as the coordinator. A child's
-    brief of its own task names its parent; of another item, itself (it coordinates that new lot); with its parent
-    unknown here, nobody, with the reason, never its own id."""
+def test_a_lots_brief_of_its_own_task_names_its_live_parent(brain_home, tmp_path, monkeypatch):
+    """The report seen on 2026-11-23: a lot that refreshed its brief named itself as the coordinator. Its brief of
+    its own task names its live parent; of an item its prompt only cites (the background's, a neighbour), itself
+    (finding 4); the master's brief, the master."""
     from brain import brief
-    _linux_family(brain_home, tmp_path)
+    _remote_family(brain_home, tmp_path)
     child = _env(CHILD, C_CLI)
     assert brief.default_coordinator("wi-brain-x", child) == (MASTER, "")
-    assert brief.default_coordinator("wi-brain-other", child) == (CHILD, "")
+    for cited in ("wi-brain-w", "wi-brain-y", "wi-brain-other"):
+        assert brief.default_coordinator(cited, child) == (CHILD, ""), cited
     assert brief.default_coordinator("wi-brain-x", _env(MASTER, M_CLI, child=False)) == (MASTER, "")
-    stranger = _env(OTHER, O_CLI)   # a child whose parent no source knows on this machine
-    who, why = brief.default_coordinator("wi-brain-x", stranger)
-    assert who == "" and "its parent is not known here" in why and "never this session's own" in why
-    assert brief.default_coordinator("wi-brain-x", _env(OTHER, O_CLI, child=False)) == (OTHER, "")
 
     def broken(env=None, now=None):
         raise OSError("ledger unreadable")
     monkeypatch.setattr(sessions, "parent_of", broken)
     who, why = brief.default_coordinator("wi-brain-x", child)
-    assert who == "" and "OSError: ledger unreadable" in why
+    assert who == CHILD and "OSError: ledger unreadable" in why
+
+
+def test_a_successor_never_names_its_ended_predecessor(brain_home, tmp_path):
+    """Review of #422, finding 1, without the app's files (no detaching seen): the predecessor's SessionEnd makes the
+    link dead, so the brief names the session itself, with the reason; a hand-over's task names no item of its own,
+    so even with its predecessor live, its briefs name itself."""
+    from brain import brief
+    _remote_family(brain_home, tmp_path, ended=True)
+    child = _env(CHILD, C_CLI)
+    p = sessions.parent_of(child)
+    assert p["id"] == "" and "archived or ended" in p["why"]
+    who, why = brief.default_coordinator("wi-brain-x", child)
+    assert who == CHILD and "no live parent is known here" in why and "--coordinator" in why
+
+
+def test_a_successor_with_a_live_predecessor_names_itself(brain_home, tmp_path):
+    from brain import brief
+    _remote_family(brain_home, tmp_path, task=HANDOVER)
+    child = _env(CHILD, C_CLI)
+    assert sessions.parent_of(child)["id"] == MASTER and sessions.parent_of(child)["task"] == ""
+    assert brief.default_coordinator("wi-brain-x", child) == (CHILD, "")
+
+
+def test_a_relay_coordinator_names_itself_for_its_lots(brain_home, tmp_path):
+    """Review of #422, finding 3: a relay (started by the master, it started a lot) briefs the item its own task
+    names for its lot: it coordinates that lot, so the brief names the relay, not the master."""
+    from brain import brief
+    lot = "You are the lot for wi-brain-x (P2)."
+    _remote_family(brain_home, tmp_path, task="Coordinate wi-brain-x's wave.")
+    _transcript(tmp_path, C_CLI, _asst("c1", 50_000, _call("s2", prompt=lot)))
+    _transcript(tmp_path, G_CLI, _prompt(SIDE + lot))
+    _events(brain_home, {"at": _iso_ago(20), "event": "session_start", "session_id": G_CLI, "host_id": GHOST})
+    relay = _env(CHILD, C_CLI)
+    p = sessions.parent_of(relay)
+    assert p["id"] == MASTER and p["task"] == "wi-brain-x" and p["kids"] == 1
+    assert brief.default_coordinator("wi-brain-x", relay) == (CHILD, "")
+    assert brief.default_coordinator("wi-brain-x", _env(GHOST, G_CLI)) == (CHILD, "")   # the lot: the relay
 
 
 def test_sessions_self_parent_prints_the_coordinators_id(brain_home, tmp_path, monkeypatch, capsys):
-    _linux_family(brain_home, tmp_path)
+    _remote_family(brain_home, tmp_path)
     for k, v in _env(CHILD, C_CLI).items():
         monkeypatch.setenv(k, v)
     assert cli.main(["sessions", "self", "--parent"]) == 0 and capsys.readouterr().out.strip() == MASTER
     assert cli.main(["sessions", "self"]) == 0 and capsys.readouterr().out.strip() == CHILD   # its own, to sign
     assert cli.main(["sessions", "self", "--parent", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"parent": MASTER, "source": "briefs", "child": True}
+    assert json.loads(capsys.readouterr().out) == {"parent": MASTER, "source": "briefs", "child": True,
+                                                   "task": "wi-brain-x", "why": ""}
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", O_CLI)
     monkeypatch.setenv(sessions.HOST_ENV, OTHER)
     assert cli.main(["sessions", "self", "--parent"]) == 1
     out = capsys.readouterr()
-    assert out.out == "" and "the app says another session started this one, but no parent is known" in out.err
+    assert out.out == "" and "the app says another session started this one, but no live parent is known" in out.err

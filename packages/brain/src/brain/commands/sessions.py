@@ -25,30 +25,32 @@ USAGE = """\
                         signed with;
                         exit 1 outside an app session, on a malformed id, or on an id inherited from another
                         session's shell (a claude started there): the app's get_session self tells it then;
-                        --parent: the app id of the session that started this one, the coordinator its reports go
-                        to (the app's file, the SessionStart event, else the brief hash with the transcripts written
-                        since this session started read again; wi-brain-brief-self-coordinator), exit 1 when none
-                        is known here
+                        --parent: the app id of the live session that started this one, the coordinator its reports
+                        go to (the app's file, the SessionStart event, else the brief hash with the transcripts
+                        written since this session started read again; none when detached or when the parent is
+                        archived or ended; wi-brain-brief-self-coordinator), exit 1 with the reason when none is
+                        known here
 """
 NO_PROJECT = {"sessions"}   # its parsers that take no --project after them
 
 
 def cmd_parent(as_json: bool) -> int:
-    """brain sessions self --parent: the app id of the session that started this one, the coordinator its reports go
-    to (brain.sessions.parent_of, wi-brain-brief-self-coordinator); exit 1 when none is known here."""
+    """brain sessions self --parent: the app id of the live session that started this one, the coordinator its reports
+    go to (brain.sessions.parent_of, wi-brain-brief-self-coordinator); exit 1 with the reason when none is known."""
     import json
     import sys
 
     from .. import sessions
     p = sessions.parent_of()
     if as_json:
-        print(json.dumps({"parent": p["id"], "source": p["source"], "child": p["child"]}))
+        print(json.dumps({"parent": p["id"], "source": p["source"], "child": p["child"], "task": p["task"],
+                          "why": p["why"]}))
     elif p["id"]:
         print(p["id"])
     if not p["id"]:
         said = "the app says another session started this one, but " if p["child"] else ""
-        print(f"brain sessions self --parent: {said}no parent is known here (the app's file, the SessionStart event, "
-              "the brief hash): the coordinator's id is in the task that started this session", file=sys.stderr)
+        print(f"brain sessions self --parent: {said}no live parent is known here: {p['why']}; the coordinator's id "
+              "is in the task that started this session", file=sys.stderr)
         return 1
     return 0
 

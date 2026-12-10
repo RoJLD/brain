@@ -116,6 +116,44 @@ def brief_key(text: str) -> str:
     return hashlib.sha1(_norm(t)[:200].encode("utf-8")).hexdigest()[:16]
 
 
+def task_item(text: str) -> str:
+    """The item a session's task is about: the first ``wi-``/``ms-``/``spec-`` id on the first non-blank line of its
+    task (after ``Task:`` in a sub-session's prompt), as a lot's « You are the lot for wi-x »; '' when that line names
+    none, as a hand-over's « you are coordinator-s3m, taking over from … ». Never an id the background or the rest of
+    the task cites (its subgraph's neighbours, the items in flight; wi-brain-brief-self-coordinator)."""
+    t = str(text or "")
+    if _SIDE in t and "\nTask:" in t:
+        t = t.split("\nTask:", 1)[1]
+    line = next((x for x in t.splitlines() if x.strip()), "")
+    m = _ID_RE.search(line)
+    return m.group(0) if m else ""
+
+
+def first_prompt(path: str | Path) -> str:
+    """The first prompt of a main transcript, read as :class:`Scan` reads one (a user record's text, neither a tool
+    result nor an injected record) and only up to it; '' without one or when the file cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict) or rec.get("type") != "user" or rec.get("isMeta"):
+                    continue
+                content = (rec.get("message") or {}).get("content")
+                blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+                if any(b.get("type") == "tool_result" for b in blocks):
+                    continue
+                text = content if isinstance(content, str) else "\n".join(
+                    str(b.get("text") or "") for b in blocks if b.get("type") == "text")
+                if text.strip():
+                    return text
+    except OSError:
+        return ""
+    return ""
+
+
 def kind_of(*texts: str) -> str:
     """The kind of work a session's title, branch and brief say: spec, review, fix or build."""
     t = " ".join(texts).lower()
