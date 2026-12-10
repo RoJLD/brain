@@ -782,6 +782,31 @@ never sees that), or lifts the check with `BRAIN_GUARD_ALLOW=owner:archive-waits
 reading them refuses nothing: the archive case still bounds the call. `brain handover check` names a child's
 unanswered question (`waits`) and tells to detach it rather than archive it.
 
+### The leftovers gate
+
+Opt-in, config.json `guards.archive_leftovers: "refuse"` or `"ask"` (absent, or any other value: off; a patch release
+never newly refuses; wi-brain-lot-leftovers-harvest). After the archive gate and before the archive case,
+`archive_session` is refused (`refuse`) or put to the owner's card (`ask`), whoever calls and whatever the case, while
+a note its target wrote leaves a point to no item (`brain.guards.archive_leftovers`, `brain.leftovers`):
+
+| What is read | From |
+|---|---|
+| the target's notes | its transcript, found through its app file (`cliSessionId`): the Markdown files its `Write` calls created in a `side-session-notes` folder or in `<BRAIN_HOME>/handover`, that still exist (only the lines that also hold a `Write` call are parsed), and its hand-over note (`brain handover write`'s, which no `Write` call names). A note it only edited is another's |
+| their points | each list item or paragraph under a heading whose title starts with Left, Leftovers, Not done, Follow-up(s) or (Findings) For whoever continues, at any heading level (format `leftovers/v1`, [formats.md](formats.md)) |
+| what exists | the node ids of every registered project's stores (`projects.yaml`), read from their files' bytes, no YAML loader; a prop a point claims (`<id> props.<key>`) in its node's own lines |
+
+A point passes when it names at least one node that exists and no `wi-`, `ddr-`, `les-`, `adr-`, `feat-`, `spec-`,
+`ms-`, `wave-` or `era-` word that does not, each prop it claims set; or when it is `none`, or a `now` point ticked
+`[x]` (the coordinator handled it). Anything else is left to no item: the refusal (logged `denied`, or `asked` under
+`ask`; check `archive-leftovers`, case `leftovers`) names the first five, each by its note's name and line, and how to
+go on: file each one (`brain item add`, `brain lesson add`, `brain decision ask`) and name its id in the point, tick a
+`now` point once handled, or write `none`; `brain leftovers check --session <id>` lists them and `--draft` drafts
+the items; or the owner archives it in the app, or lifts the check with `BRAIN_GUARD_ALLOW=owner:archive-leftovers`
+(logged `overridden`). Under `ask`, the card also says what the archive case would ask (an open PR, a dirty folder,
+a blocking child). A target that wrote no note passes. An error, or a note it cannot read, refuses nothing: the
+archive case still bounds the call. An unknown id is a word of three parts at least (`spec-driven` is prose). It stays inside the hook's tool deadline (6 s): a long transcript is searched with `mmap` for the notes
+folders' names, and only those lines are parsed.
+
 The allow rules wait for the guard (`brain.permissions.GUARD_REQUIRED`, fail closed): an allow rule that lets
 `set_remote_control` or `archive_session` through (the tool, its server, a wildcard, with any specifier) is withheld on
 a machine whose PreToolUse hooks do not send that tool to the guard. With a floor lock, its managed settings alone
