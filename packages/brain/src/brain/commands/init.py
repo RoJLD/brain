@@ -12,7 +12,7 @@ USAGE_ORDER = 230   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain init [DIR] [--owner NAME] [--template NAME|DIR] [--kind person|team] [--tenant ID] [--tier lite|default]
                  [--name NAME] [--stage prototype|mvp|v1|scale] [--preset ID] [--with MODULE]...
-                 [--without MODULE]... [--catalogue FILE] [--interactive] [--examples] [--apply]
+                 [--without MODULE]... [--catalogue FILE] [--interactive] [--examples] [--public] [--apply]
                  a new personal brain from a template (generic by default; cli, local-client, service, data-pipeline
                  and research add a project profile's standards, CI, test harness, issue and ADR templates and
                  graph layers), in DIR
@@ -27,7 +27,10 @@ USAGE = """\
                  asks them. The choice is brain commands (brain profile set BASE, brain mod disable|enable ID, each
                  --apply), shown in the plan and, with --apply, run and logged in <BRAIN_HOME>/ledger/setup-*.jsonl.
                  --examples: for a person, scopes.yaml with the default spheres pro, personal and academic (the scope
-                 tree's first level; none for a team), where brain project add --parent places a project
+                 tree's first level; none for a team), where brain project add --parent places a project.
+                 --public: a brain whose own repo will be public (brain project new --floor public passes it): its
+                 files say "the owner", never the owner's name, and its schema.yaml has no owner line; config.json
+                 alone names the owner
 """
 
 
@@ -65,6 +68,9 @@ def register(sub, ctx) -> None:
     ini.add_argument("--examples", action="store_true",
                      help="for a person, scopes.yaml with the default spheres (pro, personal, academic); none for a "
                           "team")
+    ini.add_argument("--public", action="store_true",
+                     help="a brain whose own repo will be public: its files say \"the owner\", never the owner's name, "
+                          "and its schema.yaml has no owner line (config.json alone names the owner)")
     ini.add_argument("--apply", action="store_true", help="write it (default: the plan)")
 
 

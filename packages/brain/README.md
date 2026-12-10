@@ -50,7 +50,8 @@ What it does, every command reading files and git, never a model:
   workflow; a command a session types into the owner's Terminal panel, `run_in_terminal`, meets the same shell
   guards), which `brain render --target claude` copies into the owner's own plugin;
 - **publishing**: `brain check --public` refuses anything private (the owner's denied terms, secrets, personal data
-  shapes, data files, the personal graph's decision ids and titles and the other projects' ids) before a push to a public repo, and its guard holds the push until the check is green under the same engine version,
+  shapes, data files, the personal graph's decision ids and titles and the other projects' ids; a public brain's own
+  decisions, in a store pushed with its repo, pass, as does a denied term inside a longer public name) before a push to a public repo, and its guard holds the push until the check is green under the same engine version,
   deny rules and gitleaks as now. After an upgrade, `brain update` and the installer's `-Apply` re-check the
   registry's public checkouts with the new engine (`brain check --public --refresh`), so each one's HEAD is stamped
   again; a checkout with uncommitted work is skipped and named, and another local branch still asks its own check.
@@ -959,6 +960,7 @@ without the personal sphere's foreign nodes.
 brain init ~/my-brain --owner "Your name"            # the plan
 brain init ~/my-brain --owner "Your name" --apply    # writes it; a second apply changes nothing
 brain init ~/my-brain --owner "Your name" --examples --apply   # the same, with the default spheres in scopes.yaml
+brain init ~/my-app --owner "Your name" --public --apply # a brain kept in a public repo: its files say "the owner"
 cd ~/my-brain && git init && git add -A && git commit -m "my brain"
 brain check                                          # graph-check OK, and the boundary's public scan green
 brain profile                                        # this machine's profile: Lite unless you choose another

@@ -5,7 +5,7 @@
 # and the personal brain the installer's pointer names (<BRAIN_HOME>/personal.json, {"root": ...}); without one (a
 # cached copy of the plugin on a machine with no pointer) it injects the plugin's own rules/global.md.
 # JSON is read and built with bash builtins alone, so the hook needs nothing beyond bash (Git Bash on Windows) and
-# starts no process (wi-brain-hook-timeout-trace): each tr, sed, awk, dirname or $(...) cost 35 to 90 ms on Windows
+# starts no process: each tr, sed, awk, dirname or $(...) cost 35 to 90 ms on Windows
 # at rest and up to seconds under load (10.5 s against the 10 s timeout on 2026-11-27: that session started without
 # the rules). The one awk left reads a "floor" section, started only when config.json names both "floor" and "only".
 # A run that printed the rules leaves <BRAIN_HOME>/session-rules/<session_id>.ok, the id read from the event's JSON on

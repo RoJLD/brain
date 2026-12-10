@@ -638,3 +638,40 @@ def test_check_reads_the_hygiene_line_and_measures_it_only_with_hygiene(fresh, m
     assert cli.main(["--root", str(fresh), "check"]) == 0
     assert "warning: tidy: 1 stale worktree(s) to remove: brain tidy (the list), then --apply (measured 0 min ago)" \
         in capsys.readouterr().out
+
+
+def test_a_public_brain_names_its_owner_in_config_json_alone(fresh, capsys):
+    """--public (wi-brain-public-check-own-ids): a brain whose own repo will be public says « the owner » in every file
+    it writes, its schema.yaml has no owner line, and config.json alone names the owner (identity and the deny list);
+    the brain passes its own checks, brain.config.owner falling back to identity.owner."""
+    assert cli.main(["init", str(fresh), "--owner", "Ada Quill", "--public", "--apply"]) == 0
+    capsys.readouterr()
+    named = sorted(p.relative_to(fresh).as_posix() for p in fresh.rglob("*")
+                   if p.is_file() and "Ada" in p.read_text(encoding="utf-8", errors="replace"))
+    assert named == ["config.json"]
+    assert (fresh / "rules" / "global.md").read_text(encoding="utf-8").startswith("# The owner's rules for every")
+    assert "waits on the owner" in (fresh / "rules" / "global.md").read_text(encoding="utf-8")
+    assert not re.search(r"(?m)^owner:", (fresh / "notes" / "graph" / "schema.yaml").read_text(encoding="utf-8"))
+    cfg = config.load(fresh)
+    assert config.owner(cfg) == "Ada Quill" and config.store_owners(cfg) == {} and config.check(fresh) == []
+    market = json.loads((fresh / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+    assert market["owner"] == {"name": "the owner"}
+
+
+def test_public_text_capitalises_where_a_line_or_heading_opens():
+    assert init.public_text("# the owner's brain\nthe owner decides; ask the owner.\n- the owner adds keys\n") == (
+        "# The owner's brain\nThe owner decides; ask the owner.\n- The owner adds keys\n")
+
+
+def test_a_public_brains_layered_schema_has_no_owner_line():
+    tpl = init.load_template("cli")
+    for g in tpl.graphs:
+        assert re.search(r"(?m)^owner: ", init.graph_schema(g, "Ada", tpl))
+        assert not re.search(r"(?m)^owner:", init.graph_schema(g, "", tpl))
+
+
+def test_the_command_line_repeats_public():
+    import argparse
+    args = argparse.Namespace(kind="person", tenant=None, template=None, name="brain", stage=None, catalogue=None,
+                              tier=None, examples=False, public=True)
+    assert "--public" in init.command_line(Path("x"), args, "Ada", "lite", "lite", [], [])

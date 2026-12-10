@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SessionStart and SubagentStart: the session's workspace (brain.workspace, wi-brain-workspace-session-start): one
+# SessionStart and SubagentStart: the session's workspace (brain.workspace): one
 # banner line (its project, typologies, stage, packs) and only the active packs' rule deltas, each within its line
 # budget (brain lint rules counts them); the core's rules stay inject-rules.sh's. Read from the cached workspace
 # (<BRAIN_HOME>/cache/workspace/<project>.json, resolved again when its inputs changed); nothing outside a registered
