@@ -1475,7 +1475,10 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   and its subgraph, its collisions, the class's model and effort (config.json `brief.classes`), the budget, the cost
   estimate, the model of each agent role (config.json `brief.agent_models`, default `verify` on `sonnet`), while `usage.guard.wave_quota` is set the streams that fit now for the coordinator (its live streams
   under `max_streams`, the streams at the item's estimate under `ask_over_pct` at the week's reset), the coordinator's
-  id, what to do after the merge (the close-item procedure's step 5: the session that
+  id (`--coordinator`; else, in a session another one started that briefs its own task, as a lot refreshing its
+  brief, the parent's id from `brain sessions self --parent`, or none with the reason when the parent is not known
+  on this machine, never the session's own; otherwise the session's own id, as it coordinates the new lot), what to
+  do after the merge (the close-item procedure's step 5: the session that
   merges its own PR archives itself once the main checkout is pulled, the note written and its report sent; a
   coordinator archives a child whose report says merged and verified without asking again; never another running session
   or one with uncommitted or unmerged work; the owner's app setting `auto_archive_inactive_days = 7` as the
@@ -1529,6 +1532,10 @@ and its recap.
   coordinator is signed with, never the coordinator's nor the shared notes folder's (`brain brief` says so). Exit 1
   outside an app session, on a malformed id, or on an id inherited from another session's shell (a `claude` started
   there; `--json` gives `"inherited": true`): the app's get_session tool with the id `self` tells it then.
+  `--parent` prints instead the app id of the session that started this one, the coordinator its reports go to: the
+  app's file of this session (a session detached to the top level has none), its SessionStart event, else the token
+  ledger's brief hash with the transcripts written since this session started read again in memory (a Linux host
+  the desktop app drives has no app file); exit 1 when no source knows it (`--json`: `parent`, `source`, `child`).
 
 `brain decision ask`, `answer`, `ack` and `archive` (and the question-tool capture) stamp the session's transcript id
 and its app id with the machine (`host_id`, `machine`), the app id only when the app's own file of it names this

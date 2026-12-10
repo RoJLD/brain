@@ -16,7 +16,9 @@ USAGE = """\
                         subgraph, its specs and ADRs, its files and collisions, the class's model and effort
                         (config.json brief.classes), the budget, the cost estimate, the streams that fit now for the
                         coordinator (while config.json usage.guard.wave_quota is set), the coordinator's id (--coordinator,
-                        else $CLAUDE_CODE_HOST_SESSION_ID), the shared notes folder, what to do after the merge
+                        else the parent's when a session another one started briefs its own task, as brain sessions
+                        self --parent reads it, none when unknown here; else $CLAUDE_CODE_HOST_SESSION_ID), the
+                        shared notes folder, what to do after the merge
                         (close-item step 5: the session that merges its own PR archives itself, the coordinator archives
                         a child reported merged and verified; config.json brief.after_merge), and the definition of
                         done and the never-list read from {owner}'s rules; with claims on (config.json
@@ -48,7 +50,8 @@ def register(sub, ctx) -> None:
     br.add_argument("--class", dest="task_class", default="standard", help="trivial, standard (default) or strategic: "
                                                                             "the model and effort (brief.classes)")
     br.add_argument("--budget", default="", help="the context budget (400k, 600k, 800k, 1M; default: the class's)")
-    br.add_argument("--coordinator", default="", help="the coordinator's app session id (default: "
+    br.add_argument("--coordinator", default="", help="the coordinator's app session id (default: the parent's "
+                                                      "for a session's own task, else "
                                                       "$CLAUDE_CODE_HOST_SESSION_ID)")
     br.add_argument("--notes", default="", help="the shared notes folder (default: the desktop app's for the "
                                                 "coordinator, when it exists)")

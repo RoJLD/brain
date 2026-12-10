@@ -813,8 +813,22 @@ def update(prices: dict | None = None, rescan: bool = False) -> tuple[dict, int]
     transcript is gone is kept. A ledger a newer brain wrote is read, brought up to date in memory, never saved."""
     st = ledger(write=True)
     rows = st.data.get("rows") or {}
+    scanned = _rescan(rows, main_transcripts(), prices, rescan)
+    if scanned and st.writable:
+        try:
+            save(rows, st)
+        except (stateio.StateError, OSError) as exc:   # a newer brain wrote it meanwhile: the rows stay in memory
+            print(f"brain usage: {exc}", file=sys.stderr)
+    elif scanned:
+        print(f"brain usage: {st.refusal()}", file=sys.stderr)
+    return rows, scanned
+
+
+def _rescan(rows: dict, files: list[Path], prices: dict | None, rescan: bool = False) -> int:
+    """``rows`` brought up to date in place with ``files``: each transcript whose signature changed scanned again;
+    the number scanned."""
     scanned = 0
-    for f in main_transcripts():
+    for f in files:
         key = paths.relative_transcript(f)
         try:
             sig = sig_list(sig_of(f))
@@ -829,14 +843,17 @@ def update(prices: dict | None = None, rescan: bool = False) -> tuple[dict, int]
         except OSError:
             continue
         scanned += 1
-    if scanned and st.writable:
-        try:
-            save(rows, st)
-        except (stateio.StateError, OSError) as exc:   # a newer brain wrote it meanwhile: the rows stay in memory
-            print(f"brain usage: {exc}", file=sys.stderr)
-    elif scanned:
-        print(f"brain usage: {st.refusal()}", file=sys.stderr)
-    return rows, scanned
+    return scanned
+
+
+def fresh_rows(since: float = 0.0) -> dict:
+    """The ledger's rows with the transcripts written since ``since`` (seconds since the epoch; 0: every one) scanned
+    again when they changed, in memory and never saved: the brief hash of a session started after the last ``brain
+    usage``, and of the parent that started it (brain.sessions.parent_of, wi-brain-brief-self-coordinator)."""
+    rows = dict(load())
+    files = [f for f in main_transcripts() if (s := _stat(f)) is not None and s.st_mtime >= since]
+    _rescan(rows, files, None)
+    return rows
 
 
 def link_families(rows: list[dict]) -> dict[str, str]:

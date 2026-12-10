@@ -20,22 +20,50 @@ USAGE = """\
                         id (a prefix of 8 or more) or its short name, and what a message would meet (live, idle,
                         archived); --report: its last final message in full, read from its transcript; the options
                         go before or after tree/show (only --json applies to self, before or after it)
-  brain sessions self [--json]   this session's own app id (local_..., from $CLAUDE_CODE_HOST_SESSION_ID when the app's
-                        file of that id names this transcript), the one a report to a coordinator is signed with;
+  brain sessions self [--json] [--parent]   this session's own app id (local_..., from $CLAUDE_CODE_HOST_SESSION_ID
+                        when the app's file of that id names this transcript), the one a report to a coordinator is
+                        signed with;
                         exit 1 outside an app session, on a malformed id, or on an id inherited from another
-                        session's shell (a claude started there): the app's get_session self tells it then
+                        session's shell (a claude started there): the app's get_session self tells it then;
+                        --parent: the app id of the session that started this one, the coordinator its reports go
+                        to (the app's file, the SessionStart event, else the brief hash with the transcripts written
+                        since this session started read again; wi-brain-brief-self-coordinator), exit 1 when none
+                        is known here
 """
 NO_PROJECT = {"sessions"}   # its parsers that take no --project after them
 
 
-def cmd_self(as_json: bool) -> int:
+def cmd_parent(as_json: bool) -> int:
+    """brain sessions self --parent: the app id of the session that started this one, the coordinator its reports go
+    to (brain.sessions.parent_of, wi-brain-brief-self-coordinator); exit 1 when none is known here."""
+    import json
+    import sys
+
+    from .. import sessions
+    p = sessions.parent_of()
+    if as_json:
+        print(json.dumps({"parent": p["id"], "source": p["source"], "child": p["child"]}))
+    elif p["id"]:
+        print(p["id"])
+    if not p["id"]:
+        said = "the app says another session started this one, but " if p["child"] else ""
+        print(f"brain sessions self --parent: {said}no parent is known here (the app's file, the SessionStart event, "
+              "the brief hash): the coordinator's id is in the task that started this session", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_self(as_json: bool, parent: bool = False) -> int:
     """brain sessions self: this session's app id, the one its reports are signed with (wi-brain-brief-own-id): never
-    the coordinator's, nor the shared notes folder's, which names the first coordinator."""
+    the coordinator's, nor the shared notes folder's, which names the first coordinator; ``parent``: the
+    coordinator's instead (:func:`cmd_parent`)."""
     import json
     import os
     import sys
 
     from .. import sessions
+    if parent:
+        return cmd_parent(as_json)
     raw = os.environ.get(sessions.HOST_ENV, "").strip()
     why, inherited = "", False
     if not raw:
@@ -62,7 +90,7 @@ def cmd_sessions(args) -> int:
     """brain sessions [tree [ID] | show ID | self] (brain.sessions): machine-wide, no graph store."""
     from .. import sessions
     if args.sessions_cmd == "self":
-        return cmd_self(args.json)
+        return cmd_self(args.json, getattr(args, "parent", False))
     try:
         print(sessions.main(args.sessions_cmd or "list", getattr(args, "ref", "") or "", hours=args.hours,
                             every=args.all, briefs=not args.no_briefs, as_json=args.json,
@@ -86,6 +114,8 @@ def register(sub, ctx) -> None:
                                                                    "transcript (never stored)")
     me = ses_sub.add_parser("self", help="this session's own app id (local_...), the one its reports are signed with")
     me.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    me.add_argument("--parent", action="store_true", help="the app id of the session that started this one: the "
+                                                          "coordinator its reports go to")
     for sp_ in (ses, *(p for n, p in ses_sub.choices.items() if n != "self")):
         # the subcommands' own copies default to SUPPRESS: given before tree/show, an option is not reset by the
         # subparser's default (review of #34, finding 56)

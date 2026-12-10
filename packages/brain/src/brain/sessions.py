@@ -111,6 +111,36 @@ def stamp(env=None, session: str = "") -> dict:
     return {"host_id": h, "machine": host()}
 
 
+CHILD_ENV = "CLAUDE_CODE_CHILD_SESSION"   # set by the desktop app in a session another session started
+SPAWN_SLACK = 120.0   # seconds before this session's start that its parent's transcript is read from (its clock)
+
+
+def parent_of(env=None, now: float | None = None) -> dict:
+    """The session that started this one, the one its reports go to (wi-brain-brief-self-coordinator):
+    ``{id, source, items, child}``: the parent's app id ('' when it is not known here), where it was read (``app``,
+    ``ledger`` or ``briefs``), the items this session's first prompt names (its task), and whether the app says
+    another session started it (``CLAUDE_CODE_CHILD_SESSION``). The tree's sources, the first that knows wins: the
+    app's file of this session (a session detached to the top level has no parent), its SessionStart event, then the
+    brief hash, with the transcripts written since this session started scanned again in memory (the token ledger is
+    as ``brain usage`` last left it, often before this session started: a machine without the app's files, as a
+    Linux host a desktop app drives, knows the parent only from there); nothing is saved."""
+    env = os.environ if env is None else env
+    me = here(env)
+    from . import usage
+    starts, ends = ledger_events(now)
+    dt = transcript.parse_ts(str(starts.get(me["session"], {}).get("started") or ""))
+    since = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp() - SPAWN_SLACK if dt else 0.0
+    rows = usage.fresh_rows(since)
+    tree = Tree(app_index(), starts, usage.link_families(list(rows.values())), ends)
+    node = tree.nodes.get(tree.key_of(host_for(env=env)) or tree.key_of(me["session"])) or {}
+    parent = tree.nodes.get(node.get("parent_key") or "") or {}
+    pid = str(parent.get("host_id") or "")
+    mine = next((r for r in rows.values() if me["session"] and r.get("session_id") == me["session"]), {})
+    return {"id": pid if HOST_RE.match(pid) else "", "source": node.get("parent_source") or "" if pid else "",
+            "items": list((mine.get("brief") or {}).get("items") or []),
+            "child": str(env.get(CHILD_ENV) or "").strip() not in ("", "0")}
+
+
 # --- the app's metadata, a closed list of keys ---
 
 def app_dirs() -> list[Path]:

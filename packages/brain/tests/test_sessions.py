@@ -804,3 +804,78 @@ def test_sessions_self_refuses_an_id_inherited_from_another_sessions_shell(app, 
     assert json.loads(capsys.readouterr().out) == {"id": "", "source": sessions.HOST_ENV, "inherited": True}
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", C_CLI)  # the session the app's file names: its own id
     assert cli.main(["sessions", "self"]) == 0 and capsys.readouterr().out.strip() == CHILD
+
+
+# --- the parent: the coordinator a child reports to (wi-brain-brief-self-coordinator) ---
+
+TASK = "You are the lot for wi-brain-x (P2). Report to your coordinator."
+
+
+def _env(host, sid, child=True):
+    env = {sessions.HOST_ENV: host, "CLAUDE_CODE_SESSION_ID": sid}
+    return {**env, sessions.CHILD_ENV: "1"} if child else env
+
+
+def _linux_family(brain_home, tmp_path):
+    """svc-03's case: a Linux host the desktop app drives has no app file, its SessionStart events name no parent,
+    and the token ledger was last written before the child started; only the transcripts tell the family."""
+    _transcript(tmp_path, M_CLI, _prompt("Coordinate."), _asst("m1", 100_000, _call("s1", prompt=TASK)))
+    _transcript(tmp_path, C_CLI, _prompt(SIDE + TASK))
+    _events(brain_home, {"at": _iso_ago(600), "event": "session_start", "session_id": M_CLI, "host_id": MASTER},
+            {"at": _iso_ago(60), "event": "session_start", "session_id": C_CLI, "host_id": CHILD})
+
+
+def test_parent_of_reads_the_apps_file_and_a_detached_session_has_none(app, brain_home):
+    _family(app)
+    assert sessions.parent_of(_env(CHILD, C_CLI)) == {"id": MASTER, "source": "app", "items": [], "child": True}
+    assert sessions.parent_of(_env(MASTER, M_CLI, child=False))["id"] == ""
+    app(CHILD, C_CLI, parent=MASTER, name="f1-tree", detached=True)   # a hand-over's successor, detached
+    assert sessions.parent_of(_env(CHILD, C_CLI))["id"] == ""
+
+
+def test_parent_of_reads_the_brief_hash_without_the_apps_files(brain_home, tmp_path):
+    """The transcripts written since the child started are read again, in memory: the parent's start_session call
+    and the child's first prompt share the brief hash; the token ledger is never written."""
+    from brain import usage
+    _linux_family(brain_home, tmp_path)
+    assert sessions.parent_of(_env(CHILD, C_CLI)) == {"id": MASTER, "source": "briefs", "items": ["wi-brain-x"],
+                                                      "child": True}
+    assert not usage.ledger_file().exists()
+    assert sessions.parent_of(_env(MASTER, M_CLI, child=False))["id"] == ""
+
+
+def test_a_brief_of_a_childs_own_task_names_its_parent_never_itself(brain_home, tmp_path, monkeypatch):
+    """The report seen on 2026-11-23: a child that refreshed its brief named itself as the coordinator. A child's
+    brief of its own task names its parent; of another item, itself (it coordinates that new lot); with its parent
+    unknown here, nobody, with the reason, never its own id."""
+    from brain import brief
+    _linux_family(brain_home, tmp_path)
+    child = _env(CHILD, C_CLI)
+    assert brief.default_coordinator("wi-brain-x", child) == (MASTER, "")
+    assert brief.default_coordinator("wi-brain-other", child) == (CHILD, "")
+    assert brief.default_coordinator("wi-brain-x", _env(MASTER, M_CLI, child=False)) == (MASTER, "")
+    stranger = _env(OTHER, O_CLI)   # a child whose parent no source knows on this machine
+    who, why = brief.default_coordinator("wi-brain-x", stranger)
+    assert who == "" and "its parent is not known here" in why and "never this session's own" in why
+    assert brief.default_coordinator("wi-brain-x", _env(OTHER, O_CLI, child=False)) == (OTHER, "")
+
+    def broken(env=None, now=None):
+        raise OSError("ledger unreadable")
+    monkeypatch.setattr(sessions, "parent_of", broken)
+    who, why = brief.default_coordinator("wi-brain-x", child)
+    assert who == "" and "OSError: ledger unreadable" in why
+
+
+def test_sessions_self_parent_prints_the_coordinators_id(brain_home, tmp_path, monkeypatch, capsys):
+    _linux_family(brain_home, tmp_path)
+    for k, v in _env(CHILD, C_CLI).items():
+        monkeypatch.setenv(k, v)
+    assert cli.main(["sessions", "self", "--parent"]) == 0 and capsys.readouterr().out.strip() == MASTER
+    assert cli.main(["sessions", "self"]) == 0 and capsys.readouterr().out.strip() == CHILD   # its own, to sign
+    assert cli.main(["sessions", "self", "--parent", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"parent": MASTER, "source": "briefs", "child": True}
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", O_CLI)
+    monkeypatch.setenv(sessions.HOST_ENV, OTHER)
+    assert cli.main(["sessions", "self", "--parent"]) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and "the app says another session started this one, but no parent is known" in out.err
