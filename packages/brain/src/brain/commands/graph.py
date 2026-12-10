@@ -1,5 +1,6 @@
 """``brain graph``: a graph store through an adapter (wi-brain-graph-adapters); ``export --format jsonld``, the first
-slice (brain.jsonld, docs/graph-export.md); ``split``, the store's work nodes to their own files (brain.graphsplit,
+slice (brain.jsonld, docs/graph-export.md), ``--format lens`` a gateway's lens document (brain.lensgraph), ``--to
+ADAPTER`` through a declared export adapter; ``split``, the store's work nodes to their own files (brain.graphsplit,
 wi-brain-graph-file-per-item)."""
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import __version__, config, jsonld, projects, stateio
+from .. import __version__, config, jsonld, lensgraph, projects, stateio
 from ._common import _print_json, _project, _store, _store_label
 
 ORDER = 195   # its place in brain --help's list of commands (brain.commands), after brain graphs and workspace
@@ -21,6 +22,12 @@ USAGE = """\
                  at an @id (an edge's props left out, counted); --select ids, aliases or type:T (comma separated or
                  repeated) and the nodes --hops edges away; --out writes the file whole (else stdout). A store above
                  the ceiling (private by default; never confidential, sealed or secret) is refused (exit 2)
+  brain graph export --format lens | --to ADAPTER [--ttl-hours H] [...]   --format lens: the store as one lens
+                 document (brain-graph-lens v 1, docs/graph-export.md): {lens, nodes, relationships, meta}, the shape a
+                 graph gateway serves (GitNexus' web view reads it), meta.freshness the store's declared age (its last
+                 commit, the export's time, --ttl-hours); --to ADAPTER: through a declared export adapter (tiers.yaml
+                 adapters, config.json knowledge.adapters): its format, its ceiling, and its state folder for the file
+                 ($BRAIN_HOME/adapters/<id>/<store>.<ext> when its state is adapters/<id>, else --out)
   brain graph split [--store S] [--write] [--json]   the store's work nodes (WorkItem, Spec, Milestone) to their own
                  files, nodes/<id>.yaml, and the edges of edges/work.yaml they are the source of to edges/<id>.yaml
                  (docs/formats.md, « A node's own files »): a plan, then --write; the same nodes and edges after, else
@@ -39,14 +46,70 @@ def _owner(root: Path, store: Path) -> str:
     return next((label.split(":", 1)[0] for label, s in regs if Path(s).resolve() == want), "")
 
 
+WRITERS = {"jsonld": jsonld, "lens": lensgraph}   # an export format's name -> its module (FORMAT, V, document, dumps)
+EXTENSIONS = {"jsonld": ".jsonld", "lens": ".json"}
+
+
+def _export_adapter(root: Path, aid: str):
+    """(the declaration ``aid``, its format's name in :data:`WRITERS`), or its refusal (jsonld.ExportError)."""
+    from .. import graphadapters
+    reg, _ = graphadapters.declared(root)
+    a = reg.get(aid)
+    if a is None:
+        raise jsonld.ExportError(f"--to {aid}: no graph adapter of this id is declared (tiers.yaml adapters, "
+                                 "config.json knowledge.adapters; brain health adapters lists them)")
+    refused = graphadapters.shape(aid, a.data, aid)
+    if refused:
+        raise jsonld.ExportError(f"--to {aid}: its declaration is refused: {refused[0].split(': ', 1)[-1]} "
+                                 "(brain check)")
+    if a.get("direction") != "export":
+        raise jsonld.ExportError(f"--to {aid}: direction {a.get('direction')}, not export")
+    if a.status == "planned":
+        raise jsonld.ExportError(f"--to {aid}: planned ({a.get('item') or 'no item'}), not built")
+    fmt = a.get("format") or {}
+    name = next((n for n, m in WRITERS.items() if m.FORMAT == fmt.get("id") and m.V == fmt.get("v")), None)
+    if name is None:
+        known = ", ".join(f"{m.FORMAT} v {m.V}" for m in WRITERS.values())
+        raise jsonld.ExportError(f"--to {aid}: format {fmt.get('id')} v {fmt.get('v')}: this engine writes {known}")
+    return a, name
+
+
+def _stricter(asked: str, declared) -> str:
+    """The export's ceiling: the stricter of --ceiling and the adapter's class_ceiling (an export never goes above
+    private, whatever an adapter declares)."""
+    from .. import classes
+    top = max(jsonld.CEILINGS, key=classes.RANK.__getitem__)
+    d = declared if declared in classes.RANK and classes.RANK[declared] <= classes.RANK[top] else top
+    return min(asked, d, key=classes.RANK.__getitem__)
+
+
+def _slug(project: str, label: str) -> str:
+    import re
+    text = f"{project}--{label}" if project and not label.startswith(f"{project}:") else label
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("._-") or "store"
+
+
 def cmd_export(args, root: Path) -> int:
     from research_graph.loader import ValidationError, load_store
 
-    from .. import crossstore
+    from .. import crossstore, graphadapters
     store = _store(args, root)
     project = _project(args, root)
     label = _store_label(root, store)
+    fmt, out, ceiling = args.format or "jsonld", args.out, args.ceiling
     try:
+        if args.to:
+            a, fmt = _export_adapter(root, args.to)
+            if args.format and args.format != fmt:
+                raise jsonld.ExportError(f"--to {args.to} writes {fmt}, not --format {args.format}")
+            ceiling = _stricter(args.ceiling, a.get("class_ceiling"))
+            if not out:
+                if a.get("state") != f"{graphadapters.STATE_DIR}/{a.id}":
+                    raise jsonld.ExportError(f"--to {a.id}: state none: --out names the file to write")
+                out = graphadapters.state_dir(a.id) / (_slug(project.name if project else "", label)
+                                                       + EXTENSIONS[fmt])
+        if args.ttl_hours is not None and (fmt != "lens" or args.ttl_hours < 0):
+            raise jsonld.ExportError("--ttl-hours is 0 or more, and only with the lens format")
         if not (store / "schema.yaml").is_file():
             raise jsonld.ExportError(f"{label}: no graph store here (no schema.yaml)")
         if (getattr(args, "store", None) and not getattr(args, "project_obj", None)
@@ -55,12 +118,12 @@ def cmd_export(args, root: Path) -> int:
                                  "name its project (--project P)")
         cfg = config.load(root)
         cls, why = jsonld.store_class(cfg, store, project.name if project else "")
-        said = jsonld.refusal(cls, why, args.ceiling)
+        said = jsonld.refusal(cls, why, ceiling)
         if said:
             raise jsonld.Refused(f"{label}: {said}")
         for other, path in crossstore.holders(root, store):   # the ids an edge names leave too: their store's class
             ocls, owhy = jsonld.store_class(cfg, Path(path), other.split(":", 1)[0])
-            said = jsonld.refusal(ocls, owhy, args.ceiling)
+            said = jsonld.refusal(ocls, owhy, ceiling)
             if said:
                 raise jsonld.Refused(f"{label}: its edges name nodes of {other}: {said}")
         try:
@@ -68,29 +131,36 @@ def cmd_export(args, root: Path) -> int:
         except ValidationError as exc:
             raise jsonld.ExportError(f"{label}: does not load: {'; '.join(exc.errors[:3])} (brain check says why)") \
                 from None
-        doc, left_out = jsonld.document(g, store, select_terms=args.select, hops=args.hops,
-                                        header={"engine": __version__, "project": project.name if project else "",
-                                                "store": label, "class": cls})
+        header = {"engine": __version__, "project": project.name if project else "", "store": label, "class": cls}
+        if fmt == "lens":
+            doc, left_out = lensgraph.document(g, store, select_terms=args.select, hops=args.hops, header=header,
+                                               ttl_hours=args.ttl_hours)
+        else:
+            doc, left_out = jsonld.document(g, store, select_terms=args.select, hops=args.hops, header=header)
     except jsonld.Refused as exc:
         print(f"brain graph export: refused: {exc}", file=sys.stderr)
         return 2
     except jsonld.ExportError as exc:
         print(f"brain graph export: {exc}", file=sys.stderr)
         return 1
+    mod = WRITERS[fmt]
     if left_out:
-        print(f"brain graph export: {left_out} edge(s) carry props a {jsonld.FORMAT} v {jsonld.V} document leaves "
-              f"out (no reification; brain:edge_props_left_out)", file=sys.stderr)
-    text = jsonld.dumps(doc)
-    if args.out:
-        out = Path(args.out).resolve()
+        where = "brain:edge_props_left_out" if fmt == "jsonld" else "meta.edge_props_left_out"
+        print(f"brain graph export: {left_out} edge(s) carry props a {mod.FORMAT} v {mod.V} document leaves "
+              f"out (no reification; {where})", file=sys.stderr)
+    text = mod.dumps(doc)
+    if out:
+        out = Path(out).resolve()
         try:
             stateio.write_atomic(out, text)
         except OSError as exc:   # a full disk, a folder it cannot write: the file is left as it was
             print(f"brain graph export: {out} not written: {exc}", file=sys.stderr)
             return 1
-        head = doc["@graph"][0]
-        print(f"graph export: {out} written ({head['brain:nodes']} node(s), {head['brain:edges']} edge(s), "
-              f"{jsonld.FORMAT} v {jsonld.V})")
+        if fmt == "lens":
+            n, e = doc["meta"]["node_count"], doc["meta"]["edge_count"]
+        else:
+            n, e = doc["@graph"][0]["brain:nodes"], doc["@graph"][0]["brain:edges"]
+        print(f"graph export: {out} written ({n} node(s), {e} edge(s), {mod.FORMAT} v {mod.V})")
         return 0
     sys.stdout.write(text)
     return 0
@@ -102,8 +172,13 @@ def register(sub, ctx) -> None:
         dest="graph_cmd", required=True)
     ex = gr.add_parser("export", help="the store as one JSON-LD document (brain-graph-jsonld v 1, "
                                       "docs/graph-export.md)")
-    ex.add_argument("--format", choices=["jsonld"], default="jsonld", help="the document's format (jsonld, the one "
-                                                                          "this release writes)")
+    ex.add_argument("--format", choices=list(WRITERS), default=None,
+                    help="the document's format: jsonld (the default) or lens (a gateway's lens document)")
+    ex.add_argument("--to", metavar="ADAPTER", default=None,
+                    help="export through this declared export adapter (tiers.yaml adapters, config.json "
+                         "knowledge.adapters): its format, its ceiling and its state folder")
+    ex.add_argument("--ttl-hours", type=float, default=None, metavar="H",
+                    help="lens: the store's declared refresh, meta.freshness.ttl_hours (default none)")
     ex.add_argument("--store", default=argparse.SUPPRESS,
                     help="the graph store (default: the project's first store; same as brain --store)")
     ex.add_argument("--select", action="append", metavar="TERM", nargs="+",
