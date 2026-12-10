@@ -61,6 +61,11 @@ adapters:
 - `format` and `command` (optional): the format it writes or reads, and the command that runs it. Nothing in the
   registry runs an adapter.
 
+An import runs through `brain graph import ADAPTER` ([graph-import.md](graph-import.md)): its `format` names the
+reader (`md-records` v 1, Markdown records with a YAML front matter), its `select` what it reads, and its store is a
+generated one of its own (`$BRAIN_HOME/adapters/<id>/graph` with `state: adapters/<id>`), replaced whole at each run,
+so it owns nothing.
+
 The owner declares an adapter of their own in `config.json` `knowledge.adapters`, a mapping `{id: declaration}` with
 the same keys (the list of names it held before, `[obsidian, notion]`, stays valid: names, no declaration). An owner's
 id never takes an engine adapter's, a capability's, a stack's or a `brain health` check's name.

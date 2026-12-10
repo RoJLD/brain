@@ -873,6 +873,10 @@ brain graphs [--project P | --all] [--json]    # every graph in one list: each s
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
                                                # the store as one JSON-LD document (docs/graph-export.md): local
                                                # context, schema.org, SKOS, PROV-O; private stores at most
+brain graph import ADAPTER [--from DIR] [--out DIR] [--dry-run] [--json]
+                                               # an import adapter's Markdown records (front-matter ids and typed
+                                               # links, md-records v 1) into a generated store of its own, the source
+                                               # only read; what is left out in import.json (docs/graph-import.md)
 brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
                                                # knowledge.adapters) against this machine: its requirements, its
                                                # fallback, its state folder (docs/tiers.md)
