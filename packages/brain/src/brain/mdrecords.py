@@ -51,6 +51,7 @@ CORE = ("id", "type", "status", "title")    # the node's own fields; every other
 DEFAULT_TYPE = "Record"
 UNKNOWN = "unknown"
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")   # a type or an edge type: a YAML key, a word
+CLOSE = re.compile(r"\n---[ \t]*(?:\n|$)")        # the front matter's closing line
 
 
 class RecordsError(Exception):
@@ -178,10 +179,10 @@ def front_matter(text: str) -> dict | None:
     text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("﻿")
     if not text.startswith("---\n"):
         return None
-    end = text.find("\n---", 3)
-    if end == -1:
+    close = CLOSE.search(text, 3)   # a line that is --- alone: never ---- or ---text inside the YAML
+    if close is None:
         return None
-    data = yaml.safe_load(text[4:end + 1])
+    data = yaml.safe_load(text[4:close.start() + 1])
     if data is None:
         return {}
     if not isinstance(data, dict):
@@ -235,6 +236,8 @@ def read(sel: Select) -> Result:
         if not folder.is_dir():
             res.missing_dirs.append(d)
             continue
+        if not folder.resolve().is_relative_to(root.resolve()):   # a link or a junction out of the root
+            raise RecordsError(f"select.dirs: {d!r} leads out of the records' root {root} (a link): never followed")
         for f in sorted(folder.glob("*.md")):
             if f.is_symlink() or not f.is_file():   # a link may lead out of the records' root: never followed
                 continue
@@ -342,13 +345,34 @@ def generated(folder: Path) -> bool:
         return False
 
 
+OWN_FILES = {"schema.yaml", "edges.yaml", f"nodes/{NODES}", f"edges/{NODES}", META}
+
+
+def ours(folder: Path) -> bool:
+    """True when ``folder`` is absent, empty, a store this importer wrote, or a cut write of one (only its files)."""
+    if not folder.exists():
+        return True
+    if not folder.is_dir() or folder.is_symlink():
+        return False
+    if generated(folder):
+        return True
+    return all(p.relative_to(folder).as_posix() in OWN_FILES for p in folder.rglob("*") if p.is_file())
+
+
+def siblings(out: Path) -> tuple[Path, Path]:
+    return out.with_name(out.name + ".new"), out.with_name(out.name + ".old")
+
+
 def guard(out: Path, root: Path) -> None:
-    """Refuse a target inside the records' root (the source is only read) or a folder this importer did not write."""
+    """Refuse a target inside the records' root (the source is only read), or a target or one of its two siblings
+    (``<out>.new``, ``<out>.old``) that this importer did not write."""
     out, root = Path(out).resolve(), Path(root).resolve()
     if out == root or out.is_relative_to(root):
         raise RecordsError(f"{out}: inside the records' root {root}: the source is only read, never written")
-    if out.exists() and (not out.is_dir() or (any(out.iterdir()) and not generated(out))):
-        raise RecordsError(f"{out}: not a store this importer wrote ({META} with format {FORMAT}): never replaced")
+    target_ok = not out.exists() or (out.is_dir() and (generated(out) or not any(out.iterdir())))
+    for p, ok in ((out, target_ok), *((s, ours(s)) for s in siblings(out))):   # a cut write: its .new only
+        if not ok:
+            raise RecordsError(f"{p}: not a store this importer wrote ({META} with format {FORMAT}): never replaced")
 
 
 def write(res: Result, out: Path, header: dict) -> None:
@@ -357,7 +381,7 @@ def write(res: Result, out: Path, header: dict) -> None:
     from research_graph.loader import ValidationError, load_store
     out = Path(out).resolve()
     guard(out, res.root)
-    new, old = out.with_name(out.name + ".new"), out.with_name(out.name + ".old")
+    new, old = siblings(out)
     if old.is_dir() and not out.exists() and generated(old):   # a run killed between its two moves: put it back
         os.replace(old, out)
     for stale in (new, old):
@@ -372,11 +396,11 @@ def write(res: Result, out: Path, header: dict) -> None:
     except ValidationError as exc:
         shutil.rmtree(new, ignore_errors=True)
         raise RecordsError(f"the generated store does not load: {'; '.join(exc.errors[:3])}") from None
-    if out.exists():
-        os.replace(out, old)
     try:
+        if out.exists():
+            os.replace(out, old)
         os.replace(new, out)
-    except OSError:   # the new store could not take its place: the previous one goes back
+    except OSError:   # a move failed (a file held open, a full disk): the previous store stays or goes back
         if old.exists() and not out.exists():
             os.replace(old, out)
         shutil.rmtree(new, ignore_errors=True)

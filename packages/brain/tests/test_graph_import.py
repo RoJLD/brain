@@ -292,3 +292,32 @@ def test_a_run_killed_between_its_moves_is_resumed(brain, lab, capsys):
 def test_the_declaration_passes_the_contract():
     assert ga.shape("lab", _decl(), "lab") == []
     assert ga.shape("lab", _decl(owns=["status"]), "lab")   # an import owns nothing: the store is generated
+
+
+def test_a_sibling_folder_it_did_not_write_is_never_removed(brain, lab, tmp_path, capsys):
+    mine = tmp_path / "keep"
+    backup = tmp_path / "keep.old"
+    backup.mkdir()
+    (backup / "notes.txt").write_text("mine", encoding="utf-8")
+    code, _, err = _run(capsys, brain, "lab", "--out", str(mine))
+    assert code == 1 and "keep.old: not a store this importer wrote" in err
+    assert (backup / "notes.txt").read_text(encoding="utf-8") == "mine" and not mine.exists()
+
+
+def test_a_first_move_that_fails_leaves_no_new_folder(brain, lab, monkeypatch, capsys):
+    assert _run(capsys, brain, "lab")[0] == 0
+    store = ga.state_dir("lab") / "graph"
+    before = _digest(store)
+
+    def held(src, dst):
+        raise PermissionError(13, "The file is in use")
+
+    monkeypatch.setattr(m.os, "replace", held)
+    code, _, err = _run(capsys, brain, "lab")
+    assert code == 1 and "not written" in err
+    assert _digest(store) == before and not store.with_name("graph.new").exists()
+
+
+def test_the_front_matter_closes_on_a_line_that_is_three_dashes_alone():
+    text = "---\nid: X\nnote: |\n  ----\n  ---more\n---\nbody"
+    assert m.front_matter(text) == {"id": "X", "note": "----\n---more\n"}

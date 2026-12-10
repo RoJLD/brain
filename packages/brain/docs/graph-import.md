@@ -80,6 +80,9 @@ Read it with research_graph: `research_graph --store $BRAIN_HOME/adapters/<id>/g
 The importer opens the record files for reading, and runs `git rev-parse HEAD` and `git status --porcelain` in the
 source; it follows no symbolic link out of a record folder. It refuses a target inside the source's root, and a
 folder that is not a store it wrote (no `import.json` of format `md-records`): a hand-written store is never replaced.
+The same holds for the two folders beside the target it uses, `<out>.new` and `<out>.old`: one that holds any file
+but the store's own is refused, never removed. A record folder that is a link or a junction leading out of the root
+is refused too.
 
 ## A run cut midway
 

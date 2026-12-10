@@ -202,7 +202,7 @@ def _import_adapter(root: Path, aid: str):
     name = IMPORTERS.get(fmt.get("id"))
     mod = importlib.import_module(f"brain.{name}") if name else None
     if mod is None or fmt.get("v") != mod.V:
-        known = ", ".join(f"{k} v 1" for k in IMPORTERS)
+        known = ", ".join(f"{k} v {importlib.import_module(f'brain.{n}').V}" for k, n in IMPORTERS.items())
         raise mdrecords.RecordsError(f"{aid}: format {fmt.get('id')} v {fmt.get('v')}: this engine imports {known}")
     return a, mod
 
