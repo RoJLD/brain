@@ -48,6 +48,12 @@ twice or more).
   Then the views, once per repo with a graph store the run merged into (wi-brain-views-single-writer): ``brain views
   --pr --json`` from its main checkout (brain.views.land: a worktree at the default branch's tip, the one writer,
   its PR merged); one not written fails the run's exit (``views`` in the report).
+- **The trains** (``brain ship --run --train [N]``, brain.mergetrain; wi-brain-merge-train): before the one-by-one
+  queue above, the queued PRs that merge independently are grouped per repo and base (N cars at most), integrated on
+  the base's tip as GitHub will merge them, proved once on the train's head (the views regenerated and the store
+  checked, the targeted tests) and merged together at their own heads: no catch-up, no push, no CI run per PR. A red
+  proof bisects the train to the guilty car; a car that cannot board (a conflict, a CI that proves nothing) goes one
+  by one, as above.
 - ``--dry-run`` says what the merger would do, from the queue alone: no lock taken, no external call.
 
 The merger's own external calls (git, gh, the Python that runs brain and pytest) go through one injectable
@@ -441,6 +447,7 @@ class Report:
     untested: list[dict] = field(default_factory=list)   # {"repo", "base", "prs", "why"}
     waiting: list[dict] = field(default_factory=list)    # {"repo", "pr", "why"}: a red base's PRs left queued
     views: list[dict] = field(default_factory=list)      # {"repo", "ok", "state", "prs", "detail"}: brain views --pr
+    trains: list = field(default_factory=list)           # brain.mergetrain.TrainReport, one per train (--train)
     stopped: str = ""
     lines: list[str] = field(default_factory=list)
 
@@ -452,7 +459,8 @@ class Report:
 
     def to_json(self) -> dict:
         return {"ok": self.ok, "done": self.done, "suites": self.suites, "untested": self.untested,
-                "waiting": self.waiting, "stopped": self.stopped, "views": self.views}
+                "waiting": self.waiting, "stopped": self.stopped, "views": self.views,
+                "trains": [t.to_json() for t in self.trains]}
 
 
 def scratch_root() -> Path:
@@ -489,13 +497,15 @@ def default_release(top: Path, merged_at: str, commit: str) -> list[str]:
 class Merger:
     """The merger's run over the queue. ``runner``, ``gate``, ``suite``, ``is_public``, ``sleep`` and ``release`` (the
     claim step after a merge, :func:`default_release`) are injectable (the tests fake git, gh and pytest); ``say``
-    takes each progress line."""
+    takes each progress line. ``train``: the trains' size (brain.mergetrain), 0 for none: one by one only."""
 
     def __init__(self, runner: Runner = run, gate=default_gate, suite=default_suite, batch: int = BATCH,
                  python: str = "", say: Callable[[str], None] = print, force: bool = False,
                  is_public: Callable[[str], bool] = default_public, sleep: Callable[[float], None] = time.sleep,
-                 ci_wait: float = CI_WAIT, release: Callable[[Path, str, str], list[str]] = default_release):
+                 ci_wait: float = CI_WAIT, release: Callable[[Path, str, str], list[str]] = default_release,
+                 train: int = 0):
         self.runner, self.gate, self.suite, self.release = runner, gate, suite, release
+        self.train = max(0, int(train or 0))
         self.batch = max(1, int(batch))
         self.python = python or sys.executable
         self.say, self.force, self.is_public, self.sleep, self.ci_wait = say, force, is_public, sleep, ci_wait
@@ -950,11 +960,19 @@ class Merger:
     # --- the run ---
 
     def run(self) -> Report:
-        """Every open entry, in order, under the merger's lock (the caller takes it: :func:`merge_queue`)."""
+        """Every open entry, in order, under the merger's lock (the caller takes it: :func:`merge_queue`); with
+        ``train``, the trains first (brain.mergetrain), then one by one what no train took."""
         seen: set = set()
         failing: BaseException | None = None
         try:
-            while True:
+            go = True
+            if self.train:
+                from . import mergetrain
+                try:
+                    go = mergetrain.Trains(self, self.train).run()
+                except Stop as exc:
+                    self.report.stopped, go = str(exc), False
+            while go:
                 self._renew()
                 e = next_open(seen, self._token())
                 if e is None:
@@ -999,11 +1017,14 @@ class Merger:
                 self._log(f"{repo}: views {'written' if v['ok'] else 'NOT written'} (brain views --pr): {v['detail']}")
 
 
-def plan(batch: int = BATCH) -> list[str]:
+def plan(batch: int = BATCH, train: int = 0) -> list[str]:
     """--dry-run: what the merger would do, from the queue alone (no lock, no external call)."""
     rows = [e for e in entries() if e.get("status") in OPEN_STATES]
     held = lock_holder()
     out = [f"brain ship --run --dry-run: {len(rows)} PR(s) open in {queue_path()}"]
+    if train and rows:
+        from .mergetrain import plan_lines
+        out += plan_lines(train)
     if held:
         out.append(f"the merger's lock is held by {filelock.describe(held)}: a run now would be refused unless it "
                    "is stale")

@@ -47,6 +47,7 @@ class Step:
     conflicts: list[str] = field(default_factory=list)   # with the driver: the files left conflicted
     as_text: list[str] = field(default_factory=list)     # GitHub's merge after those before it: the files that conflict
     own_text: list[str] = field(default_factory=list)    # GitHub's merge onto the base alone: the files that conflict
+    github: str = ""   # GitHub's chain once this head merged: the commit main will be ('' when it did not merge)
 
     @property
     def needs_new_head(self) -> bool:
@@ -71,6 +72,11 @@ class Together:
         return [s.pr for s in self.steps if s.merged]
 
     @property
+    def github(self) -> str:
+        """The commit GitHub's merges of the heads that merged make, in order (the base when none merged)."""
+        return next((s.github for s in reversed(self.steps) if s.merged and s.github), self.base)
+
+    @property
     def left(self) -> list[Step]:
         """The heads that did not merge."""
         return [s for s in self.steps if not s.merged]
@@ -88,7 +94,8 @@ class Together:
         return [g for g in self.gates if g.ready and g.pr in ok]
 
     def to_json(self) -> dict:
-        return {"ready": self.ready, "base": self.base, "result": self.result, "order": self.order,
+        return {"ready": self.ready, "base": self.base, "result": self.result, "github": self.github,
+                "order": self.order,
                 "steps": [{**vars(s), "needs_new_head": s.needs_new_head} for s in self.steps], "tests": self.tests,
                 "tests_note": self.tests_note, "tests_rc": self.tests_rc, "tests_error": self.tests_error,
                 "error": self.error, "prs": [g.to_json() for g in self.gates]}
@@ -143,7 +150,9 @@ def _commit(repo: Path, tree: str, parents: list[str], pr: int) -> str:
 def integrate(repo: Path, base: str, heads: list[tuple[int, str]]) -> tuple[str, list[Step]]:
     """(the integrated commit, the steps): each head merged in order into the result so far; a conflicting one is
     left out and the next merged without it (a merge only adds: it would conflict at any later place too). Beside it,
-    GitHub's chain: the plain-text merges, the driver's result taken where the text conflicts (the new head merged)."""
+    GitHub's chain: the plain-text merges, the driver's result taken where the text conflicts (the new head merged);
+    each merged step names its commit (``Step.github``): where no step conflicts as text, the commit main is once
+    GitHub merged the heads up to it (the merge train proves and bisects these, brain.mergetrain)."""
     driver = _driver(repo)
     with tempfile.TemporaryDirectory(prefix="brain-together-") as d:
         attrs = Path(d) / "attributes"
@@ -158,6 +167,7 @@ def integrate(repo: Path, base: str, heads: list[tuple[int, str]]) -> tuple[str,
             if not step.conflicts and tree:
                 cur, step.merged = _commit(repo, tree, [cur, head], pr), True
                 gh_cur = cur if step.as_text else _commit(repo, text_tree, [gh_cur, head], pr)
+                step.github = gh_cur
             steps.append(step)
     return cur, steps
 

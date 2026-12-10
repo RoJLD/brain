@@ -91,6 +91,25 @@ def test_a_pr_github_will_see_conflicting_after_another_needs_a_new_head(prs, mo
     assert [json.loads(f.read_text(encoding="utf-8"))["pr"] for f in mergetogether.stamps(t)] == [1]   # #1 may go
 
 
+def test_each_merged_step_names_the_commit_githubs_merges_make_up_to_it(prs, monkeypatch):
+    """The merge train's chain (brain.mergetrain): Step.github is GitHub's merge of each head in turn, the tree git's
+    own plain merges make, chained on the one before; Together.github is the last one."""
+    monkeypatch.setattr(mergetogether, "chosen_tests", _none)
+    t = _check(prs, [3, 5, 4])
+    assert t.order == [3, 5] and [s.github for s in t.left] == [""]
+    first, second = t.steps[0].github, t.steps[1].github
+    assert run_git(prs.repo, "rev-parse", f"{first}^1", f"{first}^2").split() == [t.base, prs.heads[3]]
+    assert run_git(prs.repo, "rev-parse", f"{second}^1").strip() == first and t.github == second
+    run_git(prs.repo, "switch", "-q", "-c", "plain", t.base)
+    for n in (3, 5):
+        run_git(prs.repo, "merge", "-q", "--no-ff", "--no-edit", prs.heads[n])
+    assert run_git(prs.repo, "rev-parse", "plain^{tree}") == run_git(prs.repo, "rev-parse", f"{second}^{{tree}}")
+    run_git(prs.repo, "switch", "-q", "main")
+    assert mergetogether.Together([]).github == ""   # nothing merged: the base
+    both = _check(prs, [1, 2])
+    assert both.to_json()["github"] == both.steps[1].github == both.result   # #2 conflicts as text: the driver's
+
+
 def test_a_head_that_conflicts_with_one_before_it_is_left_out(prs):
     t = _check(prs, [3, 4, 1])
     assert not t.ready and t.order == [3, 1]
