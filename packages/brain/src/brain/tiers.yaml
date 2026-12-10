@@ -265,3 +265,22 @@ adapters:
     requires: []
     resources: {}
     fallback: the store's own YAML files, read by research_graph or any YAML tool
+  lens:
+    genre: graph
+    title: a graph store as one lens document {lens, nodes, relationships, meta}, the shape a graph gateway serves
+    direction: export
+    exit: machine
+    source: graph
+    key: id
+    owns: []
+    select: {}
+    class_ceiling: private
+    format: {id: brain-graph-lens, v: 1}
+    command: brain graph export --format lens
+    state: none
+    class: core
+    profile: lite
+    provides: [graph export, lens document]
+    requires: []
+    resources: {}
+    fallback: the JSON-LD document (brain graph export --format jsonld), or the store's own YAML files
