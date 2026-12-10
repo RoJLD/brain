@@ -4,14 +4,24 @@ sections read back for ``brain journal last`` and ``brain adr show`` (brain.read
 
 A file keeps its line endings (a CRLF checkout stays CRLF) and only grows: each write checks that the old text, less
 its trailing blank lines, is a prefix of the new one. A line that matches a secret pattern is refused.
+
+A log whose fragments' folder exists (``notes/journal/`` beside ``notes/journal.md``, research_graph.fragments) is
+written one file per entry instead: ``brain journal add`` and ``brain adr new`` add a fragment and never touch the
+legacy file, so two PRs never write the same lines. Every reader goes through :func:`log_text` (the whole log as one
+text, both forms) or :func:`log_sections` (its dated sections, each with its id and its file), never the legacy file
+alone.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import secrets as _secrets
 import textwrap
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
+
+from research_graph import fragments as frags
 
 from . import actions, secretscan
 
@@ -101,8 +111,12 @@ def last_day(text: str) -> str | None:
 def journal_add(path: Path, lines: list[str], title: str = "", day: str | None = None,
                 width: int = WIDTH) -> str:
     """Append to a journal. With a title: a new entry ``## <day> — <title>`` and its lines. Without: the lines go at
-    the end of the day's entry, which must be the journal's last. Returns what was done ('entry' or 'lines')."""
+    the end of the day's entry, which must be the journal's last. Returns what was done ('entry' or 'lines').
+    A journal with fragments (:func:`fragmented`) gets a new fragment: the entry, or its lines as a continuation of
+    the day's last entry (:func:`journal_fragment`)."""
     day = day or date.today().isoformat()
+    if fragmented(path):
+        return journal_fragment(path, lines, title, day, width)[0]
     if not path.is_file():
         raise NotesError(f"{path}: no journal here")
     old, nl = read(path)
@@ -122,6 +136,168 @@ def journal_add(path: Path, lines: list[str], title: str = "", day: str | None =
         what = "lines"
     _append(path, old, new, nl)
     return what
+
+
+# --- fragments: one file per entry (research_graph.fragments) ---
+
+def fragmented(path: Path) -> bool:
+    """The log is written as fragments: its folder (``notes/journal/`` for ``notes/journal.md``) exists."""
+    return frags.enabled(path)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")   # two writes in a second keep their order
+
+
+def _create(path: Path, text: str, nl: str = "\n") -> None:
+    """Write a new fragment whole or not at all: a temporary file beside it, then linked to its name, which must be
+    free (two writers never share a fragment); a line matching a secret pattern is refused."""
+    hits = secretscan.scan_lines(text)
+    if hits:
+        raise NotesError(f"{path}: line(s) matching a secret pattern ({', '.join(n for _, n in hits)}); nothing "
+                         "written")
+    if path.exists():
+        raise NotesError(f"{path}: already exists; nothing written")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(text.replace("\n", nl).encode("utf-8"))
+    try:
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            raise NotesError(f"{path}: already exists; nothing written") from None
+        except OSError:   # a file system without hard links: the name was free a moment ago
+            os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _unique(base: str, taken: set[str]) -> str:
+    """``base``, else ``base-1``, ``base-2``...: research_graph sync's id for a repeated heading."""
+    if base not in taken:
+        return base
+    n = 1
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"
+
+
+def _newline(path: Path) -> str:
+    return read(path)[1] if path.is_file() else "\n"
+
+
+def journal_fragment(path: Path, lines: list[str], title: str, day: str, width: int = WIDTH) -> tuple[str, Path]:
+    """A journal's new fragment: with a title, the entry ``journal-<day>-<slug>``; without, the lines as a
+    continuation of the journal's last entry, which must be the day's. Returns ('entry' or 'lines', its file)."""
+    body = wrap(lines, width)
+    secs = log_sections(path, "journal")
+    meta = {"format": str(frags.FORMAT), "kind": "journal", "at": _now()}
+    if title:
+        title = " ".join(title.split())
+        fid = _unique(f"journal-{day}-{actions.slug(title)}", {s["id"] for s in secs})
+        text = f"## {day} — {title}\n" + ("\n" + "\n".join(body) + "\n" if body else "")
+        what = "entry"
+    else:
+        if not body:
+            raise NotesError("journal add: nothing to add (give lines, or --title for a new entry)")
+        last = secs[-1] if secs else None
+        if last is None or last["day"] != day:
+            raise NotesError(f"{path.name}: the last entry is {last['day'] if last else 'none'}, not {day}: give "
+                             f"--title to start the {day} entry")
+        meta["continues"] = last["id"]
+        fid = f"{last['id']}.cont-{meta['at'][11:19].replace(':', '')}-{_secrets.token_hex(2)}"
+        text = "\n".join(body) + "\n"
+        what = "lines"
+    f = frags.folder(path) / f"{fid}.md"
+    _create(f, frags.render(meta, text), _newline(path))
+    return what, f
+
+
+def _from_heading(body: str) -> str:
+    lines = body.split("\n")
+    start = next((i for i, x in enumerate(lines) if _HEADING_RE.match(x)), 0)
+    return "\n".join(lines[start:]).rstrip()
+
+
+def log_sections(path: Path, kind: str = "adr") -> list[dict]:
+    """Every dated section of a log in reading order, both forms: the legacy file's (:func:`adr_entries`), then its
+    fragments' (research_graph.fragments): {id, day, title, line (of its heading in its file, from 1), text, file}. A
+    fragment's id is its file's; a continuation's lines end the text of the entry it continues."""
+    out: list[dict] = []
+    if path.is_file():
+        out = [{**e, "file": path} for e in adr_entries(read(path)[0], kind)]
+    index = {s["id"]: s for s in out}
+    for f in frags.fragments(path):
+        if f.continues:
+            parent = index.get(f.continues) or (out[-1] if out else None)
+            if parent is not None:
+                parent["text"] = parent["text"].rstrip() + "\n" + f.body.rstrip()
+            continue
+        h = f.heading
+        if not h:
+            continue
+        s = {"id": f.id, "day": h[0], "title": h[1], "line": f.heading_line, "text": _from_heading(f.body),
+             "file": f.path}
+        out.append(s)
+        index[f.id] = s
+    return out
+
+
+def log_text(path: Path) -> str:
+    """The whole log as one text (LF line ends): the legacy file as it is (empty when there is none), the
+    continuations of its entries at their ends, then each fragment's entry (from its heading) and its continuations,
+    in reading order. The legacy text itself when the log has no fragment."""
+    return compose(read(path)[0] if path.is_file() else "", frags.fragments(path))
+
+
+def compose(legacy: str, fr: list[frags.Fragment]) -> str:
+    """:func:`log_text` of a legacy text and fragments in reading order (research_graph.fragments.order): a head's
+    files read through git compose as the checkout's do."""
+    if not fr:
+        return legacy
+    lines = legacy.split("\n")
+    by_kind: dict[str, dict[str, dict]] = {}
+    inserts: dict[int, list[str]] = {}
+    tail = ""
+    for f in fr:
+        if f.continues:
+            k = f.kind or "journal"
+            if k not in by_kind:
+                by_kind[k] = {e["id"]: e for e in adr_entries(legacy, k)}
+            e = by_kind[k].get(f.continues)
+            if e is not None:
+                inserts.setdefault(e["line"] - 1 + len(e["text"].split("\n")), []).append(f.body.rstrip())
+            else:
+                tail += "\n" + f.body.rstrip()
+        elif f.heading:
+            tail += "\n\n" + _from_heading(f.body)
+    for at in sorted(inserts, reverse=True):
+        lines[at:at] = "\n".join(inserts[at]).split("\n")
+    head = "\n".join(lines).rstrip()
+    return (head + tail).lstrip("\n") + "\n"
+
+
+def last_day_of(path: Path) -> str | None:
+    """The date of a log's last dated entry, both forms (:func:`last_day` of :func:`log_text`)."""
+    return last_day(log_text(path)) if path.is_file() or fragmented(path) else None
+
+
+def fragment_problems(path: Path, kind: str) -> list[str]:
+    """What is wrong with a log's fragments (research_graph.fragments.problems), and a continuation of an entry the
+    log does not hold, each line led by the log's fragments folder."""
+    if not fragmented(path):
+        return []
+    out = frags.problems(path, kind)
+    legacy_ids = {e["id"] for e in adr_entries(read(path)[0], kind)} if path.is_file() else set()
+    ids = legacy_ids | {f.id for f in frags.fragments(path)}
+    out += [f"{f.path.name}: continues {f.continues!r}, an entry the log does not hold"
+            for f in frags.fragments(path) if f.continues and f.continues not in ids]
+    # a reader of the whole text (a head's, a digest) gives each heading research_graph sync's id: a fragment's must
+    # be the same, or the two readers name the entry apart
+    computed = adr_entries(log_text(path), kind)
+    out += [f"{Path(s['file']).name}: its id is {s['id']}, the log's text gives it {c['id']}: rename the file"
+            for s, c in zip(log_sections(path, kind), computed) if s["file"] != path and s["id"] != c["id"]]
+    d = frags.folder(path).name
+    return [f"{d}/{x}" for x in dict.fromkeys(out)]
 
 
 # --- ADR log ---
@@ -150,6 +326,24 @@ def find_adr(text: str, ref: str, kind: str = "adr") -> tuple[str, str, str]:
     if not found:
         raise NotesError(f"{ref}: no ADR with this id or title")
     return found[-1]
+
+
+def find_in_log(path: Path, ref: str, kind: str = "adr") -> tuple[str, str, str]:
+    """:func:`find_adr` over a log's both forms (:func:`log_sections`): a fragment is named by its own id."""
+    found = [(s["day"], s["title"], s["id"]) for s in log_sections(path, kind)
+             if ref in (s["id"], s["title"], ADR_SUFFIX_RE.sub("", s["title"]))]
+    if not found:
+        raise NotesError(f"{ref}: no ADR with this id or title")
+    return found[-1]
+
+
+def next_adr_id(path: Path, day: str, title: str, kind: str = "adr") -> str:
+    """The id the next ADR ``day — title`` of the log gets: research_graph sync's (:func:`adr_id`) for a legacy log;
+    unique among both forms' ids for a log with fragments (its fragment's file name)."""
+    if fragmented(path):
+        base = f"{kind}-{day}-{actions.slug(title) if title else 'entry'}"
+        return _unique(base, {s["id"] for s in log_sections(path, kind)})
+    return adr_id(day, title, headings(read(path)[0] if path.is_file() else ""), kind)
 
 
 FIELDS = [("context", "Context"), ("decision", "Decision"), ("scope", "Scope"), ("why", "Why"),
@@ -190,7 +384,7 @@ def _parts(old: str, spec: list, fields: dict, width: int) -> tuple[list[str], l
     return todo, parts
 
 
-def _reversal(old: str, reverses: str, title: str, fields: dict, kind: str) -> tuple[str, str]:
+def _reversal(path: Path, reverses: str, title: str, fields: dict, kind: str) -> tuple[str, str]:
     """(the title, the id superseded) of a reversal, its Supersedes field set in ``fields``: an ADR of the log (its
     title the default), or an answered DDR (a decision pin's, brain.pins: a title is needed)."""
     if DDR_ID_RE.match(reverses):
@@ -198,7 +392,7 @@ def _reversal(old: str, reverses: str, title: str, fields: dict, kind: str) -> t
             raise NotesError(f"adr new --reverses {reverses}: a DDR has no ADR title to reverse: give the title")
         fields.setdefault("supersedes", f"the answer of the DDR (`{reverses}`)")
         return title, reverses
-    o_day, o_title, supersedes = find_adr(old, reverses, kind)
+    o_day, o_title, supersedes = find_in_log(path, reverses, kind)
     fields.setdefault("supersedes", f"{o_day} — {o_title} (`{supersedes}`)")
     return title or f"REVERSAL: {ADR_SUFFIX_RE.sub('', o_title)}", supersedes
 
@@ -207,25 +401,32 @@ def adr_new(path: Path, title: str, fields: dict, day: str | None = None, revers
             kind: str = "adr", width: int = WIDTH) -> dict:
     """Append a dated ADR to a decision log: ``## <day> — <title>`` and its fields (a missing one is written TODO).
     ``reverses`` (an ADR id or title) makes it ``REVERSAL: <original title>`` with its Supersedes, Trigger, New
-    decision and Migration fields. Returns {"id", "title", "supersedes", "todo"}."""
+    decision and Migration fields. Returns {"id", "title", "supersedes", "todo", "file"}. A log with fragments
+    (:func:`fragmented`) gets the ADR as a new fragment, ``<folder>/<id>.md``; its legacy file is not touched."""
     day = day or date.today().isoformat()
-    if not path.is_file():
+    split = fragmented(path)
+    if not split and not path.is_file():
         raise NotesError(f"{path}: no decision log here")
-    old, nl = read(path)
-    existing = headings(old)
+    old, nl = (log_text(path), _newline(path)) if split else read(path)
     supersedes = ""
     spec = FIELDS
     fields = {k: v for k, v in fields.items() if v}
     if reverses:
-        title, supersedes = _reversal(old, reverses, title, fields, kind)
+        title, supersedes = _reversal(path, reverses, title, fields, kind)
         spec = REVERSAL_FIELDS + [f for f in FIELDS if f[0] in OPTIONAL and fields.get(f[0])]
     if not title.strip():
         raise NotesError("adr new: a title is needed")
     title = " ".join(title.split())
+    nid = next_adr_id(path, day, title, kind)
     todo, parts = _parts(old, spec, fields, width)
-    new = old.rstrip() + "\n" + f"\n## {day} — {title}\n\n" + "\n\n".join(parts) + "\n"
-    _append(path, old, new, nl)
-    return {"id": adr_id(day, title, existing, kind), "title": title, "supersedes": supersedes, "todo": todo}
+    entry = f"## {day} — {title}\n\n" + "\n\n".join(parts) + "\n"
+    if split:
+        written = frags.folder(path) / f"{nid}.md"
+        _create(written, frags.render({"format": str(frags.FORMAT), "kind": kind, "at": _now()}, entry), nl)
+    else:
+        _append(path, old, old.rstrip() + "\n\n" + entry, nl)
+        written = path
+    return {"id": nid, "title": title, "supersedes": supersedes, "todo": todo, "file": written}
 
 
 # --- reading (brain journal last, brain adr show) ---

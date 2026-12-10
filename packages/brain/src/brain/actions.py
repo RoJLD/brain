@@ -217,7 +217,9 @@ def changed_items(d: str | Path, sha: str) -> list[str]:
 
 
 def added_adrs(d: str | Path, sha: str) -> list[dict]:
-    """ADR and SDR headings a commit added to notes/decisions.md or notes/scientific_decisions.md."""
+    """ADR and SDR headings a commit added to notes/decisions.md or notes/scientific_decisions.md, and the fragments it
+    added to their folders (notes/decisions/<id>.md, research_graph.fragments), each named by its own id."""
+    from research_graph import fragments as frags
     out = []
     for fname, kind in (("notes/decisions.md", "adr"), ("notes/scientific_decisions.md", "sdr")):
         diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", fname))
@@ -227,6 +229,12 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
                 date, title = m.group(1), m.group(2)
                 out.append({"id": f"{kind}-{date}-{slug(title) if title else 'entry'}", "title": title[:120],
                             "file": fname})
+        folder = fname[:-3] + "/"
+        added = git(d, "show", "--format=", "--name-only", "--diff-filter=A", sha, "--", folder)
+        for rel in (x.strip() for x in (added or "").splitlines()):
+            frag = frags.from_text(Path(rel), git(d, "show", f"{sha}:{rel}") or "") if rel.endswith(".md") else None
+            if frag is not None and frag.heading:
+                out.append({"id": frag.id, "title": frag.heading[1][:120], "file": rel})
     return out
 
 

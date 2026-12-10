@@ -223,24 +223,11 @@ def _paragraphs(lines: list[str]) -> list[str]:
 def adrs(path: Path | None, w: Window) -> list[dict]:
     """The decision log's entries dated in the window, newest first: id (research_graph sync's), day, title, the
     decision field's first paragraph (Decision, Décision, New decision) or, when it has none, its first paragraph
-    (lead)."""
-    if not path or not path.is_file():
+    (lead). Both forms: the log's entries, then its fragments' (brain.notes.log_sections)."""
+    if not path or not (path.is_file() or notes.fragmented(path)):
         return []
-    text, _ = notes.read(path)
-    seen: list[tuple[str, str]] = []
-    entries: list[dict] = []
-    cur: dict | None = None
-    for ln in text.split("\n"):
-        m = notes._HEADING_RE.match(ln)
-        if m:
-            cur = {"id": notes.adr_id(m.group(1), m.group(2), seen), "day": m.group(1), "title": m.group(2),
-                   "body": []}
-            seen.append((m.group(1), m.group(2)))
-            entries.append(cur)
-        elif ln.startswith("## "):
-            cur = None
-        elif cur is not None:
-            cur["body"].append(ln)
+    entries = [{"id": s["id"], "day": s["day"], "title": s["title"], "body": s["text"].split("\n")[1:]}
+               for s in notes.log_sections(path)]
     out = []
     for e in entries:
         if not w.has(e["day"]):
