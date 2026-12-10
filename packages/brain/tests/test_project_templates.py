@@ -5,6 +5,7 @@ layers; the generic template's files are unchanged."""
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -82,11 +83,15 @@ def test_the_generic_template_writes_what_it_wrote(fresh):
             "{owner_q}", '"Ada"').replace("{title_q}", '"Ada\'s brain: rules, decisions, backlog and journal"'), rel
 
 
-def test_the_harness_runs_green_in_a_new_brain(fresh, capsys):
+def test_the_harness_runs_green_in_a_new_brain(fresh, tmp_path, capsys):
     """The test harness a code product starts with passes as written: the CI is green from the first commit."""
     assert cli.main(["init", str(fresh), "--owner", "Ada", "--template", "cli", "--apply"]) == 0
-    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=fresh,
-                          capture_output=True, text=True, timeout=120)
+    # a pytest of its own: none of this run's (an xdist worker's, a coverage run's) settings, its temp folder under
+    # this test's (not the user's shared numbered folders), a deadline against a hang, not a measure (under -n 8)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "COV_CORE_"))}
+    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist",
+                           "--basetemp", str(tmp_path / "inner"), "tests"], cwd=fresh, env=env,
+                          capture_output=True, text=True, timeout=600)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "3 passed" in done.stdout
 

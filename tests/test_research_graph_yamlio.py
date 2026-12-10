@@ -93,3 +93,18 @@ def test_the_store_loader_reads_through_it(tmp_path):
     load_store(s)
     load_store(s)
     assert yamlio.stats == {"hits": 3, "misses": 3}   # schema, the node file and edges.yaml, parsed once
+
+
+def test_the_memo_holds_a_file_per_item_store(tmp_path):
+    """A split store (brain graph split) has a node file per item: 1,246 of a real store thrashed a cap of 1,024.
+    Here, not in brain's suite: a brain venv may hold the pinned research_graph, older than this checkout's."""
+    files = []
+    for i in range(1300):
+        f = tmp_path / f"wi-{i}.yaml"
+        _write(f, f"id: wi-{i}\n", OLD)
+        files.append(f)
+    for f in files:
+        yamlio.load(f)
+    for f in files:
+        yamlio.load(f)
+    assert yamlio.stats == {"hits": 1300, "misses": 1300}   # none evicted
