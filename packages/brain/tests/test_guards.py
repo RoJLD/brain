@@ -430,7 +430,9 @@ def _needs_python(commands, kind="shell"):
                       for c in commands) + "\n"
     script = (f'source "{(PLUGIN / "hooks" / "guard.sh").as_posix()}"; '
               'while IFS= read -r l; do needs_python ' + kind + ' "$l" && echo 1 || echo 0; done')
-    out = subprocess.run([sh, "-c", script], input=lines.encode(), capture_output=True, timeout=60)
+    # one bash for every command, its forks the cost (5 s for test_no_agent_decrypt's 60 commands alone on Windows, ten
+    # times that under -n 8): a deadline against a hang, not a measure
+    out = subprocess.run([sh, "-c", script], input=lines.encode(), capture_output=True, timeout=600)
     assert out.returncode == 0, out.stderr
     return [x == b"1" for x in out.stdout.split()]
 

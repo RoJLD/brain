@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "c19801872b9cfd28",
+   "digest": "1268ca7bb5ce8958",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -30,7 +30,7 @@
     "access": "",
     "access explain": "--client --json --lang --project --scope <person>",
     "adr": "",
-    "adr new": "--context --date --decides --decision --edges-file --file --leaves-open --migration --project --rests-on --reverses --revisit --revisit-when --scope --target --trigger --why --why-not-script <title>",
+    "adr new": "--affects --context --date --decides --decision --edges-file --file --leaves-open --migration --no-affects --project --rests-on --reverses --revisit --revisit-when --scope --target --trigger --why --why-not-script <title>",
     "adr pin": "--alias --date --holds --project --touches <id>",
     "adr revisit": "--all --json --project --today",
     "adr show": "--json --project --titles <ref>",
@@ -82,9 +82,10 @@
     "decision answer": "--again --at --batch --by --captured --dry-run --no-merge --notes --other --project --retries --session --via <choice> <id>",
     "decision apply": "--at --date --json --project --session --spec --title --write <ids>",
     "decision archive": "--at --project --session <ids>",
-    "decision ask": "--adr --at --blocking --blocks --context --dry-run --due --item --low-stakes --multi --no-notify --note --option --project --question --recommend --rule --session --slug --spec --title --why",
+    "decision ask": "--adr --at --blocking --blocks --context --dry-run --due --item --low-stakes --multi --no-notify --note --option --project --question --recommend --rule --session --slug --spec --title --touches --why",
     "decision batch": "--all --json --minutes --project --size --zen",
     "decision defaulted": "--all --apply --at --json --on-main --project --seen --session",
+    "decision impact": "--as --backend --depth --diff --json --project --repo-dir <node>",
     "decision pending": "--all --json --kind --no-graph --project",
     "decision premise": "",
     "decision premise add": "--affects --assume --check --class --date --effect --holds --kind --project --rests-on --review-by --revisit-when --since --slug --status --then --via --when <node>",
@@ -406,7 +407,7 @@
    "where": "config.json"
   },
   "ddr": {
-   "digest": "cd7f9d37ce73e89c",
+   "digest": "926981c510d0a0b5",
    "kind": "format",
    "schema": "schemas/ddr.schema.json",
    "v": 1,

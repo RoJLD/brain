@@ -863,6 +863,10 @@ brain decision premise add NODE --rests-on ID | --revisit-when ID --when W | --a
                                                # (docs/premises.md); list [NODE] [--json]; rm NODE ID [--type T]
 brain decision premises NODE [--json]          # what NODE rests on, what would reopen it, what it affects, and
                                                # what rests on it
+brain decision impact NODE|--diff [--as V] [--json]
+                                               # what a change of a node, an ADR, a setting, a DDR's options or a
+                                               # diff does to the decisions in force: invalidates, weakens,
+                                               # enables, confirms, review (docs/premises.md « The impact »)
 brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
                                                # generated, last commit), the catalogue's layers it lacks, the code
                                                # index, docgraph documents, the source files (docs/graphs.md)
@@ -2840,7 +2844,8 @@ with `usage.guard.session_hour_measured` true (default false), and then when it 
 `brain usage guard` shows the measured value and whether it is applied. The `--by` tables that read the ledger's rows
 alone (a part of the sessions, session, family, workflow, day, week) are built in `brain.usage_tables`; `brain.cost`
 picks a dimension's builder, adds those that read the backlog (item, theme, milestone) and sorts the rows. The
-report's text (its header, then each table under its title) is written by `brain.usage_text`.
+report's text (its header, then each table under its title) is written by `brain.usage_text`. How the scanner reads a
+tool call (a shell command's programs and subcommands, a message's phase) is `brain.usage_shell`.
 
 **Where the tokens go** (`brain usage --by context` and `--by output`, `brain.spend`, zero token): the scanner keeps,
 per session, each message's context and cost and each output put into the context, the main thread's and its agents'

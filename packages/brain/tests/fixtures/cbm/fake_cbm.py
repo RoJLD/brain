@@ -29,7 +29,11 @@ def state() -> dict:
 
 
 def save(s: dict) -> None:
-    STATE.write_text(json.dumps(s), encoding="utf-8")
+    """Atomic: the session ends a slow server at its deadline, and the test then reads the file (a torn write is no
+    JSON)."""
+    tmp = STATE.with_name(f"{STATE.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(s), encoding="utf-8")
+    os.replace(tmp, STATE)
 
 
 def config(args: list[str]) -> int:

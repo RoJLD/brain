@@ -167,7 +167,7 @@ def chosen_tests(repo: Path, base: str, result: str, project: str = "") -> tuple
     from . import impact
     try:
         rep = impact.run(SimpleNamespace(repo_dir=str(repo), diff=f"{base}..{result}", depth=None,
-                                         project=project or None), None)
+                                         project=project or None, stakes=False), None)
     except Exception as exc:   # the gate says why it chose none, never stops on it
         why = f"brain impact failed: {type(exc).__name__}: {exc}"
         return [], why, why
