@@ -463,6 +463,14 @@ def payload(rec: dict) -> bytes:
                       separators=(",", ":")).encode("utf-8")
 
 
+def _why(stderr: bytes) -> str:
+    """ssh-keygen's last error line, never one that could carry key material ('' when none)."""
+    from . import vault
+    lines = [ln.strip() for ln in (stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
+    lines = [ln for ln in lines if not vault.private_material(ln) and "Signing data" not in ln]
+    return f": {lines[-1][:200]}" if lines else ""
+
+
 def _owner_only(path: str) -> None:
     """The temporary key file readable by its owner alone: Windows' OpenSSH refuses a private key whose ACL lets
     anyone else in (« UNPROTECTED PRIVATE KEY FILE »), and a file made under the user's folders inherits its parent's
@@ -502,7 +510,7 @@ def sign(rec: dict, machine_name: str) -> dict:
         value = None
         Path(name).unlink(missing_ok=True)
     if r.returncode != 0 or b"-----BEGIN SSH SIGNATURE-----" not in r.stdout:
-        raise MsgError(f"ssh-keygen could not sign the message (exit {r.returncode})", 2)
+        raise MsgError(f"ssh-keygen ({exe}) could not sign the message (exit {r.returncode}){_why(r.stderr)}", 2)
     return {"alg": SIG_ALG, "key": f"machine:{machine_name}", "data": r.stdout.decode("ascii").strip()}
 
 
