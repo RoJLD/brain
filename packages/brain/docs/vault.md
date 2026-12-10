@@ -114,6 +114,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `reviews` | `$BRAIN_HOME/reviews` | sealed | truth-local | the reviews' findings and stamps |
 | `ship` | `$BRAIN_HOME/ship` | sealed | truth-local | the local merge queue: the PRs queued per repo, their state and reason (`brain ship`, `queue.json`) |
 | `claims` | `$BRAIN_HOME/claims` | sealed | truth-local | the claims this machine took and has not released, for the Stop hook's renewal (`brain claim`, `held.json`; the remote's `refs/claims` hold the truth) |
+| `stream` | `$BRAIN_HOME/stream` | sealed | truth-local | the seat stream's private bare repo (this machine's branch `machines/<machine>` and the mirror of the others'), its state, the message key's public facts and the inbox's headers for the SessionStart hook (`brain stream`, `brain msg`; the bodies are sealed in it) |
 | `merge-ready` | `$BRAIN_HOME/merge-ready` | sealed | derived | the merge gate's stamps, per repo and head (`brain merge-ready`) |
 | `release` | `$BRAIN_HOME/release` | sealed | derived | this machine's last `brain release verify` (`verified.json`) and its checks' logs |
 | `formats` | `$BRAIN_HOME/formats` | sealed | derived | the projects' format checks' last pass or fail, keyed by the hashes of their command and files (`brain formats check`) |

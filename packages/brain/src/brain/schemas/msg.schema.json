@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/msg.schema.json",
+  "title": "brain.msg/v1, a message between agents and seats",
+  "description": "One line of a writer's stream streams/msg/<writer>.jsonl on a machine's branch machines/<machine> (brain.msg, brain.stream; docs/messages.md). Its headers are in clear, its body sealed with age to the readers' message keys. The engine writes it strict; a reader keeps a field it does not know and skips a line of a higher v.",
+  "type": "object",
+  "required": ["v", "id", "at", "from", "to", "kind"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1},
+    "id": {"type": "string", "pattern": "^\\d{8}T\\d{9}Z-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{6}$", "description": "Sortable: the UTC time to the millisecond, the writing machine, six random hex digits."},
+    "at": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"},
+    "from": {
+      "type": "object", "additionalProperties": false, "required": ["seat", "writer"],
+      "description": "Who wrote it, stamped by the engine from the session's seat (brain.seat), never typed by the caller.",
+      "properties": {
+        "agent": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
+        "client": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
+        "seat": {"type": "string", "pattern": "^[a-z0-9-]{1,40}/[a-z0-9][a-z0-9-]{0,39}/[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"},
+        "session": {"type": "string", "minLength": 1, "maxLength": 120},
+        "writer": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"}
+      }
+    },
+    "to": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["kind"],
+        "properties": {
+          "kind": {"enum": ["seat", "machine", "account", "agent", "role", "session", "owner", "product", "all"]},
+          "id": {"type": "string", "minLength": 1, "maxLength": 120}
+        }
+      }
+    },
+    "kind": {"enum": ["note", "question", "answer", "proposal", "status"]},
+    "subject": {"type": "string", "maxLength": 200, "description": "The topic: a header, read in clear."},
+    "thread": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"},
+    "item": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"},
+    "project": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"},
+    "reply_to": {"type": "string", "pattern": "^\\d{8}T\\d{9}Z-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{6}$"},
+    "status": {"enum": ["open", "answered", "handled"], "description": "On a status line; the latest wins at read."},
+    "via": {
+      "type": "object", "additionalProperties": false, "required": ["channel"],
+      "description": "Where a copy went or came from outside the brain.",
+      "properties": {"channel": {"type": "string", "minLength": 1, "maxLength": 40}, "ref": {"type": "string", "maxLength": 300}}
+    },
+    "seal": {
+      "type": "object", "additionalProperties": false, "required": ["alg", "to", "data"],
+      "description": "The body, sealed: age to each named key; its plaintext is 'brain.msg/v1 body <id>', a newline, then the text.",
+      "properties": {
+        "alg": {"enum": ["age"]},
+        "to": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^(machine|vault):[a-z0-9][a-z0-9-]{0,39}$"}},
+        "data": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9+/]+={0,2}$"}
+      }
+    }
+  }
+}
