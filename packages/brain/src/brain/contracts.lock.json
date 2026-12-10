@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "15d22b773be74c90",
+   "digest": "7d812c9e9b59f100",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -129,7 +129,7 @@
     "formats list": "--all --json --project",
     "gate": "--base --fail-fast --json --logs --project --python --repo-dir --skip --store --strict -n",
     "graph": "",
-    "graph export": "--ceiling --format --hops --out --project --select --store",
+    "graph export": "--ceiling --format --hops --out --project --select --store --to --ttl-hours",
     "graph import": "--dry-run --from --json --out --project <adapter>",
     "graph split": "--json --project --store --write",
     "graphs": "--all --json --project",
@@ -486,6 +486,27 @@
    },
    "v": null,
    "where": "research_graph's layer catalogue (templates/layers/<name>.yaml, each with its version)"
+  },
+  "graph-lens": {
+   "digest": "77247a0053395ec6",
+   "kind": "format",
+   "schema": "",
+   "surface": {
+    "backend": "brain",
+    "fields": {
+     "anchor": "filePath",
+     "level": "level",
+     "repo": "repo",
+     "status": "status",
+     "title": "name"
+    },
+    "format": "brain-graph-lens",
+    "freshness_source": "content",
+    "label": "CodeElement",
+    "reserved": "community domainType filePath foreign level name repo status store"
+   },
+   "v": 1,
+   "where": "brain graph export --format lens's document (brain-graph-lens, its meta.v)"
   },
   "hook-announce-mark": {
    "digest": "6816a0cf46287d39",

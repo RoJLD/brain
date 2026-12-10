@@ -230,6 +230,21 @@ def _jsonld_surface() -> dict:
             "header": jsonld.HEADER, "type_classes": jsonld.TYPE_CLASSES, "edge_iris": jsonld.EDGE_IRIS}
 
 
+def _lens_v() -> int:
+    from . import lensgraph
+    return lensgraph.V
+
+
+def _lens_surface() -> dict:
+    """What a brain-graph-lens reader keeps reading (brain.lensgraph): the format's name, the node label, the backend,
+    the properties a node's fields become, the names a prop steps aside for, and the freshness' source; a store's own
+    types, edges and props are its data."""
+    from . import lensgraph
+    return {"format": lensgraph.FORMAT, "label": lensgraph.LABEL, "backend": lensgraph.BACKEND,
+            "fields": lensgraph.FIELDS, "reserved": sorted(lensgraph.RESERVED),
+            "freshness_source": lensgraph.FRESHNESS_SOURCE}
+
+
 def _none() -> None:
     return None
 
@@ -286,6 +301,8 @@ def _registry() -> tuple[Contract, ...]:
                  "with its version)", _none, graph_layers),
         Contract("graph-jsonld", "format", "brain graph export --format jsonld's document (brain-graph-jsonld, its "
                  "header's brain:v)", _jsonld_v, _jsonld_surface),
+        Contract("graph-lens", "format", "brain graph export --format lens's document (brain-graph-lens, its meta.v)",
+                 _lens_v, _lens_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above
