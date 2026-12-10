@@ -85,10 +85,10 @@ def freshness(store: Path, generated_at: _dt.datetime, ttl_hours: float | None =
     commit = (fr or {}).get("commit")
     when = None
     if commit:
-        out = graphs._git(store, "show", "-s", "--format=%cI", commit)
+        out = graphs._git(store, "show", "-s", "--format=%ct", commit)   # Unix seconds: one form on every Python
         try:
-            when = _dt.datetime.fromisoformat(out.strip()) if out and out.strip() else None
-        except ValueError:
+            when = _dt.datetime.fromtimestamp(int(out.strip()), _dt.timezone.utc) if out and out.strip() else None
+        except (ValueError, OverflowError, OSError):
             when = None
     age = max(0.0, round((generated_at - when).total_seconds() / 3600.0, 2)) if when else None   # a clock ahead: 0
     reason = ("a snapshot: its age is now minus generated_at, read at read time; the content's own age is "

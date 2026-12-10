@@ -188,7 +188,7 @@ def test_two_labels_never_share_a_file_name():
 def test_a_commit_ahead_of_the_clock_is_age_zero(store, monkeypatch):
     from brain import graphs
     monkeypatch.setattr(graphs, "freshness", lambda folder, names: {"commit": "abc", "day": "x", "uncommitted": False})
-    monkeypatch.setattr(graphs, "_git", lambda folder, *a: "2030-01-01T00:00:00+00:00\n")
+    monkeypatch.setattr(graphs, "_git", lambda folder, *a: "1893456000\n")   # 2030-01-01T00:00:00Z
     f = lensgraph.freshness(store, _dt.datetime(2026, 1, 1, tzinfo=_dt.timezone.utc))
     assert f["age_hours"] == 0.0 and f["source_mtime"] == "2030-01-01T00:00:00Z"
 
@@ -209,7 +209,8 @@ def test_freshness_is_the_stores_last_commit_and_says_uncommitted_changes(store)
     later = _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=3)
     f = lensgraph.freshness(store, later, ttl_hours=24)
     assert set(f) == FRESHNESS_KEYS and f["source"] == "content" and f["ttl_hours"] == 24
-    assert f["source_commit"] and f["source_mtime"].endswith("Z") and f["uncommitted"] is False
+    assert f["source_commit"] and f["uncommitted"] is False, f
+    assert f["source_mtime"] and f["source_mtime"].endswith("Z"), f
     assert 2.9 <= f["age_hours"] <= 3.1 and f["stale"] is None
     assert f["generated_at"] == later.isoformat(timespec="seconds").replace("+00:00", "Z")
     (store / "nodes" / "work.yaml").write_text("- {id: wi-one, type: WorkItem, status: done}\n", encoding="utf-8")
