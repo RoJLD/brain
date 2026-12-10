@@ -53,8 +53,8 @@ statement; another statement needs another `--slug`). Its id is frozen at birth.
 | `check` | a versioned expression of when it holds: `v1:node ID in S,S`, `v1:config KEY == V` (`==`, `!=`, `<`, `<=`, `>`, `>=`), `v1:measure NAME < N`, `v1:date < YYYY-MM-DD`, `v1:visibility REPO == private` |
 | `evaluated`, `review_by` | the day it was last evaluated, the day of a judgement's review |
 
-Nothing evaluates a check yet (`wi-brain-premise-evaluator`, after 1.0): the status is written by hand. A checkable
-Assumption must carry its check.
+A checkable Assumption must carry its check; the evaluator reads it (« The evaluator » below) and writes its status.
+Another Assumption's status is written by hand.
 
 ## The commands write strictly, the readers tolerate
 
@@ -155,6 +155,81 @@ decisions layer v2). It is a layer of its own, not a type of decisions, so a sto
 - **A change of a setting**: `brain impact --diff` lists the Settings whose value it changes, with the ADRs behind
   them and the choices resting on them (docs/impact.md).
 
+## The evaluator
+
+`brain.premiseeval` (`wi-brain-premise-evaluator`; PREM-2, TG-2) reads the checks and the premise edges at zero token.
+`brain sync` runs it once the Settings are written (so `brain refresh`, from a worktree); the alerts pass shows what a
+sync would write; `brain decision premise eval` shows it by hand.
+
+```bash
+brain decision premise eval [NODE] [--json]        # a plan: what each check and trigger reads now
+brain decision premise eval --write                # record the status changes, file the met triggers (as sync does)
+brain decision premise eval --offline --today D    # no gh call; the checks read on day D
+```
+
+**The checks**, `v1`, each to `holds`, `broken` or `unknown` with its evidence:
+
+| Check | Reads |
+|---|---|
+| `node ID in S,S` | the node's status; a node the store does not hold: unknown |
+| `config KEY OP V` | config.json's KEY from its Setting node (`cfg:<project>:config:<key>`), else from config.json itself (a store without the settings layer); a masked key: unknown. V is JSON (`true`, `3`, `"x"`) or a bare word |
+| `measure NAME OP N` | `probe:<name>` (the age in seconds of the dependency probe's last run on this machine), `ledger:cost.<N>d` (the API-price cost of the last N days, the token ledger), `ledger:sessions.<N>d` (its sessions), `node:<id>/<prop>` (a node's number: a limit's measured `value`); another source: unknown |
+| `date OP YYYY-MM-DD` | today |
+| `visibility OWNER/NAME == V` | `gh repo view` (one call per repository and pass, 15 s at most); offline, gh missing or refusing, garbage: unknown |
+
+`==` and `!=` compare numbers as numbers and anything else as written (`true` is not `1`); `<`, `<=`, `>`, `>=` compare
+numbers only (otherwise unknown). A check with no version, of a later version or malformed reads unknown, never
+broken.
+
+**What it writes**, and nothing else:
+
+- **A checkable Assumption's status**, when its check says another one: `status`, `props.evaluated` (the day of the
+  change), `props.evidence`, and a line appended to `props.history` (`YYYY-MM-DD was -> now: evidence`, the last 20
+  kept). A check that reads unknown leaves the status as it is; an unchanged status writes nothing, so a daily sync
+  leaves `nodes/assumptions.yaml` alone.
+- **A met trigger, as a revisit question in the decision queue**: a DDR `ddr-<day>-revisit-<key>-<source>` (brain
+  decision's own writer; options « Review it » (recommended), « Reconsider: THEN » when the edge names its `then`,
+  « Keep it as it is »), never a change of the decision. Each trigger is filed once: `<key>` hashes the edge's type,
+  ends, `when` and `holds`, and a DDR of that key in any state, archived included, in the checkout or on the default
+  branch as git last fetched it (`origin/HEAD`, no network), keeps it from being filed again; a new edge is a new
+  key. Two branches that file the same trigger before either merges still write two DDRs: archive the second
+  (`brain decision ack ID --applied "duplicate of ID"`). The records' graph and the queue view are written again after
+  a sync or `--write` files one.
+
+**A trigger** is read on an edge whose source is still in force (not superseded, retired, dropped, archived, done or
+reached):
+
+| Edge | Met when |
+|---|---|
+| `revisit_when`, `when: done` | the target is done, reached, have, retired, answered, integrated, archived or dropped |
+| `wave-closed` | the target is reached |
+| `published` | the target is published, released or have |
+| `after:DATE` | today is DATE or later |
+| `above:N`, `below:N` | the target's number crossed N: a Setting's value, a node's `props.value`, an Assumption's `measure` |
+| `changed` | the target is a config.json Setting whose value differs from its value on the source's day (an ADR's date, else its `props.created`), along git's first-parent history; outside git, or another file: unknown |
+| `judgement`, a `when` of a later engine | never evaluated, never filed |
+| `rests_on` an Assumption | the Assumption is now `broken` |
+| `rests_on` a Setting, with `holds` | the Setting's value is not `holds` |
+
+**What it lists**, for a person: the judgement Assumptions by `review_by` (due once the day is reached), and the
+watchable ones with the technology watch's matches (`brain.watch`) on them or on the technologies they limit
+(`limited_by`), since their `evaluated` day (else 30 days): evidence, never a status.
+
+**Its readers**: the alerts pass (source `premise`, level info unless the project's `levels: {premise: ...}`: a
+decision goes to the queue, never a wake-up, TG-3; a key to declare only once every machine runs this engine: an
+older one refuses an unknown source) names a status to record or a trigger to file that no sync has written yet,
+read offline and never with `--quick`; `brain digest`'s « Premises » section lists the status changes of its window and the reviews due by its
+end.
+
+The `--json` keys are a public contract (`v` 1, keys only added): `v, today, store, assumptions, triggers, judgement,
+watchable, counts`; each assumption `id, check, was, state, status, evidence, changed`; each trigger `key, from, to,
+type, when, holds, then, state, evidence, filed`; each judgement `id, statement, review_by, due`; each watchable `id,
+statement, since, matches`.
+
+**Extension points**: a `weakened` status (a measure drifting toward its threshold) and the « expected revisit »
+from the forecast are not read yet; `wi-brain-tech-triggers` writes a limit's `props.value` (`brain tech measure`)
+that `measure node:ID/value` and `above:N` already read.
+
 ## The impact of a change
 
 What a change does to the decisions in force, at zero token (`brain.decisionimpact`, `wi-brain-decision-impact`):
@@ -206,6 +281,5 @@ them; `changed`: `id, how` (asked, added, changed, removed), `before, after, sou
 
 ## What comes next
 
-The evaluator of the checks (`wi-brain-premise-evaluator`; a `check` names a key, `config KEY OP V`, and reads the
-Setting's value); the premises of the past ADRs, proposed from their « Revisit if » (`wi-brain-premises-backfill`,
-`brain adr revisit` is its parser).
+The premises of the past ADRs, proposed from their « Revisit if » (`wi-brain-premises-backfill`, `brain adr revisit`
+is its parser).
