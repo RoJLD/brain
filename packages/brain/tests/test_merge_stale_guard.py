@@ -250,6 +250,50 @@ def test_a_node_file_read_item_by_item_says_what_the_whole_read_says(case, want,
     assert got == _whole(base, mb, ours, result, monkeypatch)
 
 
+def _real_shaped(rng, ids, status, extra):
+    """A node file as the stores write it: a header, flow-style items over several lines, props with lists and
+    quoted strings, a comment between two items."""
+    out = ["# Work layer of the brain: specs, milestones, work items.", "# Edges in edges/work.yaml.", ""]
+    for i, nid in enumerate(ids):
+        if i == len(ids) // 2:
+            out.append("# --- a section comment ---")
+        out.append(f"- {{id: {nid}, type: WorkItem, status: {status.get(nid, 'todo')},")
+        out.append(f"   title: \"{nid}: a title, with a comma and a colon: here\",")
+        out.append(f"   props: {{priority: P{rng.randint(1, 3) if nid in extra else 2}, created: \"2026-12-0{len(nid) % 9 + 1}\","
+                   f" tags: [guard, push], note: '{extra.get(nid, 'none')}'}}}}")
+    return "\n".join(out) + "\n"
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_item_by_item_and_whole_reads_agree_on_a_real_shaped_store(seed, monkeypatch):
+    """The coordinator's ask: the narrowed parse finds the same lost fields and node ids as the whole one, on a store
+    of the real shape, whatever main, the branch and the resolution did (fields changed, reverted or kept, nodes
+    added, dropped or removed on purpose). Each run draws its own case."""
+    import random
+    rng = random.Random(seed)
+    ids = [f"wi-brain-{i}" for i in range(60)]
+    main_ids = ids + [f"wi-brain-new-{i}" for i in range(rng.randint(0, 3))]
+    main_status = {nid: rng.choice(["done", "doing"]) for nid in rng.sample(ids, 6)}
+    main_extra = {nid: f"main {nid}" for nid in rng.sample(ids, 4)}
+    ours_ids = [nid for nid in ids if rng.random() > 0.05]   # the branch removes a few on purpose
+    ours_status = {nid: "blocked" for nid in rng.sample(ours_ids, 3)}
+    # the resolution: main's side, with some of its changes reverted and some nodes dropped
+    keep = [nid for nid in main_ids if nid in ours_ids or nid not in ids]
+    keep = [nid for nid in keep if rng.random() > 0.05]
+    res_status = {nid: s for nid, s in main_status.items() if rng.random() > 0.4} | ours_status
+    res_extra = {nid: e for nid, e in main_extra.items() if rng.random() > 0.4}
+    texts = [_real_shaped(random.Random(seed), main_ids, main_status, main_extra),
+             _real_shaped(random.Random(seed), ids, {}, {}),
+             _real_shaped(random.Random(seed), ours_ids, ours_status, {}),
+             _real_shaped(random.Random(seed), keep, res_status, res_extra)]
+    assert all(mergecheck._blocks(t) is not None for t in texts)   # read item by item, not whole
+    assert mergecheck.lost_nodes(*texts) == _whole(*texts, monkeypatch)
+    with monkeypatch.context() as m:
+        m.setattr(mergecheck, "_blocks", lambda text: None)
+        whole = mergecheck._node_losses("n.yaml", texts[:2], texts[2], texts[3])
+    assert mergecheck._node_losses("n.yaml", texts[:2], texts[2], texts[3]) == whole
+
+
 def test_only_the_nodes_main_changed_are_parsed(monkeypatch):
     """The cost: 300 nodes, one changed by main; the parse reads that node's item, never the file."""
     mb, base = _store(_rows()), _store(_rows(s5=("status", "done")))
