@@ -321,14 +321,38 @@ def test_an_unknown_retro_check_is_said_and_seen_refuses_a_window_of_its_own(roo
         _retro(root, engine, since="2030-01-02", seen=True)
 
 
-def test_a_merge_driver_that_resolves_alone_still_counts(tmp_path, monkeypatch):
-    """The replay turns the repo's merge drivers off: the file a driver would merge is still a conflict."""
+def test_a_merge_driver_is_replaced_by_git_s_own_text_merge(tmp_path, monkeypatch):
+    """The replay merges a file with a driver as plain git would: a conflict the driver would resolve alone still
+    counts; distinct hunks of both sides do not (a driver merely turned off would fail on them)."""
     for k, v in GIT_ENV.items():
         monkeypatch.setenv(k, v)
     repo = git_init(tmp_path / "drv")
-    _commit(repo, {"log.md": "a\n", ".gitattributes": "log.md merge=union-ish\n"}, "base", "2030-01-01")
-    run_git(repo, "config", "merge.union-ish.driver", "true")   # « resolves » everything, as a driver would
-    _branch(repo, "x", {"log.md": "a\nx\n"}, "2030-01-02")
-    _commit(repo, {"log.md": "a\ny\n"}, "main side", "2030-01-02")
-    assert waveretro.conflicts(repo, "x", "main") == []   # without turning it off, the driver hides the conflict
-    assert waveretro.conflicts(repo, "x", "main", waveretro._no_drivers(repo)) == ["log.md"]
+    base = "".join(f"l{i}\n" for i in range(10))
+    _commit(repo, {"log.md": base, "far.md": base,
+                   ".gitattributes": "*.md merge=resolve-all\n"}, "base", "2030-01-01")
+    run_git(repo, "config", "merge.resolve-all.driver", "true")   # « resolves » everything, as a driver would
+    run_git(repo, "config", "merge.resolve-all.name", "a driver that resolves alone")   # a value with spaces
+    run_git(repo, "config", "merge.other one.driver", "true")   # a name with a space (no attribute uses it)
+    _branch(repo, "x", {"log.md": base.replace("l5", "x5"), "far.md": base.replace("l0", "x0")}, "2030-01-02")
+    _commit(repo, {"log.md": base.replace("l5", "y5"), "far.md": base.replace("l9", "y9")}, "main side", "2030-01-02")
+    assert waveretro.conflicts(repo, "x", "main") == []   # the driver hides the conflict
+    drivers = waveretro._no_drivers(repo)
+    assert sorted(drivers[1::2]) == [f"merge.other one.driver={waveretro.PLAIN}",
+                                     f"merge.resolve-all.driver={waveretro.PLAIN}"]
+    assert waveretro.conflicts(repo, "x", "main", drivers) == ["log.md"]   # same hunk: counted; distinct: not
+
+
+def test_an_older_git_falls_back_to_diff_tree_cc(root, engine, monkeypatch):
+    monkeypatch.setattr(waveretro, "conflicts", lambda *a, **k: None)
+    by = {p.number: p for p in _retro(root, engine).prs}
+    assert by[11].rounds[0].files == ["hub.py"] and by[3].rounds[0].files == ["CHANGELOG.md"]
+
+
+def test_a_dropped_wave_is_refused(root, engine):
+    store = root / "notes" / "graph"
+    work = store / "nodes" / "work.yaml"
+    work.write_text(work.read_text("utf-8").replace(
+        "{id: wave-s3, type: Milestone, status: pending,", "{id: wave-s3, type: Milestone, status: dropped,"),
+        encoding="utf-8", newline="\n")
+    with pytest.raises(waveretro.RetroError, match="wave-s3 was dropped: nothing to measure"):
+        waveretro.retro(store, [("engine", engine)], "wave-s3", root, today="2030-02-01")

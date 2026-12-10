@@ -10,12 +10,12 @@ window (a merge commit ``Merge pull request #N``, or a squash commit ``Title (#N
 
 - **rounds**: a commit of a PR's branch (``M^1..M^2``) that merges the default branch in (a parent on its first-parent
   line). The files a round **resolved** are those the merge of its two parents leaves conflicted when plain git
-  replays it (``git merge-tree --write-tree``, the repo's merge drivers turned off): a person or a merge driver
+  replays it (``git merge-tree --write-tree``, each merge driver replaced by git's text merge): a person or a driver
   resolved them; a file git merged alone is not one. A git older than 2.38 cannot replay it: then the files
   ``git diff-tree --cc`` lists (which counts clean merges of one file's distinct hunks too). Each file is classed
   (:func:`classify`: log, graph, generated, registry, doc, code) and each round by what it resolved: ``source``
-  (log, graph and generated files only: a hot file to remove at its source), ``doc`` (docs or a registry, no code), ``code``, ``nothing`` (a merge for
-  freshness). A squash merge keeps no branch: its rounds are not known;
+  (log, graph and generated files only: a hot file to remove at its source), ``doc`` (docs or a registry, no
+  code), ``code``, ``nothing`` (a merge for freshness). A squash merge keeps no branch: its rounds are not known;
 - **hot files**: the files resolved by the most PRs' rounds; a **monolith candidate** is a code file resolved in the
   rounds of :data:`MONOLITH_PRS` PRs or more;
 - **ADR renumbers**: the commits of the window whose message renumbers an ADR (:func:`renumbers_adr`); the rounds that
@@ -213,15 +213,20 @@ def _first_parents(repo: Path, end: str) -> set[str]:
     return set(_git(repo, "rev-list", "--first-parent", end).split())
 
 
+PLAIN = "git merge-file --marker-size=%L %A %O %B"   # git's own text merge as a driver: its exit, the conflicts
+
+
 def _no_drivers(repo: Path) -> list[str]:
-    """``-c merge.<name>.driver=false`` for each merge driver the repo's config names: the replay merges as plain git
-    does, so a file a driver resolves on its own still counts as a conflict (the driver resolves it locally; a
-    hosted merge that does not run it marks the PR conflicting)."""
+    """``-c merge.<name>.driver=<git's text merge>`` for each merge driver the repo's config names: the replay merges
+    as plain git does, so a file a driver resolves on its own still counts as a conflict (the driver resolves it
+    locally; a hosted merge that does not run it marks the PR conflicting), and a file both sides changed in distinct
+    hunks merges cleanly, as git merges it. The names are read NUL-separated (``git config -z``)."""
     try:
-        rows = _git(repo, "config", "--get-regexp", r"^merge\..*\.driver$").splitlines()
+        records = _git(repo, "config", "-z", "--get-regexp", r"^merge\..*\.driver$").split("\0")
     except CloseError:   # none configured: git config exits 1
         return []
-    return [x for row in rows if row.split() for x in ("-c", f"{row.split()[0]}=false")]
+    keys = [r.split("\n", 1)[0] for r in records if r.strip()]
+    return [x for key in keys for x in ("-c", f"{key}={PLAIN}")]
 
 
 def conflicts(repo: Path, ours: str, theirs: str, drivers: list[str] | None = None) -> list[str] | None:
@@ -470,6 +475,8 @@ def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | Non
     wid = plan.resolve(ref)
     if not wid:
         raise RetroError(f"{ref}: no such wave")
+    if plan.status(wid) == "dropped":
+        raise RetroError(f"{wid} was dropped: nothing to measure")
     start, end, before = window(plan, wid, today, since, until)
     out = Retro(wid, plan.label(wid), start, end, plan.status(wid), before)
     for name, path in repos:

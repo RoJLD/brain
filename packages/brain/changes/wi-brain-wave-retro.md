@@ -4,7 +4,7 @@ section: Added
   a wave measured at its close, at zero token, from git and the graph (`brain.waveretro`, docs/wave-retro.md). Over
   the PRs merged in the wave's window (from the day the wave before it was reached to its own), the rounds of merging
   the default branch into each PR's branch and the files each resolved (those a plain replay of the merge leaves
-  conflicted: `git merge-tree --write-tree`, the merge drivers off), classed log, graph,
+  conflicted: `git merge-tree --write-tree`, each merge driver replaced by `git merge-file`), classed log, graph,
   generated, registry, doc or code, against the wave before; the hot files and the monolith candidates (a code file
   resolved in 4 PRs' rounds or more); the CHANGELOG rounds and the ADR renumbers; the predicted surfaces of the items
   the PRs deliver against the files they touched (precision, recall); the stale startable items (over 14 days) by

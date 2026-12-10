@@ -14,7 +14,8 @@ of gathering the same numbers by hand. It writes nothing but, with `--seen`, the
 - to the day it was reached itself, or tomorrow while it is pending.
 
 A PR merged on the day a wave closes counts in the next one, so two waves never share a PR. `--since DAY` and `--until
-DAY` (`YYYY-MM-DD`) replace either end; a wave with no wave before it needs `--since`. A dropped wave was never
+DAY` (`YYYY-MM-DD`) replace either end; a wave with no wave before it needs `--since`; a dropped wave is refused (nothing to
+measure). A dropped wave was never
 closed: the wave after it counts from the wave before it, and it is never « the wave before ».
 
 The repos are the project's (each repo of its registry entry), or the checkouts `--repo-dir` names (`--repo` names
@@ -29,7 +30,7 @@ The PRs merged in the window are the commits of the default branch's first-paren
 | Measure | How |
 |---|---|
 | **Rounds** | A commit of the PR's branch (`M^1..M^2`) that merges the default branch in: one of its parents is on the default branch's first-parent line. A squash merge keeps no branch: its rounds are not known, counted apart. |
-| **What a round resolved** | The files the merge of its two parents leaves conflicted when plain git replays it (`git merge-tree --write-tree`, git 2.38 or later, with the repo's configured merge drivers turned off): a person or a merge driver resolved them. A file git merged alone (distinct hunks) is not one, and a file a merge driver merges locally still is (a hosted merge that does not run the driver marks the PR conflicting). With an older git, the files `git diff-tree --cc` lists instead, which counts clean merges of one file's distinct hunks too. |
+| **What a round resolved** | The files the merge of its two parents leaves conflicted when plain git replays it (`git merge-tree --write-tree`, git 2.38 or later, with each merge driver the repo's config names replaced by git's own text merge, `git merge-file`): a person or a merge driver resolved them. A file git merged alone (distinct hunks) is not one, and a file a merge driver merges locally still is (a hosted merge that does not run the driver marks the PR conflicting). With an older git, the files `git diff-tree --cc` lists instead, which counts clean merges of one file's distinct hunks too. |
 | **File classes** | `log` (a CHANGELOG, a decisions log, a journal, a changelog fragment folder), `graph` (a graph store's YAML: a `graph/` folder), `generated` (a lock, `_generated_*`, `FEATURES.md`, `AGENTS.md`, a `*_graph.md` view, `decision_queue.md`, `docs/reference/`), `registry` (`VERSION`, a `run-tests` script), `doc` (Markdown, `docs/`), else `code`. |
 | **Round kinds** | `source` (only log, graph and generated files: a hot file to remove at its source), `doc` (a doc or a registry, no code), `code`, `nothing` (a merge for freshness). |
 | **Against the wave before** | The same counts over the window of the wave before it (not with `--since`). |
@@ -78,7 +79,9 @@ reader refuses a `format` it does not know.
 
 ## Limits
 
-- `diff-tree --cc` tells which files were resolved, not who resolved them (a person or the merge driver).
+- The replay tells which files a merge left conflicted, not who resolved them (a person or the merge driver), nor
+  how; a git older than 2.38 cannot replay it, and `diff-tree --cc` stands in (clean merges of one file's distinct
+  hunks counted too).
 - The surfaces are measured with the graph as it reads now: an item's props may have grown since it was started.
 - A rebase merge leaves no trace of its PR on the default branch and is not read.
 - The thresholds are first values, from a replay of 15 days of merges over three repos (838 PRs, 787 rounds) that
