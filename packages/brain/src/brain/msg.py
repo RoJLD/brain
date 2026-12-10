@@ -413,8 +413,8 @@ def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
         raise MsgError("no keystore on this machine (brain vault status says which it looks for)", 2)
     current, current_sign = ks.get(KEYSTORE_KEY), ks.get(SIGN_KEY)
     if (current or current_sign) and not rotate:
-        raise MsgError(f"this machine has a message key already ({key_status().get('public', 'its public key in '
-                       + key_file().as_posix())}): --rotate replaces it")
+        where = key_status().get("public") or f"its public key in {key_file().as_posix()}"
+        raise MsgError(f"this machine has a message key already ({where}): --rotate replaces it")
     ad = adapter or _age()
     ident, public = ad.keygen(f"message key {machine_name}")
     sign_value, sign_public = _sign_keygen(machine_name)
