@@ -13,6 +13,8 @@ section: Changes
 - Tests no longer fail under a loaded machine (the suite under `-n 8`): the code index's stand-in server is given a
   deadline it meets when it answers (`test_cbm`), guard.sh's pre-filter a deadline against a hang rather than a
   measure (`test_no_agent_decrypt`, `test_guards`), the new brain's harness its own pytest (none of the running
-  worker's settings, its temp folder under the test's, a deadline against a hang: `test_project_templates`); the YAML
+  worker's settings, its temp folder under the test's, a deadline against a hang: `test_project_templates`), the
+  stand-in servers of the code index and of xerj write their state file atomically (a server killed at its deadline
+  left a torn file: `test_xerj`, `test_cbm`); the YAML
   memo's capacity is tested in research-graph's own suite, where it is the checkout's, not in brain's, where a venv
   may hold the pinned research-graph (`test_graphsplit`).
