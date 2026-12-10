@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "d0642317ae914873",
+   "digest": "62d3afe7e921023f",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -359,6 +359,11 @@
     "vault seal": "--adapter --out --project <paths> <store>",
     "vault status": "--json --project",
     "views": "--commit --force --json --no-audit --no-merge --offline --pr --project --reset --unstage --write",
+    "watch": "--json --project",
+    "watch fetch": "--force --json --project --signal",
+    "watch list": "--days --json --limit --project --signal",
+    "watch match": "--apply --json --project",
+    "watch signals": "--json --project",
     "wave": "",
     "wave add": "--parent --project --title --week <version>",
     "wave check": "--project --tag <version>",

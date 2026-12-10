@@ -101,6 +101,7 @@ breaks, `&`, `<`, `>`).
 
 - Machine-checkable triggers and measured limits (`brain tech measure`, `brain tech triggers`, a crossed trigger as a
   question in the decision queue, never a switch): wi-brain-tech-triggers.
-- The watch driven by the graph (the WatchSignal nodes fetched and matched): wi-brain-tech-watch.
+- The watch driven by the graph: `brain watch` fetches the WatchSignal nodes (GitHub releases, RSS or Atom) and
+  matches them ([watch.md](watch.md)); its other sources and the digest's section: wi-brain-tech-watch's next slices.
 - The Package and Platform nodes under each choice (`implemented_by`), from the locks: wi-brain-dependency-watch.
 - A Technology `implements` a Mechanism of the concept layer, once that layer exists.
