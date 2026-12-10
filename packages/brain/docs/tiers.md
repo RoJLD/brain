@@ -70,6 +70,11 @@ The owner declares an adapter of their own in `config.json` `knowledge.adapters`
 the same keys (the list of names it held before, `[obsidian, notion]`, stays valid: names, no declaration). An owner's
 id never takes an engine adapter's, a capability's, a stack's or a `brain health` check's name.
 
+An export runs through `brain graph export --to ADAPTER` ([graph-export.md](graph-export.md#through-an-adapter)):
+its `format` picks the writer (`brain-graph-jsonld` v 1, or `brain-graph-lens` v 1, the lens document a graph
+gateway serves), its `class_ceiling` caps `--ceiling`, and with `state: adapters/<id>` the file goes to
+`$BRAIN_HOME/adapters/<id>/`. The engine declares both formats as adapters of its own, `jsonld` and `lens`.
+
 ### What brain check refuses
 
 `brain check` (its registry pass, `brain check --all` too) refuses:

@@ -238,6 +238,21 @@ def _leftovers_surface() -> dict:
             "kinds": list(leftovers.KINDS), "report": list(leftovers.REPORT_KEYS), "point": list(leftovers.POINT_KEYS)}
 
 
+def _lens_v() -> int:
+    from . import lensgraph
+    return lensgraph.V
+
+
+def _lens_surface() -> dict:
+    """What a brain-graph-lens reader keeps reading (brain.lensgraph): the format's name, the node label, the backend,
+    the properties a node's fields become, the names a prop steps aside for, and the freshness' source; a store's own
+    types, edges and props are its data."""
+    from . import lensgraph
+    return {"format": lensgraph.FORMAT, "label": lensgraph.LABEL, "backend": lensgraph.BACKEND,
+            "fields": lensgraph.FIELDS, "reserved": sorted(lensgraph.RESERVED),
+            "freshness_source": lensgraph.FRESHNESS_SOURCE}
+
+
 def _none() -> None:
     return None
 
@@ -297,6 +312,8 @@ def _registry() -> tuple[Contract, ...]:
         Contract("leftovers", "format", "a note's left sections (## Left, Not done, Follow-up, For whoever continues) "
                  "and brain leftovers check --json (leftovers/v<N>)", _const_v("leftovers", "FORMAT"),
                  _leftovers_surface),
+        Contract("graph-lens", "format", "brain graph export --format lens's document (brain-graph-lens, its meta.v)",
+                 _lens_v, _lens_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above
