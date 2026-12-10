@@ -131,42 +131,30 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
         now: datetime | None = None) -> dict[str, Counter]:
     """Backfill; the counts per month (of the SR's start, of the AR's time): sr, sr-kept, sr-live, sr-stale,
     sr-updated, ar-<kind>, ar-known, ar-unpublished."""
-    now = now or datetime.now(timezone.utc)
-    report: dict[str, Counter] = defaultdict(Counter)
-    found = main_transcripts(since, until)
-    refused: list[records.Bad] = []
-    recs = records.load(root, refused)
-    have_ids = {a["id"] for _, a in recs["ar"]} | records.ar_ids(root)   # a newer brain's lines included
-    refused_files = {b.where for b in refused}
-    have_fp = {fp for _, a in recs["ar"] if (fp := _fingerprint(a))}
-    by_session: dict[str, list[dict]] = defaultdict(list)
-    for _, a in recs["ar"]:
-        by_session[a["session"]["id"]].append(a)
-    srs = {sr.get("session_id"): (f, sr) for f, sr in recs["sr"]}
-
-    def add(ars: list[dict]) -> None:
-        fresh = []
-        for a in sorted(ars, key=lambda r: (r["at"], r["id"])):
-            fp = _fingerprint(a)
-            if a.get("repo") and a["repo"] not in published:
-                report[a["at"][:7]]["ar-unpublished"] += 1
-                continue
-            if a["id"] in have_ids or (fp and fp in have_fp):
-                report[a["at"][:7]]["ar-known"] += 1
-                continue
-            fresh.append(a)
-            have_ids.add(a["id"])
-            if fp:
-                have_fp.add(fp)
-        written = [records.validate("ar", a) for a in fresh] if dry_run else records.append_ars(root, fresh, set())
-        for a in written:
-            report[a["at"][:7]][f"ar-{a['kind']}"] += 1
-            by_session[a["session"]["id"]].append(a)
-
+    b = _Backfill(root, update=update, dry_run=dry_run)
+    sessions, stats_of = _sessions(main_transcripts(since, until), subagents)
     # ARs: the ledger first (live capture, richer), then each transcript and its subagents
-    sessions = {}
-    stats_of = {}
-    for start, path in found:
+    found_ars = [_ledger_ars(sessions, since, until)] if ledger else []
+    b.publish(found_ars, sessions, subagents)
+    for ars in found_ars:
+        b.add(ars)
+    # SRs
+    now = now or datetime.now(timezone.utc)
+    ddrs_by, reasons = _ddrs_by(b.recs), _end_reasons()
+    for sid, path in sessions.items():
+        main = stats_of[sid][0]
+        quiet = _quiet_since(main, path)
+        if quiet and (now - quiet).total_seconds() < quiet_hours * 3600:
+            b.report[(main.first_ts or "")[:7]]["sr-live"] += 1
+            continue
+        b.session(sid, path, stats_of[sid], ddrs_by.get(sid), reasons.get(sid, ""))
+    return dict(b.report)
+
+
+def _sessions(found: list[tuple[str, Path]], subagents: bool) -> tuple[dict[str, Path], dict[str, tuple]]:
+    """{session id: its transcript} and {session id: (its stats, its subagents' stats, their count)}."""
+    sessions, stats_of = {}, {}
+    for _, path in found:
         if subagents:
             main, subs, n_subs = transcript.session_stats(path)
         else:
@@ -175,27 +163,21 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
         sid = main.session_id or path.stem
         sessions[sid] = path
         stats_of[sid] = (main, subs, n_subs)
-    found_ars = []
-    if ledger:
-        found_ars.append([a for a in records.ledger_records("ar") if a.get("session", {}).get("id") in sessions
-                          or ((not since or a.get("at", "") >= since) and (not until or a.get("at", "") < until))])
-    repos = known_repos(root)
-    recorded = {a["sha"] for ars in by_session.values() for a in ars if a["kind"] == "commit" and a.get("sha")}
-    recorded |= {a["sha"] for ars in found_ars for a in ars if a["kind"] == "commit" and a.get("sha")}
-    history = actions.History(repos, recorded=recorded)
-    for sid, path in sessions.items():
-        ars = actions.from_transcript(path, history=history)
-        if subagents:
-            for f in transcript.subagent_files(path):
-                ars += actions.from_transcript(f, agent=transcript.agent_type(f), history=history)
-        found_ars.append(ars)
-    # a published repo: a registered one, or one with a pull request; a scratch or test repo's commits are left out
-    candidates = [a for ars in [*by_session.values(), *found_ars] for a in ars]
-    published = {history.name(r) for r in repos} | {a["repo"] for a in candidates if a["kind"] == "pr" and a.get("repo")}
-    for ars in found_ars:
-        add(ars)
+    return sessions, stats_of
 
-    # SRs
+
+def _ledger_ars(sessions: dict[str, Path], since: str, until: str) -> list[dict]:
+    """The local ledger's ARs of the sessions found, or made in [since, until)."""
+    return [a for a in records.ledger_records("ar") if a.get("session", {}).get("id") in sessions
+            or ((not since or a.get("at", "") >= since) and (not until or a.get("at", "") < until))]
+
+
+def _commit_shas(groups) -> set[str]:
+    return {a["sha"] for ars in groups for a in ars if a["kind"] == "commit" and a.get("sha")}
+
+
+def _ddrs_by(recs: dict) -> dict[str, list[str]]:
+    """{session id: the DDRs it asked or that link it}: the ledger's, then the records'."""
     ddrs_by: dict[str, list[str]] = defaultdict(list)
     for d in records.ledger_records("ddr"):
         ddrs_by[(d.get("asked") or {}).get("by", "")].append(d["id"])
@@ -203,38 +185,103 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
         for owner in ((d.get("asked") or {}).get("by"), (d.get("links") or {}).get("session")):
             if owner:
                 ddrs_by[owner].append(d["id"])
-    reasons = _end_reasons()
-    for sid, path in sessions.items():
-        main, subs, n_subs = stats_of[sid]
+    return ddrs_by
+
+
+class _Backfill:
+    """One run's state: the records already there (the ARs by id and by what they are, each session's ARs, the SRs),
+    the repos whose actions are kept, and the report."""
+
+    def __init__(self, root: Path, update: bool, dry_run: bool) -> None:
+        self.root, self.update, self.dry_run = root, update, dry_run
+        self.report: dict[str, Counter] = defaultdict(Counter)
+        refused: list[records.Bad] = []
+        self.recs = recs = records.load(root, refused)
+        self.have_ids = {a["id"] for _, a in recs["ar"]} | records.ar_ids(root)   # a newer brain's lines included
+        self.refused_files = {b.where for b in refused}
+        self.have_fp = {fp for _, a in recs["ar"] if (fp := _fingerprint(a))}
+        self.by_session: dict[str, list[dict]] = defaultdict(list)
+        for _, a in recs["ar"]:
+            self.by_session[a["session"]["id"]].append(a)
+        self.srs = {sr.get("session_id"): (f, sr) for f, sr in recs["sr"]}
+        self.published: set[str] = set()
+
+    def publish(self, found_ars: list[list[dict]], sessions: dict[str, Path], subagents: bool) -> None:
+        """Each session's transcript ARs (and its subagents') into ``found_ars``, the commits read against the known
+        repos' history; then the published repos: a registered one, or one with a pull request (a scratch or test
+        repo's commits are left out)."""
+        repos = known_repos(self.root)
+        history = actions.History(repos, recorded=_commit_shas([*self.by_session.values(), *found_ars]))
+        for path in sessions.values():
+            ars = actions.from_transcript(path, history=history)
+            if subagents:
+                for f in transcript.subagent_files(path):
+                    ars += actions.from_transcript(f, agent=transcript.agent_type(f), history=history)
+            found_ars.append(ars)
+        candidates = [a for ars in [*self.by_session.values(), *found_ars] for a in ars]
+        self.published = {history.name(r) for r in repos} | {a["repo"] for a in candidates
+                                                               if a["kind"] == "pr" and a.get("repo")}
+
+    def add(self, ars: list[dict]) -> None:
+        """The ARs not recorded yet, of published repos, written (counted only, in a dry run)."""
+        fresh = []
+        for a in sorted(ars, key=lambda r: (r["at"], r["id"])):
+            skip = self._skip(a)
+            if skip:
+                self.report[a["at"][:7]][skip] += 1
+                continue
+            fresh.append(a)
+            self.have_ids.add(a["id"])
+            if fp := _fingerprint(a):
+                self.have_fp.add(fp)
+        written = ([records.validate("ar", a) for a in fresh] if self.dry_run
+                   else records.append_ars(self.root, fresh, set()))
+        for a in written:
+            self.report[a["at"][:7]][f"ar-{a['kind']}"] += 1
+            self.by_session[a["session"]["id"]].append(a)
+
+    def _skip(self, a: dict) -> str:
+        """Why an AR is not written ('' when it is): an unpublished repo's, or one already recorded."""
+        if a.get("repo") and a["repo"] not in self.published:
+            return "ar-unpublished"
+        fp = _fingerprint(a)
+        return "ar-known" if a["id"] in self.have_ids or (fp and fp in self.have_fp) else ""
+
+    def session(self, sid: str, path: Path, stats: tuple, ddrs: list[str] | None, end_reason: str) -> None:
+        """A quiet session's SR: written when new, rewritten when ``update`` and its transcript grew, else kept."""
+        main = stats[0]
         month = (main.first_ts or "")[:7]
-        quiet = _quiet_since(main, path)
-        if quiet and (now - quiet).total_seconds() < quiet_hours * 3600:
-            report[month]["sr-live"] += 1
-            continue
-        old = srs.get(sid)
-        if old and not (update and (old[1].get("end") or "") < main.last_ts):
-            report[month]["sr-stale" if (old[1].get("end") or "") < main.last_ts else "sr-kept"] += 1
-            continue
-        ars = by_session.get(sid, [])
+        old = self.srs.get(sid)
+        stale = old is not None and (old[1].get("end") or "") < main.last_ts
+        if old and not (self.update and stale):
+            self.report[month]["sr-stale" if stale else "sr-kept"] += 1
+            return
+        sr = self._record(sid, path, stats, ddrs, end_reason)
+        if not old and records.record_path(self.root, "sr", sr) in self.refused_files:
+            self.report[month]["sr-refused"] += 1      # a newer brain's SR, or an unreadable one: never replaced
+            return
+        self._write_sr(sr, old)
+        self.report[month]["sr-updated" if old else "sr"] += 1
+
+    def _record(self, sid: str, path: Path, stats: tuple, ddrs: list[str] | None, end_reason: str) -> dict:
+        """A session's SR, closed, with its ARs, the items they touched, its DDRs and where it ran."""
+        main, subs, n_subs = stats
+        ars = self.by_session.get(sid, [])
         items = [i for a in ars for i in a.get("items", []) if _ITEM_RE.match(i)]
         model = main.models.most_common(1)[0][0] if main.models else ""
-        sr = main.record(path, status="closed", extra_items=items, actions=[a["id"] for a in ars],
-                         ddrs=ddrs_by.get(sid), subagents=subs, subagent_count=n_subs,
-                         end_reason=reasons.get(sid, ""),
-                         provenance=provenance.for_session(model, main.first_ts[:10], root, session_id=sid))
-        if not old and records.record_path(root, "sr", sr) in refused_files:
-            report[month]["sr-refused"] += 1      # a newer brain's SR, or an unreadable one: never replaced
-            continue
+        return main.record(path, status="closed", extra_items=items, actions=[a["id"] for a in ars],
+                           ddrs=ddrs, subagents=subs, subagent_count=n_subs, end_reason=end_reason,
+                           provenance=provenance.for_session(model, main.first_ts[:10], self.root, session_id=sid))
+
+    def _write_sr(self, sr: dict, old: tuple | None) -> None:
         carry: frozenset[str] = frozenset()
         if old:
             sr, carry = records.keep_unknown("sr", old[1], _merge(old[1], sr))
         sr = records.validate("sr", sr, carry)
-        if not dry_run:
-            if old and records.record_path(root, "sr", sr) != old[0]:
+        if not self.dry_run:
+            if old and records.record_path(self.root, "sr", sr) != old[0]:
                 old[0].unlink()
-            records.write(root, "sr", sr, replace=bool(old))
-        report[month]["sr-updated" if old else "sr"] += 1
-    return dict(report)
+            records.write(self.root, "sr", sr, replace=bool(old))
 
 
 def _written(c: Counter) -> dict[str, int]:
