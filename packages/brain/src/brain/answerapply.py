@@ -294,9 +294,9 @@ def plan(root: Path, store: Path, decision_log: Path, ddrs: list[dict], *, title
     day = day or date.today().isoformat()
     when = max(a.day for a in answers) or day
     title = _norm(title) or f"{_who(answers)}'s answers of {when} to {_codes(answers)}"
-    old = notes.read(decision_log)[0] if decision_log.is_file() else ""
+    old = notes.log_text(decision_log)   # both forms: the log, then its fragments
     key = "decided_" + when.replace("-", "_") + (f"_{_prefix(answers)}" if _prefix(answers) else "")
-    p = Plan(answers, notes.adr_id(day, title, notes.headings(old)), title, _fields(answers), key,
+    p = Plan(answers, notes.next_adr_id(decision_log, day, title), title, _fields(answers), key,
              unknown=unknown, problems=_problems(store, old, day, title))
     _item_props(p, curated)
     _tables(p, index, root)
@@ -322,7 +322,8 @@ def write(root: Path, store: Path, decision_log: Path, p: Plan, *, at: str, sess
     out = notes.adr_new(decision_log, p.title, p.fields, day=day)
     if out["id"] != p.adr_id:
         raise ApplyError(f"the ADR was written as {out['id']}, not {p.adr_id}: the decision log moved meanwhile")
-    lines = [f"adr: {p.adr_id} appended to {decision_log.name}; fill its Why and Revisit if (left TODO)"]
+    where = out["file"].name if out["file"] == decision_log else f"{decision_log.stem}/{out['file'].name}"
+    lines = [f"adr: {p.adr_id} appended to {where}; fill its Why and Revisit if (left TODO)"]
     for item in dict.fromkeys(i for a in p.answers for i in a.items):
         graph.link(store, item, "decided_by", p.adr_id, edges_file, pending={p.adr_id}, via="brain decision apply")
         graph.set_item(store, item, [f"{p.key}={p.item_props[item]}"])

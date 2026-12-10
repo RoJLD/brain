@@ -253,6 +253,19 @@ def _lens_surface() -> dict:
             "freshness_source": lensgraph.FRESHNESS_SOURCE}
 
 
+def _log_fragment_v() -> int:
+    from research_graph import fragments
+    return fragments.FORMAT
+
+
+def _log_fragment_surface() -> dict:
+    """What a log fragment's reader keeps reading (research_graph.fragments): its front matter's keys, its kinds, the
+    rule for an unknown key or a newer format, and its id's form."""
+    from research_graph import fragments
+    return {"keys": list(fragments.KEYS), "kinds": list(fragments.KINDS), "advisory": list(fragments.ADVISORY),
+            "name": fragments.NAME_RE.pattern}
+
+
 def _none() -> None:
     return None
 
@@ -279,6 +292,8 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("personas", "format", "personas.yaml"),
         _schema_contract("focus", "format", "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"),
         _schema_contract("sample", "format", "brain sample's lines (--out FILE)"),
+        _schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
+                         "machines/<machine> (brain.msg/v1)"),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),
@@ -314,6 +329,8 @@ def _registry() -> tuple[Contract, ...]:
                  _leftovers_surface),
         Contract("graph-lens", "format", "brain graph export --format lens's document (brain-graph-lens, its meta.v)",
                  _lens_v, _lens_surface),
+        Contract("log-fragment", "format", "a journal's or a decision log's fragment, notes/<log>/<id>.md (its front "
+                 "matter's format)", _log_fragment_v, _log_fragment_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

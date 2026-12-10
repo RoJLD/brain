@@ -503,7 +503,17 @@
       "type": "object", "additionalProperties": false,
       "description": "How several seats (machines, accounts, harnesses) share one brain (spec-brain-multi-seat, OW-4). Owner-only (brain config set refuses it).",
       "properties": {
-        "claims": {"enum": ["on", "off"], "description": "Claims (brain claim, brain claims; brain.claims, wi-brain-claims): on, each claim a create-only ref refs/claims/<project>/<item> on the planning repo's remote, and a claim that cannot reach it fails closed; off, brain claim claims nothing. Unset: on once this machine declares a second seat (machine.json seats), off with one or none."}
+        "claims": {"enum": ["on", "off"], "description": "Claims (brain claim, brain claims; brain.claims, wi-brain-claims): on, each claim a create-only ref refs/claims/<project>/<item> on the planning repo's remote, and a claim that cannot reach it fails closed; off, brain claim claims nothing. Unset: on once this machine declares a second seat (machine.json seats), off with one or none."},
+        "stream": {
+          "type": "object", "additionalProperties": false,
+          "description": "The seat stream (brain stream, brain msg; brain.stream, brain.msg, wi-brain-seat-stream, wi-brain-agent-threads): each machine writes its branch machines/<machine> of the planning repo's remote, one append-only JSONL file per writer and kind (messages, heartbeats), and reads the others' by a fetch.",
+          "properties": {
+            "sync": {"enum": ["on", "off"], "description": "on: push after each write, fetch on read and from the SessionStart hook; off: everything stays on this machine. Unset: on once the remote resolves."},
+            "remote": {"type": "string", "minLength": 1, "pattern": "^[^-\\s]", "description": "A remote's name in the brain's repo (default origin) or a URL; a machine with a deploy key of its own names an SSH host alias whose key is that deploy key (the engine never names a key file). A public repo is refused."},
+            "fetch_minutes": {"type": "integer", "minimum": 0, "maximum": 1440, "description": "The SessionStart hook starts a detached fetch when the last read is older than this (default 10; 0: never)."},
+            "keys": {"type": "object", "description": "Each machine's public message keys, {machine: {age, sign}}: the bodies are sealed to the age recipients, every line is verified against its machine's signing key at read (brain msg key add writes them; public keys only; brain check refuses a name that is not a machine's or a key that is not one).", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["age", "sign"], "properties": {"age": {"type": "string", "pattern": "^age1[0-9a-z]{20,}$"}, "sign": {"type": ["string", "array"], "items": {"type": "string"}, "description": "An ssh-ed25519 public key, or a list of them (a rotated key kept so the lines it signed still verify)."}}}}
+          }
+        }
       }
     },
     "merge": {

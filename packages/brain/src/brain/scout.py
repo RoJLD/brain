@@ -273,11 +273,13 @@ def _pr_body(spec: str) -> str:
 
 
 def _decision_texts(p: projects.Project) -> list[str]:
+    """Each decision log's whole text, both forms (brain.notes.log_text: the log, then its fragments)."""
+    from . import notes
     out = []
     for f in p.decision_logs:
         try:
-            out.append(Path(f).read_text(encoding="utf-8", errors="replace"))
-        except OSError:
+            out.append(notes.log_text(Path(f)))
+        except (OSError, UnicodeDecodeError):
             continue
     return out
 

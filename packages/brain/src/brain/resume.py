@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actions, config, decisions, graph, midsession, milestones, paths, projects, records, revisit
+from . import actions, config, decisions, graph, midsession, milestones, notes, paths, projects, records, revisit
 
 BUDGET = 3000  # tokens; 0: no limit
 CHARS_PER_TOKEN = 4
@@ -317,11 +317,12 @@ def _git(project: projects.Project, offline: bool) -> Section:
 
 
 def journal_entries(path: Path | None) -> list[tuple[str, list[list[str]]]]:
-    """The journal's ``## `` entries in file order: (heading, its bullets, each with its continuation lines)."""
-    if not path or not path.is_file():
+    """The journal's ``## `` entries in reading order, both forms (brain.notes.log_text): (heading, its bullets, each
+    with its continuation lines)."""
+    if not path or not (path.is_file() or notes.fragmented(path)):
         return []
     out: list[tuple[str, list[list[str]]]] = []
-    for ln in path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n"):
+    for ln in notes.log_text(path).split("\n"):
         if ln.startswith("## "):
             out.append((ln[3:].strip(), []))
         elif not out or not ln.strip():
@@ -550,12 +551,28 @@ def announce(cwd: str | Path, now: float | None = None) -> str:
             f"tokens). {what}")
 
 
+def _messages() -> str:
+    """The messages waiting for this session (brain.msg.notice: the inbox cache alone, no git), and a detached
+    ``brain msg fetch`` started for a stream whose last read is older than its fetch period; '' on any failure."""
+    try:
+        from . import msg
+        line, due = msg.notice()
+        if due:
+            msg.spawn_fetch(due)
+        return line
+    except Exception as exc:  # noqa: BLE001 - a hook never breaks a session start
+        from .capture import _log_error
+        _log_error("resume-messages", exc)
+        return ""
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
-    """SessionStart hook: the line as additionalContext. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log
-    and the session goes on."""
+    """SessionStart hook: the line as additionalContext, then the messages that wait for this session (brain msg,
+    wi-brain-cross-account-channel). Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log and the session goes
+    on."""
     try:
         data = midsession.read_payload(stdin)   # UTF-8 bytes, whatever the console's codepage
-        text = announce(data.get("cwd") or ".")
+        text = "\n".join(x for x in (announce(data.get("cwd") or "."), _messages()) if x)
         if text:
             event = argv[0] if argv else "SessionStart"
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},

@@ -292,7 +292,7 @@ def write(store: Path, journal: Path, p: Plan, today: str | None = None, title: 
     after it, so the planning repo's checkout is still there when the claim goes."""
     out: list[str] = []
     day = today or date.today().isoformat()
-    if p.closes and not journal.is_file():
+    if p.closes and not (journal.is_file() or notes.fragmented(journal)):
         raise notes.NotesError(f"{journal}: no journal here: nothing written")
     if p.closes:
         graph.close_item(store, p.item, p.refs, p.outcome, today=p.pr.day)
@@ -302,7 +302,7 @@ def write(store: Path, journal: Path, p: Plan, today: str | None = None, title: 
                                           f"status_merged={p.pr.merged_at}"])
         out.append(f"feature: {fid} {status} ({p.pr.ref})")
     if p.closes:
-        new = notes.last_day(notes.read(journal)[0]) != day
+        new = notes.last_day_of(journal) != day   # both forms; with fragments, the line is a fragment of its own
         notes.journal_add(journal, [p.line], title=(title or f"{p.item} closed") if new else "", day=day)
         out.append(f"journal: {p.line}")
     if p.project:

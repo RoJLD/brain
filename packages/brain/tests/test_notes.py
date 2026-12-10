@@ -51,7 +51,7 @@ def test_adr_new_template_label_and_todo(tmp_path):
     out = notes.adr_new(f, "New rule (ADR)", {"context": "Why now.", "decision": "Do it:\n- one\n- two",
                                              "why_not_script": "needs judgement"}, day="2026-11-01")
     assert out == {"id": "adr-2026-11-01-new-rule-adr", "title": "New rule (ADR)", "supersedes": "",
-                   "todo": ["why", "revisit"]}
+                   "todo": ["why", "revisit"], "file": f}
     tail = f.read_text(encoding="utf-8")[len(LOG.rstrip()):]
     assert tail == ("\n\n## 2026-11-01 — New rule (ADR)\n\n**Context.** Why now.\n\n**Décision.** Do it:\n- one\n- two"
                     "\n\n**Why.** TODO\n\n**Revisit if.** TODO\n\n**Why not a script.** needs judgement\n")

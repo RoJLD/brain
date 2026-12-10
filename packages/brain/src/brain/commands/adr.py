@@ -1,4 +1,5 @@
-"""``brain adr``: the project's decision log (notes/decisions.md), append-only, and its ADRs read back."""
+"""``brain adr``: the project's decision log (notes/decisions.md), append-only, and its ADRs read back; a log with
+its fragments' folder (notes/decisions/) gets each new ADR as a file of its own (brain.notes, research_graph.fragments)."""
 
 from __future__ import annotations
 
@@ -14,7 +15,9 @@ USAGE = """\
   brain adr show REF [--titles] [--json]   instead of reading the decision log by hand: the ADR REF names (its id,
                  its title, or the start of its id), else the ADRs that decide the node REF (a rule, an item, a spec),
                  each with its text and whether a later ADR supersedes it; --titles: their headings only
-  brain adr new TITLE --context C --decision D --why W --revisit R [--why-not-script S] [--decides ID]...
+  brain adr new TITLE --context C --decision D --why W --revisit R [--why-not-script S] [--decides ID]...   appended
+                 to the log, or, once its fragments' folder exists (notes/decisions/), written as notes/decisions/<id>.md
+                 (docs/formats.md, « A log's fragments »)
   brain adr new --reverses ADR --trigger T --decision D --why W --migration M ...   REVERSAL: <title>, supersedes
   brain adr new ... --scope S --target ID=COMPAT[:note]... [--leaves-open T]   a one-way door (a persisted format, a
                  public contract or CLI key, a licence, a security invariant, an identity or key, the graph's schema):
@@ -182,7 +185,8 @@ def cmd_adr(args, root: Path) -> int:
     except OSError as exc:   # a log or layer file that cannot be written: said, never a traceback
         print(f"brain: {exc.filename or path}: {exc.strerror or exc}", file=sys.stderr)
         return 1
-    print(f"adr: {out['id']} appended to {path.name}" + (f"; {len(edges)} edge(s)" if edges else "")
+    where = path.name if out["file"] == path else f"{path.stem}/{out['file'].name} (a fragment of {path.name})"
+    print(f"adr: {out['id']} appended to {where}" + (f"; {len(edges)} edge(s)" if edges else "")
           + "; then brain sync and brain check")
     affected = [e for e in edges if e.get("type") == "affects"]
     if affected:
@@ -265,7 +269,8 @@ def register(sub, ctx) -> None:
     sh.add_argument("--json", action="store_true", help="{ref, node, adrs: [{id, day, title, file, line, text}], "
                                                         "inherited}")
     an = ad.add_parser("new", help="append a dated ADR (Context, Decision, Why, Revisit if; a reversal with "
-                                   "--reverses); a missing field is written TODO")
+                                   "--reverses); a missing field is written TODO; a log with its fragments' folder "
+                                   "(notes/decisions/) gets it as notes/decisions/<id>.md")
     an.add_argument("title", nargs="?", help="the heading's title (a reversal's default: REVERSAL: <original>)")
     an.add_argument("--context")
     an.add_argument("--decision", help="the decision (a reversal: the new decision)")

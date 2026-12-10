@@ -1,4 +1,5 @@
-"""``brain journal``: the project's journal (notes/journal.md), append-only, and its last entries read back."""
+"""``brain journal``: the project's journal (notes/journal.md), append-only, and its last entries read back; a journal
+with its fragments' folder (notes/journal/) gets each entry, and each addition to one, as a file of its own."""
 
 from __future__ import annotations
 
@@ -12,7 +13,9 @@ from ._common import _print_json, _project, _text, _whole
 ORDER = 70   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 70   # its usage lines' place in brain --help's epilog
 USAGE = """\
-  brain journal add [LINE|-|@FILE]... [--title T]   a new dated entry, or lines at the end of today's (append-only)
+  brain journal add [LINE|-|@FILE]... [--title T]   a new dated entry, or lines at the end of today's (append-only);
+                 once the journal's fragments' folder exists (notes/journal/), each as a file of its own
+                 (docs/formats.md, « A log's fragments »)
   brain journal last [N] [--titles] [--json]   the last N dated entries (default 1; 0: all), instead of reading the
                  journal by hand; --titles: their headings only
 """
@@ -38,10 +41,17 @@ def cmd_last(args, root: Path) -> int:
 def cmd_journal(args, root: Path) -> int:
     path = Path(args.file).resolve() if args.file else _project(args, root).journal
     lines = [_text(x) for x in args.lines or []]
+    day = args.date or date.today().isoformat()
     try:
-        what = notes.journal_add(path, lines, title=args.title or "", day=args.date)
+        if notes.fragmented(path):   # a fragment of its own (notes/journal/<id>.md)
+            what, path = notes.journal_fragment(path, lines, args.title or "", day)
+        else:
+            what = notes.journal_add(path, lines, title=args.title or "", day=day)
     except notes.NotesError as exc:
         print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"brain: {exc.filename or path}: {exc.strerror or exc}", file=sys.stderr)
         return 1
     rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
     print(f"journal: {'new entry' if what == 'entry' else 'lines added'} in {rel} ({args.date or date.today()})")

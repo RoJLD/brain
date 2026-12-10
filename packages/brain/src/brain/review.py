@@ -359,13 +359,26 @@ def _project_of(repo: Path):
 
 
 def _logs_at(repo: Path, head: str, p, top: Path) -> list[tuple[str, str]]:
-    """The project's decision logs as the head holds them, with their kind."""
+    """The project's decision logs as the head holds them, with their kind: each the whole log, its fragments
+    composed after it (brain.notes.compose)."""
+    from . import notes
     out = []
     for log in p.decision_logs or [p.decisions]:
         lr = _rel(Path(log), top) if log else None
-        text = _show(repo, head, lr) if lr else None
-        out.append((text or "", "sdr" if Path(log).name == "scientific_decisions.md" else "adr"))
+        text = notes.compose(_show(repo, head, lr) or "", _fragments_at(repo, head, lr)) if lr else ""
+        out.append((text, "sdr" if Path(log).name == "scientific_decisions.md" else "adr"))
     return out
+
+
+def _fragments_at(repo: Path, head: str, log: str) -> list:
+    """The fragments of the log ``log`` (relative to the repo) as the head holds them, in reading order
+    (research_graph.fragments)."""
+    from research_graph import fragments as frags
+    r = subprocess.run(["git", "ls-tree", "--name-only", head, f"{Path(log).with_suffix('').as_posix()}/"], cwd=repo,
+                       capture_output=True, timeout=60)
+    names = [n for n in r.stdout.decode("utf-8", "replace").splitlines() if n.endswith(".md")] if not r.returncode else []
+    got = [frags.from_text(Path(n), _show(repo, head, n) or "") for n in names]
+    return frags.order([f for f in got if f is not None])
 
 
 def pins_gate(repo: Path, base: str, head: str, body: str | None) -> tuple[list[dict], list[str]]:

@@ -80,6 +80,11 @@ their default.
 | graph export (`brain-graph-lens`) | a JSON document `brain graph export --format lens` (or `--to` an adapter of this format) writes, `{lens, nodes, relationships, meta}`, the shape a graph gateway serves (stdout, `--out` or `$BRAIN_HOME/adapters/<id>/`; [graph-export.md](graph-export.md#the-lens-document)), never read back into a store; the engine's reader is `brain.lensgraph.read` | `meta.v` 1, with `meta.format`; the node label, the properties a node's fields become and `meta.freshness`'s keys are fixed by `v` | a `meta` key, a property or a relationship type this engine does not know: read as it is | refused (`brain.lensgraph.read` raises: a reader never guesses a newer shape); another format too |
 | graph import (`md-records`) | read: Markdown records with a YAML front matter (an id, typed links) under an import adapter's `select` (`from`, `dirs`, `links`, `resolve`, `names`); written: a generated store, `$BRAIN_HOME/adapters/<id>/graph` or `--out`, with its `import.json` ([graph-import.md](graph-import.md), brain.mdrecords) | v 1, the declaration's `format: {id: md-records, v: 1}` and the store's `import.json` (`format`, `v`) | a front-matter key: a prop of the node; a `select` key: refused (a select never narrows silently) | refused (`brain graph import` names the formats it reads); a store of the same format at the target is replaced whole at each run, never read back |
 | claim (`claim/v1`) | `claim.json`, the one file of the root commit a ref `refs/claims/<project>/<item>` points at, on the planning repo's remote ([the README](../README.md), « Claims »; wi-brain-claims, OW-1); fixture `tests/fixtures/claims/claim-v1.json` | `v` 1 | kept and reported (`brain claims` names it; a renew keeps it) | read as it is (a release, a break or a release on merge deletes it from its sha, the last one never a newer `v`'s; a renew rewrites the known fields and keeps the others) |
+| message (`brain.msg/v1`) | a line of `streams/msg/<writer>.jsonl` on a machine's branch `machines/<machine>` of the planning repo's remote ([messages.md](messages.md); wi-brain-agent-threads); fixtures `tests/fixtures/formats/msg/v1/` (strict) and `tests/fixtures/msg/msg-v1.jsonl` (a reader's tolerance) | `v` 1, on each line | kept (a reader shows the headers it knows; a line is never rewritten: the streams are append-only) | the line is skipped and counted (`brain msg` says how many); a line that is not JSON too |
+| heartbeat (`brain.beat/v1`) | a line of `streams/beat/<writer>.jsonl` on the same branch ([messages.md](messages.md#the-stream); wi-brain-seat-stream) | `v` 1, on each line | kept | skipped and counted |
+| the seal of a message body | a message line's `seal` (`{alg, to, data}`), its plaintext `brain.msg/v1 body <id>` then the text | `alg` (`age`) | - | an `alg` this engine does not know: the body is not opened (said), the headers read |
+| the signature of a message line | a message line's `sig` (`{alg, key, data}`): an SSH signature (sshsig, Ed25519, made by `brain.ed25519`; `ssh-keygen -Y verify` checks it), namespace `brain-msg`, over the canonical JSON of the line without `sig` ([messages.md](messages.md#the-signature)) | `alg` (`ssh-ed25519`) | - | an `alg` this engine does not know: the line reads as badly signed, refused |
+| `stream/<key>/verified.json` | the signatures already checked, by the line's digest (derived) | `v` 1 | - | read as none: every line is verified again |
 | a note's leftovers (`leftovers/v1`) | a session's shared note (the desktop app's `side-session-notes/<coordinator>/<lot>.md`, a hand-over note), Markdown written by the session ([the README](../README.md), « A lot's leftovers »; wi-brain-lot-leftovers-harvest); its sections whose heading starts with Left, Leftovers, Not done, Follow-up(s) or (Findings) For whoever continues; `brain leftovers check --json`'s report (`v`, `format`, `unresolved`, `now`, `errors`, `ok`, `notes`) | none in the note: the section's grammar is `leftovers/v1` (`brain.leftovers.FORMAT`; a point names a node id, `<id> props.<key>`, `now`, `[x] now` or `none`); the report's `v` 1 | a heading, a list marker or a word it does not know is prose: a point naming no node stays unresolved, never guessed | - (a note carries no `v`: a later grammar reads v1's points as they are) |
 
 AR lines are parsed one by one (`brain.records.parse_ar`): a line that is not a JSON object (a conflict marker, a
@@ -218,6 +223,55 @@ ADR). Two lot PRs then collide only when they edit the same item, where every on
   next run resumes it (a node or an edge already in its own file, equal, is only taken out of the shared file; a node
   whose two copies differ is refused, both kept).
 
+### A log's fragments (the journal, the decision log)
+
+A journal (`notes/journal.md`) or a decision log (`notes/decisions.md`, `notes/scientific_decisions.md`) may be kept as
+**one file per entry** in the folder of its name, `notes/journal/` and `notes/decisions/` (`research_graph.fragments`,
+`brain.notes`, wi-brain-log-fragments; a one-way door of the logs' layout, decided by its ADR; the contract
+`log-fragment` of the registry). Two lot PRs that each add an entry then add two files: GitHub merges them without the
+merge driver, which it never runs, where every one used to append to the same end of the same file.
+
+```markdown
+---
+format: 1
+kind: adr
+at: 2026-12-10T18:03:11.000000Z
+---
+
+## 2026-12-10 — The title
+
+**Context.** ...
+```
+
+- **The switch is the folder.** `brain journal add` and `brain adr new` (and `brain decision apply`, `brain close`'s
+  journal line) write a fragment once the log's folder exists, and never touch the legacy file again; without the
+  folder they append to the log as before. A folder needs a file to be in git: its `README.md` (any file without a
+  front matter) is not a fragment. No key in `config.json`: what the repository holds says it, as for a node's own
+  files.
+- **Its name is its id**: `<kind>-<date>-<slug>.md`, research_graph sync's id for its heading (`adr-2026-12-10-the-title`),
+  `-1`, `-2`... when the log, in either form, already holds it. Two branches that each add the same title the same day
+  collide on the file name, a real conflict. Its ADR node anchors at the fragment's own path
+  (`notes/decisions/<id>.md#<date>-<slug>`), which an older engine resolves too.
+- **The front matter**: `format` (this format's version, `1`), `kind` (`journal`, `adr` or `sdr`), `at` (when it was
+  written, UTC: the order of a day's entries) and, for a continuation, `continues`. **A key it does not know is kept
+  and read**, reported as a warning by `brain check`; **a newer `format`** is read as text (its heading and its body)
+  and reported as a warning: upgrade the engine. A fragment with no heading, a kind other than its log's, an id that is
+  not a portable file name or not the one its heading gives, and a continuation of an entry the log does not hold are
+  errors of `brain check`.
+- **A continuation**: `brain journal add` without `--title` writes the lines as a fragment of their own,
+  `<entry id>.cont-<HHMMSS>-<4 hex>.md`, with no heading and `continues: <entry id>` (the day's last entry, in either
+  form): two lots that add lines to the same entry still write two files.
+- **The order**: the legacy file's entries as they are, each followed by its continuations; then the fragments by
+  (date, `at`, id), each followed by its continuations by `at`. `brain journal last`, `brain adr show`, `brain resume`,
+  `brain digest`, `brain adr revisit` and `target`, the pins, the review's decision gate (a head's fragments through
+  `git ls-tree`), the MCP server's decision index, `brain status`, an AR's ADRs (`added_adrs`, the fragments a commit
+  added) and research_graph's coverage and ADR stubs read both forms in this order (`brain.notes.log_text`,
+  `log_sections`).
+- **A fragment is written whole or not at all**: a temporary file beside it, then linked to its name, refused when the
+  name is taken; a line matching a secret pattern is refused, as in the log.
+- **No migration of the legacy file**: it stays as it is, frozen; the merge driver's log kind keeps merging it for an
+  older branch. `brain check` scans the fragments' folders for conflict markers too.
+
 ### Task fields (the store)
 
 A WorkItem or a Milestone that is its owner's task carries seven optional props (`brain.tasks`, wi-brain-task-fields,
@@ -329,6 +383,9 @@ projects) keeps its `v` 1 unwritten, so that brain 0.2.5, which reads every key 
 | `spool/spool.json` | `v` 1 (`spool.INDEX_V`) | `brain spool push` refuses before sealing anything (exit 2; `--dry-run` only reads it); `status` and `brain health spool` still read it |
 | `session-archive/index.json` | `v` 1 (`sessionarchive.INDEX_V`) | `brain session-archive run` refuses before reading a transcript (exit 2; `--dry-run` only reads it); `status` and `brain health session-archive` still read it |
 | `claims/held.json` | `v` 1 (`claims.HELD_V`; the claims this machine took, for the Stop hook's renewal) | `brain claim` claims, renews and releases on the remote as usual and says on stderr that the record was not written; the hook then renews nothing (`brain claim --renew` does) |
+| `stream/<key>/state.json` | `v` 1 (derived: the last push and fetch of the seat stream) | read as none: `brain stream` says never, and the hook's fetch period starts over |
+| `stream/key.json` | `v` 1 (the message key's public facts) | `brain msg key` shows no key facts; the key in the keystore still opens the bodies |
+| `stream/inbox.json` | `v` 1 (derived: the headers the SessionStart hook reads, per store) | the hook says nothing until a `brain msg` command of this engine rewrites it |
 
 `tui.json` keeps the keys this engine does not know at each level it names (the top level, `panels`, `tabs`,
 `columns`, `settings`, `settings.titles`): a newer brain's panel view, tab or setting survives a save of this one. Its

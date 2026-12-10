@@ -350,11 +350,12 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "modules": found(root, "notes/graph/modules.yaml"), "notes": [],
             "personas": found(root, "notes/graph/personas.yaml"),
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
-            "brain-api": []}
+            "brain-api": [], "msg": []}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample",
-              "brain-api")   # brain-api: what brain serve answers, never a file
+              "brain-api", "msg")   # brain-api: what brain serve answers, never a file; msg: lines of a machine's
+# branch in the seat stream's bare repo (brain.stream), read through git, never a file of the brain
 
 
 def formats() -> list[tuple[str, int]]:

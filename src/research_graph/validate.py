@@ -8,7 +8,7 @@ from pathlib import Path
 import networkx as nx
 import yaml  # noqa: F401 - kept importable as validate.yaml, as before the research pack's move
 
-from . import yamlio  # noqa: F401 - kept importable as validate.yamlio
+from . import fragments, yamlio  # noqa: F401 - yamlio kept importable as validate.yamlio
 
 _DECISION_FILES = ("scientific_decisions.md", "decisions.md")
 # the decision logs a store covers when none is given (--decisions): an SDR log, then an ADR log
@@ -32,6 +32,24 @@ def decision_logs(logs: Iterable[str | Path] | None = None) -> list[tuple[str, s
     :data:`DEFAULT_DECISIONS` (``[]``: none). A file named scientific_decisions.md holds SDRs, any other ADRs."""
     paths = DEFAULT_DECISIONS if logs is None else logs
     return [(_posix(p), "SDR" if Path(p).name == "scientific_decisions.md" else "ADR") for p in paths]
+
+
+def decision_files(
+    repo_root: Path, logs: Iterable[str | Path] | None = None
+) -> list[tuple[str, str, Path, fragments.Fragment | None]]:
+    """(path relative to the repo root, node type, file, its fragment or None) of each file that holds decision
+    headings: each log of :func:`decision_logs` that exists, then each of its fragments with a heading
+    (research_graph.fragments), as a log of its own (its node anchors at the fragment's path, which an older engine
+    also resolves)."""
+    out: list[tuple[str, str, Path, fragments.Fragment | None]] = []
+    for rel, ntype in decision_logs(logs):
+        f = repo_root / rel
+        if f.exists():
+            out.append((rel, ntype, f, None))
+        for frag in fragments.fragments(f):
+            if frag.heading:
+                out.append((_posix(Path(rel).with_suffix("") / frag.path.name), ntype, frag.path, frag))
+    return out
 
 
 def _node_decision_date_counts(graph: nx.DiGraph) -> dict[tuple[str, str], int]:
@@ -67,10 +85,7 @@ def missing_decision_nodes(
     """A dated heading of a decision log the store covers (:func:`decision_logs`) without its SDR/ADR node."""
     node_counts = _node_decision_date_counts(graph)
     problems: list[str] = []
-    for rel, _ in decision_logs(logs):
-        f = repo_root / rel
-        if not f.exists():
-            continue
+    for rel, _, f, _ in decision_files(repo_root, logs):
         head_counts: dict[str, int] = {}
         for date in _heading_dates(f):
             head_counts[date] = head_counts.get(date, 0) + 1
