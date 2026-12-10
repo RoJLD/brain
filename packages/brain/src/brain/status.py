@@ -219,8 +219,8 @@ def tenants_of(root: Path | None = None) -> list[dict]:
 
 def records_of(p: projects.Project) -> dict:
     base = p.root / records.RECORDS_DIR
-    journals = [{"path": _rel(j, p.root), "exists": j.is_file(),
-                 "last": notes.last_day(j.read_text(encoding="utf-8")) if j.is_file() else None} for j in p.journals]
+    journals = [{"path": _rel(j, p.root), "exists": j.is_file() or notes.fragmented(j),
+                 "last": notes.last_day_of(j)} for j in p.journals]
     out = {"journals": journals,
            "records": {"ddr": len(list((base / "ddr").glob("*.yaml"))), "sr": len(list((base / "sr").rglob("*.yaml"))),
                        "ar": sum(f.read_bytes().count(b"\n") for f in (base / "ar").glob("*.jsonl"))}

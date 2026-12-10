@@ -246,16 +246,17 @@ def _ddr_lines(ddrs: list[dict]) -> list[str]:
 # --- the decision logs ---
 
 def logs(project) -> list[Path]:
-    """The project's decision logs that exist (decision_logs, else its decisions file)."""
-    return [p for p in (project.decision_logs or [project.decisions]) if p and p.is_file()]
+    """The project's decision logs that exist, as a file or as fragments (decision_logs, else its decisions file)."""
+    return [p for p in (project.decision_logs or [project.decisions]) if p and (p.is_file() or notes.fragmented(p))]
 
 
 def adr_entries(project) -> list[dict]:
-    """Every ADR and SDR of the project's logs (brain.notes.adr_entries), each with its log's path."""
+    """Every ADR and SDR of the project's logs, both forms (brain.notes.log_sections), each with its file's path: the
+    log's, or its fragment's."""
     out = []
     for log in logs(project):
         kind = "sdr" if log.name == "scientific_decisions.md" else "adr"
-        out += [{**e, "file": _rel(project.root, log)} for e in notes.adr_entries(notes.read(log)[0], kind)]
+        out += [{**e, "file": _rel(project.root, Path(e["file"]))} for e in notes.log_sections(log, kind)]
     return out
 
 
@@ -410,8 +411,9 @@ def spec_show(root: Path, stores: list[Path], ref: str, sec: str = "", toc: bool
 # --- the journal ---
 
 def journal_last(path: Path, n: int = 1) -> list[dict]:
-    """The journal's last ``n`` dated entries (all of them with 0), oldest first."""
-    if not path or not path.is_file():
+    """The journal's last ``n`` dated entries (all of them with 0), oldest first, both forms (brain.notes.log_sections):
+    {day, title, line, text}, ``line`` the heading's in its file (the journal's, or its fragment's)."""
+    if not path or not (path.is_file() or notes.fragmented(path)):
         raise ReadError(f"{path}: no journal here")
-    entries = notes.dated_sections(notes.read(path)[0])
+    entries = [{k: e[k] for k in ("day", "title", "line", "text")} for e in notes.log_sections(path, "journal")]
     return entries[-n:] if n else entries

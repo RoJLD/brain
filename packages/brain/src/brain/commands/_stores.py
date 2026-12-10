@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
-                gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, ownerwaits, partial,
+                gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, notes, ownerwaits, partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
                 render, scopes, settingnodes,
                 sizing, skew, specs,
@@ -241,6 +241,23 @@ def _store_checks(project: projects.Project, root: Path, store: Path, stale: vie
     from .. import premises   # the one-way doors that rest on no premise: an advisory (wi-brain-decision-premises)
     for line in premises.check_lines(store, [p for p in (project.decision_logs or [project.decisions]) if p], root):
         print(line)
+    return _fragment_checks(project) or rc
+
+
+def _fragment_checks(project: projects.Project) -> int:
+    """The journals' and decision logs' fragments (brain.notes.fragment_problems, wi-brain-log-fragments): an error (1)
+    for a fragment the readers would misread or name apart, a warning for what they tolerate (an unknown key, kept; a
+    newer format, read as text)."""
+    from research_graph import fragments as frags
+    rc = 0
+    logs = [(j, "journal") for j in (project.journals or [project.journal]) if j]
+    logs += [(d, "sdr" if d.name == "scientific_decisions.md" else "adr")
+             for d in (project.decision_logs or [project.decisions]) if d]
+    for log, kind in logs:
+        for line in notes.fragment_problems(log, kind):
+            advisory = frags.advisory(line)
+            print(f"{'warning' if advisory else 'error'}: {line}")
+            rc = rc or (0 if advisory else 1)
     return rc
 
 
@@ -464,7 +481,8 @@ def _check_markers(project: projects.Project, root: Path, store: Path) -> int:
     """1 when the store, a journal, a decision log or a record holds a conflict marker (brain.markers;
     wi-brain-guard-conflict-markers): every brain command loads them, and a stale merge's generated views pass the
     graph check. The records are the root's: its owner's to scan."""
-    files = [store, *(project.journals or [project.journal]), *(project.decision_logs or [project.decisions]),
+    logs = [*(project.journals or [project.journal]), *(project.decision_logs or [project.decisions])]
+    files = [store, *logs, *(f.with_suffix("") for f in logs if f and notes.fragmented(f)),   # their fragments too
              *([] if project.shares_root_with else [root / records.RECORDS_DIR])]
     hits = markers.scan_files([f for f in files if f])
     for hit in hits:

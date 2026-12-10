@@ -158,10 +158,10 @@ def decisions(store: Path, logs: list[Path], root: Path | None = None) -> list[d
     decides, gone = _decided(store, nodes)
     out, seen = [], set()
     for log in logs:
-        if not log.is_file():
+        if not (log.is_file() or notes.fragmented(log)):
             continue
-        rel = _rel(log, root)
-        for a in notes.adr_entries(log.read_text(encoding="utf-8")):
+        for a in notes.log_sections(log):   # both forms: the log's ADRs, then its fragments'
+            rel = _rel(Path(a["file"]), root)
             f = fields(a["text"])
             if a["id"] in seen or a["id"] in gone or not ({"Scope", "Target compatibility"} & set(f)):
                 continue
