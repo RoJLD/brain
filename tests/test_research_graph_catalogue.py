@@ -26,7 +26,7 @@ SHAPE = ("node_types", "edge_types", "statuses", "levels", "layers", "status_by_
 # the 13 layers the spec's catalogue proved in real stores (§3.3), lessons, which the brain's base already holds, and
 # tech (wi-brain-tech-graph: the technologies, their alternatives, limits and watch) and concept (wi-brain-concept-layer:
 # the concepts, the mechanisms that realise them and their analogies)
-CATALOGUE = {"work", "decisions", "records", "ideas", "research", "data", "code", "docs_tests", "features",
+CATALOGUE = {"work", "decisions", "settings", "records", "ideas", "research", "data", "code", "docs_tests", "features",
              "operations", "fleet", "rules", "delivery", "lessons", "tech", "concept"}
 
 
@@ -91,7 +91,8 @@ def test_a_layer_file_is_checked():
 
 # --- composition ---------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("names, template", [(["work", "decisions", "records", "lessons"], BRAIN_DEFAULT),
+@pytest.mark.parametrize("names, template", [(["work", "decisions", "settings", "records", "lessons"],
+                                              BRAIN_DEFAULT),
                                              (["work", "decisions", "lessons"], RG_DEFAULT)])
 def test_the_base_schemas_are_compositions_of_the_catalogue(names, template):
     """brain init's default schema and research_graph init's are the catalogue's layers composed: a layer file that
@@ -220,7 +221,7 @@ def test_a_layer_whose_types_the_store_has_is_refused_and_nothing_written(tmp_pa
     shutil.copy(BRAIN_DEFAULT, store / "schema.yaml")
     text = (store / "schema.yaml").read_text(encoding="utf-8").replace("{owner_line}", "")
     text = text.replace("  records: [DDR, Session, Action]\n", "").replace(
-        "  decisions: [ADR, Assumption, Setting]\n", "  decisions: [ADR, Assumption, Setting, DDR, Session, Action]\n")
+        "  decisions: [ADR, Assumption]\n", "  decisions: [ADR, Assumption, DDR, Session, Action]\n")
     (store / "schema.yaml").write_text(text, encoding="utf-8")
     plan = layers.add_plan(store, ["records"])
     assert plan.problems and "type(s) DDR, Session, Action already in the store (layer decisions)" in plan.problems[0]

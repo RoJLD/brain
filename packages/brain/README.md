@@ -2271,8 +2271,8 @@ schema declares its type. A doc, an item or an ADR then links to `project-<id>`,
 says where it went; `brain check` says when the files are stale. To opt in, the schema adds the type `Project`, the
 statuses `merged`, `split` and `became-process`, and the edge types `spans`, `merged_into`, `split_from` and `became`.
 
-**Setting nodes.** A store whose schema declares the type `Setting` (the decisions layer v3: `brain init`'s, or
-`research_graph layers upgrade decisions --write`) gets from `brain sync` one node per key of the brain's
+**Setting nodes.** A store whose schema declares the type `Setting` (the settings layer v1: `brain init`'s, or
+`research_graph layers add settings --write`) gets from `brain sync` one node per key of the brain's
 `config.json` and `permissions.yaml`, `cfg:<project>:<file>:<dotted.path>`, in `nodes/_generated_settings.yaml` and
 `edges/_generated_settings.yaml` (`brain.settingnodes`): props `key`, `file`, `source` (the file, else `default`),
 `value`; edges `decided_by` the ADRs of the change that last set the key (from git: the ADR headings that PR

@@ -5,7 +5,7 @@ impact --diff``, :func:`changes`).
 
 ``brain sync`` writes one node per key of each settings file that has a schema into ``nodes/_generated_settings.yaml``
 and their ``decided_by`` edges into ``edges/_generated_settings.yaml`` of the brain's own store that opts in
-(:func:`applies`: its schema declares the node type ``Setting``, as the decisions layer v3 does; the first such store
+(:func:`applies`: its schema declares the node type ``Setting``, as the settings layer v1 does; the first such store
 of the project at the brain's own root). ``brain check`` warns when the files are stale. A branch carries them in
 its commits (brain.views.CARRIED): a premise a branch writes names their nodes.
 
@@ -171,7 +171,9 @@ def read(root: Path, token: str):
 
 def parse(token: str, text: str):
     """The data of a file of ``token`` from its text (a version from git included): config.json carried along its
-    pending migrations, as brain.config reads it; ValueError when it cannot be read."""
+    pending migrations, as brain.config reads it; ValueError when it cannot be read. A BOM is read (Windows PowerShell
+    5.1 writes one, brain.config reads it)."""
+    text = text.removeprefix("﻿")
     if token == "config":
         try:
             data = json.loads(text)
@@ -459,19 +461,21 @@ def history(root: Path, logs: list[str], tokens: list[str]) -> list[Change]:
         return []
     watched = {FILES[t][0] for t in tokens}
     paths = sorted(watched) + list(logs)
-    work = _text(_git(root, "diff", "--raw", "--no-abbrev", "-p", "-U0", "--no-color", "--no-ext-diff", start,
-                      "--", *paths))
+    # --relative: the paths as the brain's root names them, when it is a folder of its repository
+    work = _text(_git(root, "diff", "--relative", "--raw", "--no-abbrev", "-p", "-U0", "--no-color", "--no-ext-diff",
+                      start, "--", *paths))
     out = []
     for _, ch in parse_patch(work, set(logs), watched):
         ch.worktree = True
         out.append(ch)
     # the commits that changed a settings file, then the ADRs those alone appended (the log's patch of the decision
     # logs over the whole history would be most of the time)
-    past = parse_patch(_text(_git(root, "log", "--first-parent", "-m", "--format=%x01%H", "--raw", "--no-abbrev",
-                                  start, "--", *sorted(watched))), set(), watched)
+    past = parse_patch(_text(_git(root, "log", "--relative", "--first-parent", "-m", "--format=%x01%H", "--raw",
+                                  "--no-abbrev", start, "--", *sorted(watched))), set(), watched)
     if past and logs:
         shas = [sha for sha, _ in past]
-        added = dict(parse_patch(_text(_git(root, "log", "--stdin", "--no-walk=unsorted", "--first-parent", "-m",
+        added = dict(parse_patch(_text(_git(root, "log", "--relative", "--stdin", "--no-walk=unsorted",
+                                            "--first-parent", "-m",
                                             "--format=%x01%H", "-p", "-U0", "--no-color", "--no-ext-diff", "--",
                                             *logs, data=("\n".join(shas) + "\n").encode())), set(logs), set()))
         for sha, ch in past:

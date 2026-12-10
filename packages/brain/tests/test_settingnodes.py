@@ -282,12 +282,53 @@ def test_brain_impact_lists_the_settings_a_change_sets(lab, capsys):
     assert "rests_on by adr-2026-11-01-strict-views (holds v1.0.0)" in out
 
 
-def test_layer_and_default_schema_declare_setting():
-    from research_graph import layers
-    layer = layers.catalogue()["decisions"]
-    assert layer.version >= 3 and "Setting" in layer.node_types
-    from brain import schema as _schema  # noqa: F401 - the engine's default store schema (brain init)
+def test_the_settings_layer_is_its_own_and_brain_init_declares_it(tmp_path):
+    """A layer of its own on top of decisions v2, so a store at decisions v2 takes it with layers add, never an
+    upgrade of decisions."""
     from pathlib import Path
+
     import brain
+    from research_graph import layers
+    cat = layers.catalogue()
+    assert (cat["settings"].version, cat["settings"].requires, list(cat["settings"].node_types)) == \
+        (1, ("decisions",), ["Setting"])
+    assert cat["decisions"].version == 2 and "Setting" not in cat["decisions"].node_types
     text = (Path(brain.__file__).parent / "templates" / "schemas" / "default.yaml").read_text(encoding="utf-8")
-    assert "Setting" in text.split("node_types:", 1)[1].split("\n", 1)[0]
+    assert "  settings: [Setting]\n" in text
+    store = tmp_path / "graph"   # a store at decisions v2, as the releases before wrote it
+    (store / "nodes").mkdir(parents=True)
+    (store / "edges").mkdir()
+    (store / "edges.yaml").write_text("", encoding="utf-8")
+    (store / "schema.yaml").write_text(
+        "node_types: [ADR, Assumption]\nedge_types: [decided_by, supersedes, rests_on, revisit_when, affects]\n"
+        "statuses: [active, superseded, unknown, holds, weakened, broken]\n"
+        "layers:\n  decisions: [ADR, Assumption]\n", encoding="utf-8")
+    plan = layers.add_plan(store, ["settings"])
+    assert not plan.problems, plan.problems
+    layers.write(plan)
+    assert settingnodes.declares(store)
+
+
+def test_a_bom_is_read_from_git_or_a_file():
+    """Windows PowerShell 5.1 writes config.json with a BOM; brain.config reads it, so do the settings."""
+    assert settingnodes.parse("config", "\ufeff" + json.dumps({"v": 1, "engine": {"pin": "v1"}}))["engine"] == \
+        {"pin": "v1"}
+    assert settingnodes.parse("permissions", "\ufeffv: 1\n") == {"v": 1}
+
+
+def test_decided_by_when_the_brain_is_a_folder_of_its_repository(tmp_path):
+    repo = git_init(tmp_path / "repo")
+    root = repo / "brain"
+    store = root / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "edges").mkdir()
+    (store / "schema.yaml").write_text(SETTING_SCHEMA, encoding="utf-8")
+    (store / "nodes" / "_generated_decisions.yaml").write_text(_adr_node("2026-10-30", "Pin the engine"),
+                                                               encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"v": 1, "engine": {"pin": "v1.0.0"}}), encoding="utf-8")
+    (root / "notes" / "decisions.md").write_text("# D\n" + _adr("2026-10-30", "Pin the engine", "engine.pin"),
+                                                 encoding="utf-8")
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "pin")
+    edges = _edges(settingnodes.derive(root, store, "alpha")[1])
+    assert ("cfg:alpha:config:engine.pin", "adr-2026-10-30-pin-the-engine") in edges

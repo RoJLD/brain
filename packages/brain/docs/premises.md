@@ -118,11 +118,12 @@ premises, counts`. Each premise: `from, to, type, props, shown, end`, and `assum
 
 ## The Setting node
 
-A configuration value is a node a premise can name (`wi-brain-config-key-nodes`, the decisions layer v3,
+A configuration value is a node a premise can name (`wi-brain-config-key-nodes`, the settings layer v1,
 `brain.settingnodes`). `brain sync` writes one **Setting** per key of the brain's settings files that have a schema,
 `config.json` (`brain config --keys`) and `permissions.yaml`, into `nodes/_generated_settings.yaml` and their
 `decided_by` edges into `edges/_generated_settings.yaml` of the brain's own store whose schema declares the type
-(`brain init` declares it; an older store: `research_graph layers upgrade decisions --write`).
+(`brain init` declares it; an older store: `research_graph layers add settings --write`, which needs the
+decisions layer v2). It is a layer of its own, not a type of decisions, so a store at decisions v2 stays as it is.
 
 ```yaml
 - {id: "cfg:brain:config:guards.refuse_token_read", type: Setting, status: active,

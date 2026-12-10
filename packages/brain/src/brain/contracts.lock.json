@@ -460,14 +460,14 @@
    "where": "brain graph export --format jsonld's document (brain-graph-jsonld, its header's brain:v)"
   },
   "graph-layers": {
-   "digest": "10bfff46fb1c4b3e",
+   "digest": "da4c328f693951b8",
    "kind": "format",
    "schema": "",
    "surface": {
     "code": "v1 6fc25f19b3695d56",
     "concept": "v1 5ca2e79f6b8d1af1",
     "data": "v1 0e2275f0a8214ed9",
-    "decisions": "v3 fa66fc024119ab9c",
+    "decisions": "v2 57ea2bb4bfd5b2b8",
     "delivery": "v1 6755cce1639f247b",
     "docs_tests": "v1 87257fcf086f55e6",
     "features": "v1 f15307924426d2c0",
@@ -478,6 +478,7 @@
     "records": "v1 75a86409f69566f1",
     "research": "v1 34c6dd9a7bf06161",
     "rules": "v1 70fe01eb89d21e5b",
+    "settings": "v1 f67012bce8c4246a",
     "tech": "v1 4eb76aa1f97fcff8",
     "work": "v1 2eb3536036359741"
    },
@@ -809,7 +810,7 @@
    "where": "brain doctor --json (brain.status/v<N>)"
   },
   "store-schema": {
-   "digest": "934483fefe55087b",
+   "digest": "f63fa9ff2d221a8a",
    "kind": "format",
    "schema": "templates/schemas/default.yaml",
    "v": null,

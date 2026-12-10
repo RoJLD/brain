@@ -158,7 +158,7 @@ type, its fold and its per-store uniqueness):
 ### Setting ids (the store)
 
 A Setting node's id (`brain.settingnodes`, wi-brain-config-key-nodes; a one-way door of the graph's schema, the
-decisions layer v3) is **`cfg:<project>:<file>:<dotted.path>`**:
+settings layer v1) is **`cfg:<project>:<file>:<dotted.path>`**:
 
 - `<project>`: the project's registry id, so two brains' settings never share an id;
 - `<file>`: the settings file's token, `config` (`config.json`) or `permissions` (`permissions.yaml`); `projects`,
@@ -170,7 +170,7 @@ decisions layer v3) is **`cfg:<project>:<file>:<dotted.path>`**:
 The id follows the key, not its birth: a key a config migration renames gets its new id, its old ones in
 `props.aliases`, and `brain sync` rewrites the hand edges that name an old one (the rename table,
 `brain.migrations.renamed`). Its files are `nodes/_generated_settings.yaml` and `edges/_generated_settings.yaml`, a
-view a branch carries (docs/views.md). An engine before the decisions layer v3 reads a store that holds them as one
+view a branch carries (docs/views.md). An engine before the settings layer reads a store that holds them as one
 whose schema declares a type it does not generate: it loads them, never writes them.
 
 ### A node's own files (the store)
