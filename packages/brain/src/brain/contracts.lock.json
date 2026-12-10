@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "df6699b066af43ed",
+   "digest": "f1d6661f76139e05",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -398,6 +398,7 @@
     "wave plan": "--at-once --hot --include-merged --json --no-merged --project --workers <version>",
     "wave propose": "--against --all --at-once --from --items --json --no-merged --points --project --waves",
     "wave rename": "--project --write <new> <wave>",
+    "wave retro": "--all --json --project --repo --repo-dir --seen --since --until <wave>",
     "workspace": "",
     "workspace explain": "--agent --item --json --machine --project --refresh"
    },

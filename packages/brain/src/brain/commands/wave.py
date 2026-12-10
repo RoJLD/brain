@@ -14,6 +14,7 @@ from .. import (
     closemerged,
     config,
     graph,
+    lessons,
     lots,
     nextrelease,
     placement,
@@ -24,6 +25,7 @@ from .. import (
     waveclose,
     waveimport,
     waverename,
+    waveretro,
     waves,
 )
 from ._common import _project, _store
@@ -62,6 +64,16 @@ USAGE = """\
                  them it ships as, the first PR that tipped
                  it and why (release_check --preview of the engine checkout's origin/main; advisory, the exit is the
                  closure rule's)
+  brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]
+                 the close of a wave measured at zero token (brain.waveretro, docs/wave-retro.md): over the PRs merged
+                 in its window (from the day the wave before it was reached to its own, or today), the rounds of
+                 merging the default branch into each PR's branch and what each resolved (log, graph, generated,
+                 registry, doc, code), against the wave before; the hot files and the monolith candidates (a code file
+                 resolved in 4+ PRs' rounds); the CHANGELOG rounds and the ADR renumbers; the predicted surfaces of the
+                 items delivered against the files their PRs touched (precision, recall); the stale startable items
+                 (over 14 days) by priority; the DDRs answered over 7 days ago whose items are still todo; each
+                 threshold crossed with the lessons that watch it (props.retro_check), marked seen once per wave with
+                 --seen (brain lesson seen); writes nothing else
   brain wave import [--from X.Y.Z] [--write]   the items' free-text props.wave: a wave proposed per release it names
                  (X.Y.Z; --from: the first one, the earlier ones already tagged are listed and left out), the other
                  values listed to place by {owner}; --write creates the waves and their items' part_of edges
@@ -301,6 +313,23 @@ def _close_merged(args, root: Path, store: Path) -> int:
     return 0
 
 
+def _retro(args, root: Path, store: Path) -> int:
+    repos = _repos(args, root)
+    if not repos:
+        print("brain wave retro: no repo to read (--repo-dir D, or the project's repos)", file=sys.stderr)
+        return 1
+    try:
+        r = waveretro.retro(store, repos, args.wave, root, args.since or "", args.until or "", seen=args.seen)
+    except (waveretro.RetroError, lessons.LessonError) as exc:
+        print(f"brain wave retro: {exc}", file=sys.stderr)
+        return 1
+    text = waveretro.render(r, args.all)
+    print(json.dumps(r.as_dict(), indent=2, ensure_ascii=False) if args.json else "\n".join(text))
+    if r.skipped and not r.ranges:
+        return 1
+    return 0
+
+
 def cmd_wave(args, root: Path) -> int:
     store = _store(args, root)
     try:
@@ -325,6 +354,8 @@ def cmd_wave(args, root: Path) -> int:
             return _propose(args, root, store)
         if args.wave_cmd == "placements":
             return _placements(args, root, store)
+        if args.wave_cmd == "retro":
+            return _retro(args, root, store)
         return _import(args, store)
     except graph.GraphError as exc:
         print(f"brain: {exc}", file=sys.stderr)
@@ -398,6 +429,22 @@ def register(sub, ctx) -> None:
     wl.add_argument("ids", nargs="*", metavar="ID", help="these work items only (default: every open one)")
     wl.add_argument("--all", action="store_true", help="name the items with no placement text too")
     wl.add_argument("--json", action="store_true", help=f"the data, as JSON (format {placement.FORMAT})")
+    wt = wv.add_parser("retro", help="the close of a wave measured at zero token: rounds per PR by class, hot files "
+                                     "and monoliths, ADR renumbers, predicted surfaces against touched files, stale "
+                                     "startable items, DDRs decided but not applied, the thresholds crossed")
+    wt.add_argument("wave", help="the wave (its id or its release)")
+    wt.add_argument("--repo", action="append", help="only this repo of the project (repeatable); with as many "
+                                                     "--repo-dir, their names, in order")
+    wt.add_argument("--repo-dir", action="append", help="a checkout to read instead of the project's repos "
+                                                         "(repeatable)")
+    wt.add_argument("--since", metavar="DAY", help="the window's first day, YYYY-MM-DD (default: the day the wave "
+                                                   "before it was reached)")
+    wt.add_argument("--until", metavar="DAY", help="the day after its last, YYYY-MM-DD (default: the day it was "
+                                                   "reached, or tomorrow while it is pending)")
+    wt.add_argument("--seen", action="store_true", help="mark the lessons that watch each threshold crossed seen "
+                                                        "again, once per wave (brain lesson seen)")
+    wt.add_argument("--all", action="store_true", help="every hot file, stale item and item's surface")
+    wt.add_argument("--json", action="store_true", help=f"the data, as JSON (format {waveretro.FORMAT})")
     wo = wv.add_parser("propose", help="the wave composer: the next waves drafted from rank, depends_on, placements, "
                                        "sizes and capacity, cut into lots; the out list and the questions (zero "
                                        "token, writes nothing)")
