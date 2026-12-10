@@ -398,12 +398,13 @@ def test_a_remote_that_is_an_option_a_public_remote_and_a_secret_note_are_refuse
     assert "secret" in str(exc.value)
 
 
-@pytest.mark.parametrize("refspecs, flags, check", [
-    (["refs/*:refs/*"], {"--prune"}, "main+claims"), (["refs/x/*:refs/c*"], {"--prune"}, "claims"),
-    (["refs/heads/*:refs/*"], set(), "main+claims"), (["claims/lab/wi-a"], {"--delete"}, "claims"),
-    (["claims/x"], set(), "claims"), (["refs/tags/*:refs/tags/*"], set(), None), (["r*:r*"], set(), "main+claims"),
+@pytest.mark.parametrize("refspecs, flags, check", [   # a pattern over every branch writes the machine branches too
+    (["refs/*:refs/*"], {"--prune"}, "main+claims+machines"), (["refs/x/*:refs/c*"], {"--prune"}, "claims"),
+    (["refs/heads/*:refs/*"], set(), "main+claims+machines"), (["claims/lab/wi-a"], {"--delete"}, "claims"),
+    (["claims/x"], set(), "claims"), (["refs/tags/*:refs/tags/*"], set(), None),
+    (["r*:r*"], set(), "main+claims+machines"),
     (["x:refs/claims/lab/a", "HEAD:main"], set(), "main+claims"), (["+x:refs/claims/lab/a"], set(), "force+claims"),
-    (["feat/x"], set(), None), (["refs/heads/*:refs/heads/*"], set(), "main"),
+    (["feat/x"], set(), None), (["refs/heads/*:refs/heads/*"], set(), "main+machines"),
 ])
 def test_the_floor_reads_patterns_deletions_and_main_first(refspecs, flags, check):
     from brain import floor

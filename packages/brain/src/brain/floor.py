@@ -15,10 +15,13 @@ overrides, and the guard's refusals that hold them.
   ``o``, whose value is attached), a refspec starting with ``+``. A push that writes under ``refs/claims/`` (a
   refspec's destination, or a deletion's name; ``claims/...`` too, which git matches to the remote's
   ``refs/claims/``) is check ``claims`` (OW-3, wi-brain-claims): only ``brain claim`` writes there, each write a
-  compare-and-swap no session types. A secret in a commit is the secrets guard's
-  already. They run under config.json ``floor.refuse: true`` (off by default: refusals this release adds) or
-  ``floor.only: true``; ``BRAIN_GUARD_ALLOW=floor`` (or ``floor:main``, ``floor:force``, ``floor:claims``) lifts
-  them, the owner's.
+  compare-and-swap no session types. A push that writes a machine's seat-stream branch ``machines/<machine>`` (a
+  refspec's destination, a deletion's name, HEAD or no refspec on such a branch, a pattern that covers one) is check
+  ``machines`` (wi-brain-floor-machine-branches): only ``brain msg`` and ``brain stream`` write there, from their
+  private repo, each machine its own branch. Several at once are one check (``main+claims``, ``force+machines``...).
+  A secret in a commit is the secrets guard's already. They run under config.json ``floor.refuse: true`` (off by
+  default: refusals this release adds) or ``floor.only: true``; ``BRAIN_GUARD_ALLOW=floor`` (or ``floor:main``,
+  ``floor:force``, ``floor:claims``, ``floor:machines``) lifts them, the owner's.
 - **Floor only** (config.json ``floor.only: true``): the machine gets the floor and nothing else: only the locked
   rules are injected, after :data:`ONLY_LINE`; the guard runs the floor's refusals, the secrets and configuration
   checks, the override protection (the guards' override, the usage allow file, the chain roots, and config.json
@@ -955,10 +958,41 @@ def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tup
     negative refspec (``^x``) sends nothing."""
     refspecs = [r for r in refspecs if not r.startswith("^")]
     flags = {long_option(f) for f in flags}
-    branch, claim = _branch_refusal(refspecs, flags, current), claim_refusal(refspecs, bool(flags & set(DELETE)))
-    if branch and claim:   # one check for both: lifting one of them never lets the other through
-        return f"{branch[0]}+claims", f"{branch[1]}, and {claim[1]}"
-    return branch or claim
+    hits = [h for h in (_branch_refusal(refspecs, flags, current), claim_refusal(refspecs, bool(flags & set(DELETE))),
+                        machine_refusal(refspecs, flags, current)) if h]
+    if len(hits) > 1:   # one check for all: lifting one of them never lets another through
+        return "+".join(h[0] for h in hits), ", and ".join(h[1] for h in hits)
+    return hits[0] if hits else None
+
+
+MACHINES = re.compile(r"^(?:refs/)?(?:heads/)?machines/")   # a machine's seat-stream branch (brain.stream)
+MACHINE_SAMPLES = ("refs/heads/machines/m", "heads/machines/m", "machines/m")
+
+
+def _machine_ref(refspec: str, current: str) -> str:
+    """The machine branch a refspec writes ('' when none): its destination (``machines/<m>``, ``heads/machines/<m>``
+    or ``refs/heads/machines/<m>``), HEAD or @ as the branch checked out, a pattern whose destination covers one."""
+    src, colon, dst = refspec.lstrip("+").partition(":")
+    target = (dst if colon else src) or ""
+    if target in HEAD:
+        target = current
+    if "*" in target:
+        rx = re.compile("^" + ".*".join(re.escape(p) for p in target.split("*")) + "$")
+        return target if any(rx.match(s) for s in MACHINE_SAMPLES) else ""
+    return target if MACHINES.match(target) else ""
+
+
+def machine_refusal(refspecs: list[str], flags: set[str] | None = None, current: str = "") -> tuple[str, str] | None:
+    """(``machines``, what) for a push that writes a machine's seat-stream branch ``machines/<machine>``
+    (wi-brain-floor-machine-branches; spec-brain-multi-seat OW-5): only brain msg and brain stream write there, each
+    the fast-forward of its own machine's branch from the private repo under BRAIN_HOME, never typed in a session. A
+    push with no refspec sends the branch checked out."""
+    flags = flags or set()
+    if not refspecs and not (flags & NO_DEFAULT) and current:
+        refspecs = [current]
+    hit = next((t for t in (_machine_ref(r, current) for r in refspecs) if t), "")
+    return ("machines", f"a write of a machine's seat-stream branch ({hit}): brain msg and brain stream write "
+                        "machines/<machine>, each machine its own") if hit else None
 
 
 def claim_refusal(refspecs: list[str], deleting: bool = False) -> tuple[str, str] | None:

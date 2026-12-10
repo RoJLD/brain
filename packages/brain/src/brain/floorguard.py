@@ -686,6 +686,10 @@ def check_floor(cmds, fl: dict, command: str = "", shell: str = "bash") -> tuple
         if what:
             return "claims", (f"gh api {what} refused: a write of a claim ref through the code host's API (brain "
                               f"claim writes refs/claims/, each a compare-and-swap){TAIL}"), None
+        what = _gh_write(words, MACHINE_REF)
+        if what:
+            return "machines", (f"gh api {what} refused: a write of a machine's seat-stream branch through the code "
+                                f"host's API (brain msg and brain stream write machines/<machine>){TAIL}"), None
     for words, d, sub, args in _git(acts):
         hit = _git_refusal(words, d, sub, args)
         if hit:
@@ -888,6 +892,8 @@ GRAPHQL_REF = re.compile(r"(?i)\b(?:updateRefs?|createRef|deleteRef|createCommit
 
 MAIN_REF = re.compile(r"\b(?:main|master)\b")
 CLAIM_REF = re.compile(r"(?i)git/refs/claims(?:/|%2f)|\bref=refs/claims/")   # a claim ref's endpoint or field (OW-3)
+# a machine's seat-stream branch's endpoint or field (wi-brain-floor-machine-branches)
+MACHINE_REF = re.compile(r"(?i)git/refs/heads/machines(?:/|%2f)|\bref=refs/heads/machines/")
 
 
 def _gh_write(words: list[str], names: re.Pattern = MAIN_REF) -> str:

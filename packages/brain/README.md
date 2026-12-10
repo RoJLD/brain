@@ -1228,6 +1228,13 @@ owner answers in that session, or with `brain queue done ID`. `brain next` ends 
 oldest three named (`--json`: `session_asks`). With config.json `guards.archive_waits` on, the guard refuses to archive
 a session while it waits so (docs/guards.md, « The archive gate »).
 
+A message addressed to the owner (`brain msg send --to owner`, [docs/messages.md](docs/messages.md)) and not handled
+is an entry too, `msg-<the message's id>`, a decision (an action when its subject falls in an owner-only category),
+read from the inbox cache (`<BRAIN_HOME>/stream/inbox.json`: headers only, no git), in the project its `project`
+header names, else its brain's, else outside, holding up the item it names; the cockpit's queue panel shows it the
+same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
+(wi-brain-msg-owner-queue).
+
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
 the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that
 two projects putting the same command to the owner on one day (the guard's « Ada's alone (install): install.ps1
