@@ -244,3 +244,42 @@ def test_the_egress_guard_judges_each_api_url(lab, capsys, monkeypatch):
     rows = {r["signal"]: r for r in _out(capsys)}
     assert rows["watch-hn-sqlite"]["status"] == "skipped" and not any("algolia" in c for c in calls)
     assert any(u.startswith("https://export.arxiv.org/api/query?search_query=cat%3Acs.DL") for u in seen)
+
+
+def test_an_atom_entry_is_dated_by_its_publication_not_its_update():
+    (e, _) = watch.parse_feed(ARXIV_API)[:2]
+    assert e["published"] == "2026-12-08T17:47:46Z"
+    swapped = (b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><updated>2026-12-09T00:00:00Z</updated>'
+               b'<published>2024-01-02T00:00:00Z</published><link href="https://a.example/x"/><title>t</title>'
+               b"</entry></feed>")
+    assert watch.parse_feed(swapped)[0]["published"] == "2024-01-02T00:00:00Z"
+
+
+def test_a_hugging_face_error_object_is_a_failure_not_zero_models():
+    with pytest.raises(watch.WatchError, match="Repository not found"):
+        watch.parse_hf(b'{"error": "Repository not found"}')
+
+
+def test_a_tracked_author_written_last_name_first_matches_whole():
+    sig = {"id": "watch-a", "source": "manual", "repo": "", "query": "", "terms": [], "authors": ["Doe, Jane"]}
+    entry = {"signal": "x", "signals": {"x"}, "title": "t", "summary": "", "url": "https://a.example/p",
+             "author": "Doe, Jane"}
+    assert watch.why(sig, entry) == "by Doe, Jane"
+
+
+def test_an_arxiv_call_that_fails_is_not_retried_inside_its_three_seconds(monkeypatch):
+    import urllib.error
+    from brain import net
+    calls = []
+
+    def busy(req):
+        calls.append(req.full_url)
+        raise urllib.error.HTTPError(req.full_url, 503, "busy", {}, None)
+    monkeypatch.setattr(net, "_sleep", lambda s: None)
+    with pytest.raises(watch.WatchError, match="HTTP 503"):
+        watch.fetch_feed("https://export.arxiv.org/api/query?search_query=x", opener=busy)
+    assert len(calls) == 1
+    calls.clear()
+    with pytest.raises(watch.WatchError, match="HTTP 503"):
+        watch.fetch_feed("https://feeds.example.org/rss", opener=busy)
+    assert len(calls) == 1 + net.RETRIES   # another host keeps the helper's retries

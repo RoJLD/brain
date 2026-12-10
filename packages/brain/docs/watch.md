@@ -80,7 +80,8 @@ truth-local; `PRAGMA user_version` 1). One project's history never holds another
   folded), by its DOI and by its arXiv id (its version dropped): the same release read through `gh api` and through
   the repo's Atom feed is one entry, counted `seen` by the second.
   The DOI and the arXiv id come from the entry's own URL, never from its text: a post that cites a paper is not
-  that paper.
+  that paper. A paper's later version (v2) is the same entry: only its first appearance is matched. An arXiv call
+  that fails is not retried in the run (its three seconds), the next run tries again.
 - `sightings`: every signal that fetched each entry, so a signal owns an entry another signal stored first.
 - `matches`: one row per entry, signal and node, with the action, why it matched, when, and what applying it did.
 - `runs`: each signal's last fetch, its status, and the feed's `ETag` and `Last-Modified`.

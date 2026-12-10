@@ -328,7 +328,7 @@ def parse_feed(data: bytes) -> list[dict]:
             alt = [c for c in links if c.get("rel", "alternate") == "alternate"] or links
             url = (alt[0].get("href") or "").strip() if alt else ""
             author = ", ".join(n for n in (_ctext(c, "name") for c in it if _local(c.tag) == "author") if n)
-            published = _ctext(it, "published", "updated")
+            published = _ctext(it, "published") or _ctext(it, "updated")
             summary = _ctext(it, "summary", "content")
             guid = _ctext(it, "id")
         else:
@@ -422,7 +422,9 @@ def _get(url: str, etag: str, modified: str, opener, accept: str) -> tuple[bytes
                 return None, etag, modified
             raise
     try:
-        body, new_etag, new_mod = net.call(f"http:{s.hostname.lower()}", go)
+        # arXiv asks for three seconds between two calls: no quick retry there (net's backoff is shorter)
+        retries = 0 if s.hostname.lower().endswith("arxiv.org") else net.RETRIES
+        body, new_etag, new_mod = net.call(f"http:{s.hostname.lower()}", go, retries=retries)
     except urllib.error.HTTPError as exc:
         raise WatchError(f"{s.hostname}: HTTP {exc.code}") from exc
     if body is not None and len(body) > MAX_BYTES:
@@ -478,6 +480,8 @@ def parse_hf(data: bytes) -> list[dict]:
         else:
             out.append({"url": f"https://huggingface.co/{mid}", "title": mid, "summary": summary, "author": author,
                         "published": _iso(str(m.get("createdAt") or m.get("lastModified") or ""))})
+    if isinstance(doc, dict) and not out:
+        raise WatchError(f"Hugging Face answered no model ({' '.join(str(doc.get('error') or 'no id').split())[:120]})")
     if not out and not isinstance(doc, (list, dict)):
         raise WatchError(f"Hugging Face answered {type(doc).__name__}, not models")
     return out
@@ -636,7 +640,8 @@ def why(signal: dict, entry: dict) -> str:
         return f"names {signal['repo']}"
     if has_terms:
         return f"its terms: {' '.join(signal['terms'])}"
-    names = {a.strip().lower() for a in (entry["author"] or "").split(",") if a.strip()}
+    whole = " ".join((entry["author"] or "").split()).lower()
+    names = {whole} | {a.strip().lower() for a in whole.split(",") if a.strip()}
     for a in signal["authors"]:
         if a.lower() in names:
             return f"by {a}"
