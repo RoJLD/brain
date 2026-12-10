@@ -71,6 +71,10 @@ USAGE = """\
                  (asm-<project>-<slug>, made once, frozen); K: item, people, measure, outcome, dependency,
                  technology, decision, config, calendar, doctrine; written to edges/decisions.yaml, then brain check
   brain decision premise list [NODE] [--json] | rm NODE ID [--type T]   every premise (or a node's), or one removed
+  brain decision premise eval [NODE] [--write] [--offline] [--today D] [--json]   the checkable Assumptions' checks
+                 (v1: node, config through its Setting node, measure, date, visibility) and the premise triggers,
+                 evaluated at zero token; --write records the status changes (dated, props.history) and files each met
+                 trigger once as a revisit DDR in the decision queue (brain sync does both; docs/premises.md)
   brain decision premises NODE [--json]   what NODE rests on, what would reopen it, what it affects, and the reverse:
                  what rests on it, is revisited when it changes, or is affected by it (v 1 keys)
 """
@@ -90,6 +94,8 @@ def cmd_premise(args, root: Path) -> int:
             doc = premises.listing(store, args.node or "")
             _print_json(doc) if args.json else print("\n".join(premises.render_list(doc)))
             return 0
+        if args.premise_cmd == "eval":
+            return _premise_eval(args, root, store)
         if args.premise_cmd == "rm":
             edge, f = premises.remove(store, args.node, args.target, args.type or "")
             print(f"removed {edge['from']} -{edge['type']}-> {edge['to']} from {f.name}; then brain check")
@@ -101,6 +107,21 @@ def cmd_premise(args, root: Path) -> int:
     except OSError as exc:
         print(f"brain: {exc.filename or store}: {exc.strerror or exc}", file=sys.stderr)
         return 1
+
+
+def _premise_eval(args, root: Path, store: Path) -> int:
+    """``brain decision premise eval``: the checks and the triggers read now (brain.premiseeval); --write records and
+    files what a sync would."""
+    from .. import premiseeval
+    project = _project(args, root).name
+    doc = premiseeval.report(store, root, project, args.today or "", offline=args.offline, node=args.node or "")
+    try:
+        wrote = premiseeval.write(store, root, project, doc) if args.write else None
+    except (graph.GraphError, decisions.QueueError) as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    _print_json(doc) if args.json else print("\n".join(premiseeval.render(doc, wrote)))
+    return 0
 
 
 def _premise_add(args, root: Path, store: Path, premises, crossstore) -> int:
@@ -638,6 +659,14 @@ def _register_premises(de) -> None:
     pl = pm.add_parser("list", help="every premise of the store, or those of NODE (either end)")
     pl.add_argument("node", nargs="?")
     pl.add_argument("--json", action="store_true", help="stable keys (v 1): v, node, premises, counts")
+    pe = pm.add_parser("eval", help="the checkable Assumptions and the premise triggers evaluated now, at zero token "
+                                    "(a plan; --write records the statuses and files the met triggers as revisit DDRs)")
+    pe.add_argument("node", nargs="?", help="only the premises of NODE (an Assumption: its check too)")
+    pe.add_argument("--write", action="store_true", help="record the status changes and file the met triggers")
+    pe.add_argument("--offline", action="store_true", help="no gh call: a visibility check reads unknown")
+    pe.add_argument("--today", help="YYYY-MM-DD: the day the checks are read on (default: today)")
+    pe.add_argument("--json", action="store_true", help="stable keys (v 1): v, today, store, assumptions, triggers, "
+                                                        "judgement, watchable, counts")
     pr = pm.add_parser("rm", help="remove the premise NODE -> ID (an Assumption node is kept)")
     pr.add_argument("node")
     pr.add_argument("target")

@@ -861,6 +861,9 @@ brain adr revisit [--all] [--today D] [--json] # the ADRs whose Revisit if is al
 brain decision premise add NODE --rests-on ID | --revisit-when ID --when W | --affects ID --effect E | --assume S
                                                # a premise of any decision-bearing node, as graph data
                                                # (docs/premises.md); list [NODE] [--json]; rm NODE ID [--type T]
+brain decision premise eval [NODE] [--write] [--json]  # the checks and premise triggers read at zero token; --write
+                                               # (and brain sync) records status changes, files met triggers as
+                                               # revisit DDRs in the decision queue (docs/premises.md)
 brain decision premises NODE [--json]          # what NODE rests on, what would reopen it, what it affects, and
                                                # what rests on it
 brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or

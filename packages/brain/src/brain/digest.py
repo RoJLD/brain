@@ -10,7 +10,8 @@ session reads one page instead of the journals. Newest first in each section:
   3. the items closed, done or dropped, with their PR and outcome;
   4. the ADRs dated in the window, with their decision's first sentence; then the ADRs whose « Revisit if » was met
      or lapsed in the window (brain.revisit: a node closed, a wave closed, a day past, a config key changed), each
-     with the triggers of the window and their evidence;
+     with the triggers of the window and their evidence; then the premises (brain.premiseeval): the Assumptions whose
+     status the evaluator changed in the window, and the judgement ones whose ``review_by`` is reached;
   5. the DDRs asked, answered, applied or archived in the window, with their state now;
   6. the merged PRs (gh; --offline skips them), less those already on a closed item's line;
   7. the session records (SR) started in the window;
@@ -324,7 +325,7 @@ def gather(project: projects.Project, since: str = "last-week", until: str = "to
             "summary": {"path": str(summary), "text": summary.read_text(encoding="utf-8")}
             if summary.is_file() else None,
             "milestones": miles, "items": items, "adrs": adrs(project.decisions, w),
-            "revisit": revisits(project, store, w),
+            "revisit": revisits(project, store, w), "premises": premise_rows(store, w),
             "ddrs": ddrs(project.root, w), "prs": prs, "prs_why": why, "sessions": sessions(project.root, w),
             "cost": tokens(project, w), "watch": watch_rows(project, w), "journal": journal(project.journal, w)}
 
@@ -353,6 +354,16 @@ def revisits(project: projects.Project, store: Path | None, w: Window) -> list[d
     except (OSError, ValueError, graph.GraphError):
         return []
     return revisit.in_window(rep, w.since, w.until)
+
+
+def premise_rows(store: Path | None, w: Window) -> dict:
+    """The Assumptions' status changes of the window and the judgement reviews due by its end (brain.premiseeval);
+    empty lists when it cannot be read."""
+    from . import premiseeval
+    try:
+        return premiseeval.digest_rows(store, w.since, w.until)
+    except (OSError, ValueError, graph.GraphError):
+        return {"changes": [], "reviews": []}
 
 
 def tokens(project: projects.Project, w: Window) -> dict:
@@ -387,11 +398,11 @@ class Part:
 # the PRs; the substance last: the ADRs' decisions, the items' outcomes, the narrative summary. Then the last levels.
 STEPS = (("journal", 1), ("journal", 2), ("ddrs", 1), ("sessions", 1), ("cost", 1), ("watch", 1), ("prs", 1),
          ("adrs", 1),
-         ("revisit", 1), ("milestones", 1), ("items", 1), ("summary", 1), ("journal", 3), ("ddrs", 2),
-         ("sessions", 2), ("cost", 2), ("watch", 2), ("prs", 2), ("adrs", 2), ("revisit", 2), ("milestones", 2), ("items", 2),
-         ("summary", 2))
+         ("revisit", 1), ("premises", 1), ("milestones", 1), ("items", 1), ("summary", 1), ("journal", 3), ("ddrs", 2),
+         ("sessions", 2), ("cost", 2), ("watch", 2), ("prs", 2), ("adrs", 2), ("revisit", 2), ("premises", 2),
+         ("milestones", 2), ("items", 2), ("summary", 2))
 LABELS = {"journal": "journal", "ddrs": "DDRs", "sessions": "session records", "cost": "token cost",
-          "watch": "technology watch", "prs": "PRs",
+          "watch": "technology watch", "prs": "PRs", "premises": "premises",
           "adrs": "ADRs", "revisit": "revisit triggers", "milestones": "milestones", "items": "items",
           "summary": "summary"}
 
@@ -483,6 +494,26 @@ def _revisit(rows: list[dict]) -> Part | None:
     ids = _ids("Revisit", [f["id"] for f in rows]) + ["(`brain adr revisit` has their evidence.)"]
     return Part("revisit", f"Revisit if met or lapsed ({len(rows)} ADRs; `brain adr revisit`)", [full, one, ids],
                 ["full", "titles", "ids"])
+
+
+def _premises(d: dict | None) -> Part | None:
+    """The Assumptions whose status changed in the window, and the judgement ones whose review is due."""
+    changes, reviews = (d or {}).get("changes") or [], (d or {}).get("reviews") or []
+    if not changes and not reviews:
+        return None
+    full, one = [], []
+    for c in changes:
+        row = f"- {c['day']} {c['id']}: {decisions._short(c['change'], WIDTH)}"
+        one.append(decisions._short(row, WIDTH))
+        full += [f"- {c['day']} {c['id']}"] + _detail(c["change"])
+    for r in reviews:
+        row = resume._row(f"- review by {r['review_by']} {r['id']}", r["statement"])
+        one.append(row)
+        full.append(row)
+    ids = _ids("Premises", [c["id"] for c in changes] + [r["id"] for r in reviews]) + \
+        ["(`brain decision premise eval` has their evidence.)"]
+    return Part("premises", f"Premises ({len(changes)} status change(s), {len(reviews)} review(s) due; "
+                            "`brain decision premise eval`)", [full, one, ids], ["full", "one line each", "ids"])
 
 
 def _ddr_history(d: dict) -> str:
@@ -676,7 +707,7 @@ def render(project: projects.Project, data: dict, *, budget: int = BUDGET, now: 
     cited = cited_prs(data["items"], actions.repo_name(project.root))
     parts = [p for p in (_summary(data), _milestones(data["milestones"]), _items(data["items"]),
                          _adrs(data["adrs"], resume.relative(project, project.decisions)),
-                         _revisit(data.get("revisit") or []), _ddrs(data["ddrs"]),
+                         _revisit(data.get("revisit") or []), _premises(data.get("premises")), _ddrs(data["ddrs"]),
                          _prs(data["prs"], data["prs_why"], cited), _sessions(data["sessions"]),
                          _cost(data.get("cost")), _watch(data.get("watch")),
                          _journal(data["journal"], resume.relative(project, project.journal))) if p]

@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "15d22b773be74c90",
+   "digest": "78e3f1d23693b8a9",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -88,6 +88,7 @@
     "decision pending": "--all --json --kind --no-graph --project",
     "decision premise": "",
     "decision premise add": "--affects --assume --check --class --date --effect --holds --kind --project --rests-on --review-by --revisit-when --since --slug --status --then --via --when <node>",
+    "decision premise eval": "--json --offline --project --today --write <node>",
     "decision premise list": "--json --project <node>",
     "decision premise rm": "--project --type <node> <target>",
     "decision premises": "--json --project <node>",

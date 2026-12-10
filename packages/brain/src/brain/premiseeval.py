@@ -1,0 +1,690 @@
+"""The premises' evaluator (wi-brain-premise-evaluator; spec decision premises, PREM-2; TG-2): one token-free reader
+of ``check`` v1 and of the premise edges, run by ``brain sync`` (so ``brain refresh``), the alerts pass and ``brain
+decision premise eval``.
+
+    brain decision premise eval [NODE] [--json] [--write] [--offline] [--today D]
+
+**The checks** (:func:`evaluate`), an Assumption's ``check`` as research_graph.premises reads it, each to ``holds``,
+``broken`` or ``unknown`` with its evidence:
+
+- ``v1:node ID in S,S``: the node's status is one of them; a node the store does not hold reads unknown;
+- ``v1:config KEY OP V``: the value of config.json's KEY, read from its Setting node
+  (``cfg:<project>:config:<key>``, brain.settingnodes), else from config.json itself (a store without the settings
+  layer); a masked key reads unknown. V is JSON (``true``, ``3``, ``"x"``) or a bare word; ``<``, ``<=``, ``>``,
+  ``>=`` compare numbers only;
+- ``v1:measure NAME OP N``: a measure (:func:`measure`): ``probe:<name>`` (the age in seconds of the dependency
+  probe's last run, brain.depprobes), ``ledger:cost.<N>d`` (the API-price cost of the last N days, the token ledger)
+  and ``ledger:sessions.<N>d`` (the sessions of those days), ``node:<id>/<prop>`` (a node's numeric prop: a limit's
+  measured ``value``); another source reads unknown, never broken;
+- ``v1:date OP YYYY-MM-DD``: today against the day;
+- ``v1:visibility OWNER/NAME == V``: the repository's visibility through ``gh repo view`` (``--offline``, a timeout,
+  gh missing or refusing: unknown).
+
+A check this engine cannot read (no version, a later version, a malformed body) reads unknown, never broken.
+
+**What it writes** (``--write``, and ``brain sync`` in a brain's own root; :func:`write`), never anything else:
+
+- a checkable Assumption's status, when its check now says otherwise: ``status``, ``props.evaluated`` (the day of
+  that change), ``props.evidence`` and one line appended to ``props.history`` (``YYYY-MM-DD was -> now: evidence``,
+  the last :data:`HISTORY_MAX` kept). A check that reads unknown leaves the status as it is; a status unchanged
+  writes nothing, so a daily sync leaves the file alone;
+- a met trigger, a revisit question in the decision queue (a DDR, brain.decisions.ask, the recommended option to
+  review the decision first): never a change of the decision itself. A trigger is met when
+  - a ``revisit_when`` edge's ``when`` holds: ``done`` (the target done, reached, have, retired, answered, integrated,
+    archived or dropped), ``wave-closed`` (reached), ``published`` (published, released or have), ``after:DATE``
+    (the day reached), ``above:N`` and ``below:N`` (the target's number: a Setting's value, a node's ``props.value``,
+    an Assumption's measure), ``changed`` (a config.json Setting whose value differs from its value on the source's
+    day, an ADR's or its ``props.created``, along git's first-parent history, brain.revisit.ConfigHistory);
+    ``judgement`` and a ``when`` of a later engine are never evaluated;
+  - a ``rests_on`` edge's target no longer holds: an Assumption now ``broken``, or a Setting whose value is not the
+    edge's ``holds``.
+  The source must still be in force (not superseded, retired, dropped, archived, done or reached). Each trigger is
+  filed once: its DDR id carries a key of the edge (``ddr-<day>-revisit-<key>-<source>``, :func:`key`), and a DDR
+  of that key in any state (answered and archived ones included) keeps it from being filed again. A new edge is a
+  new key.
+
+**What it lists** (the report, the digest): the judgement Assumptions by their ``review_by`` (due when the day is
+reached), and the watchable ones with the technology watch's matches (brain.watch) on them or on the technologies
+they limit (``limited_by``) since their last evaluation, as evidence for a person: never a status.
+
+The alerts pass (brain.alerts, source ``premise``, level info unless ``levels: {premise: ...}``) shows what a sync
+would write and has not: a status to record or a trigger to file, never written there (a main checkout stays clean).
+
+The ``--json`` keys are a public contract (``v`` 1, keys only added): ``v, today, store, assumptions, triggers,
+judgement, watchable, counts``; each assumption ``id, check, was, state, status, evidence, changed``; each trigger
+``key, from, to, type, when, holds, then, state, evidence, filed``; each judgement ``id, statement, review_by,
+due``; each watchable ``id, statement, since, matches``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from . import graph, premises
+
+V = 1
+HISTORY_MAX = 20
+GH_TIMEOUT = 15.0
+CLOSED = ("done", "reached", "have", "retired", "answered", "integrated", "archived", "dropped")
+PUBLISHED = ("published", "released", "have")
+INACTIVE = ("superseded", "retired", "dropped", "archived", "done", "reached")
+WATCH_DAYS = 30   # a watchable Assumption never evaluated: the watch's matches of the last 30 days
+_OP_RE = re.compile(r"(==|!=|<=|>=|<|>)")
+_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_SPAN_RE = re.compile(r"(cost|sessions)\.(\d{1,4})d")
+_FILED_RE = re.compile(r"^ddr-\d{4}-\d{2}-\d{2}-revisit-([0-9a-f]{8})(?:-|$)")
+
+
+@dataclass
+class Result:
+    state: str        # holds, broken, unknown
+    evidence: str
+    value: object = None
+
+
+@dataclass
+class Ctx:
+    """What the checks read, loaded once per pass."""
+    store: Path
+    root: Path
+    project: str
+    today: str
+    offline: bool = False
+    runner: object = None     # (argv, timeout) -> CompletedProcess; gh's
+    nodes: dict = field(default_factory=dict)
+    _cache: dict = field(default_factory=dict)
+
+    def once(self, key, make):
+        if key not in self._cache:
+            self._cache[key] = make()
+        return self._cache[key]
+
+
+def context(store: Path, root: Path, project: str, today: str = "", offline: bool = False, runner=None) -> Ctx:
+    nodes = {nid: n for nid, (_, n) in graph.node_index(store).items()}
+    return Ctx(store, Path(root), project, today or date.today().isoformat(), offline, runner, nodes)
+
+
+# --- values and comparison ---------------------------------------------------------------------------------------
+
+def parse_value(text: str):
+    """V as written in a check: JSON when it reads as JSON, else the bare text."""
+    t = str(text).strip()
+    try:
+        return json.loads(t)
+    except ValueError:
+        return t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in "'\"" else t
+
+
+def _number(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(str(v).strip())
+    except ValueError:
+        return None
+
+
+def compare(left, op: str, right) -> bool | None:
+    """``left OP right``; None when it cannot be told (an order between values that are not both numbers)."""
+    if op in ("==", "!="):
+        a, b = _number(left), _number(right)
+        same = a == b if a is not None and b is not None else \
+            json.dumps(left, sort_keys=True, default=str) == json.dumps(right, sort_keys=True, default=str)
+        return same if op == "==" else not same
+    a, b = _number(left), _number(right)
+    if a is None or b is None:
+        return None
+    return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
+
+
+def _show(v) -> str:
+    return json.dumps(v, ensure_ascii=False, default=str) if not isinstance(v, str) else v
+
+
+def _split(body: str) -> tuple[str, str, str]:
+    """``LEFT OP RIGHT`` around the first operator."""
+    m = _OP_RE.search(body)
+    return body[:m.start()].strip(), m.group(1), body[m.end():].strip()
+
+
+# --- the checks --------------------------------------------------------------------------------------------------
+
+def evaluate(check: str, ctx: Ctx) -> Result:
+    """An Assumption's check as holds, broken or unknown, with its evidence."""
+    rp = premises.rp()
+    v = rp.check_version(check)
+    if v is None:
+        return Result("unknown", f"check {check!r} states no version")
+    if v != rp.CHECK_V:
+        return Result("unknown", f"a v{v} check, of a later engine: not read")
+    problem = rp.check_problem(check)
+    if problem:
+        return Result("unknown", problem)
+    body = str(check).strip().split(":", 1)[1].strip()
+    subject, _, rest = body.partition(" ")
+    return {"node": _node_check, "config": _config_check, "measure": _measure_check, "date": _date_check,
+            "visibility": _visibility_check}[subject](rest.strip(), ctx)
+
+
+def _verdict(ok: bool | None, said: str, value=None) -> Result:
+    if ok is None:
+        return Result("unknown", said, value)
+    return Result("holds" if ok else "broken", said, value)
+
+
+def _node_check(rest: str, ctx: Ctx) -> Result:
+    nid, _, wanted = rest.partition(" in ")
+    nid = nid.strip()
+    allowed = [s.strip().strip("\"'") for s in wanted.split(",") if s.strip()]
+    n = ctx.nodes.get(nid)
+    if n is None:
+        return Result("unknown", f"{nid}: not a node of this store")
+    status = str(n.get("status") or "")
+    return _verdict(status in allowed, f"{nid} is {status or 'without a status'} (holds in {', '.join(allowed)})",
+                    status)
+
+
+def setting(ctx: Ctx, key: str) -> tuple[object, str, bool]:
+    """config.json's KEY: (value, where it was read, known). Its Setting node first, else the file."""
+    from . import settingnodes
+    nid = settingnodes.node_id(ctx.project, "config", key.split("."))
+    n = ctx.nodes.get(nid)
+    if n is not None:
+        props = n.get("props") or {}
+        if "value" not in props:
+            return None, f"{nid} shows no value (an object or a long list)", False
+        return props["value"], nid, True
+
+    def from_file():
+        try:
+            data = settingnodes.read(ctx.root, "config")
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return {"keys": {k.dotted: k for k in settingnodes.keys_of("config", data)}} \
+            if data is not settingnodes.MISSING else {"keys": {}}
+    held = ctx.once("config-keys", from_file)
+    if "error" in held:
+        return None, f"config.json: {held['error']}", False
+    k = held["keys"].get(key)
+    if k is None:
+        return None, f"{key}: not a key of config.json", False
+    shown = settingnodes.shown("config", k)
+    if "value" not in shown:
+        return None, f"config.json {key} shows no value", False
+    return shown["value"], f"config.json {key} (no Setting node)", True
+
+
+def _config_check(rest: str, ctx: Ctx) -> Result:
+    key, op, raw = _split(rest)
+    value, where, known = setting(ctx, key)
+    if not known:
+        return Result("unknown", where)
+    from . import configset
+    if value == configset.MASK:
+        return Result("unknown", f"{where}: masked")
+    want = parse_value(raw)
+    return _verdict(compare(value, op, want), f"{where} = {_show(value)} ({op} {_show(want)})", value)
+
+
+def measure(name: str, ctx: Ctx) -> tuple[float | None, str]:
+    """A measure's value now and where it comes from; None when it cannot be read."""
+    source, _, what = name.partition(":")
+    if source == "probe" and what:
+        from . import depprobes
+        rows = ctx.once("probes", lambda: {r.get("name"): r for r in depprobes.last().get("probes") or []})
+        r = rows.get(what)
+        if r is None:
+            return None, f"probe {what}: never run on this machine"
+        if r.get("age_s") is None:
+            return None, f"probe {what}: {r.get('state', '?')}, no age ({r.get('why', '')})"
+        return float(r["age_s"]), f"probe {what}: {r.get('state', '?')}, {r['age_s']} s old (last run {r.get('at', '?')})"
+    if source == "ledger" and _SPAN_RE.fullmatch(what):
+        m = _SPAN_RE.fullmatch(what)
+        days = int(m.group(2))
+        from . import usage
+        rows = ctx.once("ledger", lambda: list(usage.load().values()))
+        end = datetime.fromisoformat(ctx.today).replace(tzinfo=timezone.utc) + timedelta(days=1)
+        start = end - timedelta(days=days)
+        if m.group(1) == "cost":
+            v = usage.cost_between(rows, start, end)
+            return round(v, 2), f"ledger cost of the {days} day(s) to {ctx.today}: {v:.2f} USD (API prices)"
+        since, until = start.date().isoformat(), end.date().isoformat()
+        n = sum(1 for r in rows if isinstance(r, dict) and usage.in_window(r, since, until))
+        return float(n), f"ledger: {n} session(s) in the {days} day(s) to {ctx.today}"
+    if source == "node" and "/" in what:
+        nid, _, prop = what.rpartition("/")
+        n = ctx.nodes.get(nid)
+        if n is None:
+            return None, f"{nid}: not a node of this store"
+        v = _number((n.get("props") or {}).get(prop))
+        return v, f"{nid} {prop} = {(n.get('props') or {}).get(prop, 'unset')}"
+    return None, f"measure {name!r}: not a source this engine reads (probe:, ledger:cost.Nd, ledger:sessions.Nd, " \
+                 "node:ID/PROP)"
+
+
+def _measure_check(rest: str, ctx: Ctx) -> Result:
+    name, op, raw = _split(rest)
+    value, said = measure(name, ctx)
+    if value is None:
+        return Result("unknown", said)
+    return _verdict(compare(value, op, float(raw)), f"{said} ({op} {raw})", value)
+
+
+def _date_check(rest: str, ctx: Ctx) -> Result:
+    _, op, day = _split("date " + rest)
+    return _verdict(compare(ctx.today.replace("-", ""), op, day.replace("-", "")), f"today {ctx.today} ({op} {day})")
+
+
+def gh(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+
+
+def visibility(repo: str, ctx: Ctx) -> tuple[str, str]:
+    """The repository's visibility (public, private, internal), '' with why when it cannot be read."""
+    if ctx.offline:
+        return "", f"{repo}: not read (offline)"
+
+    def read():
+        run = ctx.runner or gh
+        try:
+            p = run(["gh", "repo", "view", repo, "--json", "visibility", "-q", ".visibility"], GH_TIMEOUT)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return "", f"{repo}: gh did not answer ({type(exc).__name__})"
+        out = (p.stdout or "").strip().lower()
+        if p.returncode != 0 or out not in ("public", "private", "internal"):
+            return "", f"{repo}: gh said {' '.join((p.stderr or p.stdout or '').split())[:120] or p.returncode}"
+        return out, f"{repo} is {out} (gh)"
+    return ctx.once(("visibility", repo), read)
+
+
+def _visibility_check(rest: str, ctx: Ctx) -> Result:
+    repo, _, want = _split(rest)
+    got, said = visibility(repo, ctx)
+    if not got:
+        return Result("unknown", said)
+    return _verdict(got == want, f"{said} (== {want})", got)
+
+
+# --- the pass ----------------------------------------------------------------------------------------------------
+
+def _props(n: dict) -> dict:
+    return n.get("props") or {}
+
+
+def assumptions(ctx: Ctx, only: str = "") -> list[dict]:
+    """Each checkable Assumption with a check, evaluated: its status as written (``was``), what the check says
+    (``state``), the status it gets (``status``: unknown keeps the one written) and whether that is a change."""
+    out = []
+    for nid, n in sorted(ctx.nodes.items()):
+        p = _props(n)
+        if n.get("type") != premises.ASSUMPTION or p.get("class") != "checkable" or not p.get("check"):
+            continue
+        if only and only != nid:
+            continue
+        was = premises.rp().assumption_status(n)
+        r = evaluate(str(p["check"]), ctx)
+        status = was if r.state == "unknown" else r.state
+        out.append({"id": nid, "check": str(p["check"]), "was": was, "state": r.state, "status": status,
+                    "evidence": r.evidence, "changed": status != was})
+    return out
+
+
+def key(edge: dict) -> str:
+    """The trigger's key: the edge's type, ends and condition, hashed (the DDR that files it carries it)."""
+    p = edge.get("props") or {}
+    said = f"{edge['type']}|{edge['from']}|{edge['to']}|{p.get('when', '')}|{p.get('holds', '')}"
+    return hashlib.sha1(said.encode("utf-8")).hexdigest()[:8]
+
+
+def _source_day(nid: str, n: dict) -> str:
+    m = re.match(r"(?:adr|sdr|ddr)-(\d{4}-\d{2}-\d{2})-", nid)
+    if m:
+        return m.group(1)
+    created = str(_props(n).get("created") or "")[:10]
+    return created if _DAY_RE.fullmatch(created) else ""
+
+
+def _number_of(nid: str, ctx: Ctx) -> tuple[float | None, str]:
+    """A target's number: a Setting's value, a node's props.value, an Assumption's measure."""
+    n = ctx.nodes.get(nid) or {}
+    p = _props(n)
+    if "value" in p and _number(p["value"]) is not None:
+        return _number(p["value"]), f"{nid} = {p['value']}"
+    check = str(p.get("check") or "")
+    if premises.rp().check_version(check) == 1 and check.split(":", 1)[1].strip().startswith("measure "):
+        name, _, _ = _split(check.split(":", 1)[1].strip()[len("measure "):])
+        return measure(name, ctx)
+    return None, f"{nid}: no number (a Setting's value, props.value, or a measure check)"
+
+
+def _revisit(e: dict, ctx: Ctx, statuses: dict[str, str]) -> Result:
+    when = str((e.get("props") or {}).get("when") or "")
+    to = e["to"]
+    n = ctx.nodes.get(to)
+    status = statuses.get(to) or str((n or {}).get("status") or "")
+    if not premises.rp().when_known(when):
+        return Result("unknown", f"when {when!r}: not of v1, not evaluated")
+    if when == "judgement":
+        return Result("judgement", "a judgement: a person's dated review")
+    if when.startswith("after:"):
+        day = when[6:]
+        return _verdict(ctx.today < day, f"today {ctx.today}, after {day}")
+    if n is None:
+        return Result("unknown", f"{to}: not a node of this store")
+    if when in ("done", "wave-closed", "published"):
+        met = {"done": CLOSED, "wave-closed": ("reached",), "published": PUBLISHED}[when]
+        return _verdict(status not in met, f"{to} is {status or 'without a status'}")
+    if when.startswith(("above:", "below:")):
+        value, said = _number_of(to, ctx)
+        if value is None:
+            return Result("unknown", said)
+        bound = float(when.split(":", 1)[1])
+        crossed = value > bound if when.startswith("above:") else value < bound
+        return _verdict(not crossed, f"{said} ({when})", value)
+    if when == "changed":
+        return _changed(e, to, ctx)
+    return Result("unknown", f"when {when}: not evaluated")
+
+
+def _changed(e: dict, to: str, ctx: Ctx) -> Result:
+    from . import revisit, settingnodes
+    sid = settingnodes.parse_id(to)
+    if not sid or sid[1] != "config":
+        return Result("unknown", f"changed: read for a config.json Setting only ({to} is not one)")
+    day = _source_day(e["from"], ctx.nodes.get(e["from"]) or {})
+    if not day:
+        return Result("unknown", f"changed: {e['from']} has no day (an ADR's, or props.created)")
+    hist = ctx.once("config-history", lambda: revisit.ConfigHistory(ctx.root))
+    if not hist.versions:
+        return Result("unknown", "changed: no git history of config.json here")
+    t = hist.changed(".".join(sid[2]), day)
+    return Result("broken", t.evidence) if t else Result("holds", f"{'.'.join(sid[2])}: unchanged since {day}")
+
+
+def _rests(e: dict, ctx: Ctx, statuses: dict[str, str]) -> Result | None:
+    """A rests_on edge's state, None when it is not one this engine reads (any node but an Assumption, or a Setting
+    with ``holds``)."""
+    from . import settingnodes
+    to, p = e["to"], e.get("props") or {}
+    n = ctx.nodes.get(to) or {}
+    if n.get("type") == premises.ASSUMPTION:
+        status = statuses.get(to) or premises.rp().assumption_status(n)
+        if status == "unknown":
+            return Result("unknown", f"{to} is unknown")
+        return _verdict(status != "broken", f"{to} is {status}")
+    sid = settingnodes.parse_id(to)
+    if sid and n and "holds" in p:
+        if "value" not in _props(n):
+            return Result("unknown", f"{to} shows no value")
+        v = _props(n)["value"]
+        return _verdict(compare(v, "==", parse_value(p["holds"])), f"{to} = {_show(v)} (holds {p['holds']})", v)
+    return None
+
+
+def triggers(ctx: Ctx, statuses: dict[str, str], only: str = "") -> list[dict]:
+    """Every premise edge this engine evaluates, from a source still in force: its state (met, not met, unknown,
+    judgement), evidence and the DDR that filed it."""
+    filed = filed_keys(ctx.root)
+    out = []
+    for e in premises.edges(ctx.store):
+        if e["type"] not in (premises.REST, premises.REVISIT) or (only and only not in (e["from"], e["to"])):
+            continue
+        src = ctx.nodes.get(e["from"]) or {}
+        if str(src.get("status") or "") in INACTIVE:
+            continue
+        r = _revisit(e, ctx, statuses) if e["type"] == premises.REVISIT else _rests(e, ctx, statuses)
+        if r is None:
+            continue
+        state = {"holds": "not met", "broken": "met"}.get(r.state, r.state)
+        p = e.get("props") or {}
+        k = key(e)
+        out.append({"key": k, "from": e["from"], "to": e["to"], "type": e["type"], "when": str(p.get("when") or ""),
+                    "holds": str(p.get("holds") or ""), "then": str(p.get("then") or ""), "state": state,
+                    "evidence": r.evidence, "filed": filed.get(k, "")})
+    return out
+
+
+def filed_keys(root: Path) -> dict[str, str]:
+    """{trigger key: the DDR that filed it}, in any state."""
+    d = Path(root) / "records" / "ddr"
+    out = {}
+    for f in sorted(d.glob("*.yaml")) if d.is_dir() else []:
+        m = _FILED_RE.match(f.stem)
+        if m:
+            out.setdefault(m.group(1), f.stem)
+    return out
+
+
+def judgement(ctx: Ctx) -> list[dict]:
+    rows = []
+    for nid, n in ctx.nodes.items():
+        p = _props(n)
+        if n.get("type") == premises.ASSUMPTION and p.get("class") == "judgement":
+            rb = str(p.get("review_by") or "")
+            rows.append({"id": nid, "statement": str(p.get("statement") or ""), "review_by": rb,
+                         "due": bool(rb) and rb <= ctx.today})
+    return sorted(rows, key=lambda r: (not r["review_by"], r["review_by"], r["id"]))
+
+
+def watchable(ctx: Ctx) -> list[dict]:
+    """The watchable Assumptions with the watch's matches on them, or on the technologies they limit, since their
+    last evaluation (else the last :data:`WATCH_DAYS` days)."""
+    rows = [(nid, n) for nid, n in sorted(ctx.nodes.items())
+            if n.get("type") == premises.ASSUMPTION and _props(n).get("class") == "watchable"]
+    if not rows:
+        return []
+    limits: dict[str, set[str]] = {}
+    for f in [ctx.store / "edges.yaml", *sorted((ctx.store / "edges").glob("*.yaml"))]:
+        for e in graph.load_yaml_list(f):
+            if isinstance(e, dict) and e.get("type") == "limited_by":
+                limits.setdefault(str(e.get("to")), set()).add(str(e.get("from")))
+    out = []
+    for nid, n in rows:
+        since = str(_props(n).get("evaluated") or "")[:10] or \
+            (date.fromisoformat(ctx.today) - timedelta(days=WATCH_DAYS)).isoformat()
+        window = ctx.once(("watch", since), lambda s=since: _watch(ctx.project, s, ctx.today))
+        reach = {nid, *limits.get(nid, set())}
+        matches = [{"node": w["node"], **{k: x.get(k, "") for k in ("title", "url", "published", "signal")}}
+                   for w in window.get("nodes") or [] if w.get("node") in reach for x in w.get("entries") or []]
+        out.append({"id": nid, "statement": str(_props(n).get("statement") or ""), "since": since,
+                    "matches": matches})
+    return out
+
+
+def _watch(project: str, since: str, until: str) -> dict:
+    import sqlite3
+
+    from . import watch
+    try:
+        return watch.window(project, since, until)
+    except (watch.WatchError, OSError, ValueError, sqlite3.Error) as exc:
+        return {"error": " ".join(str(exc).split())[:200]}
+
+
+def report(store: Path, root: Path, project: str, today: str = "", *, offline: bool = False, runner=None,
+           node: str = "") -> dict:
+    """What the evaluator reads now (nothing written): the ``--json`` document."""
+    doc = {"v": V, "today": "", "store": str(store), "assumptions": [], "triggers": [], "judgement": [],
+           "watchable": [], "counts": {}}
+    if not (store / "schema.yaml").is_file() or not premises.supported(store):
+        doc["today"] = today or date.today().isoformat()
+        doc["counts"] = _counts(doc)
+        return doc
+    ctx = context(store, root, project, today, offline, runner)
+    doc["today"] = ctx.today
+    every = assumptions(ctx)   # all of them: a trigger reads the status its Assumption gets now
+    doc["triggers"] = triggers(ctx, {a["id"]: a["status"] for a in every}, node)
+    ends = {x for t in doc["triggers"] for x in (t["from"], t["to"])} | {node}
+    doc["assumptions"] = [a for a in every if not node or a["id"] in ends]
+    if not node:
+        doc["judgement"] = judgement(ctx)
+        doc["watchable"] = watchable(ctx)
+    doc["counts"] = _counts(doc)
+    return doc
+
+
+def _counts(doc: dict) -> dict:
+    t = doc["triggers"]
+    return {"assumptions": len(doc["assumptions"]), "changed": sum(1 for a in doc["assumptions"] if a["changed"]),
+            "triggers": len(t), "met": sum(1 for x in t if x["state"] == "met"),
+            "to_file": len(to_file(doc)), "due_reviews": sum(1 for j in doc["judgement"] if j["due"]),
+            "watch_matches": sum(len(w["matches"]) for w in doc["watchable"])}
+
+
+def to_file(doc: dict) -> list[dict]:
+    return [t for t in doc["triggers"] if t["state"] == "met" and not t["filed"]]
+
+
+# --- writing -----------------------------------------------------------------------------------------------------
+
+def record_status(store: Path, a: dict, today: str) -> dict:
+    """An Assumption's new status, dated, its history line appended (graph's own door, parse-back checked)."""
+    def change(node: dict) -> None:
+        props = node.setdefault("props", {})
+        hist = props.get("history") if isinstance(props.get("history"), list) else []
+        hist = [*hist, f"{today} {a['was']} -> {a['status']}: {a['evidence']}"][-HISTORY_MAX:]
+        node["status"] = a["status"]
+        props.update({"evaluated": today, "evidence": a["evidence"], "history": hist})
+    return graph._edit(store, a["id"], change)
+
+
+def _say(t: dict) -> str:
+    if t["type"] == premises.REVISIT:
+        return f"revisit when {t['to']} {t['when']}"
+    return f"rests on {t['to']}" + (f" holding {t['holds']}" if t["holds"] else "")
+
+
+def file(root: Path, t: dict, project: str, today: str, at: str = "") -> str:
+    """A met trigger as a revisit DDR in the decision queue: its id."""
+    from . import actions, decisions
+    src = t["from"]
+    options = [f"Review it:: a session reads {src} again and records what it decides: a new ADR, a reversal, or a "
+               "line that it stands"]
+    if t["then"]:
+        options.append(f"Reconsider: {t['then'][:80]}:: the option the premise named, put to a decision")
+    options.append("Keep it as it is:: nothing changes; this trigger is not filed again (a new premise edge is)")
+    title = f"Revisit {src}: {_say(t)}"
+    ddr, path = decisions.ask(
+        root, title=title[:200], at=at or f"{today}T00:00:00Z", slug=f"revisit-{t['key']}-{actions.slug(src, 30)}",
+        question=f"{src} {_say(t)}, and that is now so: {t['evidence']}. Look at the decision again?",
+        context=f"Filed by the premise evaluator (brain decision premise eval) on {today}: {t['type']} {src} -> "
+                f"{t['to']}, key {t['key']}. Nothing changed by itself (PREM-2, TG-2).",
+        options=options, why="what the decision rests on no longer holds, or what would reopen it is met: the queue "
+                             "is where a decision waits on its owner, and nothing changes by itself (PREM-2)",
+        adrs=[src] if re.match(r"(adr|sdr)-", src) else None, items=[src] if re.match(r"(wi|ms)-", src) else None,
+        specs=[src] if src.startswith("spec-") else None, project=project)
+    return ddr["id"]
+
+
+def write(store: Path, root: Path, project: str, doc: dict, at: str = "") -> dict:
+    """The statuses that changed recorded and the met triggers filed: {changed: [ids], filed: [DDR ids]}."""
+    today = doc["today"]
+    changed = [record_status(store, a, today)["id"] for a in doc["assumptions"] if a["changed"]]
+    filed = []
+    for t in to_file(doc):
+        t["filed"] = file(root, t, project, today, at)
+        filed.append(t["filed"])
+    doc["counts"] = _counts(doc)
+    return {"changed": changed, "filed": filed}
+
+
+def sync(store: Path, root: Path, project: str, offline: bool = False) -> tuple[list[str], list[str]]:
+    """brain sync's step: evaluated, then the changes written (lines to print, DDRs filed)."""
+    if not (store / "schema.yaml").is_file() or not premises.supported(store):
+        return [], []
+    doc = report(store, root, project, offline=offline)
+    if not doc["assumptions"] and not doc["triggers"]:
+        return [], []
+    done = write(store, root, project, doc, at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    c = doc["counts"]
+    line = (f"premises: {c['assumptions']} checkable assumption(s), {len(done['changed'])} status change(s); "
+            f"{c['triggers']} trigger(s), {c['met']} met, {len(done['filed'])} filed as revisit DDR(s)")
+    return [line] + [f"  filed {d}" for d in done["filed"]], done["filed"]
+
+
+# --- the alerts pass and the digest ------------------------------------------------------------------------------
+
+def alert_rows(stores: list[Path], root: Path, project: str) -> list[dict]:
+    """What a sync would write and has not (the alerts pass reads it; nothing written, no network): {key, subject,
+    message}."""
+    import yaml
+    rows = []
+    for store in stores:
+        try:
+            doc = report(store, root, project, offline=True)
+        except (OSError, ValueError, graph.GraphError, yaml.YAMLError) as exc:   # said as an alert, never a crash
+            rows.append({"key": "premise:unreadable", "subject": str(store), "message": f"not evaluated: {exc}"})
+            continue
+        for a in doc["assumptions"]:
+            if a["changed"]:
+                rows.append({"key": f"premise:{a['id']}", "subject": a["id"],
+                             "message": f"{a['id']}: {a['was']} -> {a['status']}: {a['evidence']} (brain refresh "
+                                        "records it)"})
+        for t in to_file(doc):
+            rows.append({"key": f"premise:{t['key']}", "subject": t["from"],
+                         "message": f"{t['from']} {_say(t)}: met: {t['evidence']} (brain refresh files the revisit "
+                                    "DDR)"})
+    return rows
+
+
+def history_in(store: Path, since: str, until: str) -> list[dict]:
+    """The Assumptions' status changes dated in [since, until] (props.history), newest first."""
+    rows = []
+    for nid, (_, n) in graph.node_index(store).items():
+        if n.get("type") != premises.ASSUMPTION:
+            continue
+        for line in _props(n).get("history") or []:
+            day = str(line)[:10]
+            if _DAY_RE.fullmatch(day) and since <= day <= until:
+                rows.append({"id": nid, "day": day, "change": str(line)[11:]})
+    return sorted(rows, key=lambda r: (r["day"], r["id"]), reverse=True)
+
+
+def digest_rows(store: Path | None, since: str, until: str) -> dict:
+    """The digest's premises section: the status changes of the window and the judgement reviews due by its end."""
+    if store is None or not (store / "schema.yaml").is_file() or not premises.supported(store):
+        return {"changes": [], "reviews": []}
+    nodes = {nid: n for nid, (_, n) in graph.node_index(store).items()}
+    reviews = [{"id": nid, "statement": str(_props(n).get("statement") or ""),
+                "review_by": str(_props(n).get("review_by"))}
+               for nid, n in nodes.items() if n.get("type") == premises.ASSUMPTION
+               and _props(n).get("class") == "judgement" and _props(n).get("review_by")
+               and str(_props(n)["review_by"]) <= until]
+    return {"changes": history_in(store, since, until), "reviews": sorted(reviews, key=lambda r: r["review_by"])}
+
+
+# --- rendering ---------------------------------------------------------------------------------------------------
+
+def render(doc: dict, wrote: dict | None = None) -> list[str]:
+    c = doc["counts"]
+    out = [f"premises on {doc['today']}: {c['assumptions']} checkable assumption(s), {c['changed']} to change; "
+           f"{c['triggers']} trigger(s), {c['met']} met, {c['to_file']} to file"]
+    for a in doc["assumptions"]:
+        mark = f"{a['was']} -> {a['status']}" if a["changed"] else a["status"]
+        out.append(f"  {a['id']}  [{mark}]  {a['check']}: {a['evidence']}")
+    for t in doc["triggers"]:
+        filed = f"  (filed {t['filed']})" if t["filed"] else ""
+        out.append(f"  {t['state']:<9} {t['from']} {_say(t)}: {t['evidence']}{filed}")
+    due = [j for j in doc["judgement"] if j["due"]]
+    if doc["judgement"]:
+        out.append(f"judgement: {len(doc['judgement'])} assumption(s), {len(due)} review(s) due")
+        out += [f"  {j['review_by'] or 'no review_by'}{' due' if j['due'] else ''}  {j['id']}  {j['statement'][:80]}"
+                for j in doc["judgement"]]
+    for w in doc["watchable"]:
+        out.append(f"watchable {w['id']}: {len(w['matches'])} watch match(es) since {w['since']}")
+        out += [f"  {m['published'][:10] or '-'}  {m['title'][:90]}  ({m['node']})" for m in w["matches"][:5]]
+    if wrote is not None:
+        out.append(f"written: {len(wrote['changed'])} status change(s), {len(wrote['filed'])} revisit DDR(s)"
+                   + (f": {', '.join(wrote['filed'])}" if wrote["filed"] else ""))
+    elif c["changed"] or c["to_file"]:
+        out.append("a plan: --write records the statuses and files the met triggers (brain sync does it)")
+    return out
