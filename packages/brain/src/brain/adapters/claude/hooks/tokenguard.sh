@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse (Read, Grep): the owner guard's check token (brain/tokenguard.py, wi-brain-ipc-token-read-guard): a Read
+# PreToolUse (Read, Grep): the owner guard's check token (brain/tokenguard.py): a Read
 # or a Grep that reaches the machine's IPC token file (<BRAIN_HOME>/ipc/token, or $BRAIN_IPC_TOKEN_FILE) is refused,
 # one JSON line on stdout, as guard.sh prints it (hooks/guard.py read). Shell calls and edits are guard.sh's.
 # Opt-in: brain render --target claude (brain sync) registers it in hooks.json only when config.json

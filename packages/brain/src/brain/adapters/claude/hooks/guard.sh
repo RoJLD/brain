@@ -3,12 +3,12 @@
 # PowerShell) or edit (Edit, Write, MultiEdit, NotebookEdit). A refusal is one JSON line on stdout; nothing else is
 # printed. Uses $BRAIN_PYTHON, else the brain command's venv (<BRAIN_HOME>/venv: the installed engine), else python3,
 # else python, skipping the Windows Store stubs. It always exits 0, so a guard never breaks a session: on an error the
-# call goes through, except where a leak is possible (COMPAT-4, wi-brain-guards-fail-closed; T29,
-# wi-brain-guard-error-fail-closed): when no Python is found, or the one found cannot run guard.py (it cannot import
+# call goes through, except where a leak is possible (COMPAT-4; T29: a guard's
+# error fails closed): when no Python is found, or the one found cannot run guard.py (it cannot import
 # brain: a broken or missing venv), a shell command that names git and commit or push (commits_or_pushes) or a gesture
 # of the owner-only registry (owner_gesture), and the desktop app's scheduled-tasks tool, are refused, the reason
 # naming the fix (brain update, the installer).
-# The Python judges within a soft deadline per category (brain/guards.py, wi-brain-guard-soft-deadline); this script
+# The Python judges within a soft deadline per category (brain/guards.py); this script
 # stops it at BRAIN_GUARD_KILL_S (28 s), before hooks.json's 30 s kill lets the call through, and decides by the same
 # fail modes (run_guard, out_of_time).
 
@@ -121,7 +121,7 @@ commits_or_pushes() {
 # --apply|--identity, release tag and apply, task add, done and defer, install.ps1 -Apply, and what decrypts, T05: age, rage, gpg and sops's
 # decrypting forms, secret-tool lookup and search, security find-*-password, Get-Secret, Get-StoredCredential; under config.json
 # guards.owner_strict also vault device init and forget-previous, brain update, uninstall --apply, queue apply): what
-# guard.py's protected refuses on an internal error or out of time (T29, wi-brain-guard-error-fail-closed), refused
+# guard.py's protected refuses on an internal error or out of time (T29), refused
 # here too when the Python cannot run or is stopped at the backstop. Read on the text and on it with quotes and
 # escapes dropped, any case; wider than the guards on purpose (it only ever runs while they cannot judge the call):
 # tests/test_guard_error_fail_closed.py checks it against every gesture of the registry.
@@ -177,7 +177,7 @@ refuse_floor() {
 }
 
 # session_tool KIND JSON WHY: while the guards cannot run, the desktop app's Remote Control and permission-mode tools
-# are refused and its archive_session asks the owner's card (wi-brain-coordinator-handover-no-prompt): the owner's
+# are refused and its archive_session asks the owner's card: the owner's
 # allow rules lift the app's card on set_remote_control and archive_session, which only the guard bounds. One JSON line
 # on stdout, or nothing (exit 1) for any other call.
 session_tool() {
@@ -196,7 +196,7 @@ session_tool() {
 }
 
 # out_of_time KIND JSON SECONDS: the backstop's decision when guard.py did not finish in time (run_guard), the fail
-# modes of brain/guards.py's soft deadlines (DEADLINE_FAIL, wi-brain-guard-soft-deadline): while the locked floor is
+# modes of brain/guards.py's soft deadlines (DEADLINE_FAIL): while the locked floor is
 # on (floor_on), every call is refused; a session's Remote Control and permission mode, the scheduled-tasks tool, and a
 # shell command that names git and commit or push (commits_or_pushes) or an owner's gesture (owner_gesture, T29) are
 # refused (out of time, retry); archive_session asks the owner's card;
@@ -264,14 +264,14 @@ read_until() {
 }
 
 # run_guard KIND: guard.py on the hook's JSON ($input), its output printed and its status returned; stopped at the
-# backstop (wi-brain-guard-soft-deadline): BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
+# backstop: BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
 # hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 27 s), for
 # what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
 # (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
 # Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).
 # A Python still running DECIDE_S (8) seconds before the backstop has out_of_time's reads started then, beside it
 # (prime_decision), the Python's output still read meanwhile: made after the kill, their forks took the decision
-# seconds past it on a loaded machine, past hooks.json's 30 s (wi-brain-windows-ci-flakes), where the harness lets
+# seconds past it on a loaded machine, past hooks.json's 30 s, where the harness lets
 # the call through unjudged.
 DECIDE_S=8
 timed_out=
@@ -317,7 +317,7 @@ needs_python "${1:-}" "$input" || { selftime_bash "hook guard ${1:-} [bash]" 0 p
 home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
 # floor_on: whether config.json's locked floor is on (floor.refuse or floor.only, brain/floor.py), or the machine has
 # a lock file (brain floor lock: <ProgramData>/Brain or /etc/brain, which a session cannot remove), read only when the
-# guard cannot judge the call or would run PATH's Python: then it fails closed (wi-brain-unadopted-floor).
+# guard cannot judge the call or would run PATH's Python: then it fails closed.
 # With BRAIN_CONFIG set, the config.json found without it counts too (brain/config.py's anchored): BRAIN_CONFIG never
 # lowers the floor.
 floor=

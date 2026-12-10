@@ -9,7 +9,9 @@ repo. It refuses, one finding per line, exit code 1:
 - ``denied``: a term of ``public.deny`` (people, users, hosts, repos, paths) or one derived from the brain's own
   registries (brain.denylist: its machines, people, projects, specs and modules, ``public.derive``), as brain boundary
   counts it (whole words, case-insensitive, ``/`` and ``\\`` alike, the separators ``-``, ``_`` and a space in every
-  spelling, none included);
+  spelling, none included); a term inside a longer public name (``public.public_names``, the names of
+  ``public.repos``) is that name, not the term: ``acme`` in ``acme-tools`` passes when ``acme-tools`` is
+  public (wi-brain-public-check-own-ids);
 - ``secret``: a line brain.secretscan matches (a private key block included), unless it carries ``gitleaks:allow``;
   with ``--history``, gitleaks over the commits when it is on the PATH (else the patterns alone, and it says so);
 - ``pattern``: the generic shapes of personal data, written here with nothing personal in them: an e-mail address
@@ -240,6 +242,7 @@ class Rules:
     errors: list[str]
     any_term: re.Pattern | None = None   # every term in one regex: a line none matches skips the terms one by one
     graph: privateids.Index | None = None   # the personal graph's ids and ADR titles (rules(cfg, slug))
+    public: re.Pattern | None = None   # the public names (rules(cfg)): a denied term inside one is masked
 
     def __post_init__(self) -> None:
         if self.any_term is None and self.terms:
@@ -248,6 +251,31 @@ class Rules:
 
     def allowed(self, path: str) -> bool:
         return any(rx.match(path) for rx in self.allow)
+
+    def denied(self, rx: re.Pattern, flat: str) -> bool:
+        """Whether the term ``rx`` is in ``flat`` outside the public names: a match that a longer public name's match
+        holds whole (``acme`` in ``acme-tools``) is that name, not the term."""
+        spans = [m.span() for m in self.public.finditer(flat)] if self.public is not None else []
+        return any(not any(a <= m.start() and m.end() <= b and b - a > m.end() - m.start() for a, b in spans)
+                   for m in rx.finditer(flat))
+
+
+def public_names(cfg: config.Config) -> list[str]:
+    """The names a line may hold although a denied term is derived inside them (wi-brain-public-check-own-ids): the
+    keys of public.public_names and the names of the public.repos (their owner and repo), the names brain.denylist
+    never derives."""
+    from . import denylist
+    names = list(denylist.public_names(cfg))
+    names += [p for r in public_repos(cfg) for p in r.split("/") if p]
+    return list(dict.fromkeys(n for n in names if n.strip()))
+
+
+def public_regex(names: list[str]) -> re.Pattern | None:
+    """One regex of ``names`` in every spelling (brain.boundary.term_body), the longest first; None for none."""
+    if not names:
+        return None
+    body = "|".join(boundary.term_body(n) for n in sorted(names, key=len, reverse=True))
+    return re.compile(r"(?i)(?<![A-Za-z0-9_])(?:" + body + r")(?![A-Za-z0-9_])")
 
 
 def rules(cfg: config.Config, slug: str = "") -> Rules:
@@ -266,7 +294,8 @@ def rules(cfg: config.Config, slug: str = "") -> Rules:
     graph = privateids.index(cfg.root, slug) if is_public(slug, cfg) else None
     errors += graph.errors if graph is not None else []
     return Rules([(cat, t, boundary.term_regex(t)) for cat, t in config.deny_terms(cfg)],
-                 [boundary.glob_regex(g) for g in config.allowed(cfg)], patterns, refuse, errors, graph=graph or None)
+                 [boundary.glob_regex(g) for g in config.allowed(cfg)], patterns, refuse, errors, graph=graph or None,
+                 public=public_regex(public_names(cfg)))
 
 
 def _generic(line: str) -> list[str]:
@@ -291,7 +320,7 @@ def scan_lines(path: str, lines, r: Rules, commit: str = "") -> list[Finding]:
         flat = line.replace("\\", "/")
         if not allowed and r.any_term is not None and r.any_term.search(flat):
             for cat, term, rx in r.terms:
-                if rx.search(flat):
+                if r.denied(rx, flat):
                     out.append(Finding("denied", path, n, f"{cat} term {term!r}", commit))
         if not allowed and r.graph:   # apart from the terms' prefilter: a line with no denied term may hold an id
             out += [Finding("graph", path, n, what, commit) for what in privateids.find(line, r.graph)]

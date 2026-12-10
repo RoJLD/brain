@@ -1268,7 +1268,8 @@ call), the scheduled tasks (the owner guard's), plus the globs of `guards.egress
 
 - a secret (`brain.secretscan`'s patterns);
 - an id of the personal graph or an ADR's title (`brain.privateids`, as `brain check --public` reads them: an ADR's
-  or a DDR's id whatever its project, any other id of a project that is not the first public repo's own, so the
+  or a DDR's id whatever its project but one of a store pushed with the public repo (a public brain's own
+  `notes/graph`, whose decisions are public already), any other id of a project that is not the first public repo's own, so the
   engine's published ids pass);
 - a passage of 8 words copied from the owner's rules or notes (`brain.privatetext`'s hashed index, kept in
   `<BRAIN_HOME>/cache/private-text.json`);

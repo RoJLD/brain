@@ -2,6 +2,7 @@
 ``graph`` check of brain check --public and of the public commit guard."""
 
 import json
+import re
 
 import pytest
 from brain import cli, config, guards, privateids, public
@@ -149,3 +150,109 @@ def test_a_brain_without_a_public_repo_reads_no_graph(pub):
     cfg = config.load()
     cfg.data["public"]["repos"] = []
     assert public.rules(cfg, "acme/engine").graph is None
+
+
+LEDGER = """\
+- {id: wi-ledger-import, type: WorkItem, status: todo, title: "Import the statements"}
+- {id: adr-2026-03-06-ledger-keeps-its-brain-public, type: ADR, status: active,
+   title: "The ledger keeps its brain in its public repo"}
+- {id: ddr-2026-03-06-ledger-scope, type: DDR, status: answered, title: "The ledger's scope"}
+"""
+
+
+@pytest.fixture
+def ledger(pub, make_repo):
+    """A public brain (wi-brain-public-check-own-ids): the project ledger, whose root is a checkout of the public repo
+    acme/ledger with its store inside it, beside Ada's private brain that decides for the engine."""
+    brain = pub.parent / "ada-brain"
+    repo = make_repo("ledger", {"README.md": "# ledger\n"})
+    _store(repo, LEDGER)
+    make_repo.commit(repo, msg="its store")
+    run_git(repo, "remote", "add", "origin", "https://github.com/acme/ledger.git")
+    reg = brain / "projects.yaml"
+    reg.write_text(reg.read_text(encoding="utf-8") + f"ledger: {{root: {repo.as_posix()}}}\n", encoding="utf-8")
+    data = json.loads((brain / config.FILE).read_text(encoding="utf-8"))
+    data["public"]["repos"].append("acme/ledger")
+    (brain / config.FILE).write_text(json.dumps(data), encoding="utf-8")
+    return repo
+
+
+def test_a_published_stores_decisions_pass_in_its_own_repo(ledger, pub):
+    """Its ADRs, DDRs and their titles are public already: they pass in acme/ledger, and its items too (an own
+    project's); the engine's decisions, held by the private brain's store, are still refused there, and the ledger's
+    own decisions are refused in another public repo."""
+    brain = pub.parent / "ada-brain"
+    idx = privateids.index(brain, "acme/ledger")
+    assert idx.own == ["ledger"] and idx.published == ["ledger:notes/graph"]
+    for line in ("adr-2026-03-06-ledger-keeps-its-brain-public", "evidence: ddr-2026-03-06-ledger-scope",
+                 "The ledger keeps its brain in its public repo", "wi-ledger-import"):
+        assert privateids.find(line, idx) == [], line
+    assert privateids.find("adr-2026-03-04-sovereign-choice", idx) == [
+        "the private ADR adr-2026-03-04-sovereign-choice (mine:notes/graph)"]
+    other = privateids.index(brain, "acme/engine")
+    assert other.published == [] and privateids.find("ddr-2026-03-06-ledger-scope", other) == [
+        "the private DDR ddr-2026-03-06-ledger-scope (ledger:notes/graph)"]
+
+
+def test_an_own_projects_store_beside_the_public_repo_stays_private(pub):
+    """The engine's project mine has the public repo among its repos, but its store is the private brain's: not
+    published, its decisions refused (the leak a published store must not open)."""
+    idx = privateids.index(pub.parent / "ada-brain", "acme/engine")
+    assert idx.own == ["mine"] and idx.published == []
+    assert "adr-2026-03-04-sovereign-choice" in idx.ids
+
+
+def test_an_id_another_store_holds_too_is_refused(ledger, pub):
+    lab = pub.parent / "lab" / "notes" / "graph" / "nodes" / "work.yaml"
+    lab.write_text(lab.read_text(encoding="utf-8") + "- {id: adr-2026-03-06-ledger-keeps-its-brain-public, type: ADR, "
+                   'status: active, title: "A copy"}\n', encoding="utf-8")
+    idx = privateids.index(pub.parent / "ada-brain", "acme/ledger")
+    assert privateids.find("adr-2026-03-06-ledger-keeps-its-brain-public", idx) == [
+        "the private ADR adr-2026-03-06-ledger-keeps-its-brain-public (lab:notes/graph)"]
+
+
+def test_the_check_and_the_commit_guard_take_a_new_adr_in_a_public_brain(ledger, make_repo, capsys):
+    """Both doors agree (the commit guard, then the check with its history): the public brain's ADR and its title
+    pass, a private ADR's id is refused by each."""
+    p = {"tool_name": "Bash", "tool_input": {"command": 'git add -A && git commit -m "ADR"'}, "cwd": str(ledger)}
+    for text, refused in (("## 2026-03-06 The ledger keeps its brain in its public repo\n\n"
+                           "adr-2026-03-06-ledger-keeps-its-brain-public\n", False),
+                          ("Per adr-2026-03-04-sovereign-choice.\n", True)):
+        (ledger / "notes" / "decisions.md").write_text(text, encoding="utf-8")
+        reasons = [r for g, _, r, _ in guards.refusals(p) if g == "public"]
+        assert bool(reasons) is refused and all("the private ADR adr-2026-03-04-sovereign-choice" in r
+                                                for r in reasons)
+        make_repo.commit(ledger, msg="ADR")
+        assert cli.main(["check", "--public", "--repo", str(ledger), "--history"]) == int(refused)
+        out = capsys.readouterr().out
+        assert ("graph 0" in out) is not refused
+
+
+def _rendered_files():
+    """The engine's files a brain gets as they are or rendered: the Claude hooks, the templates (rules, CLAUDE.md,
+    README, boundary.yaml, the schemas...)."""
+    from pathlib import Path
+
+    import brain
+    root = Path(brain.__file__).parent
+    for sub in ("adapters/claude/hooks", "templates"):
+        yield from (f for f in sorted((root / sub).rglob("*")) if f.is_file() and f.suffix != ".pyc")
+
+
+def test_the_engines_renderings_carry_no_item_id():
+    """What a brain gets from the engine names no item, decision, feature, spec or lesson of the engine's own backlog
+    (wi-brain-public-check-own-ids): a public brain's check would refuse each as another project's private id. The
+    engine's ids are its project's (``wi-brain-...``) or dated decisions (``adr-2026-...``); a placeholder such as
+    ``<adr-id>`` or ``wi-first`` names nothing and passes."""
+    engine = re.compile(r"^[a-z]+-(?:brain-|\d{4}-\d{2}-\d{2}-)")
+    found = [f"{f.name}:{n}: {m.group(1)}" for f in _rendered_files()
+             for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1)
+             for m in privateids.TOKEN.finditer(line) if engine.match(m.group(1))]
+    assert found == []
+    assert engine.match("wi-brain-x") and engine.match("adr-2026-01-02-x") and not engine.match("wi-first")
+
+
+def test_the_scope_views_header_carries_no_item_id():
+    from brain import scopes
+    text = scopes.view_text(scopes.Tree())
+    assert "Generated by `brain sync`" in text and not privateids.TOKEN.search(text)
