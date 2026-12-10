@@ -57,11 +57,11 @@ message's (a seal lifted from another line, another sealed file pasted in) is re
 Each machine holds two **message keys** in its OS keystore (`brain.keystore`), apart from the vault's device key:
 
 - `stream-msg`, an age identity: it opens the bodies sealed to this machine;
-- `stream-sign`, an ed25519 key (its OpenSSH private file): it signs every line this machine writes.
+- `stream-sign`, an ed25519 seed (32 bytes): it signs every line this machine writes.
 
 An agent session uses both (that is what reading and writing a message is), and never reads the vault's device key
-(threat T05): what the message keys open or sign is messages only. The signing key reaches `ssh-keygen -Y sign`
-through a private temporary file, removed as soon as the line is signed.
+(threat T05): what the message keys open or sign is messages only. The signing key is used in memory
+(`brain.ed25519`, RFC 8032): it is never written to a file, and no tool is needed to sign or to verify.
 
 1. On each machine, in the owner's own terminal (refused in an agent session):
 
@@ -84,19 +84,21 @@ new signing key beside the old one (`--sign` twice): declare both, so the lines 
 ## The signature
 
 Every line carries `sig` = `{"alg": "ssh-ed25519", "key": "machine:<machine>", "data": <an SSH signature>}`:
-`ssh-keygen -Y sign`, namespace `brain-msg` (a signature for it verifies nowhere else), over the canonical JSON of the
+an SSH signature (OpenSSH's sshsig format, Ed25519, namespace `brain-msg`: a signature for it verifies nowhere
+else), made by the engine in memory over the canonical JSON of the
 line without `sig` (keys sorted, no spaces, UTF-8). It covers every header and the seal: a header changed or a seal
 swapped after the signature fails it. A machine without its signing key sends nothing.
 
 At read, each line is verified against the signing key declared for the machine **of the branch it was read on**
-(`coordination.stream.keys.<machine>.sign`), with `ssh-keygen -Y verify`; what it said is cached by the line's digest
+(`coordination.stream.keys.<machine>.sign`), in memory too (`ssh-keygen -Y verify -n brain-msg` checks the same
+signature with the public key alone: a test proves it); the result is cached by the line's digest
 (`<BRAIN_HOME>/stream/<key>/verified.json`), so a line is checked once:
 
 | State | What the reader does |
 |---|---|
 | `verified` | the message is read |
 | `unsigned`, `bad` (no `sig`, a signature that does not verify, one by another machine's key than its branch's) | the line is **refused**, said by every command that reads |
-| `unknown-key` (no signing key declared here for that machine), `no-tool` (no ssh-keygen) | the message is **flagged**: its headers shown with « SIGNATURE NOT VERIFIED », its body held back, its status lines ignored |
+| `unknown-key` (no signing key declared here for that machine) | the message is **flagged**: its headers shown with « SIGNATURE NOT VERIFIED », its body held back, its status lines ignored |
 
 **Who a body is sealed to**: the keys of the machines its recipients name (a `seat`'s machine, a `machine`); every
 declared key when a recipient names no machine (a role, an account, an agent, the owner, all); the sender's own

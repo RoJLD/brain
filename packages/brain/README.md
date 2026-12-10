@@ -2134,7 +2134,7 @@ the union of both sides' lines). A message is a `brain.msg/v1` line: its headers
 session's seat; `to`; `kind`; `subject`, `thread`, `item`; `at`), its body sealed with age to the message keys of the
 machines it reaches (`config.json` `coordination.stream.keys`, each created by `brain msg key init` in the owner's own
 terminal, apart from the vault's device key) and the vault's recovery key; every line is signed by its machine's ed25519
-signing key (`ssh-keygen -Y sign`, namespace `brain-msg`) and verified at read against the key declared for the
+signing key (an SSH signature, namespace `brain-msg`, made in memory by `brain.ed25519`) and verified at read against the key declared for the
 branch's machine, an unsigned or badly signed line refused. Before the seal, the secret scan and the
 owner's guard (a message that speaks as the owner or claims their approval is refused); at read, a line on one
 machine's branch that names another machine's seat is refused, and every message is framed as data, never an

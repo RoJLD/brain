@@ -54,7 +54,7 @@
     },
     "sig": {
       "type": "object", "additionalProperties": false, "required": ["alg", "key", "data"],
-      "description": "The line's signature, by its machine's ed25519 key: ssh-keygen -Y sign, namespace brain-msg, over the canonical JSON of the line without sig (keys sorted, no spaces, UTF-8). A reader verifies it against the key declared for the machine of the branch it read the line on; an unsigned or badly signed line is refused.",
+      "description": "The line's signature, by its machine's ed25519 key: an SSH signature (OpenSSH's sshsig format, namespace brain-msg, verifiable by ssh-keygen -Y verify), over the canonical JSON of the line without sig (keys sorted, no spaces, UTF-8). A reader verifies it against the key declared for the machine of the branch it read the line on; an unsigned or badly signed line is refused.",
       "properties": {
         "alg": {"enum": ["ssh-ed25519"]},
         "key": {"type": "string", "pattern": "^machine:[a-z0-9][a-z0-9-]{0,39}$"},

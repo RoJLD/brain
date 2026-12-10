@@ -25,11 +25,12 @@ apart from the vault's device key (an agent session never reads that one: threat
 declared in config.json ``coordination.stream.keys`` (``{machine: {age, sign}}``, owner-only: ``brain msg key add``
 prints the plan, ``--apply`` outside an agent's shell).
 
-**The signature.** Every line carries ``sig`` (:func:`sign`): ``ssh-keygen -Y sign``, namespace ``brain-msg``, over
-the canonical JSON of the line without ``sig`` (:func:`payload`), so it covers every header and the seal. At read
-(:func:`verify`, :func:`board`) a line is verified against the signing key declared for its branch's machine: an
-unsigned or badly signed line is refused; one whose machine declares no key here, or read without ssh-keygen, is kept
-flagged, its body held back and its status lines ignored. A body is sealed to the keys of the machines its ``to`` names
+**The signature.** Every line carries ``sig`` (:func:`sign`): an SSH signature (OpenSSH's sshsig format, namespace
+``brain-msg``, Ed25519) over the canonical JSON of the line without ``sig`` (:func:`payload`), so it covers every
+header and the seal; made and checked in memory by brain.ed25519 (the seed never on disk, no ssh-keygen needed), and
+``ssh-keygen -Y verify`` checks it alike. At read (:func:`verify`, :func:`board`) a line is verified against the
+signing key declared for its branch's machine: an unsigned or badly signed line is refused; one whose machine declares
+no key here is kept flagged, its body held back and its status lines ignored. A body is sealed to the keys of the machines its ``to`` names
 (a seat's or a machine's), to every declared key when a recipient names no machine (a role, an account, an agent, the
 owner, all), to the sender's own machine (so it reads what it sent) and to the vault's recovery recipients (the
 owner's offline key reads everything). A machine whose key is not declared is refused as a recipient: nothing is
@@ -52,7 +53,6 @@ import os
 import re
 import hashlib
 import secrets as _secrets
-import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -78,7 +78,7 @@ BODY_MAX = 64_000
 PLAIN_HEAD = "brain.msg/v1 body "
 KEYSTORE_KEY = "stream-msg"          # this machine's age identity: opens the bodies sealed to it
 SIGN_KEY = "stream-sign"             # this machine's ed25519 signing key (its OpenSSH private file, base64)
-SIG_NAMESPACE = "brain-msg"          # an ssh-keygen -Y namespace: a message signature verifies nowhere else
+SIG_NAMESPACE = "brain-msg"          # the sshsig namespace: a message signature verifies nowhere else
 SIG_ALG = "ssh-ed25519"
 SSH_PUB = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
 VERIFIED = "verified.json"           # per store: the signatures already checked, by the line's digest and key
@@ -376,28 +376,12 @@ def key_status() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _ssh_keygen() -> str:
-    from . import sshsig
-    exe = sshsig.tool()
-    if not exe:
-        raise MsgError("ssh-keygen is not on the PATH: a message is signed and verified with it (OpenSSH 8.1 or "
-                       "later; Windows and Git for Windows ship it)", 2)
-    return exe
-
-
 def _sign_keygen(machine_name: str) -> tuple[str, str]:
-    """(the keystore value: base64 of a fresh ed25519 OpenSSH private file, its public line), made by ssh-keygen in
-    a private temporary folder removed at once."""
-    exe = _ssh_keygen()
-    with tempfile.TemporaryDirectory(prefix="k-", dir=_tmp()) as d:
-        f = Path(d) / "k"
-        r = subprocess.run([exe, "-q", "-t", "ed25519", "-N", "", "-C", f"brain-msg {machine_name}", "-f", str(f)],
-                           capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
-        if r.returncode != 0:
-            raise MsgError(f"ssh-keygen could not make the signing key (exit {r.returncode})", 2)
-        value = base64.b64encode(f.read_bytes()).decode("ascii")
-        public = " ".join(Path(d, "k.pub").read_text(encoding="utf-8").split()[:2])
-    return value, public
+    """(the keystore value: base64 of a fresh 32-byte ed25519 seed, its ``ssh-ed25519 AAAA...`` public line), made in
+    memory (brain.ed25519): the private key is never written to a file."""
+    from . import ed25519
+    seed = _secrets.token_bytes(32)
+    return base64.b64encode(seed).decode("ascii"), ed25519.public_line(ed25519.public_key(seed))
 
 
 def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
@@ -463,66 +447,36 @@ def payload(rec: dict) -> bytes:
                       separators=(",", ":")).encode("utf-8")
 
 
-def _why(stderr: bytes) -> str:
-    """ssh-keygen's last error line, never one that could carry key material ('' when none)."""
-    from . import vault
-    lines = [ln.strip() for ln in (stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
-    lines = [ln for ln in lines if not vault.private_material(ln) and "Signing data" not in ln]
-    return f": {lines[-1][:200]}" if lines else ""
-
-
-def _owner_only(path: str) -> None:
-    """The temporary key file readable by its owner alone: Windows' OpenSSH refuses a private key whose ACL lets
-    anyone else in (« UNPROTECTED PRIVATE KEY FILE »), and a file made under the user's folders inherits its parent's
-    entries. icacls drops the inherited entries and grants the current user alone; POSIX: mkstemp's 0600 already."""
-    if os.name != "nt":
-        os.chmod(path, 0o600)
-        return
-    user = os.environ.get("USERNAME", "")
-    domain = os.environ.get("USERDOMAIN", "")
-    who = f"{domain}\\{user}" if domain and user else user
-    if not who:
-        raise MsgError("the signing key's temporary file cannot be restricted to its owner (no USERNAME)", 2)
-    r = subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", f"{who}:F"], capture_output=True, timeout=30,
-                       stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if r.returncode != 0:
-        raise MsgError(f"icacls could not restrict the signing key's temporary file (exit {r.returncode})", 2)
-
-
 def sign(rec: dict, machine_name: str) -> dict:
-    """The ``sig`` of a line: ssh-keygen -Y sign (namespace brain-msg) with this machine's signing key, read from the
-    keystore into a private temporary file removed at once. MsgError without the key."""
-    from . import keystore
+    """The ``sig`` of a line: an SSH signature (namespace brain-msg) with this machine's ed25519 seed, read from the
+    keystore and used in memory (brain.ed25519): never written to a file. MsgError without the key."""
+    from . import ed25519, keystore
     ks = keystore.backend()
     value = ks.get(SIGN_KEY) if ks is not None else None
     if not value:
         raise MsgError("no signing key on this machine: brain msg key init, in the owner's own terminal (a message "
                        "is signed by its machine)", 2)
-    exe = _ssh_keygen()
-    fd, name = tempfile.mkstemp(prefix="s-", dir=_tmp())
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(base64.b64decode(value))
-        _owner_only(name)
-        r = subprocess.run([exe, "-Y", "sign", "-f", name, "-n", SIG_NAMESPACE], input=payload(rec),
-                           capture_output=True, timeout=60)
+        seed = base64.b64decode(value, validate=True)
+        data = ed25519.sshsig_sign(seed, SIG_NAMESPACE, payload(rec))
+    except (ValueError, ed25519.SigError):
+        raise MsgError("this machine's signing key in the keystore is not an ed25519 seed: brain msg key init "
+                       "--rotate, in the owner's own terminal", 2) from None
     finally:
-        value = None
-        Path(name).unlink(missing_ok=True)
-    if r.returncode != 0 or b"-----BEGIN SSH SIGNATURE-----" not in r.stdout:
-        raise MsgError(f"ssh-keygen ({exe}) could not sign the message (exit {r.returncode}){_why(r.stderr)}", 2)
-    return {"alg": SIG_ALG, "key": f"machine:{machine_name}", "data": r.stdout.decode("ascii").strip()}
+        value = seed = None
+    return {"alg": SIG_ALG, "key": f"machine:{machine_name}", "data": data}
 
 
-SIG_STATES = ("verified", "unsigned", "bad", "unknown-key", "no-tool")
+SIG_STATES = ("verified", "unsigned", "bad", "unknown-key")
 
 
 def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | None = None) -> tuple[str, str]:
     """(the state of a line's signature, why) for a line read on the branch of ``machine_name``: ``verified``,
     ``unsigned`` (no ``sig``), ``bad`` (a signature that does not verify, or one by another machine's key than its
-    branch's), ``unknown-key`` (no signing key declared for that machine here: flagged, never trusted) or ``no-tool``
-    (no ssh-keygen: flagged). ``cache`` ({digest: state}) keeps what ssh-keygen already said."""
-    from . import sshsig
+    branch's) or ``unknown-key`` (no signing key declared for that machine here: flagged, never trusted). Checked in
+    memory (brain.ed25519), the same SSH signature ``ssh-keygen -Y verify -n brain-msg`` checks. ``cache`` ({digest:
+    state}) keeps what was already checked."""
+    from . import ed25519
     s = rec.get("sig")
     if not isinstance(s, dict) or not isinstance(s.get("data"), str):
         return "unsigned", "it carries no signature"
@@ -536,12 +490,14 @@ def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | No
     if cache is not None and cache.get(digest) in ("verified", "bad"):
         state = cache[digest]
         return state, "" if state == "verified" else "its signature does not verify"
-    if not sshsig.tool():
-        return "no-tool", "ssh-keygen is not on the PATH: the signature cannot be verified"
-    who, why = sshsig.verify(body, s["data"].encode("utf-8"), {machine_name: pubs}, namespace=SIG_NAMESPACE)
-    if who != machine_name and "could not run" in why:
-        return "no-tool", why
-    state = "verified" if who == machine_name else "bad"
+    publics = []
+    for line in pubs:
+        try:
+            publics.append(ed25519.parse_public_line(line))
+        except ed25519.SigError:
+            continue
+    ok = ed25519.sshsig_verify(s["data"], SIG_NAMESPACE, body, publics)
+    state = "verified" if ok else "bad"
     if cache is not None:
         cache[digest] = state
     return state, "" if state == "verified" else f"its signature does not verify with {machine_name}'s declared key"
@@ -667,7 +623,7 @@ class Message:
     writer: str
     state: str = "open"
     replies: list[str] = field(default_factory=list)
-    sig: str = "verified"     # brain.msg.SIG_STATES: verified, or flagged (unknown-key, no-tool)
+    sig: str = "verified"     # brain.msg.SIG_STATES: verified, or flagged (unknown-key)
     sig_why: str = ""
 
     @property
@@ -748,8 +704,8 @@ def board(st: stream.Store, cfg_data: dict | None = None) -> Board:
     """The messages of every machine's stream, each with its state: the latest status line that answers it wins,
     else ``answered`` once an answer replies to it, else ``open``. Every line's signature is verified against the
     signing key declared for its branch's machine (config.json ``coordination.stream.keys``): an unsigned or badly
-    signed line is refused (:attr:`Board.refused`); one whose machine declares no key here, or read without
-    ssh-keygen, is kept flagged (:attr:`Message.sig`), its body held back and its status line ignored."""
+    signed line is refused (:attr:`Board.refused`); one whose machine declares no key here is kept flagged
+    (:attr:`Message.sig`), its body held back and its status line ignored."""
     if cfg_data is None:
         from . import config
         cfg_data = config.load().data
