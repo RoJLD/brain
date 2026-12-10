@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "c130fff854567488",
+   "digest": "e414e55cc7f2ecf8",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -170,6 +170,10 @@
     "journal": "",
     "journal add": "--date --file --project --title <lines>",
     "journal last": "--file --json --project --titles <n>",
+    "leftovers": "",
+    "leftovers check": "--archive --draft --json --project --session --store <paths>",
+    "leftovers line": "--project --store <note>",
+    "leftovers sweep": "--coordinator --draft --json --project --store",
     "lesson": "--follow --json --project --signal --status",
     "lesson add": "--anti-pattern --check --enforced-by --from --led-to --new --pr --project --rule --severity --signal --source --status --title --trigger --why-not-script <id>",
     "lesson list": "--follow --json --project --signal --status",
@@ -385,7 +389,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "9aa94fad927de25d",
+   "digest": "4c88e8ca2aa75e4b",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,
@@ -541,6 +545,21 @@
    "surface": "#brain.node-clis/v1",
    "v": 1,
    "where": "<BRAIN_HOME>/cache/node-clis.txt"
+  },
+  "leftovers": {
+   "digest": "b7962eca754cfca6",
+   "kind": "format",
+   "schema": "",
+   "surface": {
+    "format": "leftovers/v1",
+    "id_prefixes": "wi ddr les adr feat spec ms wave era",
+    "kinds": "resolved now done none unresolved",
+    "point": "section line text kind ids unknown props why shape",
+    "report": "v format unresolved now errors ok notes",
+    "sections": "left leftovers not done follow-up follow-ups follow up follow ups followup for whoever continues findings for whoever continues"
+   },
+   "v": 1,
+   "where": "a note's left sections (## Left, Not done, Follow-up, For whoever continues) and brain leftovers check --json (leftovers/v<N>)"
   },
   "members": {
    "digest": "464ae7a2d648910c",

@@ -2438,6 +2438,97 @@ def archive_waits(payload: dict) -> str:
             f"check with {ALLOW_ENV}=owner:{WAITS_CHECK} (config.json guards.{WAITS_KEY} turns it off)")
 
 
+# The leftovers gate (wi-brain-lot-leftovers-harvest, opt-in: config.json guards.archive_leftovers): a session's
+# archive by another session is refused (refuse) or put to the owner's card (ask) while a note the target wrote leaves
+# a point to no item (brain.leftovers: a Left, Not done, Follow-up or For whoever continues point that names no node
+# of the registered stores, or a now point not ticked), whoever calls and whatever the case. Off by default: a patch
+# release never newly refuses.
+LEFTOVERS_KEY = "archive_leftovers"
+LEFTOVERS_CHECK = "archive-leftovers"   # BRAIN_GUARD_ALLOW=owner:archive-leftovers lifts it, the owner's alone
+LEFTOVERS_MODES = ("refuse", "ask")
+
+
+def archive_leftovers_mode(cfg=None) -> str:
+    """config.json's ``guards.archive_leftovers``: ``refuse`` or ``ask``; '' (off) by default, for any other value
+    and when config.json cannot be read."""
+    try:
+        cfg = cfg if cfg is not None else config.load()
+        section = cfg.get("guards")
+    except Exception:  # noqa: BLE001
+        return ""
+    v = section.get(LEFTOVERS_KEY) if isinstance(section, dict) else None
+    return v if v in LEFTOVERS_MODES else ""
+
+
+def archive_leftovers(payload: dict) -> str:
+    """What the notes the session an archive_session call targets wrote leave to no item, '' when nothing (no note,
+    every point named, or a target that is no app id: the archive case says why). The notes are the files its
+    transcript's Write calls created in a shared notes folder (brain.leftovers.notes_of_session); what exists is read
+    from the registered stores' bytes, within the hook's deadline."""
+    from . import leftovers, sessions
+    target = (payload.get("tool_input") or {}).get("session_id")
+    if not isinstance(target, str) or not sessions.HOST_RE.match(target.strip()):
+        return ""
+    target = target.strip()
+    files = leftovers.notes_of_session(target)
+    own = handover_note(target)   # brain handover write's note: written by the command, in no Write call
+    if own is not None and all(not _same(str(own), str(f)) for f in files):
+        files.append(own)
+    if not files:
+        return ""
+    notes = [n for n in leftovers.check(files) if not n.error]   # a note it cannot read refuses nothing
+    rep = leftovers.report(notes, now_open=True)
+    if rep["ok"]:
+        return ""
+    owner = config.name_of()
+    n = rep["unresolved"] + rep["now"]
+    return (f"{target}'s note(s) leave {n} point(s) to no item: {leftovers.summary(notes, now_open=True)}. File each "
+            f"(brain item add, brain lesson add, brain decision ask) and name its id in the point, tick a now point "
+            f"[x] once handled, or write none (brain leftovers check --session {target} lists them, --draft drafts "
+            f"the items); or {owner} archives it in the app, or lifts this check with "
+            f"{ALLOW_ENV}=owner:{LEFTOVERS_CHECK} (config.json guards.{LEFTOVERS_KEY} turns it off)")
+
+
+def _leftovers_gate(payload: dict, ok: set[str], stdout) -> int | None:
+    """The leftovers gate in the hook (config.json guards.archive_leftovers): the hook's exit once it refused or
+    asked, None when the call goes on to the archive case (off, nothing left, an error, or the owner's override,
+    logged)."""
+    mode = archive_leftovers_mode()
+    if not mode:
+        return None
+    try:
+        t = time.perf_counter()
+        left = archive_leftovers(payload)
+        _step(LEFTOVERS_CHECK, t)
+    except Exception as exc:   # an error is no refusal: the archive case still bounds the call
+        _log("owner", exc)
+        return None
+    if not left:
+        return None
+    if "owner" in ok or f"owner:{LEFTOVERS_CHECK}" in ok:
+        _record(payload, "owner", LEFTOVERS_CHECK, "overridden", left, case="leftovers")
+        return None
+    decision = "ask" if mode == "ask" else "deny"
+    what = "left to the owner's card" if decision == "ask" else "refused"
+    reason = f"{config.claude(config.load())['plugin']} guard: archive_session {what}: {left}."
+    if decision == "ask":   # the card is the owner's only look: what the archive case would say goes with it
+        try:
+            case, why = archive(payload)
+        except Exception as exc:  # noqa: BLE001
+            _log("owner", exc)
+            case, why = None, "the session tree, the session's work or the ledger could not be read"
+        if not case:
+            reason += f" The archive case asks too: {why}."
+    clock = getattr(_local, "clock", None)
+    if clock is not None and decision == "deny":   # decided: a deadline passing during the ledger's write still refuses
+        clock.refused = f"archive_session refused: {left}"
+    try:   # a refusal the ledger does not take is still a refusal
+        _record(payload, "owner", LEFTOVERS_CHECK, LOGGED.get(decision, "denied"), left, case="leftovers")
+    except Exception as exc:  # noqa: BLE001
+        _log("owner", exc)
+    return _emit(stdout, decision, reason)
+
+
 # A case of set_remote_control's three exceptions -> the catalogue's gesture whose level says who confirms it
 # (brain.automation.enforce): the off before an archive is the archive's, a hand-over's on and off the hand-over's.
 RC_GESTURES = {"archive": "session-archive", "handover-on": "handover-remote-control",
@@ -5314,6 +5405,8 @@ def _judge(stdin=None, stdout=None) -> int:
                 except Exception as exc:  # noqa: BLE001
                     _log("owner", exc)
                 return _emit(stdout, "deny", reason)
+        if is_archive and (gated := _leftovers_gate(payload, ok, stdout)) is not None:
+            return gated
         if is_archive:
             _mark("archive")
             try:
