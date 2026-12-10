@@ -401,7 +401,7 @@ def _graph_views(args, root: Path, store: Path) -> int:
     if settingnodes.applies(project, store):   # the settings files as Setting nodes (brain.settingnodes)
         try:
             n, e, moved = settingnodes.write(root, store, project.name)
-        except Exception as exc:  # noqa: BLE001 - a settings file or node file that cannot be read: said, kept
+        except settingnodes.read_errors() as exc:   # a settings file or a node file that cannot be read: said, kept
             print(f"brain: settings graph not written: {exc}", file=sys.stderr)
             return 1
         print(f"settings graph: {n} node(s), {e} edge(s)"
@@ -522,7 +522,7 @@ def _check_store(args, root: Path, store: Path) -> int:
         try:
             for f in settingnodes.stale(root, store, project.name):
                 stale.add(_store_label(root, store / f), "brain sync")
-        except Exception as exc:  # noqa: BLE001 - a settings file that cannot be read: brain config --check says why
+        except settingnodes.read_errors() as exc:   # a settings file that cannot be read: brain config --check says why
             print(f"warning: the settings graph could not be checked: {exc}")
     rc = _store_checks(project, root, store, stale) or rc
     readmes = _readme_checks(args, project, root, store)   # opt-in: a repo with readme.yaml (wi-brain-readme-sync)

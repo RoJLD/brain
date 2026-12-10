@@ -58,6 +58,13 @@ FILES = {"config": (config.FILE, "config"), "permissions": ("permissions.yaml", 
 RESERVED = ("projects", "packs", "mcp")
 LIST_MAX = 20
 DEFAULT = "default"
+
+
+def read_errors() -> tuple:
+    """What a derivation raises on a file it cannot read: a settings file (ValueError), a node file (YAML), the disk
+    (PyYAML imported only then, as the engine's other readers do)."""
+    import yaml
+    return (ValueError, OSError, yaml.YAMLError)
 MISSING = object()
 _SAFE = frozenset(string.ascii_letters + string.digits + "_-")
 _HEADING = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s*[—:\-]*\s*(.*?)\s*$")   # research_graph.sync's
@@ -409,28 +416,41 @@ def parse_patch(text: str, logs: set[str], watched: set[str]) -> list[tuple[str,
     out = []
     for chunk in chunks:
         sha, _, body = chunk.partition("\n")
-        ch, current, adr = Change(), "", None
-        for line in body.split("\n"):
-            if line.startswith(":") and "\t" in line:
-                meta, path = line[1:].split("\t", 1)
-                path = path.split("\t")[-1]
-                bits = meta.split()
-                if path in watched and len(bits) >= 4:
-                    old, new = bits[2], bits[3]
-                    ch.blobs[path] = (None if set(old) == {"0"} else old, None if set(new) == {"0"} else new)
-            elif line.startswith("diff --git "):
-                current, adr = line.rsplit(" b/", 1)[-1], None
-            elif current in logs and line.startswith("+") and not line.startswith("+++"):
-                m = _HEADING.match(line[1:])
-                if m:
-                    adr = [_adr_id(m.group(1), m.group(2)), ""]
-                    ch.adrs.append(adr)
-                elif adr is not None:
-                    adr[1] += line[1:] + "\n"
-        ch.adrs = [tuple(a) for a in ch.adrs]
+        ch = _one_change(body, logs, watched)
         if ch.blobs or ch.adrs:
             out.append((sha.strip(), ch))
     return out
+
+
+def _blob(sha: str) -> str | None:
+    return None if set(sha) == {"0"} else sha
+
+
+def _raw(line: str, watched: set[str], ch: Change) -> None:
+    """A ``--raw`` line: the blobs before and after of a watched file."""
+    meta, path = line[1:].split("\t", 1)
+    path, bits = path.split("\t")[-1], meta.split()
+    if path in watched and len(bits) >= 4:
+        ch.blobs[path] = (_blob(bits[2]), _blob(bits[3]))
+
+
+def _one_change(body: str, logs: set[str], watched: set[str]) -> Change:
+    """One commit's (or the working tree's) raw lines and patch: its blobs, the ADRs it appended with their text."""
+    ch, current, adr = Change(), "", None
+    for line in body.split("\n"):
+        if line.startswith(":") and "\t" in line:
+            _raw(line, watched, ch)
+        elif line.startswith("diff --git "):
+            current, adr = line.rsplit(" b/", 1)[-1], None
+        elif current not in logs or not line.startswith("+") or line.startswith("+++"):
+            continue
+        elif m := _HEADING.match(line[1:]):
+            adr = [_adr_id(m.group(1), m.group(2)), ""]
+            ch.adrs.append(adr)
+        elif adr is not None:
+            adr[1] += line[1:] + "\n"
+    ch.adrs = [tuple(a) for a in ch.adrs]
+    return ch
 
 
 def _blobs(root: Path, shas: set[str]) -> dict[str, str]:
@@ -499,28 +519,33 @@ def deciders(root: Path, logs: list[str], held: set[str], tokens: list[str]) -> 
         return {}
     texts = _blobs(root, {b for ch in changes for pair in ch.blobs.values() for b in pair if b})
     out: dict[tuple, set[str]] = {}
-    seen: set[tuple] = set()
+    seen: set[tuple] = set()   # (token, parts) a newer change set: an older one never decides it
     for ch in changes:
-        adrs = [(a, t) for a, t in ch.adrs if a in held]
         for token in tokens:
-            fname = FILES[token][0]
-            if fname not in ch.blobs:
-                continue
-            before, after = ch.blobs[fname]
-            try:
-                old = flat(token, parse(token, texts[before])) if before else {}
-                new = flat(token, read(root, token) if ch.worktree else
-                           parse(token, texts[after]) if after else MISSING)
-            except (KeyError, ValueError):   # a version the engine cannot read: it decides nothing
-                continue
-            for parts in set(old) | set(new):
-                if old.get(parts) == new.get(parts) or (token, parts) in seen:
-                    continue
-                seen.add((token, parts))
-                named = {a for a, t in adrs if names(t, parts)}
-                if named or adrs:
-                    out[(token, parts)] = named or {a for a, _ in adrs}
+            keys = {(token, p) for p in _changed(root, token, ch, texts)} - seen
+            seen |= keys
+            out.update({k: d for k in keys if (d := _deciding(ch.adrs, held, k[1]))})
     return out
+
+
+def _deciding(adrs: list, held: set[str], parts: tuple) -> set[str]:
+    """Of the ADRs a change appended (those the store holds), the ones whose text names the key, else all of them."""
+    mine = [(a, t) for a, t in adrs if a in held]
+    return {a for a, t in mine if names(t, parts)} or {a for a, _ in mine}
+
+
+def _changed(root: Path, token: str, ch: Change, texts: dict[str, str]) -> set[tuple]:
+    """The keys of ``token``'s file whose value ``ch`` changed; none when a side cannot be read (a version the engine
+    cannot read decides nothing; none when ``ch`` does not touch the file)."""
+    if FILES[token][0] not in ch.blobs:
+        return set()
+    before, after = ch.blobs[FILES[token][0]]
+    try:
+        old = flat(token, parse(token, texts[before])) if before else {}
+        new = flat(token, read(root, token) if ch.worktree else parse(token, texts[after]) if after else MISSING)
+    except (KeyError, ValueError):
+        return set()
+    return {parts for parts in set(old) | set(new) if old.get(parts) != new.get(parts)}
 
 
 # --- brain impact --diff: the settings a change touches ---
@@ -531,18 +556,24 @@ def changes(project: str, before: dict, after: dict) -> list[dict]:
     object that changed only through keys listed under it is left out: its keys say what changed."""
     out = []
     for token, (fname, _) in FILES.items():
-        sides = []
-        for data in (before.get(token, MISSING), after.get(token, MISSING)):
-            held = keys_of(token, data, False) if data is not MISSING and data is not None else []
-            sides.append({k.parts: k for k in held})
-        a, b = sides
-        fa = {p: json.dumps(k.value, sort_keys=True, ensure_ascii=False, default=str) for p, k in a.items()}
-        fb = {p: json.dumps(k.value, sort_keys=True, ensure_ascii=False, default=str) for p, k in b.items()}
+        a, b = _held(token, before.get(token, MISSING)), _held(token, after.get(token, MISSING))
+        fa, fb = ({p: _canon(k.value) for p, k in side.items()} for side in (a, b))
         changed = {parts for parts in set(fa) | set(fb) if fa.get(parts) != fb.get(parts)}
-        for parts in changed:
-            if any(len(o) > len(parts) and o[:len(parts)] == parts for o in changed):
-                continue
-            out.append({"id": node_id(project, token, parts), "key": ".".join(parts), "file": fname,
-                        "from": shown(token, a[parts]).get("value") if parts in a else None,
-                        "to": shown(token, b[parts]).get("value") if parts in b else None})
+        leaves = [p for p in changed if not any(len(o) > len(p) and o[:len(p)] == p for o in changed)]
+        out += [{"id": node_id(project, token, p), "key": ".".join(p), "file": fname,
+                 "from": _value(token, a.get(p)), "to": _value(token, b.get(p))} for p in leaves]
     return sorted(out, key=lambda r: r["id"])
+
+
+def _held(token: str, data) -> dict[tuple, Key]:
+    """{key parts: Key} of the keys ``data`` holds (none when it is absent)."""
+    return {} if data is MISSING or data is None else {k.parts: k for k in keys_of(token, data, False)}
+
+
+def _canon(value) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _value(token: str, k: Key | None):
+    """The value a node shows for ``k``, None when it is absent or shows none."""
+    return shown(token, k).get("value") if k is not None else None

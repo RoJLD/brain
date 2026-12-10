@@ -704,20 +704,26 @@ def _settings(rep: Report, p: projects.Project, top: Path, base: str, new: str, 
     g, problem = _load(store, root)
     if g is None:
         rep.stores.append(problem)
-    from research_graph import premises
-    table = premises.table(g) if g is not None else []
     for row in rows:
-        nid = row["id"]
-        held = g is not None and nid in g
-        row["decided_by"] = sorted(d for d in (g.successors(nid) if held else ())
-                                   if g.edges[nid, d].get("type") == "decided_by")
-        row["resting"] = [{"id": e["from"], "type": e["type"],
-                           **{k: v for k, v in (e.get("props") or {}).items() if k in ("holds", "when", "then")}}
-                          for e in table if e["to"] == nid and e["type"] in (premises.REST, premises.REVISIT)]
-        rep.settings.append(row)
-        for d in row["decided_by"]:
-            rep.add("decisions", {"id": d, "status": g.nodes[d].get("status"), "type": "ADR", "via": nid,
-                                  "title": " ".join(str(g.nodes[d].get("title") or "").split())})
+        _setting_row(rep, g, row)
+
+
+def _setting_row(rep: Report, g, row: dict) -> None:
+    """``row`` (a changed setting) with its decided_by ADRs and the premises naming it, from the graph ``g`` (None:
+    the store did not load), added to the report; its ADRs added to the ADRs to re-read."""
+    from research_graph import premises
+    nid = row["id"]
+    held = g is not None and nid in g
+    row["decided_by"] = sorted(d for d in (g.successors(nid) if held else ())
+                               if g.edges[nid, d].get("type") == "decided_by")
+    row["resting"] = [{"id": e["from"], "type": e["type"],
+                       **{k: v for k, v in (e.get("props") or {}).items() if k in ("holds", "when", "then")}}
+                      for e in (premises.table(g) if g is not None else [])
+                      if e["to"] == nid and e["type"] in (premises.REST, premises.REVISIT)]
+    rep.settings.append(row)
+    for d in row["decided_by"]:
+        rep.add("decisions", {"id": d, "status": g.nodes[d].get("status"), "type": "ADR", "via": nid,
+                              "title": " ".join(str(g.nodes[d].get("title") or "").split())})
 
 
 def _pinned(rep: Report, p: projects.Project, changes: list[Change], hit: list[Touched], repos: set[str]) -> list:
