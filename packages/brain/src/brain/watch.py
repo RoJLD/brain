@@ -821,5 +821,41 @@ def render_history(doc: dict) -> list[str]:
     return out
 
 
+def window(project: str, since: str, until: str) -> dict:
+    """The digest's watch section (wi-brain-tech-watch-digest): the entries fetched from ``since`` to ``until``
+    (days, both included), by the node their matches reached, newest first: {entries (the count), nodes: [{node,
+    entries: [{title, url, published, fetched, signal, action, outcome}]}], unmatched (fetched in the window, no match
+    recorded yet)}. An empty dict when the project has no history."""
+    con = connect(db_path(project), write=False)
+    if con is None:
+        return {}
+    try:
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "entries" not in tables:
+            return {}
+        rows = [dict(r) for r in con.execute(
+            "SELECT * FROM entries WHERE substr(fetched, 1, 10) BETWEEN ? AND ? "
+            "ORDER BY coalesce(nullif(published, ''), fetched) DESC, id DESC", (since[:10], until[:10]))]
+        matched = {r["id"]: [dict(m) for m in con.execute(
+            "SELECT signal, node, action, outcome FROM matches WHERE entry = ? "
+            "ORDER BY node, action = 'digest-only', signal", (r["id"],))]   # the match that acted first
+            if "matches" in tables else [] for r in rows}
+    finally:
+        con.close()
+    nodes: dict[str, list[dict]] = {}
+    for r in rows:
+        here: set[str] = set()
+        for m in matched[r["id"]]:
+            if m["node"] in here:   # one line per entry and node, whichever of its signals matched
+                continue
+            here.add(m["node"])
+            nodes.setdefault(m["node"], []).append(
+                {"title": r["title"], "url": r["url"], "published": r["published"], "fetched": r["fetched"],
+                 "signal": m["signal"], "action": m["action"], "outcome": m["outcome"]})
+    order = sorted(nodes, key=lambda n: (-len(nodes[n]), n))
+    return {"entries": len(rows), "nodes": [{"node": n, "entries": nodes[n]} for n in order],
+            "unmatched": sum(1 for r in rows if not matched[r["id"]])}
+
+
 def since_days(days: int) -> str:
     return _stamp(faults.now().astimezone(timezone.utc) - timedelta(days=days))

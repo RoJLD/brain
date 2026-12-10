@@ -6,8 +6,8 @@ what they name into a local history, and attaches each new entry to the nodes th
 token. The module is `brain.watch`, the command `brain watch` (`brain.commands.watch`).
 
 Its sources: GitHub releases, RSS or Atom feeds, the arXiv API, Hacker News and Hugging Face; then the matching and
-the signals' actions. The profile rubric scored by a local model for broad feeds and the weekly section of the digest
-come later (« What comes later »).
+the signals' actions; the digest's technology watch section. The profile rubric scored by a local model for broad
+feeds comes later (« What comes later »).
 
 ## A signal
 
@@ -124,10 +124,16 @@ After an `--apply` that wrote the graph, `brain sync` then `brain check`, as aft
   last fetch; the history's path.
 - `brain watch list [--signal S] [--days N] [--limit N] [--json]`: the entries, newest first, each with its matches
   and what applying them did.
+- `brain digest` (its window, `last-week` by default): the section « Technology watch », before the journal. The
+  entries fetched in the window, by the node their matches reached (the nodes with the most entries first, five
+  entries each at most, newest first), each with its signal's action and what applying it did (the match that acted
+  shown before a `digest-only` one), then how many entries wait for `brain watch match`. Condensed under the
+  digest's budget to one line per node, then to a count; a history this engine cannot read is said in one line. No
+  history, no section.
 
 ## What comes later
 
-- The profile rubric (Horizon's idea) scored by the local model for broad feeds, thresholded and deduplicated by topic;
-  the weekly section of the digest: the next slices of wi-brain-tech-watch.
+- The profile rubric (Horizon's idea) scored by the local model for broad feeds, thresholded and deduplicated by
+  topic: wi-brain-tech-watch-rubric.
 - `library-record` applied by `brain library` (wi-brain-reference-library).
 - A WatchSignal on a Concept or a Mechanism, and the state of the art refreshed from it: wi-brain-concept-sota.
