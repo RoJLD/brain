@@ -1,0 +1,553 @@
+"""The seat stream (wi-brain-seat-stream; spec-brain-multi-seat § 3.6, MS-4, OW-5; LC-5): each machine writes one
+branch of the planning repo's remote, ``machines/<machine>``, and no other; every seat reads the others by a fetch.
+Zero token, standard library and git only.
+
+**The branch.** ``refs/heads/machines/<machine>`` (``<machine>``: brain.machine.name), written by that machine only.
+Its tree holds the streams, one append-only JSONL file per writer and kind::
+
+  streams/<kind>/<writer>.jsonl
+
+``<kind>`` is ``msg`` (the messages between agents, ``brain.msg/v1``: brain.msg) or ``beat`` (the heartbeats,
+``brain.beat/v1``: a seat, its session, its item, when it was last seen); ``quota`` and ``cost`` are kept for the
+quota readings and the cost buckets of the pools (wi-brain-quota-pools): a reader skips a kind it does not know. A
+``<writer>`` is the session that writes (its id), else ``<harness>-<account>`` of its seat: one writer per file. Every
+line is a JSON object with its own ``v``; a line of a newer ``v``, or one this engine cannot parse, is skipped and
+counted, never rewritten. The lifecycle reports of LC-5 (``wi-brain-fleet-report-branch``) live beside, under
+``reports/``: this module never touches another top folder.
+
+**Where it is kept here.** A private bare repo, ``<BRAIN_HOME>/stream/<key>/repo.git`` (``<key>``: a digest of the
+remote's URL, ``local`` without one), never a working checkout: an append reads the file at the branch's tip, adds
+its line, and writes a commit with a temporary index (git plumbing), the local ref moved by a compare-and-swap
+(``update-ref <new> <old>``). The appends of one machine are serialized by a local lock
+(``<BRAIN_HOME>/locks/stream-<key>.lock``, brain.filelock): one writer per file, one machine per branch.
+
+**The remote.** config.json ``coordination.stream`` (owner-only, brain.configset)::
+
+  "coordination": {"stream": {"sync": "on", "remote": "origin", "fetch_minutes": 10, "keys": {...}}}
+
+``remote`` is a remote's name in the brain's repo (``origin`` by default) or a URL: a machine with a deploy key of
+its own (``wi-brain-fleet-report-branch``, the owner's gesture) names an SSH host alias whose key is that deploy key,
+``git@<alias>:<owner>/<repo>.git``; the engine never names a key file. A public remote is refused (a stream names its
+machine, its seats and its sessions). ``sync`` ``off`` keeps everything here (no push, no fetch); unset, it is on once
+a remote resolves. A push is a fast-forward of this machine's own branch, never a force: the pre-push hook
+(brain.prepush) lets it through. A push refused as non-fast-forward (this machine's branch moved on the remote: a
+reinstall, a second clone) fetches the remote's tip and merges it in: each file the union of both sides' lines,
+none lost, none twice. A push that cannot reach the remote is no error: the lines wait here, the next push carries
+them.
+
+**Reading.** :func:`fetch` reads every ``refs/heads/machines/*`` into ``refs/brain-stream/<machine>`` (pruned); the
+readers (:func:`records`) read this machine's local branch and every other machine's mirror. A line found on the
+branch of machine ``M`` whose ``seat`` (or ``from.seat``) names another machine is refused (:attr:`Read.refused`):
+only ``M`` writes there, so the branch authenticates the machine part of the seat (spec § 3.6).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+PREFIX = "machines"                    # the branch of a machine: refs/heads/machines/<machine>
+MIRROR = "refs/brain-stream"           # the local mirror of the remote's machine branches
+TOP = "streams"                        # the tree's folder of the streams (reports/ is LC-5's)
+KINDS = ("msg", "beat")                # the kinds this engine writes; quota and cost are the pools'
+RESERVED = ("quota", "cost")
+BEAT_V = 1
+GIT_TIMEOUT = 30
+FETCH_MINUTES = 10
+LOCK_TTL = 120.0
+AUTHOR = ("brain stream", "stream@brain.invalid")
+WRITER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+MACHINE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+UNREACHABLE = re.compile(r"(?i)could not resolve|unable to access|could not read from remote|connection (?:refused|"
+                         r"timed out|reset)|network is unreachable|does not appear to be a git repository|"
+                         r"repository not found|timed out|permission denied")
+SYNCS = ("on", "off")
+
+
+class StreamError(Exception):
+    """A stream operation that did not happen (exit 2): git failing, a public remote, a branch that is not ours."""
+
+
+# --- names ---
+
+def writer_name(raw: str) -> str:
+    """``raw`` as a writer's file name: letters, digits, '.', '_', '-' (others become '-'), 100 at most."""
+    w = re.sub(r"[^A-Za-z0-9._-]+", "-", str(raw or "")).strip("-.")[:100]
+    if not w or not WRITER_RE.fullmatch(w) or ".." in w or w.endswith(".lock"):
+        raise StreamError(f"{raw!r} cannot name a stream's writer")
+    return w
+
+
+def branch_of(machine_name: str) -> str:
+    if not MACHINE_RE.fullmatch(machine_name or ""):
+        raise StreamError(f"{machine_name!r} is not a machine's name ([a-z0-9-], 40 at most)")
+    return f"refs/heads/{PREFIX}/{machine_name}"
+
+
+def path_of(kind: str, writer: str) -> str:
+    if kind not in KINDS + RESERVED:
+        raise StreamError(f"{kind!r}: a stream kind is one of {', '.join(KINDS + RESERVED)}")
+    return f"{TOP}/{kind}/{writer_name(writer)}.jsonl"
+
+
+def iso(t: datetime | None = None) -> str:
+    return (t or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# --- the settings ---
+
+def settings(cfg_data: dict | None = None) -> dict:
+    """config.json ``coordination.stream`` ({} when unset or not a mapping)."""
+    if cfg_data is None:
+        from . import config
+        cfg_data = config.load().data
+    coord = cfg_data.get("coordination") if isinstance(cfg_data, dict) else None
+    s = coord.get("stream") if isinstance(coord, dict) else None
+    return s if isinstance(s, dict) else {}
+
+
+def fetch_minutes(cfg_data: dict | None = None) -> int:
+    v = settings(cfg_data).get("fetch_minutes")
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1440 else FETCH_MINUTES
+
+
+# --- git ---
+
+def _env() -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    return env
+
+
+def git(repo: Path, *args: str, data: bytes | str | None = None, env: dict | None = None,
+        timeout: float = GIT_TIMEOUT, raw: bool = False) -> subprocess.CompletedProcess:
+    """git in ``repo`` (a bare repo: ``--git-dir``), never a prompt nor a console window; bytes in and out (no
+    newline translated), stdout decoded unless ``raw``. StreamError when git cannot run or does not answer in time."""
+    payload = data.encode("utf-8") if isinstance(data, str) else data
+    try:
+        r = subprocess.run(["git", f"--git-dir={repo}", *args], input=payload, capture_output=True, timeout=timeout,
+                           env={**_env(), **(env or {})}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        raise StreamError(f"git {args[0]} did not answer in {timeout:.0f} s") from None
+    except OSError as exc:
+        raise StreamError(f"git cannot run: {exc}") from None
+    r.stderr = r.stderr.decode("utf-8", "replace")
+    if not raw:
+        r.stdout = r.stdout.decode("utf-8", "replace")
+    return r
+
+
+def _ok(r: subprocess.CompletedProcess, what: str) -> str:
+    if r.returncode != 0:
+        why = (r.stderr or "").strip().splitlines()
+        raise StreamError(f"{what} failed: {why[-1] if why else f'exit {r.returncode}'}")
+    return r.stdout.strip() if isinstance(r.stdout, str) else r.stdout
+
+
+def _last(text: str) -> str:
+    lines = [ln for ln in (text or "").strip().splitlines() if ln.strip()]
+    return lines[-1] if lines else ""
+
+
+# --- the store ---
+
+@dataclass(frozen=True)
+class Store:
+    """This machine's stream store: the private bare repo, the remote's URL ('' : none) and this machine's name."""
+    home: Path
+    url: str
+    machine: str
+    sync: bool
+
+    @property
+    def repo(self) -> Path:
+        return self.home / "repo.git"
+
+    @property
+    def branch(self) -> str:
+        return branch_of(self.machine)
+
+    @property
+    def key(self) -> str:
+        return self.home.name
+
+    def mirror(self, machine_name: str) -> str:
+        return f"{MIRROR}/{machine_name}"
+
+
+def key_of(url: str) -> str:
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16] if url else "local"
+
+
+def remote_url(root: Path | None, cfg_data: dict) -> str:
+    """The stream's remote URL: ``coordination.stream.remote`` (a URL, or a remote of the brain's repo, ``origin`` by
+    default), '' when none resolves (no repo, no such remote). Never an option: a value starting with '-' is none."""
+    name = settings(cfg_data).get("remote") or "origin"
+    if not isinstance(name, str) or not name or name.startswith("-"):
+        return ""
+    if "://" in name or re.match(r"^[\w.-]+@[\w.-]+:", name) or Path(name).is_absolute():
+        return name
+    if root is None:
+        return ""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "remote", "get-url", name], capture_output=True, timeout=10,
+                           env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else ""
+
+
+def _public(url: str, cfg_data: dict) -> bool:
+    """Whether ``url`` is one of the brain's public repos (config.json ``public.repos``, read from ``cfg_data``)."""
+    from . import public
+    slug = public.repo_slug(url).lower()
+    pub = cfg_data.get("public") if isinstance(cfg_data, dict) else None
+    repos = pub.get("repos") if isinstance(pub, dict) else None
+    return bool(slug) and slug in {r.lower() for r in repos or [] if isinstance(r, str)}
+
+
+def open_store(root: Path | None = None, cfg_data: dict | None = None, machine_name: str = "") -> Store:
+    """This machine's store for the brain at ``root`` (its config.json's ``coordination.stream``): the bare repo
+    created on first use. StreamError for a public remote."""
+    from . import config, machine, paths
+    if cfg_data is None:
+        cfg_data = config.load(root).data
+    url = remote_url(root, cfg_data)
+    if url and _public(url, cfg_data):
+        raise StreamError("the stream's remote is a public repo: a stream names its machine, its seats and its "
+                          "sessions, it lives on a private planning repo's remote (coordination.stream.remote)")
+    sync = settings(cfg_data).get("sync")
+    st = Store(paths.brain_home() / "stream" / key_of(url), url, machine_name or machine.name(),
+               bool(url) and sync != "off")
+    if not (st.repo / "HEAD").is_file():
+        st.home.mkdir(parents=True, exist_ok=True)
+        _ok(git(st.repo, "init", "--bare", "--quiet", str(st.repo)), "git init --bare (the stream's repo)")
+    return st
+
+
+def tip(st: Store, ref: str | None = None) -> str:
+    r = git(st.repo, "rev-parse", "--verify", "--quiet", (ref or st.branch) + "^{commit}")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _read_blob(st: Store, commit: str, path: str) -> bytes:
+    if not commit:
+        return b""
+    r = git(st.repo, "cat-file", "blob", f"{commit}:{path}", raw=True)
+    return r.stdout if r.returncode == 0 else b""
+
+
+def _commit(st: Store, parents: list[str], files: dict[str, bytes], message: str) -> str:
+    """A commit whose tree is the first parent's with ``files`` ({path: content}) written over it."""
+    with tempfile.TemporaryDirectory(prefix="brain-stream-") as tmp:
+        env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        if parents:
+            _ok(git(st.repo, "read-tree", parents[0], env=env), "git read-tree")
+        else:
+            _ok(git(st.repo, "read-tree", "--empty", env=env), "git read-tree --empty")
+        for path, content in sorted(files.items()):
+            blob = _ok(git(st.repo, "hash-object", "-w", "--stdin", data=content), "git hash-object")
+            _ok(git(st.repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env),
+                "git update-index")
+        tree = _ok(git(st.repo, "write-tree", env=env), "git write-tree")
+    name, mail = AUTHOR
+    when = iso()
+    cenv = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": mail, "GIT_COMMITTER_NAME": name,
+            "GIT_COMMITTER_EMAIL": mail, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+    args = ["commit-tree", "--no-gpg-sign", tree]
+    for p in parents:
+        args += ["-p", p]
+    return _ok(git(st.repo, *args, "-m", message, env=cenv), "git commit-tree")
+
+
+def _lock(st: Store):
+    from . import filelock
+    return filelock.Lock(f"stream-{st.key}", LOCK_TTL, what="the seat stream's appends")
+
+
+def _line(record: dict) -> bytes:
+    text = json.dumps(record, ensure_ascii=False, sort_keys=False, separators=(",", ":"))
+    if "\n" in text or "\r" in text:   # json.dumps escapes them: a raw one would split the line
+        raise StreamError("a stream line holds a raw newline")
+    try:
+        return (text + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        raise StreamError("a stream line holds text that is not UTF-8 (a lone surrogate): nothing written") from None
+
+
+def append(st: Store, kind: str, writer: str, record: dict, message: str = "") -> str:
+    """``record`` appended as one line to ``streams/<kind>/<writer>.jsonl`` on this machine's branch, under the
+    local lock; the new commit's sha. The first append of a fresh store seeds the branch from the remote's (a
+    reinstalled machine keeps its history), when it can be read."""
+    from . import filelock
+    path = path_of(kind, writer)
+    line = _line(record)
+    try:
+        with _lock(st).acquire(wait=30.0):
+            old = tip(st)
+            if not old and st.sync:
+                _seed(st)
+                old = tip(st)
+            content = _read_blob(st, old, path) + line
+            new = _commit(st, [old] if old else [], {path: content}, message or f"stream: {kind} by {writer}")
+            _ok(git(st.repo, "update-ref", st.branch, new, old or "0" * 40), "git update-ref (the stream's branch)")
+    except filelock.Held as exc:
+        raise StreamError(f"the stream's lock is held ({exc}): try again") from None
+    except filelock.LockError as exc:
+        raise StreamError(str(exc)) from None
+    return new
+
+
+def _seed(st: Store) -> None:
+    """This machine's branch as the remote holds it, when this store has none yet (quiet when the remote has none
+    or cannot be read: the branch then starts here)."""
+    try:
+        r = git(st.repo, "fetch", "--no-tags", "--quiet", "--no-write-fetch-head", st.url,
+                f"+{st.branch}:{st.mirror(st.machine)}")
+    except StreamError:
+        return
+    mine = tip(st, st.mirror(st.machine)) if r.returncode == 0 else ""
+    if mine:
+        git(st.repo, "update-ref", st.branch, mine, "0" * 40)
+
+
+# --- push and fetch ---
+
+@dataclass
+class Sync:
+    pushed: bool = False
+    fetched: bool = False
+    merged: bool = False
+    skipped: str = ""
+    error: str = ""
+    machines: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {"pushed": self.pushed, "fetched": self.fetched, "merged": self.merged, "skipped": self.skipped,
+                "error": self.error, "machines": self.machines}
+
+
+def _state_file(st: Store) -> Path:
+    return st.home / "state.json"
+
+
+def state(st: Store) -> dict:
+    try:
+        data = json.loads(_state_file(st).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and data.get("v", 1) == 1 else {}
+
+
+def _note(st: Store, **kw) -> None:
+    data = {**state(st), "v": 1, **kw}
+    f = _state_file(st)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def push(st: Store) -> Sync:
+    """This machine's branch pushed as a fast-forward (never a force). A refusal because the remote's branch moved
+    merges it in (each file the union of both sides' lines) and pushes again, once. An unreachable remote is no
+    error: :attr:`Sync.error` says why and the lines wait here."""
+    out = Sync()
+    if not st.sync:
+        out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
+        return out
+    head = tip(st)
+    if not head:
+        out.skipped = "nothing written on this machine yet"
+        return out
+    for attempt in (1, 2):
+        r = git(st.repo, "push", "--quiet", st.url, f"{st.branch}:{st.branch}", timeout=60)
+        if r.returncode == 0:
+            out.pushed = True
+            _note(st, pushed=iso(), pushed_sha=tip(st))
+            return out
+        text = (r.stderr or "") + (r.stdout or "")
+        if UNREACHABLE.search(text):
+            out.error = f"the remote is unreachable ({_last(text)}): the lines wait here"
+            return out
+        if attempt == 1 and re.search(r"(?i)non-fast-forward|fetch first|rejected", text):
+            try:
+                out.merged = _merge_remote(st)
+            except StreamError as exc:
+                out.error = str(exc)
+                return out
+            continue
+        out.error = f"git push failed: {_last(text) or f'exit {r.returncode}'}"
+        return out
+    return out
+
+
+def _merge_remote(st: Store) -> bool:
+    """The remote's tip of this machine's branch merged into the local one: each file the union of the lines of
+    both sides (the local order first, then the remote's lines it lacks). True when a merge commit was written."""
+    r = git(st.repo, "fetch", "--no-tags", "--quiet", "--no-write-fetch-head", st.url,
+            f"+{st.branch}:{st.mirror(st.machine)}")
+    if r.returncode != 0:
+        raise StreamError(f"the remote's branch could not be read to merge it: {_last(r.stderr)}")
+    theirs = tip(st, st.mirror(st.machine))
+    with _lock(st).acquire(wait=30.0):
+        ours = tip(st)
+        if not theirs or theirs == ours:
+            return False
+        base = git(st.repo, "merge-base", "--is-ancestor", theirs, ours)
+        if base.returncode == 0:
+            return False
+        files: dict[str, bytes] = {}
+        for path in sorted(set(_paths(st, ours)) | set(_paths(st, theirs))):
+            a, b = _read_blob(st, ours, path), _read_blob(st, theirs, path)
+            seen = set(a.splitlines())
+            extra = [ln for ln in b.splitlines() if ln and ln not in seen]
+            joined = a if a.endswith(b"\n") or not a else a + b"\n"
+            files[path] = joined + b"".join(ln + b"\n" for ln in extra)
+        new = _commit(st, [ours, theirs], files, "stream: merge of this machine's branch as the remote held it")
+        _ok(git(st.repo, "update-ref", st.branch, new, ours), "git update-ref (the merge)")
+    return True
+
+
+def _paths(st: Store, commit: str, kind: str = "") -> list[str]:
+    if not commit:
+        return []
+    where = f"{TOP}/{kind}/" if kind else f"{TOP}/"
+    r = git(st.repo, "ls-tree", "-r", "--name-only", commit, "--", where)
+    return [p for p in r.stdout.splitlines() if p.endswith(".jsonl")] if r.returncode == 0 else []
+
+
+def fetch(st: Store) -> Sync:
+    """Every machine's branch of the remote into the local mirror (pruned), its time noted. An unreachable remote
+    is no error: :attr:`Sync.error` says why, the mirror stays as the last fetch left it."""
+    out = Sync()
+    if not st.sync:
+        out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
+        return out
+    r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.url,
+            f"+refs/heads/{PREFIX}/*:{MIRROR}/*", timeout=60)
+    if r.returncode != 0:
+        out.error = f"the remote could not be read ({_last(r.stderr) or 'git fetch'}): the last fetch stands"
+        return out
+    out.fetched = True
+    out.machines = machines(st)
+    _note(st, fetched=iso())
+    return out
+
+
+def machines(st: Store) -> list[str]:
+    """The machines whose branch this store holds: this one (when it wrote) and the mirror's."""
+    r = git(st.repo, "for-each-ref", "--format=%(refname)", f"{MIRROR}/")
+    seen = {ln[len(MIRROR) + 1:] for ln in r.stdout.splitlines() if ln.startswith(MIRROR + "/")}
+    if tip(st):
+        seen.add(st.machine)
+    return sorted(m for m in seen if MACHINE_RE.fullmatch(m))
+
+
+def fetched_age(st: Store, now: datetime | None = None) -> float | None:
+    """Seconds since the last fetch, None when there was none."""
+    at = state(st).get("fetched")
+    try:
+        t = datetime.strptime(str(at), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return ((now or datetime.now(timezone.utc)) - t).total_seconds()
+
+
+# --- reading ---
+
+@dataclass
+class Read:
+    """The lines of one kind across the machines: each with its machine and writer; what was skipped or refused."""
+    lines: list[tuple[str, str, dict]] = field(default_factory=list)   # (machine, writer, record)
+    skipped: int = 0                    # not JSON, not an object, a newer v
+    refused: list[str] = field(default_factory=list)   # a line that names another machine's seat
+
+
+def _seat_machine(record: dict) -> str:
+    frm = record.get("from")
+    s = frm.get("seat") if isinstance(frm, dict) else record.get("seat")
+    return s.split("/", 1)[0] if isinstance(s, str) and "/" in s else ""
+
+
+def records(st: Store, kind: str, newest: int = 0) -> Read:
+    """Every line of ``kind`` on this machine's branch and on the mirror of the others' (this machine's own mirror
+    left out: its local branch is the truth here). A line whose seat names a machine other than its branch's is
+    refused, said in :attr:`Read.refused`."""
+    out = Read()
+    refs = [(st.machine, st.branch)] + [(m, st.mirror(m)) for m in machines(st) if m != st.machine]
+    for m, ref in refs:
+        head = tip(st, ref)
+        paths = _paths(st, head, kind)
+        if not paths:
+            continue
+        r = git(st.repo, "cat-file", "--batch", data="".join(f"{head}:{p}\n" for p in paths), raw=True)
+        blobs = _batch(r.stdout if r.returncode == 0 else b"")
+        for p, blob in zip(paths, blobs + [None] * (len(paths) - len(blobs)), strict=False):
+            writer = p.rsplit("/", 1)[-1][:-len(".jsonl")]
+            for raw in (blob or b"").split(b"\n"):
+                if not raw.strip():
+                    continue
+                try:
+                    rec = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    out.skipped += 1
+                    continue
+                if not isinstance(rec, dict) or not isinstance(rec.get("v"), int) or rec["v"] > 1:
+                    out.skipped += 1
+                    continue
+                sm = _seat_machine(rec)
+                if sm != m:
+                    out.refused.append(f"{m}/{writer}: a line {rec.get('id') or ''} that names the seat of "
+                                       f"{sm or 'no machine'} on the branch of {m}: refused")
+                    continue
+                out.lines.append((m, writer, rec))
+    if newest:
+        out.lines = sorted(out.lines, key=lambda x: str(x[2].get("at") or ""))[-newest:]
+    return out
+
+
+def _batch(out: bytes) -> list[bytes | None]:
+    res: list[bytes | None] = []
+    rest = out
+    while rest:
+        head, nl, rest = rest.partition(b"\n")
+        if not nl:
+            break
+        parts = head.split()
+        if len(parts) == 3 and parts[2].isdigit():
+            size = int(parts[2])
+            res.append(rest[:size])
+            rest = rest[size + 1:]
+        else:
+            res.append(None)
+    return res
+
+
+# --- heartbeats ---
+
+def beat_record(seat_text: str, session: str = "", item: str = "", at: str = "") -> dict:
+    """A heartbeat line (``brain.beat/v1``): the seat, its session, the item it works on, when it was seen. No
+    prompt, no text."""
+    rec = {"v": BEAT_V, "kind": "beat", "at": at or iso(), "seat": seat_text}
+    if session:
+        rec["session"] = session
+    if item:
+        rec["item"] = item
+    return rec
+
+
+def last_beats(st: Store) -> dict[str, dict]:
+    """The newest heartbeat of each seat across the machines: {seat: record}."""
+    out: dict[str, dict] = {}
+    for _, _, rec in records(st, "beat").lines:
+        s = rec.get("seat")
+        if isinstance(s, str) and str(rec.get("at") or "") >= str(out.get(s, {}).get("at") or ""):
+            out[s] = rec
+    return out

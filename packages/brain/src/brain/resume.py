@@ -551,12 +551,28 @@ def announce(cwd: str | Path, now: float | None = None) -> str:
             f"tokens). {what}")
 
 
+def _messages() -> str:
+    """The messages waiting for this session (brain.msg.notice: the inbox cache alone, no git), and a detached
+    ``brain msg fetch`` started for a stream whose last read is older than its fetch period; '' on any failure."""
+    try:
+        from . import msg
+        line, due = msg.notice()
+        if due:
+            msg.spawn_fetch(due)
+        return line
+    except Exception as exc:  # noqa: BLE001 - a hook never breaks a session start
+        from .capture import _log_error
+        _log_error("resume-messages", exc)
+        return ""
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
-    """SessionStart hook: the line as additionalContext. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log
-    and the session goes on."""
+    """SessionStart hook: the line as additionalContext, then the messages that wait for this session (brain msg,
+    wi-brain-cross-account-channel). Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log and the session goes
+    on."""
     try:
         data = midsession.read_payload(stdin)   # UTF-8 bytes, whatever the console's codepage
-        text = announce(data.get("cwd") or ".")
+        text = "\n".join(x for x in (announce(data.get("cwd") or "."), _messages()) if x)
         if text:
             event = argv[0] if argv else "SessionStart"
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},

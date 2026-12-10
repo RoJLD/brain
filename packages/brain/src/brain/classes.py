@@ -197,6 +197,10 @@ ENGINE_STORES = {
     "claims": Known("$BRAIN_HOME/claims", "sealed", "truth-local",
                     "the claims this machine took and has not released, for the Stop hook's renewal (brain claim, "
                     "held.json; the remote's refs/claims hold the truth)"),
+    "stream": Known("$BRAIN_HOME/stream", "sealed", "truth-local",
+                    "the seat stream's private bare repo (this machine's branch machines/<machine> and the mirror of "
+                    "the others'), its state, the message key's public facts and the inbox's headers for the "
+                    "SessionStart hook (brain stream, brain msg; the bodies are sealed in it)"),
     "merge-ready": Known("$BRAIN_HOME/merge-ready", "sealed", "derived",
                          "the merge gate's stamps, per repo and head (brain merge-ready)"),
     "release": Known("$BRAIN_HOME/release", "sealed", "derived",
