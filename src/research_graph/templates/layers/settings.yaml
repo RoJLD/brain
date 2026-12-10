@@ -21,7 +21,8 @@ views: ["the settings a change sets, the ADRs behind them and the choices restin
 checks: ["the generated files stale (brain check)", "a premise naming a Setting that is gone (dangling, research_graph
     check)"]
 projection: {gitnexus: research-graph, colors: {Setting: "#d97706"}}
-lifecycle: {typologies: ["*"], proposed_at: ["*"]}
+# never proposed to a project: only the brain's own store gets Settings (brain init's schema declares the layer)
+lifecycle: {typologies: [], proposed_at: []}
 examples:
   nodes:
     - {id: "cfg:example:config:guards.refuse_token_read", type: Setting, status: active,
