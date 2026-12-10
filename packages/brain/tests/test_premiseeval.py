@@ -1,0 +1,432 @@
+"""The premises' evaluator (wi-brain-premise-evaluator; spec decision premises, PREM-2; TG-2): check v1 read at zero
+token (node, config through its Setting node, measure, date, visibility), a checkable Assumption's status changes
+dated, a met trigger filed once as a revisit DDR and never a change, the judgement reviews and the watch's matches
+listed, the alerts pass and the digest. Fictitious names."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from brain import alerts, cli, decisions, digest, graph, premiseeval, premises, projects, records
+from brain.commands import _stores
+from conftest import git_init, run_git
+
+DEFAULT = Path(cli.__file__).parent / "templates" / "schemas" / "default.yaml"
+CUPS = "adr-2026-01-02-a-format-for-the-cups"
+OLD = "adr-2026-01-01-an-older-format"
+STRICT = "cfg:lab:config:views.strict"
+DEPTH = "cfg:lab:config:queue.depth"
+LOG = ("# Decisions\n\n## 2026-01-01 — An older format\n\n**Decision.** x.\n\n"
+       "## 2026-01-02 — A format for the cups\n\n**Decision.** The cup file is YAML.\n")
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    """A brain-made store (decisions v2, settings v1) with two Setting nodes, a done item and records/ddr."""
+    root = tmp_path / "lab"
+    store = root / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "edges").mkdir()
+    (root / "records" / "ddr").mkdir(parents=True)
+    (store / "schema.yaml").write_text(DEFAULT.read_text(encoding="utf-8").replace("{owner_line}", ""),
+                                       encoding="utf-8")
+    (store / "edges.yaml").write_text("", encoding="utf-8")
+    (store / "nodes" / "work.yaml").write_text(
+        "- {id: wi-now, type: WorkItem, status: todo, title: Now}\n"
+        "- {id: wi-later, type: WorkItem, status: done, title: Later}\n"
+        "- {id: ms-tea, type: Milestone, status: reached, title: First cup}\n", encoding="utf-8")
+    (store / "nodes" / "_generated_decisions.yaml").write_text(
+        f"- {{id: {CUPS}, type: ADR, status: active, title: A format for the cups, "
+        f"anchor: 'notes/decisions.md#{CUPS[4:]}'}}\n"
+        f"- {{id: {OLD}, type: ADR, status: superseded, title: An older format, "
+        f"anchor: 'notes/decisions.md#{OLD[4:]}'}}\n", encoding="utf-8")
+    (store / "nodes" / "_generated_settings.yaml").write_text(
+        f"- {{id: '{STRICT}', type: Setting, status: active, title: config.json views.strict, "
+        "props: {key: views.strict, file: config.json, source: config.json, value: true}}\n"
+        f"- {{id: '{DEPTH}', type: Setting, status: active, title: config.json queue.depth, "
+        "props: {key: queue.depth, file: config.json, source: config.json, value: 12}}\n", encoding="utf-8")
+    (root / "notes" / "decisions.md").write_text(LOG, encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"v": 1}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
+    (tmp_path / "projects.yaml").write_text(f"lab: {{root: {root.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.chdir(root)
+    return root, store
+
+
+def ctx(lab, today="2026-06-01", **kw):
+    root, store = lab
+    return premiseeval.context(store, root, "lab", today, **kw)
+
+
+def assume(store, slug, check, cls="checkable", status="unknown", **props):
+    node, _ = premises.assume(store, "lab", f"the {slug} holds", slug=slug, cls=cls, check=check, status=status,
+                              **props)
+    return node["id"]
+
+
+def brain(*argv) -> int:
+    return cli.main(list(argv))
+
+
+# --- the checks ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("check, state", [
+    ("v1:node wi-now in todo,doing", "holds"),
+    ("v1:node wi-later in todo,doing", "broken"),
+    ("v1:node wi-gone in todo", "unknown"),
+    ("v1:config views.strict == true", "holds"),
+    ("v1:config views.strict != true", "broken"),
+    ("v1:config queue.depth < 20", "holds"),
+    ("v1:config queue.depth >= 20", "broken"),
+    ("v1:config views.strict < 3", "unknown"),         # an order between a bool and a number cannot be told
+    ("v1:date < 2027-01-01", "holds"),
+    ("v1:date >= 2027-01-01", "broken"),
+    ("v1:date == 2026-06-01", "holds"),
+    ("v2:anything a later engine writes", "unknown"),  # never broken
+    ("node wi-now in todo", "unknown"),                # no version
+    ("v1:colour red", "unknown"),                      # not a v1 subject
+])
+def test_each_v1_check_reads_holds_broken_or_unknown(lab, check, state):
+    assert premiseeval.evaluate(check, ctx(lab)).state == state
+
+
+def test_config_reads_its_setting_node_first_then_the_file(lab):
+    root, store = lab
+    r = premiseeval.evaluate("v1:config views.strict == true", ctx(lab))
+    assert STRICT in r.evidence and r.value is True
+    (store / "nodes" / "_generated_settings.yaml").write_text("", encoding="utf-8")   # a store without Settings
+    (root / "config.json").write_text(json.dumps({"v": 1, "views": {"strict": False}}), encoding="utf-8")
+    r = premiseeval.evaluate("v1:config views.strict == true", ctx(lab))
+    assert (r.state, r.value) == ("broken", False) and "no Setting node" in r.evidence
+    assert premiseeval.evaluate("v1:config no.such.key == 1", ctx(lab)).state == "unknown"
+
+
+def test_a_measure_reads_a_probe_the_ledger_or_a_node(lab, monkeypatch):
+    from brain import depprobes, usage
+    monkeypatch.setattr(depprobes, "last", lambda: {"probes": [
+        {"name": "backup", "state": "OK", "age_s": 3600.0, "at": "2026-06-01T08:00:00Z"},
+        {"name": "login", "state": "FAIL", "why": "missing"}]})
+    monkeypatch.setattr(usage, "load", lambda: {
+        "a.jsonl": {"days": {"2026-05-30": {"cost": 4.0}, "2026-04-01": {"cost": 100.0}}},
+        "b.jsonl": {"days": {"2026-06-01": {"cost": 2.5}}}})
+    c = ctx(lab)
+    assert premiseeval.evaluate("v1:measure probe:backup < 7200", c).state == "holds"
+    assert premiseeval.evaluate("v1:measure probe:backup > 7200", c).state == "broken"
+    assert premiseeval.evaluate("v1:measure probe:login < 10", c).state == "unknown"      # no age: unknown
+    assert premiseeval.evaluate("v1:measure probe:never < 10", c).state == "unknown"
+    assert premiseeval.measure("ledger:cost.7d", c)[0] == 6.5                             # the April day is out
+    assert premiseeval.evaluate("v1:measure ledger:cost.7d < 5", c).state == "broken"
+    assert premiseeval.measure("ledger:sessions.7d", c)[0] == 2.0
+    root, store = lab
+    graph.set_item(store, "wi-now", ["props.value=3"])
+    assert premiseeval.evaluate("v1:measure node:wi-now/value < 5", ctx(lab)).state == "holds"
+    said = premiseeval.evaluate("v1:measure bench:x < 5", c)
+    assert said.state == "unknown" and "not a source this engine reads" in said.evidence
+
+
+def test_visibility_goes_through_gh_and_reads_unknown_when_it_cannot(lab):
+    import subprocess
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "PRIVATE\n", "")
+    c = ctx(lab, runner=runner)
+    assert premiseeval.evaluate("v1:visibility acme/cups == private", c).state == "holds"
+    assert premiseeval.evaluate("v1:visibility acme/cups == public", c).state == "broken"
+    assert calls == [["gh", "repo", "view", "acme/cups", "--json", "visibility", "-q", ".visibility"]]   # read once
+    assert premiseeval.evaluate("v1:visibility acme/cups == private", ctx(lab, offline=True)).state == "unknown"
+
+    def down(argv, timeout):
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    def garbage(argv, timeout):
+        return subprocess.CompletedProcess(argv, 0, "<html>", "")
+
+    def refused(argv, timeout):
+        return subprocess.CompletedProcess(argv, 1, "", "HTTP 404: Not Found")
+    for fake in (down, garbage, refused):
+        assert premiseeval.evaluate("v1:visibility acme/cups == private", ctx(lab, runner=fake)).state == "unknown"
+
+
+@pytest.mark.parametrize("left, op, right, said", [
+    (3, "==", 3.0, True), ("3", "==", 3, True), (True, "==", True, True), (True, "==", 1, False),
+    ("a b", "==", "a b", True), (None, "!=", 0, True), ("x", "<", 3, None), (2, "<=", 2, True)])
+def test_compare(left, op, right, said):
+    assert premiseeval.compare(left, op, right) is said
+
+
+def test_a_check_value_reads_as_json_or_a_bare_word():
+    assert premiseeval.parse_value("true") is True and premiseeval.parse_value("12") == 12
+    assert premiseeval.parse_value('"a b"') == "a b" and premiseeval.parse_value("'x'") == "x"
+    assert premiseeval.parse_value("main") == "main"
+
+
+# --- the statuses ----------------------------------------------------------------------------------------------
+
+def test_a_status_change_is_written_dated_and_only_once(lab):
+    root, store = lab
+    nid = assume(store, "later-open", "v1:node wi-later in todo,doing")
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    a = doc["assumptions"][0]
+    assert (a["id"], a["was"], a["state"], a["status"], a["changed"]) == (nid, "unknown", "broken", "broken", True)
+    wrote = premiseeval.write(store, root, "lab", doc)
+    assert wrote["changed"] == [nid]
+    node = graph.node_index(store)[nid][1]
+    assert node["status"] == "broken" and node["props"]["evaluated"] == "2026-06-01"
+    assert node["props"]["history"] == ["2026-06-01 unknown -> broken: wi-later is done (holds in todo, doing)"]
+    text = (store / premises.NODES_FILE).read_text(encoding="utf-8")
+    again = premiseeval.report(store, root, "lab", "2026-06-02")
+    assert not again["assumptions"][0]["changed"]
+    assert premiseeval.write(store, root, "lab", again) == {"changed": [], "filed": []}
+    assert (store / premises.NODES_FILE).read_text(encoding="utf-8") == text   # a daily pass leaves the file alone
+    assert brain("check") == 0
+
+
+def test_an_unknown_check_keeps_the_status_written(lab):
+    root, store = lab
+    assume(store, "repo-private", "v1:visibility acme/cups == private", status="holds")
+    doc = premiseeval.report(store, root, "lab", "2026-06-01", offline=True)
+    a = doc["assumptions"][0]
+    assert (a["state"], a["status"], a["changed"]) == ("unknown", "holds", False)
+
+
+def test_the_history_keeps_the_last_lines(lab):
+    root, store = lab
+    nid = assume(store, "flip", "v1:node wi-now in todo")
+    for i in range(premiseeval.HISTORY_MAX + 3):
+        graph.set_item(store, "wi-now", [f"status={'todo' if i % 2 else 'done'}"])
+        premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", f"2026-06-{i + 1:02d}"))
+    hist = graph.node_index(store)[nid][1]["props"]["history"]
+    assert len(hist) == premiseeval.HISTORY_MAX and hist[-1].startswith("2026-06-23")
+
+
+# --- the triggers ----------------------------------------------------------------------------------------------
+
+def test_a_met_trigger_is_filed_once_as_a_revisit_ddr(lab):
+    root, store = lab
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done", "then": "TOML"})
+    premises.add(store, CUPS, premises.REVISIT, "wi-now", {"when": "done"})
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    states = {t["to"]: t["state"] for t in doc["triggers"]}
+    assert states == {"wi-later": "met", "wi-now": "not met"}
+    wrote = premiseeval.write(store, root, "lab", doc)
+    assert len(wrote["filed"]) == 1
+    _, ddr = decisions.find(root, wrote["filed"][0], exact=True)
+    key = premiseeval.key({"type": "revisit_when", "from": CUPS, "to": "wi-later", "props": {"when": "done"}})
+    assert ddr["id"].startswith(f"ddr-2026-06-01-revisit-{key}-") and ddr["status"] == "pending"
+    assert [o["label"] for o in ddr["options"]] == ["Review it", "Reconsider: TOML", "Keep it as it is"]
+    assert ddr["recommendation"]["option"] == "Review it" and ddr["links"]["adrs"] == [CUPS]
+    assert ddr["links"]["project"] == "lab" and "wi-later is done" in ddr["question"]
+    records.validate("ddr", ddr)
+    later = premiseeval.report(store, root, "lab", "2026-06-09")
+    assert [t["filed"] for t in later["triggers"] if t["to"] == "wi-later"] == [ddr["id"]]
+    assert premiseeval.write(store, root, "lab", later)["filed"] == []          # never twice
+    decisions.answer(root, ddr["id"], ["Keep it as it is"], at="2026-06-10T00:00:00Z")
+    decisions.ack(root, ddr["id"], ["looked at: it stands"], at="2026-06-10T00:00:00Z")
+    assert decisions.find(root, ddr["id"], exact=True)[1]["status"] == "archived"
+    assert premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", "2026-06-11"))["filed"] == []
+
+
+def test_a_trigger_the_default_branch_filed_is_not_filed_again(lab):
+    root, store = lab
+    git_init(root)
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done", "then": "A::B"})
+    filed = premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", "2026-06-01"))["filed"]
+    _, ddr = decisions.find(root, filed[0], exact=True)
+    assert [o["label"] for o in ddr["options"]][1] == "Reconsider: A:B"   # a '::' in then never splits the option
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "filed on another branch, merged")
+    run_git(root, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+    (root / "records" / "ddr" / f"{filed[0]}.yaml").unlink()   # a branch cut before that merge: not in its tree
+    later = premiseeval.report(store, root, "lab", "2026-06-09")
+    assert [t["filed"] for t in later["triggers"]] == filed and premiseeval.to_file(later) == []
+
+
+def test_eval_refuses_a_malformed_day_and_its_write_keeps_the_views_fresh(lab, capsys):
+    root, store = lab
+    assert brain("decision", "premise", "eval", "--today", "2026-6-1") == 1
+    assert "YYYY-MM-DD" in capsys.readouterr().err
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    assert brain("decision", "premise", "eval", "--write", "--json", "--today", "2026-06-01") == 0
+    json.loads(capsys.readouterr().out)   # one JSON document, no view line in it
+    filed = next((root / "records" / "ddr").glob("*-revisit-*.yaml")).stem
+    assert filed in (store / "nodes" / "_generated_records.yaml").read_text(encoding="utf-8")
+    assert filed in (root / decisions.VIEW).read_text(encoding="utf-8")
+
+
+def test_a_broken_assumption_reopens_what_rests_on_it(lab):
+    root, store = lab
+    nid = assume(store, "now-open", "v1:node wi-now in todo")
+    premises.add(store, CUPS, premises.REST, nid, {"kind": "item"})
+    premises.add(store, OLD, premises.REST, nid, {})   # superseded: never reopened
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [(t["from"], t["state"]) for t in doc["triggers"]] == [(CUPS, "not met")]
+    graph.set_item(store, "wi-now", ["status=done"])
+    doc = premiseeval.report(store, root, "lab", "2026-06-02")
+    assert [(t["from"], t["state"], t["evidence"]) for t in doc["triggers"]] == [(CUPS, "met", f"{nid} is broken")]
+    assert premiseeval.write(store, root, "lab", doc)["filed"]
+
+
+def test_a_setting_rested_on_with_holds(lab):
+    root, store = lab
+    premises.add(store, CUPS, premises.REST, STRICT, {"kind": "config", "holds": "false"})
+    premises.add(store, "wi-now", premises.REST, DEPTH, {"holds": "12"})
+    premises.add(store, "ms-tea", premises.REST, STRICT, {"holds": "false"})   # reached: not read
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert {t["from"]: t["state"] for t in doc["triggers"]} == {CUPS: "met", "wi-now": "not met"}
+
+
+@pytest.mark.parametrize("to, when, state", [
+    ("wi-now", "after:2026-05-01", "met"), ("wi-now", "after:2026-12-01", "not met"),
+    ("ms-tea", "wave-closed", "met"), ("wi-now", "wave-closed", "not met"),
+    (DEPTH, "above:10", "met"), (DEPTH, "below:10", "not met"), ("wi-now", "above:10", "unknown"),
+    ("wi-now", "judgement", "judgement"), ("wi-later", "published", "not met"),
+    (STRICT, "changed", "unknown"),   # outside git: no history to read
+])
+def test_each_when_of_v1(lab, to, when, state):
+    root, store = lab
+    premises.add(store, CUPS, premises.REVISIT, to, {"when": when})
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [t["state"] for t in doc["triggers"]] == [state]
+    if state != "met":
+        assert premiseeval.to_file(doc) == []
+
+
+def test_a_when_of_a_later_engine_is_kept_and_never_filed(lab):
+    root, store = lab
+    (store / premises.FILE).write_text(f"- {{from: {CUPS}, to: wi-later, type: revisit_when, "
+                                       "props: {when: 'forked'}}\n", encoding="utf-8")
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [t["state"] for t in doc["triggers"]] == ["unknown"] and premiseeval.to_file(doc) == []
+
+
+def test_changed_reads_config_json_along_git(tmp_path, monkeypatch, lab):
+    root, store = lab
+    git_init(root)
+    (root / "config.json").write_text(json.dumps({"v": 1, "views": {"strict": False}}), encoding="utf-8")
+    run_git(root, "add", "-A")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2025-12-20T10:00:00+00:00")
+    run_git(root, "commit", "-q", "-m", "before")
+    (root / "config.json").write_text(json.dumps({"v": 1, "views": {"strict": True}}), encoding="utf-8")
+    run_git(root, "add", "-A")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-03-01T10:00:00+00:00")
+    run_git(root, "commit", "-q", "-m", "after")
+    premises.add(store, CUPS, premises.REVISIT, STRICT, {"when": "changed"})
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    t = doc["triggers"][0]
+    assert t["state"] == "met" and "2026-03-01" in t["evidence"]
+
+
+# --- what it lists ---------------------------------------------------------------------------------------------
+
+def test_judgement_assumptions_are_listed_by_review_by(lab):
+    root, store = lab
+    assume(store, "late", "", cls="judgement", review_by="2026-05-01")
+    assume(store, "soon", "", cls="judgement", review_by="2026-09-01")
+    assume(store, "undated", "", cls="judgement")
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [(j["id"].rsplit("-", 1)[-1], j["due"]) for j in doc["judgement"]] == \
+        [("late", True), ("soon", False), ("undated", False)]
+    assert doc["counts"]["due_reviews"] == 1 and premiseeval.to_file(doc) == []
+
+
+def test_a_watchable_assumption_takes_the_watch_matches_as_evidence(lab, monkeypatch):
+    root, store = lab
+    nid = assume(store, "quota", "", cls="watchable")
+    seen = []
+
+    def window(project, since, until):
+        seen.append((project, since, until))
+        return {"entries": 2, "nodes": [{"node": nid, "entries": [{"title": "Quota doubled", "url": "u",
+                                                                     "published": "2026-05-20", "signal": "watch-x"}]},
+                                        {"node": "tech-other", "entries": [{"title": "noise"}]}]}
+    monkeypatch.setattr(premiseeval, "_watch", window)
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    w = doc["watchable"][0]
+    assert w["id"] == nid and [m["title"] for m in w["matches"]] == ["Quota doubled"]
+    assert seen == [("lab", "2026-05-02", "2026-06-01")]
+    assert (graph.node_index(store)[nid][1]["status"]) == "unknown"   # evidence, never a status
+
+
+def test_the_json_keys_are_v1(lab, capsys):
+    root, store = lab
+    assume(store, "later-open", "v1:node wi-later in todo")
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    assert brain("decision", "premise", "eval", "--json", "--today", "2026-06-01") == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert list(doc) == ["v", "today", "store", "assumptions", "triggers", "judgement", "watchable", "counts"]
+    assert list(doc["assumptions"][0]) == ["id", "check", "was", "state", "status", "evidence", "changed"]
+    assert list(doc["triggers"][0]) == ["key", "from", "to", "type", "when", "holds", "then", "state", "evidence",
+                                        "filed"]
+    assert not list((root / "records" / "ddr").glob("*.yaml"))   # a plan: nothing written
+    assert brain("decision", "premise", "eval", "--write", "--today", "2026-06-01") == 0
+    out = capsys.readouterr().out
+    assert "written: 1 status change(s), 1 revisit DDR(s)" in out
+    assert len(list((root / "records" / "ddr").glob("*-revisit-*.yaml"))) == 1
+
+
+def test_a_store_without_premises_reads_empty(tmp_path):
+    store = tmp_path / "g"
+    (store / "nodes").mkdir(parents=True)
+    (store / "schema.yaml").write_text("node_types: [WorkItem]\nedge_types: [depends_on]\n", encoding="utf-8")
+    doc = premiseeval.report(store, tmp_path, "x", "2026-06-01")
+    assert doc["assumptions"] == doc["triggers"] == [] and doc["counts"]["met"] == 0
+    assert premiseeval.sync(store, tmp_path, "x") == ([], [])
+
+
+# --- brain sync, the alerts pass, the digest -------------------------------------------------------------------
+
+def test_brain_sync_records_and_files_then_the_records_graph_is_fresh(lab, capsys, monkeypatch):
+    root, store = lab
+    assume(store, "later-open", "v1:node wi-later in todo")
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    monkeypatch.setattr(graph, "research_graph", lambda root, store, *a: 0)
+    args = type("A", (), {"project": "lab", "root": None, "store": None, "offline": True})()
+    assert _stores._graph_views(args, root, store) == 0
+    out = capsys.readouterr().out
+    assert "premises: 1 checkable assumption(s), 1 status change(s); 1 trigger(s), 1 met, 1 filed" in out
+    filed = list((root / "records" / "ddr").glob("*-revisit-*.yaml"))
+    assert len(filed) == 1
+    gen = (store / "nodes" / "_generated_records.yaml")
+    assert gen.is_file() and filed[0].stem in gen.read_text(encoding="utf-8")
+
+
+def test_the_alerts_pass_shows_what_a_sync_would_write(lab):
+    root, store = lab
+    nid = assume(store, "later-open", "v1:node wi-later in todo")
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    p = projects.load()["lab"]
+    rows = alerts.premise_rows(p)
+    assert {r["subject"] for r in rows} == {nid, CUPS}
+    found = alerts.of_project(p, premise_rows=rows)
+    mine = [a for a in found if a.source == "premise"]
+    assert len(mine) == 2 and {a.level for a in mine} == {"info"}
+    assert not list((root / "records" / "ddr").glob("*.yaml"))   # read only
+    assert graph.node_index(store)[nid][1]["status"] == "unknown"
+    assert alerts.of_project(p, premise_rows=None) == [a for a in found if a.source != "premise"]
+
+
+def test_a_store_that_cannot_be_read_is_an_alert_not_a_crash(lab):
+    root, store = lab
+    (store / "nodes" / "work.yaml").write_text("- {id: wi-now, type: [unclosed\n", encoding="utf-8")
+    rows = premiseeval.alert_rows([store], root, "lab")
+    assert [r["key"] for r in rows] == ["premise:unreadable"] and "not evaluated" in rows[0]["message"]
+
+
+def test_the_digest_lists_the_changes_and_the_reviews_due(lab):
+    root, store = lab
+    nid = assume(store, "later-open", "v1:node wi-later in todo")
+    jid = assume(store, "people", "", cls="judgement", review_by="2026-06-03")
+    premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", "2026-06-01"))
+    rows = premiseeval.digest_rows(store, "2026-05-28", "2026-06-04")
+    assert [(c["id"], c["day"]) for c in rows["changes"]] == [(nid, "2026-06-01")]
+    assert [r["id"] for r in rows["reviews"]] == [jid]
+    assert premiseeval.digest_rows(store, "2026-06-02", "2026-06-02") == {"changes": [], "reviews": []}
+    part = digest._premises(rows)
+    assert part.key == "premises" and "1 status change(s), 1 review(s) due" in part.title
+    assert any(nid in line for line in part.levels[0])
+    assert digest._premises({"changes": [], "reviews": []}) is None
+    (store / "nodes" / "work.yaml").write_text("- {id: wi-now, type: [unclosed\n", encoding="utf-8")
+    assert digest.premise_rows(store, digest.Window("2026-05-28", "2026-06-04")) == {"changes": [], "reviews": []}   # an unreadable store: empty, no crash
