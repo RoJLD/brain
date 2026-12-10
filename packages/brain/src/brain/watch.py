@@ -940,12 +940,14 @@ def apply(store: Path, project: str, today: str = "") -> list[dict]:
 # --- reading ---------------------------------------------------------------------------------------------------------
 
 def history(project: str, *, signal: str = "", since: str = "", limit: int = 50) -> dict:
-    """The history's entries, newest first, each with its matches: {path, version, entries: [...], runs: [...]}."""
+    """The history's entries, newest first, each with its matches and its rubric scores: {path, version, entries:
+    [...], runs: [...]}."""
     path = db_path(project)
     con = connect(path, write=False)
     doc = {"path": str(path), "version": 0, "entries": [], "runs": []}
     if con is None:
         return doc
+    tables = _tables(con)
     try:
         doc["version"] = con.execute("PRAGMA user_version").fetchone()[0]
         q, args = "SELECT * FROM entries", []
@@ -963,6 +965,9 @@ def history(project: str, *, signal: str = "", since: str = "", limit: int = 50)
             e["matches"] = [dict(m) for m in con.execute(
                 "SELECT signal, node, action, why, matched, applied, outcome FROM matches WHERE entry = ? "
                 "ORDER BY signal, node", (r["id"],))]
+            e["scores"] = [dict(s) for s in con.execute(
+                "SELECT signal, score, why, model, topic, kept FROM scores WHERE entry = ? ORDER BY signal",
+                (r["id"],))] if "scores" in tables else []
             doc["entries"].append(e)
         doc["runs"] = [dict(r) for r in con.execute("SELECT signal, at, status, new, seen FROM runs ORDER BY signal")]
     finally:
@@ -1008,6 +1013,9 @@ def render_history(doc: dict) -> list[str]:
     out = []
     for e in doc["entries"]:
         out.append(f"{(e['published'] or e['fetched'])[:10]}  {e['title']}  <{e['url']}>  ({e['signal']})")
+        for s in e.get("scores") or []:
+            kept = "kept" if s["kept"] else "not kept"
+            out.append(f"    {s['signal']} scored {s['score']}/10 by {s['model']}, {kept}: {s['why']}")
         for m in e["matches"]:
             out.append(f"    -> {m['node']} [{m['action']}] {m['why']}: {m['outcome'] or 'recorded'}")
     return out

@@ -88,3 +88,20 @@ def test_a_long_node_shows_five_entries_then_points_to_the_list(tmp_path, monkey
     section = text.split("## Technology watch")[1].split("\n## ")[0]
     assert section.count("  - 2026-") == digest.WATCH_SHOWN and "  - and 2 more (`brain watch list`)" in section
     assert section.index("Post x4") < section.index("Post x1")   # newest first
+
+
+def test_a_sqlite_error_in_the_history_is_said_not_fatal(tmp_path, monkeypatch, store):
+    import sqlite3
+    p = _project(tmp_path, monkeypatch, store)
+    _history("demo")
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(watch, "window", locked)
+    text = digest.build(p, offline=True, today=TODAY, now=NOW, budget=0)
+    assert "The watch history could not be read: database is locked" in text
+
+
+def test_a_third_party_title_formats_nothing_in_the_digest():
+    assert digest._plain("# `rm -rf` <script> is   out") == "'rm -rf' ‹script› is out"
+    assert digest._plain("- a list mark") == "a list mark"

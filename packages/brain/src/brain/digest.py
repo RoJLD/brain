@@ -332,10 +332,12 @@ def gather(project: projects.Project, since: str = "last-week", until: str = "to
 def watch_rows(project: projects.Project, w: Window) -> dict:
     """The technology watch's entries of the window (brain.watch.window); {} when the project has no history or it
     cannot be read."""
+    import sqlite3
+
     from . import watch
     try:
         return watch.window(project.name, w.since, w.until)
-    except (watch.WatchError, OSError, ValueError) as exc:   # a history this engine cannot read: said, not fatal
+    except (watch.WatchError, OSError, ValueError, sqlite3.Error) as exc:   # said, not fatal (a lock, a damaged file)
         return {"error": " ".join(str(exc).split())[:200]}
 
 
@@ -559,6 +561,13 @@ def _sessions(rows: list[dict]) -> Part | None:
 WATCH_SHOWN = 5   # entries per node at the full level
 
 
+def _plain(text: str) -> str:
+    """A third party's title as plain text in the digest's Markdown: backticks, angle brackets and a leading # or
+    list mark folded, so it formats nothing."""
+    t = " ".join(str(text).split()).replace("`", "'").replace("<", "‹").replace(">", "›")
+    return re.sub(r"^[#>*+-]+\s*", "", t)
+
+
 def _watch(d: dict | None) -> Part | None:
     """The technology watch's section: per watched node its entries (newest first, WATCH_SHOWN at most), then one
     line per node, then a count that points to brain watch list."""
@@ -572,12 +581,12 @@ def _watch(d: dict | None) -> Part | None:
     full, one = [], []
     for n in nodes:
         es = n["entries"]
-        one.append(resume._row(f"- {n['node']} ({len(es)})", es[0]["title"]))
+        one.append(resume._row(f"- {n['node']} ({len(es)})", _plain(es[0]["title"])))
         full.append(f"- {n['node']} ({_plural(len(es), 'entry')})")
         for e in es[:WATCH_SHOWN]:
             day = (e["published"] or e["fetched"])[:10]
             act = e["action"] + (f": {e['outcome']}" if e["outcome"] else "")
-            full += _detail(f"{day} {e['title']} <{e['url']}> [{act}]", "  - ")
+            full += _detail(f"{day} {_plain(e['title'])} <{e['url']}> [{act}]", "  - ")
         if len(es) > WATCH_SHOWN:
             full.append(f"  - and {len(es) - WATCH_SHOWN} more (`brain watch list`)")
     tail = [f"{waiting} fetched, not matched yet: `brain watch match`."] if waiting else []

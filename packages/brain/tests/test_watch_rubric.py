@@ -193,3 +193,12 @@ def test_rubric_props_are_read_and_bounded(lab):
         (6, 2, "qwen3:latest")
     assert (sig["watch-lib"]["rubric"], sig["watch-lib"]["threshold"], sig["watch-lib"]["quota"]) == ("", 6, 10)
     assert watch._int("99", 6, 0, 10) == 10 and watch._int("x", 6, 0, 10) == 6
+
+
+def test_list_shows_each_score_and_whether_it_was_kept(lab, capsys):
+    assert brain("watch", "score") == 0
+    capsys.readouterr()
+    assert brain("watch", "list", "--signal", "watch-broad") == 0
+    out = capsys.readouterr().out
+    assert "watch-broad scored 9/10 by qwen3:latest, kept: about a" in out
+    assert "watch-broad scored 1/10 by qwen3:latest, not kept: about startup" in out
