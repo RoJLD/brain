@@ -9,7 +9,9 @@ section: Changes
   (`usage.py` 986 -> 939 lines). `brain record backfill`'s `run` 65 -> 8 (a run's state and its steps), every
   function of `brain.backfill` at 12 or under. The behaviour is unchanged: the ledger rows of 930 sessions, and the
   phase and programs of every tool call they hold, are byte-identical before and after; so is every AR and SR
-  `brain record backfill --update` would write from them (`wi-brain-engine-debt`, batch 10).
+  `brain record backfill --update` would write from them (11,342 ARs, run back to back with git's lookups given the
+  time they need), but for a session live during the runs, whose three actions its hooks recorded in between
+  (`wi-brain-engine-debt`, batch 10).
 - Tests no longer fail under a loaded machine (the suite under `-n 8`): the code index's stand-in server is given a
   deadline it meets when it answers (`test_cbm`), guard.sh's pre-filter a deadline against a hang rather than a
   measure (`test_no_agent_decrypt`, `test_guards`), the new brain's harness its own pytest (none of the running
