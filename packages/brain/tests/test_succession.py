@@ -29,6 +29,22 @@ def test_write_puts_the_sessions_own_id_first_and_the_guard_reads_it(lab, monkey
     assert passes(call(lab, G, True))   # the guard takes it
 
 
+def test_a_note_stamped_a_hair_after_now_is_read_one_far_ahead_is_not(lab, brain_home):
+    """Windows before Python 3.13: time.time() reads a coarser clock than the file's mtime, so a note written a moment
+    ago may look a few microseconds ahead (an archive gate that missed it, CI on 3.10 and 3.12). Within
+    CLOCK_SKEW_S it is now; a note stamped hours ahead is still not read."""
+    import time
+    d = brain_home / "handover"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "coordinator-2026-12-08-f.md"
+    f.write_text(f"From {F} (coordinator-f), 2026-12-08 10:00 UTC\n", encoding="utf-8")
+    now = time.time()
+    os.utime(f, (now + 0.01, now + 0.01))
+    assert guards.handover_note(F, now) == f
+    os.utime(f, (now + 3600, now + 3600))
+    assert guards.handover_note(F, now) is None
+
+
 def test_write_needs_an_app_id(lab, monkeypatch, capsys):
     monkeypatch.delenv(sessions.HOST_ENV, raising=False)
     with pytest.raises(succession.SuccessionError, match="no app id"):

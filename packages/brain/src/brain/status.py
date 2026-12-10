@@ -245,7 +245,8 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
         found = alerts.of_project(p, stacks_rows=rows("stacks"), index_rows=rows("code_index"),
                                   audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None,
                                   sched=sched, watched=watched, checkout_rows=rows("checkouts"),
-                                  last_open=(last.get(p.name) or {}).get("open"), branch_rows=rows("branches"))
+                                  last_open=(last.get(p.name) or {}).get("open"), branch_rows=rows("branches"),
+                                  premise_rows=rows("premises"))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))
