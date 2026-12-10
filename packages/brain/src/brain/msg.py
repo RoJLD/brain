@@ -463,6 +463,24 @@ def payload(rec: dict) -> bytes:
                       separators=(",", ":")).encode("utf-8")
 
 
+def _owner_only(path: str) -> None:
+    """The temporary key file readable by its owner alone: Windows' OpenSSH refuses a private key whose ACL lets
+    anyone else in (« UNPROTECTED PRIVATE KEY FILE »), and a file made under the user's folders inherits its parent's
+    entries. icacls drops the inherited entries and grants the current user alone; POSIX: mkstemp's 0600 already."""
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+        return
+    user = os.environ.get("USERNAME", "")
+    domain = os.environ.get("USERDOMAIN", "")
+    who = f"{domain}\\{user}" if domain and user else user
+    if not who:
+        raise MsgError("the signing key's temporary file cannot be restricted to its owner (no USERNAME)", 2)
+    r = subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", f"{who}:F"], capture_output=True, timeout=30,
+                       stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0:
+        raise MsgError(f"icacls could not restrict the signing key's temporary file (exit {r.returncode})", 2)
+
+
 def sign(rec: dict, machine_name: str) -> dict:
     """The ``sig`` of a line: ssh-keygen -Y sign (namespace brain-msg) with this machine's signing key, read from the
     keystore into a private temporary file removed at once. MsgError without the key."""
@@ -477,6 +495,7 @@ def sign(rec: dict, machine_name: str) -> dict:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(base64.b64decode(value))
+        _owner_only(name)
         r = subprocess.run([exe, "-Y", "sign", "-f", name, "-n", SIG_NAMESPACE], input=payload(rec),
                            capture_output=True, timeout=60)
     finally:

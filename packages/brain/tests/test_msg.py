@@ -640,3 +640,19 @@ def test_brain_stream_json_before_its_subcommand_is_json(fleet):
         code, out, err = _cli("--root", str(fleet.root), "stream", "--json", "status")
     assert code == 0, err
     assert json.loads(out)["machine"] == "alpha"
+
+
+WINDOWS_OPENSSH = Path(r"C:\Windows\System32\OpenSSH\ssh-keygen.exe")
+
+
+@pytest.mark.skipif(not WINDOWS_OPENSSH.is_file(), reason="Windows' own OpenSSH is not installed here")
+def test_windows_openssh_signs_with_the_key_file_restricted_to_its_owner(fleet, monkeypatch):
+    """Windows' OpenSSH refuses a private key file other users may read (« UNPROTECTED PRIVATE KEY FILE »): the
+    temporary key file is restricted to its owner, so signing works with it, not only with Git's ssh-keygen."""
+    from brain import sshsig
+    monkeypatch.setattr(sshsig, "tool", lambda: str(WINDOWS_OPENSSH))
+    fleet.key("alpha")
+    with fleet.on("alpha"):
+        rec = msg.build(msg.me(), to=[{"kind": "all"}], kind="note", subject="windows", cfg_data=fleet.config)
+        assert msg.verify(rec, "alpha", msg.declared_keys(fleet.config)[0]) == ("verified", "")
+        assert list((fleet.tmp / "home-alpha" / "stream" / "tmp").iterdir()) == []
