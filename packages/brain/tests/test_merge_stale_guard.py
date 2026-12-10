@@ -312,6 +312,9 @@ def test_out_of_time_for_the_fetch_the_check_reads_the_base_as_last_fetched(two,
     reason = _push(ours)
     assert fetches == [] and "lost 1 line(s)" in reason
     assert "(no git fetch: the push guard's deadline left no time for it; origin/main as last fetched)" in reason
+    steps = []
+    monkeypatch.setattr(guards.selftime, "step", lambda name, seconds: steps.append(name))
     monkeypatch.setattr(guards._local, "clock", _Clock(25.0), raising=False)
     _push(ours)
     assert len(fetches) == 1 and 16 < fetches[0] <= 17
+    assert steps == [mergecheck.FETCH_STEP] == ["merges:fetch"]   # its own step of the exec event (brain perf)

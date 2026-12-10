@@ -333,6 +333,7 @@ def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[l
 
 
 FETCH_TIMEOUT = 20   # seconds the push guard gives git fetch; past it, the base as last fetched
+FETCH_STEP = "merges:fetch"   # the fetch's own step of the push guard's exec event (brain perf --categories)
 
 
 def merged_base(repo: Path, base_sha: str, head: str, pushed: str = "") -> tuple[str, str]:
@@ -366,7 +367,7 @@ def _fetch(repo: Path, base: str, timeout: float = FETCH_TIMEOUT) -> str:
 
 def _fetch_base(repo: Path, base: str, timeout: float) -> str:
     """The base fetched again within ``timeout`` seconds (none: no fetch); '' when done, else why not, for the
-    refusal's note. Its time is the exec event's step merges:fetch (brain perf)."""
+    refusal's note. Its time is the exec event's step FETCH_STEP."""
     from . import selftime
     t0 = time.perf_counter()
     try:
@@ -375,7 +376,7 @@ def _fetch_base(repo: Path, base: str, timeout: float) -> str:
         err = _fetch(repo, base, timeout)
         return f"git fetch failed: {err}" if err else ""
     finally:
-        selftime.step("merges:fetch", time.perf_counter() - t0)
+        selftime.step(FETCH_STEP, time.perf_counter() - t0)
 
 
 def _changed(repo: Path, a: str, b: str) -> set[str]:
