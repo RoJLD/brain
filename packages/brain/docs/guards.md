@@ -163,6 +163,14 @@ guard `floor`:
   (`brain.claims`; the README, « Claims »). A bare `claims/x` counts: git resolves it to `refs/claims/x` before a
   branch of that name. A push that breaks `main` or `force` and `claims` at once is one check, `main+claims` or
   `force+claims`: lifting one of them never lets the other through (`refs/*:refs/*` writes main too);
+- `machines` (wi-brain-floor-machine-branches; the seat stream, [messages.md](messages.md#the-stream)): a `git push`
+  that writes a machine's seat-stream branch `machines/<machine>`: a refspec's destination (`x:machines/box2`,
+  `x:refs/heads/machines/box2`), a deletion (`:machines/box2`, `--delete machines/box2`), `HEAD`, `@` or no refspec on
+  a branch of that name, a pattern whose destination covers one (`refs/heads/*`, `refs/*`), and a `gh api` write of a
+  `git/refs/heads/machines` ref. Only `brain msg` and `brain stream` write there, each machine its own branch, from
+  their private repo under `<BRAIN_HOME>/stream` (a push no session types, so the floor never sees it). A line on a
+  machine's branch is still signed and checked at read; this closes the hand-typed path around that check. A push
+  that breaks several checks at once is one check joining them (`main+machines`, `force+claims+machines`);
 - `config`: what would lift the floor: an edit or a shell write of the config.json the guard reads, or of the pointer
   that finds it (`<BRAIN_HOME>/personal.json`), and a variable that chooses that file (`BRAIN_CONFIG`,
   `CLAUDE_BRAIN_DIR`, `BRAIN_PERSONAL`, `BRAIN_HOME`) set for later sessions (`setx`, the registry, Claude Code's
@@ -171,7 +179,7 @@ guard `floor`:
 
 The third line of the floor, no secret in a commit, is the secrets guard's already. They run under config.json
 `floor.refuse: true` (off by default: refusals 0.5.1 adds) or `floor.only: true`; `BRAIN_GUARD_ALLOW=floor` (or
-`floor:main`, `floor:force`, `floor:claims`, `floor:config`) lifts them, the owner's. git is asked only what a push needs: the branch
+`floor:main`, `floor:force`, `floor:claims`, `floor:machines`, `floor:config`) lifts them, the owner's. git is asked only what a push needs: the branch
 checked out for `HEAD`, `@` or no refspec, the configuration for no refspec; config.json is read once per call.
 
 **Where the floor is read** (`brain.floor.effective`, review rounds 6 and 7): with no lock, from config.json (a file
