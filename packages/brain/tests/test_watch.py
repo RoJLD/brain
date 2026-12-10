@@ -50,7 +50,7 @@ SIGNALS = """\
    props: {source: rss, feed: 'https://peps.python.org/peps.rss', query: '"C API"', action: propose-item}}
 - {id: watch-arxiv-dl, type: WatchSignal, status: active, title: Digital libraries,
    props: {source: rss, feed: 'https://rss.arxiv.org/rss/cs.DL', authors: 'Eve Fixture', action: library-record}}
-- {id: watch-hf, type: WatchSignal, status: active, title: A model family, props: {source: huggingface, query: x}}
+- {id: watch-hf, type: WatchSignal, status: active, title: A model family, props: {source: huggingface, repo: google/gemma-3-1b-it}}
 - {id: watch-old, type: WatchSignal, status: retired, title: Retired, props: {source: rss, feed: 'https://a.example'}}
 """
 EDGES = """\
@@ -58,7 +58,9 @@ EDGES = """\
 - {from: tech-cli-lib, to: watch-click-atom, type: watched_by}
 - {from: rq-async-c-api, to: watch-peps, type: watched_by}
 """
+HF_MODEL = (FIX / "hf-model.json").read_bytes()
 FEEDS = {"https://github.com/pallets/click/releases.atom": ATOM, "https://peps.python.org/peps.rss": PEPS,
+         "https://huggingface.co/api/models/google/gemma-3-1b-it": HF_MODEL,
          "https://rss.arxiv.org/rss/cs.DL": ARXIV}
 
 
@@ -104,6 +106,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "_open", opener)
     monkeypatch.setattr(watch.fetch_releases, "__defaults__", (gh,))
     monkeypatch.setattr(watch.fetch_feed, "__defaults__", ("", "", opener))
+    monkeypatch.setattr(watch.fetch_json, "__defaults__", ("", "", opener))
     monkeypatch.chdir(roots["lab"][0])
     return roots, calls
 
@@ -167,14 +170,14 @@ def test_fetch_stores_each_signal_once_deduplicated_and_skips_the_others(lab, ca
     assert brain("watch", "fetch", "--json") == 0
     rows = {r["signal"]: r for r in _rows(capsys.readouterr().out)}
     assert set(rows) == {"watch-arxiv-dl", "watch-click-atom", "watch-click-releases", "watch-hf", "watch-peps"}
-    assert rows["watch-hf"]["status"] == "skipped" and "Hugging Face" in rows["watch-hf"]["line"]
+    assert rows["watch-hf"]["new"] == 1   # the model at its current revision
     assert rows["watch-arxiv-dl"]["new"] == 2 and rows["watch-peps"]["new"] == 2
     # the Atom feed and gh api name the same two releases: whichever comes first stores them, the other sees them
     assert rows["watch-click-atom"]["new"] + rows["watch-click-releases"]["new"] == 2
     assert rows["watch-click-atom"]["seen"] + rows["watch-click-releases"]["seen"] == 2
     assert calls["gh"][0][-1] == "repos/pallets/click/releases?per_page=30"
     con = sqlite3.connect(watch.db_path("lab"))
-    assert con.execute("SELECT count(*) FROM entries").fetchone()[0] == 6
+    assert con.execute("SELECT count(*) FROM entries").fetchone()[0] == 7
     assert con.execute("PRAGMA user_version").fetchone()[0] == watch.VERSION
     assert con.execute("SELECT arxiv FROM entries WHERE arxiv IS NOT NULL ORDER BY arxiv").fetchall() == \
         [("2612.11746",), ("2612.11795",)]
@@ -458,7 +461,8 @@ def test_a_summary_citing_a_paper_is_not_that_paper(lab):
                                       ("https://github.com/pallets/click.js", False),
                                       ("https://example.org/notes", False)])
 def test_a_repo_is_named_whole_never_as_a_prefix(url, hit):
-    sig = {"id": "watch-r", "repo": "pallets/click", "terms": [], "authors": []}
+    sig = {"id": "watch-r", "source": "github-releases", "repo": "pallets/click", "query": "", "terms": [],
+           "authors": []}
     entry = {"signal": "watch-other", "signals": {"watch-other"}, "title": "t", "summary": "", "url": url,
              "author": ""}
     assert bool(watch.why(sig, entry)) is hit

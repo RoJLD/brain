@@ -1,0 +1,16 @@
+{
+ "_id": "67ced65c9b9a3df71008da90",
+ "id": "google/gemma-3-1b-it",
+ "modelId": "google/gemma-3-1b-it",
+ "author": "google",
+ "sha": "dcc83ea841ab6100d6b47a070329e1ba4cf78752",
+ "lastModified": "2025-04-04T13:12:40.000Z",
+ "createdAt": "2025-03-10T12:09:00.000Z",
+ "private": false,
+ "gated": "manual",
+ "disabled": false,
+ "pipeline_tag": "text-generation",
+ "library_name": "transformers",
+ "downloads": 198081,
+ "likes": 1423
+}

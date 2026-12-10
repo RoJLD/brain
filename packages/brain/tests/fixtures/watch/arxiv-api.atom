@@ -1,0 +1,64 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/zcGn0LkwYEfyMDBuReUYFUIyHbU</id>
+  <title>arXiv Query: search_query=cat:cs.DL&amp;id_list=&amp;start=0&amp;max_results=2</title>
+  <updated>2026-12-10T10:41:26Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=cat:cs.DL&amp;start=0&amp;max_results=2&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <opensearch:totalResults>6550</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2612.13588v1</id>
+    <title>PosterSentry: A Lightweight Multimodal Classifier for Detecting Scientific Posters in Open Repositories</title>
+    <updated>2026-12-08T17:47:46Z</updated>
+    <link href="https://arxiv.org/abs/2612.13588v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.13588v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Open repositories host thousands of records that depositors label as posters, but many are abstracts, papers, or other documents. This degrades pipelines that treat them as posters. We encountered this problem while building Posters.science, the largest registry of FAIR (Findable, Accessible, Intero</summary>
+    <category term="cs.DL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-08T17:47:46Z</published>
+    <arxiv:primary_category term="cs.DL"/>
+    <author>
+      <name>Ada Example</name>
+    </author>
+    <author>
+      <name>Bo Sample</name>
+    </author>
+    <author>
+      <name>Cy Placeholder</name>
+    </author>
+    <author>
+      <name>Di Demo</name>
+    </author>
+    <author>
+      <name>Eve Fixture</name>
+    </author>
+    <author>
+      <name>Fay Mock</name>
+    </author>
+    <author>
+      <name>Gus Stub</name>
+    </author>
+    <author>
+      <name>Hal Dummy</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.13497v2</id>
+    <title>Detection of AI-generated text in titles and abstracts of fifteen rheumatology journals (2021-2026)</title>
+    <updated>2026-12-09T15:51:42Z</updated>
+    <link href="https://arxiv.org/abs/2612.13497v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.13497v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>To estimate the annual proportion of abstracts classified as containing AI-generated text in rheumatology journals from 2021 to 2026, and to compare first-, second- and third-quartile journals. We analyzed a stratified random sample of 3,150 English abstracts of at least 150 words, of any publicatio</summary>
+    <category term="cs.DL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-08T16:56:09Z</published>
+    <arxiv:comment>16 pages, 2 figures, 2 tables; supplementary material (3 tables, 1 figure) included. Data and code: https://doi.org/10.5281/zenodo.24973430</arxiv:comment>
+    <arxiv:primary_category term="cs.DL"/>
+    <author>
+      <name>Ada Example</name>
+    </author>
+    <author>
+      <name>Bo Sample</name>
+    </author>
+  </entry>
+</feed>
