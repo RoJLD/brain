@@ -406,7 +406,24 @@ def _graph_views(args, root: Path, store: Path) -> int:
             return 1
         print(f"settings graph: {n} node(s), {e} edge(s)"
               + (f", {moved} edge end(s) moved to a renamed key's id" if moved else ""))
+    _evaluate_premises(args, root, store)
     return 0
+
+
+def _evaluate_premises(args, root: Path, store: Path) -> None:
+    """The premises evaluated once the Settings are fresh (brain.premiseeval): the checkable Assumptions' status
+    changes recorded and the met triggers filed as revisit DDRs, then the records' graph written again when it
+    filed one. What fails is said, never a failure of the sync."""
+    from .. import premiseeval
+    try:
+        lines, filed = premiseeval.sync(store, root, _project(args, root).name, getattr(args, "offline", False))
+    except (OSError, ValueError, graph.GraphError, decisions.QueueError, SystemExit) as exc:   # records.write exits
+        print(f"brain: premises not evaluated: {exc}", file=sys.stderr)
+        return
+    for line in lines:
+        print(line)
+    if filed and _records_view(root, store):
+        records.write_graph(root, store)
 
 
 def _sync_views(args, project: projects.Project, root: Path, store: Path, layout: list[str], ddrs: bool,

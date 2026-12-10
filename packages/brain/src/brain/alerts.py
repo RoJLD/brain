@@ -43,6 +43,11 @@ through the notification channels (brain.notify) per level. Every source is read
              ``branches:<repo>``, naming the oldest with their last commit and their PR (one gh call per such
              repo); git's refs as last fetched, no network otherwise. A repo several projects span is carried by the
              project whose root it is, else the first of the run, as a checkout is. Probed where the checkouts are, never with ``--quick``.
+  premise    what ``brain sync`` would write and has not (brain.premiseeval, wi-brain-premise-evaluator): a checkable
+             Assumption whose check now says another status (key ``premise:<id>``) and a met premise trigger not
+             filed yet as a revisit DDR (key ``premise:<trigger key>``): info (TG-3: a decision goes to the queue,
+             never a wake-up; ``levels: {premise: ...}`` otherwise). Read offline, nothing written; never with
+             ``--quick``.
 
 A task alerts after MISSED (2) missed passes (the owner, 2026-10-30: a 15-minute task after 30 minutes), its own
 ``missed:`` otherwise: a pass is missed when no run started within the cadence plus a grace (a tenth of it, 1 to 15
@@ -99,7 +104,7 @@ ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS
 MONTHS = 2            # the event files read: this month's and the one before
 SHOWN = 3             # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
-           "checkout", "branch")
+           "checkout", "branch", "premise")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
 CHECKOUT_SHOWN = 3        # the files a dirty checkout's alert names
 MASTER_HOURS = 6      # a master the session tree does not know: its watch state written this recently is a live one's
@@ -1078,6 +1083,19 @@ def branch_alerts(cfg: Config, rows) -> list[Alert]:
     return out
 
 
+def premise_rows(p: projects.Project) -> list[dict]:
+    """What a sync of ``p``'s stores would record or file (brain.premiseeval.alert_rows), read offline."""
+    from . import premiseeval
+    return premiseeval.alert_rows(projects.stores_of(p), p.root, p.name)
+
+
+def premise_alerts(cfg: Config, rows) -> list[Alert]:
+    """A status to record or a met trigger to file: info (``levels: {premise: ...}``). ``rows``: :func:`premise_rows`,
+    None when not probed."""
+    return [Alert(cfg.project, r["key"], cfg.levels.get("premise") or "info", "premise", r["subject"], r["message"])
+            for r in rows or [] if isinstance(r, dict) and r.get("key")]
+
+
 # --- one project ---
 
 def _sorted(alerts: list[Alert]) -> list[Alert]:
@@ -1086,7 +1104,7 @@ def _sorted(alerts: list[Alert]) -> list[Alert]:
 
 def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                watched: set[str] | None = None, now: datetime | None = None, probe_rows=None,
-               checkout_rows=None, last_open: dict | None = None, branch_rows=None) -> list[Alert]:
+               checkout_rows=None, last_open: dict | None = None, branch_rows=None, premise_rows=None) -> list[Alert]:
     """The open alerts of ``p`` from what was measured (brain.status's stacks, code index, audit and main checkout
     rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when not read) and, for the brain's
     own project, the dependency probes' rows (None: their last run, brain.depprobes.last). ``last_open``: the
@@ -1103,6 +1121,7 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
     out += file_alerts(cfg, p.root, now)
     out += checkout_alerts(cfg, checkout_rows, last_open=last_open)
     out += branch_alerts(cfg, branch_rows)
+    out += premise_alerts(cfg, premise_rows)
     if carries_engine(p):
         out += engine_alerts(cfg, now)
         out += hook_timeout_alerts(cfg, now)
@@ -1145,7 +1164,8 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     for p in projs:
         d = {"project": p.name, "found": p.root.is_dir()}
         if d["found"]:
-            measured = {} if quick else {"audit": status.audit_of(p), **status.probed(p, stack_reg, index, scope)}
+            measured = {} if quick else {"audit": status.audit_of(p), **status.probed(p, stack_reg, index, scope),
+                                         "premises": premise_rows(p)}
             d.update(status.alerts_of(p, measured, stack_reg, sched, last))
         out.append(d)
     return {"projects": out, "quick": quick}
