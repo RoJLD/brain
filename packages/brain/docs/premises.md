@@ -190,8 +190,11 @@ broken.
 - **A met trigger, as a revisit question in the decision queue**: a DDR `ddr-<day>-revisit-<key>-<source>` (brain
   decision's own writer; options « Review it » (recommended), « Reconsider: THEN » when the edge names its `then`,
   « Keep it as it is »), never a change of the decision. Each trigger is filed once: `<key>` hashes the edge's type,
-  ends, `when` and `holds`, and a DDR of that key in any state, archived included, keeps it from being filed again;
-  a new edge is a new key. The records' graph is written again after a sync files one.
+  ends, `when` and `holds`, and a DDR of that key in any state, archived included, in the checkout or on the default
+  branch as git last fetched it (`origin/HEAD`, no network), keeps it from being filed again; a new edge is a new
+  key. Two branches that file the same trigger before either merges still write two DDRs: archive the second
+  (`brain decision ack ID --applied "duplicate of ID"`). The records' graph and the queue view are written again after
+  a sync or `--write` files one.
 
 **A trigger** is read on an edge whose source is still in force (not superseded, retired, dropped, archived, done or
 reached):

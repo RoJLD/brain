@@ -112,7 +112,14 @@ def cmd_premise(args, root: Path) -> int:
 def _premise_eval(args, root: Path, store: Path) -> int:
     """``brain decision premise eval``: the checks and the triggers read now (brain.premiseeval); --write records and
     files what a sync would."""
+    from datetime import date as _date
+
     from .. import premiseeval
+    try:
+        _date.fromisoformat(args.today or "2000-01-01")
+    except ValueError:
+        print(f"brain: --today {args.today!r}: YYYY-MM-DD", file=sys.stderr)
+        return 1
     project = _project(args, root).name
     doc = premiseeval.report(store, root, project, args.today or "", offline=args.offline, node=args.node or "")
     try:
@@ -120,6 +127,11 @@ def _premise_eval(args, root: Path, store: Path) -> int:
     except (graph.GraphError, decisions.QueueError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
+    if wrote and wrote["filed"]:   # the records' graph and the queue view follow, as brain sync writes them
+        if "DDR" in (graph.load_schema(store).get("node_types") or []):
+            records.write_graph(root, store)
+        here = _project(args, root)
+        decisions.write_view(root, here.shares_root_with or here.name)   # no line: --json prints one document
     _print_json(doc) if args.json else print("\n".join(premiseeval.render(doc, wrote)))
     return 0
 

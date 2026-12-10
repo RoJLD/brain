@@ -229,6 +229,33 @@ def test_a_met_trigger_is_filed_once_as_a_revisit_ddr(lab):
     assert premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", "2026-06-11"))["filed"] == []
 
 
+def test_a_trigger_the_default_branch_filed_is_not_filed_again(lab):
+    root, store = lab
+    git_init(root)
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done", "then": "A::B"})
+    filed = premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", "2026-06-01"))["filed"]
+    _, ddr = decisions.find(root, filed[0], exact=True)
+    assert [o["label"] for o in ddr["options"]][1] == "Reconsider: A:B"   # a '::' in then never splits the option
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "filed on another branch, merged")
+    run_git(root, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+    (root / "records" / "ddr" / f"{filed[0]}.yaml").unlink()   # a branch cut before that merge: not in its tree
+    later = premiseeval.report(store, root, "lab", "2026-06-09")
+    assert [t["filed"] for t in later["triggers"]] == filed and premiseeval.to_file(later) == []
+
+
+def test_eval_refuses_a_malformed_day_and_its_write_keeps_the_views_fresh(lab, capsys):
+    root, store = lab
+    assert brain("decision", "premise", "eval", "--today", "2026-6-1") == 1
+    assert "YYYY-MM-DD" in capsys.readouterr().err
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    assert brain("decision", "premise", "eval", "--write", "--json", "--today", "2026-06-01") == 0
+    json.loads(capsys.readouterr().out)   # one JSON document, no view line in it
+    filed = next((root / "records" / "ddr").glob("*-revisit-*.yaml")).stem
+    assert filed in (store / "nodes" / "_generated_records.yaml").read_text(encoding="utf-8")
+    assert filed in (root / decisions.VIEW).read_text(encoding="utf-8")
+
+
 def test_a_broken_assumption_reopens_what_rests_on_it(lab):
     root, store = lab
     nid = assume(store, "now-open", "v1:node wi-now in todo")
@@ -401,3 +428,5 @@ def test_the_digest_lists_the_changes_and_the_reviews_due(lab):
     assert part.key == "premises" and "1 status change(s), 1 review(s) due" in part.title
     assert any(nid in line for line in part.levels[0])
     assert digest._premises({"changes": [], "reviews": []}) is None
+    (store / "nodes" / "work.yaml").write_text("- {id: wi-now, type: [unclosed\n", encoding="utf-8")
+    assert digest.premise_rows(store, digest.Window("2026-05-28", "2026-06-04")) == {"changes": [], "reviews": []}   # an unreadable store: empty, no crash

@@ -474,13 +474,20 @@ def triggers(ctx: Ctx, statuses: dict[str, str], only: str = "") -> list[dict]:
 
 
 def filed_keys(root: Path) -> dict[str, str]:
-    """{trigger key: the DDR that filed it}, in any state."""
+    """{trigger key: the DDR that filed it}, in any state: the checkout's records, then the default branch's as git
+    last fetched them (``origin/HEAD``; no network), so a branch cut before another one's revisit DDR merged does not
+    file it again. Two branches that file the same trigger before either merges still write two DDRs: the second is
+    archived by hand (docs/premises.md)."""
+    from . import actions
     d = Path(root) / "records" / "ddr"
-    out = {}
-    for f in sorted(d.glob("*.yaml")) if d.is_dir() else []:
-        m = _FILED_RE.match(f.stem)
+    names = [f.stem for f in sorted(d.glob("*.yaml"))] if d.is_dir() else []
+    listed = actions.git(root, "ls-tree", "--name-only", "origin/HEAD", "records/ddr/", timeout=10)
+    names += [Path(line).stem for line in listed.splitlines() if line.endswith(".yaml")]
+    out: dict[str, str] = {}
+    for name in names:
+        m = _FILED_RE.match(name)
         if m:
-            out.setdefault(m.group(1), f.stem)
+            out.setdefault(m.group(1), name)
     return out
 
 
@@ -591,16 +598,17 @@ def _say(t: dict) -> str:
 
 
 def file(root: Path, t: dict, project: str, today: str, at: str = "") -> str:
-    """A met trigger as a revisit DDR in the decision queue: its id."""
+    """A met trigger as a revisit DDR in the decision queue: its id (``ddr-<day asked>-revisit-<key>-<source>``)."""
     from . import actions, decisions
     src = t["from"]
     options = [f"Review it:: a session reads {src} again and records what it decides: a new ADR, a reversal, or a "
                "line that it stands"]
     if t["then"]:
-        options.append(f"Reconsider: {t['then'][:80]}:: the option the premise named, put to a decision")
+        then = " ".join(t["then"].replace("::", ":").split())[:80]
+        options.append(f"Reconsider: {then}:: the option the premise named, put to a decision")
     options.append("Keep it as it is:: nothing changes; this trigger is not filed again (a new premise edge is)")
     title = f"Revisit {src}: {_say(t)}"
-    ddr, path = decisions.ask(
+    ddr, _ = decisions.ask(
         root, title=title[:200], at=at or f"{today}T00:00:00Z", slug=f"revisit-{t['key']}-{actions.slug(src, 30)}",
         question=f"{src} {_say(t)}, and that is now so: {t['evidence']}. Look at the decision again?",
         context=f"Filed by the premise evaluator (brain decision premise eval) on {today}: {t['type']} {src} -> "
@@ -628,10 +636,11 @@ def sync(store: Path, root: Path, project: str, offline: bool = False) -> tuple[
     """brain sync's step: evaluated, then the changes written (lines to print, DDRs filed)."""
     if not (store / "schema.yaml").is_file() or not premises.supported(store):
         return [], []
-    doc = report(store, root, project, offline=offline)
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    doc = report(store, root, project, at[:10], offline=offline)   # the day of the stamps, UTC
     if not doc["assumptions"] and not doc["triggers"]:
         return [], []
-    done = write(store, root, project, doc, at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    done = write(store, root, project, doc, at=at)
     c = doc["counts"]
     line = (f"premises: {c['assumptions']} checkable assumption(s), {len(done['changed'])} status change(s); "
             f"{c['triggers']} trigger(s), {c['met']} met, {len(done['filed'])} filed as revisit DDR(s)")

@@ -359,10 +359,12 @@ def revisits(project: projects.Project, store: Path | None, w: Window) -> list[d
 def premise_rows(store: Path | None, w: Window) -> dict:
     """The Assumptions' status changes of the window and the judgement reviews due by its end (brain.premiseeval);
     empty lists when it cannot be read."""
+    import yaml
+
     from . import premiseeval
     try:
         return premiseeval.digest_rows(store, w.since, w.until)
-    except (OSError, ValueError, graph.GraphError):
+    except (OSError, ValueError, graph.GraphError, yaml.YAMLError):   # a store that cannot be read: said elsewhere
         return {"changes": [], "reviews": []}
 
 
