@@ -26,7 +26,7 @@ from pathlib import Path
 KINDS = ("ddr", "sr", "ar")
 SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
                      "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
-                     "workspace", "sample", "brain-api")  # event: the
+                     "workspace", "sample", "brain-api", "msg")  # msg: a brain.msg/v1 line (brain.msg); event: the
 # execution-time ledger and the ops error events (brain.timing); config: a personal brain's config.json
 # (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
 # a standards catalog (brain.standards); modules: an entry of a store's modules.yaml (brain.modules, brain.modulemap);
