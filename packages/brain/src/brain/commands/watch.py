@@ -19,8 +19,8 @@ USAGE_ORDER = 333   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain watch [signals] [--json]   the store's WatchSignal nodes: source, what they read, action, who watches them,
                  their last fetch
-  brain watch fetch [--signal S]... [--force] [--json]   GitHub releases (gh api) and RSS or Atom feeds into the
-                 project's history ($BRAIN_HOME/watch/<project>.sqlite), deduplicated by URL, DOI and arXiv id; once
+  brain watch fetch [--signal S]... [--force] [--json]   GitHub releases (gh api), RSS or Atom feeds, the arXiv
+                 API (3 s between its calls), Hacker News and Hugging Face into the project's history ($BRAIN_HOME/watch/<project>.sqlite), deduplicated by URL, DOI and arXiv id; once
                  an hour per signal at most (--force), each call through the egress guard; no scheduled task
   brain watch match [--apply] [--json]   the new matches (an entry fetched for a signal, naming its repo, holding
                  its terms or by its author) and each signal's action (propose-item, revisit-question,
@@ -74,7 +74,7 @@ def _out(args, data, lines: list[str]) -> int:
 
 def register(sub, ctx) -> None:
     w = sub.add_parser("watch", help="the technology watch: the WatchSignal nodes fetched (GitHub releases, RSS or "
-                                     "Atom) into a local history and matched to their nodes, without a model")
+                                     "Atom, arXiv, Hacker News, Hugging Face) into a local history and matched to their nodes, without a model")
     w.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
     w.add_argument("--json", action="store_true", default=False, help="stable keys")
     ws = w.add_subparsers(dest="watch_cmd")

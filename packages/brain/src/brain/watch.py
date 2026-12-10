@@ -3,17 +3,20 @@ store's ``WatchSignal`` nodes (the tech layer, brain.techgraph), fetched without
 matched to the nodes that watch them without a model.
 
 **Signals.** An active ``WatchSignal`` (``watch-<slug>``) names its ``source`` and what to read: ``repo``
-(``owner/name``) for ``github-releases``, ``feed`` (an http or https URL) for ``rss`` (RSS 2.0, RSS 1.0 or Atom).
-Optional props: ``query`` (terms, a quoted phrase is one term: an entry matches when it holds all of them),
+(``owner/name``) for ``github-releases``, ``feed`` (an http or https URL) for ``rss`` (RSS 2.0, RSS 1.0 or Atom),
+``query`` (the API's search query) for ``arxiv`` and ``hn``, and for ``huggingface`` a ``repo`` (an organisation: its
+new models; ``org/model``: each change of that model) or a ``query`` (a search, newest first). Optional props:
+``query`` (for the other sources, terms, a quoted phrase is one term: an entry matches when it holds all of them),
 ``authors`` (a list or a string separated by commas: an entry by one of them matches), ``action`` (:data:`ACTIONS`,
 default ``digest-only``). The nodes that watch it reach it by ``watched_by`` (a Technology or a ResearchQuestion).
-The sources this slice does not fetch (:data:`LATER`: arXiv, Hacker News, Hugging Face) and ``manual`` are listed
-and skipped with one line each; their ``query`` and ``authors`` still match what the other signals fetched.
+``manual`` fetches nothing; its ``query`` and ``authors`` still match what the other signals fetched.
 
 **Fetch** (:func:`fetch`, ``brain watch fetch``): one request per signal per run, never more often than
 :data:`MIN_INTERVAL_S` unless forced, so each source is read at the pace its terms allow: GitHub through ``gh api``
 (the owner's own authenticated client and its rate limit), a feed by one conditional GET (its ETag and Last-Modified
-sent back) of at most :data:`MAX_BYTES`. Each call passes the egress guard first (brain.egress, as a ``WebFetch`` of
+sent back) of at most :data:`MAX_BYTES`, the arXiv API with :data:`ARXIV_GAP_S` seconds between two of its calls (its
+terms: one request every three seconds), Hacker News through its search API (Algolia's), Hugging Face through its
+public models API, both without a key. Each call passes the egress guard first (brain.egress, as a ``WebFetch`` of
 its URL: a URL that carries the brain's private content to a host the owner did not list is refused) and runs under
 the network helper's breaker (brain.net). A feed that declares entities is refused, never expanded. Nothing installs
 a scheduled task: a schedule is the owner's decision.
@@ -28,8 +31,9 @@ transaction: a run cut between two signals keeps the first whole and the second 
 by a newer engine (``user_version`` above this one's) is read-only: the commands that write refuse it.
 
 **Match** (:func:`match`, ``brain watch match``): an entry is attached to a signal's watching nodes (the signal
-itself when none watches it) when it was fetched for that signal and holds its terms (``fetched for it``), when it
-names the signal's repo (``names owner/name``: its URL or text), when it holds the terms of a signal with a
+itself when none watches it) when it was fetched for that signal and holds its terms, or the source ran the query
+itself (arXiv, Hacker News, Hugging Face) (``fetched for it``), when it names the signal's repo (``names owner/name``:
+its URL or text; a Hugging Face repo as ``huggingface.co/<repo>``), when it holds the terms of a signal with a
 ``query`` (``its terms``), or when its author is one the signal tracks (``by <author>``). A plan by default;
 ``--apply`` records the matches and applies each signal's action (:func:`apply`):
 
@@ -55,6 +59,7 @@ import re
 import shlex
 import sqlite3
 import subprocess
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -67,10 +72,16 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from . import faults, graph, net, paths
 
 WATCH = "WatchSignal"
-FETCHED = ("github-releases", "rss")   # the sources this engine fetches
-LATER = {"arxiv": "the arXiv API, one request every three seconds", "hn": "Hacker News",
-         "huggingface": "Hugging Face"}
+FETCHED = ("github-releases", "rss", "arxiv", "hn", "huggingface")   # the sources this engine fetches
+LATER: dict[str, str] = {}   # a source of the vocabulary this engine lists but does not fetch yet: its name
+SERVER_QUERY = ("arxiv", "hn", "huggingface")   # the source runs the signal's query: its own entries need not hold it
 SOURCES = (*FETCHED, *LATER, "manual")   # v1
+ARXIV_API = "https://export.arxiv.org/api/query"
+HN_API = "https://hn.algolia.com/api/v1/search_by_date"
+HF_API = "https://huggingface.co/api/models"
+ARXIV_GAP_S = 3.0       # between two arXiv calls of a run (its terms)
+_sleep = time.sleep     # the tests replace these
+_clock = time.monotonic
 ACTIONS = ("propose-item", "library-record", "revisit-question", "digest-only")   # v1
 DEFAULT_ACTION = "digest-only"
 OTHER = "other"
@@ -83,6 +94,7 @@ SUMMARY = 500           # the characters of an entry's summary kept
 AGENT = "brain-watch/1 (a personal technology watch; one request per feed per run)"
 TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid|ref_src)$", re.I)
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_HF_REPO = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?")
 _ARXIV = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?", re.I)
 _DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>?#]+)", re.I)
 SCHEMA = """
@@ -315,8 +327,7 @@ def parse_feed(data: bytes) -> list[dict]:
             links = [c for c in it if _local(c.tag) == "link"]
             alt = [c for c in links if c.get("rel", "alternate") == "alternate"] or links
             url = (alt[0].get("href") or "").strip() if alt else ""
-            author_el = _child(it, "author")
-            author = _ctext(author_el, "name") if author_el is not None else ""
+            author = ", ".join(n for n in (_ctext(c, "name") for c in it if _local(c.tag) == "author") if n)
             published = _ctext(it, "published", "updated")
             summary = _ctext(it, "summary", "content")
             guid = _ctext(it, "id")
@@ -377,13 +388,25 @@ def _open(req: urllib.request.Request):
     return urllib.request.urlopen(req, timeout=TIMEOUT_S)   # noqa: S310 (http and https only, checked before)
 
 
+FEED_ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8"
+
+
 def fetch_feed(url: str, etag: str = "", modified: str = "", opener=_open) -> tuple[list[dict] | None, str, str]:
     """One conditional GET of ``url``: (entries, or None when unchanged (304); its ETag; its Last-Modified)."""
+    body, new_etag, new_mod = _get(url, etag, modified, opener, FEED_ACCEPT)
+    return (None if body is None else parse_feed(body)), new_etag, new_mod
+
+
+def fetch_json(url: str, etag: str = "", modified: str = "", opener=_open) -> tuple[bytes | None, str, str]:
+    """One conditional GET of a JSON API's ``url``: (its body, or None when unchanged; its ETag; its Last-Modified)."""
+    return _get(url, etag, modified, opener, "application/json")
+
+
+def _get(url: str, etag: str, modified: str, opener, accept: str) -> tuple[bytes | None, str, str]:
     s = urlsplit(url)
     if s.scheme not in ("http", "https") or not s.hostname:
         raise WatchError(f"feed {url!r}: an http or https URL")
-    headers = {"User-Agent": AGENT, "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, "
-               "text/xml;q=0.8"}
+    headers = {"User-Agent": AGENT, "Accept": accept}
     if etag:
         headers["If-None-Match"] = etag
     if modified:
@@ -402,11 +425,97 @@ def fetch_feed(url: str, etag: str = "", modified: str = "", opener=_open) -> tu
         body, new_etag, new_mod = net.call(f"http:{s.hostname.lower()}", go)
     except urllib.error.HTTPError as exc:
         raise WatchError(f"{s.hostname}: HTTP {exc.code}") from exc
-    if body is None:
-        return None, new_etag, new_mod
-    if len(body) > MAX_BYTES:
-        raise WatchError(f"{s.hostname}: a feed over {MAX_BYTES // 1_000_000} MB, not read")
-    return parse_feed(body), new_etag, new_mod
+    if body is not None and len(body) > MAX_BYTES:
+        raise WatchError(f"{s.hostname}: an answer over {MAX_BYTES // 1_000_000} MB, not read")
+    return body, new_etag, new_mod
+
+
+def _json(data: bytes, what: str):
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WatchError(f"{what} answered no JSON ({exc})") from exc
+
+
+def parse_hn(data: bytes) -> list[dict]:
+    """Hacker News' search API (Algolia's ``search_by_date``): its stories, each at the URL it links (its own item
+    page for an Ask HN), the points and comments in the summary."""
+    doc = _json(data, "Hacker News")
+    hits = doc.get("hits") if isinstance(doc, dict) else None
+    if not isinstance(hits, list):
+        raise WatchError("Hacker News answered no hits")
+    out = []
+    for h in hits:
+        if not isinstance(h, dict) or not str(h.get("objectID") or "").isdigit():
+            continue
+        item = f"https://news.ycombinator.com/item?id={h['objectID']}"
+        url = str(h.get("url") or "")
+        out.append({"url": url if url.startswith(("http://", "https://")) else item,
+                    "title": _text(h.get("title") or h.get("story_title")) or item,
+                    "summary": f"{h.get('points') or 0} points, {h.get('num_comments') or 0} comments on Hacker News: "
+                               f"{item}", "author": _text(h.get("author")),
+                    "published": _iso(str(h.get("created_at") or ""))})
+    return out
+
+
+def parse_hf(data: bytes) -> list[dict]:
+    """Hugging Face's models API: a list (an organisation's or a search's models, each new model one entry at its
+    page) or one model (its current revision one entry, at its commit: each change is new)."""
+    doc = _json(data, "Hugging Face")
+    out = []
+    for m in doc if isinstance(doc, list) else [doc] if isinstance(doc, dict) else []:
+        mid = str((m or {}).get("id") or (m or {}).get("modelId") or "") if isinstance(m, dict) else ""
+        if not _HF_REPO.fullmatch(mid) or "/" not in mid:
+            continue
+        tags = [str(t) for t in m.get("tags") or [] if not str(t).startswith(("arxiv:", "region:"))][:8]
+        summary = ", ".join(x for x in [str(m.get("pipeline_tag") or ""), *tags] if x)
+        author = str(m.get("author") or mid.split("/")[0])
+        if isinstance(doc, dict) and m.get("sha"):
+            sha = str(m["sha"])
+            out.append({"url": f"https://huggingface.co/{mid}/commit/{sha}", "title": f"{mid} updated ({sha[:7]})",
+                        "summary": summary, "author": author,
+                        "published": _iso(str(m.get("lastModified") or ""))})
+        else:
+            out.append({"url": f"https://huggingface.co/{mid}", "title": mid, "summary": summary, "author": author,
+                        "published": _iso(str(m.get("createdAt") or m.get("lastModified") or ""))})
+    if not out and not isinstance(doc, (list, dict)):
+        raise WatchError(f"Hugging Face answered {type(doc).__name__}, not models")
+    return out
+
+
+def source_url(s: dict) -> str:
+    """The URL a signal's fetch reads (the one the egress guard judges); WatchError when the signal lacks what its
+    source needs."""
+    src, repo, query = s["source"], s["repo"], s["query"]
+    if src == "github-releases":
+        if not repo:
+            raise WatchError("no repo")
+        return f"https://api.github.com/repos/{repo}/releases"
+    if src == "rss":
+        if not s["feed"]:
+            raise WatchError("no feed")
+        return s["feed"]
+    if src == "arxiv":
+        if not query:
+            raise WatchError("no query (the arXiv API's search_query: cat:cs.DL, all:\"graph database\"...)")
+        return ARXIV_API + "?" + urlencode({"search_query": query, "sortBy": "submittedDate",
+                                            "sortOrder": "descending", "max_results": PER_FETCH})
+    if src == "hn":
+        if not query:
+            raise WatchError("no query (Hacker News' search words)")
+        return HN_API + "?" + urlencode({"query": query, "tags": "story", "hitsPerPage": PER_FETCH})
+    if src == "huggingface":
+        if repo:
+            if not _HF_REPO.fullmatch(repo):
+                raise WatchError(f"repo {repo!r}: an organisation or org/model")
+            if "/" in repo:
+                return f"{HF_API}/{repo}"
+            return HF_API + "?" + urlencode({"author": repo, "sort": "createdAt", "direction": -1,
+                                             "limit": PER_FETCH})
+        if not query:
+            raise WatchError("no repo (an organisation or org/model) and no query")
+        return HF_API + "?" + urlencode({"search": query, "sort": "createdAt", "direction": -1, "limit": PER_FETCH})
+    raise WatchError(f"source {src!r}: not fetched by this engine")
 
 
 def _egress(url: str, cwd: str) -> str:
@@ -433,7 +542,7 @@ def _stamp(now: datetime) -> str:
 
 
 def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bool = False, cwd: str = ".",
-          releases=fetch_releases, feed=fetch_feed) -> list[dict]:
+          releases=fetch_releases, feed=fetch_feed, json_get=fetch_json) -> list[dict]:
     """Fetch each signal (``only``'s, else all) into the project's history: one row per signal {signal, source,
     status (fetched, unchanged, skipped, failed, waiting), new, seen, line}."""
     sigs = signals(store)
@@ -446,6 +555,7 @@ def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bo
     at = _stamp(now)
     con = connect(db_path(project))
     rows = []
+    last_arxiv: float | None = None
     try:
         for s in sigs:
             row = {"signal": s["id"], "source": s["source"], "status": "skipped", "new": 0, "seen": 0, "line": ""}
@@ -460,10 +570,10 @@ def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bo
                     and _ago(last["at"], now) < MIN_INTERVAL_S:
                 row.update(status="waiting", line=f"fetched at {last['at']}: once an hour at most (--force)")
                 continue
-            url = (f"https://api.github.com/repos/{s['repo']}/releases" if s["source"] == "github-releases"
-                   else s["feed"])
-            if not (s["repo"] if s["source"] == "github-releases" else s["feed"]):
-                row["line"] = "no repo" if s["source"] == "github-releases" else "no feed"
+            try:
+                url = source_url(s)
+            except WatchError as exc:
+                row["line"] = str(exc)
                 continue
             refused = _egress(url, cwd)
             if refused:
@@ -473,8 +583,16 @@ def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bo
             try:
                 if s["source"] == "github-releases":
                     entries = releases(s["repo"])
+                elif s["source"] in ("rss", "arxiv"):
+                    if s["source"] == "arxiv":
+                        wait = ARXIV_GAP_S - (_clock() - last_arxiv) if last_arxiv is not None else 0.0
+                        if wait > 0:
+                            _sleep(wait)
+                        last_arxiv = _clock()
+                    entries, etag, modified = feed(url, etag, modified)
                 else:
-                    entries, etag, modified = feed(s["feed"], etag, modified)
+                    body, etag, modified = json_get(url, etag, modified)
+                    entries = None if body is None else (parse_hn if s["source"] == "hn" else parse_hf)(body)
             except net.Unavailable as exc:
                 row.update(status="failed", line=exc.line)
             except (WatchError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
@@ -505,18 +623,22 @@ def why(signal: dict, entry: dict) -> str:
     text = f"{entry['title']} {entry['summary']} {entry['url']}".lower()
     own = signal["id"] in entry.get("signals", ()) or entry["signal"] == signal["id"]
     has_terms = bool(signal["terms"]) and all(_holds(text, t) for t in signal["terms"])
+    if own and signal["source"] in SERVER_QUERY:
+        return "fetched for it" + (f", its query: {signal['query']}" if signal["query"] else "")
     if own and (not signal["terms"] or has_terms):
         return "fetched for it" + (f", its terms: {' '.join(signal['terms'])}" if signal["terms"] else "")
     if own:
         return ""
     repo = signal["repo"].lower()
-    if repo and re.search(rf"(?<![\w.-]){re.escape(repo)}(?![\w.-])", text):
+    named = (re.escape(f"huggingface.co/{repo}") if signal["source"] == "huggingface" else
+             rf"(?<![\w.-]){re.escape(repo)}")
+    if repo and re.search(rf"{named}(?![\w.-])", text):
         return f"names {signal['repo']}"
     if has_terms:
         return f"its terms: {' '.join(signal['terms'])}"
-    author = (entry["author"] or "").lower()
+    names = {a.strip().lower() for a in (entry["author"] or "").split(",") if a.strip()}
     for a in signal["authors"]:
-        if author and a.lower() == author:
+        if a.lower() in names:
             return f"by {a}"
     return ""
 

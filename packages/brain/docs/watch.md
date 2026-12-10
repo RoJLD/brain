@@ -5,9 +5,9 @@ reached by `watched_by` from the Technology or the ResearchQuestion it serves. `
 what they name into a local history, and attaches each new entry to the nodes that watch it, with no model and no
 token. The module is `brain.watch`, the command `brain watch` (`brain.commands.watch`).
 
-This is the first slice: GitHub releases and RSS or Atom feeds, the matching and the signals' actions. arXiv's API,
-Hacker News, Hugging Face, the profile rubric scored by a local model for broad feeds, and the weekly section of the
-digest come later (« What comes later »).
+Its sources: GitHub releases, RSS or Atom feeds, the arXiv API, Hacker News and Hugging Face; then the matching and
+the signals' actions. The profile rubric scored by a local model for broad feeds and the weekly section of the digest
+come later (« What comes later »).
 
 ## A signal
 
@@ -19,14 +19,19 @@ brain item link tech-cli-lib watched_by watch-click-releases --edges-file edges/
 brain item add watch-peps --type WatchSignal --status active --title "New PEPs about the C API" \
   --prop source=rss --prop feed=https://peps.python.org/peps.rss --prop 'query="C API"' \
   --prop action=propose-item --file nodes/tech.yaml --edges-file edges/tech.yaml
+brain item add watch-arxiv-dl --type WatchSignal --status active --title "Digital libraries on arXiv" \
+  --prop source=arxiv --prop query=cat:cs.DL --prop action=library-record \
+  --file nodes/tech.yaml --edges-file edges/tech.yaml
+brain item add watch-gemma --type WatchSignal --status active --title "One model's changes" \
+  --prop source=huggingface --prop repo=google/gemma-3-1b-it --file nodes/tech.yaml --edges-file edges/tech.yaml
 ```
 
 | Prop | What |
 |---|---|
-| `source` (required) | `github-releases` and `rss` (RSS 2.0, RSS 1.0 or Atom) are fetched; `arxiv`, `hn`, `huggingface` are listed and skipped with one line until their slice; `manual` fetches nothing |
-| `repo` | `owner/name`, for `github-releases` |
+| `source` (required) | `github-releases`, `rss` (RSS 2.0, RSS 1.0 or Atom), `arxiv`, `hn` (Hacker News), `huggingface`; `manual` fetches nothing |
+| `repo` | `owner/name`, for `github-releases`; for `huggingface`, an organisation (its new models) or `org/model` (each change of that model) |
 | `feed` | an http or https URL, for `rss` |
-| `query` | terms an entry must all hold (case folded, whole words; a quoted phrase is one term) |
+| `query` | for `arxiv`, the API's `search_query` (`cat:cs.DL`, `all:"graph database"`, `au:name`); for `hn`, search words; for `huggingface` without a repo, a model search; for the others, terms an entry must all hold (case folded, whole words; a quoted phrase is one term) |
 | `authors` | a list, or names separated by commas: an entry by one of them matches |
 | `action` | `propose-item`, `revisit-question`, `library-record` or `digest-only` (the default) |
 
@@ -42,7 +47,13 @@ the vocabularies only grow. A retired signal is not read.
 - **a feed** by one conditional GET (its `ETag` and `Last-Modified` sent back, so an unchanged feed answers 304 and
   costs nothing), at most 5 MB, with a `User-Agent` that says what reads it. A feed that declares XML entities is
   refused, never expanded; a page that is not a feed (a login or challenge page) fails its signal: a block is never
-  worked around.
+  worked around;
+- **arXiv** through its API (`export.arxiv.org/api/query`, newest submitted first, 30 papers a call), with three
+  seconds between two of its calls in a run, as its terms ask; each paper at its `abs` URL, every author kept;
+- **Hacker News** through its search API (Algolia's `search_by_date`, stories only, 30 a call): each story at the URL
+  it links (its own item page for an Ask HN), its points, comments and item page in the summary;
+- **Hugging Face** through its public models API, without a key: an organisation's new models (newest created first,
+  each at its page), one model's current revision (at its commit page, so each change is a new entry), or a search.
 
 **Each source's terms**: one request per signal per run, and a signal fetched in the last hour waits (`waiting`)
 unless `--force`; a failed fetch may be tried again at once. Nothing installs a scheduled task: running it on a
@@ -83,11 +94,12 @@ second absent. A history written by a newer engine (`user_version` above 1) is r
 `brain watch match [--json]` lists the matches not yet recorded: a plan, nothing written. An entry belongs to a signal
 when:
 
-1. it was fetched for that signal and holds its `query`'s terms (all of them), or the signal has no query
-   (`fetched for it`);
-2. it names the signal's `repo` (its URL or text: `names owner/name`), whatever signal fetched it;
+1. it was fetched for that signal and holds its `query`'s terms (all of them), or the signal has no query, or its
+   source ran the query itself (arXiv, Hacker News, Hugging Face: `fetched for it, its query: ...`);
+2. it names the signal's `repo` (its URL or text: `names owner/name`; a Hugging Face repo by its URL,
+   `huggingface.co/<repo>`, never a bare word), whatever signal fetched it;
 3. it holds the terms of a signal that has a `query` (`its terms: ...`);
-4. its author is one of the signal's `authors` (`by NAME`).
+4. one of its authors is one of the signal's `authors` (`by NAME`; an arXiv paper keeps them all).
 
 It is attached to each node that watches the signal (`watched_by`), or to the signal itself when none does.
 `brain watch match --apply` records the matches and applies each signal's action:
@@ -114,8 +126,7 @@ After an `--apply` that wrote the graph, `brain sync` then `brain check`, as aft
 
 ## What comes later
 
-- arXiv (its API, one request every three seconds as its terms ask), Hacker News and Hugging Face as sources; the
-  profile rubric (Horizon's idea) scored by the local model for broad feeds, thresholded and deduplicated by topic;
+- The profile rubric (Horizon's idea) scored by the local model for broad feeds, thresholded and deduplicated by topic;
   the weekly section of the digest: the next slices of wi-brain-tech-watch.
 - `library-record` applied by `brain library` (wi-brain-reference-library).
 - A WatchSignal on a Concept or a Mechanism, and the state of the art refreshed from it: wi-brain-concept-sota.
