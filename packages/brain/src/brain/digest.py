@@ -17,7 +17,9 @@ session reads one page instead of the journals. Newest first in each section:
   8. the token cost of the window's sessions, from the token ledger (brain.usage, brain.cost): the total at API
      prices, its distribution, the costliest items and phases, the script candidates, and the latest cost audit
      (brain cost audit --write: its window, the estimates' typical error, the sessions past their budget);
-  9. the journal's entries.
+  9. the technology watch (brain.watch): the entries fetched in the window, by the node their matches reached,
+     with each signal's action and what applying it did, and how many wait for ``brain watch match``;
+  10. the journal's entries.
 
 WHEN is a day (YYYY-MM-DD), today, yesterday, last-week (seven days before today), last-month (the same day a month
 before) or a milestone id (the day it was reached); both ends are included. A closed item's day is the date its
@@ -324,7 +326,19 @@ def gather(project: projects.Project, since: str = "last-week", until: str = "to
             "milestones": miles, "items": items, "adrs": adrs(project.decisions, w),
             "revisit": revisits(project, store, w),
             "ddrs": ddrs(project.root, w), "prs": prs, "prs_why": why, "sessions": sessions(project.root, w),
-            "cost": tokens(project, w), "journal": journal(project.journal, w)}
+            "cost": tokens(project, w), "watch": watch_rows(project, w), "journal": journal(project.journal, w)}
+
+
+def watch_rows(project: projects.Project, w: Window) -> dict:
+    """The technology watch's entries of the window (brain.watch.window); {} when the project has no history or it
+    cannot be read."""
+    import sqlite3
+
+    from . import watch
+    try:
+        return watch.window(project.name, w.since, w.until)
+    except (watch.WatchError, OSError, ValueError, sqlite3.Error) as exc:   # said, not fatal (a lock, a damaged file)
+        return {"error": " ".join(str(exc).split())[:200]}
 
 
 def revisits(project: projects.Project, store: Path | None, w: Window) -> list[dict]:
@@ -371,11 +385,13 @@ class Part:
 # The steps that lower a section to a level, in order. The journal goes first and down to its headings, its bullets
 # mostly retelling the closed items and the ADRs; then the DDRs (the queue has them all), the session records and
 # the PRs; the substance last: the ADRs' decisions, the items' outcomes, the narrative summary. Then the last levels.
-STEPS = (("journal", 1), ("journal", 2), ("ddrs", 1), ("sessions", 1), ("cost", 1), ("prs", 1), ("adrs", 1),
+STEPS = (("journal", 1), ("journal", 2), ("ddrs", 1), ("sessions", 1), ("cost", 1), ("watch", 1), ("prs", 1),
+         ("adrs", 1),
          ("revisit", 1), ("milestones", 1), ("items", 1), ("summary", 1), ("journal", 3), ("ddrs", 2),
-         ("sessions", 2), ("cost", 2), ("prs", 2), ("adrs", 2), ("revisit", 2), ("milestones", 2), ("items", 2),
+         ("sessions", 2), ("cost", 2), ("watch", 2), ("prs", 2), ("adrs", 2), ("revisit", 2), ("milestones", 2), ("items", 2),
          ("summary", 2))
-LABELS = {"journal": "journal", "ddrs": "DDRs", "sessions": "session records", "cost": "token cost", "prs": "PRs",
+LABELS = {"journal": "journal", "ddrs": "DDRs", "sessions": "session records", "cost": "token cost",
+          "watch": "technology watch", "prs": "PRs",
           "adrs": "ADRs", "revisit": "revisit triggers", "milestones": "milestones", "items": "items",
           "summary": "summary"}
 
@@ -542,6 +558,43 @@ def _sessions(rows: list[dict]) -> Part | None:
     return Part("sessions", f"Session records ({len(rows)})", [full, one, total], ["full", "one line each", "totals"])
 
 
+WATCH_SHOWN = 5   # entries per node at the full level
+
+
+def _plain(text: str) -> str:
+    """A third party's title as plain text in the digest's Markdown: backticks, angle brackets and a leading # or
+    list mark folded, so it formats nothing."""
+    t = " ".join(str(text).split()).replace("`", "'").replace("<", "‹").replace(">", "›")
+    return re.sub(r"^[#>*+-]+\s*", "", t)
+
+
+def _watch(d: dict | None) -> Part | None:
+    """The technology watch's section: per watched node its entries (newest first, WATCH_SHOWN at most), then one
+    line per node, then a count that points to brain watch list."""
+    if not d:
+        return None
+    if d.get("error"):
+        return Part("watch", "Technology watch", [[f"The watch history could not be read: {d['error']}"]], ["error"])
+    nodes, total, waiting = d.get("nodes") or [], d.get("entries") or 0, d.get("unmatched") or 0
+    if not total:
+        return None
+    full, one = [], []
+    for n in nodes:
+        es = n["entries"]
+        one.append(resume._row(f"- {n['node']} ({len(es)})", _plain(es[0]["title"])))
+        full.append(f"- {n['node']} ({_plural(len(es), 'entry')})")
+        for e in es[:WATCH_SHOWN]:
+            day = (e["published"] or e["fetched"])[:10]
+            act = e["action"] + (f": {e['outcome']}" if e["outcome"] else "")
+            full += _detail(f"{day} {_plain(e['title'])} <{e['url']}> [{act}]", "  - ")
+        if len(es) > WATCH_SHOWN:
+            full.append(f"  - and {len(es) - WATCH_SHOWN} more (`brain watch list`)")
+    tail = [f"{waiting} fetched, not matched yet: `brain watch match`."] if waiting else []
+    count = [f"{_plural(total, 'entry')} fetched, {_plural(len(nodes), 'node')} reached: `brain watch list`."]
+    title = f"Technology watch ({_plural(total, 'entry')}, {_plural(len(nodes), 'node')}; `brain watch list`)"
+    return Part("watch", title, [full + tail, one + tail, count], ["full", "one line per node", "a count"])
+
+
 def _cost(c: dict | None) -> Part | None:
     if not c or not c.get("sessions"):
         return None
@@ -625,7 +678,7 @@ def render(project: projects.Project, data: dict, *, budget: int = BUDGET, now: 
                          _adrs(data["adrs"], resume.relative(project, project.decisions)),
                          _revisit(data.get("revisit") or []), _ddrs(data["ddrs"]),
                          _prs(data["prs"], data["prs_why"], cited), _sessions(data["sessions"]),
-                         _cost(data.get("cost")),
+                         _cost(data.get("cost")), _watch(data.get("watch")),
                          _journal(data["journal"], resume.relative(project, project.journal))) if p]
     header = _header(project, data)
 

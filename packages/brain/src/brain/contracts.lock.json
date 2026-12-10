@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "d2249a6fc8f04182",
+   "digest": "022e6fbc56658b2d",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -379,6 +379,7 @@
     "watch fetch": "--force --json --project --signal",
     "watch list": "--days --json --limit --project --signal",
     "watch match": "--apply --json --project",
+    "watch score": "--json --project --signal",
     "watch signals": "--json --project",
     "wave": "",
     "wave add": "--parent --project --title --week <version>",
@@ -832,7 +833,7 @@
    "where": "brain doctor --json (brain.status/v<N>)"
   },
   "store-schema": {
-   "digest": "44cb20ab1c5744de",
+   "digest": "f63fa9ff2d221a8a",
    "kind": "format",
    "schema": "templates/schemas/default.yaml",
    "v": null,

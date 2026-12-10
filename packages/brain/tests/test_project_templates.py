@@ -146,7 +146,8 @@ def test_a_profile_over_an_existing_brain_says_what_it_does_not_append(fresh, ca
 # parts of _software instead of extending it, every output unchanged. A deliberate change of a template's output bumps
 # its version and updates its digest here, in the same PR.
 # wi-brain-decision-premises moved every graph schema to the decisions layer v2 (version 2 of each template).
-DIGESTS = {"cli": "9209c4da488b1199", "data-pipeline": "4b09aee429698592", "generic": "ab48fa50ffedcb2e",
+# wi-brain-config-key-nodes added the settings layer v1 to brain init's default schema (generic's graph).
+DIGESTS = {"cli": "9209c4da488b1199", "data-pipeline": "4b09aee429698592", "generic": "63bccfdbe3d2fd2c",
            "local-client": "efd4cd7cd191eeca", "research": "dfa4225256c129c0", "service": "200c4a708c4e5438"}
 
 
