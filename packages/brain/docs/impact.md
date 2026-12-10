@@ -101,8 +101,28 @@ revisited when it changes (its premises, with what they hold).
 ```
 
 `--json` gives them as `settings`: `{id, key, file, from, to, decided_by, resting: [{id, type, holds, when, then}]}`
-(an added key). A side that cannot be read is said under `stores`. The walk from there to every decision a change
-reopens, by effect, is `wi-brain-decision-impact`'s.
+(an added key). A side that cannot be read is said under `stores`.
+
+## The decisions at stake
+
+From the change, the entry adapters name the nodes it changes (`brain.decisionimpact`, docs/premises.md « The impact
+of a change »): the touched CodeRefs, the Settings above, the Doc sections of a changed file, the ADRs the decision log
+gains, the DDRs whose record changes, the nodes the store's hand node files add, change (with their status before
+and after) or remove, the Package nodes anchored in a changed lock. One reverse traversal then lists the
+decision-bearing nodes they put at stake, grouped by effect, two levels deep:
+
+```
+[ ] decisions at stake (3: 1 weakens, 1 enables, 1 review): re-read each; brain decision impact --diff
+    weakens (1):
+      adr-2026-01-03-meet-on-mondays [ADR active] Meet on Mondays  (rests on adr-2026-01-02-cups, itself at stake (enables))
+    enables (1):
+      adr-2026-01-02-cups [ADR active] A format for the cups  (revisit when wi-later done: now done; then JSON)
+    review (1):
+      wi-now [WorkItem todo] Now  (decided by adr-2026-01-02-cups)
+```
+
+`--json` gives `changed_nodes` (`{id, how, before, after, source}`) and `at_stake` (the rows of `brain decision
+impact`'s `at_stake`), two added keys. `brain decision impact --diff` prints this part alone.
 
 ## Where it is read
 

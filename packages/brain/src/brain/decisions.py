@@ -95,11 +95,15 @@ def ask(root: Path, *, title: str, question: str, options: list[str], why: str, 
         items: list[str] | None = None, specs: list[str] | None = None, adrs: list[str] | None = None,
         project: str = "", session: str = "", slug: str = "", dry_run: bool = False,
         low_stakes: bool = False, rules: list[str] | None = None,
-        notes: list[str] | None = None) -> tuple[dict, Path | None]:
+        notes: list[str] | None = None, touches: dict[int, list[str]] | None = None) -> tuple[dict, Path | None]:
     """Write a pending decision. Refused without 2 to 4 options, without the reason of the recommendation, or when
     the recommended option is not the first. ``low_stakes``: decided by default 24 h later without an answer
-    (brain.defaults), refused on the topics a default never decides."""
+    (brain.defaults), refused on the topics a default never decides. ``touches``: {option index: node ids}, what each
+    option would touch (an option's ``touches``, read by brain decision impact)."""
     opts = [parse_option(o) for o in options or []]
+    for i, ids in (touches or {}).items():
+        if 0 <= i < len(opts) and ids:
+            opts[i]["touches"] = list(ids)
     if not 2 <= len(opts) <= 4:
         raise QueueError(f"a decision needs 2 to 4 --option, the recommended one first (got {len(opts)})")
     if not (why or "").strip():

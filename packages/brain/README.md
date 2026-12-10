@@ -863,6 +863,10 @@ brain decision premise add NODE --rests-on ID | --revisit-when ID --when W | --a
                                                # (docs/premises.md); list [NODE] [--json]; rm NODE ID [--type T]
 brain decision premises NODE [--json]          # what NODE rests on, what would reopen it, what it affects, and
                                                # what rests on it
+brain decision impact NODE|--diff [--as V] [--json]
+                                               # what a change of a node, an ADR, a setting, a DDR's options or a
+                                               # diff does to the decisions in force: invalidates, weakens,
+                                               # enables, confirms, review (docs/premises.md « The impact »)
 brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
                                                # generated, last commit), the catalogue's layers it lacks, the code
                                                # index, docgraph documents, the source files (docs/graphs.md)

@@ -23,8 +23,16 @@ own repo (``config.json``, ``permissions.yaml``) is read as the Setting nodes wh
 key from the base to the change (the values shown as the nodes show them), each with the ADRs it is ``decided_by``
 (added to the ADRs to re-read) and the choices that rest on it or are revisited when it changes (the premises).
 
+The decisions at stake (wi-brain-decision-impact, brain.decisionimpact): the entry adapters turn the change into
+changed nodes (the touched CodeRefs, the Settings, the Doc sections of a changed file, the ADRs the decision log gains,
+the DDRs and the store's nodes it changes, the Package nodes of a changed lock), then one reverse traversal over the
+premises, decided_by, implemented_by, affects and cross-store edges lists the decision-bearing nodes they put at stake,
+grouped by effect (invalidates, weakens, enables, confirms, review); a WorkItem reached carries its criticality index
+from the last saved forecast. ``brain decision impact --diff`` prints this part alone.
+
 The checklist: the features whose status may change, the docs to update, the ADRs and specs to re-read, the settings
-changed, the tests to run (one pytest line), the open items and the pending decisions. ``--json`` prints all of it.
+changed, the decisions at stake, the tests to run (one pytest line), the open items and the pending decisions.
+``--json`` prints all of it.
 
 On a worktree, or when GitNexus cannot say, codebase-memory-mcp answers step 2 when it is installed
 (brain.codebackends): it indexes this checkout in place under a temporary name, its ``detect_changes`` against the base
@@ -107,6 +115,8 @@ class Report:
     pins: list = field(default_factory=list)             # pinned decisions the change touches (brain.pins)
     settings: list = field(default_factory=list)         # Setting nodes whose value changes: {id, key, file, from, to,
                                                          # decided_by, resting}
+    changed_nodes: list = field(default_factory=list)    # the entry adapters' changed nodes (brain.decisionimpact)
+    at_stake: list = field(default_factory=list)         # the decision-bearing nodes they put at stake, by effect
 
     def as_dict(self) -> dict:
         d = asdict(self)
@@ -625,10 +635,12 @@ def _unmapped(refs: list[codemap.Ref], symbols: list[dict]) -> list[dict]:
 
 
 def _graph(rep: Report, p: projects.Project, repo_match, hit: list[Touched], changes: list[Change],
-           root: Path | None) -> None:
+           root: Path | None) -> tuple[Path | None, object]:
     """Step 4 in each store of the project, then the test files the change adds or edits that no store names yet
     (never a path it deletes or moves away: the pytest line must run). The other stores an edge names are read from
-    the registry of the brain at ``root``, the one that found the project (never ``p.root``: no projects.yaml)."""
+    the registry of the brain at ``root``, the one that found the project (never ``p.root``: no projects.yaml).
+    Returns the first store and its graph as read (overlays applied), (None, None) when none loads."""
+    first: tuple[Path | None, object] = (None, None)
     now = {ch.new for ch in changes if ch.new}
     changed = now | {ch.old for ch in changes if ch.old}
     for i, store in enumerate(s for s in p.stores if (s / "schema.yaml").is_file()):
@@ -639,8 +651,10 @@ def _graph(rep: Report, p: projects.Project, repo_match, hit: list[Touched], cha
         if i == 0 and p.overlays:   # another repo's store, read over the first (its external.yaml names its ids)
             g, problems = _overlaid(g, p)
             rep.stores += problems
+        first = first if first[0] is not None else (store, g)
         walk(rep, g, {t.ref for t in hit}, changed, changed | {t.path for t in hit}, repo_match, changed - now)
     _new_tests(rep, now)
+    return first
 
 
 def _new_tests(rep: Report, now: set[str]) -> None:
@@ -670,11 +684,31 @@ def run(args, root: Path | None, warn=None) -> Report:
         return not repo if own else str(repo or "").lower() in (c.name.lower(), folder.lower())
 
     if registered:
-        _graph(rep, p, repo_match, hit, changes, root)
+        store, g = _graph(rep, p, repo_match, hit, changes, root)
         rep.pins = _pinned(rep, p, changes, hit, {c.name, folder})
         if own:
             _settings(rep, p, top, base, new, changes, root)
+        _at_stake(rep, p, top, base, new, changes, root, store, g, getattr(args, "stake_depth", None))
     return rep
+
+
+def _at_stake(rep: Report, p: projects.Project, top: Path, base: str, new: str, changes: list[Change],
+              root: Path | None, store: Path | None, g, depth: int | None = None) -> None:
+    """The decisions at stake (brain.decisionimpact): the changed nodes of the entry adapters, walked in the project's
+    first store, then in the other stores whose edges name one."""
+    from . import decisionimpact as di
+    if g is None:
+        return
+    found = di.from_report(rep, store, top, base, new, changes, g)
+    rep.changed_nodes = [asdict(c) for c in found]
+    if not found:
+        return
+    depth = di.DEPTH if depth is None else depth
+    rows = di.walk(g, found, depth, "")
+    more, problems = di.across(root, store, found, rows, depth)
+    rep.stores += problems
+    rep.at_stake = di.merge(rows + more)
+    di.critical(rep.at_stake, p.name)
 
 
 def _settings_side(top: Path, rev: str) -> dict:
@@ -794,6 +828,15 @@ def _setting_lines(rep: Report) -> list[str]:
     return out
 
 
+def _stake_lines(rep: Report) -> list[str]:
+    from . import decisionimpact as di
+    if not rep.at_stake:
+        return []
+    c = di.counts(rep.at_stake)
+    return [f"[ ] decisions at stake ({len(rep.at_stake)}: " + ", ".join(f"{n} {e}" for e, n in c.items() if n)
+            + "): re-read each; brain decision impact --diff"] + di.group_lines(rep.at_stake, "    ")
+
+
 def _pin_lines(rep: Report) -> list[str]:
     if not rep.pins:
         return []
@@ -815,6 +858,7 @@ def render(rep: Report) -> list[str]:
     out.append(f"[ ] ADRs and specs to re-read ({len(rep.decisions) + len(rep.specs)}):")
     out += [f"    {d['id']} ({d['status']}): {d['title'][:90]} (via {d['via']})" for d in rep.decisions + rep.specs]
     out += _setting_lines(rep)
+    out += _stake_lines(rep)
     out += _test_lines(rep)
     out.append(f"[ ] open items that deliver these features ({len(rep.items)}):")
     out += [f"    {i['id']} ({i['status']}): {i['title'][:90]}" for i in rep.items]

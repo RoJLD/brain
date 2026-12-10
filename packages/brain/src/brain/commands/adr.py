@@ -23,6 +23,10 @@ USAGE = """\
                  other is written TODO (docs/adr-target.md)
   brain adr new ... --rests-on ID[=HOLDS]... --revisit-when ID=WHEN...   its premises as graph edges (rests_on,
                  revisit_when; docs/premises.md), from the new ADR to existing nodes, checked before the log is written
+  brain adr new ... --affects ID=EFFECT[:VIA]... [--no-affects]   what the new ADR does to the decisions in force:
+                 affects edges (EFFECT invalidates, weakens, enables, confirms); with --reverses or --decides, the
+                 ones brain decision impact computes from the ADR it supersedes and the nodes it decides (one level)
+                 are recorded too, and the choices to review are printed (--no-affects: neither)
   brain adr pin ID [--touches PATH|CODEREF...] [--holds LINE] [--alias NAME] [--date D]   pin an ADR, an SDR or an
                  answered DDR to the code it governs, in pins.yaml beside the decision log (docs/pins.md): the
                  invariant it holds (one line, never edited: an override is a new ADR, brain adr new --reverses) and
@@ -70,6 +74,53 @@ def _one_way(args, fields: dict) -> dict:
     return fields
 
 
+def _explicit_affects(values) -> list[tuple[str, dict]]:
+    """``--affects ID=EFFECT[:VIA]`` values as (id, props)."""
+    from .. import premises
+    out = []
+    for raw in values or []:
+        nid, eq, rest = str(raw).partition("=")
+        effect, _, via = rest.partition(":")
+        if not nid.strip() or not eq or not effect.strip():
+            raise premises.PremiseError(f"--affects {raw!r}: ID=EFFECT[:VIA] (EFFECT invalidates, weakens, enables, "
+                                        "confirms)")
+        out.append((nid.strip(), {"effect": effect.strip(), **({"via": via.strip()} if via.strip() else {})}))
+    return out
+
+
+def _affect_rows(root: Path, store: Path, supersedes: str, decides: list[str], given: set[str]) -> list[dict]:
+    """What brain decision impact finds one level from what the new ADR changes (the ADR it supersedes, as removed;
+    the nodes it decides, as changed), read before any edge of the new ADR is written (the store still loads); an id
+    ``given`` by --affects left as given; [] in a store with no decisions layer v2."""
+    from .. import decisionimpact as di
+    from .. import premises
+    changed = [di.Changed(supersedes, "removed", after="superseded", source="adr")] if supersedes else []
+    changed += [di.Changed(t, "changed", source="adr") for t in decides]
+    if not changed or not premises.supported(store):
+        return []
+    g, _ = di.load(store, root)
+    return [r for r in di.walk(g, changed, 1) if r["id"] not in given] if g is not None else []
+
+
+def _computed_affects(store: Path, new: str, rows: list[dict], today: str) -> tuple[list[dict], list[str]]:
+    """The affects edges of ``rows`` (an effect of v1) written from the new ADR, and the ids to review."""
+    from .. import decisionimpact as di
+    from .. import premises
+    written, review = [], []
+    for r in rows:
+        if r["id"] == new:
+            continue
+        if r["effect"] not in di.EFFECTS:
+            review.append(r["id"])
+            continue
+        try:
+            written.append(premises.add(store, new, premises.AFFECTS, r["id"], {"effect": r["effect"], "via": r["via"]},
+                                        today=today, via="brain adr new", pending={new}))
+        except premises.PremiseError:   # already written (a re-run): kept as it is
+            continue
+    return written, review
+
+
 def cmd_adr(args, root: Path) -> int:
     path = Path(args.file).resolve() if args.file else _project(args, root).decisions
     fields = {k: _text(getattr(args, k)) for k in ("context", "decision", "why", "revisit", "why_not_script",
@@ -80,6 +131,7 @@ def cmd_adr(args, root: Path) -> int:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
     store = _store(args, root)
+    review: list[str] = []
     from .. import premises
     try:
         rests, revisits = premises.parse_rests(args.rests_on), premises.parse_revisits(args.revisit_when)
@@ -99,10 +151,13 @@ def cmd_adr(args, root: Path) -> int:
         if args.decides or args.reverses:   # the edges' file, checked before the log is written
             graph.layer_file(store, args.edges_file)
         planned = [(premises.REST, t, p) for t, p in rests] + [(premises.REVISIT, t, p) for t, p in revisits]
+        planned += [(premises.AFFECTS, t, p) for t, p in _explicit_affects(args.affects)]
         pending = {premises.PENDING_ADR}   # the new ADR's id, not known before the log is written
         for etype, target, props in planned:   # every premise checked before the log is written
             premises.check_add(store, premises.PENDING_ADR, etype, target, props, pending=pending)
         out = notes.adr_new(path, args.title or "", fields, day=args.date, reverses=args.reverses or "")
+        rows = [] if args.no_affects else _affect_rows(root, store, out["supersedes"], args.decides or [],
+                                                       {t for e, t, _ in planned if e == premises.AFFECTS})
         edges = []
         if out["supersedes"]:
             edges.append(graph.link(store, out["id"], "supersedes", out["supersedes"], args.edges_file,
@@ -113,6 +168,8 @@ def cmd_adr(args, root: Path) -> int:
         for etype, target, props in planned:
             edges.append(premises.add(store, out["id"], etype, target, props, today=args.date or "",
                                       via="brain adr new", pending={out["id"]}))
+        computed, review = _computed_affects(store, out["id"], rows, args.date or "")
+        edges += computed
     except (notes.NotesError, graph.GraphError, premises.PremiseError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
@@ -121,6 +178,12 @@ def cmd_adr(args, root: Path) -> int:
         return 1
     print(f"adr: {out['id']} appended to {path.name}" + (f"; {len(edges)} edge(s)" if edges else "")
           + "; then brain sync and brain check")
+    affected = [e for e in edges if e.get("type") == "affects"]
+    if affected:
+        print(f"affects ({len(affected)}): " + ", ".join(f"{e['to']} {e['props']['effect']}" for e in affected))
+    if not args.no_affects and review:
+        print(f"to review ({len(review)}; brain decision impact {out['id']}): {', '.join(review[:8])}"
+              + (" ..." if len(review) > 8 else ""))
     if out["todo"]:
         print(f"brain: warning: fields left TODO: {', '.join(out['todo'])} (fill them before the commit)")
     return 0
@@ -218,6 +281,11 @@ def register(sub, ctx) -> None:
     an.add_argument("--revisit-when", action="append", metavar="ID=WHEN",
                     help="a premise: a node whose change would reopen it, WHEN one of done, changed, above:N, below:N, "
                          "after:DATE, wave-closed, published, judgement (repeatable)")
+    an.add_argument("--affects", action="append", metavar="ID=EFFECT[:VIA]",
+                    help="what the new ADR does to a decision in force: EFFECT invalidates, weakens, enables, confirms "
+                         "(repeatable; an affects edge, docs/premises.md)")
+    an.add_argument("--no-affects", action="store_true",
+                    help="record no affects computed from --reverses and --decides (brain decision impact)")
     an.add_argument("--date", help="YYYY-MM-DD (default: today)")
     an.add_argument("--file", help="the log (default: the project's, notes/decisions.md)")
     an.add_argument("--edges-file", default="edges/work.yaml")
