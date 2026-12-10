@@ -42,6 +42,8 @@ from pathlib import Path
 
 import yaml
 
+from . import graph
+
 FORMAT = "md-records"
 V = 1
 META = "import.json"                        # the store's own header: what was read, when, and what was left out
@@ -182,7 +184,7 @@ def front_matter(text: str) -> dict | None:
     close = CLOSE.search(text, 3)   # a line that is --- alone: never ---- or ---text inside the YAML
     if close is None:
         return None
-    data = yaml.safe_load(text[4:close.start() + 1])
+    data = graph.load_yaml(text[4:close.start() + 1])
     if data is None:
         return {}
     if not isinstance(data, dict):
