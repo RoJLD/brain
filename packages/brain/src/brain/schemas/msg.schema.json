@@ -4,7 +4,7 @@
   "title": "brain.msg/v1, a message between agents and seats",
   "description": "One line of a writer's stream streams/msg/<writer>.jsonl on a machine's branch machines/<machine> (brain.msg, brain.stream; docs/messages.md). Its headers are in clear, its body sealed with age to the readers' message keys. The engine writes it strict; a reader keeps a field it does not know and skips a line of a higher v.",
   "type": "object",
-  "required": ["v", "id", "at", "from", "to", "kind"],
+  "required": ["v", "id", "at", "from", "to", "kind", "sig"],
   "additionalProperties": false,
   "properties": {
     "v": {"const": 1},
@@ -50,6 +50,15 @@
         "alg": {"enum": ["age"]},
         "to": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^(machine|vault):[a-z0-9][a-z0-9-]{0,39}$"}},
         "data": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9+/]+={0,2}$"}
+      }
+    },
+    "sig": {
+      "type": "object", "additionalProperties": false, "required": ["alg", "key", "data"],
+      "description": "The line's signature, by its machine's ed25519 key: ssh-keygen -Y sign, namespace brain-msg, over the canonical JSON of the line without sig (keys sorted, no spaces, UTF-8). A reader verifies it against the key declared for the machine of the branch it read the line on; an unsigned or badly signed line is refused.",
+      "properties": {
+        "alg": {"enum": ["ssh-ed25519"]},
+        "key": {"type": "string", "pattern": "^machine:[a-z0-9][a-z0-9-]{0,39}$"},
+        "data": {"type": "string", "minLength": 1, "maxLength": 2000, "pattern": "^-----BEGIN SSH SIGNATURE-----"}
       }
     }
   }

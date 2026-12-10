@@ -81,6 +81,8 @@ their default.
 | message (`brain.msg/v1`) | a line of `streams/msg/<writer>.jsonl` on a machine's branch `machines/<machine>` of the planning repo's remote ([messages.md](messages.md); wi-brain-agent-threads); fixtures `tests/fixtures/formats/msg/v1/` (strict) and `tests/fixtures/msg/msg-v1.jsonl` (a reader's tolerance) | `v` 1, on each line | kept (a reader shows the headers it knows; a line is never rewritten: the streams are append-only) | the line is skipped and counted (`brain msg` says how many); a line that is not JSON too |
 | heartbeat (`brain.beat/v1`) | a line of `streams/beat/<writer>.jsonl` on the same branch ([messages.md](messages.md#the-stream); wi-brain-seat-stream) | `v` 1, on each line | kept | skipped and counted |
 | the seal of a message body | a message line's `seal` (`{alg, to, data}`), its plaintext `brain.msg/v1 body <id>` then the text | `alg` (`age`) | - | an `alg` this engine does not know: the body is not opened (said), the headers read |
+| the signature of a message line | a message line's `sig` (`{alg, key, data}`): `ssh-keygen -Y sign`, namespace `brain-msg`, over the canonical JSON of the line without `sig` ([messages.md](messages.md#the-signature)) | `alg` (`ssh-ed25519`) | - | an `alg` this engine does not know: the line reads as badly signed, refused |
+| `stream/<key>/verified.json` | the signatures already checked, by the line's digest (derived) | `v` 1 | - | read as none: every line is verified again |
 
 AR lines are parsed one by one (`brain.records.parse_ar`): a line that is not a JSON object (a conflict marker, a
 truncated write, a byte that is not UTF-8) or that its schema refuses is an error of `brain record check`; a line a newer brain wrote (a higher

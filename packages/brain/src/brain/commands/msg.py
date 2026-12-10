@@ -32,11 +32,14 @@ USAGE = """\
                  machine's messages in time order, the bodies this machine can open
   brain msg list [--to KIND:ID] [--item ID] [--state open|answered|handled] [--json]   every message's headers
   brain msg fetch [--quiet] | push [--json]   the seat stream read from (written to) the remote, by hand
-  brain msg key init [--rotate]   this machine's message key, straight into the OS keystore: the owner's, in their own
-                 terminal (refused in an agent session); prints the brain msg key add line to run
-  brain msg key add MACHINE AGE1... [--apply]   the plan of declaring a machine's public message key in config.json
-                 coordination.stream.keys; --apply writes it: the owner's, outside an agent's shell
-  brain msg key [--json]   this machine's message key (public facts) and the keys declared
+  brain msg key init [--rotate]   this machine's two message keys, straight into the OS keystore: the age identity
+                 that opens the bodies sealed to it and the ed25519 key that signs its lines; the owner's, in their
+                 own terminal (refused in an agent session); prints the brain msg key add line to run
+  brain msg key add MACHINE --age AGE1 --sign 'ssh-ed25519 ...' [--sign ...] [--apply]   the plan of declaring a
+                 machine's public keys in config.json coordination.stream.keys (every line is verified against them
+                 at read: an unsigned or badly signed one is refused); --apply writes it: the owner's, outside an
+                 agent's shell
+  brain msg key [--json]   this machine's message keys (public facts) and the keys declared
 """
 
 READ_KINDS = ("note", "question", "proposal")
@@ -66,7 +69,7 @@ def _body(args) -> str:
 def _post(st: stream.Store, who: msg.Me, rec: dict, cfg, root: Path, as_json: bool) -> int:
     stream.append(st, "msg", who.writer(), rec, f"msg {rec['id']} {rec['kind']}")
     sync = stream.push(st)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     msg.save_inbox(st, b, _brain_root(cfg, root), stream.fetch_minutes(cfg.data))
     _notify_owner(rec, cfg, root)
     if as_json:
@@ -121,7 +124,7 @@ def _reply(args, root: Path) -> int:
     cfg = _cfg(root)
     who = msg.me()
     st = _store(cfg, root)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     parent = _find(b, args.id)
     to = [{"kind": "seat", "id": parent.seat}] if parent.seat else []
     if args.to:
@@ -136,7 +139,7 @@ def _ack(args, root: Path) -> int:
     cfg = _cfg(root)
     who = msg.me()
     st = _store(cfg, root)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     target = _find(b, args.id)
     status = "answered" if args.answered else "open" if args.open else "handled"
     to = [{"kind": "seat", "id": target.seat}] if target.seat else [{"kind": "all"}]
@@ -171,7 +174,7 @@ def _inbox(args, root: Path) -> int:
     who = msg.me(write=False)
     st = _store(cfg, root)
     sync = _maybe_fetch(st, args)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     msg.save_inbox(st, b, _brain_root(cfg, root), stream.fetch_minutes(cfg.data))
     rows = msg.inbox(b, who, owner=args.owner, include_handled=args.all)
     if args.json:
@@ -194,7 +197,10 @@ def _inbox(args, root: Path) -> int:
 
 
 def _opened(m: msg.Message, cfg_data: dict | None = None) -> tuple[str | None, str]:
-    """The body opened, then screened again (a line may come from another writer than this engine)."""
+    """The body opened, then screened again (a line may come from another writer than this engine); never the body
+    of a line whose signature is not verified."""
+    if m.sig != "verified":
+        return None, f"its signature is not verified ({m.sig_why}): held back"
     if not m.rec.get("seal") and not isinstance(m.rec.get("body"), str):
         return msg.screen(m.rec, "", cfg_data)
     try:
@@ -207,7 +213,7 @@ def _opened(m: msg.Message, cfg_data: dict | None = None) -> tuple[str | None, s
 def _read(args, root: Path) -> int:
     cfg = _cfg(root)
     st = _store(cfg, root)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     m = _find(b, args.id)
     body, why = _opened(m, cfg.data)
     if args.json:
@@ -223,7 +229,7 @@ def _read(args, root: Path) -> int:
 def _thread(args, root: Path) -> int:
     cfg = _cfg(root)
     st = _store(cfg, root)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     th = msg.threads(b)
     key = args.key
     if key not in th and key in b.messages:
@@ -249,7 +255,7 @@ def _thread(args, root: Path) -> int:
 def _list(args, root: Path) -> int:
     cfg = _cfg(root)
     st = _store(cfg, root)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     want = msg.parse_to(args.to) if args.to else None
     rows = []
     for m in sorted(b.messages.values(), key=msg._order):
@@ -277,7 +283,7 @@ def _fetch(args, root: Path) -> int:
     cfg = _cfg(root)
     st = _store(cfg, root)
     sync = stream.fetch(st)
-    b = msg.board(st)
+    b = msg.board(st, cfg.data)
     msg.save_inbox(st, b, _brain_root(cfg, root), stream.fetch_minutes(cfg.data))
     if getattr(args, "json", False):
         print(json.dumps(sync.as_dict(), indent=1))
@@ -296,15 +302,26 @@ def _push(args, root: Path) -> int:
     return 0 if not sync.error else 2
 
 
+def _add_line(machine_name: str, age: str, signs: list[str]) -> list[str]:
+    """The brain msg key add line that declares a machine's keys (each signing key a --sign of its own)."""
+    out = ["brain", "msg", "key", "add", machine_name, "--age", age]
+    for s in signs:
+        out += ["--sign", s]
+    return out + ["--apply"]
+
+
 def _key(args, root: Path) -> int:
     from .. import config, detail, machine
     cfg = _cfg(root)
     if args.key_cmd == "init":
         facts = msg.key_init(machine.name(), rotate=args.rotate)
-        print(f"message key of {facts['machine']} in the keystore ({facts['keystore']}); its public key:")
-        print(f"  {facts['public']}")
-        print("declare it (once per machine, outside an agent's shell):")
-        print(f"  brain msg key add {facts['machine']} {facts['public']} --apply")
+        print(f"message keys of {facts['machine']} in the keystore ({facts['keystore']}); their public halves:")
+        print(f"  age   {facts['public']}")
+        print(f"  sign  {facts['sign']}")
+        print("declare them (once per machine, outside an agent's shell, then a PR of config.json):")
+        print("  " + shlex.join(_add_line(facts["machine"], facts["public"],
+                                         [facts["sign"]] + ([facts["previous_sign"]] if facts.get("previous_sign")
+                                                            else []))))
         return 0
     if args.key_cmd == "add":
         f = cfg.file
@@ -313,7 +330,7 @@ def _key(args, root: Path) -> int:
         raw = f.read_bytes()   # bytes: the BOM and the line endings kept as they are (configset edits in place)
         bom = raw.startswith(b"\xef\xbb\xbf")
         text = raw[3 if bom else 0:].decode("utf-8")
-        new = msg.key_add_text(text, args.machine, args.public)
+        new = msg.key_add_text(text, args.machine, args.age, args.sign)
         keys, _ = msg.declared_keys(cfg.data)
         what = ("nothing to change" if new == text else
                 f"{'replace' if args.machine in keys else 'declare'} the message key of {args.machine} in "
@@ -321,7 +338,7 @@ def _key(args, root: Path) -> int:
         if args.apply and new != text:
             why = detail.refused()
             if why:
-                line = shlex.join(["brain", "msg", "key", "add", args.machine, args.public, "--apply"])
+                line = shlex.join(_add_line(args.machine, args.age, args.sign))
                 raise msg.MsgError(f"{why}; {config.owner_of()} runs it in their own terminal: {line}")
             errs = msg.check(json.loads(new))
             if errs:
@@ -337,12 +354,15 @@ def _key(args, root: Path) -> int:
         print(json.dumps({"this_machine": facts or None, "declared": keys, "errors": errors}, indent=1))
         return 0
     me = machine.name()
-    print(f"this machine ({me}): " + (f"key {facts.get('public')} (created {facts.get('created')})" if facts else
-                                       "no message key: brain msg key init, in your own terminal"))
-    if facts and keys.get(me) != facts.get("public"):
-        print(f"  not declared as {me}'s key: brain msg key add {me} {facts.get('public')} --apply")
+    print(f"this machine ({me}): " + (f"age {facts.get('public')}, sign {facts.get('sign')} (created "
+                                       f"{facts.get('created')})" if facts else
+                                       "no message keys: brain msg key init, in your own terminal"))
+    mine = keys.get(me) or {}
+    if facts and (mine.get("age") != facts.get("public") or facts.get("sign") not in (mine.get("sign") or [])):
+        print("  not declared as this machine's keys: "
+              + shlex.join(_add_line(me, str(facts.get("public")), [str(facts.get("sign"))])))
     for m, k in sorted(keys.items()):
-        print(f"declared  {m}  {k}")
+        print(f"declared  {m}  age {k['age']}  sign {', '.join(k['sign'])}")
     for e in errors:
         print(f"error     {e}")
     return 0
@@ -425,6 +445,8 @@ def register(sub, ctx) -> None:
     ki.add_argument("--rotate", action="store_true")
     ka = ks.add_parser("add", help="declare a machine's public message key in config.json (a plan; --apply)")
     ka.add_argument("machine")
-    ka.add_argument("public", metavar="AGE1")
+    ka.add_argument("--age", required=True, metavar="AGE1", help="its public age recipient (age1...)")
+    ka.add_argument("--sign", required=True, action="append", metavar="SSH_ED25519",
+                    help="its public signing key ('ssh-ed25519 AAAA...'); repeat it to keep a rotated one")
     ka.add_argument("--apply", action="store_true")
     k.add_argument("--json", action="store_true")

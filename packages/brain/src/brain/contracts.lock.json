@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "6d188d756f18c235",
+   "digest": "d2249a6fc8f04182",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -215,7 +215,7 @@
     "msg fetch": "--json --project --quiet",
     "msg inbox": "--all --fetch --json --owner --project",
     "msg key": "--json",
-    "msg key add": "--apply --project <machine> <public>",
+    "msg key add": "--age --apply --project --sign <machine>",
     "msg key init": "--project --rotate",
     "msg list": "--item --json --project --state --to",
     "msg push": "--json --project",
@@ -397,7 +397,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "5e048773181e817b",
+   "digest": "8895c8c324f2575c",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,
@@ -547,7 +547,7 @@
    "where": "modules.yaml"
   },
   "msg": {
-   "digest": "dc4e910d4e1981c7",
+   "digest": "f6d2189ec5fca408",
    "kind": "format",
    "schema": "schemas/msg.schema.json",
    "v": 1,

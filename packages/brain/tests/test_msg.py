@@ -69,7 +69,7 @@ class Fleet:
     def key(self, name: str) -> str:
         with self.on(name):
             facts = msg.key_init(name, adapter=self.fake)
-        self.config["coordination"]["stream"]["keys"][name] = facts["public"]
+        self.config["coordination"]["stream"]["keys"][name] = {"age": facts["public"], "sign": facts["sign"]}
         self.save()
         return facts["public"]
 
@@ -390,24 +390,95 @@ def test_the_message_key_is_a_human_act_kept_apart_from_the_vault_s_device_key(f
             msg.key_init("alpha", adapter=fleet.fake)
         monkeypatch.delenv("CLAUDECODE")
         facts = msg.key_init("alpha", adapter=fleet.fake)
-        assert set(keystore.Memory.data) == {msg.KEYSTORE_KEY}            # never the vault's "device" entry
-        assert "SECRET" not in json.dumps(facts) and facts["public"].startswith("age1")
+        # never the vault's "device" entry: an age identity and an ed25519 signing key of their own
+        assert set(keystore.Memory.data) == {msg.KEYSTORE_KEY, msg.SIGN_KEY}
+        assert "SECRET" not in json.dumps(facts) and "PRIVATE" not in json.dumps(facts)
+        assert facts["public"].startswith("age1") and msg.SSH_PUB.match(facts["sign"])
+        assert list((fleet.tmp / "home-alpha" / "stream" / "tmp").iterdir()) == []   # no key file left behind
         with pytest.raises(msg.MsgError, match="--rotate"):
             msg.key_init("alpha", adapter=fleet.fake)
-        msg.key_init("alpha", rotate=True, adapter=fleet.fake)
-        assert set(keystore.Memory.data) == {msg.KEYSTORE_KEY, msg.KEYSTORE_KEY + "-previous"}
+        again = msg.key_init("alpha", rotate=True, adapter=fleet.fake)
+        assert set(keystore.Memory.data) == {msg.KEYSTORE_KEY, msg.KEYSTORE_KEY + "-previous", msg.SIGN_KEY,
+                                             msg.SIGN_KEY + "-previous"}
+        assert again["previous_sign"] == facts["sign"] != again["sign"]
 
 
-def test_declaring_a_key_takes_a_public_recipient_only(fleet):
+SIGN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
+
+
+def test_declaring_keys_takes_public_keys_only(fleet):
     text = json.dumps({"v": 1, "coordination": {"claims": "on"}}, indent=2)
-    new = msg.key_add_text(text, "alpha", "age1" + "q" * 40)
-    assert json.loads(new)["coordination"] == {"claims": "on", "stream": {"keys": {"alpha": "age1" + "q" * 40}}}
+    new = msg.key_add_text(text, "alpha", "age1" + "q" * 40, [SIGN])
+    assert json.loads(new)["coordination"] == {"claims": "on", "stream": {"keys": {"alpha": {
+        "age": "age1" + "q" * 40, "sign": SIGN}}}}
     for bad in ("AGE-SECRET-KEY-1" + "Q" * 58, "not-a-key"):
         with pytest.raises(msg.MsgError, match="PUBLIC"):
-            msg.key_add_text(text, "alpha", bad)
-    assert msg.check({"coordination": {"stream": {"keys": {"alpha": "AGE-SECRET-KEY-1" + "Q" * 58}}}})
-    assert msg.check({"coordination": {"stream": {"keys": {"Bad Name": "age1" + "q" * 40}}}})
-    assert msg.check({"coordination": {"stream": {"keys": {"alpha": "age1" + "q" * 40}}}}) == []
+            msg.key_add_text(text, "alpha", bad, [SIGN])
+    for bad in ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "ssh-rsa AAAA"):   # a private header, split in the source
+        with pytest.raises(msg.MsgError, match="PUBLIC"):
+            msg.key_add_text(text, "alpha", "age1" + "q" * 40, [bad])
+    ok = {"age": "age1" + "q" * 40, "sign": SIGN}
+    assert msg.check({"coordination": {"stream": {"keys": {"alpha": {**ok, "age": "AGE-SECRET-KEY-1" + "Q" * 58}}}}})
+    assert msg.check({"coordination": {"stream": {"keys": {"Bad Name": ok}}}})
+    assert msg.check({"coordination": {"stream": {"keys": {"alpha": "age1" + "q" * 40}}}})   # the shape before sign
+    assert msg.check({"coordination": {"stream": {"keys": {"alpha": {**ok, "sign": [SIGN, "ssh-rsa X"]}}}}})
+    assert msg.check({"coordination": {"stream": {"keys": {"alpha": ok, "beta": {**ok, "sign": [SIGN, SIGN]}}}}}) == []
+
+
+# --- the signature ---
+
+def test_every_line_is_signed_and_a_line_changed_after_its_signature_is_refused(fleet):
+    fleet.key("alpha")
+    fleet.key("beta")
+    with fleet.on("alpha"):
+        rec = fleet.send(["machine:beta"], subject="signed", body="x")
+        assert rec["sig"]["key"] == "machine:alpha" and rec["sig"]["data"].startswith("-----BEGIN SSH SIGNATURE")
+        keys, _ = msg.declared_keys(fleet.config)
+        assert msg.verify(rec, "alpha", keys) == ("verified", "")
+        assert msg.verify({**rec, "subject": "changed"}, "alpha", keys)[0] == "bad"
+        assert msg.verify({**rec, "to": [{"kind": "all"}]}, "alpha", keys)[0] == "bad"
+        assert msg.verify({k: v for k, v in rec.items() if k != "sig"}, "alpha", keys)[0] == "unsigned"
+        assert msg.verify(rec, "beta", keys)[0] == "bad"            # alpha's key on beta's branch
+        assert msg.verify(rec, "alpha", {})[0] == "unknown-key"
+        st = fleet.store()
+        unsigned = msg.build(msg.me(), to=[{"kind": "all"}], kind="note", subject="u", cfg_data=fleet.config)
+        tampered = {**unsigned, "subject": "tampered"}
+        stream.append(st, "msg", "w", {k: v for k, v in unsigned.items() if k != "sig"})
+        stream.append(st, "msg", "w", tampered)
+        b = msg.board(st, fleet.config)
+        assert set(b.messages) == {rec["id"]}
+        assert sorted(r.split(": ")[-2] for r in b.refused) == [
+            "it carries no signature", "its signature does not verify with alpha's declared key"]
+        cache = json.loads((st.home / msg.VERIFIED).read_text(encoding="utf-8"))["lines"]
+        assert sorted(cache.values()) == ["bad", "verified"]
+        assert set(msg.board(st, fleet.config).messages) == {rec["id"]}   # the second read from the cache
+
+
+def test_a_machine_whose_signing_key_is_not_declared_is_flagged_and_its_body_held_back(fleet):
+    fleet.key("alpha")
+    fleet.key("beta")
+    with fleet.on("alpha"):
+        rec = fleet.send(["machine:beta"], subject="flag me", body="secretless text")
+    del fleet.config["coordination"]["stream"]["keys"]["alpha"]
+    fleet.save()
+    with fleet.on("beta"):
+        st = fleet.store()
+        stream.fetch(st)
+        code, out, _ = _cli("--root", str(fleet.root), "msg", "read", rec["id"])
+        assert code == 0 and "SIGNATURE NOT VERIFIED" in out and "secretless text" not in out
+        assert "held back" in out
+        status = msg.build(msg.me(), to=[{"kind": "all"}], kind="status", status="handled", reply_to=rec["id"],
+                           cfg_data=fleet.config)
+        assert status["sig"]["key"] == "machine:beta"
+
+
+def test_without_a_signing_key_nothing_is_sent(fleet):
+    fleet.key("alpha")
+    with fleet.on("alpha"):
+        keystore.Memory.data.pop(msg.SIGN_KEY)
+        with pytest.raises(msg.MsgError, match="no signing key") as exc:
+            msg.build(msg.me(), to=[{"kind": "all"}], kind="note", subject="s", cfg_data=fleet.config)
+        assert exc.value.code == 2
 
 
 # --- the SessionStart notice (the cross-account channel) ---
@@ -504,17 +575,18 @@ def test_brain_msg_key_add_is_a_plan_then_the_owner_s_apply(fleet, monkeypatch):
     root = str(fleet.root)
     with fleet.on("alpha"):
         public = "age1" + "z" * 40
-        code, out, _ = _cli("--root", root, "msg", "key", "add", "alpha", public)
+        add = ("--root", root, "msg", "key", "add", "alpha", "--age", public, "--sign", SIGN)
+        code, out, _ = _cli(*add)
         assert code == 0 and "the plan" in out
         assert "alpha" not in json.loads((fleet.root / "config.json").read_text())["coordination"]["stream"]["keys"]
         monkeypatch.setenv("CLAUDECODE", "1")
-        code, _, err = _cli("--root", root, "msg", "key", "add", "alpha", public, "--apply")
+        code, _, err = _cli(*add, "--apply")
         assert code == 1 and "own terminal" in err
         monkeypatch.delenv("CLAUDECODE")
-        code, out, err = _cli("--root", root, "msg", "key", "add", "alpha", public, "--apply")
+        code, out, err = _cli(*add, "--apply")
         assert code == 0, err
         assert json.loads((fleet.root / "config.json").read_text())["coordination"]["stream"]["keys"] == {
-            "alpha": public}
+            "alpha": {"age": public, "sign": SIGN}}
 
 
 def test_the_v1_fixture_reads_as_written_a_newer_line_skipped_and_an_unknown_field_kept():
@@ -555,11 +627,12 @@ def test_key_add_keeps_the_bom_and_the_line_endings(fleet):
     crlf = "\r\n".join(json.dumps(fleet.config, indent=2).split("\n"))
     f.write_bytes(b"\xef\xbb\xbf" + crlf.encode("utf-8"))
     with fleet.on("alpha"):
-        code, _, err = _cli("--root", str(fleet.root), "msg", "key", "add", "alpha", "age1" + "z" * 40, "--apply")
+        code, _, err = _cli("--root", str(fleet.root), "msg", "key", "add", "alpha", "--age", "age1" + "z" * 40,
+                            "--sign", SIGN, "--apply")
     assert code == 0, err
     raw = f.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf") and b"\r\r\n" not in raw and raw.count(b"\n") == raw.count(b"\r\n")
-    assert json.loads(raw[3:])["coordination"]["stream"]["keys"]["alpha"] == "age1" + "z" * 40
+    assert json.loads(raw[3:])["coordination"]["stream"]["keys"]["alpha"]["age"] == "age1" + "z" * 40
 
 
 def test_brain_stream_json_before_its_subcommand_is_json(fleet):

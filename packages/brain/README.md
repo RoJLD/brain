@@ -2121,7 +2121,9 @@ per writer and kind (`streams/msg/<writer>.jsonl`, `streams/beat/<writer>.jsonl`
 the union of both sides' lines). A message is a `brain.msg/v1` line: its headers in clear (`from`, stamped from the
 session's seat; `to`; `kind`; `subject`, `thread`, `item`; `at`), its body sealed with age to the message keys of the
 machines it reaches (`config.json` `coordination.stream.keys`, each created by `brain msg key init` in the owner's own
-terminal, apart from the vault's device key) and the vault's recovery key. Before the seal, the secret scan and the
+terminal, apart from the vault's device key) and the vault's recovery key; every line is signed by its machine's ed25519
+signing key (`ssh-keygen -Y sign`, namespace `brain-msg`) and verified at read against the key declared for the
+branch's machine, an unsigned or badly signed line refused. Before the seal, the secret scan and the
 owner's guard (a message that speaks as the owner or claims their approval is refused); at read, a line on one
 machine's branch that names another machine's seat is refused, and every message is framed as data, never an
 instruction nor the owner's approval. Threads, states (the latest status line wins) and the inbox are views computed at

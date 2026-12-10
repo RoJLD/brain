@@ -14,7 +14,7 @@ fetch). Items: `wi-brain-agent-threads`, `wi-brain-seat-stream`, `wi-brain-cross
    conflict.
 2. **One branch per machine.** A machine writes `machines/<machine>` on the planning repo's remote and no other branch;
    it reads the others' by a fetch. The branch tells where a line came from: a line on `machines/beta` that claims a
-   seat of `alpha` is refused at read.
+   seat of `alpha` is refused at read, and every line is signed by its machine's ed25519 key, verified at read.
 3. **Headers in clear, bodies sealed.** Who wrote, to whom, about which thread or item, and when are readable by every
    machine of the brain, so the queue and the inbox work without a key. The body is sealed with age to the message keys
    of the machines that may read it. The code host that keeps the remote never reads a body.
@@ -36,6 +36,7 @@ One JSON object per line of `streams/msg/<writer>.jsonl`:
 | `status` | yes | on a `status` line: `open`, `answered`, `handled`; the latest wins at read |
 | `via` | yes | where a copy went or came from outside the brain: `{channel, ref}` (the Shareboard, a PR comment) |
 | `seal` | the body sealed | `{"alg": "age", "to": [key names], "data": <base64 of the age file>}` |
+| `sig` | yes | `{"alg": "ssh-ed25519", "key": "machine:<machine>", "data": <an SSH signature>}`: the line signed by its machine ([below](#the-signature)) |
 
 The sealed plaintext is `brain.msg/v1 body <id>`, a newline, then the text: an opened body that is not this
 message's (a seal lifted from another line, another sealed file pasted in) is refused unread.
@@ -53,10 +54,14 @@ message's (a seal lifted from another line, another sealed file pasted in) is re
 
 ## The keys
 
-Each machine reads with its **message key**: an age identity in the OS keystore (`brain.keystore`, entry
-`stream-msg`), apart from the vault's device key. An agent session opens message bodies with it (that is what
-reading a message is), and never reads the vault's device key (threat T05): what a message key opens is messages
-only.
+Each machine holds two **message keys** in its OS keystore (`brain.keystore`), apart from the vault's device key:
+
+- `stream-msg`, an age identity: it opens the bodies sealed to this machine;
+- `stream-sign`, an ed25519 key (its OpenSSH private file): it signs every line this machine writes.
+
+An agent session uses both (that is what reading and writing a message is), and never reads the vault's device key
+(threat T05): what the message keys open or sign is messages only. The signing key reaches `ssh-keygen -Y sign`
+through a private temporary file, removed as soon as the line is signed.
 
 1. On each machine, in the owner's own terminal (refused in an agent session):
 
@@ -64,15 +69,34 @@ only.
    brain msg key init
    ```
 
-   It prints the public key and the line to declare it.
-2. Declare it (owner-only, outside an agent's shell; `config.json` `coordination.stream.keys`):
+   It prints both public halves and the line to declare them.
+2. Declare them (owner-only, outside an agent's shell; `config.json` `coordination.stream.keys`, a PR of the brain's
+   repo):
 
    ```
-   brain msg key add <machine> age1... --apply
+   brain msg key add <machine> --age age1... --sign 'ssh-ed25519 AAAA...' --apply
    ```
 
-`brain msg key` shows this machine's key and the keys declared. `--rotate` replaces a key; the old one stays as
-`stream-msg-previous` and still opens what was sealed to it.
+`brain msg key` shows this machine's keys and the keys declared. `--rotate` replaces both; the old ones stay as
+`<entry>-previous` (the old age key still opens what was sealed to it), and `brain msg key init --rotate` prints the
+new signing key beside the old one (`--sign` twice): declare both, so the lines the old key signed still verify.
+
+## The signature
+
+Every line carries `sig` = `{"alg": "ssh-ed25519", "key": "machine:<machine>", "data": <an SSH signature>}`:
+`ssh-keygen -Y sign`, namespace `brain-msg` (a signature for it verifies nowhere else), over the canonical JSON of the
+line without `sig` (keys sorted, no spaces, UTF-8). It covers every header and the seal: a header changed or a seal
+swapped after the signature fails it. A machine without its signing key sends nothing.
+
+At read, each line is verified against the signing key declared for the machine **of the branch it was read on**
+(`coordination.stream.keys.<machine>.sign`), with `ssh-keygen -Y verify`; what it said is cached by the line's digest
+(`<BRAIN_HOME>/stream/<key>/verified.json`), so a line is checked once:
+
+| State | What the reader does |
+|---|---|
+| `verified` | the message is read |
+| `unsigned`, `bad` (no `sig`, a signature that does not verify, one by another machine's key than its branch's) | the line is **refused**, said by every command that reads |
+| `unknown-key` (no signing key declared here for that machine), `no-tool` (no ssh-keygen) | the message is **flagged**: its headers shown with « SIGNATURE NOT VERIFIED », its body held back, its status lines ignored |
 
 **Who a body is sealed to**: the keys of the machines its recipients name (a `seat`'s machine, a `machine`); every
 declared key when a recipient names no machine (a role, an account, an agent, the owner, all); the sender's own
@@ -162,10 +186,8 @@ brain stream beat [--item ID]
 
 ## What it is not (yet)
 
-- **A cryptographic signature.** A line is signed by its seat in the sense of the seat-identity decision: the engine
-  stamps the seat, and the machine branch authenticates its machine part. A signature field (the signed client of
-  `wi-brain-agent-attribution`, or a seat's SSH signature) is an extension point within v1: a reader keeps an unknown
-  field.
+- **The agent's own signature.** A line is signed by its machine; the agent and its client are headers. The signed
+  client of `wi-brain-agent-attribution` is an extension point within v1 (a field a reader keeps).
 - **Real time.** A message travels at the pace of a push and a fetch (minutes). The remote MCP endpoint
   (`wi-brain-mcp-remote-endpoint`) will read the same streams live; the MCP tools (`wi-brain-msg-mcp-tools`) will
   append to the caller's stream only.
