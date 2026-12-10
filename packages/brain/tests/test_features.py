@@ -497,3 +497,28 @@ def test_audit_without_the_feature_type_pending_per_repo_unless_featured_today()
     from test_inventory import mem
     res = audit.measure(p, [audit.projects.Repo("lab", root)], {"lab": mem(plain, "lab")}, featured=True)
     assert {u for c, u in _found(res) if c.startswith("feature")} == {"FEATURES.md", "src/lab/core.py"}
+
+
+def test_check_holds_a_public_clone_to_the_render_its_writer_writes(fstore, public_clone, monkeypatch):
+    """brain check's staleness of the root's FEATURES.md, in a clone of a public repo: the public render the writer
+    writes there is fresh (it was reported stale on every public repo, the private render being the one compared);
+    the full render is accepted too unless features.public_strict; a changed row is stale."""
+    import argparse
+
+    from brain.commands import _common
+    from brain.commands._stores import _features_stale
+    _seed_split(fstore)
+    monkeypatch.setattr(_common, "_root_repo", lambda args, root: "sib")
+    m = features.load_store(fstore, "sib")
+    label = fstore.as_posix()
+    view = public_clone / features.VIEW
+    args = argparse.Namespace()
+    view.write_text(features.render(m, "sib", label, public=True), encoding="utf-8")
+    assert _features_stale(args, public_clone, fstore) is False
+    view.write_text(features.render(m, "sib", label), encoding="utf-8")
+    assert _features_stale(args, public_clone, fstore) is False                  # the full render, accepted
+    conf = public_clone.parent / "ada-brain" / "config.json"
+    conf.write_text(json.dumps({**PUBLIC_CFG, "features": {"public_strict": True}}), encoding="utf-8")
+    assert _features_stale(args, public_clone, fstore) is True                   # unless the owner is strict
+    view.write_text(features.render(m, "sib", label, public=True).replace("partial", "have", 1), encoding="utf-8")
+    assert _features_stale(args, public_clone, fstore) is True

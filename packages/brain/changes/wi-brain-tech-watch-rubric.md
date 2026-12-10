@@ -1,0 +1,3 @@
+section: Added
+
+- `brain watch score`: a WatchSignal with `props.rubric` is a broad feed; its entries that no other signal places are scored by the local model (Ollama's chat API at `$OLLAMA_HOST`, JSON out, zero Claude token), one topic scored once, the `quota` best at or above the `threshold` kept, and `brain watch match` takes a broad feed's entries only through their kept score. A model host off the machine is refused unless the egress guard's allow list names it. The watch history moves to version 2 (a `scores` table), a version 1 history stepping up at its first write (`docs/watch.md`; `wi-brain-tech-watch-rubric`).

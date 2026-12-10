@@ -1,0 +1,3 @@
+section: Added
+
+- `brain watch fetch` reads three more sources: the arXiv API (a signal's `query` is its `search_query`, three seconds between two of its calls in a run, every author of a paper kept), Hacker News through its search API (stories at the URL they link, points and comments in the summary) and Hugging Face's public models API (an organisation's new models, one model's every revision at its commit, or a search). A source that runs the signal's query owns its entries without a term filter; a Hugging Face repo is named by its URL only; an entry by any of its authors matches a tracked author (`docs/watch.md`; `wi-brain-tech-watch-sources`).

@@ -18,8 +18,13 @@ The chain:
    the touched code and the CI jobs that run those, the ADRs and SDRs linked to them (the current one of a superseded
    chain), their specs, the open items that deliver them and the DDRs pending on those.
 
-The checklist: the features whose status may change, the docs to update, the ADRs and specs to re-read, the tests to
-run (one pytest line), the open items and the pending decisions. ``--json`` prints all of it.
+The settings entry adapter (wi-brain-config-key-nodes, brain.settingnodes): a change to a settings file of the brain's
+own repo (``config.json``, ``permissions.yaml``) is read as the Setting nodes whose value it changes, compared key by
+key from the base to the change (the values shown as the nodes show them), each with the ADRs it is ``decided_by``
+(added to the ADRs to re-read) and the choices that rest on it or are revisited when it changes (the premises).
+
+The checklist: the features whose status may change, the docs to update, the ADRs and specs to re-read, the settings
+changed, the tests to run (one pytest line), the open items and the pending decisions. ``--json`` prints all of it.
 
 On a worktree, or when GitNexus cannot say, codebase-memory-mcp answers step 2 when it is installed
 (brain.codebackends): it indexes this checkout in place under a temporary name, its ``detect_changes`` against the base
@@ -41,7 +46,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import codebackends, codeindex, codemap, diffs, inventory, paths, pins, projects, scout
+from . import codebackends, codeindex, codemap, diffs, inventory, paths, pins, projects, scout, settingnodes
 from .inventory import AuditError, git
 
 DEPTH = 2
@@ -100,6 +105,8 @@ class Report:
     stores: list = field(default_factory=list)           # problems loading a store
     malformed: list = field(default_factory=list)        # active CodeRef ids the grammar refuses: left out
     pins: list = field(default_factory=list)             # pinned decisions the change touches (brain.pins)
+    settings: list = field(default_factory=list)         # Setting nodes whose value changes: {id, key, file, from, to,
+                                                         # decided_by, resting}
 
     def as_dict(self) -> dict:
         d = asdict(self)
@@ -665,7 +672,58 @@ def run(args, root: Path | None, warn=None) -> Report:
     if registered:
         _graph(rep, p, repo_match, hit, changes, root)
         rep.pins = _pinned(rep, p, changes, hit, {c.name, folder})
+        if own:
+            _settings(rep, p, top, base, new, changes, root)
     return rep
+
+
+def _settings_side(top: Path, rev: str) -> dict:
+    """{token: the settings file's data at ``rev`` (the working tree when ''), MISSING when absent}."""
+    out = {}
+    for token, (fname, _) in settingnodes.FILES.items():
+        text = _show(top, rev, fname)
+        out[token] = settingnodes.MISSING if text is None else settingnodes.parse(token, text)
+    return out
+
+
+def _settings(rep: Report, p: projects.Project, top: Path, base: str, new: str, changes: list[Change],
+              root: Path | None) -> None:
+    """The settings entry adapter: the Setting nodes whose value the change sets, with the ADRs they are decided_by
+    (added to the ADRs to re-read, via the setting) and the premises that name them (brain.settingnodes)."""
+    touched = {ch.new for ch in changes} | {ch.old for ch in changes}
+    if not touched & {f for f, _ in settingnodes.FILES.values()}:
+        return
+    store = next((s for s in p.stores if (s / "schema.yaml").is_file() and settingnodes.applies(p, s)), None)
+    if store is None:
+        return
+    try:
+        rows = settingnodes.changes(p.name, _settings_side(top, base), _settings_side(top, new))
+    except ValueError as exc:   # a side that cannot be read: said, never a crash
+        rep.stores.append(f"settings not compared: {exc}")
+        return
+    g, problem = _load(store, root)
+    if g is None:
+        rep.stores.append(problem)
+    for row in rows:
+        _setting_row(rep, g, row)
+
+
+def _setting_row(rep: Report, g, row: dict) -> None:
+    """``row`` (a changed setting) with its decided_by ADRs and the premises naming it, from the graph ``g`` (None:
+    the store did not load), added to the report; its ADRs added to the ADRs to re-read."""
+    from research_graph import premises
+    nid = row["id"]
+    held = g is not None and nid in g
+    row["decided_by"] = sorted(d for d in (g.successors(nid) if held else ())
+                               if g.edges[nid, d].get("type") == "decided_by")
+    row["resting"] = [{"id": e["from"], "type": e["type"],
+                       **{k: v for k, v in (e.get("props") or {}).items() if k in ("holds", "when", "then")}}
+                      for e in (premises.table(g) if g is not None else [])
+                      if e["to"] == nid and e["type"] in (premises.REST, premises.REVISIT)]
+    rep.settings.append(row)
+    for d in row["decided_by"]:
+        rep.add("decisions", {"id": d, "status": g.nodes[d].get("status"), "type": "ADR", "via": nid,
+                              "title": " ".join(str(g.nodes[d].get("title") or "").split())})
 
 
 def _pinned(rep: Report, p: projects.Project, changes: list[Change], hit: list[Touched], repos: set[str]) -> list:
@@ -723,6 +781,19 @@ def _test_lines(rep: Report) -> list[str]:
     return out
 
 
+def _setting_lines(rep: Report) -> list[str]:
+    if not rep.settings:
+        return []
+    out = [f"[ ] settings changed ({len(rep.settings)}): the decisions behind them, the choices resting on them"]
+    for s in rep.settings:
+        out.append(f"    {s['id']}: {json.dumps(s['from'], ensure_ascii=False)} -> "
+                   f"{json.dumps(s['to'], ensure_ascii=False)}"
+                   + (f"; decided by {', '.join(s['decided_by'])}" if s["decided_by"] else "; no ADR decided it"))
+        out += [f"      {r['type']} by {r['id']}" + (f" (holds {r['holds']})" if r.get("holds") is not None else "")
+                + (f" (when {r['when']})" if r.get("when") else "") for r in s["resting"]]
+    return out
+
+
 def _pin_lines(rep: Report) -> list[str]:
     if not rep.pins:
         return []
@@ -743,6 +814,7 @@ def render(rep: Report) -> list[str]:
     out += _doc_lines(rep)
     out.append(f"[ ] ADRs and specs to re-read ({len(rep.decisions) + len(rep.specs)}):")
     out += [f"    {d['id']} ({d['status']}): {d['title'][:90]} (via {d['via']})" for d in rep.decisions + rep.specs]
+    out += _setting_lines(rep)
     out += _test_lines(rep)
     out.append(f"[ ] open items that deliver these features ({len(rep.items)}):")
     out += [f"    {i['id']} ({i['status']}): {i['title'][:90]}" for i in rep.items]

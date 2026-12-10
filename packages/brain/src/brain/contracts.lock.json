@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "d6f653fd730431d5",
+   "digest": "15d22b773be74c90",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -364,6 +364,7 @@
     "watch fetch": "--force --json --project --signal",
     "watch list": "--days --json --limit --project --signal",
     "watch match": "--apply --json --project",
+    "watch score": "--json --project --signal",
     "watch signals": "--json --project",
     "wave": "",
     "wave add": "--parent --project --title --week <version>",
@@ -461,7 +462,7 @@
    "where": "brain graph export --format jsonld's document (brain-graph-jsonld, its header's brain:v)"
   },
   "graph-layers": {
-   "digest": "76ebc472dde24df4",
+   "digest": "cb084c6f747dc96e",
    "kind": "format",
    "schema": "",
    "surface": {
@@ -479,6 +480,7 @@
     "records": "v1 75a86409f69566f1",
     "research": "v1 34c6dd9a7bf06161",
     "rules": "v1 70fe01eb89d21e5b",
+    "settings": "v1 174bef9b26be0787",
     "tech": "v1 4eb76aa1f97fcff8",
     "work": "v1 2eb3536036359741"
    },
@@ -810,7 +812,7 @@
    "where": "brain doctor --json (brain.status/v<N>)"
   },
   "store-schema": {
-   "digest": "44cb20ab1c5744de",
+   "digest": "f63fa9ff2d221a8a",
    "kind": "format",
    "schema": "templates/schemas/default.yaml",
    "v": null,

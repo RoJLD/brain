@@ -3,17 +3,20 @@ store's ``WatchSignal`` nodes (the tech layer, brain.techgraph), fetched without
 matched to the nodes that watch them without a model.
 
 **Signals.** An active ``WatchSignal`` (``watch-<slug>``) names its ``source`` and what to read: ``repo``
-(``owner/name``) for ``github-releases``, ``feed`` (an http or https URL) for ``rss`` (RSS 2.0, RSS 1.0 or Atom).
-Optional props: ``query`` (terms, a quoted phrase is one term: an entry matches when it holds all of them),
+(``owner/name``) for ``github-releases``, ``feed`` (an http or https URL) for ``rss`` (RSS 2.0, RSS 1.0 or Atom),
+``query`` (the API's search query) for ``arxiv`` and ``hn``, and for ``huggingface`` a ``repo`` (an organisation: its
+new models; ``org/model``: each change of that model) or a ``query`` (a search, newest first). Optional props:
+``query`` (for the other sources, terms, a quoted phrase is one term: an entry matches when it holds all of them),
 ``authors`` (a list or a string separated by commas: an entry by one of them matches), ``action`` (:data:`ACTIONS`,
 default ``digest-only``). The nodes that watch it reach it by ``watched_by`` (a Technology or a ResearchQuestion).
-The sources this slice does not fetch (:data:`LATER`: arXiv, Hacker News, Hugging Face) and ``manual`` are listed
-and skipped with one line each; their ``query`` and ``authors`` still match what the other signals fetched.
+``manual`` fetches nothing; its ``query`` and ``authors`` still match what the other signals fetched.
 
 **Fetch** (:func:`fetch`, ``brain watch fetch``): one request per signal per run, never more often than
 :data:`MIN_INTERVAL_S` unless forced, so each source is read at the pace its terms allow: GitHub through ``gh api``
 (the owner's own authenticated client and its rate limit), a feed by one conditional GET (its ETag and Last-Modified
-sent back) of at most :data:`MAX_BYTES`. Each call passes the egress guard first (brain.egress, as a ``WebFetch`` of
+sent back) of at most :data:`MAX_BYTES`, the arXiv API with :data:`ARXIV_GAP_S` seconds between two of its calls (its
+terms: one request every three seconds), Hacker News through its search API (Algolia's), Hugging Face through its
+public models API, both without a key. Each call passes the egress guard first (brain.egress, as a ``WebFetch`` of
 its URL: a URL that carries the brain's private content to a host the owner did not list is refused) and runs under
 the network helper's breaker (brain.net). A feed that declares entities is refused, never expanded. Nothing installs
 a scheduled task: a schedule is the owner's decision.
@@ -28,8 +31,9 @@ transaction: a run cut between two signals keeps the first whole and the second 
 by a newer engine (``user_version`` above this one's) is read-only: the commands that write refuse it.
 
 **Match** (:func:`match`, ``brain watch match``): an entry is attached to a signal's watching nodes (the signal
-itself when none watches it) when it was fetched for that signal and holds its terms (``fetched for it``), when it
-names the signal's repo (``names owner/name``: its URL or text), when it holds the terms of a signal with a
+itself when none watches it) when it was fetched for that signal and holds its terms, or the source ran the query
+itself (arXiv, Hacker News, Hugging Face) (``fetched for it``), when it names the signal's repo (``names owner/name``:
+its URL or text; a Hugging Face repo as ``huggingface.co/<repo>``), when it holds the terms of a signal with a
 ``query`` (``its terms``), or when its author is one the signal tracks (``by <author>``). A plan by default;
 ``--apply`` records the matches and applies each signal's action (:func:`apply`):
 
@@ -42,6 +46,13 @@ names the signal's repo (``names owner/name``: its URL or text), when it holds t
 - ``library-record``: waits for the reference library (``brain library``, not in this engine): kept unapplied, so the
   engine that has it applies it.
 
+**The rubric** (:func:`score`, ``brain watch score``): a signal with ``props.rubric`` is a broad feed; its entries
+that no other signal places are scored 0 to 10 by the local model (Ollama at ``$OLLAMA_HOST``, :func:`ask_model`),
+newest first, :data:`MAX_SCORED` per run, one topic once (:func:`same_topic`), the ``quota`` best at or above the
+``threshold`` kept; ``match`` takes a broad feed's own entries only through their kept score. A model host off this
+machine is refused unless the egress guard's allow list names it. The scores live in the history's ``scores`` table
+(version 2; a version 1 history steps up at its first open for a write, :data:`MIGRATIONS`).
+
 **Vocabularies are v1 and kept open on read**: a ``source`` or an ``action`` this engine does not know is kept as
 written, shown ``other`` and treated as ``digest-only``.
 """
@@ -51,10 +62,12 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import os
 import re
 import shlex
 import sqlite3
 import subprocess
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -67,14 +80,20 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from . import faults, graph, net, paths
 
 WATCH = "WatchSignal"
-FETCHED = ("github-releases", "rss")   # the sources this engine fetches
-LATER = {"arxiv": "the arXiv API, one request every three seconds", "hn": "Hacker News",
-         "huggingface": "Hugging Face"}
+FETCHED = ("github-releases", "rss", "arxiv", "hn", "huggingface")   # the sources this engine fetches
+LATER: dict[str, str] = {}   # a source of the vocabulary this engine lists but does not fetch yet: its name
+SERVER_QUERY = ("arxiv", "hn", "huggingface")   # the source runs the signal's query: its own entries need not hold it
 SOURCES = (*FETCHED, *LATER, "manual")   # v1
+ARXIV_API = "https://export.arxiv.org/api/query"
+HN_API = "https://hn.algolia.com/api/v1/search_by_date"
+HF_API = "https://huggingface.co/api/models"
+ARXIV_GAP_S = 3.0       # between two arXiv calls of a run (its terms)
+_sleep = time.sleep     # the tests replace these
+_clock = time.monotonic
 ACTIONS = ("propose-item", "library-record", "revisit-question", "digest-only")   # v1
 DEFAULT_ACTION = "digest-only"
 OTHER = "other"
-VERSION = 1
+VERSION = 2            # 1: entries, sightings, matches, runs; 2: scores (the rubric)
 MAX_BYTES = 5_000_000   # a feed's body, at most
 PER_FETCH = 30          # releases read per repo per run
 TIMEOUT_S = 30
@@ -83,6 +102,7 @@ SUMMARY = 500           # the characters of an entry's summary kept
 AGENT = "brain-watch/1 (a personal technology watch; one request per feed per run)"
 TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid|ref_src)$", re.I)
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_HF_REPO = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?")
 _ARXIV = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?", re.I)
 _DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>?#]+)", re.I)
 SCHEMA = """
@@ -102,6 +122,27 @@ CREATE TABLE IF NOT EXISTS runs (
   signal TEXT PRIMARY KEY, at TEXT NOT NULL, status TEXT NOT NULL, new INTEGER NOT NULL DEFAULT 0,
   seen INTEGER NOT NULL DEFAULT 0, etag TEXT NOT NULL DEFAULT '', modified TEXT NOT NULL DEFAULT '');
 """
+SCORES = """
+CREATE TABLE IF NOT EXISTS scores (
+  entry INTEGER NOT NULL REFERENCES entries(id), signal TEXT NOT NULL, score INTEGER NOT NULL,
+  why TEXT NOT NULL DEFAULT '', model TEXT NOT NULL, topic INTEGER, kept INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL,
+  PRIMARY KEY (entry, signal));
+"""
+SCHEMA += SCORES
+# the step that moves a history up from a version, run in one transaction at its first open for a write
+MIGRATIONS = {1: SCORES}
+# the rubric (wi-brain-tech-watch-rubric): a signal with props.rubric is a broad feed, its entries scored by a local
+# model, those the graph cannot place
+DEFAULT_MODEL = "qwen3:latest"
+DEFAULT_THRESHOLD = 6
+DEFAULT_QUOTA = 10       # entries kept per signal and run, the best scores first
+MAX_SCORED = 30          # entries scored per signal and run
+SCORE_TIMEOUT_S = 300    # the first call loads the model
+TOPIC_SIMILAR = 0.6      # two titles whose words overlap this much (Jaccard) are one topic, scored once
+OLLAMA_ENV = "OLLAMA_HOST"
+OLLAMA_DEFAULT = "http://localhost:11434"
+_STOP = frozenset("a an and are as at be by for from has have how in into is it its new of on or the this to was "
+                  "what when why with you your".split())
 
 
 class WatchError(ValueError):
@@ -121,6 +162,14 @@ def _list(value) -> list[str]:
     if isinstance(value, list):
         return [str(v).strip() for v in value if str(v).strip()]
     return [v.strip() for v in str(value).split(",") if v.strip()]
+
+
+def _int(value, default: int, lo: int, hi: int) -> int:
+    """A prop read as an integer within [lo, hi]; the default when it is absent or not a number."""
+    try:
+        return max(lo, min(hi, int(str(value).strip())))
+    except (TypeError, ValueError):
+        return default
 
 
 def terms(query) -> list[str]:
@@ -164,6 +213,10 @@ def signals(store: Path) -> list[dict]:
                     "feed": str(p.get("feed") or "").strip(), "query": str(p.get("query") or "").strip(),
                     "terms": terms(p.get("query")), "authors": _list(p.get("authors")),
                     "action": str(p.get("action") or DEFAULT_ACTION),
+                    "rubric": " ".join(str(p.get("rubric") or "").split()),
+                    "threshold": _int(p.get("threshold"), DEFAULT_THRESHOLD, 0, 10),
+                    "quota": _int(p.get("quota"), DEFAULT_QUOTA, 1, MAX_SCORED),
+                    "model": str(p.get("model") or DEFAULT_MODEL).strip(),
                     "watched": sorted(dict.fromkeys(watched.get(nid, [])))})
     return out
 
@@ -201,7 +254,14 @@ def connect(path: Path, write: bool = True) -> sqlite3.Connection | None:
         with con:
             con.executescript(SCHEMA)
             con.execute(f"PRAGMA user_version = {VERSION}")
+    elif write and v < VERSION:   # an older engine's history: its steps up, each in one transaction
+        for frm in range(v, VERSION):
+            con.executescript(f"BEGIN; {MIGRATIONS[frm]} PRAGMA user_version = {frm + 1}; COMMIT;")
     return con
+
+
+def _tables(con: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
 def url_key(url: str) -> str:
@@ -315,9 +375,8 @@ def parse_feed(data: bytes) -> list[dict]:
             links = [c for c in it if _local(c.tag) == "link"]
             alt = [c for c in links if c.get("rel", "alternate") == "alternate"] or links
             url = (alt[0].get("href") or "").strip() if alt else ""
-            author_el = _child(it, "author")
-            author = _ctext(author_el, "name") if author_el is not None else ""
-            published = _ctext(it, "published", "updated")
+            author = ", ".join(n for n in (_ctext(c, "name") for c in it if _local(c.tag) == "author") if n)
+            published = _ctext(it, "published") or _ctext(it, "updated")
             summary = _ctext(it, "summary", "content")
             guid = _ctext(it, "id")
         else:
@@ -377,13 +436,25 @@ def _open(req: urllib.request.Request):
     return urllib.request.urlopen(req, timeout=TIMEOUT_S)   # noqa: S310 (http and https only, checked before)
 
 
+FEED_ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8"
+
+
 def fetch_feed(url: str, etag: str = "", modified: str = "", opener=_open) -> tuple[list[dict] | None, str, str]:
     """One conditional GET of ``url``: (entries, or None when unchanged (304); its ETag; its Last-Modified)."""
+    body, new_etag, new_mod = _get(url, etag, modified, opener, FEED_ACCEPT)
+    return (None if body is None else parse_feed(body)), new_etag, new_mod
+
+
+def fetch_json(url: str, etag: str = "", modified: str = "", opener=_open) -> tuple[bytes | None, str, str]:
+    """One conditional GET of a JSON API's ``url``: (its body, or None when unchanged; its ETag; its Last-Modified)."""
+    return _get(url, etag, modified, opener, "application/json")
+
+
+def _get(url: str, etag: str, modified: str, opener, accept: str) -> tuple[bytes | None, str, str]:
     s = urlsplit(url)
     if s.scheme not in ("http", "https") or not s.hostname:
         raise WatchError(f"feed {url!r}: an http or https URL")
-    headers = {"User-Agent": AGENT, "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, "
-               "text/xml;q=0.8"}
+    headers = {"User-Agent": AGENT, "Accept": accept}
     if etag:
         headers["If-None-Match"] = etag
     if modified:
@@ -399,14 +470,104 @@ def fetch_feed(url: str, etag: str = "", modified: str = "", opener=_open) -> tu
                 return None, etag, modified
             raise
     try:
-        body, new_etag, new_mod = net.call(f"http:{s.hostname.lower()}", go)
+        # arXiv asks for three seconds between two calls: no quick retry there (net's backoff is shorter)
+        retries = 0 if s.hostname.lower().endswith("arxiv.org") else net.RETRIES
+        body, new_etag, new_mod = net.call(f"http:{s.hostname.lower()}", go, retries=retries)
     except urllib.error.HTTPError as exc:
         raise WatchError(f"{s.hostname}: HTTP {exc.code}") from exc
-    if body is None:
-        return None, new_etag, new_mod
-    if len(body) > MAX_BYTES:
-        raise WatchError(f"{s.hostname}: a feed over {MAX_BYTES // 1_000_000} MB, not read")
-    return parse_feed(body), new_etag, new_mod
+    if body is not None and len(body) > MAX_BYTES:
+        raise WatchError(f"{s.hostname}: an answer over {MAX_BYTES // 1_000_000} MB, not read")
+    return body, new_etag, new_mod
+
+
+def _json(data: bytes, what: str):
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WatchError(f"{what} answered no JSON ({exc})") from exc
+
+
+def parse_hn(data: bytes) -> list[dict]:
+    """Hacker News' search API (Algolia's ``search_by_date``): its stories, each at the URL it links (its own item
+    page for an Ask HN), the points and comments in the summary."""
+    doc = _json(data, "Hacker News")
+    hits = doc.get("hits") if isinstance(doc, dict) else None
+    if not isinstance(hits, list):
+        raise WatchError("Hacker News answered no hits")
+    out = []
+    for h in hits:
+        if not isinstance(h, dict) or not str(h.get("objectID") or "").isdigit():
+            continue
+        item = f"https://news.ycombinator.com/item?id={h['objectID']}"
+        url = str(h.get("url") or "")
+        out.append({"url": url if url.startswith(("http://", "https://")) else item,
+                    "title": _text(h.get("title") or h.get("story_title")) or item,
+                    "summary": f"{h.get('points') or 0} points, {h.get('num_comments') or 0} comments on Hacker News: "
+                               f"{item}", "author": _text(h.get("author")),
+                    "published": _iso(str(h.get("created_at") or ""))})
+    return out
+
+
+def parse_hf(data: bytes) -> list[dict]:
+    """Hugging Face's models API: a list (an organisation's or a search's models, each new model one entry at its
+    page) or one model (its current revision one entry, at its commit: each change is new)."""
+    doc = _json(data, "Hugging Face")
+    out = []
+    for m in doc if isinstance(doc, list) else [doc] if isinstance(doc, dict) else []:
+        mid = str((m or {}).get("id") or (m or {}).get("modelId") or "") if isinstance(m, dict) else ""
+        if not _HF_REPO.fullmatch(mid) or "/" not in mid:
+            continue
+        tags = [str(t) for t in m.get("tags") or [] if not str(t).startswith(("arxiv:", "region:"))][:8]
+        summary = ", ".join(x for x in [str(m.get("pipeline_tag") or ""), *tags] if x)
+        author = str(m.get("author") or mid.split("/")[0])
+        if isinstance(doc, dict) and m.get("sha"):
+            sha = str(m["sha"])
+            out.append({"url": f"https://huggingface.co/{mid}/commit/{sha}", "title": f"{mid} updated ({sha[:7]})",
+                        "summary": summary, "author": author,
+                        "published": _iso(str(m.get("lastModified") or ""))})
+        else:
+            out.append({"url": f"https://huggingface.co/{mid}", "title": mid, "summary": summary, "author": author,
+                        "published": _iso(str(m.get("createdAt") or m.get("lastModified") or ""))})
+    if isinstance(doc, dict) and not out:
+        raise WatchError(f"Hugging Face answered no model ({' '.join(str(doc.get('error') or 'no id').split())[:120]})")
+    if not out and not isinstance(doc, (list, dict)):
+        raise WatchError(f"Hugging Face answered {type(doc).__name__}, not models")
+    return out
+
+
+def source_url(s: dict) -> str:
+    """The URL a signal's fetch reads (the one the egress guard judges); WatchError when the signal lacks what its
+    source needs."""
+    src, repo, query = s["source"], s["repo"], s["query"]
+    if src == "github-releases":
+        if not repo:
+            raise WatchError("no repo")
+        return f"https://api.github.com/repos/{repo}/releases"
+    if src == "rss":
+        if not s["feed"]:
+            raise WatchError("no feed")
+        return s["feed"]
+    if src == "arxiv":
+        if not query:
+            raise WatchError("no query (the arXiv API's search_query: cat:cs.DL, all:\"graph database\"...)")
+        return ARXIV_API + "?" + urlencode({"search_query": query, "sortBy": "submittedDate",
+                                            "sortOrder": "descending", "max_results": PER_FETCH})
+    if src == "hn":
+        if not query:
+            raise WatchError("no query (Hacker News' search words)")
+        return HN_API + "?" + urlencode({"query": query, "tags": "story", "hitsPerPage": PER_FETCH})
+    if src == "huggingface":
+        if repo:
+            if not _HF_REPO.fullmatch(repo):
+                raise WatchError(f"repo {repo!r}: an organisation or org/model")
+            if "/" in repo:
+                return f"{HF_API}/{repo}"
+            return HF_API + "?" + urlencode({"author": repo, "sort": "createdAt", "direction": -1,
+                                             "limit": PER_FETCH})
+        if not query:
+            raise WatchError("no repo (an organisation or org/model) and no query")
+        return HF_API + "?" + urlencode({"search": query, "sort": "createdAt", "direction": -1, "limit": PER_FETCH})
+    raise WatchError(f"source {src!r}: not fetched by this engine")
 
 
 def _egress(url: str, cwd: str) -> str:
@@ -433,7 +594,7 @@ def _stamp(now: datetime) -> str:
 
 
 def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bool = False, cwd: str = ".",
-          releases=fetch_releases, feed=fetch_feed) -> list[dict]:
+          releases=fetch_releases, feed=fetch_feed, json_get=fetch_json) -> list[dict]:
     """Fetch each signal (``only``'s, else all) into the project's history: one row per signal {signal, source,
     status (fetched, unchanged, skipped, failed, waiting), new, seen, line}."""
     sigs = signals(store)
@@ -446,6 +607,7 @@ def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bo
     at = _stamp(now)
     con = connect(db_path(project))
     rows = []
+    last_arxiv: float | None = None
     try:
         for s in sigs:
             row = {"signal": s["id"], "source": s["source"], "status": "skipped", "new": 0, "seen": 0, "line": ""}
@@ -460,10 +622,10 @@ def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bo
                     and _ago(last["at"], now) < MIN_INTERVAL_S:
                 row.update(status="waiting", line=f"fetched at {last['at']}: once an hour at most (--force)")
                 continue
-            url = (f"https://api.github.com/repos/{s['repo']}/releases" if s["source"] == "github-releases"
-                   else s["feed"])
-            if not (s["repo"] if s["source"] == "github-releases" else s["feed"]):
-                row["line"] = "no repo" if s["source"] == "github-releases" else "no feed"
+            try:
+                url = source_url(s)
+            except WatchError as exc:
+                row["line"] = str(exc)
                 continue
             refused = _egress(url, cwd)
             if refused:
@@ -473,8 +635,16 @@ def fetch(store: Path, project: str, only: list[str] | None = None, *, force: bo
             try:
                 if s["source"] == "github-releases":
                     entries = releases(s["repo"])
+                elif s["source"] in ("rss", "arxiv"):
+                    if s["source"] == "arxiv":
+                        wait = ARXIV_GAP_S - (_clock() - last_arxiv) if last_arxiv is not None else 0.0
+                        if wait > 0:
+                            _sleep(wait)
+                        last_arxiv = _clock()
+                    entries, etag, modified = feed(url, etag, modified)
                 else:
-                    entries, etag, modified = feed(s["feed"], etag, modified)
+                    body, etag, modified = json_get(url, etag, modified)
+                    entries = None if body is None else (parse_hn if s["source"] == "hn" else parse_hf)(body)
             except net.Unavailable as exc:
                 row.update(status="failed", line=exc.line)
             except (WatchError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
@@ -505,28 +675,177 @@ def why(signal: dict, entry: dict) -> str:
     text = f"{entry['title']} {entry['summary']} {entry['url']}".lower()
     own = signal["id"] in entry.get("signals", ()) or entry["signal"] == signal["id"]
     has_terms = bool(signal["terms"]) and all(_holds(text, t) for t in signal["terms"])
+    if own and signal.get("rubric"):   # a broad feed: its entries go only through the rubric's score
+        sc = (entry.get("scores") or {}).get(signal["id"])
+        if sc and sc["kept"]:
+            return f"scored {sc['score']}/10 by {sc['model']}: {sc['why']}".rstrip(": ")
+        return ""
+    if own and signal["source"] in SERVER_QUERY:
+        return "fetched for it" + (f", its query: {signal['query']}" if signal["query"] else "")
     if own and (not signal["terms"] or has_terms):
         return "fetched for it" + (f", its terms: {' '.join(signal['terms'])}" if signal["terms"] else "")
     if own:
         return ""
     repo = signal["repo"].lower()
-    if repo and re.search(rf"(?<![\w.-]){re.escape(repo)}(?![\w.-])", text):
+    named = (re.escape(f"huggingface.co/{repo}") if signal["source"] == "huggingface" else
+             rf"(?<![\w.-]){re.escape(repo)}")
+    if repo and re.search(rf"{named}(?![\w.-])", text):
         return f"names {signal['repo']}"
     if has_terms:
         return f"its terms: {' '.join(signal['terms'])}"
-    author = (entry["author"] or "").lower()
+    whole = " ".join((entry["author"] or "").split()).lower()
+    names = {whole} | {a.strip().lower() for a in whole.split(",") if a.strip()}
     for a in signal["authors"]:
-        if author and a.lower() == author:
+        if a.lower() in names:
             return f"by {a}"
     return ""
 
 
 def _entries(con: sqlite3.Connection) -> list[dict]:
-    """The entries, each with ``signals``: every signal that fetched it."""
+    """The entries, each with ``signals`` (every signal that fetched it) and ``scores`` ({signal: its score row}, a
+    history before version 2 has none)."""
     seen: dict[int, set[str]] = {}
     for entry, sig in con.execute("SELECT entry, signal FROM sightings"):
         seen.setdefault(entry, set()).add(sig)
-    return [{**dict(r), "signals": seen.get(r["id"], set())} for r in con.execute("SELECT * FROM entries ORDER BY id")]
+    scores: dict[int, dict[str, dict]] = {}
+    if "scores" in _tables(con):
+        for r in con.execute("SELECT * FROM scores"):
+            scores.setdefault(r["entry"], {})[r["signal"]] = dict(r)
+    return [{**dict(r), "signals": seen.get(r["id"], set()), "scores": scores.get(r["id"], {})}
+            for r in con.execute("SELECT * FROM entries ORDER BY id")]
+
+
+# --- the rubric: broad feeds scored by a local model ------------------------------------------------------------------
+
+def words(title: str) -> frozenset[str]:
+    """A title's topic: its words of three letters or more, lower-cased, common ones left out."""
+    return frozenset(w for w in re.findall(r"[a-z0-9]{3,}", title.lower()) if w not in _STOP)
+
+
+def same_topic(a: frozenset[str], b: frozenset[str]) -> bool:
+    return bool(a and b) and len(a & b) / len(a | b) >= TOPIC_SIMILAR
+
+
+def ollama_url() -> str:
+    host = (os.environ.get(OLLAMA_ENV) or OLLAMA_DEFAULT).strip().rstrip("/")
+    return host if "://" in host else f"http://{host}"
+
+
+SYSTEM = ('You score one item against a reader\'s rubric. Answer only JSON: {"score": <integer 0 to 10>, "why": '
+          '"<one short sentence>"}.')
+
+
+def _post(url: str, body: dict) -> bytes:
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json", "User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=SCORE_TIMEOUT_S) as resp:   # noqa: S310 (the owner's model host)
+        return resp.read(MAX_BYTES)
+
+
+def ask_model(model: str, rubric: str, entry: dict, post=_post) -> tuple[int, str]:
+    """One entry scored by the local model (Ollama's chat API, JSON out, temperature 0, no thinking): (0 to 10, why).
+    An answer that is not that JSON raises WatchError."""
+    body = {"model": model, "stream": False, "think": False, "format": "json",
+            "options": {"temperature": 0, "num_predict": 200},
+            "messages": [{"role": "system", "content": SYSTEM},
+                         {"role": "user", "content": f"Rubric: {rubric}\n\nItem title: {entry['title']}\n"
+                                                     f"Item summary: {entry.get('summary') or '-'}"}]}
+    url = ollama_url() + "/api/chat"
+    raw = net.call(f"http:{urlsplit(url).hostname or 'ollama'}", lambda: post(url, body))
+    try:
+        content = json.loads(raw.decode("utf-8"))["message"]["content"]
+        out = json.loads(content)
+        score = int(out["score"])
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise WatchError(f"the model answered no score ({type(exc).__name__})") from exc
+    if not 0 <= score <= 10:
+        raise WatchError(f"the model answered {score}, not 0 to 10")
+    return score, " ".join(str(out.get("why") or "").split())[:200]
+
+
+def _model_refused() -> str:
+    """'' when the model's host stays on the machine or is one the owner listed for the egress guard, else why
+    not: the rubric and the entries would leave it."""
+    from . import config, egress
+    host = urlsplit(ollama_url()).hostname or ""
+    if host in egress.LOCAL_HOSTS:
+        return ""
+    try:
+        allow = egress.settings(config.load().data)["allow"]
+    except Exception:   # noqa: BLE001 (no brain config: nothing listed)
+        allow = []
+    if egress.allowed(f"web:{host}", allow):
+        return ""
+    return (f"{OLLAMA_ENV} names {host}, not this machine: the rubric and the entries would leave it; list "
+            f"web:{host} in config.json guards.egress.allow")
+
+
+def score(store: Path, project: str, only: list[str] | None = None, *, ask=ask_model) -> list[dict]:
+    """Score the entries of each rubric signal (props.rubric) that the graph cannot place: no other signal matches
+    them. Newest first, :data:`MAX_SCORED` per signal and run; an entry whose title is the same topic as one scored
+    (:func:`same_topic`) takes its score without a call; the ``quota`` best at or above the ``threshold`` are kept.
+    One row per signal {signal, status (scored, skipped, failed), scored, kept, same_topic, line}."""
+    sigs = signals(store)
+    if only:
+        unknown = sorted(set(only) - {s["id"] for s in sigs})
+        if unknown:
+            raise WatchError(f"{', '.join(unknown)}: not an active WatchSignal of {store}")
+    broad = [s for s in sigs if s["rubric"] and (not only or s["id"] in only)]
+    others = [s for s in sigs if not s["rubric"]]
+    refused = _model_refused()
+    con = connect(db_path(project))
+    at = _stamp(faults.now().astimezone(timezone.utc))
+    rows = []
+    try:
+        entries = _entries(con)
+        for s in broad:
+            row = {"signal": s["id"], "status": "scored", "scored": 0, "kept": 0, "same_topic": 0, "line": ""}
+            rows.append(row)
+            if refused:
+                row.update(status="skipped", line=refused)
+                continue
+            mine = [e for e in entries if s["id"] in e["signals"] and s["id"] not in e["scores"]
+                    and not any(why(o, e) for o in others)]
+            mine.sort(key=lambda e: (e["published"] or e["fetched"], e["id"]), reverse=True)
+            topics = [(words(e["title"]), e["id"], sc["score"], sc["why"]) for e in entries
+                      for sig, sc in e["scores"].items() if sig == s["id"]]
+            done: list[dict] = []
+            for e in mine[:MAX_SCORED]:
+                w = words(e["title"])
+                twin = next((t for t in topics if same_topic(w, t[0])), None)
+                if twin:
+                    done.append({"entry": e["id"], "score": twin[2], "why": f"same topic as #{twin[1]}",
+                                 "topic": twin[1]})
+                    row["same_topic"] += 1
+                    continue
+                try:
+                    sc, reason = ask(s["model"], s["rubric"], e)
+                except net.Unavailable as exc:
+                    row.update(status="failed", line=exc.line)
+                    break
+                except (WatchError, OSError, http.client.HTTPException) as exc:
+                    row.update(status="failed", line=" ".join(str(exc).split())[:240] or type(exc).__name__)
+                    break
+                done.append({"entry": e["id"], "score": sc, "why": reason, "topic": None})
+                topics.append((w, e["id"], sc, reason))
+                row["scored"] += 1
+            best = sorted((d for d in done if d["topic"] is None and d["score"] >= s["threshold"]),
+                          key=lambda d: (-d["score"], d["entry"]))[:s["quota"]]
+            kept = {d["entry"] for d in best}
+            with con:
+                con.executemany("INSERT OR IGNORE INTO scores (entry, signal, score, why, model, topic, kept, at) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                [(d["entry"], s["id"], d["score"], d["why"], s["model"], d["topic"],
+                                  int(d["entry"] in kept), at) for d in done])
+            row["kept"] = len(kept)
+            over = sum(1 for d in done if d["topic"] is None and d["score"] >= s["threshold"]) - len(kept)
+            row["line"] = (row["line"] or
+                           f"{row['scored']} scored by {s['model']}, {row['same_topic']} same topic, "
+                           f"{len(kept)} kept at {s['threshold']}/10 or more" +
+                           (f", {over} over the quota of {s['quota']}" if over > 0 else ""))
+    finally:
+        con.close()
+    return rows
 
 
 def match(store: Path, project: str) -> list[dict]:
@@ -621,12 +940,14 @@ def apply(store: Path, project: str, today: str = "") -> list[dict]:
 # --- reading ---------------------------------------------------------------------------------------------------------
 
 def history(project: str, *, signal: str = "", since: str = "", limit: int = 50) -> dict:
-    """The history's entries, newest first, each with its matches: {path, version, entries: [...], runs: [...]}."""
+    """The history's entries, newest first, each with its matches and its rubric scores: {path, version, entries:
+    [...], runs: [...]}."""
     path = db_path(project)
     con = connect(path, write=False)
     doc = {"path": str(path), "version": 0, "entries": [], "runs": []}
     if con is None:
         return doc
+    tables = _tables(con)
     try:
         doc["version"] = con.execute("PRAGMA user_version").fetchone()[0]
         q, args = "SELECT * FROM entries", []
@@ -644,6 +965,9 @@ def history(project: str, *, signal: str = "", since: str = "", limit: int = 50)
             e["matches"] = [dict(m) for m in con.execute(
                 "SELECT signal, node, action, why, matched, applied, outcome FROM matches WHERE entry = ? "
                 "ORDER BY signal, node", (r["id"],))]
+            e["scores"] = [dict(s) for s in con.execute(
+                "SELECT signal, score, why, model, topic, kept FROM scores WHERE entry = ? ORDER BY signal",
+                (r["id"],))] if "scores" in tables else []
             doc["entries"].append(e)
         doc["runs"] = [dict(r) for r in con.execute("SELECT signal, at, status, new, seen FROM runs ORDER BY signal")]
     finally:
@@ -689,9 +1013,48 @@ def render_history(doc: dict) -> list[str]:
     out = []
     for e in doc["entries"]:
         out.append(f"{(e['published'] or e['fetched'])[:10]}  {e['title']}  <{e['url']}>  ({e['signal']})")
+        for s in e.get("scores") or []:
+            kept = "kept" if s["kept"] else "not kept"
+            out.append(f"    {s['signal']} scored {s['score']}/10 by {s['model']}, {kept}: {s['why']}")
         for m in e["matches"]:
             out.append(f"    -> {m['node']} [{m['action']}] {m['why']}: {m['outcome'] or 'recorded'}")
     return out
+
+
+def window(project: str, since: str, until: str) -> dict:
+    """The digest's watch section (wi-brain-tech-watch-digest): the entries fetched from ``since`` to ``until``
+    (days, both included), by the node their matches reached, newest first: {entries (the count), nodes: [{node,
+    entries: [{title, url, published, fetched, signal, action, outcome}]}], unmatched (fetched in the window, no match
+    recorded yet)}. An empty dict when the project has no history."""
+    con = connect(db_path(project), write=False)
+    if con is None:
+        return {}
+    try:
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "entries" not in tables:
+            return {}
+        rows = [dict(r) for r in con.execute(
+            "SELECT * FROM entries WHERE substr(fetched, 1, 10) BETWEEN ? AND ? "
+            "ORDER BY coalesce(nullif(published, ''), fetched) DESC, id DESC", (since[:10], until[:10]))]
+        matched = {r["id"]: [dict(m) for m in con.execute(
+            "SELECT signal, node, action, outcome FROM matches WHERE entry = ? "
+            "ORDER BY node, action = 'digest-only', signal", (r["id"],))]   # the match that acted first
+            if "matches" in tables else [] for r in rows}
+    finally:
+        con.close()
+    nodes: dict[str, list[dict]] = {}
+    for r in rows:
+        here: set[str] = set()
+        for m in matched[r["id"]]:
+            if m["node"] in here:   # one line per entry and node, whichever of its signals matched
+                continue
+            here.add(m["node"])
+            nodes.setdefault(m["node"], []).append(
+                {"title": r["title"], "url": r["url"], "published": r["published"], "fetched": r["fetched"],
+                 "signal": m["signal"], "action": m["action"], "outcome": m["outcome"]})
+    order = sorted(nodes, key=lambda n: (-len(nodes[n]), n))
+    return {"entries": len(rows), "nodes": [{"node": n, "entries": nodes[n]} for n in order],
+            "unmatched": sum(1 for r in rows if not matched[r["id"]])}
 
 
 def since_days(days: int) -> str:

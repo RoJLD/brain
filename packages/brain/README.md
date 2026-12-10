@@ -2284,6 +2284,14 @@ schema declares its type. A doc, an item or an ADR then links to `project-<id>`,
 says where it went; `brain check` says when the files are stale. To opt in, the schema adds the type `Project`, the
 statuses `merged`, `split` and `became-process`, and the edge types `spans`, `merged_into`, `split_from` and `became`.
 
+**Setting nodes.** A store whose schema declares the type `Setting` (the settings layer v1: `brain init`'s, or
+`research_graph layers add settings --write`) gets from `brain sync` one node per key of the brain's
+`config.json` and `permissions.yaml`, `cfg:<project>:<file>:<dotted.path>`, in `nodes/_generated_settings.yaml` and
+`edges/_generated_settings.yaml` (`brain.settingnodes`): props `key`, `file`, `source` (the file, else `default`),
+`value`; edges `decided_by` the ADRs of the change that last set the key (from git: the ADR headings that PR
+appended). A premise names them (`brain decision premise add ADR --rests-on cfg:...`), `brain impact --diff` lists the
+ones a change sets, and a key a config migration renames keeps its edges (docs/premises.md, docs/formats.md).
+
 Ids and aliases are one namespace across the registry and `scopes.yaml` (a container takes `aliases` too):
 `brain check --all` refuses an alias that is another node's id or alias, its own id, not kebab-case from a letter (2
 to 40 characters), or `global`, and a tombstone that still holds a live key (a root, a store, a production checkout:
