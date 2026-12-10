@@ -291,6 +291,50 @@ PR failed or waits, a batch untested, another merger holds the lock; with `--jso
 a command line that mixes the modes. `brain ship` is a command, not a service: starting the merger on a schedule is
 the owner's decision.
 
+### The merge train: `brain ship --run --train [N]`
+
+One by one, the merger catches each PR up, pushes the catch-up and waits for its CI: a push and a CI run per PR, and
+every merge makes the next PR stale again. With `--train`, it first groups the queued PRs that merge independently,
+proves them once together and merges them together (brain.mergetrain, `wi-brain-merge-train`); what no train takes is
+then shipped one by one, as above.
+
+```bash
+brain ship --run --train                # trains of 8 cars at most, then one by one what no train took
+brain ship --run --train 4 --dry-run    # the plan, nothing run
+```
+
+Per repo and base, in the queue's order, at most N cars (8 by default):
+
+1. **Boarding.** Each queued PR passes the merge gate as above (a block refuses it, a fork or a branch that is the
+   base is refused, a red base makes it wait), its `fresh` check left to the train's proof. A car also needs a CI
+   that proves something: at least one check of its head concluded with success. A rollup that is all skipped or
+   neutral is green for the gate but proves nothing, and that PR goes one by one. A repo that declares no CI boards
+   on the train's local proof.
+2. **Integration.** The cars are merged on the base's tip in order, with nothing checked out
+   (`brain merge-ready --with`'s integration, `brain.mergetogether.integrate`): with the repo's merge driver, and as
+   plain text (GitHub runs no driver) once those before them merged. A car that conflicts either way leaves the
+   train (it needs a catch-up, which the one-by-one path does) and the others are integrated again without it. The
+   train's head is the commit GitHub's merges will make.
+3. **The proof, once**, on the train's head, in a scratch worktree: a graph store's views regenerated and its store
+   checked (`brain refresh --offline --no-tidy`; the views then put back, since the PRs carry none and the one writer
+   writes them after the run), then `brain test --changed <remote>/<base> --strict`. A train whose change from the
+   base is generated views only runs no test.
+4. **Green:** each car merged in order at its own head (`gh pr merge --match-head-commit`), with no push and no new
+   CI run. Before each merge the base's tip is read again and must be the tip the train was proved on, or the
+   previous car's merge commit; after it, the merge commit's tree must be the proved chain's tree at that car. Any
+   difference stops the train there: the cars left go back to the queue and form the next train on the new tip.
+5. **Red:** a bisection over the train's chain (the proof at a middle car, so about log2 of the cars) finds the first
+   car the proof fails from, and the proof runs there again. A pass means the proof is flaky: no car is named, and
+   the train's cars go one by one. A second failure names that car: it is marked `failed` with the proof's answer,
+   the cars before it (proved green by the bisection) are merged, and the cars after it form the next train. A
+   proof that cannot run (a tool missing, no answer in time) also sends the train's cars one by one.
+
+Each car merged joins its repo's batch, so the full suite every `--batch` merges and its bisection stand; its claims
+are released, and its merge-ready stamp names the train and the proved commit (`together`). `--json` adds `trains`:
+for each, its cars, its head, the proof's answer, the guilty car, and the cars merged, sent back or sent one by one.
+The repo's branch protection must not require a PR to be up to date with its base before it merges (GitHub's
+« strict » status checks): a train merges heads that lack main, proved on the merged tree instead.
+
 ### Checking it on a repo's history
 
 `brain merge-driver replay` merges past merges again with `git merge-tree` (nothing is checked out, the working tree

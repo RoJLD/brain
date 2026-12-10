@@ -19,7 +19,8 @@ USAGE = """\
                         checkout is --repo-dir or here. With config.json merge.merger naming another machine (central
                         mode): a ship request instead, the label brain-ship on the PR, which the merger's run reads
   brain ship --list [--json]   the queue as a Markdown table (or JSON), the red bases, the merger's lock when held
-  brain ship --run [--batch N] [--force] [--dry-run] [--json]   the merger: the lock <BRAIN_HOME>/locks/ship.lock
+  brain ship --run [--batch N] [--train [N]] [--force] [--dry-run] [--json]   the merger: the lock
+                        <BRAIN_HOME>/locks/ship.lock
                         (exit 1 and its holder when another merger holds it; a stale one broken), then each queued PR
                         in order: the merge gate (its fresh check answered by the catch-up, a no-CI repo's ci by the
                         local checks below; a fork PR or a branch that is the base refused), main merged in, the
@@ -33,7 +34,13 @@ USAGE = """\
                         once per repo with a graph store it merged into (the one writer of main's views). With
                         merge.merger: refused on any other machine; on the merger, the registry's ship requests
                         (label brain-ship) queued first. --dry-run: the plan, nothing run. Exit 1 when a PR failed
-                        or waits, or the views were not written
+                        or waits, or the views were not written. --train [N] (8): the merge train first, per repo and
+                        base: the queued PRs gated (fresh left to the proof; a CI with no success, skipped or neutral
+                        only, goes one by one), integrated on the base's tip as GitHub merges them (a conflicting one
+                        goes one by one), proved once on the train's head (the views and the store, the targeted
+                        tests --strict) and merged together at their own heads, no push and no CI run per PR, the tip
+                        and each merged tree checked; a red proof bisects to the guilty PR (failed), the prefix before
+                        it merged, the rest the next train; then one by one what no train took
 """
 
 
@@ -74,7 +81,7 @@ def _list(args) -> int:
 def _run(args) -> int:
     from .. import filelock, ship
     if args.dry_run:
-        lines = ship.plan(args.batch)
+        lines = ship.plan(args.batch, args.train)
         _out(args, {"dry_run": True, "plan": lines}, lines)
         return 0
     from .. import merger
@@ -87,7 +94,7 @@ def _run(args) -> int:
             n = merger.requests(ship.run, merger.registry_repos(say), say)
             if n:
                 say(f"brain ship: {n} ship request(s) queued ({merger.LABEL})")
-        rep = ship.merge_queue(args.batch, say=say, force=args.force)
+        rep = ship.merge_queue(args.batch, say=say, force=args.force, train=args.train)
     except filelock.Held as exc:
         return _fail(args, f"another merger runs: {filelock.describe(exc.holder)}")
     except _errors() as exc:
@@ -141,8 +148,11 @@ def early(args) -> int:
     modes = [bool(args.pr), args.list, args.run]
     if sum(modes) != 1:
         return _fail(args, "give one of PR, --list or --run", 2)
-    if (args.batch is not None or args.dry_run or args.force) and not args.run:
-        return _fail(args, "--batch, --force and --dry-run go with --run", 2)
+    if (args.batch is not None or args.dry_run or args.force or args.train is not None) and not args.run:
+        return _fail(args, "--batch, --train, --force and --dry-run go with --run", 2)
+    if args.train is not None and args.train < 1:
+        return _fail(args, "--train is 1 or more", 2)
+    args.train = args.train or 0
     if args.batch is not None and args.batch < 1:
         return _fail(args, "--batch is 1 or more", 2)
     if args.batch is None:
@@ -174,6 +184,9 @@ def register(sub, ctx) -> None:
     s.add_argument("--run", action="store_true", help="the merger: take the lock and ship the queued PRs in order")
     s.add_argument("--batch", type=int, metavar="N", help="--run: the full suite once every N PRs merged per repo "
                                                           "and base (default 5)")
+    s.add_argument("--train", type=int, nargs="?", const=8, metavar="N",
+                   help="--run: the merge train first: independent queued PRs proved once on the train's head and "
+                        "merged together, N cars at most (default 8); a red proof bisects to the guilty PR")
     s.add_argument("--force", action="store_true", help="--run: ship the PRs of a base whose last full suite was red")
     s.add_argument("--dry-run", action="store_true", help="--run: say what it would do, run nothing")
     s.add_argument("--json", action="store_true")
