@@ -21,7 +21,7 @@ import networkx as nx
 import yaml
 
 from . import yamlio
-from .validate import _key, _node_decision_date_counts, decision_files, decision_logs  # noqa: F401
+from .validate import _key, _node_decision_date_counts, decision_files
 
 _HEADING_RE = re.compile(r"^##\s+(\d{4}-\d{2}-\d{2})\s*[—:\-]*\s*(.*?)\s*$")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")

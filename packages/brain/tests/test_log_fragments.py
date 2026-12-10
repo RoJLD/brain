@@ -224,6 +224,13 @@ def test_added_adrs_names_a_committed_fragment(git_repo):
     sha = run_git(git_repo, "rev-parse", "HEAD").strip()
     assert actions.added_adrs(git_repo, sha) == [{"id": out["id"], "title": "Fragmented",
                                                   "file": f"notes/decisions/{out['id']}.md"}]
+    # the review's decision gate reads a head's log with its fragments (git ls-tree, then each file at the head)
+    from brain import review
+    assert [f.id for f in review._fragments_at(git_repo, sha, "notes/decisions.md")] == [out["id"]]
+    assert review._fragments_at(git_repo, sha, "notes/journal.md") == []
+    p = SimpleNamespace(decision_logs=[git_repo / "notes" / "decisions.md"], decisions=None)
+    [(text, kind)] = review._logs_at(git_repo, sha, p, git_repo)
+    assert kind == "adr" and text == notes.log_text(git_repo / "notes" / "decisions.md")
 
 
 # --- the commands ---
@@ -288,7 +295,7 @@ def test_git_merges_two_branches_that_each_add_an_entry(git_repo):
     run_git(git_repo, "checkout", "-q", "main")
     run_git(git_repo, "merge", "-q", "--no-edit", "lot-a")
     r = subprocess.run(["git", "-C", str(git_repo), "-c", "merge.brain.driver=false", "merge", "-q", "--no-edit",
-                        "lot-b"], capture_output=True, text=True)
+                        "lot-b"], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
     titles = [e["title"] for e in reads.journal_last(git_repo / "notes" / "journal.md", 0)]
     assert titles[-2:] == ["Lot lot-a", "Lot lot-b"] or titles[-2:] == ["Lot lot-b", "Lot lot-a"]

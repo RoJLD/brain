@@ -222,28 +222,29 @@ def problems(log: str | Path, kind: str | None = None) -> list[str]:
     """What is wrong with a log's fragments, one line each: a front matter's problems, an id that is not a portable
     file name, a kind other than the log's, an entry without its heading or whose heading's date is not its id's, a
     continuation that names no entry of its kind (brain.notes checks that the log holds it)."""
-    out: list[str] = []
-    frags = fragments(log)
     d = folder(log)
-    for p in sorted(d.glob("*.md")) if d.is_dir() else []:
-        if p.name != "README.md" and read(p) is None:
-            out.append(f"{p.name}: no front matter with a format: not read as a fragment")
-    for f in frags:
-        where = f"{f.path.name}"
-        out += [f"{where}: {x}" for x in f.problems]
-        if not NAME_RE.match(f.id) or len(f.id) > 160:
-            out.append(f"{where}: the id {f.id!r} is not a portable file name")
-        if kind and f.kind and f.kind != kind and f.kind in KINDS:
-            out.append(f"{where}: kind {f.kind!r} in a log of {kind!r}")
-        if f.continues:
-            if f.heading:
-                out.append(f"{where}: a continuation has no heading of its own")
-            if not f.continues.startswith(f"{f.kind}-"):
-                out.append(f"{where}: continues {f.continues!r}, which is not an entry id of its kind")
-        else:
-            h = f.heading
-            if not h:
-                out.append(f"{where}: no '## YYYY-MM-DD — title' heading")
-            elif f"-{h[0]}" not in f.id:
-                out.append(f"{where}: its heading is dated {h[0]}, its id is not")
+    out = [f"{p.name}: no front matter with a format: not read as a fragment"
+           for p in (sorted(d.glob("*.md")) if d.is_dir() else []) if p.name != "README.md" and read(p) is None]
+    for f in fragments(log):
+        out += [f"{f.path.name}: {x}" for x in f.problems + _shape_problems(f, kind)]
+    return out
+
+
+def _shape_problems(f: Fragment, kind: str | None) -> list[str]:
+    """A fragment's own problems beyond its front matter: its id, its kind against its log's, its heading."""
+    out: list[str] = []
+    if not NAME_RE.match(f.id) or len(f.id) > 160:
+        out.append(f"the id {f.id!r} is not a portable file name")
+    if kind and f.kind in KINDS and f.kind != kind:
+        out.append(f"kind {f.kind!r} in a log of {kind!r}")
+    h = f.heading
+    if f.continues:
+        if h:
+            out.append("a continuation has no heading of its own")
+        if not f.continues.startswith(f"{f.kind}-"):
+            out.append(f"continues {f.continues!r}, which is not an entry id of its kind")
+    elif not h:
+        out.append("no '## YYYY-MM-DD — title' heading")
+    elif f"-{h[0]}" not in f.id:
+        out.append(f"its heading is dated {h[0]}, its id is not")
     return out
