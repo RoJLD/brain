@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse (WebFetch, WebSearch, an MCP tool of no local server): the egress guard (brain/egress.py,
-# wi-brain-egress-guard, threat T20), run as guard.sh's kind tool: a call that carries the brain's private content to a
+# threat T20), run as guard.sh's kind tool: a call that carries the brain's private content to a
 # destination the owner has not listed gets the owner's card, a refusal or a note (config.json guards.egress.mode).
 # Shell calls are guard.sh's own (its egress check). Opt-in: brain render --target claude (brain sync) registers it in
 # hooks.json only when config.json guards.egress.on is true (brain.render.OPTIONAL_HOOKS); off, no outbound call pays

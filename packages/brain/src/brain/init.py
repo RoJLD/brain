@@ -2,7 +2,7 @@
 first half of the setup wizard; spec-brain-personal-brain §5).
 
     brain init [DIR] [--owner NAME] [--template NAME|DIR] [--kind person|team] [--tenant ID] [--tier lite|default]
-               [--name NAME] [--apply]
+               [--name NAME] [--public] [--apply]
 
 A plan by default; ``--apply`` writes it, then prints the next steps: the first commit (with the two ``git config
 --global`` commands first when git has no identity on this machine, a fresh Git for Windows), Claude Code's plugin,
@@ -38,6 +38,12 @@ owner. In DIR (default: the current folder), which becomes the owner's private r
   (brain.firstrun: who you are, your machine, adjust) and their brain commands, run and logged after the files;
 - the machine's pointer ``<BRAIN_HOME>/personal.json`` when the machine has none (the installer writes it too, and
   ``install.ps1 -Personal`` moves it).
+
+``--public`` (``brain project new --floor public`` passes it): a brain whose own repo will be public, such as an app's
+brain kept in its public repo (wi-brain-public-check-own-ids). The files it writes name « the owner », never the
+owner's name (the rules, CLAUDE.md, README.md, boundary.yaml, the marketplace's owner), and its stores' schema.yaml
+holds no ``owner:`` line (brain.config.owner falls back to ``identity.owner``): the public check refuses the owner's
+name, and only config.json keeps it, in ``identity`` and in the deny list.
 
 The templates name no person, repo or host: the owner is the name given. A template is data and its manifest
 (``name``, ``version``, ``engine``: the brain versions that can render it, ``title``, ``files``: {the brain's path:
@@ -420,21 +426,30 @@ def template_layers(tpl: Template | None, names) -> dict:
 
 def graph_schema(g: dict, owner: str, tpl: Template | None = None) -> str:
     """A graph's schema.yaml: the default one (``schema``), or the one its ``layers`` compose (``templates:`` and
-    ``endpoints:`` included), with its owner."""
+    ``endpoints:`` included), with its owner; an owner '' (a public brain, ``--public``): no ``owner:`` line."""
     if not g.get("layers"):
         return schema_text(g.get("schema", "default"), owner)
     from research_graph import layers
 
     resolved = layers.resolve(g["layers"], template_layers(tpl, g["layers"]))
-    return layers.render(layers.compose_layers(resolved, owner), layers.header_for(resolved))
+    text = layers.render(layers.compose_layers(resolved, owner or "owner"), layers.header_for(resolved))
+    return text if owner else re.sub(r"(?m)^owner:.*\n", "", text)
 
 
 def schema_text(name: str, owner: str) -> str:
-    """A store's schema.yaml from the engine's ``templates/schemas/<name>.yaml``, with its owner. ``default``, the
-    brain's base: the work, the decisions and the records layers (DDR, Session, Action: what brain sync generates
+    """A store's schema.yaml from the engine's ``templates/schemas/<name>.yaml``, with its owner (none for '').
+    ``default``, the brain's base: the work, the decisions and the records layers (DDR, Session, Action: what brain sync generates
     from records/), so that a new brain's decisions and sessions are nodes of its graph from the first sync."""
     text = (TEMPLATES / "schemas" / f"{name}.yaml").read_text(encoding="utf-8")
-    return text.replace("{owner_line}", f"owner: {json.dumps(owner, ensure_ascii=False)}\n")
+    return text.replace("{owner_line}", f"owner: {json.dumps(owner, ensure_ascii=False)}\n" if owner else "")
+
+
+PUBLIC_OWNER = "the owner"   # what a public brain's files say for its owner (--public)
+
+
+def public_text(text: str) -> str:
+    """``text`` rendered with :data:`PUBLIC_OWNER`, capitalised where it opens a line or a heading."""
+    return re.sub(r"(?m)^(#+ |- )?" + PUBLIC_OWNER, lambda m: (m.group(1) or "") + PUBLIC_OWNER.capitalize(), text)
 
 
 def schema_layers(text: str) -> list[str]:
@@ -490,9 +505,11 @@ def _appended_yaml(tpl: Template, rel: str, text: str, name: str) -> None:
 
 def files_for(owner: str, kind: str, tenant: str | None, tier: str, name: str,
               tpl: Template | None = None, stage: str = DEFAULT_STAGE, lifecycle: dict | None = None,
-              registry_edit=None, spheres: tuple[str, ...] = (), edits: dict | None = None) -> dict[str, str]:
+              registry_edit=None, spheres: tuple[str, ...] = (), edits: dict | None = None,
+              public: bool = False) -> dict[str, str]:
     """{path relative to the brain: text} for every file brain init writes but the store and the Claude files:
-    config.json, then the template's files (with what it appends to them) with their variables rendered. A YAML
+    config.json, then the template's files (with what it appends to them) with their variables rendered; ``public``
+    (``--public``): the template's files say :data:`PUBLIC_OWNER` for the owner, config.json alone names them. A YAML
     file must read as YAML once rendered (an appended fragment that breaks it is the template's error).
     ``registry_edit`` (brain project new's answers: the languages and tools, the data) takes the rendered
     projects.yaml's text and gives it back with its lines; it raises InitError when they cannot land. With
@@ -500,12 +517,16 @@ def files_for(owner: str, kind: str, tenant: str | None, tier: str, name: str,
     one. ``edits`` ({path: a function of its rendered text}, brain project new's: CLAUDE.md with what its typology
     packs add) changes the files the template writes; a path it does not write is left out."""
     tpl = tpl or load_template()
-    values = {"owner": owner, "owner_q": json.dumps(owner, ensure_ascii=False), "name": name,
-              "title_q": json.dumps(f"{owner}'s brain: rules, decisions, backlog and journal", ensure_ascii=False),
+    shown = PUBLIC_OWNER if public else owner
+    values = {"owner": shown, "owner_q": json.dumps(shown, ensure_ascii=False), "name": name,
+              "title_q": json.dumps(f"{shown}'s brain: rules, decisions, backlog and journal".capitalize()
+                                    if public else f"{owner}'s brain: rules, decisions, backlog and journal",
+                                    ensure_ascii=False),
               "stage": stage}
     out = {config.FILE: config_text(owner, kind, tenant, tier, tpl)}
     for rel in tpl.files:
         out[rel] = re.sub(r"\{(owner|owner_q|name|title_q|stage)\}", lambda m: values[m.group(1)], tpl.text(rel))
+        out[rel] = public_text(out[rel]) if public else out[rel]
         if rel in tpl.appends and rel.endswith((".yaml", ".yml")):
             _appended_yaml(tpl, rel, out[rel], name)
     if lifecycle and "projects.yaml" in out:   # brain project new's answers, under the brain's own entry (the last)
@@ -663,13 +684,14 @@ def _file_step(path: Path, text: str, appended: str) -> Step:
 def plan(root: Path, owner: str, *, kind: str = "person", tenant: str | None = None, tier: str = "lite",
          name: str = "brain", template_spec: str = DEFAULT_TEMPLATE, stage: str = DEFAULT_STAGE,
          lifecycle: dict | None = None, registry_edit=None, examples: bool = False,
-         edits: dict | None = None) -> list[Step]:
+         edits: dict | None = None, public: bool = False) -> list[Step]:
     """What brain init would do in ``root``, file by file, in order (the owner: ``owner``, else the one of the
-    config.json already in ``root``); ``examples``: a person's default spheres in scopes.yaml (SCOPE-1)."""
+    config.json already in ``root``); ``examples``: a person's default spheres in scopes.yaml (SCOPE-1); ``public``:
+    a public brain's files, which never name the owner (``--public``)."""
     owner = " ".join((owner or owner_in(root) or "").split())
     _check_plan(owner, kind, tier, name, stage)
     return _plan_files(Path(root).resolve(), owner, kind, tenant, tier, name, template_spec, stage, lifecycle,
-                       examples, registry_edit, edits)
+                       examples, registry_edit, edits, public)
 
 
 def _check_plan(owner: str, kind: str, tier: str, name: str, stage: str) -> None:
@@ -689,14 +711,14 @@ def _check_plan(owner: str, kind: str, tier: str, name: str, stage: str) -> None
 
 def _plan_files(root: Path, owner: str, kind: str, tenant: str | None, tier: str, name: str, template_spec: str,
                 stage: str, lifecycle: dict | None, examples: bool, registry_edit=None,
-                edits: dict | None = None) -> list[Step]:
+                edits: dict | None = None, public: bool = False) -> list[Step]:
     """:func:`plan`'s steps once its options are checked: the files, the graph stores, the Claude files, the
     pointer."""
     tpl = load_template(template_spec)
     steps, created = [], set()
     spheres = examples_for(root, kind, name)[1] if examples else ()
     for rel, text in files_for(owner, kind, tenant, tier, name, tpl, stage, lifecycle, registry_edit,
-                               spheres, edits).items():
+                               spheres, edits, public).items():
         steps.append(_file_step(root / rel, text, tpl.appended(rel)))
         if steps[-1].action == "create":
             created.add(rel)
@@ -706,7 +728,7 @@ def _plan_files(root: Path, owner: str, kind: str, tenant: str | None, tier: str
             steps.append(Step("keep", schema.parent, why="a graph store already", graph=i))
             continue
         try:
-            text = graph_schema(g, owner, tpl)
+            text = graph_schema(g, "" if public else owner, tpl)
         except ValueError as exc:
             raise InitError(f"--template {template_spec}: graphs[{i}] ({g['name']}): {exc}") from exc
         steps.append(Step("store", schema.parent, text,
@@ -823,6 +845,8 @@ def command_line(root: Path, args, owner: str, tier: str, preset: str, with_: li
         words += ["--tier", tier]
     if getattr(args, "examples", False):
         words.append("--examples")
+    if getattr(args, "public", False):
+        words.append("--public")
     words += ["--preset", preset] + [w for m in with_ for w in ("--with", m)] + [w for m in without
                                                                               for w in ("--without", m)]
     return words + ["--apply"]
@@ -944,7 +968,8 @@ def _planned(root: Path, args) -> tuple:
     steps = plan(root, args.owner or "", kind=args.kind, tenant=args.tenant, tier=tier, name=args.name,
                  stage=getattr(args, "stage", None) or DEFAULT_STAGE, template_spec=spec,
                  lifecycle=getattr(args, "lifecycle", None), registry_edit=getattr(args, "registry_edit", None),
-                 examples=bool(getattr(args, "examples", False)), edits=getattr(args, "file_edits", None))
+                 examples=bool(getattr(args, "examples", False)), edits=getattr(args, "file_edits", None),
+                 public=bool(getattr(args, "public", False)))
     owner = " ".join((args.owner or owner_in(root)).split())
     return steps, load_template(spec), owner, tier, mod
 

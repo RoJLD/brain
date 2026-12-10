@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PreToolUse (Bash, PowerShell): the background waiter's hint (hooks/waithint.py, brain.waithint;
-# wi-brain-stuck-waiters, lesson les-brain-unbounded-background-waiter). A background call whose until or while loop has no deadline, no
+# PreToolUse (Bash, PowerShell): the background waiter's hint (hooks/waithint.py, brain.waithint:
+# the unbounded background waiter's lesson). A background call whose until or while loop has no deadline, no
 # process check and no check that its file is still there gets one line of hook context: bound it, and stop the
 # session's background tasks before deleting their logs or venvs. Never a refusal: it prints no permission decision,
 # and exits 0 whatever happens.

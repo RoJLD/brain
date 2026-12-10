@@ -423,3 +423,43 @@ def test_the_installer_refreshes_the_stamps_after_the_command_and_never_fails_on
     assert "$script:brain_code -eq 2" in step   # an older command only says so
     assert "if ($repo -and -not $SkipCommand) { Update-Stamps }" in text
     assert text.index("if ($repo) { Set-Schedules }") < text.index("Update-Stamps }")
+
+
+def _with_public_names(names: dict) -> None:
+    f = Path(os.environ["BRAIN_CONFIG"])
+    data = json.loads(f.read_text(encoding="utf-8"))
+    data["public"]["public_names"] = names
+    f.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("line, denied", [
+    ("pinned: ada-tools v1, its module ada_tools, Ada Tools in prose", []),
+    ("Ada wrote ada-tools", ["people term 'Ada'"]),
+    ("see ada-private", ["people term 'Ada'", "repos term 'ada-private'"]),   # a shorter public name masks nothing
+    ("acme/engine by Ada", ["people term 'Ada'"]),
+])
+def test_a_public_name_masks_the_terms_derived_inside_it(pub, line, denied):
+    """A denied term inside a longer public name (public.public_names, the names of public.repos) is that name
+    (wi-brain-public-check-own-ids): « ada » inside « ada-tools » once ada-tools is public."""
+    _with_public_names({"ada-tools": "a public repo", "private": "a word"})
+    r = public.rules(config.load(), "acme/engine")
+    assert [f.what for f in public.scan_lines("a.md", [(1, line)], r) if f.check == "denied"] == denied
+
+
+def test_the_public_names_are_the_declared_ones_and_the_public_repos():
+    cfg = config.Config(None, Path("."), {"public": {"repos": ["acme/engine"], "public_names": {"ada-tools": "x"}}},
+                        None)
+    assert public.public_names(cfg) == ["ada-tools", "acme", "engine"]
+    assert public.public_regex([]) is None and public.public_regex(["a-b"]).search("x A_B y")
+
+
+def test_the_commit_guard_and_the_check_mask_alike(pub, make_repo):
+    """Every door through the line checks agrees: the commit guard and brain check --public both pass a public name
+    and both refuse the bare term."""
+    _with_public_names({"ada-tools": "a public repo"})
+    p = {"tool_name": "Bash", "tool_input": {"command": 'git add -A && git commit -m "x"'}, "cwd": str(pub)}
+    for text, refused in (("uses ada-tools\n", False), ("uses ada-tools, by Ada\n", True)):
+        (pub / "deps.md").write_text(text, encoding="utf-8")
+        assert bool([r for g, _, r, _ in guards.refusals(p) if g == "public"]) is refused
+        make_repo.commit(pub, msg="deps")
+        assert bool(public.check(pub)["counts"]["denied"]) is refused

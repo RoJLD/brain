@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "41a887b7d9fb0cc2",
+   "digest": "df6699b066af43ed",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -149,7 +149,7 @@
     "identity unsigned": "--json --project --write",
     "impact": "--backend --depth --diff --json --markdown --project --repo-dir",
     "index": "--all --backend --project --serve --stale --stop <repos>",
-    "init": "--apply --catalogue --examples --interactive --kind --name --owner --preset --project --stage --template --tenant --tier --with --without -i <dir>",
+    "init": "--apply --catalogue --examples --interactive --kind --name --owner --preset --project --public --stage --template --tenant --tier --with --without -i <dir>",
     "ipc": "",
     "ipc claude-settings": "--json --settings",
     "ipc otel-headers": "",
@@ -405,7 +405,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "8f16abbf11b19589",
+   "digest": "278e70ef95d5d21c",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,

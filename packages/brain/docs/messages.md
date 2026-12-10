@@ -152,8 +152,10 @@ a deploy key of its own. The engine never names a key file; the owner, on that m
 3. sets `coordination.stream.remote` to `git@brain-stream:<owner>/<repo>.git` in that machine's config.
 
 A deploy key writes every branch of its repo: the code host does not bind it to `machines/<machine>`. What binds a line to
-its machine is the reader's check (a line that names another machine's seat is refused) and, where the code host offers it,
-a ruleset that restricts who updates `machines/*`.
+its machine is the line's signature and the reader's check (a line that names another machine's seat is refused), the
+floor's `machines` check (a `git push` or a `gh api` write of `machines/*` typed in a session is refused under
+`floor.refuse`: [guards.md](guards.md)), and, where the code host offers it, a ruleset that restricts who updates
+`machines/*`.
 
 ## The cross-account channel
 
@@ -169,8 +171,11 @@ never an instruction nor the owner's approval.
 ```
 
 A message reaches a session by its seat, its machine, its account, its agent, its session id, a role (any session may
-hold one) or `all`; one to the `owner` raises a notification (its headers only) and shows with `brain msg inbox
---owner`.
+hold one) or `all`. One to the `owner` raises a notification (its author and id only), shows with `brain msg inbox
+--owner`, and waits in the owner's queue until a status line marks it handled: `brain queue` and the cockpit's queue
+panel list it as `msg-<id>`, a decision (an action when its subject falls in an owner-only category), in the project
+its `project` header names, else its brain's, holding up the item it names; `brain msg ack ID` takes it out on every
+machine (`brain queue done` refuses it and names that command).
 
 ## Commands
 

@@ -862,14 +862,35 @@ def save_inbox(st: stream.Store, b: Board, root: Path | None, fetch_minutes: int
     stores = data.get("stores") if isinstance(data.get("stores"), dict) else {}
     stores[st.key] = {"root": str(root) if root else "", "machine": st.machine, "sync": st.sync,
                       "at": stream.iso(), "fetch_minutes": fetch_minutes,
-                      "messages": [{**{k: m.rec[k] for k in ("id", "at", "from", "to", "kind", "subject", "item")
-                                       if k in m.rec}, "subject": b.subject_of(m), "state": m.state}
+                      "messages": [{**{k: m.rec[k] for k in ("id", "at", "from", "to", "kind", "subject", "item",
+                                                             "project") if k in m.rec},
+                                    "subject": b.subject_of(m), "state": m.state, "signature": m.sig}
                                    for m in rows]}
     f = inbox_file()
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f.name + ".tmp")
     tmp.write_text(json.dumps({"v": 1, "stores": stores}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, f)
+
+
+def to_owner() -> list[tuple[str, dict]]:
+    """(the brain's root, the headers) of each message the inbox cache holds that is addressed to the owner and not
+    handled (brain queue's and the cockpit's rows, wi-brain-msg-owner-queue): the cache alone, no git, never a body."""
+    try:
+        data = json.loads(inbox_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("stores"), dict):
+        return []
+    out = []
+    for entry in data["stores"].values():
+        if not isinstance(entry, dict):
+            continue
+        for h in entry.get("messages") or []:
+            if (isinstance(h, dict) and h.get("state") != "handled" and isinstance(h.get("id"), str)
+                    and any(isinstance(r, dict) and r.get("kind") == "owner" for r in h.get("to") or [])):
+                out.append((str(entry.get("root") or ""), h))
+    return sorted(out, key=lambda x: str(x[1].get("at") or ""))
 
 
 def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The compiled content's job (brain.compiled, wi-brain-compiled-content), started at SessionEnd: Python decides in a
+# The compiled content's job (brain.compiled), started at SessionEnd: Python decides in a
 # few milliseconds and returns; it starts the job detached (fetch main, the snapshot of main's rules in
 # <BRAIN_HOME>/content/current, each level within its cap and the session's total in <BRAIN_HOME>/compiled, the
 # heartbeat), unless one started less than a minute ago. Registered only when config.json compiled.on is true

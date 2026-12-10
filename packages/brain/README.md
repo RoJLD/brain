@@ -50,7 +50,8 @@ What it does, every command reading files and git, never a model:
   workflow; a command a session types into the owner's Terminal panel, `run_in_terminal`, meets the same shell
   guards), which `brain render --target claude` copies into the owner's own plugin;
 - **publishing**: `brain check --public` refuses anything private (the owner's denied terms, secrets, personal data
-  shapes, data files, the personal graph's decision ids and titles and the other projects' ids) before a push to a public repo, and its guard holds the push until the check is green under the same engine version,
+  shapes, data files, the personal graph's decision ids and titles and the other projects' ids; a public brain's own
+  decisions, in a store pushed with its repo, pass, as does a denied term inside a longer public name) before a push to a public repo, and its guard holds the push until the check is green under the same engine version,
   deny rules and gitleaks as now. After an upgrade, `brain update` and the installer's `-Apply` re-check the
   registry's public checkouts with the new engine (`brain check --public --refresh`), so each one's HEAD is stamped
   again; a checkout with uncommitted work is skipped and named, and another local branch still asks its own check.
@@ -959,6 +960,7 @@ without the personal sphere's foreign nodes.
 brain init ~/my-brain --owner "Your name"            # the plan
 brain init ~/my-brain --owner "Your name" --apply    # writes it; a second apply changes nothing
 brain init ~/my-brain --owner "Your name" --examples --apply   # the same, with the default spheres in scopes.yaml
+brain init ~/my-app --owner "Your name" --public --apply # a brain kept in a public repo: its files say "the owner"
 cd ~/my-brain && git init && git add -A && git commit -m "my brain"
 brain check                                          # graph-check OK, and the boundary's public scan green
 brain profile                                        # this machine's profile: Lite unless you choose another
@@ -1225,6 +1227,13 @@ and archived sessions alike, since an archived session's question is the one not
 owner answers in that session, or with `brain queue done ID`. `brain next` ends with the same questions, counted, the
 oldest three named (`--json`: `session_asks`). With config.json `guards.archive_waits` on, the guard refuses to archive
 a session while it waits so (docs/guards.md, « The archive gate »).
+
+A message addressed to the owner (`brain msg send --to owner`, [docs/messages.md](docs/messages.md)) and not handled
+is an entry too, `msg-<the message's id>`, a decision (an action when its subject falls in an owner-only category),
+read from the inbox cache (`<BRAIN_HOME>/stream/inbox.json`: headers only, no git), in the project its `project`
+header names, else its brain's, else outside, holding up the item it names; the cockpit's queue panel shows it the
+same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
+(wi-brain-msg-owner-queue).
 
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
 the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that

@@ -7,13 +7,22 @@ What is refused, in the lines of a public repo (its files, the lines its commits
 - an id of the personal graph, of the shapes ``wi-``, ``adr-``, ``feat-``, ``ddr-``, ``spec-`` and ``les-``, that a
   store of the registry holds (brain.crossstore: every store of every registered project on this machine):
 
-  - an ADR's or a DDR's id, whatever its project: the owner's decisions and answers stay private;
+  - an ADR's or a DDR's id, whatever its project, but one a published store holds (below): the owner's decisions and
+    answers stay private;
   - any other id of a project that is not the public repo's own: the projects with a repo named as the public repo
     (``acme/engine``: a project with a repo ``engine``), whose items, features, specs and lessons the engine cites on
     purpose (its CHANGELOG, its docstrings, FEATURES.md);
 
 - an ADR's title, of 4 words or more, matched on its first 8 words (or all of them when shorter), whatever the case
-  and the punctuation between the words: a title copied whole, or cut where a view truncates it.
+  and the punctuation between the words: a title copied whole, or cut where a view truncates it; again, but one of a
+  published store.
+
+A **published store** is one inside a checkout of the public repo itself (a store of an own project under that
+project's repo named as the public repo: a public brain such as ``acme/ledger``, whose ``notes/graph`` is pushed with
+it; wi-brain-public-check-own-ids): its ADRs, DDRs and their titles are already public, so they pass in that repo, and
+its commit guard accepts a new ADR. An own project's store elsewhere (the private brain that decides for a public
+engine) stays private. Ids are unique across the registry's stores (brain check --all), so an id a published store
+holds is that store's; one another store holds too is refused all the same.
 
 An id that no store holds passes (a test's invented ``adr-2026-01-01-x``), as does a file under ``public.allow``; an
 id followed by a file's extension (``adr-x.md``) is the id. The index is read only for a repo of ``public.repos``
@@ -42,6 +51,7 @@ class Index:
     titles: dict[int, dict[tuple, str]] = field(default_factory=dict)   # window -> {its words: the ADR's id}
     firsts: set[str] = field(default_factory=set)                       # the first words of the windows
     own: list[str] = field(default_factory=list)                        # the public repo's own projects
+    published: list[str] = field(default_factory=list)                  # the labels of the stores pushed with it
     errors: list[str] = field(default_factory=list)
 
     def __bool__(self) -> bool:
@@ -52,19 +62,37 @@ def words(text: str) -> list[str]:
     return [w.lower() for w in WORD.findall(text)]
 
 
+def _public_checkouts(p, name: str) -> list[Path]:
+    """The checkouts of ``p``'s repos named (by name or folder) as the public repo's ``name``; [] when its repos
+    cannot be read (a RepoError, a path on another drive: not this repo's project)."""
+    from . import projects
+    try:
+        repos = projects.repos_of(p)
+    except (ValueError, OSError):
+        return []
+    return [Path(r.path) for r in repos if name in (r.name.lower(), r.folder.lower())]
+
+
 def own_projects(loaded: dict, slug: str) -> list[str]:
     """The projects of ``loaded`` with a repo (by name or folder) named as the public repo ``owner/name``."""
-    from . import projects
     name = slug.rsplit("/", 1)[-1].lower()
-    out = []
-    for pname, p in loaded.items():
-        try:
-            repos = projects.repos_of(p)
-        except (ValueError, OSError):   # RepoError, a path on another drive: not this repo's project
-            continue
-        if any(name in (r.name.lower(), r.folder.lower()) for r in repos):
-            out.append(pname)
-    return out
+    return [pname for pname, p in loaded.items() if _public_checkouts(p, name)]
+
+
+def _inside(path: Path, top: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(top.resolve())
+    except OSError:
+        return False
+
+
+def published_stores(loaded: dict, stores: list, slug: str) -> list[str]:
+    """The labels of ``stores`` pushed with the public repo ``slug``: a store of one of its own projects that lies in
+    a checkout of that repo (a public brain's own ``notes/graph``), never one beside it."""
+    name = slug.rsplit("/", 1)[-1].lower()
+    tops = {pname: _public_checkouts(p, name) for pname, p in loaded.items()}
+    return [label for label, store in stores
+            if any(_inside(Path(store), top) for top in tops.get(label.split(":", 1)[0], []))]
 
 
 _CACHE: dict[tuple, Index] = {}
@@ -104,8 +132,11 @@ def _build(loaded: dict, stores: list, slug: str) -> Index:
     from . import graph
     idx = Index()
     idx.own = own_projects(loaded, slug) if slug else []
+    idx.published = published_stores(loaded, stores, slug) if slug else []
     for label, store in stores:
         project = label.split(":", 1)[0]
+        if label in idx.published:   # pushed with the repo: its decisions, ids and titles are public already
+            continue
         try:
             nodes = graph.node_index(store)
         except Exception as exc:   # noqa: BLE001 - a store that does not load: said, the others still read
