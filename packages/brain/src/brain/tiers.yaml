@@ -226,3 +226,42 @@ capabilities:
     requires: []
     resources: {}
     fallback: the local probe (brain doctor), then the nodes file and the hosts declared in config.json
+# The graph adapters (brain.graphadapters, the genre graph; docs/tiers.md, « Graph adapters »): research_graph's model
+# is the pivot, each adapter translates to it or from it. Beside the tier keys above (title, class, profile, provides,
+# requires, resources, fallback: every adapter has one, core too; recommend_when, status, item, install), each one
+# declares:
+#   genre           graph (the only genre this engine knows)
+#   direction       query (read live, copy nothing), export (a store to the target), import (the target to a store's
+#                   inbox), sync (both ways: only planned until a view and a narrow return have worked)
+#   exit            where its data goes or comes from: machine (a file, a folder or a database on this machine) or an
+#                   exit of brain.classes (git-public, git-private, offsite, backup, devices, third-party,
+#                   cloud-model, local-model)
+#   source          the store it projects or fills (graph: the research_graph store the command is given)
+#   key             the stable key the target keeps (the Brain's id); the target's own id never comes back
+#   owns            the fields the target is the authority for: [] unless direction sync or a narrow_return
+#   narrow_return   an export's: what comes back from the target's view (ideas, links), nothing else
+#   select          what leaves, opt-in ({}: what the command selects); required where the exit is opt-in
+#   class_ceiling   the highest class it moves, never above what its exit admits (brain.classes.POLICY)
+#   format          {id, v}: the format it writes or reads (docs/formats.md)
+#   command         the brain command line that runs it
+#   state           none, or adapters/<id> (under $BRAIN_HOME: the target's id table, rebuilt when lost)
+adapters:
+  jsonld:
+    genre: graph
+    title: a graph store as one JSON-LD 1.1 document, read by any RDF tool (the first graph adapter)
+    direction: export
+    exit: machine
+    source: graph
+    key: id
+    owns: []
+    select: {}
+    class_ceiling: private
+    format: {id: brain-graph-jsonld, v: 1}
+    command: brain graph export --format jsonld
+    state: none
+    class: core
+    profile: lite
+    provides: [graph export, JSON-LD]
+    requires: []
+    resources: {}
+    fallback: the store's own YAML files, read by research_graph or any YAML tool

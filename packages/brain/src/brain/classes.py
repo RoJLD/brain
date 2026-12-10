@@ -138,6 +138,9 @@ ENGINE_STORES = {
     "session-rules": Known("$BRAIN_HOME/session-rules", "sealed", "truth-local",
                            "the rules injection's marks per session (inject-rules.sh, budget.sh)"),
     "forecast": Known("$BRAIN_HOME/forecast", "sealed", "derived", "the forecasts, one folder per project"),
+    "adapters": Known("$BRAIN_HOME/adapters", "sealed", "derived",
+                      "the graph adapters' state, one folder per adapter (a target's id table, rebuilt when lost: "
+                      "brain.graphadapters)"),
     "announce": Known("$BRAIN_HOME/announce", "sealed", "truth-local",
                       "the mid-session marks: the decisions already announced to a session"),
     "handover": Known("$BRAIN_HOME/handover", "sealed", "truth-local",

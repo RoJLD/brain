@@ -869,6 +869,9 @@ brain graphs [--project P | --all] [--json]    # every graph in one list: each s
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
                                                # the store as one JSON-LD document (docs/graph-export.md): local
                                                # context, schema.org, SKOS, PROV-O; private stores at most
+brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
+                                               # knowledge.adapters) against this machine: its requirements, its
+                                               # fallback, its state folder (docs/tiers.md)
 brain graph split [--write] [--json]           # the work nodes to their own files, nodes/<id>.yaml, and their
                                                # edges to edges/<id>.yaml (docs/formats.md, « A node's own
                                                # files »): a plan, then --write; the writers follow
@@ -2127,7 +2130,13 @@ in order: the base preset, `config.json` `tier.components` (every machine's defa
 machine), both accepting module ids, expanded to their capabilities (a capability named directly wins), then the hard
 dependencies pulled. A capability declares `depends_on` (hard: pulled when it is on) and `uses` (soft: a provider it
 reads, its `fallback` otherwise) in `tiers.yaml`; a module depends on another by its registry entry's `depends_on` or
-through its capabilities'. `brain mod list | show ID | explain ID` read; `brain mod enable ID [--apply]` pulls the hard
+through its capabilities'. The registry's third genre is the graph adapters (`brain.graphadapters`,
+[docs/tiers.md](docs/tiers.md#graph-adapters)): `tiers.yaml` `adapters:` and `config.json` `knowledge.adapters`
+declare each translation between research_graph's model and another graph (direction, exit, stable key, the fields
+the target owns, selection, class ceiling, requirements, fallback, state under `$BRAIN_HOME/adapters/<id>/`);
+`brain check` refuses one without a fallback or a ceiling, one whose target owns a field with no sync or narrow
+return, and a ceiling above what its exit admits; the JSON-LD export is the first (`brain health jsonld`).
+`brain mod list | show ID | explain ID` read; `brain mod enable ID [--apply]` pulls the hard
 dependencies and shows the cost, `brain mod disable ID [--cascade] [--apply]` is refused while a module that is on
 needs it (`--cascade` turns those off too); `--apply` writes this machine's `profile.json`, a second apply changes
 nothing. `explain` shows the scopes' `capabilities` (require, forbid) as declared: the scope tree reserves the key, its

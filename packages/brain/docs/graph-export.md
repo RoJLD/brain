@@ -100,5 +100,12 @@ tests check, on the frozen store of the last release). A document of another for
 - **Edge props** (the decision premises' `kind`, `holds`, `when`): left out, counted. A later `v` may carry them
   (JSON-LD-star's `@annotation` once it is a standard, or reification), as an addition.
 - **Import**: the document is an export; a store is never written from one.
-- **Other targets** (LadybugDB, Neo4j CSV, the A1 gateway) and the adapter declaration are the later slices of
-  wi-brain-graph-adapters, each its own `--format` or `--to`.
+- **Other targets** (LadybugDB, Neo4j CSV, the A1 gateway): the later slices, each its own `--format` or `--to`,
+  each declared in the tier registry as a graph adapter.
+
+## Its declaration
+
+The export is the first graph adapter (wi-brain-graph-adapters): `tiers.yaml` declares it as `jsonld` (an export,
+exit `machine`, ceiling `private`, the format `brain-graph-jsonld` v 1, profile lite, no requirement), checked by
+`brain check` and reported by `brain health jsonld` ([tiers.md](tiers.md#graph-adapters)). A test holds the
+declaration to the code: its ceiling is the export's highest, its format and `v` the module's.
