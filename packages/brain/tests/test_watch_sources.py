@@ -269,6 +269,7 @@ def test_a_tracked_author_written_last_name_first_matches_whole():
 
 def test_an_arxiv_call_that_fails_is_not_retried_inside_its_three_seconds(monkeypatch):
     import urllib.error
+
     from brain import net
     calls = []
 

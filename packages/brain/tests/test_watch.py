@@ -347,7 +347,7 @@ def test_match_is_a_plan_then_apply_records_and_applies_each_action(lab, capsys)
     assert outcomes[("watch-arxiv-dl", "https://arxiv.org/abs/2612.11795")].startswith("waits for brain library")
     assert outcomes[("watch-click-atom", click)] == "kept for the digest"
     applied = [m for m in done if m["signal"] == "watch-click-releases"]
-    assert [m["outcome"] for m in applied].count(f"props.open set on tech-cli-lib") == 1   # the second keeps the first
+    assert [m["outcome"] for m in applied].count("props.open set on tech-cli-lib") == 1   # the second keeps the first
     assert any("has a question open already" in m["outcome"] for m in applied)
 
     assert brain("watch", "match", "--json") == 0

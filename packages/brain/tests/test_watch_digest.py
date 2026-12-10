@@ -2,7 +2,6 @@
 by the node their matches reached (brain.digest, brain.watch.window; docs/watch.md)."""
 
 from brain import digest, resume, watch
-
 from test_digest import NOW, TODAY, _project
 
 
@@ -34,7 +33,7 @@ def _history(project: str) -> None:
 
 
 def test_the_window_groups_entries_by_node_newest_first(tmp_path, monkeypatch, store):
-    p = _project(tmp_path, monkeypatch, store)
+    _project(tmp_path, monkeypatch, store)
     assert watch.window("demo", "2026-10-26", "2026-11-02") == {}   # no history: no section
     _history("demo")
     w = watch.window("demo", "2026-10-26", "2026-11-02")
