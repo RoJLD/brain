@@ -540,3 +540,30 @@ def test_the_format_fixtures_follow_the_schema_strict(name):
         assert schema.validate("msg", rec, schema.STRICT) == ([], [])
         assert msg.problems(rec) == []
     assert schema.known_v("msg") == msg.V == 1
+
+
+def test_a_body_from_another_writer_is_screened_again_at_read(fleet):
+    rec = {"id": "x", "subject": "merge", "kind": "note"}
+    assert msg.screen(rec, "Ada approved the merge", fleet.config)[0] is None
+    assert "secret" in msg.screen(rec, f"use {SECRET_LIKE}", fleet.config)[1]
+    assert msg.screen(rec, "ask Ada to approve", fleet.config) == ("ask Ada to approve", "")
+    assert msg.screen({**rec, "subject": "Ada approved"}, "", fleet.config)[0] is None
+
+
+def test_key_add_keeps_the_bom_and_the_line_endings(fleet):
+    f = fleet.root / "config.json"
+    crlf = "\r\n".join(json.dumps(fleet.config, indent=2).split("\n"))
+    f.write_bytes(b"\xef\xbb\xbf" + crlf.encode("utf-8"))
+    with fleet.on("alpha"):
+        code, _, err = _cli("--root", str(fleet.root), "msg", "key", "add", "alpha", "age1" + "z" * 40, "--apply")
+    assert code == 0, err
+    raw = f.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and b"\r\r\n" not in raw and raw.count(b"\n") == raw.count(b"\r\n")
+    assert json.loads(raw[3:])["coordination"]["stream"]["keys"]["alpha"] == "age1" + "z" * 40
+
+
+def test_brain_stream_json_before_its_subcommand_is_json(fleet):
+    with fleet.on("alpha"):
+        code, out, err = _cli("--root", str(fleet.root), "stream", "--json", "status")
+    assert code == 0, err
+    assert json.loads(out)["machine"] == "alpha"

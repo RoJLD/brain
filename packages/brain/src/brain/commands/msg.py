@@ -90,8 +90,9 @@ def _notify_owner(rec: dict, cfg, root: Path) -> None:
         if not p.registered:
             return
         name = p.name
-        notify.notify(name, "info", f"{rec['from'].get('seat')} wrote to you: {rec.get('subject', '')} "
-                      f"(brain msg read {rec['id']})", title="Message", source="brain msg", key=rec["id"])
+        # the author and the id only: a notify channel is a third party, the subject stays on the brain's remote
+        notify.notify(name, "info", f"{rec['from'].get('seat')} wrote to you: brain msg read {rec['id']}",
+                      title="Message", source="brain msg", key=rec["id"])
     except Exception:   # noqa: BLE001 - a notify that fails never loses the message
         pass
 
@@ -192,13 +193,15 @@ def _inbox(args, root: Path) -> int:
     return 0
 
 
-def _opened(m: msg.Message) -> tuple[str | None, str]:
+def _opened(m: msg.Message, cfg_data: dict | None = None) -> tuple[str | None, str]:
+    """The body opened, then screened again (a line may come from another writer than this engine)."""
     if not m.rec.get("seal") and not isinstance(m.rec.get("body"), str):
-        return "", ""
+        return msg.screen(m.rec, "", cfg_data)
     try:
-        return msg.open_body(m.rec), ""
+        body = msg.open_body(m.rec)
     except msg.MsgError as exc:
         return None, str(exc)
+    return msg.screen(m.rec, body, cfg_data)
 
 
 def _read(args, root: Path) -> int:
@@ -206,7 +209,7 @@ def _read(args, root: Path) -> int:
     st = _store(cfg, root)
     b = msg.board(st)
     m = _find(b, args.id)
-    body, why = _opened(m)
+    body, why = _opened(m, cfg.data)
     if args.json:
         print(json.dumps({**m.header(), "thread": b.thread_of(m), "subject": b.subject_of(m), "body": body,
                           "not_opened": why or None, "replies": m.replies}, ensure_ascii=False, indent=1))
@@ -231,7 +234,7 @@ def _thread(args, root: Path) -> int:
         return 1
     out = []
     for m in rows:
-        body, why = _opened(m)
+        body, why = _opened(m, cfg.data)
         out.append((m, body, why))
     if args.json:
         print(json.dumps({"thread": key, "messages": [{**m.header(), "body": body, "not_opened": why or None}
@@ -307,7 +310,9 @@ def _key(args, root: Path) -> int:
         f = cfg.file
         if f is None:
             raise msg.MsgError("no config.json to declare the key in")
-        text = f.read_text(encoding="utf-8-sig")
+        raw = f.read_bytes()   # bytes: the BOM and the line endings kept as they are (configset edits in place)
+        bom = raw.startswith(b"\xef\xbb\xbf")
+        text = raw[3 if bom else 0:].decode("utf-8")
         new = msg.key_add_text(text, args.machine, args.public)
         keys, _ = msg.declared_keys(cfg.data)
         what = ("nothing to change" if new == text else
@@ -321,7 +326,7 @@ def _key(args, root: Path) -> int:
             errs = msg.check(json.loads(new))
             if errs:
                 raise msg.MsgError(errs[0])
-            f.write_text(new, encoding="utf-8")
+            f.write_bytes((b"\xef\xbb\xbf" if bom else b"") + new.encode("utf-8"))
             print(f"{what}: written")
             return 0
         print(what + ("" if new == text else " (the plan: --apply writes it)"))

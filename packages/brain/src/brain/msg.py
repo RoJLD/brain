@@ -627,6 +627,19 @@ def inbox(b: Board, who: Me, owner: bool = False, include_handled: bool = False)
     return sorted(out, key=lambda x: _order(x[0]), reverse=True)
 
 
+def screen(rec: dict, body: str | None, cfg_data: dict | None = None) -> tuple[str | None, str]:
+    """(the body to show, why it is held back): the guards of the write, run again at read, since a line may come
+    from a writer other than this engine. A body that holds a secret or speaks as the owner is held back, said."""
+    for where, text in (("subject", str(rec.get("subject") or "")), ("body", body or "")):
+        hits = secretscan.scan_lines(text)
+        if hits:
+            return None, f"its {where} matches a secret pattern ({hits[0][1]}): held back"
+        why = speaks_as_owner(text, cfg_data)
+        if why:
+            return None, f"its {where} {why}: held back, a message never carries the owner's approval"
+    return body, ""
+
+
 def framed(m: Message, body: str | None, board_: Board | None = None, why: str = "") -> str:
     """A message as a session reads it: its author and kind first, then its text, marked as data."""
     frm = m.rec.get("from") or {}

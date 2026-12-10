@@ -3,6 +3,7 @@ wi-brain-seat-stream): its state, the machines it reads, a heartbeat."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -77,11 +78,13 @@ def run(args, root: Path) -> int:
 def register(sub, ctx) -> None:
     p = sub.add_parser("stream", help="this machine's seat stream (machines/<machine>): state, heartbeats")
     s = p.add_subparsers(dest="stream_cmd")
+    # the flags of the bare form and of its subcommands: a subcommand's default never overwrites a flag given before
+    # it (argparse.SUPPRESS), so brain stream --json status is JSON too
     st = s.add_parser("status", help="the stream's state, the machines read, the last heartbeats")
-    st.add_argument("--fetch", action="store_true", help="read the remote first")
-    st.add_argument("--json", action="store_true")
+    st.add_argument("--fetch", action="store_true", default=argparse.SUPPRESS, help="read the remote first")
+    st.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     b = s.add_parser("beat", help="a heartbeat of this session's seat")
     b.add_argument("--item", help="the item it works on")
-    b.add_argument("--json", action="store_true")
+    b.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     p.add_argument("--fetch", action="store_true", help="read the remote first")
     p.add_argument("--json", action="store_true")
