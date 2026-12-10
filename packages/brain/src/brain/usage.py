@@ -56,6 +56,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import faults, paths, prices, secretscan, spend, stateio, toolids, transcript
+from .usage_shell import _BUILD_TOOLS, _MERGE_RE, _SHIP_TOOLS, _WAIT_TOOLS, SHELL_TOOLS, commands, phase_of
 
 # the price list (brain.prices), read as usage.X by the other modules
 PRICES, LONG_PROMPT, FAMILIES, FAST = prices.PRICES, prices.LONG_PROMPT, prices.FAMILIES, prices.FAST
@@ -72,9 +73,7 @@ HOOK_FAILS = ("hook_cancelled", "hook_blocking_error", "hook_non_blocking_error"
 RELOAD_MIN = 20_000  # a context below this is not a reload
 NGRAM = 3
 NGRAM_KEEP = 60  # per session
-SHELL_TOOLS = ("Bash", "PowerShell")
 PHASES = ("explore", "build", "test", "review", "ship", "merge", "wait", "reload")
-_STRENGTH = ("merge", "review", "test", "build", "ship", "wait", "explore")  # the strongest first
 
 PLANS = (("2026-11-02", "Ultra"), ("", "Pro"))  # (since, plan), newest first; config.json usage.plans overrides
 
@@ -84,31 +83,7 @@ _CLASS_RE = re.compile(r"task class\W{0,8}(trivial|standard|strategic)", re.I)
 _BUDGET_RE = transcript._BUDGET_RE
 _SIDE = "Background (from the session that started this one)"
 _CMD_RE = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
-_SPLIT_RE = re.compile(r"&&|\|\||;|\||\n")
-_QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")  # a separator between quotes splits nothing
-_SUB_RE = re.compile(r"^[a-z][a-z0-9-]*$")
-_TWO_LEVELS = {"gh", "brain"}
-_SUBCOMMANDS = {"git", "gh", "brain", "npm", "pip", "docker", "uv", "cargo", "go", "kubectl", "claude", "winget",
-                "choco", "schtasks", "systemctl", "pnpm", "yarn", "conda"}
-_QUIET = {"cd", "echo", "true", "set", "export", "sleep", "pushd", "popd", "printf", "write-host", "write-output",
-          "for", "done", "fi", "esac", "case", "foreach", "local", "function"}  # no program in that part
-_PREFIXES = {"do", "then", "else", "elif", "if", "while", "until", "time", "!", "exec", "sudo", "nohup"}  # before one
-_MERGE_RE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(?:merge|rebase|pull|cherry-pick|mergetool)\b|\bgh\s+pr\s+merge\b"
-                       r"|--theirs|--ours")
-_REVIEW_RE = re.compile(r"\bgh\s+pr\s+(?:view|diff|checks|review)\b|\bgh\s+api\b.*\b(?:comments|reviews)\b"
-                        r"|\bgit\s+(?:-C\s+\S+\s+)?diff\b")
-_TEST_RE = re.compile(r"\b(?:pytest|unittest|tox|nox|ruff|mypy|flake8|pyright|vitest|jest)\b|\bnpm\s+(?:run\s+)?test\b"
-                      r"|\b(?:go|cargo)\s+test\b|\bbrain\s+(?:check|record\s+check|audit)\b")
-_SHIP_RE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(?:add|commit|push|tag|worktree\s+remove)\b"
-                      r"|\bgh\s+pr\s+(?:create|edit)\b"
-                      r"|\bbrain\s+(?:item|journal|adr|decision|refresh|sync|features|milestone|record|cost)\b")
-_BUILD_RE = re.compile(r"\bsed\s+-i\b|\bcat\s*>|>\s*\S+\.(?:py|md|ya?ml|json|toml|txt|ps1|sh|js|ts)\b|\btee\b"
-                       r"|\bpip\s+install\b|\bSet-Content\b|\bOut-File\b")
-_BUILD_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
-_SHIP_TOOLS = {"mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up", "TodoWrite", "mcp__ccd_pr__bind_pr"}
-_WAIT_TOOLS = {"AskUserQuestion"}
 _NO_STEP = _SHIP_TOOLS | {"ToolSearch"}  # bookkeeping between the steps of a sequence, not a step
-_REVIEW_WORDS = re.compile(r"review|verif|audit|simplif|security|findings", re.I)
 
 
 def plan_of(day: str, plans=None) -> str:
@@ -122,78 +97,6 @@ def plan_of(day: str, plans=None) -> str:
 def plans_from(cfg_usage: dict | None) -> tuple:
     rows = (cfg_usage or {}).get("plans") or []
     return tuple((str(r.get("since") or ""), str(r.get("plan") or "")) for r in rows) or PLANS
-
-
-# --- commands ---
-
-def commands(cmd: str) -> list[str]:
-    """The program and subcommand of each part of a shell command (``git push``, ``gh pr create``,
-    ``python -m pytest``), never its arguments; a heredoc's body is not a command."""
-    if not isinstance(cmd, str):
-        return []
-    first = cmd.split("\n", 1)[0]
-    text = _QUOTED_RE.sub(lambda m: re.sub(r"[|;&\n]", " ", m.group(0)), first if "<<" in first else cmd)
-    out = []
-    for seg in _SPLIT_RE.split(text):
-        words = [w for w in seg.strip().split() if w not in ("&", "(", ")", "{", "}")]
-        while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in _PREFIXES):
-            words.pop(0)  # VAR=value, do, then, if...: the command follows
-        if words and words[0][:1] in ("'", '"') and words[0][-1:] == words[0][:1]:  # a quoted program path
-            words[0] = words[0][1:-1]
-        if not words or words[0].startswith(("#", "-", "$", "'", '"', "<", ">")):
-            continue
-        prog = re.split(r"[\\/]", words[0].strip("'\"&"))[-1].lower().removesuffix(".exe")
-        if not prog or prog in _QUIET:
-            continue
-        rest = words[1:]
-        if prog in ("git", "gh") and rest[:1] == ["-C"]:
-            rest = rest[2:]
-        if prog in ("python", "python3", "py") and rest[:1] == ["-m"] and len(rest) > 1:
-            prog, rest = f"python -m {rest[1]}", rest[2:]
-        if prog in _SUBCOMMANDS or prog.endswith(" brain"):
-            subs = []
-            for w in rest[:2 if prog in _TWO_LEVELS or prog.endswith(" brain") else 1]:
-                if not _SUB_RE.match(w):
-                    break
-                subs.append(w)
-            prog = " ".join([prog, *subs])
-        out.append(prog)
-    return out
-
-
-def phase_of(uses: list[dict]) -> str:
-    """The phase of a message from its tool calls, the strongest one ('' without a call)."""
-    found = set()
-    for u in uses:
-        name, inp = u.get("name") or "", u.get("input") or {}
-        if name in SHELL_TOOLS:
-            cmd = str(inp.get("command") or "")
-            for p, rx in (("merge", _MERGE_RE), ("review", _REVIEW_RE), ("test", _TEST_RE), ("build", _BUILD_RE),
-                          ("ship", _SHIP_RE)):
-                if rx.search(cmd):
-                    found.add(p)
-                    break
-            else:
-                found.add("explore")
-        elif name in _BUILD_TOOLS:
-            found.add("build")
-        elif name in _SHIP_TOOLS:
-            found.add("ship")
-        elif name in _WAIT_TOOLS:
-            found.add("wait")
-        elif name == "mcp__ccd_host__sync_with_base_branch":
-            found.add("merge")
-        elif name == "ReportFindings":
-            found.add("review")
-        elif name == "Skill":
-            skill = str(inp.get("skill") or "")
-            found.add("review" if _REVIEW_WORDS.search(skill) else "ship" if "close" in skill else "explore")
-        elif name in ("Agent", "Task"):
-            what = f"{inp.get('subagent_type', '')} {inp.get('description', '')}"
-            found.add("review" if _REVIEW_WORDS.search(what) else "explore")
-        else:
-            found.add("explore")
-    return next((p for p in _STRENGTH if p in found), "")
 
 
 def _short(name: str) -> str:
@@ -327,19 +230,25 @@ class Scan:
         if self.msg and self.msg["id"] != mid:
             self._flush()
         if not self.msg:
-            self.msg = {"id": mid, "ts": ts, "uses": [], "cost": 0.0, "part": {}, "model": model}
-            if mid and model != "<synthetic>" and mid not in self.seen:
-                self.seen.add(mid)
-                part = transcript._usage_tokens(msg.get("usage") or {})
-                speed = (msg.get("usage") or {}).get("speed") or ""
-                parts = cost_parts(part, model, speed, self.prices)
-                usd = None if parts is None else sum(parts.values())
-                if usd is None:
-                    self.unpriced += 1
-                    usd = 0.0
-                self.msg.update(cost=usd, part=part, parts=parts, rates=token_rates(part, model, speed, self.prices))
+            self.msg = self._opened(msg, mid, model, ts)
         self.msg["uses"] += [b for b in msg.get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use"]
         self._cited(msg.get("content"))
+
+    def _opened(self, msg: dict, mid: str, model: str, ts: str) -> dict:
+        """A new API message, priced once per message id (a synthetic one and one seen before cost nothing)."""
+        opened = {"id": mid, "ts": ts, "uses": [], "cost": 0.0, "part": {}, "model": model}
+        if not mid or model == "<synthetic>" or mid in self.seen:
+            return opened
+        self.seen.add(mid)
+        part = transcript._usage_tokens(msg.get("usage") or {})
+        speed = (msg.get("usage") or {}).get("speed") or ""
+        parts = cost_parts(part, model, speed, self.prices)
+        usd = None if parts is None else sum(parts.values())
+        if usd is None:
+            self.unpriced += 1
+            usd = 0.0
+        opened.update(cost=usd, part=part, parts=parts, rates=token_rates(part, model, speed, self.prices))
+        return opened
 
     def _cited(self, content) -> None:
         """The Rule nodes the model's text cites."""
@@ -353,39 +262,8 @@ class Scan:
             return
         uses, usd, part, ts = m["uses"], m["cost"], m["part"], m["ts"]
         phase = phase_of(uses) or self.phase
-        n = self.sig["messages"]
         if part:
-            self.sig["messages"] += 1
-            self.cost += usd
-            model = m["model"]
-            row = self.by_model.setdefault(model, {k: 0 for k in transcript.TOKEN_KEYS} | {"cost": 0.0})
-            for k in transcript.TOKEN_KEYS:
-                row[k] += part.get(k, 0)
-            row["cost"] += usd
-            total = part["input"] + part["output"] + part["cache_read"] + part["cache_write"]
-            _add_to(self.days, _day(ts), cost=usd, messages=1, output=part["output"], tokens=total)
-            _add_to(self.hours, _hour(ts), cost=usd, messages=1, tokens=total)
-            self.spend.message(part, usd, m.get("parts"), m.get("rates") or (0.0, 0.0))
-            ctx = part["input"] + part["cache_read"] + part["cache_write"]
-            reload_usd = 0.0
-            if n and ctx > RELOAD_MIN and part["cache_write"] > 0.5 * ctx:
-                reload_usd = message_cost({"cache_write": part["cache_write"],
-                                           "cache_write_1h": part["cache_write_1h"],
-                                           "cache_write_5m": part["cache_write_5m"]}, model, prices=self.prices) or 0.0
-                self.sig["reloads"] += 1
-                self.sig["reload_tokens"] += part["cache_write"]
-                _add_to(self.phases, "reload", cost=reload_usd)
-            _add_to(self.phases, phase, cost=usd - reload_usd, messages=1, output=part["output"])
-            if n < START_MESSAGES:
-                self.start["messages"] += 1
-                self.start["cost"] += usd
-                self.start["cache_read"] += part["cache_read"]
-                self.start["cache_write"] += part["cache_write"]
-                self.start["tool_calls"] += len(uses)
-            if self.skill_turn:
-                _add_to(self.skills, self.skill_turn, cost=usd)
-            if self.tool_skill:
-                self._count("skill", self.tool_skill, calls=0, cost=usd)
+            self._priced(m, phase)
         if phase == "review" and self.prev_phase != "review":
             self.sig["review_rounds"] += 1
         self.prev_phase = self.phase = phase
@@ -395,25 +273,85 @@ class Scan:
         for u in uses:
             self._use(u, share, ts)
 
+    def _priced(self, m: dict, phase: str) -> None:
+        """A priced message's tokens and cost: by model, UTC day and hour, phase (a context reload apart), the
+        session's start, the skill driving the turn."""
+        usd, part, ts, model = m["cost"], m["part"], m["ts"], m["model"]
+        n = self.sig["messages"]
+        self.sig["messages"] += 1
+        self.cost += usd
+        row = self.by_model.setdefault(model, {k: 0 for k in transcript.TOKEN_KEYS} | {"cost": 0.0})
+        for k in transcript.TOKEN_KEYS:
+            row[k] += part.get(k, 0)
+        row["cost"] += usd
+        total = part["input"] + part["output"] + part["cache_read"] + part["cache_write"]
+        _add_to(self.days, _day(ts), cost=usd, messages=1, output=part["output"], tokens=total)
+        _add_to(self.hours, _hour(ts), cost=usd, messages=1, tokens=total)
+        self.spend.message(part, usd, m.get("parts"), m.get("rates") or (0.0, 0.0))
+        reload_usd = self._reload(part, model) if n else 0.0
+        _add_to(self.phases, phase, cost=usd - reload_usd, messages=1, output=part["output"])
+        if n < START_MESSAGES:
+            self._started(part, usd, len(m["uses"]))
+        if self.skill_turn:
+            _add_to(self.skills, self.skill_turn, cost=usd)
+        if self.tool_skill:
+            self._count("skill", self.tool_skill, calls=0, cost=usd)
+
+    def _reload(self, part: dict, model: str) -> float:
+        """The cost of a context written again (mostly rewritten: the cache expired after a wait, a compaction), 0
+        for any other message."""
+        ctx = part["input"] + part["cache_read"] + part["cache_write"]
+        if ctx <= RELOAD_MIN or part["cache_write"] <= 0.5 * ctx:
+            return 0.0
+        reload_usd = message_cost({"cache_write": part["cache_write"], "cache_write_1h": part["cache_write_1h"],
+                                   "cache_write_5m": part["cache_write_5m"]}, model, prices=self.prices) or 0.0
+        self.sig["reloads"] += 1
+        self.sig["reload_tokens"] += part["cache_write"]
+        _add_to(self.phases, "reload", cost=reload_usd)
+        return reload_usd
+
+    def _started(self, part: dict, usd: float, calls: int) -> None:
+        """One of the session's first START_MESSAGES messages: the cost of a resume."""
+        self.start["messages"] += 1
+        self.start["cost"] += usd
+        self.start["cache_read"] += part["cache_read"]
+        self.start["cache_write"] += part["cache_write"]
+        self.start["tool_calls"] += calls
+
     def _use(self, u: dict, share: float, ts: str) -> None:
         name, inp = u.get("name") or "?", u.get("input") or {}
         _add_to(self.tools, name, calls=1, cost=share)
         self.sig["tool_calls"] += 1
-        keys: list[str] = []
         counted = self._tooling_of(name, inp, share)
         if name in SHELL_TOOLS:
-            cmd = str(inp.get("command") or "")
-            keys = commands(cmd)
-            for k in keys:
-                _add_to(self.cmds, k, calls=1, cost=share / len(keys))
-            for item in _CLOSE_RE.findall(cmd):
-                if item not in self.closed:
-                    self.closed.append(item)
-            if _MERGE_RE.search(cmd):
-                self.sig["merges"] += 1
-            if re.search(r"\bgit\s+(?:-C\s+\S+\s+)?rebase\b", cmd):
-                self.sig["rebases"] += 1
-        elif name in _BUILD_TOOLS:
+            keys = steps = self._shell(str(inp.get("command") or ""), share)
+        else:
+            keys, steps = [], [] if name in _NO_STEP else [_short(name)]
+            self._tool(name, inp)
+        for s in steps:
+            self._step(s, share / max(len(steps), 1))
+        if u.get("id"):
+            self.uses[u["id"]] = (name, keys, ts, counted)
+
+    def _shell(self, cmd: str, share: float) -> list[str]:
+        """A shell command's programs (each with its share of the call's cost), the items it closes, its merges and
+        rebases; its programs, the call's steps."""
+        keys = commands(cmd)
+        for k in keys:
+            _add_to(self.cmds, k, calls=1, cost=share / len(keys))
+        for item in _CLOSE_RE.findall(cmd):
+            if item not in self.closed:
+                self.closed.append(item)
+        if _MERGE_RE.search(cmd):
+            self.sig["merges"] += 1
+        if re.search(r"\bgit\s+(?:-C\s+\S+\s+)?rebase\b", cmd):
+            self.sig["rebases"] += 1
+        return keys
+
+    def _tool(self, name: str, inp: dict) -> None:
+        """What another tool's call tells: a file edited, the skill driving the turn, the plan's steps, a sub-session
+        started, a question to the owner, a turn ended blocked on the owner."""
+        if name in _BUILD_TOOLS:
             fp = inp.get("file_path") or inp.get("notebook_path")
             if fp:
                 self.edited.add(str(fp))
@@ -422,7 +360,7 @@ class Scan:
             self.skill_turn = str(inp["skill"])
             _add_to(self.skills, self.skill_turn, calls=1)
             self.tool_skill = toolids.slash_skill(self.skill_turn)
-        elif name in ("mcp__ccd_turn__update_plan",) and isinstance(inp.get("items"), list):
+        elif name == "mcp__ccd_turn__update_plan" and isinstance(inp.get("items"), list):
             self.plan_steps.append(len(inp["items"]))
         elif name == "mcp__ccd_session__start_session" and inp.get("prompt"):
             self.spawned.append(brief_key(inp["prompt"]))
@@ -430,11 +368,6 @@ class Scan:
             self.sig["asks"] += 1
         elif name == "mcp__ccd_turn__wrap_up" and inp.get("blocked"):
             self.sig["blocked"] += 1
-        steps = keys if name in SHELL_TOOLS else [] if name in _NO_STEP else [_short(name)]
-        for s in steps:
-            self._step(s, share / max(len(steps), 1))
-        if u.get("id"):
-            self.uses[u["id"]] = (name, keys, ts, counted)
 
     # --- the usage counters by tool id (wi-brain-rule-usage) ---
     def _count(self, kind: str, tid: str, **vals) -> None:
@@ -547,8 +480,12 @@ class Scan:
         text = content if isinstance(content, str) else "\n".join(b.get("text", "") for b in blocks
                                                                   if b.get("type") == "text")
         self.spend.output("injected" if rec.get("isMeta") else "prompt", len(text))
-        if rec.get("isMeta") or not text.strip():
-            return
+        if not rec.get("isMeta") and text.strip():
+            self._prompt(text, ts)
+
+    def _prompt(self, text: str, ts: str) -> None:
+        """The owner's prompt: the time waited on it, the slash command (skill) that drives the turn, the first one
+        (the brief)."""
         self.sig["prompts"] += 1
         if self.last_ts:
             self.wait_s += max(0.0, _secs(self.last_ts, ts))
@@ -617,31 +554,19 @@ class Scan:
         st = self.st
         first = self.first_prompt
         title = st.title or ""
-        branch = st.branches.most_common(1)[0][0] if st.branches else ""
-        named = list(dict.fromkeys(_ID_RE.findall(first)))
-        m_class, m_budget = _CLASS_RE.search(first), _BUDGET_RE.search(first)
-        budget = (int(float(m_budget.group(1).replace(",", ".")) * (1e3 if m_budget.group(2).lower() == "k" else 1e6))
-                  if m_budget else st.budget)
+        branch = _most(st.branches)
         main_cost = self.cost - sum(s.cost for _, s in subs)
         sub_types: dict[str, dict] = {}
         for info, s in subs:
             _add_to(sub_types, info.get("type") or "?", count=1, cost=s.cost)
-        signals = dict(self.sig)
-        signals.update(compactions=st.compactions, files_edited=len(self.edited), max_fail_streak=self.max_streak,
-                       wait_s=int(self.wait_s), plan_first=self.plan_steps[0] if self.plan_steps else 0,
-                       plan_last=self.plan_steps[-1] if self.plan_steps else 0, plan_versions=len(self.plan_steps),
-                       api_errors=st.api_errors)
         top = sorted(self.ngrams.items(), key=lambda kv: (-kv[1][0], kv[0]))[:NGRAM_KEEP]
         row = {
             "v": SCAN_V, "sig": sig,
             "session_id": st.session_id or path.stem, "transcript": paths.relative_transcript(path),
-            "title": title, "folder": st.folders.most_common(1)[0][0] if st.folders else "", "branch": branch,
+            "title": title, "folder": _most(st.folders), "branch": branch,
             "start": st.first_ts, "end": st.last_ts, "active_s": int(st.active_s),
-            "model": st.models.most_common(1)[0][0] if st.models else "",
-            "effort": st.efforts.most_common(1)[0][0] if st.efforts else "",
-            "brief": {"side": _SIDE in first, "key": brief_key(first) if first else "",
-                      "class": m_class.group(1).lower() if m_class else "", "budget": budget,
-                      "items": named[:20], "chars": len(first)},
+            "model": _most(st.models), "effort": _most(st.efforts),
+            "brief": brief_of(first, st.budget),
             "spawned": list(dict.fromkeys(self.spawned)), "closed": self.closed,
             "title_items": list(dict.fromkeys(_ID_RE.findall(title))), "items": list(st.items),
             "prs": [f"{p['repo']}#{p['number']}" for p in st.prs.values()],
@@ -658,11 +583,36 @@ class Scan:
             "ngrams": {k: [n, round(c, 4)] for k, (n, c) in top},
             "context": {"peak": st.ctx_peak, "compactions": st.compactions},
             "start_cost": {k: round(v, 4) if isinstance(v, float) else v for k, v in self.start.items()},
-            "signals": signals,
+            "signals": self._signals(),
             "spend": spend.row_of(self.spend, [s.spend for _, s in subs]),
         }
         cleaned, _ = secretscan.clean(row)
         return cleaned
+
+    def _signals(self) -> dict:
+        st, steps = self.st, self.plan_steps
+        signals = dict(self.sig)
+        signals.update(compactions=st.compactions, files_edited=len(self.edited), max_fail_streak=self.max_streak,
+                       wait_s=int(self.wait_s), plan_first=steps[0] if steps else 0,
+                       plan_last=steps[-1] if steps else 0, plan_versions=len(steps), api_errors=st.api_errors)
+        return signals
+
+
+def _most(counter: Counter) -> str:
+    """A counter's most common key, '' when it is empty."""
+    return counter.most_common(1)[0][0] if counter else ""
+
+
+def brief_of(first: str, budget: int) -> dict:
+    """What a session's first prompt says of it: a sub-session's (started by another session), the hash that links it
+    to its start_session call, its task class, its context budget (``budget``, the transcript's, when the prompt names
+    none), the item ids it names, its size."""
+    m_class, m_budget = _CLASS_RE.search(first), _BUDGET_RE.search(first)
+    if m_budget:
+        budget = int(float(m_budget.group(1).replace(",", ".")) * (1e3 if m_budget.group(2).lower() == "k" else 1e6))
+    return {"side": _SIDE in first, "key": brief_key(first) if first else "",
+            "class": m_class.group(1).lower() if m_class else "", "budget": budget,
+            "items": list(dict.fromkeys(_ID_RE.findall(first)))[:20], "chars": len(first)}
 
 
 def _ms(v) -> float:

@@ -17,7 +17,10 @@ def main() -> int:
     state = json.loads(state_file.read_text(encoding="utf-8"))
     args = sys.argv[1:]
     state.setdefault("calls", []).append({"args": args, "env": {k: os.environ.get(k) for k in WATCHED}})
-    state_file.write_text(json.dumps(state), encoding="utf-8")
+    # atomic: the client kills a slow call at its deadline, and the test then reads the file (a torn write is no JSON)
+    tmp = state_file.with_name(f"{state_file.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(tmp, state_file)
     mode = state.get("mode", "ok")
     if mode == "slow":
         time.sleep(30)

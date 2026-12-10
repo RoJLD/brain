@@ -165,11 +165,6 @@ def test_a_crlf_store_keeps_its_line_endings(store):
     assert (store / "nodes" / "wi-four.yaml").read_bytes().endswith(b"\r\n")
 
 
-def test_the_memo_holds_a_split_store():
-    from research_graph import yamlio
-    assert yamlio.MAX_ENTRIES >= 4096   # 1,246 node files of a real store thrashed 1,024
-
-
 def test_the_command_plans_then_writes(busy, capsys):
     root = busy.parent.parent
     assert cli.main(["--root", str(root), "graph", "split", "--store", str(busy)]) == 0

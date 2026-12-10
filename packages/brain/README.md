@@ -872,6 +872,10 @@ brain graphs [--project P | --all] [--json]    # every graph in one list: each s
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
                                                # the store as one JSON-LD document (docs/graph-export.md): local
                                                # context, schema.org, SKOS, PROV-O; private stores at most
+brain graph export --format lens | --to ADAPTER [--ttl-hours H]
+                                               # the store as one lens document {lens, nodes, relationships, meta}
+                                               # a graph gateway serves, its freshness declared (meta.freshness);
+                                               # --to: through a declared export adapter, into its state folder
 brain graph import ADAPTER [--from DIR] [--out DIR] [--dry-run] [--json]
                                                # an import adapter's Markdown records (front-matter ids and typed
                                                # links, md-records v 1) into a generated store of its own, the source
@@ -2821,7 +2825,8 @@ with `usage.guard.session_hour_measured` true (default false), and then when it 
 `brain usage guard` shows the measured value and whether it is applied. The `--by` tables that read the ledger's rows
 alone (a part of the sessions, session, family, workflow, day, week) are built in `brain.usage_tables`; `brain.cost`
 picks a dimension's builder, adds those that read the backlog (item, theme, milestone) and sorts the rows. The
-report's text (its header, then each table under its title) is written by `brain.usage_text`.
+report's text (its header, then each table under its title) is written by `brain.usage_text`. How the scanner reads a
+tool call (a shell command's programs and subcommands, a message's phase) is `brain.usage_shell`.
 
 **Where the tokens go** (`brain usage --by context` and `--by output`, `brain.spend`, zero token): the scanner keeps,
 per session, each message's context and cost and each output put into the context, the main thread's and its agents'
