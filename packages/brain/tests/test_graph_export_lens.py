@@ -17,6 +17,7 @@ from research_graph.cli import main as research_graph
 from research_graph.loader import load_store
 
 from brain import cli, graphadapters as ga, jsonld, lensgraph
+from brain.commands import graph
 
 FROZEN = Path(__file__).parent / "fixtures" / "stores" / "v0.8.1" / "brain"
 ODD = "Line one\nline \"two\" & <three> 'four' 100% $HOME é"
@@ -173,9 +174,23 @@ def test_a_reader_refuses_another_format_or_a_newer_v(store, capsys):
                            "--format", "lens")
     assert lensgraph.read(doc)[0]["v"] == 1
     for bad in ({**doc, "meta": {**doc["meta"], "v": 2}}, {**doc, "meta": {**doc["meta"], "format": "x"}},
-                {"nodes": []}, {**doc, "meta": {**doc["meta"], "v": True}}):
+                {"nodes": []}, {**doc, "meta": {**doc["meta"], "v": True}},
+                {**doc, "nodes": [{"id": "x"}]}, {**doc, "relationships": [{"id": "r"}]}):
         with pytest.raises(jsonld.ExportError):
             lensgraph.read(bad)
+
+
+def test_two_labels_never_share_a_file_name():
+    names = {graph._slug("p", "notes/graph"), graph._slug("p", "notes_graph"), graph._slug("p", "notes graph")}
+    assert len(names) == 3 and graph._slug("p", "notes_graph") == "p--notes_graph"
+
+
+def test_a_commit_ahead_of_the_clock_is_age_zero(store, monkeypatch):
+    from brain import graphs
+    monkeypatch.setattr(graphs, "freshness", lambda folder, names: {"commit": "abc", "day": "x", "uncommitted": False})
+    monkeypatch.setattr(graphs, "_git", lambda folder, *a: "2030-01-01T00:00:00+00:00\n")
+    f = lensgraph.freshness(store, _dt.datetime(2026, 1, 1, tzinfo=_dt.timezone.utc))
+    assert f["age_hours"] == 0.0 and f["source_mtime"] == "2030-01-01T00:00:00Z"
 
 
 # --- freshness: the store declares it, from git -------------------------------------------------------------------
@@ -214,7 +229,9 @@ def test_ttl_hours_reaches_meta_and_is_refused_where_it_means_nothing(store, cap
     assert code == 0 and doc["meta"]["freshness"]["ttl_hours"] == 12
     code, _, err = _export(capsys, *base, "--ttl-hours", "12")
     assert code == 1 and "only with the lens format" in err
-    assert _export(capsys, *base, "--format", "lens", "--ttl-hours", "-1")[0] == 1
+    for bad in ("-1", "nan", "inf"):
+        code, _, err = _export(capsys, *base, "--format", "lens", "--ttl-hours", bad)
+        assert code == 1 and "finite number" in err, bad
 
 
 # --- --to ADAPTER: the declaration decides --------------------------------------------------------------------------
@@ -248,7 +265,9 @@ def test_to_writes_the_lens_into_the_adapters_state_folder(owner, store, capsys)
                      "--ttl-hours", "6"]) == 0
     said = capsys.readouterr().out
     files = list((ga.state_dir("hub")).glob("*.json"))
-    assert len(files) == 1 and str(files[0]) in said and files[0].name == "root--notes_graph.json"
+    assert len(files) == 1 and str(files[0]) in said
+    assert files[0].name == f"{graph._slug('root', 'notes/graph')}.json"
+    assert files[0].name.startswith("root--notes_graph.") and files[0].name.endswith(".json")
     doc = json.loads(files[0].read_text(encoding="utf-8"))
     _assert_contract(doc)
     assert doc["meta"]["freshness"]["ttl_hours"] == 6
@@ -287,6 +306,7 @@ def test_to_takes_the_stricter_ceiling_of_the_declaration_and_the_command(owner,
     declare(hub=_decl(class_ceiling="public"))   # a private store: the declaration's ceiling refuses it
     code, _, err = _export(capsys, "--root", str(root), "--store", str(store), "graph", "export", "--to", "hub")
     assert code == 2 and "above the export's ceiling public" in err and not ga.state_dir("hub").exists()
+    assert "adapter hub's class_ceiling" in err and "--ceiling private allows" not in err
     from brain.commands import graph   # never above private, whatever a declaration says
     assert graph._stricter("private", "confidential") == "private"
     assert graph._stricter("public", "private") == "public" and graph._stricter("private", None) == "private"
@@ -295,7 +315,7 @@ def test_to_takes_the_stricter_ceiling_of_the_declaration_and_the_command(owner,
 def test_the_written_file_is_whole_or_the_old_one(owner, store, monkeypatch, capsys):
     root, declare = owner
     declare(hub=_decl())
-    target = ga.state_dir("hub") / "root--notes_graph.json"   # <project>--<store>, the store's label made a name
+    target = ga.state_dir("hub") / f"{graph._slug('root', 'notes/graph')}.json"
     target.parent.mkdir(parents=True)
     target.write_text("old", encoding="utf-8")
     monkeypatch.setenv("BRAIN_FAULT", "write:disk-full")

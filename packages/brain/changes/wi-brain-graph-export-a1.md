@@ -8,5 +8,6 @@ section: Added
   left to the reader. Declared as the engine's `lens` export adapter beside `jsonld`.
 - `brain graph export --to ADAPTER`: an export through a declared export adapter (`tiers.yaml`, or the owner's
   `config.json` `knowledge.adapters`): its format picks the writer, its class ceiling caps `--ceiling`, and with
-  `state: adapters/<id>` the file goes to `$BRAIN_HOME/adapters/<id>/<project>--<store>.json`. An undeclared,
-  refused, planned or non-export adapter, or an unknown format, exits 1 and writes nothing.
+  `state: adapters/<id>` the file goes to `$BRAIN_HOME/adapters/<id>/<project>--<store>.<hash>.json` (two labels
+  never share a file). An undeclared, refused, planned or non-export adapter, or an unknown format, exits 1 and
+  writes nothing.

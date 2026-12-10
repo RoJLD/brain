@@ -189,7 +189,9 @@ tests check, on the frozen store of the last release). A document of another for
   agree;
 - the ceiling is the stricter of `--ceiling` and its `class_ceiling` (never above `private`, whatever it declares);
 - the file goes to `--out`, else, when its `state` is `adapters/<id>`, to
-  `$BRAIN_HOME/adapters/<id>/<project>--<store>.json` (`.jsonld` for JSON-LD), the store's label made a file name.
+  `$BRAIN_HOME/adapters/<id>/<project>--<store>.<hash>.json` (`.jsonld` for JSON-LD): the store's label
+  made a file name, then 8 hex digits of its hash when that changed it (`notes/graph` and `notes_graph` never share a
+  file).
 
 It exits 1, writing nothing, on an adapter no registry declares, a declaration `brain check` refuses, a direction
 other than `export`, a `planned` adapter, a format this engine does not write, or `state: none` without `--out`.

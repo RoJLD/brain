@@ -90,7 +90,7 @@ def freshness(store: Path, generated_at: _dt.datetime, ttl_hours: float | None =
             when = _dt.datetime.fromisoformat(out.strip()) if out and out.strip() else None
         except ValueError:
             when = None
-    age = round((generated_at - when).total_seconds() / 3600.0, 2) if when else None
+    age = max(0.0, round((generated_at - when).total_seconds() / 3600.0, 2)) if when else None   # a clock ahead: 0
     reason = ("a snapshot: its age is now minus generated_at, read at read time; the content's own age is "
               "source_mtime's (its last commit)")
     if fr is None:
@@ -173,6 +173,9 @@ def read(doc: dict) -> tuple[dict, dict[str, dict], list[tuple[str, str, str]]]:
     v = meta.get("v")
     if not isinstance(v, int) or isinstance(v, bool) or v > V:
         raise jsonld.ExportError(f"{FORMAT} v {v!r}: this engine reads v {V} and before")
-    nodes = {n["id"]: n["properties"] for n in doc.get("nodes") or [] if not n["properties"].get("foreign")}
-    edges = [(r["sourceId"], r["type"], r["targetId"]) for r in doc.get("relationships") or []]
+    try:
+        nodes = {n["id"]: n["properties"] for n in doc.get("nodes") or [] if not n["properties"].get("foreign")}
+        edges = [(r["sourceId"], r["type"], r["targetId"]) for r in doc.get("relationships") or []]
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise jsonld.ExportError(f"not a {FORMAT} document: a node or relationship lacks {exc}") from None
     return meta, nodes, edges

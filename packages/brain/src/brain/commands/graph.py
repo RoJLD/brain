@@ -92,9 +92,21 @@ def _stricter(asked: str, declared) -> str:
 
 
 def _slug(project: str, label: str) -> str:
+    """The store's file name under an adapter's state folder: ``<project>--<label>`` made a name, then a short hash of
+    the label when that changed it, so two labels never share a file (``notes/graph`` and ``notes_graph``)."""
+    import hashlib
     import re
     text = f"{project}--{label}" if project and not label.startswith(f"{project}:") else label
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("._-") or "store"
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("._-") or "store"
+    return name if name == text else f"{name}.{hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]}"
+
+
+def _refusal(cls: str, why: str, ceiling: str, args) -> str:
+    """jsonld.refusal, its hint naming the adapter when --to's class_ceiling, not --ceiling, set the ceiling."""
+    said = jsonld.refusal(cls, why, ceiling)
+    if said and args.to and ceiling != args.ceiling:
+        said = said.split(" (--ceiling", 1)[0] + f" (adapter {args.to}'s class_ceiling sets it)"
+    return said
 
 
 def _target(args, root: Path, project: str, label: str) -> tuple[str, str | Path | None, str]:
@@ -110,8 +122,8 @@ def _target(args, root: Path, project: str, label: str) -> tuple[str, str | Path
         if not out and a.get("state") != f"{graphadapters.STATE_DIR}/{a.id}":
             raise jsonld.ExportError(f"--to {a.id}: state none: --out names the file to write")
         out = out or graphadapters.state_dir(a.id) / (_slug(project, label) + EXTENSIONS[fmt])
-    if args.ttl_hours is not None and (fmt != "lens" or args.ttl_hours < 0):
-        raise jsonld.ExportError("--ttl-hours is 0 or more, and only with the lens format")
+    if args.ttl_hours is not None and (fmt != "lens" or not 0 <= args.ttl_hours < float("inf")):
+        raise jsonld.ExportError("--ttl-hours is a finite number, 0 or more, and only with the lens format")
     return fmt, out, ceiling
 
 
@@ -151,12 +163,12 @@ def cmd_export(args, root: Path) -> int:
                                  "name its project (--project P)")
         cfg = config.load(root)
         cls, why = jsonld.store_class(cfg, store, project.name if project else "")
-        said = jsonld.refusal(cls, why, ceiling)
+        said = _refusal(cls, why, ceiling, args)
         if said:
             raise jsonld.Refused(f"{label}: {said}")
         for other, path in crossstore.holders(root, store):   # the ids an edge names leave too: their store's class
             ocls, owhy = jsonld.store_class(cfg, Path(path), other.split(":", 1)[0])
-            said = jsonld.refusal(ocls, owhy, ceiling)
+            said = _refusal(ocls, owhy, ceiling, args)
             if said:
                 raise jsonld.Refused(f"{label}: its edges name nodes of {other}: {said}")
         try:
