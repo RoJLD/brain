@@ -571,14 +571,21 @@ def _judged(root: Path, store: Path, stale: views.Stale, rep: partial.Load | Non
 
 
 def _features_stale(args, root: Path, store: Path) -> bool:
-    """Whether the root's FEATURES.md exists and is not the render of the store's Feature nodes."""
+    """Whether the root's FEATURES.md exists and is not the render of the store's Feature nodes: the render the writer
+    (brain features render --write) writes there, so the public render in a clone of a public repo (config.json
+    public.repos), with the full render accepted too unless features.public_strict, as brain features render checks."""
     from ._common import _root_repo
     target = root / features.VIEW
     if not target.is_file():
         return False
     repo = _root_repo(args, root).lower()
-    want = features.render(features.load_store(store, _root_repo(args, root)), repo, _store_label(root, store))
-    return bool(features.check_view(target.read_text(encoding="utf-8"), want))
+    cfg = config.load(root)
+    public = features.public_checkout(root, cfg)
+    m = features.load_store(store, _root_repo(args, root))
+    label = _store_label(root, store)
+    want = features.render(m, repo, label, public=public)
+    also = features.also_accepted(m, repo, label, public, features.public_strict(cfg))
+    return bool(features.check_view(target.read_text(encoding="utf-8"), want, also))
 
 
 def _views_verdict(project: projects.Project, root: Path, store: Path, where: views.Place, stale: views.Stale,
