@@ -529,3 +529,14 @@ def test_the_v1_fixture_reads_as_written_a_newer_line_skipped_and_an_unknown_fie
     assert parsed[1]["later_field"] == "kept"
     assert msg.problems(parsed[2]) and parsed[3] is None
     assert msg.ID_RE.fullmatch(parsed[0]["id"]) and parsed[0]["seal"]["alg"] == "age"
+
+
+@pytest.mark.parametrize("name", ["older.jsonl", "newer.jsonl"])
+def test_the_format_fixtures_follow_the_schema_strict(name):
+    from brain import schema
+    f = Path(__file__).parent / "fixtures" / "formats" / "msg" / "v1" / name
+    for raw in f.read_text(encoding="utf-8").splitlines():
+        rec = json.loads(raw)
+        assert schema.validate("msg", rec, schema.STRICT) == ([], [])
+        assert msg.problems(rec) == []
+    assert schema.known_v("msg") == msg.V == 1

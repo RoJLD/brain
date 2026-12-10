@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .. import msg, stream
 
-ORDER = 259   # its place in brain --help's list of commands (brain.commands)
-USAGE_ORDER = 299   # its usage lines' place in brain --help's epilog
+ORDER = 262   # its place in brain --help's list of commands (brain.commands)
+USAGE_ORDER = 301   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain msg send --to KIND:ID... --subject S [--kind note|question|proposal] [--item ID] [--thread T]
                  [--project P] [--body TEXT | --body-file F | --body -] [--json]   a message from this session's seat

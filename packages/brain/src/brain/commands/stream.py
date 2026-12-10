@@ -9,8 +9,8 @@ from pathlib import Path
 
 from .. import stream
 
-ORDER = 260   # its place in brain --help's list of commands (brain.commands)
-USAGE_ORDER = 300   # its usage lines' place in brain --help's epilog
+ORDER = 263   # its place in brain --help's list of commands (brain.commands)
+USAGE_ORDER = 302   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain stream [status] [--fetch] [--json]   this machine's seat stream: its branch machines/<machine> in the private
                  repo <BRAIN_HOME>/stream/<key>/repo.git, the remote (config.json coordination.stream.remote, else the
