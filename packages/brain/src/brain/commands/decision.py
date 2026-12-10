@@ -77,6 +77,15 @@ USAGE = """\
                  trigger once as a revisit DDR in the decision queue (brain sync does both; docs/premises.md)
   brain decision premises NODE [--json]   what NODE rests on, what would reopen it, what it affects, and the reverse:
                  what rests on it, is revisited when it changes, or is affected by it (v 1 keys)
+  brain decision impact NODE|ADR|SETTING|DDR [--as V] [--depth N] [--json]   what a change of NODE would do to the
+                 decisions in force, grouped by effect (invalidates, weakens, enables, confirms, review): the choices
+                 resting on it, revisited with it, decided by or built from it, an ADR's recorded affects, then what
+                 rests on those (--depth, default 2), across the registry's stores; --as V: if its value or status
+                 becomes V (a held value compared); SETTING: its id or key (guards.x, permissions:allow); DDR: each
+                 option's touches; a WorkItem's criticality from the last saved forecast (brain.decisionimpact)
+  brain decision impact --diff [BASE|A..B] [--repo-dir D] [--json]   the same from a change: the entry adapters (code
+                 to CodeRefs, settings files to Settings, docs, the ADRs appended, records/ddr, the store's nodes,
+                 locks to Packages), as brain impact --diff's « decisions at stake »
 """
 NO_PROJECT = {"announce"}   # its parsers that take no --project after them
 
@@ -167,10 +176,86 @@ def _premise_add(args, root: Path, store: Path, premises, crossstore) -> int:
     return 0
 
 
+def cmd_impact(args, root: Path) -> int:
+    """``brain decision impact NODE | --diff`` (brain.decisionimpact)."""
+    from .. import decisionimpact as di
+    from .. import projects
+    from ..inventory import AuditError
+    try:
+        if args.diff is not None:
+            if args.node or args.as_value is not None:
+                raise di.ImpactError("decision impact takes NODE [--as V] or --diff, not both")
+            doc = di.diff_doc(args, root)
+        elif not args.node:
+            raise di.ImpactError("decision impact takes a node, an ADR, a setting, a DDR, or --diff")
+        else:
+            doc = di.node_doc(_store(args, root), root, _project(args, root).name, args.node, args.as_value,
+                              args.stake_depth)
+    except (di.ImpactError, AuditError, projects.RepoError) as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    _print_json(doc) if args.json else print("\n".join(di.render(doc)))
+    return 0
+
+
+def _touches(values, options: list[str]) -> dict[int, list[str]]:
+    """``--touches N=ID[,ID]`` (N: an option's number, 1-based, or its label) as {option index: ids}."""
+    labels = [decisions.parse_option(o)["label"] for o in options or []]
+    out: dict[int, list[str]] = {}
+    for raw in values or []:
+        which, eq, ids = str(raw).partition("=")
+        which = which.strip()
+        idx = int(which) - 1 if which.isdigit() else labels.index(which) if which in labels else -1
+        found = [i.strip() for i in ids.split(",") if i.strip()]
+        if not eq or not found or not 0 <= idx < len(labels):
+            raise decisions.QueueError(f"--touches {raw!r}: N=ID[,ID...], N an option's number (1-{len(labels)}) or "
+                                       "label")
+        out.setdefault(idx, [])
+        out[idx] += [i for i in found if i not in out[idx]]
+    return out
+
+
+def _ask_touches(args, root: Path) -> dict[int, list[str]]:
+    """The options' touches, every id checked in the store (or another store of the registry) before asking."""
+    if not args.touches:
+        return {}
+    from .. import crossstore
+    touches = _touches(args.touches, args.option)
+    store = _store(args, root)
+    known = set(graph.node_index(store)) | set(crossstore.registry_ids(root, store))
+    unknown = sorted({t for ids in touches.values() for t in ids} - known)
+    if unknown:
+        raise decisions.QueueError(f"--touches: unknown node(s): {', '.join(unknown)} (an id the store holds; a "
+                                   "setting's id cfg:<project>:<file>:<key>)")
+    return touches
+
+
+def _touch_lines(args, root: Path, ddr: dict) -> list[str]:
+    """What each option touches, by effect (brain decision impact DDR), printed after the ask."""
+    from .. import decisionimpact as di
+    if not any(o.get("touches") for o in ddr.get("options") or []):
+        return []
+    store = _store(args, root)
+    g, why = di.load(store, root)
+    if g is None:
+        return [f"brain: warning: touches not walked: {why}"]
+    out = []
+    for o in di.touches_of(ddr):
+        if o["touches"]:
+            rows = di.stake(g, store, root, _project(args, root).name,
+                            [di.Changed(t, "asked", source="option") for t in o["touches"]], di.DEPTH, [])
+            c = di.counts(rows)
+            out.append(f"  option {o['label']!r} touches {', '.join(o['touches'])}: "
+                       + (", ".join(f"{n} {e}" for e, n in c.items() if n) or "no decision at stake"))
+    return ["what each option touches (brain decision impact " + ddr["id"] + "):", *out]
+
+
 def cmd_decision(args, root: Path) -> int:
     sub = args.decision_cmd
     if sub in ("premise", "premises"):
         return cmd_premise(args, root)
+    if sub == "impact":
+        return cmd_impact(args, root)
     try:
         if sub == "pending":
             return cmd_pending(args, root)
@@ -200,13 +285,14 @@ def cmd_decision(args, root: Path) -> int:
             return 0
         now = args.at or _now()
         if sub == "ask":
+            touches = _ask_touches(args, root)
             ddr, out = decisions.ask(
                 root, title=args.title, question=_text(args.question), options=args.option, why=_text(args.why),
                 at=now, context=_text(args.context), blocks=args.blocks or "", multi=args.multi,
                 blocking=args.blocking, due=args.due or "", recommend=args.recommend or "", items=args.item,
                 specs=args.spec, adrs=args.adr, project=_project(args, root).name, session=args.session or "",
                 slug=args.slug or "", dry_run=args.dry_run, low_stakes=args.low_stakes, rules=args.rule,
-                notes=args.note)
+                notes=args.note, touches=touches)
             if out is None:
                 print(records._dump_yaml(ddr), end="")
                 if args.blocking and not args.no_notify:
@@ -214,6 +300,12 @@ def cmd_decision(args, root: Path) -> int:
                 return 0
             print(f"asked {ddr['id']} ({out.relative_to(root).as_posix()}); {config.name_of()} answers: "
                   f"brain decision answer {ddr['id']} <option>")
+            try:
+                touched = _touch_lines(args, root, ddr)
+            except Exception as exc:  # noqa: BLE001 - the DDR is asked: its options' impact is a bonus
+                touched = [f"brain: warning: touches not walked: {type(exc).__name__}: {exc}"]
+            if touched:
+                print("\n".join(touched))
             if ddr.get("default"):
                 print(f"low-stakes: apply {ddr['default']['option']!r} now, provisionally; it is final by default at "
                       f"{ddr['default']['after']} unless {config.name_of()} answers (brain decision defaulted)")
@@ -546,6 +638,10 @@ def register(sub, ctx) -> None:
     da.add_argument("--note", action="append", help="the owner's note it is about (repeatable): its notification "
                                                     "is a pointer only")
     da.add_argument("--slug", help="id slug (default: from the title)")
+    da.add_argument("--touches", action="append", metavar="N=ID[,ID]",
+                    help="what option N (its number, 1-based, or its label) would touch: node ids, settings "
+                         "(cfg:...) included; each option's impact is printed, and brain decision impact DDR shows it "
+                         "(repeatable)")
     da.add_argument("--session", help="the asking session's id")
     da.add_argument("--at", help="time asked (default: now)")
     da.add_argument("--dry-run", action="store_true")
@@ -638,6 +734,26 @@ def register(sub, ctx) -> None:
     dn = de.add_parser("announce", help="SessionStart hook: answers not integrated yet (hook JSON on stdin)")
     dn.add_argument("event", nargs="?", default="SessionStart")
     _register_premises(de)
+    _register_impact(de)
+
+
+def _register_impact(de) -> None:
+    """``brain decision impact NODE | --diff`` (brain.decisionimpact)."""
+    di = de.add_parser("impact", help="what a change of a node, an ADR, a setting, a DDR's options or a diff does to "
+                                      "the decisions in force, grouped by effect")
+    di.add_argument("node", nargs="?", help="a node id, an ADR, a setting (its cfg: id or its key: guards.x, "
+                                            "permissions:allow) or a DDR (each option's touches)")
+    di.add_argument("--as", dest="as_value", metavar="V", help="if its value or status becomes V (JSON or text): a "
+                                                               "premise's holds compared")
+    di.add_argument("--diff", nargs="?", const="", default=None, metavar="BASE|A..B",
+                    help="from a change: merge-base(HEAD, the default branch, or BASE) to the working tree, or A..B")
+    di.add_argument("--repo-dir", metavar="D", help="--diff: the repo changed (default: the current folder)")
+    di.add_argument("--backend", choices=("gitnexus", "cbm"), help="--diff: the code index asked (as brain impact)")
+    di.add_argument("--depth", dest="stake_depth", type=_whole, default=2, metavar="N",
+                    help="levels of the walk: 1 the choices on the node, 2 (default) also what rests on those")
+    di.add_argument("--json", action="store_true", help="stable keys (v 1): v, entry, changed, at_stake, counts, "
+                                                        "notes, options (a DDR)")
+    di.set_defaults(depth=None)
 
 
 def _register_premises(de) -> None:

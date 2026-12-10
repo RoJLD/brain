@@ -230,8 +230,56 @@ statement, since, matches`.
 from the forecast are not read yet; `wi-brain-tech-triggers` writes a limit's `props.value` (`brain tech measure`)
 that `measure node:ID/value` and `above:N` already read.
 
+## The impact of a change
+
+What a change does to the decisions in force, at zero token (`brain.decisionimpact`, `wi-brain-decision-impact`):
+
+```bash
+brain decision impact NODE [--as V] [--depth N] [--json]   # a node, an ADR, a setting (cfg:... or its key) or a DDR
+brain decision impact --diff [BASE|A..B] [--json]          # from a change: the entry adapters, as brain impact --diff
+brain decision ask ... --touches 1=ID[,ID] --touches 2=ID  # what each option would touch, walked before the answer
+brain adr new ... [--affects ID=EFFECT[:VIA]] [--no-affects]
+```
+
+- **The entries.** A node named: « if it changes »; `--as V`: « if its value or status becomes V » (JSON when it reads
+  as JSON: `true`, `3`). A setting is named by its id or its key (`guards.x`, `permissions:allow`, `config:guards.x`).
+  A DDR: each option's `touches`, one walk per option. `--diff`: the entry adapters by file kind of `brain impact
+  --diff` (code to CodeRefs, the settings files to Settings, docs to Doc sections, the decision log to the ADRs it
+  gains, `records/ddr` to DDRs, the store's node files to the nodes they add, change or remove with their status,
+  locks to the Package nodes anchored in them).
+- **The traversal.** From each changed node, the edges that make a choice depend on it: the `rests_on` and
+  `revisit_when` into it (the premise table, every one even when it shares its pair), the `decided_by` and
+  `implemented_by` into it, an `affects` into it; out of a changed ADR its recorded `affects` (their own effect) and
+  the ADR it `supersedes`; out of a changed Setting the ADRs that decided it. A choice invalidated, weakened or enabled
+  is itself at stake: the walk goes on from it, `--depth` levels in all (default 2), what rests on it weakened, what
+  it decided or what is revisited with it to review. The other stores of the registry whose edges name a node reached
+  are walked the same way.
+- **The effects**, one per node reached (the strongest, then the nearest):
+
+| Effect | When |
+|---|---|
+| `invalidates` | it rests on a node removed, retired, dropped or superseded, or its `holds` differs from the new value or status; the ADR a new one supersedes |
+| `weakens` | it rests on what changes with no `holds` to compare (or no new value known), or on a choice itself at stake; it was decided by a node now gone |
+| `enables` | its revisit trigger is met: `changed`; `done`, `wave-closed`, `published` on a node now done, reached, published...; `above:N`, `below:N` past N; `after:DATE` past. Its `then` is the better option it may now take |
+| `confirms` | its `holds` equals the new value or status |
+| `review` | related, the effect not computable: decided by or built from a changed node, a trigger not met or of judgement, an `affects` of an effect this engine does not know (kept in `recorded`) |
+
+- **Criticality.** A WorkItem reached carries its criticality index from the project's last saved forecast (`brain
+  forecast`: the share of futures in which it lies on a group's critical chain, its highest), `None` without one.
+- **`brain adr new` records `affects`.** `--affects ID=EFFECT[:VIA]` writes them, checked before the log is written.
+  With `--reverses` or `--decides`, the walk one level from the ADR it supersedes (as removed) and the nodes it decides
+  (as changed) is read before any of its edges is written; each node it finds with an effect is an `affects` edge
+  from the new ADR (`via` the node it went through), the others are printed to review; `--no-affects`: neither.
+- **`brain decision ask --touches N=ID[,ID]`** (N an option's number, 1-based, or its label) writes the option's
+  `touches` in the DDR (an added key of the DDR's options, docs/formats.md) and prints what each option would put at
+  stake; an id the store and the registry do not hold is refused before the DDR is written.
+
+The `--json` keys are a public contract (`v` 1, keys only added): `v, entry, changed, at_stake, counts, notes`, and
+`options` for a DDR (each `label, touches, changed, at_stake, counts`). A row of `at_stake`: `id, type, status,
+title, effect, edge, via, why, depth, store, critical`, and `holds`, `when`, `then`, `recorded` when its edge says
+them; `changed`: `id, how` (asked, added, changed, removed), `before, after, source`.
+
 ## What comes next
 
-The impact walk that lists the decisions a change reopens, by effect (`wi-brain-decision-impact`,
-from the settings entry adapter of `brain impact --diff`); the premises of the past ADRs, proposed from their
-« Revisit if » (`wi-brain-premises-backfill`, `brain adr revisit` is its parser).
+The premises of the past ADRs, proposed from their « Revisit if » (`wi-brain-premises-backfill`, `brain adr revisit`
+is its parser).

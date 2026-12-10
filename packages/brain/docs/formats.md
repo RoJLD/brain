@@ -106,6 +106,14 @@ plain word only (no `@`, no UUID, at most 40 characters), else the length too. T
 (`usage/sessions.json`) does not change: its rows are read for these fields at report time (the row's own fields
 first, then what the session's snapshot captured, then config.json and the model).
 
+### What a DDR's option touches (DDR)
+
+An option's `touches` (wi-brain-decision-impact, `brain decision ask --touches N=ID[,ID]`): the node ids the option
+would touch, settings (`cfg:...`) included, which `brain decision impact DDR` walks. Additive under DDR `v` 1, an
+optional key of an option: an older engine notes it in read mode, keeps it through its rewrites
+(`brain.records.keep_unknown`) and refuses it only in strict mode (CI), so a brain asks with `--touches` once its CI
+runs the engine that knows it.
+
 ### Milestone kinds (the store)
 
 A graph store's `schema.yaml` is a registered format (`store` in `SCHEMAS`, with what `brain init` writes once:
