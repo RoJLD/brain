@@ -295,7 +295,7 @@ def _pr(n, *rounds):
 
 def test_the_thresholds_no_fixture_crosses():
     r = waveretro.Retro("wave-s2", "1.1.0", "2030-01-02", "2030-01-10", "reached")
-    r.prs = [_pr(1, ["notes/graph/nodes/work.yaml"], ["notes/journal.md"]), _pr(2, ["src/a.py"])]
+    r.prs = [_pr(1, ["lab/graph/edges/links.yaml"], ["docs/decisions.md"]), _pr(2, ["src/a.py"])]
     r.surfaces = [{"item": f"wi-{i}", "prs": [], "predicted": 10, "strong": 1, "touched": 2, "hits": 1, "found": 0,
                    "precision": 0.1, "recall": 0.0} for i in range(3)]
     crossed = dict(waveretro._crossings(r))
