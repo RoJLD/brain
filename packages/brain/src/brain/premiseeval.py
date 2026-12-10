@@ -235,40 +235,55 @@ def _config_check(rest: str, ctx: Ctx) -> Result:
     return _verdict(compare(value, op, want), f"{where} = {_show(value)} ({op} {_show(want)})", value)
 
 
+def _probe(what: str, ctx: Ctx) -> tuple[float | None, str]:
+    """The age in seconds of the dependency probe's last run on this machine."""
+    from . import depprobes
+    rows = ctx.once("probes", lambda: {r.get("name"): r for r in depprobes.last().get("probes") or []})
+    r = rows.get(what)
+    if r is None:
+        return None, f"probe {what}: never run on this machine"
+    if r.get("age_s") is None:
+        return None, f"probe {what}: {r.get('state', '?')}, no age ({r.get('why', '')})"
+    return float(r["age_s"]), f"probe {what}: {r.get('state', '?')}, {r['age_s']} s old (last run {r.get('at', '?')})"
+
+
+def _ledger(what: str, ctx: Ctx) -> tuple[float | None, str]:
+    """``cost.<N>d`` or ``sessions.<N>d`` of the token ledger, the N days to today."""
+    m = _SPAN_RE.fullmatch(what)
+    if not m:
+        return None, f"ledger:{what}: cost.<N>d or sessions.<N>d"
+    days = int(m.group(2))
+    from . import usage
+    rows = ctx.once("ledger", lambda: list(usage.load().values()))
+    end = datetime.fromisoformat(ctx.today).replace(tzinfo=timezone.utc) + timedelta(days=1)
+    start = end - timedelta(days=days)
+    if m.group(1) == "cost":
+        v = usage.cost_between(rows, start, end)
+        return round(v, 2), f"ledger cost of the {days} day(s) to {ctx.today}: {v:.2f} USD (API prices)"
+    since, until = start.date().isoformat(), end.date().isoformat()
+    n = sum(1 for r in rows if isinstance(r, dict) and usage.in_window(r, since, until))
+    return float(n), f"ledger: {n} session(s) in the {days} day(s) to {ctx.today}"
+
+
+def _node_prop(what: str, ctx: Ctx) -> tuple[float | None, str]:
+    """``<id>/<prop>``: a node's number."""
+    nid, _, prop = what.rpartition("/")
+    n = ctx.nodes.get(nid)
+    if not nid or n is None:
+        return None, f"{nid or what}: not a node of this store (node:ID/PROP)"
+    return _number(_props(n).get(prop)), f"{nid} {prop} = {_props(n).get(prop, 'unset')}"
+
+
+MEASURES = {"probe": _probe, "ledger": _ledger, "node": _node_prop}
+
+
 def measure(name: str, ctx: Ctx) -> tuple[float | None, str]:
-    """A measure's value now and where it comes from; None when it cannot be read."""
+    """A measure's value now and where it comes from; None when it cannot be read (:data:`MEASURES`)."""
     source, _, what = name.partition(":")
-    if source == "probe" and what:
-        from . import depprobes
-        rows = ctx.once("probes", lambda: {r.get("name"): r for r in depprobes.last().get("probes") or []})
-        r = rows.get(what)
-        if r is None:
-            return None, f"probe {what}: never run on this machine"
-        if r.get("age_s") is None:
-            return None, f"probe {what}: {r.get('state', '?')}, no age ({r.get('why', '')})"
-        return float(r["age_s"]), f"probe {what}: {r.get('state', '?')}, {r['age_s']} s old (last run {r.get('at', '?')})"
-    if source == "ledger" and _SPAN_RE.fullmatch(what):
-        m = _SPAN_RE.fullmatch(what)
-        days = int(m.group(2))
-        from . import usage
-        rows = ctx.once("ledger", lambda: list(usage.load().values()))
-        end = datetime.fromisoformat(ctx.today).replace(tzinfo=timezone.utc) + timedelta(days=1)
-        start = end - timedelta(days=days)
-        if m.group(1) == "cost":
-            v = usage.cost_between(rows, start, end)
-            return round(v, 2), f"ledger cost of the {days} day(s) to {ctx.today}: {v:.2f} USD (API prices)"
-        since, until = start.date().isoformat(), end.date().isoformat()
-        n = sum(1 for r in rows if isinstance(r, dict) and usage.in_window(r, since, until))
-        return float(n), f"ledger: {n} session(s) in the {days} day(s) to {ctx.today}"
-    if source == "node" and "/" in what:
-        nid, _, prop = what.rpartition("/")
-        n = ctx.nodes.get(nid)
-        if n is None:
-            return None, f"{nid}: not a node of this store"
-        v = _number((n.get("props") or {}).get(prop))
-        return v, f"{nid} {prop} = {(n.get('props') or {}).get(prop, 'unset')}"
-    return None, f"measure {name!r}: not a source this engine reads (probe:, ledger:cost.Nd, ledger:sessions.Nd, " \
-                 "node:ID/PROP)"
+    if source not in MEASURES or not what:
+        return None, f"measure {name!r}: not a source this engine reads (probe:, ledger:cost.Nd, " \
+                     "ledger:sessions.Nd, node:ID/PROP)"
+    return MEASURES[source](what, ctx)
 
 
 def _measure_check(rest: str, ctx: Ctx) -> Result:
@@ -380,19 +395,24 @@ def _revisit(e: dict, ctx: Ctx, statuses: dict[str, str]) -> Result:
         return _verdict(ctx.today < day, f"today {ctx.today}, after {day}")
     if n is None:
         return Result("unknown", f"{to}: not a node of this store")
-    if when in ("done", "wave-closed", "published"):
-        met = {"done": CLOSED, "wave-closed": ("reached",), "published": PUBLISHED}[when]
-        return _verdict(status not in met, f"{to} is {status or 'without a status'}")
+    if when in STATUS_WHENS:
+        return _verdict(status not in STATUS_WHENS[when], f"{to} is {status or 'without a status'}")
     if when.startswith(("above:", "below:")):
-        value, said = _number_of(to, ctx)
-        if value is None:
-            return Result("unknown", said)
-        bound = float(when.split(":", 1)[1])
-        crossed = value > bound if when.startswith("above:") else value < bound
-        return _verdict(not crossed, f"{said} ({when})", value)
-    if when == "changed":
-        return _changed(e, to, ctx)
-    return Result("unknown", f"when {when}: not evaluated")
+        return _crossed(to, when, ctx)
+    return _changed(e, to, ctx)   # the last when of v1
+
+
+STATUS_WHENS = {"done": CLOSED, "wave-closed": ("reached",), "published": PUBLISHED}
+
+
+def _crossed(to: str, when: str, ctx: Ctx) -> Result:
+    """``above:N`` or ``below:N``: met once the target's number crossed N."""
+    value, said = _number_of(to, ctx)
+    if value is None:
+        return Result("unknown", said)
+    bound = float(when.split(":", 1)[1])
+    crossed = value > bound if when.startswith("above:") else value < bound
+    return _verdict(not crossed, f"{said} ({when})", value)
 
 
 def _changed(e: dict, to: str, ctx: Ctx) -> Result:
@@ -480,24 +500,31 @@ def watchable(ctx: Ctx) -> list[dict]:
     last evaluation (else the last :data:`WATCH_DAYS` days)."""
     rows = [(nid, n) for nid, n in sorted(ctx.nodes.items())
             if n.get("type") == premises.ASSUMPTION and _props(n).get("class") == "watchable"]
-    if not rows:
-        return []
-    limits: dict[str, set[str]] = {}
-    for f in [ctx.store / "edges.yaml", *sorted((ctx.store / "edges").glob("*.yaml"))]:
-        for e in graph.load_yaml_list(f):
-            if isinstance(e, dict) and e.get("type") == "limited_by":
-                limits.setdefault(str(e.get("to")), set()).add(str(e.get("from")))
+    limits = _limited(ctx.store) if rows else {}
     out = []
     for nid, n in rows:
         since = str(_props(n).get("evaluated") or "")[:10] or \
             (date.fromisoformat(ctx.today) - timedelta(days=WATCH_DAYS)).isoformat()
         window = ctx.once(("watch", since), lambda s=since: _watch(ctx.project, s, ctx.today))
-        reach = {nid, *limits.get(nid, set())}
-        matches = [{"node": w["node"], **{k: x.get(k, "") for k in ("title", "url", "published", "signal")}}
-                   for w in window.get("nodes") or [] if w.get("node") in reach for x in w.get("entries") or []]
         out.append({"id": nid, "statement": str(_props(n).get("statement") or ""), "since": since,
-                    "matches": matches})
+                    "matches": _matches(window, {nid, *limits.get(nid, set())})})
     return out
+
+
+def _limited(store: Path) -> dict[str, set[str]]:
+    """{Assumption: the technologies limited_by it}."""
+    limits: dict[str, set[str]] = {}
+    for f in [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]:
+        for e in graph.load_yaml_list(f):
+            if isinstance(e, dict) and e.get("type") == "limited_by":
+                limits.setdefault(str(e.get("to")), set()).add(str(e.get("from")))
+    return limits
+
+
+def _matches(window: dict, reach: set[str]) -> list[dict]:
+    """The watch window's entries matched to a node of ``reach``."""
+    return [{"node": w["node"], **{k: x.get(k, "") for k in ("title", "url", "published", "signal")}}
+            for w in window.get("nodes") or [] if w.get("node") in reach for x in w.get("entries") or []]
 
 
 def _watch(project: str, since: str, until: str) -> dict:
@@ -674,17 +701,27 @@ def render(doc: dict, wrote: dict | None = None) -> list[str]:
     for t in doc["triggers"]:
         filed = f"  (filed {t['filed']})" if t["filed"] else ""
         out.append(f"  {t['state']:<9} {t['from']} {_say(t)}: {t['evidence']}{filed}")
-    due = [j for j in doc["judgement"] if j["due"]]
+    return out + _render_lists(doc) + _render_end(c, wrote)
+
+
+def _render_lists(doc: dict) -> list[str]:
+    """The judgement reviews and the watch's matches."""
+    out = []
     if doc["judgement"]:
-        out.append(f"judgement: {len(doc['judgement'])} assumption(s), {len(due)} review(s) due")
+        due = sum(1 for j in doc["judgement"] if j["due"])
+        out.append(f"judgement: {len(doc['judgement'])} assumption(s), {due} review(s) due")
         out += [f"  {j['review_by'] or 'no review_by'}{' due' if j['due'] else ''}  {j['id']}  {j['statement'][:80]}"
                 for j in doc["judgement"]]
     for w in doc["watchable"]:
         out.append(f"watchable {w['id']}: {len(w['matches'])} watch match(es) since {w['since']}")
         out += [f"  {m['published'][:10] or '-'}  {m['title'][:90]}  ({m['node']})" for m in w["matches"][:5]]
-    if wrote is not None:
-        out.append(f"written: {len(wrote['changed'])} status change(s), {len(wrote['filed'])} revisit DDR(s)"
-                   + (f": {', '.join(wrote['filed'])}" if wrote["filed"] else ""))
-    elif c["changed"] or c["to_file"]:
-        out.append("a plan: --write records the statuses and files the met triggers (brain sync does it)")
     return out
+
+
+def _render_end(c: dict, wrote: dict | None) -> list[str]:
+    if wrote is not None:
+        return [f"written: {len(wrote['changed'])} status change(s), {len(wrote['filed'])} revisit DDR(s)"
+                + (f": {', '.join(wrote['filed'])}" if wrote["filed"] else "")]
+    if c["changed"] or c["to_file"]:
+        return ["a plan: --write records the statuses and files the met triggers (brain sync does it)"]
+    return []
