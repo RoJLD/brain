@@ -1879,6 +1879,9 @@ COORDINATOR_NAME = re.compile(r"(?i)^(?:coordinat(?:or|eur)-[a-z0-9]{1,3}|coordi
 COORDINATOR_TITLE = re.compile(r"(?i)^\s*(?:coordination du brain|brain coordinat(?:ion|or))\b")   # refusals only
 HANDOVER_DIR = "handover"    # <BRAIN_HOME>/handover/: the coordinators' hand-over notes (*.md)
 HANDOVER_NOTE_S = 6 * 3600   # a hand-over note counts this long after it was last written
+# A note written a moment ago may carry an mtime a hair after time.time() (Windows before Python 3.13: time.time()
+# reads a coarser clock than NTFS stamps the file with): that much ahead is now, never "not written yet".
+CLOCK_SKEW_S = 2.0
 HANDOVER_HEAD = 2000         # the note's opening, whose first app id says whose note it is
 HANDOVER_MAX = 512_000       # a bigger file is not read
 HANDOVER_ROOTS = "roots.json"   # <BRAIN_HOME>/handover/roots.json: the chain roots the owner marked
@@ -1926,7 +1929,7 @@ def handover_note(host_id: str, now: float | None = None) -> Path | None:
     except OSError:
         return None
     for f, st in sorted(files, key=lambda x: -x[1].st_mtime):
-        if not stat.S_ISREG(st.st_mode) or not (0 <= now - st.st_mtime <= HANDOVER_NOTE_S) or \
+        if not stat.S_ISREG(st.st_mode) or not (-CLOCK_SKEW_S <= now - st.st_mtime <= HANDOVER_NOTE_S) or \
                 st.st_size > HANDOVER_MAX:
             continue
         try:
