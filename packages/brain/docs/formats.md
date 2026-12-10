@@ -422,7 +422,7 @@ foreign one is never written here.
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
 | `outbox.put`, `outbox.replay` | `outbox/queue.json` | truth-local | through `brain.stateio`; a newer brain's is read-only (nothing queued, said) |
 | `ship.entries`, `ship.enqueue`, `ship.update`, `ship.set_red` | `ship/queue.json` | truth-local | through `brain.stateio`, each write under the lock `ship-queue.lock`; its `entries` and its `red` bases keep the keys they do not know |
-| `watch.connect` (`fetch`, `match --apply`, `list`) | `watch/<project>.sqlite` | truth-local | SQLite, not `brain.stateio`: `PRAGMA user_version` 1 ([watch.md](watch.md)); a newer engine's is read, never written (« written by a newer brain »), a file that is not SQLite is named and left as it is; each signal's entries in one transaction; losing it costs the history (the sources are read again, the matches applied again) |
+| `watch.connect` (`fetch`, `score`, `match --apply`, `list`) | `watch/<project>.sqlite` | truth-local | SQLite, not `brain.stateio`: `PRAGMA user_version` 2 ([watch.md](watch.md); 1 had no `scores` table, added at its first open for a write, in one transaction); a newer engine's is read, never written (« written by a newer brain »), a file that is not SQLite is named and left as it is; each signal's entries in one transaction; losing it costs the history (the sources are read again, the matches applied again) |
 
 ## The hook contract
 

@@ -6,8 +6,8 @@ what they name into a local history, and attaches each new entry to the nodes th
 token. The module is `brain.watch`, the command `brain watch` (`brain.commands.watch`).
 
 Its sources: GitHub releases, RSS or Atom feeds, the arXiv API, Hacker News and Hugging Face; then the matching and
-the signals' actions. The profile rubric scored by a local model for broad feeds and the weekly section of the digest
-come later (« What comes later »).
+the signals' actions; broad feeds scored by a profile rubric on a local model; the digest's technology watch
+section.
 
 ## A signal
 
@@ -34,6 +34,8 @@ brain item add watch-gemma --type WatchSignal --status active --title "One model
 | `query` | for `arxiv`, the API's `search_query` (`cat:cs.DL`, `all:"graph database"`, `au:name`); for `hn`, search words; for `huggingface` without a repo, a model search; for the others, terms an entry must all hold (case folded, whole words; a quoted phrase is one term) |
 | `authors` | a list, or names separated by commas: an entry by one of them matches |
 | `action` | `propose-item`, `revisit-question`, `library-record` or `digest-only` (the default) |
+| `rubric` | makes the signal a **broad feed**: its entries are kept only by the local model's score (« The rubric ») |
+| `threshold`, `quota`, `model` | with a rubric: the score kept (0 to 10, default 6), the entries kept per run (default 10, at most 30), the Ollama model (default `qwen3:latest`) |
 
 A `source` or an `action` this engine does not know is kept as written, shown `other`, and treated as `digest-only`:
 the vocabularies only grow. A retired signal is not read.
@@ -72,7 +74,7 @@ it tried failed.
 ## The history
 
 One SQLite file per project, `$BRAIN_HOME/watch/<project>.sqlite` (store `watch` of brain.classes: sealed,
-truth-local; `PRAGMA user_version` 1). One project's history never holds another's.
+truth-local; `PRAGMA user_version` 2: version 1 had no `scores`). One project's history never holds another's.
 
 - `entries`: one row per entry (`url`, `title`, `summary` cut at 500 characters, `author`, `published` in UTC,
   `source`, the `signal` that first fetched it, `fetched`). An entry is **deduplicated** by its URL (scheme, the
@@ -85,10 +87,37 @@ truth-local; `PRAGMA user_version` 1). One project's history never holds another
 - `sightings`: every signal that fetched each entry, so a signal owns an entry another signal stored first.
 - `matches`: one row per entry, signal and node, with the action, why it matched, when, and what applying it did.
 - `runs`: each signal's last fetch, its status, and the feed's `ETag` and `Last-Modified`.
+- `scores` (version 2): a broad feed's entry scored by the local model, its score, why, the model, the entry whose
+  topic it shares (`topic`, its score taken without a call) and whether it was kept (`kept`).
 
 Each signal's entries are written in one transaction: a run cut between two signals keeps the first whole and the
-second absent. A history written by a newer engine (`user_version` above 1) is read, never written: `fetch` and
-`match --apply` refuse it (« written by a newer brain »). A file that is not SQLite is named and left as it is.
+second absent. A history written by a newer engine (`user_version` above 2) is read, never written: `fetch`,
+`score` and `match --apply` refuse it (« written by a newer brain »). A version 1 history is read as it is (no
+scores) and steps up to 2 at its first open for a write, the `scores` table added in one transaction; an engine that
+knows only version 1 then reads it and refuses to write it. A file that is not SQLite is named and left as it is.
+
+## The rubric
+
+A broad feed (a general news feed, a big arXiv category, a Hacker News query) brings more than the graph can place.
+A signal with `props.rubric` is one: `brain watch score [--signal S]... [--json]` scores its entries on the local
+model, zero Claude token, the profile as data in the graph (Horizon's idea: a rubric, a threshold, a quota).
+
+- **Only what the graph cannot place**: an entry another signal already matches (its repo, its terms, its author) is
+  not scored; it reaches its node the usual way.
+- **One topic, one call**: the entries are read newest first, 30 at most per signal and run; one whose title shares
+  60 % of its words with one already scored (common words left out) takes that score without a call (`same topic as
+  #N`).
+- **The model**: Ollama's chat API at `$OLLAMA_HOST` (default `http://localhost:11434`), JSON out, temperature 0, no
+  thinking; one call per entry asks for `{"score": 0..10, "why": "..."}`, and an answer that is not that JSON fails
+  the signal (what was scored before it is kept). A host off this machine is refused unless `config.json`
+  `guards.egress.allow` lists it (`web:<host>`): the rubric and the entries would leave it. The call runs under the
+  network breaker (`http:<host>`).
+- **Kept**: the entries at or above the threshold, the `quota` best of the run, each scored once. `brain watch match`
+  then matches a broad feed's entries only through their kept score (`scored 8/10 by qwen3:latest: ...`), and the
+  signal's action applies as for any match.
+
+Measured on 2026-12-10 on the owner's machine (qwen3 8B, Q4): about 3 s per entry once the model is loaded, valid
+JSON on every call of the probe. Nothing schedules the scoring.
 
 ## Match
 
@@ -100,7 +129,9 @@ when:
 2. it names the signal's `repo` (its URL or text: `names owner/name`; a Hugging Face repo by its URL,
    `huggingface.co/<repo>`, never a bare word), whatever signal fetched it;
 3. it holds the terms of a signal that has a `query` (`its terms: ...`);
-4. one of its authors is one of the signal's `authors` (`by NAME`; an arXiv paper keeps them all).
+4. one of its authors is one of the signal's `authors` (`by NAME`; an arXiv paper keeps them all);
+5. for a broad feed (a signal with a `rubric`), rule 1 is replaced: its own entries match only when their score
+   kept them (`scored N/10 by MODEL: why`).
 
 It is attached to each node that watches the signal (`watched_by`), or to the signal itself when none does.
 `brain watch match --apply` records the matches and applies each signal's action:
@@ -124,10 +155,14 @@ After an `--apply` that wrote the graph, `brain sync` then `brain check`, as aft
   last fetch; the history's path.
 - `brain watch list [--signal S] [--days N] [--limit N] [--json]`: the entries, newest first, each with its matches
   and what applying them did.
+- `brain digest` (its window, `last-week` by default): the section « Technology watch », before the journal. The
+  entries fetched in the window, by the node their matches reached (the nodes with the most entries first, five
+  entries each at most, newest first), each with its signal's action and what applying it did (the match that acted
+  shown before a `digest-only` one), then how many entries wait for `brain watch match`. Condensed under the
+  digest's budget to one line per node, then to a count; a history this engine cannot read is said in one line. No
+  history, no section.
 
 ## What comes later
 
-- The profile rubric (Horizon's idea) scored by the local model for broad feeds, thresholded and deduplicated by topic;
-  the weekly section of the digest: the next slices of wi-brain-tech-watch.
 - `library-record` applied by `brain library` (wi-brain-reference-library).
 - A WatchSignal on a Concept or a Mechanism, and the state of the art refreshed from it: wi-brain-concept-sota.
