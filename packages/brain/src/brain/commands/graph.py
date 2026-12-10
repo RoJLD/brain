@@ -97,27 +97,52 @@ def _slug(project: str, label: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("._-") or "store"
 
 
+def _target(args, root: Path, project: str, label: str) -> tuple[str, str | Path | None, str]:
+    """(the format, the file to write or None for stdout, the ceiling) the command line asks, through ``--to``'s
+    declaration when it names one; jsonld.ExportError when they cannot be followed."""
+    from .. import graphadapters
+    fmt, out, ceiling = args.format or "jsonld", args.out, args.ceiling
+    if args.to:
+        a, fmt = _export_adapter(root, args.to)
+        if args.format and args.format != fmt:
+            raise jsonld.ExportError(f"--to {args.to} writes {fmt}, not --format {args.format}")
+        ceiling = _stricter(args.ceiling, a.get("class_ceiling"))
+        if not out and a.get("state") != f"{graphadapters.STATE_DIR}/{a.id}":
+            raise jsonld.ExportError(f"--to {a.id}: state none: --out names the file to write")
+        out = out or graphadapters.state_dir(a.id) / (_slug(project, label) + EXTENSIONS[fmt])
+    if args.ttl_hours is not None and (fmt != "lens" or args.ttl_hours < 0):
+        raise jsonld.ExportError("--ttl-hours is 0 or more, and only with the lens format")
+    return fmt, out, ceiling
+
+
+def _write(fmt: str, doc: dict, out) -> int:
+    """The document to ``out`` whole (a temporary file then a rename), or to stdout when ``out`` is None."""
+    mod = WRITERS[fmt]
+    text = mod.dumps(doc)
+    if not out:
+        sys.stdout.write(text)
+        return 0
+    out = Path(out).resolve()
+    try:
+        stateio.write_atomic(out, text)
+    except OSError as exc:   # a full disk, a folder it cannot write: the file is left as it was
+        print(f"brain graph export: {out} not written: {exc}", file=sys.stderr)
+        return 1
+    n, e = ((doc["meta"]["node_count"], doc["meta"]["edge_count"]) if fmt == "lens"
+            else (doc["@graph"][0]["brain:nodes"], doc["@graph"][0]["brain:edges"]))
+    print(f"graph export: {out} written ({n} node(s), {e} edge(s), {mod.FORMAT} v {mod.V})")
+    return 0
+
+
 def cmd_export(args, root: Path) -> int:
     from research_graph.loader import ValidationError, load_store
 
-    from .. import crossstore, graphadapters
+    from .. import crossstore
     store = _store(args, root)
     project = _project(args, root)
     label = _store_label(root, store)
-    fmt, out, ceiling = args.format or "jsonld", args.out, args.ceiling
     try:
-        if args.to:
-            a, fmt = _export_adapter(root, args.to)
-            if args.format and args.format != fmt:
-                raise jsonld.ExportError(f"--to {args.to} writes {fmt}, not --format {args.format}")
-            ceiling = _stricter(args.ceiling, a.get("class_ceiling"))
-            if not out:
-                if a.get("state") != f"{graphadapters.STATE_DIR}/{a.id}":
-                    raise jsonld.ExportError(f"--to {a.id}: state none: --out names the file to write")
-                out = graphadapters.state_dir(a.id) / (_slug(project.name if project else "", label)
-                                                       + EXTENSIONS[fmt])
-        if args.ttl_hours is not None and (fmt != "lens" or args.ttl_hours < 0):
-            raise jsonld.ExportError("--ttl-hours is 0 or more, and only with the lens format")
+        fmt, out, ceiling = _target(args, root, project.name if project else "", label)
         if not (store / "schema.yaml").is_file():
             raise jsonld.ExportError(f"{label}: no graph store here (no schema.yaml)")
         if (getattr(args, "store", None) and not getattr(args, "project_obj", None)
@@ -151,27 +176,12 @@ def cmd_export(args, root: Path) -> int:
     except jsonld.ExportError as exc:
         print(f"brain graph export: {exc}", file=sys.stderr)
         return 1
-    mod = WRITERS[fmt]
     if left_out:
+        mod = WRITERS[fmt]
         where = "brain:edge_props_left_out" if fmt == "jsonld" else "meta.edge_props_left_out"
         print(f"brain graph export: {left_out} edge(s) carry props a {mod.FORMAT} v {mod.V} document leaves "
               f"out (no reification; {where})", file=sys.stderr)
-    text = mod.dumps(doc)
-    if out:
-        out = Path(out).resolve()
-        try:
-            stateio.write_atomic(out, text)
-        except OSError as exc:   # a full disk, a folder it cannot write: the file is left as it was
-            print(f"brain graph export: {out} not written: {exc}", file=sys.stderr)
-            return 1
-        if fmt == "lens":
-            n, e = doc["meta"]["node_count"], doc["meta"]["edge_count"]
-        else:
-            n, e = doc["@graph"][0]["brain:nodes"], doc["@graph"][0]["brain:edges"]
-        print(f"graph export: {out} written ({n} node(s), {e} edge(s), {mod.FORMAT} v {mod.V})")
-        return 0
-    sys.stdout.write(text)
-    return 0
+    return _write(fmt, doc, out)
 
 
 def register(sub, ctx) -> None:

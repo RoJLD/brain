@@ -102,48 +102,53 @@ def freshness(store: Path, generated_at: _dt.datetime, ttl_hours: float | None =
             "ttl_hours": ttl_hours, "age_hours": age, "stale": None, "reason": reason}
 
 
+def _end(g, n, kept: set) -> str:
+    """How an edge's end stands: ``foreign`` (another store's node), ``kept`` (a chosen node) or ``out``."""
+    from research_graph.model import FOREIGN
+    return "foreign" if g.nodes[n].get(FOREIGN) else "kept" if n in kept else "out"
+
+
+def _relationships(g, store: Path, kept: set) -> tuple[list[dict], set, int, int]:
+    """(the relationships of the store's edges whose ends are in the document, the other stores' nodes they name, the
+    number of them whose props are left out, the number of a chosen node's edges whose other end the selection left
+    out). Every edge of the files is kept, the second of a pair numbered ``#2``."""
+    rels: list[dict] = []
+    seen: dict[tuple, int] = {}
+    foreign: set = set()
+    with_props = outside = 0
+    for e in jsonld.raw_edges(store):
+        s, d, t = e.get("from"), e.get("to"), e.get("type")
+        if not isinstance(t, str) or s not in g or d not in g:
+            continue   # a premise whose end is gone: set aside by the load, refused by check
+        ends = (_end(g, s, kept), _end(g, d, kept))
+        if "kept" not in ends or "out" in ends:
+            outside += "kept" in ends
+            continue
+        foreign |= {n for n, w in zip((s, d), ends) if w == "foreign"}
+        with_props += bool(e.get("props"))
+        seen[(s, d, t)] = k = seen.get((s, d, t), 0) + 1
+        rels.append({"id": f"{s}->{d}:{t}" + (f"#{k}" if k > 1 else ""), "sourceId": str(s), "targetId": str(d),
+                     "type": t, "confidence": 1.0, "reason": "an edge of the store"})
+    return rels, foreign, with_props, outside
+
+
+def _foreign_node(g, n) -> dict:
+    """Another store's node: its type, title and status as its store gives them, ``foreign`` and its store."""
+    from research_graph.model import FOREIGN, kind
+    a = g.nodes[n]
+    props = _properties(n, {"type": kind(g, n), "title": a.get("title"), "status": a.get("status")})
+    return {"id": str(n), "label": LABEL, "properties": {**props, "foreign": True, "store": str(a.get(FOREIGN))}}
+
+
 def document(g, store: Path, *, select_terms: list[str] | None = None, hops: int = 0, header: dict | None = None,
              generated_at: _dt.datetime | None = None, ttl_hours: float | None = None) -> tuple[dict, int]:
     """(the lens document of the store's graph ``g``, loaded from ``store``; the number of edges whose props it left
     out). ``select_terms`` and ``hops``: :func:`brain.jsonld.select`. ``header``: the engine, project, store and class,
     into ``meta``; ``lens.name`` is the store's label."""
-    from research_graph.model import FOREIGN, kind
     chosen = jsonld.select(g, select_terms, hops)
-    kept = set(chosen)
-    rels: list[dict] = []
-    seen: dict[tuple, int] = {}
-    with_props, outside = 0, 0
-    foreign: set = set()
-    for e in jsonld.raw_edges(store):
-        s, d, t = e.get("from"), e.get("to"), e.get("type")
-        if not isinstance(t, str) or s not in g or d not in g:
-            continue   # a premise whose end is gone: set aside by the load, refused by check
-        ends = []
-        for n in (s, d):
-            if g.nodes[n].get(FOREIGN):
-                ends.append("foreign")
-            elif n in kept:
-                ends.append("kept")
-            else:
-                ends.append("out")
-        if "kept" not in ends or "out" in ends:
-            outside += "kept" in ends   # an edge of a chosen node whose other end the selection left out
-            continue
-        foreign |= {n for n, w in zip((s, d), ends) if w == "foreign"}
-        if e.get("props"):
-            with_props += 1
-        key = (s, d, t)
-        seen[key] = seen.get(key, 0) + 1
-        rid = f"{s}->{d}:{t}" + (f"#{seen[key]}" if seen[key] > 1 else "")
-        rels.append({"id": rid, "sourceId": str(s), "targetId": str(d), "type": t, "confidence": 1.0,
-                     "reason": "an edge of the store"})
+    rels, foreign, with_props, outside = _relationships(g, store, set(chosen))
     nodes = [{"id": str(n), "label": LABEL, "properties": _properties(n, g.nodes[n])} for n in chosen]
-    for n in sorted(foreign, key=str):   # another store's node: its type, title and status as its store gives them
-        a = g.nodes[n]
-        props = _properties(n, {"type": kind(g, n), "title": a.get("title"), "status": a.get("status")})
-        props["foreign"] = True
-        props["store"] = str(a.get(FOREIGN))
-        nodes.append({"id": str(n), "label": LABEL, "properties": props})
+    nodes += [_foreign_node(g, n) for n in sorted(foreign, key=str)]
     head = dict(header or {})
     meta = {"format": FORMAT, "v": V, **{k: v for k, v in head.items() if v not in (None, "")},
             "select": jsonld.words(select_terms), "hops": int(hops) if select_terms else 0,

@@ -182,7 +182,8 @@ def test_a_reader_refuses_another_format_or_a_newer_v(store, capsys):
 
 def _git(cwd: Path, *argv: str) -> None:
     subprocess.run(["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c",
-                    "commit.gpgsign=false", *argv], cwd=cwd, check=True, capture_output=True)
+                    "commit.gpgsign=false", *argv], cwd=cwd, check=True, capture_output=True,
+                   timeout=60)
 
 
 def test_freshness_is_the_stores_last_commit_and_says_uncommitted_changes(store):
