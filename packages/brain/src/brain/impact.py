@@ -688,7 +688,12 @@ def run(args, root: Path | None, warn=None) -> Report:
         rep.pins = _pinned(rep, p, changes, hit, {c.name, folder})
         if own:
             _settings(rep, p, top, base, new, changes, root)
-        _at_stake(rep, p, top, base, new, changes, root, store, g, getattr(args, "stake_depth", None))
+        if getattr(args, "stakes", True):   # the cockpit's probe and the merge gate's test choice leave it out
+            try:
+                _at_stake(rep, p, top, base, new, changes, root, store, g, getattr(args, "stake_depth", None))
+            except Exception as exc:  # noqa: BLE001 - the decisions part never fails the impact: said, left empty
+                rep.changed_nodes, rep.at_stake = [], []
+                rep.stores.append(f"decisions at stake not read: {type(exc).__name__}: {exc}")
     return rep
 
 
@@ -709,6 +714,9 @@ def _at_stake(rep: Report, p: projects.Project, top: Path, base: str, new: str, 
     rep.stores += problems
     rep.at_stake = di.merge(rows + more)
     di.critical(rep.at_stake, p.name)
+    if rep.at_stake and rep.new != "worktree":
+        rep.stores.append("decisions at stake: the premises walked are the checkout's, not those at "
+                          f"{rep.new[:7]}")
 
 
 def _settings_side(top: Path, rev: str) -> dict:

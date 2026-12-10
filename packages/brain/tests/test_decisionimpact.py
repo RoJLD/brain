@@ -370,6 +370,51 @@ def test_a_setting_changed_by_the_diff(repo, capsys):
     assert by_id(doc)[CUPS]["effect"] == "invalidates"
 
 
+def test_the_decisions_part_never_fails_the_impact(repo, capsys, monkeypatch):
+    root, store, run_git = repo
+    work = store / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("status: todo, title: Later", "status: done, title: Later"),
+                    encoding="utf-8")
+
+    def boom(*a, **k):
+        raise RuntimeError("a store that does not parse")
+    monkeypatch.setattr(decisionimpact, "walk", boom)
+    rep = impact_of_report(capsys)
+    assert rep["at_stake"] == [] and any("decisions at stake not read: RuntimeError" in s for s in rep["stores"])
+    from types import SimpleNamespace
+
+    from brain import impact
+    quiet = impact.run(SimpleNamespace(repo_dir=str(root), diff="", depth=None, project=None, stakes=False), None)
+    assert quiet.changed_nodes == [] and not any("decisions at stake" in s for s in quiet.stores)
+
+
+def impact_of_report(capsys) -> dict:
+    capsys.readouterr()
+    assert brain("impact", "--diff", "--json") == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_as_is_refused_on_a_ddr_and_a_failed_walk_keeps_the_ask(lab, capsys, monkeypatch):
+    assert brain(*ASK, "--touches", "1=wi-later") == 0
+    capsys.readouterr()
+    assert brain("decision", "impact", "ddr-2026-01-05-kettle", "--as", "done") == 1
+    assert "--as is for a node or a setting" in capsys.readouterr().err
+
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(decisionimpact, "stake", boom)
+    assert brain(*ASK, "--slug", "kettle-two", "--touches", "1=wi-later") == 0
+    assert "warning: touches not walked: RuntimeError: down" in capsys.readouterr().out
+
+
+def test_adr_new_decides_an_adr_without_taking_its_affects(lab, capsys):
+    root, store = lab
+    assert brain("decision", "premise", "add", MONDAYS, "--affects", "wi-now", "--effect", "enables") == 0
+    assert brain("adr", "new", "Tuesdays", "--context", "c", "--decision", "d", "--why", "w", "--revisit", "r",
+                 "--date", "2026-01-06", "--decides", MONDAYS) == 0
+    assert not [e for e in premises.edges(store) if e["type"] == "affects" and e["from"].endswith("tuesdays")]
+
+
 def test_the_entry_adapters_of_records_and_locks(tmp_path):
     g = __import__("networkx").DiGraph()
     g.add_node("pkg-yaml", type="Package", status="active", anchor="uv.lock#pyyaml")

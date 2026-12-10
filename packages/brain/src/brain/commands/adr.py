@@ -98,8 +98,14 @@ def _affect_rows(root: Path, store: Path, supersedes: str, decides: list[str], g
     changed += [di.Changed(t, "changed", source="adr") for t in decides]
     if not changed or not premises.supported(store):
         return []
-    g, _ = di.load(store, root)
-    return [r for r in di.walk(g, changed, 1) if r["id"] not in given] if g is not None else []
+    try:
+        g, _ = di.load(store, root)
+        rows = di.walk(g, changed, 1) if g is not None else []
+    except Exception as exc:  # noqa: BLE001 - the log is written: its edges come first, the affects are a bonus
+        print(f"brain: warning: affects not computed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return []
+    # a decided ADR's own affects and supersedes are its own, never the new ADR's
+    return [r for r in rows if r["id"] not in given and r["edge"] not in ("affects", "supersedes")]
 
 
 def _computed_affects(store: Path, new: str, rows: list[dict], today: str) -> tuple[list[dict], list[str]]:

@@ -430,7 +430,8 @@ def appended_adrs(top: Path, base: str, new: str, logs: list[str]) -> list[Chang
     from .inventory import git
     if not logs:
         return []
-    text = git(top, "diff", "-p", "-U0", "--no-color", "--no-ext-diff", base, *([new] if new else []), "--", *logs)
+    from . import diffs  # the user's config that reshapes a patch (diff.noprefix...) neutralised
+    text = git(top, *diffs.argv("diff", "-p", "-U0", base, *([new] if new else []), "--", *logs))
     found = settingnodes.parse_patch(text, set(logs), set())
     return [Changed(a, "added", None, "active", "decisions") for _, ch in found for a, _ in ch.adrs]
 
@@ -582,6 +583,8 @@ def node_doc(store: Path, root: Path | None, project: str, ref: str, as_text=Non
     notes: list[str] = []
     _premised(store, notes)
     if ref.startswith("ddr-") and ref not in g or (ref in g and g.nodes[ref].get("type") == "DDR"):
+        if as_text is not None:
+            raise ImpactError(f"{ref}: a DDR walks its options' touches; --as is for a node or a setting")
         return ddr_doc(g, store, root, project, ref, depth, notes)
     nid = resolve(g, project, ref)
     changed = for_node(g, nid, parse_as(as_text))
@@ -602,7 +605,8 @@ def ddr_doc(g, store: Path, root: Path | None, project: str, ref: str, depth: in
         changed = [Changed(t, "asked", source="option") for t in o["touches"]]
         unknown = [t for t in o["touches"] if t not in g]
         if unknown:
-            notes.append(f"option {o['label']!r}: not in the store: {', '.join(unknown)}")
+            notes.append(f"option {o['label']!r}: in another store or none: {', '.join(unknown)} (walked across the "
+                         "registry)")
         rows = stake(g, store, root, project, changed, depth, notes) if changed else []
         options.append({**o, "changed": [asdict(c) for c in changed], "at_stake": rows, "counts": counts(rows)})
     if not any(o["touches"] for o in options):

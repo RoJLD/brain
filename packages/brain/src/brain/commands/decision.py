@@ -267,7 +267,10 @@ def cmd_decision(args, root: Path) -> int:
                 return 0
             print(f"asked {ddr['id']} ({out.relative_to(root).as_posix()}); {config.name_of()} answers: "
                   f"brain decision answer {ddr['id']} <option>")
-            touched = _touch_lines(args, root, ddr)
+            try:
+                touched = _touch_lines(args, root, ddr)
+            except Exception as exc:  # noqa: BLE001 - the DDR is asked: its options' impact is a bonus
+                touched = [f"brain: warning: touches not walked: {type(exc).__name__}: {exc}"]
             if touched:
                 print("\n".join(touched))
             if ddr.get("default"):
