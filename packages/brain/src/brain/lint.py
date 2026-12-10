@@ -69,6 +69,8 @@ GUARDED = {"production": re.compile(r"\bproduction checkouts?\b", re.I),
            "third-party": re.compile(r"\bthird-party (?:kits?|plugins?|skills?)\b|\bcurl\b[^.]*\|\s*(?:ba)?sh\b|"
                                      r"\bplugin install\b|/add-plugin\b", re.I),
            "markers": re.compile(r"\bconflict markers?\b", re.I),
+           "generated": re.compile(r"\bcommit(?:s|ted|ting)? (?:\w+ )?generated (?:views?|files?)\b|"
+                                   r"\blot PRs carry no views?\b", re.I),
            "merges": re.compile(r"\bstale main\b|\bbrain merge-check\b", re.I),
            "floor": re.compile(r"\bforce-?push(?:es|ed|ing)?\b|\bpush(?:es|ed|ing)? to (?:main|master)\b|"
                                r"\blocked floor\b", re.I),

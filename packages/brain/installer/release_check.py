@@ -106,6 +106,7 @@ SCHEMAS = {
     "queue": (f"{SRC}/schemas/queue.schema.json",),   # the queue document brain queue --json prints (brain.queue)
     "focus": (f"{SRC}/schemas/focus.schema.json",),   # a line of the owner's focus ledger (brain.focus)
     "sample": (f"{SRC}/schemas/sample.schema.json",),   # a line of brain sample (brain.sample)
+    "msg": (f"{SRC}/schemas/msg.schema.json",),   # a brain.msg/v1 line of a machine's stream (brain.msg)
     "brain-api": (f"{SRC}/schemas/brain-api.schema.json",),   # an answer of brain serve (brain.readapi)
     # the workspace document, brain workspace explain --json and its cache (brain.workspace)
     "workspace": (f"{SRC}/schemas/workspace.schema.json",),

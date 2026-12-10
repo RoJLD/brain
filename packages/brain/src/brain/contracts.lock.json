@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "11fd93b03c8ce0a1",
+   "digest": "6b8c8502e6ed6ea2",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -149,7 +149,7 @@
     "identity unsigned": "--json --project --write",
     "impact": "--backend --depth --diff --json --markdown --project --repo-dir",
     "index": "--all --backend --project --serve --stale --stop <repos>",
-    "init": "--apply --catalogue --examples --interactive --kind --name --owner --preset --project --stage --template --tenant --tier --with --without -i <dir>",
+    "init": "--apply --catalogue --examples --interactive --kind --name --owner --preset --project --public --stage --template --tenant --tier --with --without -i <dir>",
     "ipc": "",
     "ipc claude-settings": "--json --settings",
     "ipc otel-headers": "",
@@ -217,6 +217,19 @@
     "mod list": "--json --project",
     "mod show": "--json --project <id>",
     "modules": "--check --diff --force --json --personas --project --write",
+    "msg": "",
+    "msg ack": "--answered --handled --json --open --project <id>",
+    "msg fetch": "--json --project --quiet",
+    "msg inbox": "--all --fetch --json --owner --project",
+    "msg key": "--json",
+    "msg key add": "--age --apply --project --sign <machine>",
+    "msg key init": "--project --rotate",
+    "msg list": "--item --json --project --state --to",
+    "msg push": "--json --project",
+    "msg read": "--json --project <id>",
+    "msg reply": "--body --body-file --json --kind --project --to <id>",
+    "msg send": "--body --body-file --item --json --kind --project --subject --thread --to",
+    "msg thread": "--json --project <key>",
     "next": "--explain --json --project",
     "notes": "",
     "notes check": "--dir --json",
@@ -307,7 +320,7 @@
     "sessions self": "--json --parent",
     "sessions show": "--all --hours --json --no-briefs --report <ref>",
     "sessions tree": "--all --hours --json --no-briefs <ref>",
-    "ship": "--batch --dry-run --force --json --list --project --remote --repo-dir --run --slug <pr>",
+    "ship": "--batch --dry-run --force --json --list --project --remote --repo-dir --run --slug --train <pr>",
     "spec": "",
     "spec activate": "--all --json --project --write",
     "spec show": "--json --project --section --toc <ref>",
@@ -324,6 +337,9 @@
     "standards score": "--json --project",
     "standards show": "--json --project <id>",
     "status": "--all --json --machines --project --quick --scope",
+    "stream": "--fetch --json",
+    "stream beat": "--item --json --project",
+    "stream status": "--fetch --json --project",
     "sync": "--all --force --offline --project",
     "task": "",
     "task add": "--area --context --due --every --id --json --milestone --priority --project --scheduled --start --waiting-for <title>",
@@ -389,7 +405,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "4c88e8ca2aa75e4b",
+   "digest": "278e70ef95d5d21c",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,
@@ -587,6 +603,13 @@
    "schema": "schemas/modules.schema.json",
    "v": null,
    "where": "modules.yaml"
+  },
+  "msg": {
+   "digest": "f6d2189ec5fca408",
+   "kind": "format",
+   "schema": "schemas/msg.schema.json",
+   "v": 1,
+   "where": "a message line, streams/msg/<writer>.jsonl on a machine's branch machines/<machine> (brain.msg/v1)"
   },
   "notes": {
    "digest": "e6294e0062600ad9",

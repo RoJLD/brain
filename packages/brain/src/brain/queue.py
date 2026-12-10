@@ -36,6 +36,14 @@ its text falls in an ``OWNER_ONLY`` category), its id ``ask-...``, read from the
 days, live sessions and archived ones alike: an archived session's question is the one a queue must not lose. It is
 gone once the owner answers in the session (unarchived first when archived), or with ``brain queue done ID``.
 
+A message addressed to the owner (wi-brain-msg-owner-queue: a ``brain.msg/v1`` line whose ``to`` holds ``owner``,
+brain.msg) that no status line marks handled is a ``decision`` too (an ``action`` when its subject falls in an
+``OWNER_ONLY`` category), its id ``msg-<the message's id>``, read from the inbox cache every ``brain msg`` command and
+the SessionStart hook's fetch write (``<BRAIN_HOME>/stream/inbox.json``: headers only, never a body, no git): its
+project is the one its ``project`` header names, else the one its brain's root is, else outside; it holds up the item
+it names. It is gone once ``brain msg ack ID`` marks it handled (an answer alone leaves it, answered); ``brain queue
+done`` refuses it and names that command. The cockpit's queue panel reads the same entries.
+
 Each entry says what it unblocks: the open items it is attached to (a DDR's ``links``, the items whose props name it,
 the items of its specs when it names none; the item a denial's worktree is named after) and every open item or
 pending milestone
@@ -654,6 +662,43 @@ class Placer:
         return next((name for root, name in self.roots if c == root), "")
 
 
+MSG_PREFIX = "msg-"   # a message to the owner's entry: msg-<the message's id> (brain.msg, wi-brain-msg-owner-queue)
+
+
+def owner_messages() -> list[tuple[str, dict]]:
+    """The messages addressed to the owner and not handled (brain.msg.to_owner: the inbox cache, headers only)."""
+    from . import msg
+    try:
+        return msg.to_owner()
+    except Exception:   # noqa: BLE001 - a cache this engine cannot read takes nothing from the queue
+        return []
+
+
+def _message_place(root: str, h: dict, place) -> str:
+    """The project a message belongs to: the one its ``project`` header names, else the one its brain's root is
+    ('' when neither: collect lists it outside)."""
+    named = str(h.get("project") or "")
+    return named or (place(root) if root else "")
+
+
+def _message_entry(h: dict, g: Graph, today: date) -> dict:
+    """A message to the owner's entry: a decision to read (an action when its subject falls in an OWNER_ONLY
+    category), what it holds up the item it names; its body never: brain msg read opens it."""
+    frm = h.get("from") if isinstance(h.get("from"), dict) else {}
+    subject = " ".join(str(h.get("subject") or "").split()) or "(no subject)"
+    category = owner_only(subject)
+    signed = h.get("signature") in (None, "verified")
+    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {frm.get('seat') or '?'}",
+                                   f"item {h['item']}" if h.get("item") else "",
+                                   "" if signed else "its signature not verified here: its body is held back") if x)
+    item = str(h.get("item") or "")
+    return _entry("action" if category else "decision", "message", MSG_PREFIX + h["id"],
+                  f"« {subject} » from {frm.get('seat') or '?'}", since=str(h.get("at") or ""), today=today, g=g,
+                  attached=[item] if item in g.nodes else [], detail=detail, category=category,
+                  how=f"brain msg read {h['id']}, then brain msg reply {h['id']} or brain msg ack {h['id']} "
+                      "(handled for every machine)")
+
+
 def _worktree_items(g: Graph, folders) -> set[str]:
     """Open items named like a worktree the call ran in: ``.../worktrees/human-queue-a765ad`` -> wi-*-human-queue."""
     out = set()
@@ -906,6 +951,13 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
         guards = sum(1 for r in scanned["guards"] if place(str(r.get("cwd") or "")) == project.name)
         expired = sum(1 for x in scanned.get("expired") or []
                       if place(x["cwds"][0] if x["cwds"] else "") == project.name)
+    if kinds:   # the messages to the owner (wi-brain-msg-owner-queue), from the inbox cache
+        place = placer or Placer([project])
+        for root, h in owner_messages():
+            if _message_place(root, h, place) == project.name:
+                e = _message_entry(h, g, today)
+                if e["kind"] in kinds:
+                    entries.append(e)
     fc = forecast.load_latest(project.name) if fc is None else fc
     entries = rank(entries, g, fc, today, order_stamps() if owner_order is None else owner_order)
     if not fc:
@@ -972,6 +1024,10 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
             if d["id"] not in carried and not place(d["cwds"][0] if d["cwds"] else "")]
     rest += [_ask_entry(a, Graph(), today, config.name_of()) for a in scanned.get("asks") or []
              if not place(a.get("cwd") or "")]
+    if only is None:   # a message no registered project takes: listed outside, never lost
+        names = {p.name for p in targets}
+        rest += [_message_entry(h, Graph(), today) for root, h in owner_messages()
+                 if _message_place(root, h, place) not in names]
     rest = rank([e for e in rest if e["kind"] in kinds], Graph(), {}, today, order_stamps())
     for e in rest:
         e["project"] = OUTSIDE
@@ -987,6 +1043,7 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
 LEGEND = ["  a decision: brain decision answer ID <option>; an action done or a permission granted: "
           "brain queue done ID; your own order: brain queue order ID N [--band now|week|later]",
           "  a session's question (ask-): answer it in that session; answered elsewhere: brain queue done ID",
+          "  a message to you (msg-): brain msg read ID, then brain msg reply ID or brain msg ack ID",
           "  brain queue --explain: each entry's score terms; --json: its how, detail, terms and what it holds up"]
 TERMS = ("priority", "count", "slip", "milestone", "deadline", "effort", "age", "blocking")
 
@@ -1162,6 +1219,10 @@ def done(root: Path, ref: str, *, at: str, note: str = "", by: str = "") -> str:
     refusal (perm-, guard-) is stamped in the ledger until it is denied again; a session's question (ask-), until it
     is asked again."""
     by = by or config.owner_of()
+    if ref.startswith(MSG_PREFIX):
+        mid = ref[len(MSG_PREFIX):]
+        raise QueueError(f"{ref} is a message: brain msg read {mid}, then brain msg reply {mid} or brain msg ack {mid} "
+                         "(a status line every machine reads: it leaves the queue everywhere)")
     if ref.startswith(("perm-", "guard-", "ask-")):
         d = paths.ledger_dir()
         d.mkdir(parents=True, exist_ok=True)

@@ -679,6 +679,7 @@ def _init_args(args, a: Answers, refused: str = "", section: str = ""):
     return argparse.Namespace(dir=args.dir, owner=owner_of(args), template=a.template, kind="person", tenant=None,
                               tier=None, name=args.name, stage=a.stage, preset=None, with_=None, without=None,
                               catalogue=None, interactive=False, apply=args.apply, lifecycle=a.lifecycle(),
+                              public=a.floor == "public",   # a public brain names no owner (brain init --public)
                               registry_edit=edit, plan_hint=hint, file_edits={
                                   project_parts.CLAUDE: project_parts.claude_edit(section)} if section else None)
 

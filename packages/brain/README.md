@@ -50,7 +50,8 @@ What it does, every command reading files and git, never a model:
   workflow; a command a session types into the owner's Terminal panel, `run_in_terminal`, meets the same shell
   guards), which `brain render --target claude` copies into the owner's own plugin;
 - **publishing**: `brain check --public` refuses anything private (the owner's denied terms, secrets, personal data
-  shapes, data files, the personal graph's decision ids and titles and the other projects' ids) before a push to a public repo, and its guard holds the push until the check is green under the same engine version,
+  shapes, data files, the personal graph's decision ids and titles and the other projects' ids; a public brain's own
+  decisions, in a store pushed with its repo, pass, as does a denied term inside a longer public name) before a push to a public repo, and its guard holds the push until the check is green under the same engine version,
   deny rules and gitleaks as now. After an upgrade, `brain update` and the installer's `-Apply` re-check the
   registry's public checkouts with the new engine (`brain check --public --refresh`), so each one's HEAD is stamped
   again; a checkout with uncommitted work is skipped and named, and another local branch still asks its own check.
@@ -959,6 +960,7 @@ without the personal sphere's foreign nodes.
 brain init ~/my-brain --owner "Your name"            # the plan
 brain init ~/my-brain --owner "Your name" --apply    # writes it; a second apply changes nothing
 brain init ~/my-brain --owner "Your name" --examples --apply   # the same, with the default spheres in scopes.yaml
+brain init ~/my-app --owner "Your name" --public --apply # a brain kept in a public repo: its files say "the owner"
 cd ~/my-brain && git init && git add -A && git commit -m "my brain"
 brain check                                          # graph-check OK, and the boundary's public scan green
 brain profile                                        # this machine's profile: Lite unless you choose another
@@ -1225,6 +1227,13 @@ and archived sessions alike, since an archived session's question is the one not
 owner answers in that session, or with `brain queue done ID`. `brain next` ends with the same questions, counted, the
 oldest three named (`--json`: `session_asks`). With config.json `guards.archive_waits` on, the guard refuses to archive
 a session while it waits so (docs/guards.md, « The archive gate »).
+
+A message addressed to the owner (`brain msg send --to owner`, [docs/messages.md](docs/messages.md)) and not handled
+is an entry too, `msg-<the message's id>`, a decision (an action when its subject falls in an owner-only category),
+read from the inbox cache (`<BRAIN_HOME>/stream/inbox.json`: headers only, no git), in the project its `project`
+header names, else its brain's, else outside, holding up the item it names; the cockpit's queue panel shows it the
+same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
+(wi-brain-msg-owner-queue).
 
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
 the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that
@@ -2159,6 +2168,24 @@ else its own seats): a machine with claims off, or on an older engine, releases 
 public says nothing either (no claim lives there); a remote or a graph that cannot be read is one line (`claim: not
 released (...)`) and stops neither the close nor the merge: the lease, or `brain claim ITEM --break` once it has run
 out, ends the claim then.
+
+**Messages between agents and seats** (`brain msg`, `brain stream`; `brain.msg`, `brain.stream`; wi-brain-agent-threads,
+wi-brain-seat-stream, wi-brain-cross-account-channel; [docs/messages.md](docs/messages.md)). Each machine writes one
+branch of the planning repo's remote, `machines/<machine>`, and reads the others' by a fetch: one append-only JSONL file
+per writer and kind (`streams/msg/<writer>.jsonl`, `streams/beat/<writer>.jsonl`), kept here in a private bare repo
+(`<BRAIN_HOME>/stream/<key>/repo.git`), pushed as a fast-forward (a branch moved on the remote is merged in, each file
+the union of both sides' lines). A message is a `brain.msg/v1` line: its headers in clear (`from`, stamped from the
+session's seat; `to`; `kind`; `subject`, `thread`, `item`; `at`), its body sealed with age to the message keys of the
+machines it reaches (`config.json` `coordination.stream.keys`, each created by `brain msg key init` in the owner's own
+terminal, apart from the vault's device key) and the vault's recovery key; every line is signed by its machine's ed25519
+signing key (an SSH signature, namespace `brain-msg`, made in memory by `brain.ed25519`) and verified at read against the key declared for the
+branch's machine, an unsigned or badly signed line refused. Before the seal, the secret scan and the
+owner's guard (a message that speaks as the owner or claims their approval is refused); at read, a line on one
+machine's branch that names another machine's seat is refused, and every message is framed as data, never an
+instruction nor the owner's approval. Threads, states (the latest status line wins) and the inbox are views computed at
+read. The SessionStart hook says in one line what waits for the session (from `<BRAIN_HOME>/stream/inbox.json`, headers
+only) and starts a detached fetch when the last one is older than `coordination.stream.fetch_minutes`: a coordinator on
+another machine or account sees what is addressed to it without a copy and paste.
 
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
