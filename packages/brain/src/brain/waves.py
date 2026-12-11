@@ -99,11 +99,18 @@ class Plan:
     ddrs: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))      # item -> pending DDRs on it
     edges: list[dict] = field(default_factory=list)   # part_of, depends_on, gated_by and delivers: the rank's input
     claims: dict[str, dict] = field(default_factory=dict)   # item -> its claim's mark (brain.planclaims), when read
+    ages: object = None   # brain.ageing.Ages when the rank ages its P2 and P3 items (brain next's), else None
 
     @cached_property
     def ranker(self) -> ranking.Ranker:
-        """The frontier's rank and each item's score (brain.ranking)."""
-        return ranking.Ranker(self.nodes, self.edges)
+        """The frontier's rank and each item's score (brain.ranking), aged with :attr:`ages` when set."""
+        return ranking.Ranker(self.nodes, self.edges, self.ages)
+
+    def aged(self, ages) -> Plan:
+        """This plan ranked with ``ages`` (brain.ageing.Ages; None: not aged), its rank taken again."""
+        self.ages = ages
+        self.__dict__.pop("ranker", None)
+        return self
 
     def seq(self, wid: str) -> int | None:
         """A wave's place given by its props.seq or its id (``wave-sN``); None for a legacy wave."""

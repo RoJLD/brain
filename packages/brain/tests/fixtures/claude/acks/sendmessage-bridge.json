@@ -1,0 +1,26 @@
+{
+ "session_id": "0b8c9d2e-1111-4a2b-9c3d-000000000001",
+ "transcript_path": "/srv/claude-data/projects/-work-demo/0b8c9d2e-1111-4a2b-9c3d-000000000001.jsonl",
+ "cwd": "/work/demo",
+ "permission_mode": "auto",
+ "hook_event_name": "PostToolUse",
+ "tool_name": "SendMessage",
+ "tool_input": {
+  "to": "bridge:session_0000demo",
+  "summary": "Report: lot 1",
+  "message": "wi-demo (lot 1): PR #12 open, head 1a2b3c4d. id: m-lot1-0100: reply ack m-lot1-0100. From local_00000000-0000-4000-8000-0000000000b2."
+ },
+ "tool_response": {
+  "success": true,
+  "message": "“Report: lot 1” → bridge:session_0000demo; accepted by the server for that session, but delivery is not confirmed: no recent listing here shows that it can receive cross-session messages, and an older version cannot; not confirmed read — that session may hold it (usually a different permission mode) or refuse it, and this route reports nothing back",
+  "display": "“Report: lot 1” → bridge:session_0000demo; accepted by the server for that session, but delivery is not confirmed: no recent listing here shows that it can receive cross-session messages, and an older version cannot; not confirmed read — that session may hold it (usually a different permission mode) or refuse it, and this route reports nothing back",
+  "msg_id": "msg_0000demo01",
+  "sentToSession": "bridge:session_0000demo"
+ },
+ "tool_use_id": "toolu_01ExampleExampleExample02",
+ "prompt_id": "p1",
+ "effort": {
+  "level": "high"
+ },
+ "duration_ms": 412
+}

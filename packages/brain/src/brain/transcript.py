@@ -26,7 +26,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import paths, secretscan
+from . import acks, paths, secretscan
 
 TOKEN_KEYS = ("messages", "input", "output", "thinking", "cache_read", "cache_write", "cache_write_1h", "cache_write_5m")
 GAP_S = 300  # a pause longer than this is not active time
@@ -140,6 +140,7 @@ class SessionStats:
         self.ultracode = False         # on at any time in the session
         self.ultracode_now = False     # on at its last record
         self._contract: Counter = Counter()   # "unknown type T" / "missing K": this run's records only, never saved
+        self._acks: list[dict] = []   # the ack-in lines of this run's records (brain.acks), never saved
 
     # --- state ---
     def to_state(self) -> dict:
@@ -192,6 +193,12 @@ class SessionStats:
         outside :data:`RECORD_TYPES`), ``missing K`` (a user or assistant record without ``timestamp``, an assistant
         message without ``id``, ``model`` or ``usage``)."""
         return self._contract
+
+    @property
+    def ack_lines(self) -> list[dict]:
+        """The ``ack-in`` lines (brain.acks) of the records fed since this object was made: the acks other sessions'
+        messages carry, written by the Stop hook."""
+        return self._acks
 
     def feed(self, rec: dict) -> None:
         t = rec.get("type")
@@ -266,6 +273,7 @@ class SessionStats:
         self.ctx_peak = max(self.ctx_peak, ctx)
 
     def _user(self, rec: dict) -> None:
+        self._acks += acks.ack_lines(rec, self.session_id)
         pm = rec.get("permissionMode")
         if pm and pm not in self.permission_modes:
             self.permission_modes.append(pm)

@@ -25,7 +25,8 @@ USAGE = """\
                          milestone (the last brain forecast), a stated deadline, the minutes it takes, its age;
                          --explain shows each term; then the lane of the priorities proposed and not validated
                          (by level, the first ones: brain item priority validates them by batches); then what each
-                         gate written on a node holds (props.gate)
+                         gate written on a node holds (props.gate); then the messages sessions sent with no ack back
+                         past coordination.ack_minutes, or not delivered (ack-<id>, brain.acks)
   brain queue order ID [N] [--band now|week|later] [--clear]   {owner}'s own order: first in its band, at position N
   brain queue add --kind action|permission --title T --what W [--item ID]... [--blocking] [--due D] [--minutes N]
                  a DDR of that kind (--due: a stated deadline, it weighs above the count; --minutes: the effort)
@@ -33,7 +34,7 @@ USAGE = """\
                  its title, exact command (the question; and the command when Apply runs it) and reason from the
                  guards ledger
   brain queue done ID [--note TEXT]   {owner} did the action or granted the permission (a denial or a guard refusal:
-                 until refused again)
+                 until refused again; a message with no ack back, ack-<id>: until it is sent again)
   brain queue apply ID   {owner}'s Apply: the action's exact command (queue add --command CMD [--cwd DIR], else the one
                  its text names) shown, an install.ps1 -Apply's plan run first, run on the owner's y, logged as their action in
                  $BRAIN_HOME/ledger/cockpit-<month>.jsonl, then queue done; refused in a Claude Code session's shell

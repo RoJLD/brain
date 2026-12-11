@@ -67,7 +67,7 @@ def test_a_missing_format_fails_the_formats_step(st, tmp_path):
     (root / "records" / "ar").mkdir(parents=True)
     (root / "records" / "ar" / "2026-11.jsonl").write_text("{}\n", encoding="utf-8")
     step = st.written(root, home)
-    assert not step["ok"] and "missing: config v1" in step["out"] and "ar: 2026-11.jsonl" in step["out"]
+    assert not step["ok"] and "missing: ack v1, config v1" in step["out"] and "ar: 2026-11.jsonl" in step["out"]
     assert "template v1" not in step["out"]          # a template's folder, not a brain's file
 
 
@@ -106,7 +106,7 @@ def test_the_newer_data_reaches_every_file_of_a_format(st, tmp_path):
     assert data["identity"] == {"owner": "Ada Example", "pronouns": "they"} and data["telemetry"] == {"enabled": False}
     assert '"cpu_s":0.4' in (ledger / "exec-2026-11.jsonl").read_text(encoding="utf-8")
     # the formats it reached no file of fail the step: the rollback would test nothing of them
-    assert not step["ok"] and "reached no file: ar v1, ddr v1, focus v1, members v1, modules v1, packs v1, permissions v1, " \
+    assert not step["ok"] and "reached no file: ack v1, ar v1, ddr v1, focus v1, members v1, modules v1, packs v1, permissions v1, " \
         "personas v1, projects v1, readme v1, reference v1, sr v1, standards v1" in step["out"]
 
 

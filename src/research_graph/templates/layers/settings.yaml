@@ -6,6 +6,9 @@ version: 1
 title: "The settings: one node per key of the brain's settings files, decided_by the ADRs of its last change"
 requires: [decisions]
 mode: generated
+typology: property-multigraph
+role: generated
+speciality: decisions
 generator: "brain sync (brain.settingnodes): config.json and permissions.yaml at the brain's root"
 node_types:
   Setting: "a key of a settings file that has a schema (config.json, permissions.yaml): key, file, source, value;

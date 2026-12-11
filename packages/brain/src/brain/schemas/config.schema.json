@@ -355,6 +355,15 @@
         "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "The files the one writer writes that carry no GENERATED line, declared as views: globs relative to a project's root (** any folders, * and ? within a name, a trailing / a whole folder; case-insensitive), such as AGENTS.md and .agents/ (rendered by brain sync). brain views lists them, --unstage, --reset and the gate take them out of a branch's commit like the other views, and the generated guard (guards.generated) refuses a session's commit of one (brain.views.declared_patterns; docs/views.md). Optional; default none: the views are the files with a GENERATED line or a _generated_ name (the key 0.11.0 adds)."}
       }
     },
+    "wave_plan": {
+      "type": "object", "additionalProperties": false,
+      "description": "brain wave plan's lot parameters (brain.lots; spec-brain-lot-convergence, the owner's LC-3 and LC-4): the convergence ceiling of a lot and the starvation slot of a wave. Each key optional, its default the engine's; a trial period varies them one wave at a time, measured by brain wave retro. A value of the wrong type or out of range is an error of brain config --check, and brain wave plan leaves it at its default and says so.",
+      "properties": {
+        "max_items": {"type": "integer", "minimum": 1, "description": "The most items one lot holds (one session, one PR): items that share a code file converge into one lot up to this many; beyond, the links through their most shared file are cut and the items go in separate lots, merged in order. Default 3."},
+        "max_points": {"type": "integer", "minimum": 1, "description": "The most size points one lot holds, its items' sizes as points (S 1, M 2, L 4, XL 8; an unsized item counts as M): with 4, two L items never converge. A lot's points give its brief's context budget (400k up to 2, 600k up to 4, 800k up to 8, else 1M). Default 4."},
+        "starvation_share": {"type": "number", "minimum": 0, "maximum": 0.5, "description": "The share of a wave's places kept for its oldest startable items (created over 14 days ago), beside the quick-win slot's fifth: brain wave plan says the slot, the wave's old open items that fill it and, while a place is free, the oldest startable items outside the wave that would. Default 0.1; 0 keeps no slot."}
+      }
+    },
     "overlap": {
       "type": "object", "additionalProperties": false,
       "description": "The overlap check of brain check: a rule, procedure or memory note restated in another, by entity-neutral 8-word shingles (brain.overlap, docs/overlap.md). A warning, never an error.",
@@ -506,6 +515,7 @@
       "description": "How several seats (machines, accounts, harnesses) share one brain (spec-brain-multi-seat, OW-4). Owner-only (brain config set refuses it).",
       "properties": {
         "claims": {"enum": ["on", "off"], "description": "Claims (brain claim, brain claims; brain.claims, wi-brain-claims): on, each claim a create-only ref refs/claims/<project>/<item> on the planning repo's remote, and a claim that cannot reach it fails closed; off, brain claim claims nothing. Unset: on once this machine declares a second seat (machine.json seats), off with one or none."},
+        "ack_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "description": "Cross-session acks (brain.acks, wi-brain-msg-ack-watch): a message sent by SendMessage that carries id: m-... and got no ack m-... back within this many minutes is listed by brain queue (ack-<id>) and in the sending session's end-of-turn report (default 30; at most a week)."},
         "stream": {
           "type": "object", "additionalProperties": false,
           "description": "The seat stream (brain stream, brain msg; brain.stream, brain.msg, wi-brain-seat-stream, wi-brain-agent-threads): each machine writes its branch machines/<machine> of the planning repo's remote, one append-only JSONL file per writer and kind (messages, heartbeats), and reads the others' by a fetch.",

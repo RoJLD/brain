@@ -7,6 +7,9 @@ version: 1
 title: "The operations: deployments through their stages and gates, what runs them, their accounts, limits, runbooks"
 requires: [decisions]
 mode: written
+typology: property-multigraph
+role: source
+speciality: operations
 node_types:
   Deployment: "something being deployed, through stages"
   Stage: "one stage of a deployment: a rehearsal, a pilot, production"

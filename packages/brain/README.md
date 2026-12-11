@@ -671,6 +671,19 @@ cockpit's frontier takes the same order by default, sorts by score on demand, an
 the value and the score. Every number is a written setting of `brain.ranking` (`SCORE`, `VALUE`, `HIGH`), which
 `brain forecast` shares for its tie-breaks.
 
+**Ageing** (`brain.ageing`): in `brain next`, an open P2 or P3 item (its priority confirmed or proposed) climbs a
+quarter of a priority band for each full week of age beyond 14 days, one band at most (`GRACE_DAYS`, `PER_WEEK`,
+`CAP`). A P3 at the cap ranks among the P2s by its score; a P2 at the cap reaches the P1s' band and ranks after every
+P1, so no aged item passes a fresh P1. A P0 or a P1 never ages, nor an item without a priority. An item's age runs
+from its `props.created` (`brain item add` stamps it), else from the day of the first commit that added its node to
+the store (one `git log` over the store's folder, cached in `<BRAIN_HOME>/cache/ageing/` for every worktree of the
+repository and extended from the last head read); an item with neither is not aged. A store git cannot read, a
+shallow clone (its oldest commit, a graft, would date every node that day) or a `git log` that fails or outlasts its
+bound (`LOG_TIMEOUT`, 300 s) dates nothing from git and caches nothing new, said on a line of `--explain` and in
+`--json`'s `ageing.skipped`. Days are local calendar days: today is the machine's date, a commit's day its author's. `--explain` adds the climb to the score's line:
+`score 0.25 = value 1 (base 1) / 4 h (XL); aged 71 d (created 2026-10-01): P3 -> band 2`. The planner's lots
+(`brain wave plan`) and the cockpit keep the unaged rank: the oldest items reach a wave through its own levers.
+
 **Priorities proposed, then validated** (`wi-brain-priority-proposal`). `brain item add` without `--priority` (and
 without a `priority_proposed` prop) proposes the new work item's priority at zero token, never applied: it writes
 `props.priority_proposed`, its `priority_proposed_reason` and `priority_proposed_by: score`, the mark of a proposal
@@ -773,14 +786,34 @@ gesture awaited (`props.external_blocker`), another wave's apart (« kept open o
 `--no-merged` reads no PR. Then each open item's predicted surface, weighted (`brain.collisions.weighted`): **strong** what says what it edits (a file, or a `brain.x`
 module read as `brain/x.py`, that its title, `props.where`, `props.size_reason` or `props.files` name; the CodeRefs of
 a feature it delivers with 6 CodeRefs or fewer; what a surface hook adds), **weak** what only stands near it (a file its
-other props name, a spec document, a broader feature's or its module's CodeRefs). The items that meet on a file, a
-strong entry on one side at least, share a lot, run in the order of their `depends_on`; two weak entries that meet are
-listed as possible conflicts and join nothing. The hot files every PR adds to (the READMEs, CHANGELOGs, `formats.md`,
+other props name, a spec document, a broader feature's or its module's CodeRefs; for an item with no strong entry, the
+code files its module's last 5 merged PRs touched, read from the repos' last 100 first-parent commits and mapped to
+items as `close-merged` maps them, a PR with no code file left out: `brain.lotpolicy.module_history`, « Surface from
+module history »; a guess, so what it meets is a possible conflict, never a lot). The items that meet
+on a **code** file, a strong entry on one side at least, share a lot (one session, one PR), run in the order of their
+`depends_on`; a strong entry that is no code (a log, graph YAML, a generated file, a registry, a doc: the retro's
+classes) counts with the hot files; two weak entries that meet are listed as possible conflicts and join nothing. The
+hot files every PR adds to (the READMEs, CHANGELOGs, `formats.md`,
 `FEATURES.md`, `config.schema.json`, the `changes/` fragments; `--hot` adds one), and those the repos' history shows so
 (touched by 10 % of the last 100 first-parent commits or more, 5 at least, mostly by additions: one `git log --numstat`
 a repo, `brain.lots.history_hot`; listed « Hot by history »), are counted apart and listed in the lots' order, to merge
-origin/main before the push. A lot over 8 items, or whose longest `depends_on` chain is over 3, is split: the links
-through its most shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »). A broad
+origin/main before the push. A lot over the **convergence ceiling** (config.json `wave_plan.max_items`, 3 items, and
+`wave_plan.max_points`, 4 size points: S 1, M 2, L 4, XL 8, an unsized item as M, so two L items never converge;
+`brain.lotpolicy`; a value it cannot use, a key it does not know or a config.json that does not read is said on the
+plan's head, the default kept), or whose longest `depends_on` chain is over 3, is split: the links through its most
+shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »): the lots it
+parted still share that code file and may run in one round, an accepted and visible collision merged in the
+lots' order (an ordering edge would turn a cluster of 20 items into 20 rounds; its cure is the monolith
+candidate's split item). Each lot says its
+points and the budget its brief starts under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M); `brain wave
+propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
+candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
+**Carry-with**: a startable item of size S created over 14 days ago, in no wave or a later one, whose strong code
+entries all lie inside what the lot's items say they edit (their strong entries) is carried with the first lot it fits within the ceiling (« carried with », the
+command that moves it into the wave). Beside the quick-win slot, a **starvation slot** keeps `wave_plan.starvation_share`
+of the wave's places (0.1, one place at least; 0 none) for the oldest startable items: the wave's open items created
+over 14 days ago fill it, and while a place is free the plan names the oldest startable items outside the wave (none
+carried, none a quick-win candidate), with their age and the command that moves them. A broad
 item (more than 30 strong entries, or a repo's standing debt item: `props.audit_repo` or `props.standing`) is a lot of
 its own, in the last round when nothing waits on it. A lot that holds another's prerequisite comes a round earlier, the lots that unblock the most first. A round holds
 at most: the smaller of the desktop app's working sessions (`usage.guard.app_working`, 5: the engine cannot read the
@@ -895,6 +928,10 @@ brain graph split [--write] [--json]           # the work nodes to their own fil
 brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
                                                # generated, last commit), the catalogue's layers it lacks, the code
                                                # index, docgraph documents, the source files (docs/graphs.md)
+brain graphs --atlas [--project P | --all] [--json]
+                                               # the graph atlas: what each graph is (typology, role, specialities,
+                                               # backend, freshness and its reason, writer, readers), the shape of
+                                               # each edge type, the relations (docs/graphs.md « The atlas »)
 brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
                                                # knowledge.adapters) against this machine: its requirements, its
                                                # fallback, its state folder (docs/tiers.md)

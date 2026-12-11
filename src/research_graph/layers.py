@@ -43,7 +43,17 @@ LAYERS = files(__package__) / "templates" / "layers"
 MODES = ("written", "generated", "projected")
 REQUIRED = ("name", "version", "title", "mode", "node_types", "statuses")
 KEYS = set(REQUIRED) | {"requires", "generator", "edge_types", "status_by_type", "levels", "required_props", "ids",
-                        "commands", "views", "checks", "projection", "lifecycle", "examples", "edge_props"}
+                        "commands", "views", "checks", "projection", "lifecycle", "examples", "edge_props",
+                        "typology", "role", "speciality"}
+# What a layer says of itself for the graph atlas (brain graphs --atlas, docs: README.md « Graph templates »): the kind
+# of graph it is, its role and the speciality it serves (GA-3). Each list is closed with ``other``; a layer file may
+# name a value it does not hold (a newer catalogue's), read and shown as written, never refused.
+TYPOLOGIES = ("property-multigraph", "link-graph", "code-property-graph", "graph-of-graphs", "architecture",
+              "bipartite-registry", "neural", "rdf", "simulation", "other")
+ROLES = ("source", "generated", "view", "import", "analysis", "export", "other")
+SPECIALITIES = ("development", "decisions", "operations", "research", "knowledge", "other")
+ATLAS_KEYS = ("typology", "role", "speciality")
+TOKEN_RE = re.compile(r"[a-z][a-z0-9-]*")
 NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 # the schema.yaml keys a composition writes, in order
 SCHEMA_KEYS = ("templates", "node_types", "edge_types", "statuses", "levels", "layers", "status_by_type",
@@ -77,6 +87,11 @@ class Layer:
 
     def lifecycle(self) -> dict:
         return self.data.get("lifecycle") or {}
+
+    def atlas(self) -> dict:
+        """What the layer says of itself for the graph atlas: ``{typology, role, speciality}``, ``None`` where its file
+        says nothing."""
+        return {key: self.data.get(key) for key in ATLAS_KEYS}
 
     def ref(self) -> dict:
         """Its entry in a schema's ``templates:``."""
@@ -121,12 +136,19 @@ _HEAD = (("name", lambda v: isinstance(v, str) and bool(NAME_RE.fullmatch(v)), "
           "node_types maps each type to a line that says what it is"))
 
 
+def _token(v) -> bool:
+    return v is None or (isinstance(v, str) and bool(TOKEN_RE.fullmatch(v)))
+
+
 def _head(data, source: str) -> str:
     """The layer's name, once its keys, name, version, mode and types hold."""
     _keys(data, f"layer {source or '?'}")
     for key, ok, said in _HEAD:
         if not ok(data[key]):
             raise LayerError(f"layer {data['name'] if key != 'name' else source or '?'}: {said}")
+    for key in ATLAS_KEYS:
+        if not _token(data.get(key)):
+            raise LayerError(f"layer {data['name']}: {key} is one word, lower case letters, digits and '-'")
     return data["name"]
 
 
