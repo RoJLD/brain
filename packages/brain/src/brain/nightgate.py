@@ -146,17 +146,10 @@ def _merge_one(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> tupl
     --match-head-commit`` merges that head only, and the PR is read back: merged, or a failure (the night stops)."""
     from . import merger
     elsewhere = merger.elsewhere()
-    if elsewhere:
-        return "held", f"not the merger: {elsewhere}"
+    refused = f"not the merger: {elsewhere}" if elsewhere else _gate_refusal(pr, head, lot, st, runner)
+    if refused:
+        return "held", refused
     cwd = Path(lot["cwd"])
-    g = runner(brain_argv("merge-ready", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"],
-                          "--json"), cwd, st["lot_timeout_minutes"] * 60.0)
-    gate = _json_result(g.out)
-    if g.rc != 0 or gate.get("ready") is not True:
-        blocks = [c.get("check") for c in gate.get("checks") or [] if isinstance(c, dict) and not c.get("ok")]
-        return "held", f"the merge gate refused it: {', '.join(map(str, blocks)) or g.err.strip()[-200:] or g.rc}"
-    if gate.get("head") != head:
-        return "held", f"its head moved during the gate ({str(gate.get('head'))[:8]}, not {head[:8]})"
     v = runner(["gh", "repo", "view", pr["repo"], "--json", ",".join(k for k, _ in MERGE_METHODS)], cwd, 120)
     allowed = _json_result(v.out)
     method = next((flag for k, flag in MERGE_METHODS if allowed.get(k) is True), "--merge")
@@ -167,3 +160,17 @@ def _merge_one(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> tupl
         return "merged", "merged at its gated head under the standing authorization (brain merge-ready, gh pr merge)"
     detail = "past its bound" if m.timed_out else (m.err.strip()[-200:] or f"exit {m.rc}")
     return "failed", f"gh pr merge did not merge it ({detail}; it reads {after.get('state') or 'unreadable'})"
+
+
+def _gate_refusal(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> str:
+    """Why brain merge-ready does not let this PR's gated head merge ('' when it does): a check that blocks, or a
+    head that moved since the night read it."""
+    g = runner(brain_argv("merge-ready", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"],
+                          "--json"), Path(lot["cwd"]), st["lot_timeout_minutes"] * 60.0)
+    gate = _json_result(g.out)
+    if g.rc != 0 or gate.get("ready") is not True:
+        blocks = [str(c.get("check")) for c in gate.get("checks") or [] if isinstance(c, dict) and not c.get("ok")]
+        return f"the merge gate refused it: {', '.join(blocks) or g.err.strip()[-200:] or g.rc}"
+    if gate.get("head") != head:
+        return f"its head moved during the gate ({str(gate.get('head'))[:8]}, not {head[:8]})"
+    return ""
