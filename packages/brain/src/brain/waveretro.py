@@ -450,7 +450,7 @@ def _crossings(r: Retro) -> list[tuple[str, str]]:
     if r.decided:
         out.append(("decided-not-applied", str(len(r.decided))))
     if r.placements:
-        out.append(("stale-placement", str(len({p["item"] for p in r.placements}))))
+        out.append(("stale-placement", str(_left_behind(r))))
     return out
 
 
@@ -523,6 +523,11 @@ def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | Non
     return out
 
 
+def _left_behind(r: Retro) -> int:
+    """The items of the retro's stale placements (an item may hold two: two reached waves its prop names)."""
+    return len({p["item"] for p in r.placements})
+
+
 def _placed(p: dict) -> str:
     """How a stale placement names its reached wave: « props.KEY names W » or « part_of W »."""
     return f"props.{p['key']} names {p['wave']}" if p["kind"] == staleplacement.PROP else f"part_of {p['wave']}"
@@ -580,7 +585,7 @@ def render(r: Retro, every: bool = False) -> list[str]:
     if len(r.decided) > HOT_SHOWN and not every:
         lines.append(f"  ... {len(r.decided) - HOT_SHOWN} more (--all)")
     lines.append("stale placements (open items left behind by a reached wave up to this one, as the graph reads "
-                 f"now): {len({p['item'] for p in r.placements})}")
+                 f"now): {_left_behind(r)}")
     lines += [f"  {p['item']}: {_placed(p)}: {p['fix']}" for p in (r.placements if every else r.placements[:HOT_SHOWN])]
     if len(r.placements) > HOT_SHOWN and not every:
         lines.append(f"  ... {len(r.placements) - HOT_SHOWN} more (--all)")
