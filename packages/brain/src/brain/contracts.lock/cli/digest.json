@@ -1,3 +1,13 @@
 {
- "digest": "--all --budget --json --offline --project --scope --since --until --write"
+ "digest": [
+  "--all",
+  "--budget",
+  "--json",
+  "--offline",
+  "--project",
+  "--scope",
+  "--since",
+  "--until",
+  "--write"
+ ]
 }

@@ -1,3 +1,10 @@
 {
- "migrate": "--apply --dev-engine --force --json --plan --root"
+ "migrate": [
+  "--apply",
+  "--dev-engine",
+  "--force",
+  "--json",
+  "--plan",
+  "--root"
+ ]
 }

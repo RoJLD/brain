@@ -1,5 +1,12 @@
 {
- "priorities": "",
- "priorities apply": "--only --set --skip --write",
- "priorities proposal": "--json"
+ "priorities": [],
+ "priorities apply": [
+  "--only",
+  "--set",
+  "--skip",
+  "--write"
+ ],
+ "priorities proposal": [
+  "--json"
+ ]
 }

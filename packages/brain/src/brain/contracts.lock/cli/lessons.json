@@ -1,7 +1,48 @@
 {
- "lessons": "--follow --json --project --signal --status",
- "lessons add": "--anti-pattern --check --enforced-by --from --led-to --new --pr --project --rule --severity --signal --source --status --title --trigger --why-not-script <id>",
- "lessons list": "--follow --json --project --signal --status",
- "lessons rules": "--all --json --project --repo --top",
- "lessons seen": "--from --pr --project <id>"
+ "lessons": [
+  "--follow",
+  "--json",
+  "--project",
+  "--signal",
+  "--status"
+ ],
+ "lessons add": [
+  "--anti-pattern",
+  "--check",
+  "--enforced-by",
+  "--from",
+  "--led-to",
+  "--new",
+  "--pr",
+  "--project",
+  "--rule",
+  "--severity",
+  "--signal",
+  "--source",
+  "--status",
+  "--title",
+  "--trigger",
+  "--why-not-script",
+  "<id>"
+ ],
+ "lessons list": [
+  "--follow",
+  "--json",
+  "--project",
+  "--signal",
+  "--status"
+ ],
+ "lessons rules": [
+  "--all",
+  "--json",
+  "--project",
+  "--repo",
+  "--top"
+ ],
+ "lessons seen": [
+  "--from",
+  "--pr",
+  "--project",
+  "<id>"
+ ]
 }

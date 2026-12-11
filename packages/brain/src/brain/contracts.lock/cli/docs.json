@@ -1,5 +1,15 @@
 {
- "docs": "",
- "docs check": "--dir --project --repo",
- "docs render": "--dir --force --project --repo --write"
+ "docs": [],
+ "docs check": [
+  "--dir",
+  "--project",
+  "--repo"
+ ],
+ "docs render": [
+  "--dir",
+  "--force",
+  "--project",
+  "--repo",
+  "--write"
+ ]
 }

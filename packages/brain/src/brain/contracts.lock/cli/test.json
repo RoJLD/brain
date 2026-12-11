@@ -1,3 +1,20 @@
 {
- "test": "--changed --deadline --inert --json --list --log --map --project --python --repo-dir --slot-wait --slots --strict --verdict -n <pytest_args>"
+ "test": [
+  "--changed",
+  "--deadline",
+  "--inert",
+  "--json",
+  "--list",
+  "--log",
+  "--map",
+  "--project",
+  "--python",
+  "--repo-dir",
+  "--slot-wait",
+  "--slots",
+  "--strict",
+  "--verdict",
+  "-n",
+  "<pytest_args>"
+ ]
 }

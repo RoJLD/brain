@@ -1,3 +1,7 @@
 {
- "graphs": "--all --json --project"
+ "graphs": [
+  "--all",
+  "--json",
+  "--project"
+ ]
 }

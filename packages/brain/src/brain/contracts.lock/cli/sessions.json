@@ -1,6 +1,26 @@
 {
- "sessions": "--all --hours --json --no-briefs",
- "sessions self": "--json",
- "sessions show": "--all --hours --json --no-briefs --report <ref>",
- "sessions tree": "--all --hours --json --no-briefs <ref>"
+ "sessions": [
+  "--all",
+  "--hours",
+  "--json",
+  "--no-briefs"
+ ],
+ "sessions self": [
+  "--json"
+ ],
+ "sessions show": [
+  "--all",
+  "--hours",
+  "--json",
+  "--no-briefs",
+  "--report",
+  "<ref>"
+ ],
+ "sessions tree": [
+  "--all",
+  "--hours",
+  "--json",
+  "--no-briefs",
+  "<ref>"
+ ]
 }

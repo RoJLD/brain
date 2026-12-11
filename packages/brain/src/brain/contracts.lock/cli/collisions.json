@@ -1,3 +1,9 @@
 {
- "collisions": "--all --frontier --json --project --stale"
+ "collisions": [
+  "--all",
+  "--frontier",
+  "--json",
+  "--project",
+  "--stale"
+ ]
 }

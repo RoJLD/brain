@@ -1,3 +1,11 @@
 {
- "refresh": "--all --force --no-clone --no-tidy --offline --on-main --project"
+ "refresh": [
+  "--all",
+  "--force",
+  "--no-clone",
+  "--no-tidy",
+  "--offline",
+  "--on-main",
+  "--project"
+ ]
 }

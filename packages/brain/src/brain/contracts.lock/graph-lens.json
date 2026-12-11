@@ -13,7 +13,17 @@
   "format": "brain-graph-lens",
   "freshness_source": "content",
   "label": "CodeElement",
-  "reserved": "community domainType filePath foreign level name repo status store"
+  "reserved": [
+   "community",
+   "domainType",
+   "filePath",
+   "foreign",
+   "level",
+   "name",
+   "repo",
+   "status",
+   "store"
+  ]
  },
  "v": 1,
  "where": "brain graph export --format lens's document (brain-graph-lens, its meta.v)"

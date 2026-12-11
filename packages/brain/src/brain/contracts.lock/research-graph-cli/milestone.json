@@ -1,3 +1,5 @@
 {
- "milestone": "<node>"
+ "milestone": [
+  "<node>"
+ ]
 }

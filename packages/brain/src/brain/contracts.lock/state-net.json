@@ -3,7 +3,7 @@
  "schema": "",
  "surface": {
   "path": "net/breakers.json",
-  "reads": ""
+  "reads": []
  },
  "v": 1,
  "where": "$BRAIN_HOME/net/breakers.json"

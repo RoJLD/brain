@@ -1,3 +1,10 @@
 {
- "timed": "--project --quiet --shell --task --version <command>"
+ "timed": [
+  "--project",
+  "--quiet",
+  "--shell",
+  "--task",
+  "--version",
+  "<command>"
+ ]
 }

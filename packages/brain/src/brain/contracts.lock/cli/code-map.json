@@ -1,3 +1,6 @@
 {
- "code-map": "--json --project"
+ "code-map": [
+  "--json",
+  "--project"
+ ]
 }

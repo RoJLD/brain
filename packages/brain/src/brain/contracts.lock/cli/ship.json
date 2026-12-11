@@ -1,3 +1,16 @@
 {
- "ship": "--batch --dry-run --force --json --list --project --remote --repo-dir --run --slug --train <pr>"
+ "ship": [
+  "--batch",
+  "--dry-run",
+  "--force",
+  "--json",
+  "--list",
+  "--project",
+  "--remote",
+  "--repo-dir",
+  "--run",
+  "--slug",
+  "--train",
+  "<pr>"
+ ]
 }

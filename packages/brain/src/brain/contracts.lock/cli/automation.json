@@ -1,5 +1,10 @@
 {
- "automation": "",
- "automation explain": "--json <gesture>",
- "automation list": "--json"
+ "automation": [],
+ "automation explain": [
+  "--json",
+  "<gesture>"
+ ],
+ "automation list": [
+  "--json"
+ ]
 }

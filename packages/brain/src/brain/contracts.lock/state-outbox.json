@@ -3,7 +3,7 @@
  "schema": "",
  "surface": {
   "path": "outbox/queue.json",
-  "reads": ""
+  "reads": []
  },
  "v": 1,
  "where": "$BRAIN_HOME/outbox/queue.json"

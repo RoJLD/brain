@@ -1,3 +1,10 @@
 {
- "status": "--all --json --machines --project --quick --scope"
+ "status": [
+  "--all",
+  "--json",
+  "--machines",
+  "--project",
+  "--quick",
+  "--scope"
+ ]
 }

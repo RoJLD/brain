@@ -1,3 +1,16 @@
 {
- "items": "--all --json --limit --milestone --priority --project --prop --repo --status --text --type --wave"
+ "items": [
+  "--all",
+  "--json",
+  "--limit",
+  "--milestone",
+  "--priority",
+  "--project",
+  "--prop",
+  "--repo",
+  "--status",
+  "--text",
+  "--type",
+  "--wave"
+ ]
 }

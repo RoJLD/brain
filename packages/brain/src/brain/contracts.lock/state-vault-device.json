@@ -3,7 +3,7 @@
  "schema": "",
  "surface": {
   "path": "vault/device.json",
-  "reads": ""
+  "reads": []
  },
  "v": 1,
  "where": "$BRAIN_HOME/vault/device.json"

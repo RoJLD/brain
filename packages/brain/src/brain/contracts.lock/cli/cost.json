@@ -1,6 +1,29 @@
 {
- "cost": "",
- "cost audit": "--json --project --scope --since --top --until --write",
- "cost estimate": "--class --json --project --record --scope <target>",
- "cost review": "--json --project --record --scope --since --until <item>"
+ "cost": [],
+ "cost audit": [
+  "--json",
+  "--project",
+  "--scope",
+  "--since",
+  "--top",
+  "--until",
+  "--write"
+ ],
+ "cost estimate": [
+  "--class",
+  "--json",
+  "--project",
+  "--record",
+  "--scope",
+  "<target>"
+ ],
+ "cost review": [
+  "--json",
+  "--project",
+  "--record",
+  "--scope",
+  "--since",
+  "--until",
+  "<item>"
+ ]
 }

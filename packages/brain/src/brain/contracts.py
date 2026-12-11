@@ -82,24 +82,24 @@ class Contract:
     split: bool = False   # its surface kept in one file per top-level key (the CLIs: one per command)
 
     def row(self) -> dict:
-        """Its lock entry as the check judges it; a contract with no schema file shows its surface too, so a PR's
-        diff of the lock names the flag or the key that moved (a schema's own diff shows a schema's). The digest is
-        never stored (lock v2): a schema's is its prose-free content's, a surface's its shown form's, both computed
-        alike from a tree's files by :func:`read_tree`."""
+        """Its lock entry as the check judges it; a contract with no schema file keeps its surface too, as it is
+        (lists stay lists: lossless), so a PR's diff of the lock names the flag or the key that moved (a schema's own
+        diff shows a schema's). The digest is never stored (lock v2): a schema's is its prose-free content's, a
+        surface's the surface's own, as lock v1 digested it; both computed alike from a tree's files by
+        :func:`read_tree`."""
         surface = self.surface()
-        out = {"kind": self.kind, "where": self.where, "v": self.version(), "schema": self.schema}
-        if self.schema:
-            out["digest"] = digest(surface)
-        else:
-            out["surface"] = shown(surface)
-            out["digest"] = digest(out["surface"])
+        out = {"kind": self.kind, "where": self.where, "v": self.version(), "schema": self.schema,
+               "digest": digest(surface)}
+        if not self.schema:
+            out["surface"] = json.loads(json.dumps(surface))   # as a file gives it back: tuples are lists
         if self.split:
             out["split"] = True
         return out
 
 
 def shown(surface):
-    """A surface as the lock shows it: a mapping of lists as one line per key (``queue``: ``--all --json``)."""
+    """A surface as a person reads it: a mapping of lists as one line per key (``queue``: ``--all --json``); lock v1
+    stored it so, and the check's detail prints it so. Lossy (an item holding a space), so never digested."""
     if isinstance(surface, dict):
         return {k: " ".join(map(str, v)) if isinstance(v, list) else v for k, v in surface.items()}
     return surface
@@ -508,8 +508,8 @@ def read_folder(folder: Path = LOCK) -> dict:
 
 def read_lock(text: str | None) -> dict | None:
     """A lock v1's text (the single ``contracts.lock.json``) as the check judges a lock: None for no lock (a tree
-    before the registry) or one that does not parse. Its stored digest is kept for a schema (computed alike); a
-    surface's is computed again from the surface it shows, as lock v2 computes it, so the two compare."""
+    before the registry) or one that does not parse. Its stored digests are kept: lock v1 digested a schema and a
+    surface as lock v2 computes them (the surface as the code gives it, not as v1 showed it), so the two compare."""
     if not text:
         return None
     try:
@@ -522,10 +522,7 @@ def read_lock(text: str | None) -> dict | None:
     for cid, e in data["contracts"].items():
         if not isinstance(e, dict):
             continue
-        row = dict(e)
-        if not row.get("schema"):
-            row["digest"] = digest(row.get("surface"))
-        out[cid] = row
+        out[cid] = dict(e)
     return {"v": data.get("v"), "contracts": out}
 
 
@@ -594,11 +591,12 @@ class Change:
 
 
 def detail(a: dict | None, b: dict | None) -> list[str]:
-    """What moved in a changed contract: the keys of its shown surface removed, added or changed; its schema file."""
+    """What moved in a changed contract: the keys of its surface removed, added or changed, each shown as a line
+    (:func:`shown`: a lock v1's surface and a lock v2's compare alike); its schema file."""
     a, b = a or {}, b or {}
     if a.get("schema") or b.get("schema"):
         return [f"{b.get('schema') or a.get('schema')} changed: brain schema diff says what it narrows"]
-    sa, sb = a.get("surface"), b.get("surface")
+    sa, sb = shown(a.get("surface")), shown(b.get("surface"))
     if isinstance(sa, dict) and isinstance(sb, dict):
         out = [f"removed {k!r}" for k in sorted(set(sa) - set(sb))]
         out += [f"added {k!r}" for k in sorted(set(sb) - set(sa))]

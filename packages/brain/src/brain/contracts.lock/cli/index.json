@@ -1,3 +1,11 @@
 {
- "index": "--all --backend --project --serve --stale --stop <repos>"
+ "index": [
+  "--all",
+  "--backend",
+  "--project",
+  "--serve",
+  "--stale",
+  "--stop",
+  "<repos>"
+ ]
 }

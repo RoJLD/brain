@@ -1,7 +1,53 @@
 {
- "queue": "--all --days --explain --json --kind --no-graph --no-transcripts --project --scope",
- "queue add": "--at --blocking --blocks --command --context --cwd --dry-run --due --guard --item --kind --minutes --project --session --slug --spec --title --what",
- "queue apply": "--project <id>",
- "queue done": "--at --by --note --project <id>",
- "queue order": "--at --band --by --clear --project <id> <position>"
+ "queue": [
+  "--all",
+  "--days",
+  "--explain",
+  "--json",
+  "--kind",
+  "--no-graph",
+  "--no-transcripts",
+  "--project",
+  "--scope"
+ ],
+ "queue add": [
+  "--at",
+  "--blocking",
+  "--blocks",
+  "--command",
+  "--context",
+  "--cwd",
+  "--dry-run",
+  "--due",
+  "--guard",
+  "--item",
+  "--kind",
+  "--minutes",
+  "--project",
+  "--session",
+  "--slug",
+  "--spec",
+  "--title",
+  "--what"
+ ],
+ "queue apply": [
+  "--project",
+  "<id>"
+ ],
+ "queue done": [
+  "--at",
+  "--by",
+  "--note",
+  "--project",
+  "<id>"
+ ],
+ "queue order": [
+  "--at",
+  "--band",
+  "--by",
+  "--clear",
+  "--project",
+  "<id>",
+  "<position>"
+ ]
 }

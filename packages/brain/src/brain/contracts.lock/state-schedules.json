@@ -3,7 +3,7 @@
  "schema": "",
  "surface": {
   "path": "schedules/installed.json",
-  "reads": ""
+  "reads": []
  },
  "v": 1,
  "where": "$BRAIN_HOME/schedules/installed.json"

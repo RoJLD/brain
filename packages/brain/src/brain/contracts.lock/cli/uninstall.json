@@ -1,3 +1,9 @@
 {
- "uninstall": "--apply --confirm-recovery --json --project --purge"
+ "uninstall": [
+  "--apply",
+  "--confirm-recovery",
+  "--json",
+  "--project",
+  "--purge"
+ ]
 }

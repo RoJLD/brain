@@ -1,4 +1,15 @@
 {
- "seat": "--json",
- "seat set": "--apply --default --harness --json --plan --provider --remove <account>"
+ "seat": [
+  "--json"
+ ],
+ "seat set": [
+  "--apply",
+  "--default",
+  "--harness",
+  "--json",
+  "--plan",
+  "--provider",
+  "--remove",
+  "<account>"
+ ]
 }

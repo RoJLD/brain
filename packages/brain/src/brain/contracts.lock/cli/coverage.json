@@ -1,3 +1,15 @@
 {
- "coverage": "--cwd --force --from --from-ci --json --project --python --repo --run --write -n"
+ "coverage": [
+  "--cwd",
+  "--force",
+  "--from",
+  "--from-ci",
+  "--json",
+  "--project",
+  "--python",
+  "--repo",
+  "--run",
+  "--write",
+  "-n"
+ ]
 }

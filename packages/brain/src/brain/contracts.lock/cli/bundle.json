@@ -1,5 +1,13 @@
 {
- "bundle": "",
- "bundle apply": "--no-start --project <bundles>",
- "bundle plan": "--json --project <bundles>"
+ "bundle": [],
+ "bundle apply": [
+  "--no-start",
+  "--project",
+  "<bundles>"
+ ],
+ "bundle plan": [
+  "--json",
+  "--project",
+  "<bundles>"
+ ]
 }

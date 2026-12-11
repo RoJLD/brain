@@ -1,3 +1,11 @@
 {
- "retro": "--json --no-scan --note --project --record --wave <item>"
+ "retro": [
+  "--json",
+  "--no-scan",
+  "--note",
+  "--project",
+  "--record",
+  "--wave",
+  "<item>"
+ ]
 }

@@ -1,3 +1,13 @@
 {
- "resume": "--all --budget --health --hook --notes --offline --project --scope --write"
+ "resume": [
+  "--all",
+  "--budget",
+  "--health",
+  "--hook",
+  "--notes",
+  "--offline",
+  "--project",
+  "--scope",
+  "--write"
+ ]
 }

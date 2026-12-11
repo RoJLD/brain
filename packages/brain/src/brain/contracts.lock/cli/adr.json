@@ -1,8 +1,51 @@
 {
- "adr": "",
- "adr new": "--affects --context --date --decides --decision --edges-file --file --leaves-open --migration --no-affects --project --rests-on --reverses --revisit --revisit-when --scope --target --trigger --why --why-not-script <title>",
- "adr pin": "--alias --date --holds --project --touches <id>",
- "adr revisit": "--all --json --project --today",
- "adr show": "--json --project --titles <ref>",
- "adr target": "--json --needs --project"
+ "adr": [],
+ "adr new": [
+  "--affects",
+  "--context",
+  "--date",
+  "--decides",
+  "--decision",
+  "--edges-file",
+  "--file",
+  "--leaves-open",
+  "--migration",
+  "--no-affects",
+  "--project",
+  "--rests-on",
+  "--reverses",
+  "--revisit",
+  "--revisit-when",
+  "--scope",
+  "--target",
+  "--trigger",
+  "--why",
+  "--why-not-script",
+  "<title>"
+ ],
+ "adr pin": [
+  "--alias",
+  "--date",
+  "--holds",
+  "--project",
+  "--touches",
+  "<id>"
+ ],
+ "adr revisit": [
+  "--all",
+  "--json",
+  "--project",
+  "--today"
+ ],
+ "adr show": [
+  "--json",
+  "--project",
+  "--titles",
+  "<ref>"
+ ],
+ "adr target": [
+  "--json",
+  "--needs",
+  "--project"
+ ]
 }

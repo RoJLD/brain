@@ -1,3 +1,10 @@
 {
- "classes": "--check --json --matrix --project --suggest <paths>"
+ "classes": [
+  "--check",
+  "--json",
+  "--matrix",
+  "--project",
+  "--suggest",
+  "<paths>"
+ ]
 }

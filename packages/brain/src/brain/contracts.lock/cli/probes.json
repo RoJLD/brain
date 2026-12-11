@@ -1,3 +1,8 @@
 {
- "probes": "--json --kinds --last --list"
+ "probes": [
+  "--json",
+  "--kinds",
+  "--last",
+  "--list"
+ ]
 }

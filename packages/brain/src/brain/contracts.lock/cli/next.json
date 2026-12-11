@@ -1,3 +1,7 @@
 {
- "next": "--explain --json --project"
+ "next": [
+  "--explain",
+  "--json",
+  "--project"
+ ]
 }

@@ -1,3 +1,7 @@
 {
- "item": "--json --no-git <node>"
+ "item": [
+  "--json",
+  "--no-git",
+  "<node>"
+ ]
 }

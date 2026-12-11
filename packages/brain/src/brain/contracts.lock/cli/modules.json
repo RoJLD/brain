@@ -1,3 +1,11 @@
 {
- "modules": "--check --diff --force --json --personas --project --write"
+ "modules": [
+  "--check",
+  "--diff",
+  "--force",
+  "--json",
+  "--personas",
+  "--project",
+  "--write"
+ ]
 }

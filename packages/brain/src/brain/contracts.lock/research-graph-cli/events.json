@@ -1,3 +1,9 @@
 {
- "events": "--all-types --id --json --rev --since"
+ "events": [
+  "--all-types",
+  "--id",
+  "--json",
+  "--rev",
+  "--since"
+ ]
 }

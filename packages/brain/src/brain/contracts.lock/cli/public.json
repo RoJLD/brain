@@ -1,5 +1,12 @@
 {
- "public": "",
- "public deny": "",
- "public deny render": "--apply --extend --format --json --out --project"
+ "public": [],
+ "public deny": [],
+ "public deny render": [
+  "--apply",
+  "--extend",
+  "--format",
+  "--json",
+  "--out",
+  "--project"
+ ]
 }

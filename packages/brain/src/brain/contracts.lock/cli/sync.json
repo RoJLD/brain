@@ -1,3 +1,8 @@
 {
- "sync": "--all --force --offline --project"
+ "sync": [
+  "--all",
+  "--force",
+  "--offline",
+  "--project"
+ ]
 }

@@ -1,8 +1,29 @@
 {
- "docgraph": "",
- "docgraph checks": "--json --project",
- "docgraph emit": "--out --project",
- "docgraph join": "--json --no-own --out --project",
- "docgraph pin": "--file --from --project --ref <project_name>",
- "docgraph validate": "--json --project <files>"
+ "docgraph": [],
+ "docgraph checks": [
+  "--json",
+  "--project"
+ ],
+ "docgraph emit": [
+  "--out",
+  "--project"
+ ],
+ "docgraph join": [
+  "--json",
+  "--no-own",
+  "--out",
+  "--project"
+ ],
+ "docgraph pin": [
+  "--file",
+  "--from",
+  "--project",
+  "--ref",
+  "<project_name>"
+ ],
+ "docgraph validate": [
+  "--json",
+  "--project",
+  "<files>"
+ ]
 }

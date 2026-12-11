@@ -1,3 +1,10 @@
 {
- "boundary": "--check --json --project --readiness --side --staged"
+ "boundary": [
+  "--check",
+  "--json",
+  "--project",
+  "--readiness",
+  "--side",
+  "--staged"
+ ]
 }

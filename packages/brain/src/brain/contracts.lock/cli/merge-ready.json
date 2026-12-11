@@ -1,3 +1,14 @@
 {
- "merge-ready": "--json --no-fetch --project --python --remote --repo-dir --slug --test --with <pr>"
+ "merge-ready": [
+  "--json",
+  "--no-fetch",
+  "--project",
+  "--python",
+  "--remote",
+  "--repo-dir",
+  "--slug",
+  "--test",
+  "--with",
+  "<pr>"
+ ]
 }

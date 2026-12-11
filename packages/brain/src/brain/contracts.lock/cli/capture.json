@@ -1,3 +1,6 @@
 {
- "capture": "<event> <family>"
+ "capture": [
+  "<event>",
+  "<family>"
+ ]
 }

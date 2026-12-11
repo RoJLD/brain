@@ -1,3 +1,22 @@
 {
- "init": "--apply --catalogue --examples --interactive --kind --name --owner --preset --project --public --stage --template --tenant --tier --with --without -i <dir>"
+ "init": [
+  "--apply",
+  "--catalogue",
+  "--examples",
+  "--interactive",
+  "--kind",
+  "--name",
+  "--owner",
+  "--preset",
+  "--project",
+  "--public",
+  "--stage",
+  "--template",
+  "--tenant",
+  "--tier",
+  "--with",
+  "--without",
+  "-i",
+  "<dir>"
+ ]
 }

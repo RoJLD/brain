@@ -1,3 +1,11 @@
 {
- "reference": "--asof --force --out --project --public --repo --write"
+ "reference": [
+  "--asof",
+  "--force",
+  "--out",
+  "--project",
+  "--public",
+  "--repo",
+  "--write"
+ ]
 }

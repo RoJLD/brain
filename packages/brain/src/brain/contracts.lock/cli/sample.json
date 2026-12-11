@@ -1,3 +1,9 @@
 {
- "sample": "--every --for --json --out --read"
+ "sample": [
+  "--every",
+  "--for",
+  "--json",
+  "--out",
+  "--read"
+ ]
 }

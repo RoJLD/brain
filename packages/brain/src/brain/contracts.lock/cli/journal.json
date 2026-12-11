@@ -1,5 +1,17 @@
 {
- "journal": "",
- "journal add": "--date --file --project --title <lines>",
- "journal last": "--file --json --project --titles <n>"
+ "journal": [],
+ "journal add": [
+  "--date",
+  "--file",
+  "--project",
+  "--title",
+  "<lines>"
+ ],
+ "journal last": [
+  "--file",
+  "--json",
+  "--project",
+  "--titles",
+  "<n>"
+ ]
 }

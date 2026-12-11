@@ -1,3 +1,13 @@
 {
- "render": "--check --force --home --json --out --project --repo --target --write"
+ "render": [
+  "--check",
+  "--force",
+  "--home",
+  "--json",
+  "--out",
+  "--project",
+  "--repo",
+  "--target",
+  "--write"
+ ]
 }

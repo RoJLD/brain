@@ -1,3 +1,14 @@
 {
- "close": "--journal-title --json --no-tidy --outcome --pr --project --repo --repo-dir --write <id>"
+ "close": [
+  "--journal-title",
+  "--json",
+  "--no-tidy",
+  "--outcome",
+  "--pr",
+  "--project",
+  "--repo",
+  "--repo-dir",
+  "--write",
+  "<id>"
+ ]
 }

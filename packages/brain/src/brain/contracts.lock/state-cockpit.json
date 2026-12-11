@@ -3,7 +3,7 @@
  "schema": "",
  "surface": {
   "path": "tui.json",
-  "reads": ""
+  "reads": []
  },
  "v": 1,
  "where": "$BRAIN_HOME/tui.json"

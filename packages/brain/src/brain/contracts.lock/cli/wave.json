@@ -1,13 +1,82 @@
 {
- "wave": "",
- "wave add": "--parent --project --title --week <version>",
- "wave check": "--project --tag <version>",
- "wave close": "--carry-to --drop --project --write <version>",
- "wave close-merged": "--json --project --repo --repo-dir --since --until --write <version>",
- "wave import": "--from --project --write",
- "wave placements": "--all --json --project <ids>",
- "wave plan": "--at-once --hot --include-merged --json --no-merged --project --workers <version>",
- "wave propose": "--against --all --at-once --from --items --json --no-merged --points --project --waves",
- "wave rename": "--project --write <new> <wave>",
- "wave retro": "--all --json --project --repo --repo-dir --seen --since --until <wave>"
+ "wave": [],
+ "wave add": [
+  "--parent",
+  "--project",
+  "--title",
+  "--week",
+  "<version>"
+ ],
+ "wave check": [
+  "--project",
+  "--tag",
+  "<version>"
+ ],
+ "wave close": [
+  "--carry-to",
+  "--drop",
+  "--project",
+  "--write",
+  "<version>"
+ ],
+ "wave close-merged": [
+  "--json",
+  "--project",
+  "--repo",
+  "--repo-dir",
+  "--since",
+  "--until",
+  "--write",
+  "<version>"
+ ],
+ "wave import": [
+  "--from",
+  "--project",
+  "--write"
+ ],
+ "wave placements": [
+  "--all",
+  "--json",
+  "--project",
+  "<ids>"
+ ],
+ "wave plan": [
+  "--at-once",
+  "--hot",
+  "--include-merged",
+  "--json",
+  "--no-merged",
+  "--project",
+  "--workers",
+  "<version>"
+ ],
+ "wave propose": [
+  "--against",
+  "--all",
+  "--at-once",
+  "--from",
+  "--items",
+  "--json",
+  "--no-merged",
+  "--points",
+  "--project",
+  "--waves"
+ ],
+ "wave rename": [
+  "--project",
+  "--write",
+  "<new>",
+  "<wave>"
+ ],
+ "wave retro": [
+  "--all",
+  "--json",
+  "--project",
+  "--repo",
+  "--repo-dir",
+  "--seen",
+  "--since",
+  "--until",
+  "<wave>"
+ ]
 }

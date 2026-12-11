@@ -1,7 +1,28 @@
 {
- "doctor": "--json --quick",
- "doctor list": "--json --project",
- "doctor render": "--project --with --without <base>",
- "doctor set": "--apply --project --with --without <base>",
- "doctor show": "--json --project <name>"
+ "doctor": [
+  "--json",
+  "--quick"
+ ],
+ "doctor list": [
+  "--json",
+  "--project"
+ ],
+ "doctor render": [
+  "--project",
+  "--with",
+  "--without",
+  "<base>"
+ ],
+ "doctor set": [
+  "--apply",
+  "--project",
+  "--with",
+  "--without",
+  "<base>"
+ ],
+ "doctor show": [
+  "--json",
+  "--project",
+  "<name>"
+ ]
 }

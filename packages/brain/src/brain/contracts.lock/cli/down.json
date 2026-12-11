@@ -1,3 +1,6 @@
 {
- "down": "--project <stacks>"
+ "down": [
+  "--project",
+  "<stacks>"
+ ]
 }

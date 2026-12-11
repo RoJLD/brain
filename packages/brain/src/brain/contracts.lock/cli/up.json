@@ -1,3 +1,7 @@
 {
- "up": "--force --project <stacks>"
+ "up": [
+  "--force",
+  "--project",
+  "<stacks>"
+ ]
 }

@@ -1,3 +1,5 @@
 {
- "decisions": "<node>"
+ "decisions": [
+  "<node>"
+ ]
 }

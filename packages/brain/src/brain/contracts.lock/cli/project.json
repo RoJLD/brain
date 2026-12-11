@@ -1,5 +1,38 @@
 {
- "project": "",
- "project add": "--apply --dir --existing --floor --interactive --kind --no-notes --parent --profile --project --read --stage --store --team --template --title -i <name>",
- "project new": "--apply --floor --kind --lang --name --owner --personal-data --project --residency --stage --template --tool <dir>"
+ "project": [],
+ "project add": [
+  "--apply",
+  "--dir",
+  "--existing",
+  "--floor",
+  "--interactive",
+  "--kind",
+  "--no-notes",
+  "--parent",
+  "--profile",
+  "--project",
+  "--read",
+  "--stage",
+  "--store",
+  "--team",
+  "--template",
+  "--title",
+  "-i",
+  "<name>"
+ ],
+ "project new": [
+  "--apply",
+  "--floor",
+  "--kind",
+  "--lang",
+  "--name",
+  "--owner",
+  "--personal-data",
+  "--project",
+  "--residency",
+  "--stage",
+  "--template",
+  "--tool",
+  "<dir>"
+ ]
 }

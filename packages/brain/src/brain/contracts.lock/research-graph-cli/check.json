@@ -1,3 +1,5 @@
 {
- "check": "--repo-path"
+ "check": [
+  "--repo-path"
+ ]
 }

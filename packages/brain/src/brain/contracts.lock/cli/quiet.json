@@ -1,3 +1,7 @@
 {
- "quiet": "--dry-run --for --off"
+ "quiet": [
+  "--dry-run",
+  "--for",
+  "--off"
+ ]
 }

@@ -1,6 +1,25 @@
 {
- "notify": "",
- "notify send": "--channel --dry-run --force --json --key --level --link --project --source --title <message>",
- "notify setup": "--find-chat --project <target>",
- "notify status": "--all --project"
+ "notify": [],
+ "notify send": [
+  "--channel",
+  "--dry-run",
+  "--force",
+  "--json",
+  "--key",
+  "--level",
+  "--link",
+  "--project",
+  "--source",
+  "--title",
+  "<message>"
+ ],
+ "notify setup": [
+  "--find-chat",
+  "--project",
+  "<target>"
+ ],
+ "notify status": [
+  "--all",
+  "--project"
+ ]
 }

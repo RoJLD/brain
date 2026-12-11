@@ -1,3 +1,5 @@
 {
- "impact": "<node>"
+ "impact": [
+  "<node>"
+ ]
 }

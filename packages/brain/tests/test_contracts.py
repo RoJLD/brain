@@ -185,17 +185,17 @@ def test_the_migration_reads_the_single_file_lock_at_ref(make_repo, capsys):
     _queue_schema(repo, QS)
     old_q = {"kind": "output", "where": "w", "v": 1, "schema": "schemas/queue.schema.json",
              "digest": contracts.digest(contracts._prose_free(QS))}
-    old_cli = {"kind": "interface", "where": "w", "v": None, "schema": "", "digest": "a digest of the raw lists",
-               "surface": {"q": "--json"}}
+    old_cli = {"kind": "interface", "where": "w", "v": None, "schema": "", "digest": contracts.digest({"q": ["--json"]}),
+               "surface": {"q": "--json"}}   # v1 digested the surface as the code gave it, and showed it as a line
     _write_legacy(repo, {"v": 1, "contracts": {"queue": old_q, "cli": old_cli}})
     make_repo.commit(repo, msg="lock v1")
     (repo / contracts.LEGACY_PATH).unlink()
     _write_lock(repo, _lock(queue=_row("output", 1, "schemas/queue.schema.json"),
-                            cli=_row(surface={"q": "--json"}, split=True)))
+                            cli=_row(surface={"q": ["--json"]}, split=True)))
     rc = cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)])
     assert rc == 0 and "0 changed" in capsys.readouterr().out
     _write_lock(repo, _lock(queue=_row("output", 1, "schemas/queue.schema.json"),
-                            cli=_row(surface={"q": "--json --all"}, split=True)))
+                            cli=_row(surface={"q": ["--json", "--all"]}, split=True)))
     assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)]) == 1
     assert "changed 'q': --json -> --json --all" in capsys.readouterr().out
 
@@ -306,3 +306,16 @@ def test_research_graph_cli_and_its_layers_are_contracts():
     assert argparse.ArgumentParser.parse_args.__name__ == "parse_args"   # put back after the capture
     layers = contracts.graph_layers()
     assert layers["decisions"].startswith("v2 ") and set(layers) >= {"work", "decisions"}
+
+
+def test_a_surface_is_digested_as_it_is_never_as_shown():
+    """A list item that holds a space is no other surface than two items (review of wi-brain-engine-hot-files): the
+    digest is the surface's own, so the check sees the change."""
+    a = _row("format", 1, surface={"sections": ["not done", "x"]})
+    b = _row("format", 1, surface={"sections": ["not", "done", "x"]})
+    assert contracts.shown(a["surface"]) == contracts.shown(b["surface"])
+    files = contracts.files(_lock(leftovers=b))
+    lock = contracts.read_tree(list(files), files.get, lambda s: None)
+    [c] = contracts.check(_lock(leftovers=a), lock, "")
+    assert (c.id, c.change) == ("leftovers", "changed")
+    assert json.loads(files["leftovers.json"])["surface"] == {"sections": ["not", "done", "x"]}

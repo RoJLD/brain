@@ -1,15 +1,61 @@
 {
- "vault": "",
- "vault canary": "--due --project",
- "vault device": "",
- "vault device forget-previous": "--project",
- "vault device init": "--adapter --name --project --rotate",
- "vault drill": "--identity --project <recipient>",
- "vault open": "--identity --out --project <file>",
- "vault recipient": "",
- "vault recipient add": "--age --gpg --host --kind --project --replace --write <name>",
- "vault recipient remove": "--project --write <name>",
- "vault reseal": "--apply --identity --project <stores>",
- "vault seal": "--adapter --out --project <paths> <store>",
- "vault status": "--json --project"
+ "vault": [],
+ "vault canary": [
+  "--due",
+  "--project"
+ ],
+ "vault device": [],
+ "vault device forget-previous": [
+  "--project"
+ ],
+ "vault device init": [
+  "--adapter",
+  "--name",
+  "--project",
+  "--rotate"
+ ],
+ "vault drill": [
+  "--identity",
+  "--project",
+  "<recipient>"
+ ],
+ "vault open": [
+  "--identity",
+  "--out",
+  "--project",
+  "<file>"
+ ],
+ "vault recipient": [],
+ "vault recipient add": [
+  "--age",
+  "--gpg",
+  "--host",
+  "--kind",
+  "--project",
+  "--replace",
+  "--write",
+  "<name>"
+ ],
+ "vault recipient remove": [
+  "--project",
+  "--write",
+  "<name>"
+ ],
+ "vault reseal": [
+  "--apply",
+  "--identity",
+  "--project",
+  "<stores>"
+ ],
+ "vault seal": [
+  "--adapter",
+  "--out",
+  "--project",
+  "<paths>",
+  "<store>"
+ ],
+ "vault status": [
+  "--json",
+  "--project"
+ ]
 }

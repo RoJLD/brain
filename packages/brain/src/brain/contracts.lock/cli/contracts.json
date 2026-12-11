@@ -1,4 +1,13 @@
 {
- "contracts": "--json --write",
- "contracts check": "--against --json --pr-body --project --repo-dir"
+ "contracts": [
+  "--json",
+  "--write"
+ ],
+ "contracts check": [
+  "--against",
+  "--json",
+  "--pr-body",
+  "--project",
+  "--repo-dir"
+ ]
 }

@@ -1,3 +1,9 @@
 {
- "serve": "--host --parent-pid --port --project --watch"
+ "serve": [
+  "--host",
+  "--parent-pid",
+  "--port",
+  "--project",
+  "--watch"
+ ]
 }

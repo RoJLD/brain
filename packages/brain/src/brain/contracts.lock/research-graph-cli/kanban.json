@@ -1,3 +1,6 @@
 {
- "kanban": "--out --write"
+ "kanban": [
+  "--out",
+  "--write"
+ ]
 }
