@@ -1273,8 +1273,9 @@ HELP = {
                        "stale in yellow, an error in red, a state this cockpit does not know as it is, uncoloured. "
                        "Read by: the engine's commands that read it (brain context and the code-question packet "
                        "join them when they ship). Enter: its counts, freshness, the commands that write and "
-                       "regenerate it, and every reader. / filters the rows; searching inside the graphs' nodes "
-                       "arrives with brain graphs search (wi-brain-graphs-search, PREM-8).",
+                       "regenerate it, and every reader. / filters the rows; n (or Enter in the search) searches "
+                       "inside the graphs' nodes: ids, types, titles and props' text, ranked by bm25, the hits in a "
+                       "table with each one's store, snippet and open command (brain graphs search, PREM-8).",
                "from": "brain.graphs, as brain graphs --json (--all when the scope is every project, the projects "
                        "the brain only reads included): the stores' files, the registry, the code index's records "
                        "and git, read only; zero token",

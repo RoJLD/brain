@@ -59,8 +59,8 @@ STORE_IMPACT = ("research_graph impact <id>",)
 CODE_IMPACT = ("brain impact --diff",)
 
 # The engine's commands that read a catalogue layer, beside its own commands (the layer file's ``commands``). A
-# consumer that is not built yet (brain context, the code-question packet, brain graphs search) is added here
-# the day it ships: the list says what reads a layer now.
+# consumer that is not built yet (brain context, the code-question packet) is added here the day it ships: the list
+# says what reads a layer now. EVERY_LAYER: the readers of every layer of a store, its own layers and no layer too.
 READ_BY = {
     "work": ("brain next", "brain forecast", "brain tui (plan, frontier, milestones)", "brain mcp (brain_items)"),
     "decisions": ("brain adr show", "brain adr revisit", "brain mcp (brain_adr_show)"),
@@ -70,6 +70,7 @@ READ_BY = {
     "docs_tests": ("brain audit", "brain docgraph emit", "brain impact --diff"),
     "lessons": ("brain lesson", "brain retro"),
 }
+EVERY_LAYER = ("brain graphs search", "brain tui (Graphs, n)")   # brain.graphsearch: every node of every layer
 CODE_QUERY = {"gitnexus": ("brain code-map", "GitNexus's MCP query"), "cbm": ("brain impact --diff",),
               "xerj": ("brain index --backend xerj",)}
 CODE_READERS = (("code-map", "brain code-map"), ("impact", "brain impact --diff"),
@@ -215,7 +216,7 @@ def _new_layer(name: str | None, cat: dict, recorded: dict) -> dict:
             "mode": "", "generator": "", "files": [], "types": Counter(), "nodes": 0, "edges": Counter(),
             "edge_count": 0, "freshness": None, "query": list(data.get("commands") or []),
             "impact": list(STORE_IMPACT + (CODE_IMPACT if name == "code" else ())),
-            "read_by": list(READ_BY.get(name or "", ())), "_generated": set(),
+            "read_by": list(READ_BY.get(name or "", ()) + EVERY_LAYER), "_generated": set(),
             "_generator": str(data.get("generator") or "")}
 
 

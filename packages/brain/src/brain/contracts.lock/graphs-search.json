@@ -1,0 +1,46 @@
+{
+ "kind": "output",
+ "schema": "",
+ "surface": {
+  "document": [
+   "v",
+   "query",
+   "scope",
+   "engine",
+   "notice",
+   "hits",
+   "stores",
+   "skipped"
+  ],
+  "engines": [
+   "fts5",
+   "scan"
+  ],
+  "hit": [
+   "id",
+   "type",
+   "layer",
+   "store",
+   "project",
+   "title",
+   "snippet",
+   "score",
+   "open"
+  ],
+  "skipped": [
+   "project",
+   "store",
+   "class",
+   "why"
+  ],
+  "store": [
+   "project",
+   "store",
+   "class",
+   "nodes",
+   "rebuilt"
+  ]
+ },
+ "v": 1,
+ "where": "brain graphs search --json: the hits, the stores searched and those left out (its v)"
+}
