@@ -8,9 +8,8 @@ import re
 from pathlib import Path
 
 import pytest
-from test_guards import _needs_python, bash, pwsh
-
 from brain import cli, detail, gestures, guards, nightqueue, succession, vault
+from test_guards import _needs_python, bash, pwsh
 
 PERMISSIONS = Path(__file__).resolve().parent / "fixtures" / "permissions.yaml"  # installer declared
 DOC = Path(__file__).resolve().parents[1] / "docs" / "guards.md"

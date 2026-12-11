@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from brain import cli, config, filelock, gestures, ship
+from brain import cli, config, filelock, gestures, nightgate, ship
 from brain import nightqueue as nq
 from brain.commands import night as night_cmd
 
@@ -362,11 +362,11 @@ def test_the_context_is_the_last_api_calls():
     ({"files": [{"path": "notes/graph/x.yaml"}]}, False, ("notes/graph/*",), "notes/graph/x.yaml"),
 ])
 def test_a_one_way_door_is_held(info, lot_says, extra, hit):
-    assert any(hit in w for w in nq.one_way(info, lot_says, list(extra)))
+    assert any(hit in w for w in nightgate.one_way(info, lot_says, list(extra)))
 
 
 def test_a_plain_pr_is_no_one_way_door():
-    assert nq.one_way({"title": "Fix the ranking", "headRefName": "claude/x", "body": "plain",
+    assert nightgate.one_way({"title": "Fix the ranking", "headRefName": "claude/x", "body": "plain",
                        "files": [{"path": "src/a.py"}]}, False) == []
 
 
@@ -411,7 +411,7 @@ def test_the_night_never_runs_the_merger_over_other_queued_prs(lots):
     ship.enqueue("acme/lab", 99, "/x")
     ship.enqueue("acme/lab", 98, "/x")
     ship.update("acme/lab", 98, status="merged")
-    assert nq.OPEN_SHIP == ship.OPEN_STATES
+    assert nightgate.OPEN_SHIP == ship.OPEN_STATES
     fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "merged"})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     gates = [g for r in d["lots"] for g in r["gate"]]
