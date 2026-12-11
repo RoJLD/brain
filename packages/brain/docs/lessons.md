@@ -103,6 +103,11 @@ prevented, what to keep, a lesson for the registry or a known one seen again, wh
 `--record` writes `props.retro` on the item (`2026-11-03 friction=9 merges=11 conflicts=4 ...`) and the `--note`
 lines in `props.retro_notes`.
 
+`brain wave retro WAVE` measures the wave itself from git and the graph (rounds per PR by class, hot files, ADR
+renumbers, predicted surfaces, stale items, decisions not applied; [wave-retro.md](wave-retro.md)); a lesson whose
+`props.retro_check` names one of its thresholds is listed when that threshold is crossed, and marked seen again with
+`--seen`, once per wave.
+
 `brain retro --wave W` is the coordinator's deep retro at a wave's end or hand-over: every item of the wave, with its
 friction and signals, the totals, the items with no session yet, the retro notes recorded on them
 (`props.retro_notes`) and the lessons learned from the wave's items. A numbered wave is named `X.Y.Z` or `wave-X.Y.Z`:

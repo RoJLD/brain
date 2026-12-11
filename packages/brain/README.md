@@ -797,6 +797,15 @@ wave's first round, and that line; it counts the merged items done too (its wave
 groups), said in one line, and the ones kept open in another. Its lots leave the hot files by history aside (one
 `git log --numstat` a repo on every call: `brain wave plan` reads them).
 
+`brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
+measures a wave at its close, at zero token (`brain.waveretro`, [docs/wave-retro.md](docs/wave-retro.md)): over the
+PRs merged in its window (from the day the wave before it was reached to its own), the rounds of merging the default
+branch into each PR's branch and what each resolved (log, graph, generated, registry, doc, code), against the wave
+before; the hot files and the monolith candidates; the CHANGELOG rounds and the ADR renumbers; the predicted surfaces
+of the items delivered against the files their PRs touched; the stale startable items; the DDRs decided but not
+applied. Each threshold crossed names the lessons that watch it (`props.retro_check`); `--seen` marks them seen again,
+once per wave.
+
 `brain wave placements [ID]... [--all] [--json]` says where each open item may go among the waves, at zero token
 (`brain.placement`, [docs/placements.md](docs/placements.md)): its `props.place` when it has one (« `wave s11; after
 wi-x; with wi-y; own-lot` », format v1, authoritative), else the placement words of its free text (`props.wave_planned`,
