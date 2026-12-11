@@ -201,7 +201,7 @@ def test_delivered_by_reads_the_coderefs_first_then_the_repo_prop(fstore):
     assert features.refusal({"eng"}, "planned", "plan", "have") == "a PR of plan, the feature is delivered by eng"
     assert features.refusal({"eng"}, "have", "eng", "partial") == "partial is below its status have"
     assert features.refusal({"eng"}, "partial", "ENG", "have") == ""
-    assert features.refusal(set(), "planned", "any", "have") == ""   # no repo known: any PR, as before
+    assert features.refusal(set(), "planned", "any", "have") == "no delivering repo known (no CodeRef, no repo prop)"
     # a feature moved to eng whose old CodeRef in plan was retired: only eng delivers it
     feat = {"id": "feat-moved", "type": "Feature", "status": "have", "props": {"repo": "plan"}}
     old = {"id": "code:plan:old/frag.py", "type": "CodeRef", "status": "retired"}
@@ -220,6 +220,23 @@ def test_delivered_by_reads_the_coderefs_first_then_the_repo_prop(fstore):
     (fstore / "schema.yaml").write_text(SCHEMA.replace("Feature, ", ""), encoding="utf-8")
     assert features.delivering(fstore, {"feat-x": {"props": {"repo": "Eng"}}, "feat-y": {}}) == {
         "feat-x": {"eng"}, "feat-y": set()}
+    assert features.delivering(fstore, {"feat-y": {}}, "Lab") == {"feat-y": {"lab"}}
+
+
+def test_sync_prs_refuses_a_feature_with_no_delivering_repo_known(fstore, capsys):
+    """No CodeRef and no repo prop: no PR stamps it (a records PR could otherwise), unless the store's repo stands
+    for the missing prop, as FEATURES.md reads it."""
+    _seed(fstore)
+    features.set_feature(fstore, "feat-lab-search", ["repo="])   # no repo prop, no code
+    assert "repo" not in graph.node_index(fstore)["feat-lab-search"][1]["props"]
+    prs = {"lab": [_pr(5, "feat-lab-search: have", "2026-12-11T10:00:00Z")],
+           "plan": [_pr(9, "feat-lab-search: have", "2026-12-11T11:00:00Z")]}
+    repos = [("lab", Path("lab")), ("plan", Path("plan"))]
+    assert features.sync_prs(fstore, repos, fetch=lambda f: prs[str(f)]) == 0
+    assert graph.node_index(fstore)["feat-lab-search"][1]["status"] == "planned"
+    assert features.sync_prs(fstore, repos, fetch=lambda f: prs[str(f)], default_repo="lab") == 1
+    node = graph.node_index(fstore)["feat-lab-search"][1]
+    assert node["status"] == "have" and node["props"]["status_pr"] == "lab #5"   # never plan #9
 
 
 def test_sync_prs_takes_only_the_delivering_repos_prs_never_a_records_pr(fstore, capsys):

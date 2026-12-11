@@ -86,7 +86,8 @@ def _features_view(args, root: Path, store: Path, write: bool, repo: str = "", o
 def _features_sync(args, root: Path, store: Path) -> int:
     """brain sync's feature step: the merged PRs' statuses (unless --offline), then FEATURES.md."""
     if not getattr(args, "offline", False):
-        features.sync_prs(store, [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()])
+        features.sync_prs(store, [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()],
+                          default_repo=_root_repo(args, root))
     return _features_view(args, root, store, write=True)
 
 

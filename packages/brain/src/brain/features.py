@@ -21,7 +21,8 @@ from it and are never edited:
   the store's files change: ``brain features list|search|show``;
 - the status: ``brain sync`` reads the merged PRs that name a feature with a status (``feat-brain-x: have``) and sets
   it, with the PR as evidence (``status_pr``, ``status_merged``); never a hook. Only a PR of the repo that delivers
-  the feature (the repos of its CodeRefs, else its ``repo`` prop) sets it, and never to a status below the one it has
+  the feature (the repos of its CodeRefs, else its ``repo`` prop, else the store's repo; none known, no PR) sets it,
+  and never to a status below the one it has
   (a hand change can lower it): a records PR that names an engine feature, quoting its engine PR's declaration,
   leaves it as it is (wi-brain-features-sync-status-pr-engine). A feature whose evidence is a PR of another repo,
   stamped before that rule, takes again its own repo's last PR that declares its status or a later one
@@ -617,16 +618,19 @@ def _code_repos(cids: list[str]) -> set[str]:
 def delivered_by(m: Model, fid: str) -> set[str]:
     """The repos that deliver the feature: those of the active CodeRefs it is ``implemented_by`` (lowercased; its
     retired ones when it has no active one), else its ``repo`` prop (the repo whose FEATURES.md lists it, which can be
-    the planning repo for an engine feature); empty when it has neither."""
+    the planning repo for an engine feature; the model's default repo for a feature with none); empty when it has
+    neither."""
     repos = _code_repos(m.code(fid)) or _code_repos(m.code(fid, active=False))
     return repos or ({m.repo[fid]} if m.repo.get(fid) else set())
 
 
-def delivering(store: Path, feats: dict[str, dict]) -> dict[str, set[str]]:
-    """:func:`delivered_by` for each feature of ``feats`` (id -> node); a feature the store's model does not hold (a
-    store whose schema has no Feature type, a node of a generated file) falls back to its node's ``repo`` prop."""
+def delivering(store: Path, feats: dict[str, dict], default_repo: str = "") -> dict[str, set[str]]:
+    """:func:`delivered_by` for each feature of ``feats`` (id -> node), ``default_repo`` (the repo that holds the
+    store, as FEATURES.md reads it) standing for a missing ``repo`` prop; a feature the store's model does not hold (a
+    store whose schema has no Feature type, a node of a generated file) falls back to its node's ``repo`` prop, else
+    ``default_repo``."""
     try:
-        m = load_store(store, coverage=False)
+        m = load_store(store, default_repo, coverage=False)
     except FeatureError:
         m = Model()
     out = {}
@@ -634,7 +638,7 @@ def delivering(store: Path, feats: dict[str, dict]) -> dict[str, set[str]]:
         if fid in m.features:
             out[fid] = delivered_by(m, fid)
         else:
-            own = str((node.get("props") or {}).get("repo") or "").strip().lower()
+            own = str((node.get("props") or {}).get("repo") or default_repo).strip().lower()
             out[fid] = {own} if own else set()
     return out
 
@@ -643,9 +647,11 @@ def refusal(repos: set[str], current: str, repo: str, status: str) -> str:
     """Why a merged PR of ``repo`` that declares ``status`` for a feature delivered by ``repos``
     (:func:`delivered_by`), whose status is ``current``, does not set it; '' when it does. A PR of another repo (a
     records PR naming an engine feature: a mention, not its delivery) is refused, and so is a status below
-    ``current`` (the sync never moves a status backwards; a hand change can). A feature with no repo takes a PR of
-    any repo, as before."""
-    if repos and repo.strip().lower() not in repos:
+    ``current`` (the sync never moves a status backwards; a hand change can). A feature with no delivering repo known
+    takes none: refusing is the safe side (a records PR could stamp it otherwise)."""
+    if not repos:
+        return "no delivering repo known (no CodeRef, no repo prop)"
+    if repo.strip().lower() not in repos:
         return f"a PR of {repo}, the feature is delivered by {', '.join(sorted(repos))}"
     if RANK.get(status, 0) < RANK.get(current, 0):
         return f"{status} is below its status {current}"
@@ -698,19 +704,21 @@ def _pr_events(repos: list[tuple[str, Path]], fetch, out) -> list[tuple]:
     return sorted(set(events))
 
 
-def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=None, write: bool = True) -> int:
+def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=None, write: bool = True,
+             default_repo: str = "") -> int:
     """Set each feature's status from the merged PRs that declare one for it, in merge order, after its
     ``status_merged`` (so a PR applies once and a later hand change stands); only a PR of the feature's own repo, and
     never to a lower status (:func:`refusal`). A feature whose ``status_pr`` is a PR of another repo
     (:func:`foreign_evidence`) reads its own repo's PRs from the start: the last one that declares its status or a
-    later one becomes its evidence, none leaves it as it is. ``write=False`` prints the plan and writes nothing;
-    returns the features changed (or that would change)."""
+    later one becomes its evidence, none leaves it as it is. ``default_repo`` (the repo that holds the store) stands
+    for a missing ``repo`` prop. ``write=False`` prints the plan and writes nothing; returns the features changed (or
+    that would change)."""
     out = out or sys.stdout
     index = graph.node_index(store, generated=False)
     feats = {nid: n for nid, (_, n) in index.items() if n.get("type") == TYPE}
     if not feats:
         return 0
-    delivers = delivering(store, feats)
+    delivers = delivering(store, feats, default_repo)
     plan: dict[str, tuple] = {}
     level = {fid: str(n.get("status") or "") for fid, n in feats.items()}   # the status as the PRs move it
     for merged, name, num, fid, status in _pr_events(repos, fetch, out):

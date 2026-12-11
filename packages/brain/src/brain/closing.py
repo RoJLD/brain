@@ -10,8 +10,8 @@ From the merged PR (``gh pr view``: its title, body, merge date, head branch and
 - the features the PR's title or body names with a status (``feat-x: have``, brain.features.named; a feature's
   ``public_id`` names it too), set as ``brain features sync-prs`` sets them: its status, ``status_pr`` and
   ``status_merged``, a PR already applied (its merge not after ``status_merged``) left out, and so is a PR of another
-  repo than the ones that deliver the feature or a status below its own (brain.features.refusal: a records PR quoting
-  an engine feature's declaration sets nothing);
+  repo than the ones that deliver the feature, a feature with no delivering repo known, or a status below its own
+  (brain.features.refusal: a records PR quoting an engine feature's declaration sets nothing), each listed as left;
 - its changelog fragment checked: a fragment the PR carries (brain.closemerged.is_fragment) named after the item
   (``<item>.md``, ``<item>-<section>.md``); none is said, never refused;
 - the milestones it moves checked: each milestone the item is ``part_of`` with no open member left is listed with its
@@ -160,13 +160,14 @@ def read_pr(repo: str, repo_dir: Path, number: int, fetch=None) -> PR:
 
 def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str = "",
          do_tidy: bool = True, lifecycle=None, cat: typologies.Catalog | None = None, project: str = "",
-         root: Path | None = None, look: bool = True) -> Plan:
+         root: Path | None = None, look: bool = True, default_repo: str = "") -> Plan:
     """What ``brain close`` does for ``item`` closed by ``pr`` (merged), the graph at ``store``; ``lifecycle``, its
     project's when the store is that project's own, and ``cat`` the brain's typology catalog (config.json's ids
     too). An item that takes the owner's clause (a life item) is left open with a note: the rest (features, tidy)
     still runs. ``project`` (its name) has :func:`write` release the claim of the item (brain.claims, when claims are
     on: any seat's, taken before the merge), and the plan list it unless ``look`` is false (``--write``: one read of
-    the remote, not two)."""
+    the remote, not two). ``default_repo`` (the repo that holds the store) stands for a feature's missing ``repo``
+    prop."""
     index = graph.node_index(store, generated=False)
     node = index.get(item, (None, {}))[1] or {}
     p = Plan(item, str(node.get("status") or ""), pr, project=project, root=root)
@@ -179,7 +180,7 @@ def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str 
     p.outcome = " ".join((outcome or pr.title).split())
     closed = {**node, "status": "done", "props": {**props, "pr": p.refs, "done": f"{pr.day} {p.outcome}".strip()}}
     p.line = graph.close_line(closed if p.closes else node)
-    _features(p, index, store)
+    _features(p, index, store, default_repo)
     _fragments(p)
     _milestones(p, store)
     p.claims = _claims_plan(p, store, look)
@@ -202,9 +203,9 @@ def _problems(item: str, node: dict, pr: PR) -> list[str]:
     return out
 
 
-def _features(p: Plan, index: dict, store: Path) -> None:
+def _features(p: Plan, index: dict, store: Path, default_repo: str = "") -> None:
     feats = {nid: n for nid, (_, n) in index.items() if n.get("type") == features.TYPE}
-    delivers = features.delivering(store, feats) if feats else {}
+    delivers = features.delivering(store, feats, default_repo) if feats else {}
     alias = {str((n.get("props") or {}).get(features.PUBLIC_ID) or ""): nid for nid, n in feats.items()}
     alias.pop("", None)
     seen = set()
