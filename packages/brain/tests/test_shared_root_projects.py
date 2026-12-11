@@ -446,7 +446,8 @@ def test_a_sharers_features_read_the_roots_merged_prs(tmp_path, monkeypatch, cap
 
     def sync_prs(store_, repos, **kw):
         asked.append((store_, [(n, os.path.normcase(str(f))) for n, f in repos]))
-        return real(store_, repos, fetch=lambda folder: prs if folder == root else None)
+        assert kw == {"default_repo": "lab"}   # the root's repo stands for the feature's missing repo prop
+        return real(store_, repos, fetch=lambda folder: prs if folder == root else None, **kw)
 
     monkeypatch.setattr(features, "sync_prs", sync_prs)
     assert cli.main(["--project", "prog", "sync"]) == 0

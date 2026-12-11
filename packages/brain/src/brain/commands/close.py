@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .. import closing, config, features, graph, notes, paths, projects, typologies
-from ._common import _print_json, _project, _repos, _store
+from ._common import _print_json, _project, _repos, _root_repo, _store
 
 ORDER = 22   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 22   # its usage lines' place in brain --help's epilog
@@ -15,7 +15,9 @@ USAGE = """\
   brain close ID --pr "repo #N" [--repo NAME] [--repo-dir D] [--outcome T] [--journal-title T] [--no-tidy] [--write]
                  [--json]   an item's definition of done from its merged PR, at zero token: the item closed with the
                  PR and its merge's date (the PR's title as the outcome), the journal's line, the features its title
-                 or body names (feat-x: have) set, its changelog fragment checked, the milestones it leaves with no
+                 or body names (feat-x: have) set when the PR's repo delivers them (their CodeRefs' repos, else their
+                 repo prop) and the status is not below theirs, the others listed as "feature left: <id> (<why>)"
+                 (--json's features_left), its changelog fragment checked, the milestones it leaves with no
                  open item listed with their trigger, the item's claim released when claims are on and the item is
                  closed on origin's default branch (any seat's; one taken after the merge stays; a remote that
                  cannot be read is said, and stops nothing; --json's claims), its worktree and branch removed by
@@ -66,7 +68,8 @@ def cmd_close(args, root: Path) -> int:
         own = store.resolve() in {s.resolve() for s in projects.stores_of(project)}
         p = closing.plan(store, args.id, pr, repo_dir, outcome=args.outcome or "", do_tidy=not args.no_tidy,
                          lifecycle=project.lifecycle if own else None, cat=typologies.load(config.load(root)),
-                         project=project.name, root=root, look=not args.write)
+                         project=project.name, root=root, look=not args.write,
+                         default_repo=_root_repo(args, root))
     except (closing.CloseError, graph.GraphError, typologies.CatalogError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1

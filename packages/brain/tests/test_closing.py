@@ -163,6 +163,38 @@ def test_an_item_already_closed_keeps_its_close_and_gets_its_features(root, gh, 
     assert (root / "notes" / "journal.md").read_text("utf-8") == JOURNAL
 
 
+def test_a_records_pr_or_a_lower_status_sets_no_feature(root, gh, tmp_path, capsys):
+    """The sibling path of brain sync's rule (brain.features.refusal): a PR of another repo than the feature's sets
+    nothing, nor a status below the feature's own."""
+    gh["pr"] = _pr(body="feat-close: have\nfeat-applied: partial\n", mergedAt="2030-03-01T00:00:00Z")
+    args = ["--root", str(root), "close", "wi-close", "--pr", "planning #9", "--repo-dir", str(tmp_path), "--no-tidy"]
+    assert cli.main(args + ["--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["features"] == []
+    assert got["features_left"] == [
+        {"id": "feat-close", "why": "a PR of planning, the feature is delivered by engine"},
+        {"id": "feat-applied", "why": "a PR of planning, the feature is delivered by engine"}]
+    gh["pr"] = _pr(body="feat-applied: partial\n", mergedAt="2030-03-01T00:00:00Z")
+    assert cli.main(_base(root, tmp_path, "--write")) == 0
+    assert "feature left: feat-applied (partial is below its status have)" in capsys.readouterr().out
+    assert _nodes(root, "features.yaml")["feat-applied"]["status"] == "have"
+
+
+def test_a_feature_with_no_delivering_repo_known_is_left(root, gh, tmp_path, capsys):
+    """No CodeRef and no repo prop: brain close sets nothing; the store's repo stands for the missing prop."""
+    path = root / "notes" / "graph" / "nodes" / "features.yaml"
+    path.write_text(FEATURES.replace("props: {domain: workflow, repo: engine}}", "props: {domain: workflow}}"),
+                    encoding="utf-8")
+    got = closing.plan(root / "notes" / "graph", "wi-close", closing.read_pr("engine", tmp_path, 7), None,
+                       do_tidy=False)
+    assert ("feat-close", "no delivering repo known (no CodeRef, no repo prop)") in got.features_left
+    got = closing.plan(root / "notes" / "graph", "wi-close", closing.read_pr("engine", tmp_path, 7), None,
+                       do_tidy=False, default_repo="engine")
+    assert ("feat-close", "planned", "have") in got.features
+    assert cli.main(_base(root, tmp_path)) == 0   # the command passes the root's repo (brain/), not engine
+    assert "feature left: feat-close (a PR of engine, the feature is delivered by brain)" in capsys.readouterr().out
+
+
 def test_parse_ref_reads_the_forms_of_a_pr():
     assert closing.parse_ref("engine #12") == ("engine", 12)
     assert closing.parse_ref("#12", "engine") == ("engine", 12)

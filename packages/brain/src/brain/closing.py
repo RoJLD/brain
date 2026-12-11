@@ -9,7 +9,9 @@ From the merged PR (``gh pr view``: its title, body, merge date, head branch and
 - a journal line, :func:`brain.graph.close_line`'s, at the end of today's entry (a new entry when today has none);
 - the features the PR's title or body names with a status (``feat-x: have``, brain.features.named; a feature's
   ``public_id`` names it too), set as ``brain features sync-prs`` sets them: its status, ``status_pr`` and
-  ``status_merged``, a PR already applied (its merge not after ``status_merged``) left out;
+  ``status_merged``, a PR already applied (its merge not after ``status_merged``) left out, and so is a PR of another
+  repo than the ones that deliver the feature, a feature with no delivering repo known, or a status below its own
+  (brain.features.refusal: a records PR quoting an engine feature's declaration sets nothing), each listed as left;
 - its changelog fragment checked: a fragment the PR carries (brain.closemerged.is_fragment) named after the item
   (``<item>.md``, ``<item>-<section>.md``); none is said, never refused;
 - the milestones it moves checked: each milestone the item is ``part_of`` with no open member left is listed with its
@@ -89,6 +91,7 @@ class Plan:
     features: list[tuple[str, str, str]] = field(default_factory=list)   # (feature, its status, the new one)
     features_done: list[str] = field(default_factory=list)   # named, already applied
     features_unknown: list[str] = field(default_factory=list)   # named, not a feature
+    features_left: list[tuple[str, str]] = field(default_factory=list)   # (feature, why the PR does not set it)
     fragments: list[str] = field(default_factory=list)       # the PR's fragments named after the item
     other_fragments: list[str] = field(default_factory=list)
     milestones: list[Milestone] = field(default_factory=list)
@@ -113,6 +116,7 @@ class Plan:
                 "refs": self.refs, "outcome": self.outcome, "journal": self.line,
                 "features": [{"id": f, "from": old, "to": new} for f, old, new in self.features],
                 "features_applied": self.features_done, "features_unknown": self.features_unknown,
+                "features_left": [{"id": f, "why": why} for f, why in self.features_left],
                 "fragments": self.fragments, "other_fragments": self.other_fragments,
                 "milestones": [{"id": m.id, "title": m.title, "trigger": m.trigger, "open": m.open}
                                for m in self.milestones],
@@ -156,13 +160,14 @@ def read_pr(repo: str, repo_dir: Path, number: int, fetch=None) -> PR:
 
 def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str = "",
          do_tidy: bool = True, lifecycle=None, cat: typologies.Catalog | None = None, project: str = "",
-         root: Path | None = None, look: bool = True) -> Plan:
+         root: Path | None = None, look: bool = True, default_repo: str = "") -> Plan:
     """What ``brain close`` does for ``item`` closed by ``pr`` (merged), the graph at ``store``; ``lifecycle``, its
     project's when the store is that project's own, and ``cat`` the brain's typology catalog (config.json's ids
     too). An item that takes the owner's clause (a life item) is left open with a note: the rest (features, tidy)
     still runs. ``project`` (its name) has :func:`write` release the claim of the item (brain.claims, when claims are
     on: any seat's, taken before the merge), and the plan list it unless ``look`` is false (``--write``: one read of
-    the remote, not two)."""
+    the remote, not two). ``default_repo`` (the repo that holds the store) stands for a feature's missing ``repo``
+    prop."""
     index = graph.node_index(store, generated=False)
     node = index.get(item, (None, {}))[1] or {}
     p = Plan(item, str(node.get("status") or ""), pr, project=project, root=root)
@@ -175,7 +180,7 @@ def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str 
     p.outcome = " ".join((outcome or pr.title).split())
     closed = {**node, "status": "done", "props": {**props, "pr": p.refs, "done": f"{pr.day} {p.outcome}".strip()}}
     p.line = graph.close_line(closed if p.closes else node)
-    _features(p, index)
+    _features(p, index, store, default_repo)
     _fragments(p)
     _milestones(p, store)
     p.claims = _claims_plan(p, store, look)
@@ -198,8 +203,9 @@ def _problems(item: str, node: dict, pr: PR) -> list[str]:
     return out
 
 
-def _features(p: Plan, index: dict) -> None:
+def _features(p: Plan, index: dict, store: Path, default_repo: str = "") -> None:
     feats = {nid: n for nid, (_, n) in index.items() if n.get("type") == features.TYPE}
+    delivers = features.delivering(store, feats, default_repo) if feats else {}
     alias = {str((n.get("props") or {}).get(features.PUBLIC_ID) or ""): nid for nid, n in feats.items()}
     alias.pop("", None)
     seen = set()
@@ -207,15 +213,21 @@ def _features(p: Plan, index: dict) -> None:
         fid = named if named in feats else alias.get(named, "")
         if not fid:
             p.features_unknown.append(named)
-            continue
-        if fid in seen:
-            continue
-        seen.add(fid)
-        props = feats[fid].get("props") or {}
-        if p.pr.merged_at and p.pr.merged_at <= str(props.get("status_merged") or ""):
-            p.features_done.append(fid)
-        else:
-            p.features.append((fid, str(feats[fid].get("status") or ""), status))
+        elif fid not in seen:
+            seen.add(fid)
+            _feature(p, delivers[fid], fid, feats[fid], status)
+
+
+def _feature(p: Plan, repos: set[str], fid: str, node: dict, status: str) -> None:
+    """The feature named by the PR with ``status``: already applied, left (brain.features.refusal: another repo's PR,
+    a lower status) or to set."""
+    current = str(node.get("status") or "")
+    if features.applied(repos, node, p.pr.merged_at):
+        p.features_done.append(fid)
+    elif why := features.refusal(repos, current, p.pr.repo, status):
+        p.features_left.append((fid, why))
+    else:
+        p.features.append((fid, current, status))
 
 
 def _fragments(p: Plan) -> None:
@@ -364,6 +376,7 @@ def render(p: Plan, written: list[str] | None = None) -> list[str]:
     lines += written if written is not None else _plan_lines(p)
     lines += [f"feature already applied: {f}" for f in p.features_done]
     lines += [f"feature named, unknown: {f}" for f in p.features_unknown]
+    lines += [f"feature left: {f} ({why})" for f, why in p.features_left]
     lines.append(_fragment_line(p))
     lines += [_milestone_line(p, m) for m in p.milestones]
     lines += [p.tidy_note] if p.tidy_note else []
