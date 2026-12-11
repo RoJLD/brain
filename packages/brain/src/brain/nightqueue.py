@@ -70,16 +70,19 @@ from . import config, paths, stateio
 V = 1
 KINDS = ("lot", "coordinator")
 DEFAULTS = {"claude": "", "merge": False, "quota_stop": 85.0, "restart_at": 0.6, "max_restarts": 3,
-            "max_turns": 20, "lot_timeout_minutes": 240, "permission_mode": "", "hold": []}
+            "max_turns": 20, "lot_timeout_minutes": 240, "permission_mode": "", "hold": [], "repos": []}
+REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
 BOUNDS = {"quota_stop": (1.0, 100.0), "restart_at": (0.1, 0.95), "max_restarts": (0, 10), "max_turns": (1, 100),
           "lot_timeout_minutes": (5, 1440)}
 PERMISSION_MODES = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")
 BUDGET_MIN, BUDGET_MAX = 50_000, 1_000_000
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 PROBE_TIMEOUT = 30
-# A weekly reading older than this is no reading: nobody notes one at night, and the governor's pace runs past a
-# reading for an hour at most, so an evening's reading covers the night and a week-old one stops it (fail closed)
+# A weekly reading the night's own spend is added to may be this old (an evening's reading covers the night); without
+# a calibrated conversion the reading alone counts only within the governor's freshness window (its pace runs past a
+# reading for that long at most): past either, the quota is unknown and the night stops (fail closed)
 QUOTA_MAX_AGE = timedelta(hours=12)
+QUOTA_FRESH = timedelta(minutes=60)   # brain.governor.DEFAULTS fresh_minutes
 # A one-way door (the standing ADR's list, as files and words a PR shows): held for the owner's word in the morning
 ONE_WAY_GLOBS = ("*contracts.lock/*", "*schemas/*", "*.schema.json", "LICENSE*", "*/LICENSE*", "NOTICE*", "*/NOTICE*",
                  "*pyproject.toml", "*migrations.py")
@@ -87,7 +90,7 @@ VERSION_TITLE = re.compile(r"^\s*(release|version|bump|pin|tag)\b|\bv?\d+\.\d+\.
 VERSION_BRANCH = re.compile(r"(^|/)(release|version|bump|pin|tag)[-/]", re.I)
 DOOR_BODY = re.compile(r"^\s*(Contract:|One-way door:)", re.I | re.M)
 FILES_CUT = 100   # gh pr view --json files gives 100 files at most: a list that long may hide a one-way door
-OPEN_SHIP = ("queued", "running")   # a ship queue entry the merger would take
+OPEN_SHIP = ("queued", "running")   # a ship queue entry's status the merger would take (brain.ship.OPEN_STATES)
 
 
 class NightError(RuntimeError):
@@ -119,19 +122,77 @@ def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_tree(p)
-        out, err = p.communicate()
-        return Result(124, out or "", err or "", timed_out=True)
+        out, err = _drain(p)
+        return Result(124, out, err, timed_out=True)
+    except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
+        _kill_tree(p)
+        _drain(p)
+        raise
     return Result(p.returncode, out or "", err or "")
 
 
-def _kill_tree(p: subprocess.Popen) -> None:
+class Interrupted(BaseException):
+    """SIGTERM or SIGHUP during a night run (``brain night run --apply`` turns them into this, as Ctrl+C is a
+    KeyboardInterrupt): the running session's tree is stopped and the digest written with the stop ``crash``."""
+
+
+KILL_WAIT = 10   # seconds the pipes are read after a kill: a descendant holding them open never blocks the night
+
+
+def _drain(p: subprocess.Popen) -> tuple[str, str]:
     try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=30)
-        else:
-            os.killpg(p.pid, signal.SIGKILL)
-    except (OSError, subprocess.SubprocessError):
-        p.kill()
+        out, err = p.communicate(timeout=KILL_WAIT)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return "", ""
+    return out or "", err or ""
+
+
+def _kill_tree(p: subprocess.Popen) -> None:
+    """Stop ``p`` and every process under it: ``taskkill /T`` on Windows; elsewhere its descendants read first (Linux:
+    /proc, by parent pid, so one that moved to another process group or session is found while it is still a
+    child), then its process group and each descendant killed; ``p.kill()`` when that cannot run."""
+    if os.name == "nt":
+        try:
+            done = subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            done = None
+        if done is None or done.returncode != 0:
+            _kill(p.kill)
+        return
+    under = descendants(p.pid)
+    _kill(lambda: os.killpg(p.pid, signal.SIGKILL))
+    for pid in under:
+        _kill(lambda pid=pid: os.kill(pid, signal.SIGKILL))
+    _kill(p.kill)
+
+
+def _kill(fn) -> None:
+    try:
+        fn()
+    except (OSError, ProcessLookupError):
+        pass
+
+
+def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
+    """Every process under ``pid``, read from /proc's parent pids ([] where there is no /proc)."""
+    children: dict[int, list[int]] = {}
+    try:
+        entries = [e for e in proc.iterdir() if e.name.isdigit()]
+    except OSError:
+        return []
+    for e in entries:
+        try:
+            ppid = int((e / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        children.setdefault(ppid, []).append(int(e.name))
+    out, todo = [], [pid]
+    while todo:
+        for c in children.get(todo.pop(), []):
+            if c not in out:
+                out.append(c)
+                todo.append(c)
+    return out
 
 
 def _now() -> datetime:
@@ -156,6 +217,8 @@ def settings(cfg: config.Config | None = None) -> dict:
     out["permission_mode"] = raw.get("permission_mode") if raw.get("permission_mode") in PERMISSION_MODES else ""
     hold = raw.get("hold") if isinstance(raw.get("hold"), list) else []
     out["hold"] = [g for g in hold if isinstance(g, str) and g.strip()]
+    repos = raw.get("repos") if isinstance(raw.get("repos"), list) else []
+    out["repos"] = [r for r in repos if isinstance(r, str) and REPO_RE.match(r)]
     return out
 
 
@@ -285,18 +348,50 @@ def launcher(st: dict, runner: Runner = default_runner) -> dict:
 
 def quota_now(now: datetime | None = None) -> dict:
     """The weekly window as the usage governor reads it (brain.governor.quota_now: the newest reading in force, the
-    last forecast's percent and pace): {pct, how}; pct None when no reading of the week is in force."""
+    last forecast's percent, its pace for an hour at most): {pct, how, at, resets, usd_per_pct (the ledger's
+    calibrated conversion, None until calibrated)}; pct None when no reading of the week is in force.
+    :func:`effective_quota` judges its age and adds the night's own spend."""
     from . import governor
     now = now or _now()
     q = governor.quota_now(now, dict(governor.DEFAULTS))
     week = q["windows"].get("week")
     if not week:
         return {"pct": None, "how": "no reading of the weekly window in force (brain usage quota --observe)"}
-    at = governor._dt(week.get("at"))
-    if at is None or now - at > QUOTA_MAX_AGE:
-        return {"pct": None, "how": f"the newest weekly reading ({week.get('at')}) is older than "
-                                    f"{QUOTA_MAX_AGE.total_seconds() / 3600:g} h: note a fresh one before the night"}
-    return {"pct": week["pct"], "how": week["how"], "resets": week.get("resets"), "at": week.get("at")}
+    return {"pct": week["pct"], "how": week["how"], "resets": week.get("resets"), "at": week.get("at"),
+            "usd_per_pct": q.get("usd_per_pct")}
+
+
+def effective_quota(q: dict, spend: list, now: datetime) -> dict:
+    """The weekly percent the night stops on: the reading (``q``, :func:`quota_now`'s) plus what the night's own
+    turns cost since it, converted by the ledger's calibrated $ per % (each turn's ``total_cost_usd`` is at API
+    prices, as the conversion is), for a reading up to :data:`QUOTA_MAX_AGE` old; without a conversion, the reading
+    alone while it is fresher than the governor's window (:data:`QUOTA_FRESH`); else unknown, which stops the
+    night: a percent that cannot move with the night's spend never reaches the stop."""
+    at = _parse_iso(q.get("at"))
+    if q.get("pct") is None or at is None:
+        return {**q, "pct": None, "how": q.get("how") or "no reading time"}
+    age = now - at
+    rate = q.get("usd_per_pct")
+    spent = sum(c for t, c in spend if t >= at)
+    if isinstance(rate, (int, float)) and not isinstance(rate, bool) and rate > 0 and age <= QUOTA_MAX_AGE:
+        return {**q, "pct": round(q["pct"] + spent / rate, 1), "spent_usd": round(spent, 2),
+                "how": f"{q.get('how')} + the night's own ${spent:.2f} since the reading at ${rate:.2f}/%"}
+    if age <= QUOTA_FRESH:
+        return {**q, "spent_usd": round(spent, 2)}
+    why = "no calibrated conversion" if not rate else f"older than {QUOTA_MAX_AGE.total_seconds() / 3600:g} h"
+    return {**q, "pct": None, "how": f"the newest weekly reading ({q.get('at')}) is {int(age.total_seconds() // 60)} "
+                                     f"min old, {why}: the night's own spend cannot be added to it; note a fresh "
+                                     "reading (brain usage quota --observe)"}
+
+
+def _parse_iso(text) -> datetime | None:
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def quota_stop(st: dict, q: dict) -> str:
@@ -451,6 +546,9 @@ class LotRun:
     restarts: int = 0
     cost_usd: float = 0.0
     context: int | None = None
+    # the night's spend, shared by its lots: (when, $) per turn, which effective_quota adds to the reading
+    spend: list = field(default_factory=list, repr=False)
+    clock: Callable[[], datetime] = field(default=_now, repr=False)
     prs: list[dict] = field(default_factory=list)
     one_way_door: bool = False
     note: str = ""
@@ -483,28 +581,40 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
 
 
 def _json_result(out: str) -> dict:
-    """The JSON result ``claude -p --output-format json`` printed last; {} when there is none."""
-    lines = out.strip().splitlines()
-    try:
-        res = json.loads(lines[-1]) if lines else {}
-    except ValueError:
-        return {}
-    return res if isinstance(res, dict) else {}
+    """The JSON object a command printed: the whole output (``brain ship --json`` prints it indented, over several
+    lines), else its last line (``claude -p --output-format json`` after any other line); {} when there is none."""
+    text = out.strip()
+    for chunk in (text, text.splitlines()[-1] if text else ""):
+        try:
+            res = json.loads(chunk) if chunk else None
+        except ValueError:
+            continue
+        if isinstance(res, dict):
+            return res
+    return {}
 
 
 def _count(res: dict, run: LotRun) -> None:
-    """A turn's cost and session id added to the lot's run."""
+    """A turn's cost (the lot's, and the night's spend with its time) and session id added to the lot's run."""
     cost = res.get("total_cost_usd")
-    run.cost_usd += float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0.0
+    usd = float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0.0
+    run.cost_usd += usd
+    run.spend.append((run.clock(), usd))
     sid = str(res.get("session_id") or "")
     if sid and sid not in run.sessions:
         run.sessions.append(sid)
 
 
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
-            quota: Callable[[], dict] = quota_now, say: Callable[[str], None] = lambda _l: None) -> LotRun:
-    """Run one lot to its end (:data:`LotRun` states); the coordinator's restart at its threshold included."""
+            quota: Callable[[], dict] = quota_now, say: Callable[[str], None] = lambda _l: None,
+            spend: list | None = None, clock: Callable[[], datetime] = _now, live: dict | None = None) -> LotRun:
+    """Run one lot to its end (:data:`LotRun` states); the coordinator's restart at its threshold included. Each
+    turn's cost goes to ``spend`` (the night's), stamped by ``clock``; ``live["run"]`` is the run while it goes."""
     s = _Session(lot, st, path, out_dir, runner, say)
+    s.run.spend = spend if spend is not None else s.run.spend
+    s.run.clock = clock
+    if live is not None:
+        live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
     while argv:
         if _turn(argv, s.cwd, s.timeout, runner, s.result, s.run) is None:
@@ -592,6 +702,8 @@ class _Session:
         if not note.is_file():
             run.state, run.why = "failed", f"the hand-over note was not written at {note}"
             return []
+        if not self.absorb():   # the hand-over turn's result read too: its PRs, its note, a done or a failed
+            return []
         state, why = self.bound(quota)
         if state:
             run.state, run.why = state, why
@@ -627,12 +739,19 @@ def brain_argv(*args: str) -> list[str]:
 
 
 def gate_pr(pr: dict, lot: dict, run: LotRun, st: dict, runner: Runner = default_runner) -> dict:
-    """The night's merge gate for one PR: {repo, number, state (merged, held, failed), why}."""
+    """The night's merge gate for one PR: {repo, number, head, state (merged, held, failed), why; lot_merged and
+    doors for a PR the lot merged itself}. Only a PR the lot made (its worktree's branch and head commit) is gated;
+    a PR the lot merged itself, against its brief, is flagged with its one-way-door check (a door stops the night)."""
     out = {"repo": pr["repo"], "number": pr["number"], "state": "held", "why": ""}
     info, why = _pr_info(pr, lot, runner)
     out["head"] = str(info.get("headRefOid") or "")
-    if info.get("state") == "MERGED":
-        out.update(state="merged", why="already merged")
+    why = why or _not_the_lots(info, lot, runner)
+    if not why and info.get("state") == "MERGED":
+        doors = one_way(info, run.one_way_door, st.get("hold") or [])
+        out.update(state="merged", lot_merged=True, doors=doors,
+                   why="merged by the lot itself, against its brief" + (
+                       ": a one-way door merged without the owner's word: " + "; ".join(doors) if doors else
+                       " (no one-way door found)"))
         return out
     why = why or _not_mergeable(info, run, st)
     if why:
@@ -644,12 +763,32 @@ def gate_pr(pr: dict, lot: dict, run: LotRun, st: dict, runner: Runner = default
     return out
 
 
+def _not_the_lots(info: dict, lot: dict, runner: Runner) -> str:
+    """Why a PR the lot's result names is not the lot's ('' when it is): its branch must be the branch the lot's
+    worktree is on, and its head commit one the worktree holds."""
+    cwd = Path(lot["cwd"])
+    b = runner(["git", "-C", str(cwd), "rev-parse", "--abbrev-ref", "HEAD"], cwd, 60)
+    branch = b.out.strip() if b.rc == 0 else ""
+    head = str(info.get("headRefOid") or "")
+    if not branch or branch == "HEAD" or branch != info.get("headRefName"):
+        return (f"not the lot's: its branch {info.get('headRefName')!r} is not the branch of the lot's worktree "
+                f"({branch or 'unreadable'})")
+    c = runner(["git", "-C", str(cwd), "cat-file", "-e", f"{head}^{{commit}}"], cwd, 60) if head else None
+    if c is None or c.rc != 0:
+        return f"not the lot's: its head {head[:8] or '?'} is not in the lot's worktree"
+    return ""
+
+
 def _not_mergeable(info: dict, run: LotRun, st: dict) -> str:
-    """Why the night holds a PR whatever night.merge says ('' when it does not): unfinished (a checkpointed lot,
-    a draft, not open), a file list gh may have cut, a one-way door."""
+    """Why the night holds a PR whatever night.merge says ('' when it does not): a repo the night may not merge in
+    (night.repos: the standing authorization's), unfinished (a checkpointed lot, a draft, not open), a file list gh
+    may have cut, a one-way door."""
     doors = one_way(info, run.one_way_door, st.get("hold") or [])
     files = info.get("files") or []
-    for why, holds in (("its lot stopped checkpointed: unfinished work", run.state == "checkpoint"),
+    repo = str(info.get("repo") or "")
+    for why, holds in ((f"{repo or 'its repo'} is not one the night may merge in (night.repos)",
+                        repo not in (st.get("repos") or [])),
+                       ("its lot stopped checkpointed: unfinished work", run.state == "checkpoint"),
                        ("a draft", info.get("isDraft") is True),
                        (f"not open ({info.get('state')})", info.get("state") != "OPEN"),
                        (f"{len(files)} files: gh may have cut the list, the one-way door check cannot be trusted",
@@ -665,6 +804,8 @@ def _pr_info(pr: dict, lot: dict, runner: Runner) -> tuple[dict, str]:
     v = runner(["gh", "pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json",
                 "number,title,headRefName,headRefOid,body,files,state,isDraft"], Path(lot["cwd"]), 120)
     info = _json_result(v.out) if v.rc == 0 else {}
+    if info:
+        info["repo"] = pr["repo"]
     return (info, "") if info else ({}, f"gh pr view could not read it: {v.err.strip()[-200:] or 'exit ' + str(v.rc)}")
 
 
@@ -694,7 +835,7 @@ def _ship_others(pr: dict, runner: Runner, cwd: Path) -> str:
         return "brain ship --list could not be read"
     mine = (pr["repo"], pr["number"])
     return ", ".join(f"{e.get('repo')}#{e.get('pr')}" for e in rows if isinstance(e, dict)
-                     and e.get("state") in OPEN_SHIP and (e.get("repo"), e.get("pr")) != mine)
+                     and e.get("status") in OPEN_SHIP and (e.get("repo"), e.get("pr")) != mine)
 
 
 def _ship_outcome(rep: dict, pr: dict, r: Result) -> tuple[str, str]:
@@ -724,39 +865,64 @@ def _entry(rows, pr: dict, key: str):
 
 # --- the run, the digest --------------------------------------------------------------------------------------------
 
-def digest_file(day: str) -> Path:
-    return night_dir() / f"digest-{day}.json"
+def run_id(start: datetime) -> str:
+    """A night run's id, its start in UTC to the second (``2026-12-12T010000Z``): its digest and its runs folder are
+    named by it, so that a second run the same day overwrites nothing; ids sort as their runs started."""
+    return start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
+
+
+def digest_file(rid: str) -> Path:
+    return night_dir() / f"digest-{rid}.json"
 
 
 def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] = quota_now,
         now: Callable[[], datetime] = _now, say: Callable[[str], None] = lambda _l: None) -> dict:
     """The night: each ready lot of the queue in order, its PRs through the gate, stopped at the first failure or at
-    the quota; a lot that ran to its end taken out of the queue at once; the digest written after each lot and once
-    more at the end, whatever ends the run (an exception or a signal: its stop ``crash``, then raised again)."""
+    the quota (the reading plus the night's own spend, :func:`effective_quota`); a lot that ran to its end taken out
+    of the queue at once; the digest written after each lot and once more at the end, whatever ends the run (an
+    exception or a signal: its stop ``crash``, the lot in flight listed, then raised again)."""
     start = now()
-    day = start.strftime("%Y-%m-%d")
-    out_dir = night_dir() / "runs" / day
+    rid = run_id(start)
+    out_dir = night_dir() / "runs" / rid
     out_dir.mkdir(parents=True, exist_ok=True)
-    q = _safe(quota)
+    raw, spend = _safe(quota), []
+
+    def q() -> dict:
+        return effective_quota(raw(), spend, now())
     launch = launcher(st, runner)
     state = load_queue()
     lots = lots_of(state)
-    d = {"v": V, "started": iso(start), "ended": "", "host": _host(), "launcher": launch.get("version") or "",
-         "merge": st["merge"], "quota_start": q(), "quota_end": None, "stop": {"reason": "", "detail": ""},
-         "lots": []}
+    d = {"v": V, "run": rid, "started": iso(start), "ended": "", "host": _host(),
+         "launcher": launch.get("version") or "", "merge": st["merge"], "quota_start": q(), "quota_end": None,
+         "stop": {"reason": "", "detail": ""}, "lots": []}
     d["stop"] = _blocked(st, state, plan(st, lots, launch, d["quota_start"], start), launch, d["quota_start"])
+    live: dict = {}
     try:
         for lot in lots:
-            d["lots"].append(_one_lot(lot, d, st, launch["path"], out_dir, runner, q, say))
-            write_digest(d, day)
+            live.clear()
+            d["lots"].append(_one_lot(lot, d, st, (launch["path"], out_dir, runner, q, say, spend, now), live))
+            live.clear()
+            write_digest(d)
     except BaseException as exc:
         d["stop"] = {"reason": "crash", "detail": _clean(f"{type(exc).__name__}: {exc}")}
+        if live.get("lot"):
+            d["lots"].append(_in_flight(live, d["stop"]["detail"]))
         raise
     finally:
         d["quota_end"] = q()
         d["ended"] = iso(now())
-        write_digest(d, day)
+        write_digest(d)
     return d
+
+
+def _in_flight(live: dict, why: str) -> dict:
+    """The digest's row of the lot a crash interrupted: as far as it went (its turns, sessions, PRs, its gate so far)."""
+    lot = live["lot"]
+    rec = live.get("rec") or (live["run"].to_json() if live.get("run") else {"id": lot.get("id"),
+                                                                             "kind": lot.get("kind", "lot")})
+    state = rec.get("state")
+    return {**rec, "state": "crashed" if state in (None, "running") else state, "crashed": True,
+            "why": rec.get("why") or why}
 
 
 def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
@@ -770,21 +936,23 @@ def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
     return read
 
 
-def _one_lot(lot: dict, d: dict, st: dict, path: str, out_dir: Path, runner: Runner, quota: Callable[[], dict],
-             say: Callable[[str], None]) -> dict:
+def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
     """One lot's row of the digest: run when it may (the night's stop updated), out of the queue once it ran to its
-    end, before its PRs are gated (a lot that pushed is never run again)."""
+    end, before its PRs are gated (a lot that pushed is never run again). ``live`` holds the lot in flight for a
+    crash's row; ``ctx`` is (claude's path, the runs folder, the runner, the quota, say, the night's spend, clock)."""
+    path, out_dir, runner, quota, say, spend, clock = ctx
     rec = _lot_row(lot, d, st, quota)
     if rec is not None:
         return rec
     say(f"night: {lot['id']} starts")
-    lr = run_lot(lot, st, path, out_dir, runner, quota, say)
-    rec = lr.to_json()
+    live["lot"] = lot
+    lr = run_lot(lot, st, path, out_dir, runner, quota, say, spend=spend, clock=clock, live=live)
+    rec = live["rec"] = lr.to_json()
+    rec["gate"] = []
     if lr.state in ("done", "checkpoint"):
         _dequeue(d, {lot["id"]})
-        rec["gate"] = [gate_pr(p, lot, lr, st, runner) for p in lr.prs]
-    else:
-        rec["gate"] = []
+        for p in lr.prs:
+            rec["gate"].append(gate_pr(p, lot, lr, st, runner))
     d["stop"] = _stop_after(lot, lr, rec["gate"]) or d["stop"]
     return rec
 
@@ -830,6 +998,8 @@ def _stop_after(lot: dict, lr: LotRun, gates: list[dict]) -> dict | None:
         return {"reason": "quota", "detail": lr.why}
     if any(g["state"] == "failed" for g in gates):
         return {"reason": "failure", "detail": f"{lot['id']}: a merge failed"}
+    if any(g.get("lot_merged") and g.get("doors") for g in gates):
+        return {"reason": "failure", "detail": f"{lot['id']}: the lot merged a one-way door itself"}
     return None
 
 
@@ -854,11 +1024,17 @@ def _states(rows: list[dict], *states: str) -> list[dict]:
 
 
 def summary(d: dict) -> dict:
+    """The digest's sections: merged (by the night), merged by a lot itself (against its brief), held, the PRs of a
+    lot that failed, stopped or crashed (never gated), failed, the lots that wait (checkpointed, stopped), not run."""
     lots = d.get("lots") or []
     gates = [g for r in lots for g in r.get("gate") or []]
-    return {"merged": _states(gates, "merged"), "held": _states(gates, "held"),
-            "failed": _states(lots, "failed") + _states(gates, "failed"), "checkpoint": _states(lots, "checkpoint"),
-            "not_run": _states(lots, "not_run", "skipped")}
+    by_lot = [g for g in gates if g.get("lot_merged")]
+    ungated = [{**p, "lot": r.get("id"), "lot_state": r.get("state")} for r in lots
+               if r.get("state") in ("failed", "stopped", "crashed") and not r.get("gate") for p in r.get("prs") or []]
+    return {"merged": [g for g in _states(gates, "merged") if not g.get("lot_merged")], "lot_merged": by_lot,
+            "held": _states(gates, "held"), "ungated": ungated,
+            "failed": _states(lots, "failed", "crashed") + _states(gates, "failed"),
+            "checkpoint": _states(lots, "checkpoint", "stopped"), "not_run": _states(lots, "not_run", "skipped")}
 
 
 def _digest_head(d: dict) -> list[str]:
@@ -886,27 +1062,36 @@ def _lot_line(r: dict) -> str:
 def render_digest(d: dict) -> list[str]:
     s = summary(d)
     waiting = [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["held"]] + \
-        [f"- {r['id']} checkpointed: {r.get('why')}" for r in s["checkpoint"]]
+        [f"- {p['repo']}#{p['number']}: pushed by {p['lot']}, which {p['lot_state']}: never gated" for p in s["ungated"]] + \
+        [f"- {r['id']} {'checkpointed' if r.get('state') == 'checkpoint' else r.get('state')}: {r.get('why')}"
+         for r in s["checkpoint"]]
+    by_lot = [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["lot_merged"]]
     return [*_digest_head(d),
             f"## Merged ({len(s['merged'])})",
             *([f"- {g['repo']}#{g['number']} {g.get('head', '')[:8]}".rstrip() for g in s["merged"]] or ["- none"]),
+            *(["", f"## Merged by a lot itself, against its brief ({len(by_lot)})", *by_lot] if by_lot else []),
             "", f"## Waiting on the owner ({len(waiting)})", *(waiting or ["- none"]),
             "", f"## Failed ({len(s['failed'])})",
             *([f"- {_pr_name(x)}: {x.get('why')}" for x in s["failed"]] or ["- none"]),
             "", "## Lots", *[_lot_line(r) for r in d.get("lots") or []]]
 
 
-def write_digest(d: dict, day: str) -> Path:
-    f = digest_file(day)
+def write_digest(d: dict) -> Path:
+    """The digest of run ``d["run"]``, JSON and Markdown, every string of it through brain.secretscan first (a line
+    a secret pattern matches is dropped: a session's error or a model's note may echo one)."""
+    from . import secretscan
+    clean, _n = secretscan.clean(d)
+    f = digest_file(str(d.get("run") or run_id(_now())))
     f.parent.mkdir(parents=True, exist_ok=True)
-    stateio.write_atomic(f, json.dumps(d, indent=1, ensure_ascii=False) + "\n")
-    stateio.write_atomic(f.with_suffix(".md"), "\n".join(render_digest(d)) + "\n")
+    stateio.write_atomic(f, json.dumps(clean, indent=1, ensure_ascii=False) + "\n")
+    stateio.write_atomic(f.with_suffix(".md"), "\n".join(render_digest(clean)) + "\n")
     return f
 
 
 def latest_digest(day: str = "") -> tuple[Path | None, dict]:
-    """The digest of ``day`` (YYYY-MM-DD), else the newest; (None, {}) when there is none."""
-    files = [digest_file(day)] if day else sorted(night_dir().glob("digest-*.json"))
+    """The newest digest of ``day`` (YYYY-MM-DD: the runs that started that UTC day), else the newest of all; (None,
+    {}) when there is none."""
+    files = sorted(night_dir().glob(f"digest-{day}*.json" if day else "digest-*.json"))
     f = files[-1] if files and files[-1].is_file() else None
     if not f:
         return None, {}
@@ -918,8 +1103,12 @@ def latest_digest(day: str = "") -> tuple[Path | None, dict]:
 
 
 def refused(env=None) -> str:
-    """Why ``run --apply`` does not run here ('' when it does): a Claude Code session's shell (brain.gestures)."""
+    """Why ``run --apply`` does not run here ('' when it does): any agent session marker (brain.gestures.MARKER_NAMES:
+    CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, BRAIN_AGENT_SESSION, the variables Claude Code sets for each session), set
+    even empty, so that clearing one is not enough; the second layer behind the owner guard's refusal of the
+    gesture."""
     from . import gestures
-    var = gestures.lock_marker(os.environ if env is None else env)
+    env = os.environ if env is None else env
+    var = next((v for v in gestures.MARKER_NAMES if v in env), "")
     return (f"the night run is the owner's gesture or their scheduled task's, never a Claude Code session's "
             f"({var} is set): brain night plan says what it would do") if var else ""

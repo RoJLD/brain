@@ -84,6 +84,8 @@ GESTURES: tuple[Gesture, ...] = (
             "Remote Control", loose=True),
     Gesture(("schedule", "install"), "scheduled", "it creates, changes or removes scheduled tasks",
             flags=("--apply",), cli="gate"),
+    Gesture(("night", "run"), "arming", "it starts unattended sessions that spend the plan's quota and may merge "
+            "their PRs (the night queue)", flags=("--apply",)),
     Gesture(("ipc", "otel-headers"), "keys", "it prints the machine's token (Claude Code's otelHeadersHelper runs "
             "it)", loose=True, cli="none"),
     Gesture(("vault", "open"), "keys", "it decrypts a sealed store with a key", decrypts=True),

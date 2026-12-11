@@ -66,7 +66,9 @@ def _remove(args) -> int:
 def _plan(args) -> int:
     from .. import nightqueue as nq
     st = nq.settings()
-    p = nq.plan(st, nq.lots_of(nq.load_queue(aside=False)), nq.launcher(st), nq.quota_now())
+    now = nq._now()
+    p = nq.plan(st, nq.lots_of(nq.load_queue(aside=False)), nq.launcher(st),
+                nq.effective_quota(nq.quota_now(now), [], now))
     print(json.dumps(p, indent=1, ensure_ascii=False) if args.json else "\n".join(nq.render_plan(p)))
     return 0 if p["ok"] else 1
 
@@ -82,13 +84,50 @@ def _run(args) -> int:
     st = nq.settings()
     say = (lambda line: print(line, file=sys.stderr, flush=True)) if args.json else (lambda line: print(line,
                                                                                                          flush=True))
+    old = _trap_signals(nq.Interrupted)
     try:
         with filelock.Lock("night", ttl=3600, what="the night run") as _lock:
-            d = nq.run(st, say=say)
+            d = nq.run(st, say=say)   # on an interrupt: the session's tree stopped, the crash digest written, then
+            # the lock released by the with, in that order
     except filelock.Held as exc:
         return _err(args, f"another night run holds the lock: {filelock.describe(exc.holder)}", 1)
+    except (KeyboardInterrupt, nq.Interrupted) as exc:
+        return _err(args, f"interrupted ({type(exc).__name__}): the running session stopped, the digest written "
+                          "with the stop crash", 130)
+    finally:
+        _restore_signals(old)
     print(json.dumps(d, indent=1, ensure_ascii=False) if args.json else "\n".join(nq.render_digest(d)))
     return 1 if (d.get("stop") or {}).get("reason") in ("failure", "blocked") else 0
+
+
+SIGNALS = ("SIGTERM", "SIGHUP", "SIGBREAK")   # those a scheduler or a closed terminal sends; Ctrl+C is SIGINT's own
+
+
+def _trap_signals(exc_type) -> dict:
+    """SIGTERM, SIGHUP (and Windows' SIGBREAK) raise ``exc_type`` in the run, as Ctrl+C raises KeyboardInterrupt;
+    the handlers they had, to restore."""
+    import signal
+
+    def raise_it(signum, _frame):
+        raise exc_type(signal.Signals(signum).name)
+    old = {}
+    for name in SIGNALS:
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            try:
+                old[sig] = signal.signal(sig, raise_it)
+            except (OSError, ValueError):   # not the main thread, or a signal this system does not let one catch
+                pass
+    return old
+
+
+def _restore_signals(old: dict) -> None:
+    import signal
+    for sig, handler in old.items():
+        try:
+            signal.signal(sig, handler)
+        except (OSError, ValueError, TypeError):
+            pass
 
 
 def _digest(args) -> int:

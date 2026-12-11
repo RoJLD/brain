@@ -561,6 +561,7 @@
         "max_turns": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many turns a lot's sessions may take in one night (default 20)."},
         "lot_timeout_minutes": {"type": "integer", "minimum": 5, "maximum": 1440, "description": "The bound of one headless turn, and of the merger's run for a lot's PRs (default 240)."},
         "permission_mode": {"enum": ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"], "description": "The sessions' --permission-mode. Default none: the CLI's settings decide; a permission prompt is always denied (--permission-prompts none: nobody answers at night)."},
+        "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "description": "The GitHub repos (OWNER/NAME) whose PRs the night may merge, those the owner's standing merge authorization covers without conditions the night cannot check (a UI checked in a browser, a suite under another shell): a PR of any other repo is held for the morning. Default none: nothing is merged, night.merge on or off."},
         "hold": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "More file globs (fnmatch, on the PR's paths) that hold a PR for the morning as a one-way door, beside the engine's own (a contract lock, a schema, a licence, pyproject.toml, migrations.py)."}
       }
     }

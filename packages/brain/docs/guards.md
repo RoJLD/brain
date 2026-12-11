@@ -34,6 +34,7 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain usage allow` | override | refuses | refuses (strict) |
 | `brain handover root` | override | refuses, whatever runs it | refuses (its own check) |
 | `brain schedule install --apply` | scheduled | refuses, queued for the owner | refuses (strict) |
+| `brain night run --apply` | arming | refuses | refuses (its own check: any agent session marker, set even empty) |
 | `brain ipc otel-headers` | keys | refuses, whatever runs it, queued | runs: Claude Code's `otelHeadersHelper` calls it |
 | `brain vault open` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault drill` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
