@@ -1,7 +1,7 @@
 """The engine's changelog fragments checked against the records' ADR titles (wi-brain-fragment-adr-title-lint).
 
-A fragment (``packages/brain/changes/<item>.md``, ``changes/<item>.md``: installer/changelog.py) tends to restate its
-item's decision, and so to repeat the ADR's title. ``brain check --public`` refuses such a line in the public repo
+An entry under ``packages/brain/changes/`` or ``changes/`` (installer/changelog.py) often says again what its item
+decided, in the very words of the decision's heading. ``brain check --public`` refuses such a line in the public repo
 (brain.privateids), but only once the ADR is in the records store it reads: the records PR, opened in a worktree of
 the records repo, merges after the engine PR, and then engine main fails the public check and the push guard refuses
 every push until a PR rewords the fragment. This check refuses the line first, with the public check's own matcher
