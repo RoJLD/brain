@@ -28,26 +28,42 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import contextlib
+import importlib
 import os
 import sys
 
-from . import __version__, config, faults, gestures, nowindow, paths, plugins, projectids, projects, selftime, shutdown
+from . import __version__, nowindow, plugins
 from .commands import _registry as registry
-from .commands._common import root_of
 
-# brain.cli stays the facade of the commands (brain.commands): the names its callers and tests reach through it
-from . import features, graph, links  # noqa: F401
-from .commands._stores import (_bundle_problems, _bundles_check, _check_session_ids, _check_store,  # noqa: F401
-                               _merge_marks, _sync_store, check_registry)
+# What brain --version and a command's start import is kept to the few modules above (wi-brain-cli-lazy-imports,
+# docs/performance.md): the others are imported in the function that needs them, and a command line loads its own
+# command module alone (_modules). tests/test_perf_imports.py fails when a heavy module comes back.
+
+# brain.cli stays the facade of the commands (brain.commands): the names its callers and tests reach through it,
+# imported when first reached (__getattr__)
+_FACADE_MODULES = ("features", "graph", "links")
+_FACADE_STORES = ("_bundle_problems", "_bundles_check", "_check_session_ids", "_check_store", "_merge_marks",
+                  "_sync_store", "check_registry")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def __getattr__(name: str):
+    if name in _FACADE_MODULES:
+        return importlib.import_module(f"{__package__}.{name}")
+    if name in _FACADE_STORES:
+        return getattr(importlib.import_module(f"{__package__}.commands._stores"), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def build_parser(argv: list[str] | None = None) -> argparse.ArgumentParser:
+    """brain's parser: every command's, or with ``argv`` the parsers that command line needs (:func:`_modules`)."""
+    mods = registry.load() if argv is None else _modules(argv)
     # the help names the owner by their display name (identity.display_name) and --by defaults to their id
-    # (identity.owner): a record never changes for display
-    ctx = _context()
+    # (identity.owner): a record never changes for display; a bare --version names no one, so reads no config
+    ctx = _context() if mods else registry.Context("", "")
     # the docstring holds the first line and the closing paragraph; each command module's USAGE goes between them
     doc = __doc__.split("\n")
-    usage_ = "\n".join(doc[:2] + registry.usage() + [""] + doc[2:]).replace("{owner}", ctx.who).split("\n")
+    usage_ = "\n".join(doc[:2] + registry.usage(mods) + [""] + doc[2:]).replace("{owner}", ctx.who).split("\n")
     p = argparse.ArgumentParser(prog="brain", description=usage_[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter, epilog="\n".join(usage_[2:-2]))
     p.add_argument("--version", action="version", version=f"brain {__version__}")
@@ -55,9 +71,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project", help="a project of the registry (projects.yaml): brain, demo...")
     p.add_argument("--store", help="graph store (default: the project's first store, <root>/notes/graph)")
     sub = p.add_subparsers(dest="cmd", required=True)
-    registry.register_all(sub, ctx)   # every command, in ORDER: a new command is a new module of brain.commands
-    _project_after(p, registry.no_project())
+    registry.register_all(sub, ctx, mods)   # in ORDER: a new command is a new module of brain.commands
+    _project_after(p, registry.no_project(mods))
     return p
+
+
+def _modules(argv: list[str]) -> tuple:
+    """The command modules ``brain ARGV`` needs (wi-brain-cli-lazy-imports): its command word's module alone when a
+    module has that name (``brain item show X``, ``brain item --help``); none for brain --version without a command
+    word or a help; every one otherwise: brain --help (its epilog lists every command), an alias, a project's plugin
+    (brain.plugins tells it from a command by the full list), a typo (argparse's error names every choice)."""
+    parts = plugins.split(argv)
+    if parts is None:
+        return () if "--version" in argv and not _asks_help(argv) else registry.load()
+    before, word, _after = parts
+    # a bare '-' before the word is argparse's command word, not an option as split reads it
+    mod = None if _asks_help(before) or "-" in before else registry.module_of(word)
+    return (mod,) if mod is not None else registry.load()
+
+
+def _asks_help(words: list[str]) -> bool:
+    """Whether ``words`` hold -h or --help, or an abbreviation of it argparse accepts (--he)."""
+    return any(w == "-h" or (w.startswith("--") and len(w) > 2 and "--help".startswith(w)) for w in words)
 
 
 def _project_after(parser: argparse.ArgumentParser, skip: set[str]) -> None:
@@ -99,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         _utf8(stream)
     real_run = argv is None
     argv = list(sys.argv[1:] if argv is None else argv)
-    parser = build_parser()
+    parser = build_parser(argv)   # the parsers this command line needs alone: brain --version reads no command module
     commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
     code = _plugged(argv, commands)   # brain <project> ...: its plugin's subcommands (brain.plugins)
     if code is not None:
@@ -113,9 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     if why:
         print(f"brain: {why}", file=sys.stderr)
         return 2
+    from . import selftime, shutdown
     try:
         # a signal stops the command once its current write is whole, its locks released (brain.shutdown)
-        with shutdown.graceful(), selftime.run(selftime.command_task(args)):  # the exec event; an error event too
+        with shutdown.graceful(), selftime.run(selftime.command_task(args)), _yaml_cache(args):  # exec, error events
             return _dispatch(args)
     except shutdown.Stopped as exc:
         print(f"brain: stopped by {exc.name}; the write in progress was finished or rolled back", file=sys.stderr)
@@ -125,8 +161,25 @@ def main(argv: list[str] | None = None) -> int:
         return exc.exit_code
 
 
+def _yaml_cache(args):
+    """The YAML memo kept on disk for the command's run, in <BRAIN_HOME>/cache/yaml (research_graph.yamlio's
+    disk_cache, wi-brain-perf-budgets): a read command parses only the store files changed since a command last read
+    them. Only a file of class private or below goes to disk (brain.yamlcache, fail closed). A research_graph without
+    it (a pinned one older than this engine) or a home that cannot be named: none."""
+    try:
+        from research_graph import yamlio
+
+        from . import paths, yamlcache
+        from .commands._common import root_of
+        return yamlio.disk_cache(paths.brain_home() / "cache" / "yaml", yamlcache.gate(root_of(args)))
+    except Exception:  # noqa: BLE001 - no cache is a slower run, never a failed one
+        return contextlib.nullcontext()
+
+
 def _canonical(args):
     """``args`` with --project's alias read as its project's id, said once on stderr (brain.projectids)."""
+    from . import projectids
+    from .commands._common import root_of
     if getattr(args, "project", None):
         args.project = projectids.canonical(args.project, root_of(args))
     return args
@@ -138,6 +191,7 @@ def _plugged(argv: list[str], commands) -> int | None:
     plugged = plugins.target(argv, commands)
     if plugged is None:
         return None
+    from . import faults
     try:
         faults.check()
     except faults.FaultError as exc:
@@ -151,6 +205,7 @@ def _refusal(argv: list[str]) -> str:
     """Why the command must not run ('' when it may): an owner's gesture an agent's session runs past the hook
     (brain.gestures), or a BRAIN_NOW or BRAIN_FAULT this engine cannot read (brain.faults: a value not understood
     never plays another failure than the one asked)."""
+    from . import faults, gestures
     why = gestures.cli_refusal(argv)
     if why:
         return why
@@ -162,6 +217,7 @@ def _refusal(argv: list[str]) -> str:
 
 
 def _context() -> registry.Context:
+    from . import config
     return registry.Context(who=config.name_of(), by=config.owner_of())
 
 
@@ -180,6 +236,8 @@ def _dispatch(args) -> int:
 def _project_root(args):
     """The root a command runs at: --root, else --project's root (the worktree of it run from), else $BRAIN_ROOT or
     the nearest notes/graph above; sets ``args.project_obj`` for --project (a plugin's run too, brain.plugins)."""
+    from . import paths, projects
+    from .commands._common import root_of
     root = root_of(args)
     if args.project:
         args.project_obj = projects.get(args.project, root)

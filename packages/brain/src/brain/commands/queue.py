@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import config, decisions, detail, projects, queue, records, resume
+from .. import config, decisions, projects, queue, records, resume
 from ._common import _now, _project, _queue_changed, _scope, _text
 
 ORDER = 100   # its place in brain --help's list of commands (brain.commands)
@@ -112,6 +112,7 @@ def _queue_apply(args, root: Path) -> int:
     """``brain queue apply ID``: the owner's Apply in their terminal, the cockpit's A (brain.detail): the exact
     commands, the plan of an install.ps1 -Apply, their y, then the run, logged as their action; never from a
     session's shell."""
+    from .. import detail   # the cockpit's detail: imported for apply alone (wi-brain-cli-lazy-imports)
     p = _project(args, root)
     ddr = detail._ddr(p, args.id)
     if ddr is None or ddr.get("status") != "pending":

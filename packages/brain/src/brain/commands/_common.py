@@ -7,10 +7,11 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import actions, decisions, faults, paths, projects, resume, transcript, usage
+from .. import projects   # every command's; the others are imported where used (wi-brain-cli-lazy-imports)
 
 
 def _now() -> str:
+    from .. import faults, transcript
     return transcript.iso(faults.now())
 
 
@@ -42,6 +43,7 @@ def _project(args, root: Path) -> projects.Project:
     obj = getattr(args, "project_obj", None)
     if obj:
         return obj
+    from .. import resume
     store = getattr(args, "store", None)
     return (store and projects.lister(Path(store).resolve(), root)) or resume.project_for(root)
 
@@ -87,6 +89,7 @@ def _store_label(root: Path, store: Path) -> str:
 def _queue_changed(root: Path, args) -> None:
     """The decision queue of the root's records written again: it is the root's owner's, whichever of the projects
     that share the root acted."""
+    from .. import decisions
     p = _project(args, root)
     out = decisions.write_view(root, p.shares_root_with or p.name)
     print(f"view: {out.relative_to(root).as_posix()}")
@@ -146,17 +149,20 @@ def scope_every(args, scope: list[projects.Project]) -> bool:
 def _notify_project(args, root: Path) -> projects.Project:
     """--project, else the registered project at root; a worktree of a registered checkout gets that project's routes
     (a blocking question asked from a worktree of that project is still sent)."""
+    from .. import resume
     return getattr(args, "project_obj", None) or resume.project_for(root)
 
 
 def _on_main(root: Path) -> str:
     """The branch when ``root`` is a main checkout on main or master (the checkout services run from), else ''."""
+    from .. import actions, paths
     branch = actions.git(root, "rev-parse", "--abbrev-ref", "HEAD")
     main = paths.main_checkout(root)
     return branch if branch in ("main", "master") and main and main.resolve() == root.resolve() else ""
 
 
 def _when(text: str | None, default: str = "") -> str:
+    from .. import usage
     try:
         return usage.parse_when(text or default, usage.now_utc())
     except ValueError as exc:

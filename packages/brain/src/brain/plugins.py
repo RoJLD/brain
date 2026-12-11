@@ -27,7 +27,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-from . import projectids, projects
+# projects, projectids: imported where used; split (brain --version's) reads argv alone (wi-brain-cli-lazy-imports)
 
 GROUP = "brain.plugins"
 OPTIONS = ("--root", "--project", "--store")   # brain's options that take a value, before the command
@@ -39,6 +39,7 @@ class PluginError(Exception):
 
 def declared(root: Path | None = None) -> dict[str, str]:
     """{project: its plugin as declared}, for the loaded projects whose ``plugin`` is a non-empty string."""
+    from . import projects
     return {name: p.plugin.strip() for name, p in projects.load(root).items()
             if isinstance(p.plugin, str) and p.plugin.strip()}
 
@@ -93,6 +94,7 @@ def target(argv: list[str], commands) -> tuple[list[str], str, str, list[str]] |
     parts = split(argv)
     if parts is None or parts[1] in commands:
         return None
+    from . import projectids
     before, word, after = parts
     pre = _prefix(before)
     root = Path(pre.root) if pre.root else None
@@ -118,7 +120,7 @@ def _prefix(before: list[str]) -> argparse.Namespace:
 def run(before: list[str], name: str, ref: str, after: list[str], ctx, resolve_root) -> int:
     """``brain [options] <name> <after...>``: the plugin loaded and run, timed as ``brain <name> <subcommand>``.
     ``resolve_root(args) -> root`` is brain.cli's (the project's root, or the worktree of it run from)."""
-    from . import selftime
+    from . import projectids, projects, selftime
     pre = _prefix(before)
     if pre.project and projectids.canonical(pre.project, Path(pre.root) if pre.root else None, quiet=True) != name:
         print(f"brain: brain {name} runs project {name}'s plugin; --project {pre.project} names another",
@@ -160,6 +162,7 @@ def help_lines(root: Path | None = None) -> list[str]:
         return []
     if not plugged:
         return []
+    from . import projects
     reg = projects.load(root)
     width = max(map(len, plugged))
     lines = ["Plugged projects (brain <project> <subcommand> ...; brain <project> --help lists its subcommands):"]
@@ -174,6 +177,7 @@ def check(root: Path | None, commands) -> list[str]:
     key) nor a string, a project whose name is one of brain's ``commands`` (the command wins, so the plugin would
     never run). A plugin that is not installed is not an error here: a machine may lack a project's package; its run
     says so."""
+    from . import projects
     errors = []
     for name, entry in projects.raw(root).items():
         if not isinstance(entry, dict) or "plugin" not in entry:

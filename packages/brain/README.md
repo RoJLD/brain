@@ -3275,6 +3275,11 @@ def run(args, root: Path) -> int:
   `stateio.write_atomic`; `taskkill /F` and SIGKILL cannot be trapped.
 - `NO_PROJECT = {"hello"}`: no `--project` is added after its subcommand (the hooks', machine-wide commands); on a
   module with `early` only.
+- A command line imports its own command module alone (`brain hello` reads `hello.py`, none of the others), and
+  `brain --version` reads none: a module shared by many commands (`_common`, `tidy`, `detail`) imports at its top
+  only what every caller needs. The budgets (the guard hook under 100 ms p95, a read command under 300 ms), the bench
+  (`python -m brain.perfbench`) and the import-graph test that fails when a heavy module comes back into a hot path:
+  [`docs/performance.md`](docs/performance.md).
 - `RUNS_VIA = {"hello wave": "wired: the session-start hook runs brain.hello"}`: a subcommand that may never run
   from the CLI and is no gap, with how it is reached: `wired: ...` (a hook, another command or a schedule runs its
   code) or `on demand: ...` (run by hand when its occasion comes, an owner's gesture); `brain perf --usage` lists it
