@@ -175,10 +175,12 @@ class Ranker:
         the id."""
         pri, proposed = self.priority(nid)
         s = self.score(nid)
-        band = PRIORITY.get(pri, 9) - s.aged
-        behind = bool(s.aged) and band <= ageing.FLOOR   # an aged P2 never passes a fresh P1
         order = order_of(self.nodes.get(nid) or {})
-        return band, behind, proposed, math.inf if order is None else order, -s.score, nid
+        tail = (proposed, math.inf if order is None else order, -s.score, nid)
+        if self.ages is None:   # unaged (the planner's, the cockpit's): the key's shape of old
+            return (PRIORITY.get(pri, 9), *tail)
+        band = PRIORITY.get(pri, 9) - s.aged
+        return band, bool(s.aged) and band <= ageing.FLOOR, *tail   # an aged P2 never passes a fresh P1
 
     def ranked(self, ids) -> list[str]:
         return sorted(ids, key=self.key)

@@ -39,7 +39,8 @@ CACHE = "ageing"        # <BRAIN_HOME>/cache/ageing/<store>.json
 CACHE_V = 1
 GIT_TIMEOUT = 120
 END = "\x1e"            # a commit's first line in the log: END + its author day
-ID_LINE = re.compile(r"""^\+\s*-\s*\{?\s*id:\s*["']?([^\s,}"']+)""")   # a node added: `- id: x` or `- {id: x, ...}`
+# a node added, `- id: x` or `- {id: x, ...}`, after a commit's `+` or a merge's combined columns (`++`, ` +`, `+ `)
+ID_LINE = re.compile(r"""^[+ ]*\+[+ ]*-\s*\{?\s*id:\s*["']?([^\s,}"']+)""")
 
 
 def bonus(born: date | None, today: date) -> float:
@@ -94,41 +95,51 @@ def first_seen(store: Path) -> tuple[dict[str, str], str]:
     One cache per repository and store folder, shared by the repository's worktrees (keyed by git's common dir): it
     holds the days seen up to the last head read, and a later read takes only the commits that head lacks
     (``old..new``, a branch apart included), the earlier day kept for a node seen twice. A first commit's day is a fact
-    of the history, the same from any head that holds it."""
+    of the history, the same from any head that holds it. A merge counts by its combined diff (``--cc``): a node a
+    conflict's resolution wrote is born there."""
+    found = _checkout(store)
+    if isinstance(found, str):
+        return {}, found
+    top, head, rel, where = found
+    f = paths.brain_home() / "cache" / CACHE / f"{hashlib.sha1(where.encode()).hexdigest()[:16]}.json"
+    doc = _read_cache(f, where)
+    if doc and doc["head"] == head:
+        return dict(doc["seen"]), ""
+    known = bool(doc) and _git(store, "cat-file", "-e", f"{doc['head']}^{{commit}}") is not None
+    seen: dict[str, str] = dict(doc["seen"]) if known else {}   # its head gone (a rewrite, a gc): read it all
+    log = _git(Path(top), "log", "--reverse", "--no-renames", "--no-color", "-U0", "-p", "--cc",
+               f"--format={END}%as", f"{doc['head']}..{head}" if known else head, "--", rel or ".")
+    if log is None:
+        return seen, "git log failed on the store's history"
+    _born_in(log, seen)
+    _write_cache(f, {"v": CACHE_V, "store": where, "head": head, "seen": seen})
+    return seen, ""
+
+
+def _checkout(store: Path) -> tuple[str, str, str, str] | str:
+    """(the checkout's folder, its head, the store's folder in it, the cache's key: git's common dir and that folder),
+    or why git cannot say."""
     top = _git(store, "rev-parse", "--show-toplevel")
     head = _git(store, "rev-parse", "HEAD")
     common = _git(store, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if top is None or head is None or common is None:
-        return {}, "the store is not in a git checkout git can read"
-    top, head = top.strip(), head.strip()
+        return "the store is not in a git checkout git can read"
     try:
-        rel = Path(store).resolve().relative_to(Path(top).resolve()).as_posix()
+        rel = Path(store).resolve().relative_to(Path(top.strip()).resolve()).as_posix()
     except ValueError:
-        return {}, "the store lies outside its git checkout's folder"
-    where = f"{Path(common.strip()).resolve()}::{rel}"
-    f = paths.brain_home() / "cache" / CACHE / f"{hashlib.sha1(where.encode()).hexdigest()[:16]}.json"
-    doc = _read_cache(f)
-    doc = doc if doc and doc.get("store") == where else None
-    seen: dict[str, str] = dict(doc["seen"]) if doc else {}
-    if doc and doc["head"] == head:
-        return seen, ""
-    known = doc and _git(store, "cat-file", "-e", f"{doc['head']}^{{commit}}") is not None
-    span = f"{doc['head']}..{head}" if known else head
-    if not known:
-        seen = {}   # no cache, or its head is gone (a history rewritten, a gc): read it all
-    log = _git(Path(top), "log", "--reverse", "--no-renames", "--no-color", "-U0", "-p", f"--format={END}%as", span,
-               "--", rel or ".")
-    if log is None:
-        return seen, "git log failed on the store's history"
+        return "the store lies outside its git checkout's folder"
+    return top.strip(), head.strip(), rel, f"{Path(common.strip()).resolve()}::{rel}"
+
+
+def _born_in(log: str, seen: dict[str, str]) -> None:
+    """Each node id an added line of ``log`` names, with its commit's day (the earlier one kept)."""
     day = ""
     for line in log.split("\n"):   # not splitlines(): it splits on END (\x1e) too
         if line.startswith(END):
             day = line[1:].strip()
-        elif day and line.startswith("+") and not line.startswith("+++") and (m := ID_LINE.match(line)):
+        elif day and (m := ID_LINE.match(line)):
             nid = m.group(1)
             seen[nid] = min(seen.get(nid, day), day)
-    _write_cache(f, {"v": CACHE_V, "store": where, "head": head, "seen": seen})
-    return seen, ""
 
 
 def _write_cache(f: Path, doc: dict) -> None:
@@ -144,13 +155,14 @@ def _write_cache(f: Path, doc: dict) -> None:
             tmp.unlink(missing_ok=True)
 
 
-def _read_cache(f: Path) -> dict | None:
+def _read_cache(f: Path, where: str) -> dict | None:
+    """The cache of ``where`` (its key), None when missing, unreadable, of another version or another key."""
     try:
         doc = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    ok = isinstance(doc, dict) and doc.get("v") == CACHE_V and isinstance(doc.get("head"), str) \
-        and isinstance(doc.get("seen"), dict)
+    ok = isinstance(doc, dict) and doc.get("v") == CACHE_V and doc.get("store") == where \
+        and isinstance(doc.get("head"), str) and isinstance(doc.get("seen"), dict)
     return doc if ok else None
 
 

@@ -74,12 +74,14 @@ def cmd_next(args, root: Path) -> int:
     view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
     pl = planclaims.mark(waves.load(store, root), view)
     merged = _merged(pl, repos)
+    # the priorities proposed, to validate (wi-brain-priority-proposal): unaged, read before the ageing below, which
+    # ``as_done`` may apply to this same plan
+    lane = priorities.rows(pl.nodes, pl.ranker)
     counted = lots.as_done(pl, merged[1])
     ages = ageing.read(store, counted.nodes)   # its P2 and P3 items climb by their age (wi-brain-next-ageing)
     rep = waves.next_report(counted.aged(ages))
     wp = _lots(args, root, store, rep, merged, view)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
-    lane = priorities.rows(pl.nodes, pl.ranker)   # the priorities proposed, to validate (wi-brain-priority-proposal)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,

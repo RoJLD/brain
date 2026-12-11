@@ -41,6 +41,10 @@ NODES = {n["id"]: n for n in [
 ]}
 
 
+def _git(repo, *args, check=True):
+    return subprocess.run(["git", "-C", str(repo), *args], check=check, capture_output=True, text=True, timeout=60)
+
+
 def _ages(**born):
     return ageing.Ages(TODAY, {k: (date.fromisoformat(v), "git") for k, v in born.items()})
 
@@ -111,7 +115,8 @@ def test_first_seen_reads_each_nodes_first_commit_and_extends_its_cache(make_rep
                             "notes/graph/nodes/more.yaml": flow}, date="2026-11-15T12:00:00Z")
     seen, why = ageing.first_seen(store)
     assert seen["wi-a"] == "2026-10-01" and seen["wi-d"] == "2026-11-15"
-    cache = json.loads(next((ageing.paths.brain_home() / "cache" / ageing.CACHE).glob("*.json")).read_text())
+    cache = json.loads(next((ageing.paths.brain_home() / "cache" / ageing.CACHE).glob("*.json"))
+                       .read_text(encoding="utf-8"))
     assert cache["v"] == ageing.CACHE_V and cache["seen"] == seen and cache["store"].endswith("::notes/graph")
 
 
@@ -119,8 +124,7 @@ def test_the_cache_is_shared_by_worktrees_and_reads_a_branch_apart(make_repo, tm
     repo = make_repo("r", {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n"}, date="2026-10-01T12:00:00Z")
     assert ageing.first_seen(repo / "notes" / "graph")[0] == {"wi-a": "2026-10-01"}
     wt = tmp_path / "wt"
-    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "side", str(wt)], check=True,
-                   capture_output=True)
+    _git(repo, "worktree", "add", "-q", "-b", "side", str(wt))
     make_repo.commit(wt, {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n- {id: wi-side}\n"},
                      date="2026-10-05T12:00:00Z")
     make_repo.commit(repo, {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n- {id: wi-main}\n"},
@@ -130,6 +134,34 @@ def test_the_cache_is_shared_by_worktrees_and_reads_a_branch_apart(make_repo, tm
     assert ageing.first_seen(repo / "notes" / "graph")[0] == {"wi-a": "2026-10-01", "wi-side": "2026-10-05",
                                                               "wi-main": "2026-10-07"}
     assert len(list((ageing.paths.brain_home() / "cache" / ageing.CACHE).glob("*.json"))) == 1
+
+
+def test_a_node_a_merge_resolution_wrote_is_born_in_the_merge(make_repo):
+    repo = make_repo("r", {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n"}, date="2026-10-01T12:00:00Z")
+    _git(repo, "checkout", "-q", "-b", "side")
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n- {id: wi-side}\n"},
+                     date="2026-10-03T12:00:00Z")
+    _git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n- {id: wi-main}\n"},
+                     date="2026-10-04T12:00:00Z")
+    assert _git(repo, "merge", "-q", "side", "-m", "merge", check=False).returncode != 0   # a conflict
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n- {id: wi-main}\n- {id: wi-side}\n"
+                            "- {id: wi-resolved}\n"}, date="2026-10-06T12:00:00Z", msg="merge side")
+    assert len(_git(repo, "rev-list", "--parents", "-n1", "HEAD").stdout.split()) == 3   # a merge commit
+    assert ageing.first_seen(repo / "notes" / "graph")[0] == {"wi-a": "2026-10-01", "wi-side": "2026-10-03",
+                                                              "wi-main": "2026-10-04", "wi-resolved": "2026-10-06"}
+
+
+def test_the_proposals_lane_is_never_aged(store, monkeypatch):
+    """brain next's lane of the priorities proposed keeps the unaged rank whether or not an item was counted done."""
+    from brain.commands import next as nxt
+    seen = []
+    monkeypatch.setattr(nxt.priorities, "rows", lambda nodes, ranker: seen.append(ranker.ages) or [])
+    monkeypatch.setattr(ageing, "today", lambda: TODAY)
+    (store / "nodes" / "plan.yaml").write_text(STORE, encoding="utf-8")
+    (store / "edges" / "plan.yaml").write_text(EDGES_YAML, encoding="utf-8")
+    assert cli.main(["--root", str(store.parents[1]), "next", "--json"]) == 0
+    assert seen == [None]
 
 
 def test_a_store_outside_git_is_said_and_not_aged_from_git(store):
