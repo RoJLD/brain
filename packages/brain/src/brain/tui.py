@@ -38,7 +38,11 @@ Keys (the footer shows those of the focused panel, ? lists them all):
            row; Enter its detail, a knot's pairs and how to settle it (a tree under 120 columns)
   Enter    on a card, its tab, already filtered as the card says (a click too); the arrows move between the cards
   p        the project selector: global (every registered project) or one project
-  /        search every table (each word, case ignored); Enter keeps it, Escape clears it
+  /        search every table (each word, case ignored); Enter keeps it, Escape clears it; on the Graphs tab Enter also
+           searches inside the graphs' nodes with those words (the query line below)
+  n        on the Graphs tab, the query line (PREM-8, brain.tui_graphsearch): words searched in every graph layer's
+           nodes of the scope (brain graphs search: ids, types, titles and props' text, ranked by bm25), the hits in
+           a table, a row's store, snippet and open command under it; Escape closes it
   s, o     the focused panel's next sort, and its order reversed (sessions, queue, frontier); a column title too
   f        the focused panel's filters and sort, in a dialog
   C        the focused table's columns: shown or hidden, their order, the longest a title may be (brain.tui_palette)
@@ -93,7 +97,7 @@ from textual.content import Content
 from textual.markup import escape
 from textual.widgets import DataTable, Footer, Header, Input, Label, Select, Static, Tab, Tabs
 
-from . import cockpit, detail, handover, paths, resources, resources_view, update
+from . import cockpit, detail, graphtab, handover, paths, resources, resources_view, update
 from . import settings as settings_
 from .tui_palette import PaletteAndColumns, same_cell, styled
 from .tui_screens import (
@@ -106,6 +110,7 @@ from .tui_screens import (
     ResultScreen,
     ViewScreen,
 )
+from .tui_graphsearch import GraphSearchScreen
 from .tui_path import PathApp, PathView
 from .tui_plan import PlanTree, PlanTreeApp, TrajView
 from .tui_settings import SETTING_ACTIONS, SettingsFrame, SettingsTab
@@ -117,7 +122,7 @@ TEXTS = {"audit": cockpit.audit_lines, "health": cockpit.health_lines, "exec": c
          "digest": lambda panel: cockpit.digest_lines(panel, width=1000, lines_max=0, titled=False)}  # it scrolls: all of it
 PANEL_ACTIONS = ("tab", "next_tab", "prev_tab", "next_view", "set_view", "back", "toggle_max", "pick_scope", "search",
                  "next_sort", "reverse", "filters", "panel_help", "toggle_tz", "update", "side_act", "side_open",
-                 "columns", "plan_axis", "plan_urgent")  # the panels' keys, off while a dialog or a detail is on top
+                 "columns", "plan_axis", "plan_urgent", "graph_search")  # the panels' keys, off while a dialog or a detail is on top
 # every panel and frame, as the grid places them (open alerts: a whole row, L11); the plugged projects' panels after them
 EVERY_FRAME = ("sessions", "alerts", "queue", "milestones", "frontier", "audit", "health", "digest", "exec", "impact",
                "plan", "traj", "path", "graphs", "settings")
@@ -227,6 +232,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         Binding("i", "panel_help", "Info"),
         Binding("p", "pick_scope", "Project"),
         Binding("slash", "search", "Search", key_display="/"),
+        Binding("n", "graph_search", "Search nodes"),  # the Graphs tab's query line: shown on that tab only
         Binding("v", "next_view", "View"),
         Binding("C", "columns", "Columns", key_display="C"),  # shown on a table
         Binding("m", "toggle_max", "Full view"),
@@ -846,6 +852,14 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "search":
             self._focus_body()
+            if self.tab == "graphs" and event.value.strip():  # the words searched inside the graphs too
+                self.action_graph_search(event.value)
+
+    def action_graph_search(self, words: str = "") -> None:
+        """The Graphs tab's query line (brain.tui_graphsearch): ``words`` run at once when given."""
+        cp = self.cockpit
+        self.push_screen(GraphSearchScreen(lambda w: graphtab.hits(cp.root, cp.projs, cp.every, w), words,
+                                           scope=self.scope))
 
     def on_descendant_focus(self, event) -> None:
         panel = next((w for w in event.widget.ancestors_with_self if w.has_class("panel")), None)
@@ -1023,6 +1037,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             "columns": lambda: isinstance(self.focused, DataTable) and self.focused.id in cockpit.COLUMNS,
             "plan_axis": lambda: isinstance(self.focused, PlanTree),
             "plan_urgent": lambda: isinstance(self.focused, PlanTree),
+            "graph_search": lambda: self.tab == "graphs",  # the Graphs tab's query line
             "next_view": lambda: len(cockpit.tab_views(self.tab, self._narrow())) > 1,  # a tab with several views
             "toggle_max": lambda: len(cockpit.tab_panels(self.tab, self._view())) > 1,  # one panel: full already
             # hidden until a newer one is out, or the installed one lags the pin

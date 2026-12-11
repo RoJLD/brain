@@ -4,5 +4,14 @@
   "--atlas",
   "--json",
   "--project"
+ ],
+ "graphs search": [
+  "--all",
+  "--confidential",
+  "--json",
+  "--layer",
+  "--limit",
+  "--project",
+  "<words>"
  ]
 }

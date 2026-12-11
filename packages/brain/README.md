@@ -952,6 +952,10 @@ brain graphs --atlas [--project P | --all] [--json]
                                                # the graph atlas: what each graph is (typology, role, specialities,
                                                # backend, freshness and its reason, writer, readers), the shape of
                                                # each edge type, the relations (docs/graphs.md « The atlas »)
+brain graphs search WORDS [--layer L] [--project P | --all] [--json]
+                                               # every word in the nodes of every graph layer (ids, types, titles,
+                                               # props), ranked by bm25 from one local FTS5 index rebuilt when a
+                                               # store changes (docs/graphs.md « Searching the graphs »)
 brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
                                                # knowledge.adapters) against this machine: its requirements, its
                                                # fallback, its state folder (docs/tiers.md)

@@ -1,14 +1,17 @@
 """``brain graphs``: every graph layer and external graph of a project, or of every project, in one list, assembled at
 zero token from what the stores, the registry and the code index's records already hold (brain.graphs;
-docs/graphs.md); ``--atlas`` says what each graph is (brain.atlas)."""
+docs/graphs.md); ``--atlas`` says what each graph is (brain.atlas); ``brain graphs search`` searches inside them
+(brain.graphsearch)."""
 
 from __future__ import annotations
 
+import argparse
 import json
+import sys
 from pathlib import Path
 
-from .. import atlas, graphs
-from ._common import _scope
+from .. import atlas, graphs, graphsearch
+from ._common import _scope, _whole
 
 ORDER = 193   # its place in brain --help's list of commands (brain.commands), after brain projects
 USAGE_ORDER = 223   # its usage lines' place in brain --help's epilog
@@ -25,10 +28,20 @@ USAGE = """\
                  reason, writer and readers; a store's layers and, per edge type, its measured shape (chain, forest,
                  dag, general; bipartite; depth) and its components; the relations between graphs (joins); --json:
                  the v 1 document plus the additive keys atlas (1), relations and each project's graphs
+  brain graphs search WORDS [--layer L] [--project P | --all] [--confidential] [--limit N] [--json]   every word
+                 (a prefix each) in the nodes of every graph layer of the scope's stores: their ids, types, titles
+                 and props' text, ranked by bm25 (SQLite FTS5; a plain scan where the interpreter's SQLite lacks it,
+                 said once); one local index under <BRAIN_HOME>/cache/graphs-search, a store's rows rebuilt only
+                 when its files changed; a sealed store never indexed, a confidential one searched only with
+                 --confidential; the hits grouped by layer, each with the command that opens it; --layer L: one
+                 layer (- for the nodes no layer holds); --json: stable keys, v 1 (docs/graphs.md, « Searching
+                 the graphs »)
 """
 
 
 def cmd_graphs(args, root: Path) -> int:
+    if getattr(args, "graphs_cmd", None) == "search":
+        return cmd_search(args, root)
     scope = _scope(args, root)
     if getattr(args, "atlas", False):
         reg = atlas.build(root, scope, bool(args.all))
@@ -43,6 +56,25 @@ def cmd_graphs(args, root: Path) -> int:
     return 0
 
 
+def cmd_search(args, root: Path) -> int:
+    """``brain graphs search``: the hits as text grouped by layer, or the v 1 document (brain.graphsearch)."""
+    if getattr(args, "atlas", False):
+        raise SystemExit("brain graphs search: --atlas lists the graphs; a search takes no --atlas")
+    scope = _scope(args, root)
+    try:
+        doc = graphsearch.search(root, scope, " ".join(args.words), every=bool(getattr(args, "all", False)),
+                                 layer=args.layer, confidential=args.confidential, limit=args.limit)
+    except graphsearch.SearchError as exc:
+        raise SystemExit(str(exc)) from None
+    if doc["notice"]:   # once per call, whatever the output
+        print(f"brain graphs search: {doc['notice']}", file=sys.stderr)
+    if getattr(args, "json", False):
+        print(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True))
+        return 0
+    print("\n".join(graphsearch.lines(doc)))
+    return 0
+
+
 def register(sub, ctx) -> None:
     gr = sub.add_parser("graphs", help="every graph layer and external graph of the project (or --all) in one list, "
                                        "at zero token")
@@ -52,6 +84,20 @@ def register(sub, ctx) -> None:
                                                          "shape of its edge types and the relations between graphs")
     gr.add_argument("--json", action="store_true", help="stable keys (v 1; with --atlas, plus atlas 1; "
                                                         "docs/graphs.md)")
+    # its search subcommand makes graphs a parent: --project after it is declared here (brain.cli adds it to leaves)
+    gr.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
+    gs = gr.add_subparsers(dest="graphs_cmd", required=False, metavar="{search}").add_parser(
+        "search", help="search inside every graph layer of the scope's stores: node ids, types, titles and props' "
+                       "text, ranked by bm25 (one local SQLite FTS5 index, rebuilt when a store changes)")
+    gs.add_argument("words", nargs="+", help="the words (each a prefix; every one must match)")
+    gs.add_argument("--layer", help="one layer only (- for the nodes no layer holds)")
+    gs.add_argument("--confidential", action="store_true", help="search the confidential stores too (indexed on "
+                                                                "this machine, left out by default)")
+    gs.add_argument("--limit", type=_whole, default=graphsearch.LIMIT,
+                    help=f"the most hits (default {graphsearch.LIMIT})")
+    # SUPPRESS: given before the subcommand (brain graphs --json search x), the parent's value stays
+    gs.add_argument("--all", action="store_true", default=argparse.SUPPRESS, help="every registered project's stores")
+    gs.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys (v 1; docs/graphs.md)")
 
 
 run = cmd_graphs
