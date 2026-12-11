@@ -708,6 +708,16 @@ keeps `atlas` 1; a rename, a removal, a retype or a vocabulary's word that chang
 a kind, typology, role, speciality, backend, shape, state or relation it does not know as it is. A brain holds no
 file of it.
 
+**Out: the graphs' search.** `brain graphs search WORDS --json` prints the hits of a search inside every graph layer
+of the scope's stores (`brain.graphsearch`, [graphs.md](graphs.md#searching-the-graphs)), read by the TUI's Graphs
+tab (its query line) and any program: `v` 1, `query`, `scope`, `engine` (`fts5` or `scan`), `notice`, `hits` (each
+`id, type, layer, store, project, title, snippet, score, open`), `stores` (each `project, store, class, nodes,
+rebuilt`) and `skipped` (each `project, store, class, why`). Its keys are declared once (`brain.graphsearch.KEYS`)
+and locked as the contract `graphs-search`; `tests/test_graphsearch.py` checks that a real search writes exactly
+those keys. An additive key keeps `v` 1; a rename, a removal or a retype is `v` 2; a reader shows an engine it does
+not know as it is. Its index (`<BRAIN_HOME>/cache/graphs-search/`) is derived, never a contract: it is rebuilt when
+its own version changes.
+
 **Out: the workspace document.** `brain workspace explain --json` prints what a session of a project gets
 (`brain.workspace.resolve`, wi-brain-workspace-explain; [typologies.md](typologies.md#the-workspace)), and
 `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` holds the same document for the SessionStart hook and, later,
