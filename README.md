@@ -88,7 +88,11 @@ with its `generator`, `projected`), `node_types` (each with a line that says wha
 `{from, to}` pairs it allows, `"*"` for any type, or none: not checked), `statuses`, `status_by_type`, `levels`,
 `required_props`, `edge_props` (the rules on its edges' props), `ids`, `commands`, `views`, `checks`, `projection`
 (its GitNexus template and colours), `lifecycle`
-(the typologies that may take it, the stages that propose it) and `examples`: fictitious nodes and edges, ids
+(the typologies that may take it, the stages that propose it), what it says of itself for the graph atlas
+(`typology`, `role` and `speciality`, each optional and one word: `research_graph.layers.TYPOLOGIES`, `ROLES` and
+`SPECIALITIES` hold the vocabularies, each closed with `other`; a word outside them is read as written, never refused;
+the specialities group the layers by what they serve: development, decisions, operations, research, knowledge;
+`brain graphs --atlas` reads them) and `examples`: fictitious nodes and edges, ids
 `example-*` (or a fictitious repo `example` where the engine fixes an id's shape: `repo-example`, `code:example:...`).
 The `lifecycle` ids (`software`, `api-cli`, `research`, ...; `explore`, `build`, `launch`, `deliver`; `*` for any)
 follow the typology catalog of the `brain` command (`brain typologies`, `packages/brain/docs/typologies.md`), shared

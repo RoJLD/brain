@@ -22,7 +22,7 @@
    "where": "a module catalogue (catalogue/v<N>)"
   },
   "cli": {
-   "digest": "ef7c4cb5cc3106ca",
+   "digest": "4680f228f9d7b972",
    "kind": "interface",
    "schema": "",
    "surface": {
@@ -134,7 +134,7 @@
     "graph export": "--ceiling --format --hops --out --project --select --store --to --ttl-hours",
     "graph import": "--dry-run --from --json --out --project <adapter>",
     "graph split": "--json --project --store --write",
-    "graphs": "--all --json --project",
+    "graphs": "--all --atlas --json --project",
     "handover": "",
     "handover check": "--id --json --project --successor",
     "handover root": "--clear --project --reason <host>",
@@ -485,27 +485,27 @@
    "where": "brain graph export --format jsonld's document (brain-graph-jsonld, its header's brain:v)"
   },
   "graph-layers": {
-   "digest": "cb084c6f747dc96e",
+   "digest": "c768019c0eaf3ef6",
    "kind": "format",
    "schema": "",
    "surface": {
-    "code": "v1 6fc25f19b3695d56",
-    "concept": "v1 5ca2e79f6b8d1af1",
-    "data": "v1 0e2275f0a8214ed9",
-    "decisions": "v2 57ea2bb4bfd5b2b8",
-    "delivery": "v1 6755cce1639f247b",
-    "docs_tests": "v1 87257fcf086f55e6",
-    "features": "v1 f15307924426d2c0",
-    "fleet": "v1 b15cd247cc5efe3f",
-    "ideas": "v1 6d18d67565ce3ede",
-    "lessons": "v1 92dec2401d97c731",
-    "operations": "v1 b859eebfbcd798a4",
-    "records": "v1 75a86409f69566f1",
-    "research": "v1 34c6dd9a7bf06161",
-    "rules": "v1 70fe01eb89d21e5b",
-    "settings": "v1 174bef9b26be0787",
-    "tech": "v1 4eb76aa1f97fcff8",
-    "work": "v1 2eb3536036359741"
+    "code": "v1 cb4c17b0e1428f22",
+    "concept": "v1 c2c001a53e752091",
+    "data": "v1 9401d2ee76b1c73a",
+    "decisions": "v2 1ce91a8b36ea25e5",
+    "delivery": "v1 d8408d0853e94d9e",
+    "docs_tests": "v1 1b7a9482e7fd068c",
+    "features": "v1 6eaf245264b4bc9b",
+    "fleet": "v1 9d1bc55269bda662",
+    "ideas": "v1 55403148ce6e7a20",
+    "lessons": "v1 ad9f4b1781742d82",
+    "operations": "v1 9eacc926762b76ae",
+    "records": "v1 fd0a8a12280adb56",
+    "research": "v1 433c272f330fe2f7",
+    "rules": "v1 e594000bf9123bad",
+    "settings": "v1 9019e769ced365a9",
+    "tech": "v1 91d6df7cab9159b6",
+    "work": "v1 a8ed8ec8eb3dc82c"
    },
    "v": null,
    "where": "research_graph's layer catalogue (templates/layers/<name>.yaml, each with its version)"
@@ -530,6 +530,31 @@
    },
    "v": 1,
    "where": "brain graph export --format lens's document (brain-graph-lens, its meta.v)"
+  },
+  "graphs-atlas": {
+   "digest": "bb5fe3d732c41950",
+   "kind": "output",
+   "schema": "",
+   "surface": {
+    "document": "atlas relations",
+    "edge_type": "count shape bipartite acyclic depth from to",
+    "entry": "id project name kind typology role speciality family criticality backend tool browsable viewer_url source freshness writer readers regenerate nodes edges layers topology",
+    "freshness": "state reason commit day",
+    "kinds": "store overlay code-index docgraph",
+    "layer": "id name catalogue typology role speciality mode nodes edges freshness",
+    "prefix": "graph:",
+    "project": "graphs",
+    "relation": "type from to via count",
+    "relations": "derives imports exports projects joins realises",
+    "roles": "source generated view import analysis export other",
+    "shapes": "chain forest dag general lattice",
+    "specialities": "development decisions operations research knowledge other",
+    "states": "current stale missing unknown",
+    "topology": "edge_types components largest_component isolated dangling",
+    "typologies": "property-multigraph link-graph code-property-graph graph-of-graphs architecture bipartite-registry neural rdf simulation other"
+   },
+   "v": 1,
+   "where": "brain graphs --atlas --json: the atlas's keys beside brain graphs --json v 1's (its atlas key)"
   },
   "hook-announce-mark": {
    "digest": "6816a0cf46287d39",

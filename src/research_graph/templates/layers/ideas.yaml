@@ -4,6 +4,9 @@ version: 1
 title: "The ideas: what is not yet a work item or an experiment, upstream of the backlog"
 requires: [work]
 mode: written
+typology: property-multigraph
+role: source
+speciality: knowledge
 node_types:
   Idea: "an idea not yet promoted to a work item or an experiment"
 edge_types:
