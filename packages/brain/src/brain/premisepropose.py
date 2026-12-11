@@ -27,13 +27,14 @@ written knowing it, the trigger can never mean anything), ``judgement`` (never e
 ``rests_on`` to a node (the evaluator reads only an Assumption's or a Setting's). It says whether its source is
 **live**: an ADR that still decides a node not closed (a ``decided_by`` edge from a node whose status is not done,
 reached, have, retired, answered, integrated, archived, dropped or superseded), a node not closed itself. Left out and
-counted: a premise already recorded (``recorded``), a reason prop's target the node is already ``decided_by``
-(``decided``), the node itself.
+counted, each once: a premise already recorded (``recorded``), a reason prop's target the node is already
+``decided_by`` (``decided``), an ADR of the log the store has no node for yet (``no_node``: ``brain sync`` writes
+it); the node itself. These three count every source, ``--live`` or not.
 
 The ``--json`` keys are a public contract (``v`` 1, keys only added): ``v, node, proposals, counts``; each proposal
 ``from, to, type, props, source, said, state, live, day, end, linked, command``; ``end`` the target's ``id, type,
 status, title``; ``linked`` the other edge types already between the two nodes; ``counts`` ``proposals,
-revisit_when, rests_on, live, open, met, known, judgement, recorded, decided`` and ``by_source``.
+revisit_when, rests_on, live, open, met, known, judgement, recorded, decided, no_node`` and ``by_source``.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ SAID_MAX = 240
 def _reason_props(node: dict) -> list[tuple[str, str]]:
     """(prop, text) of the reason props of ``node`` this module reads."""
     out = []
-    for k, v in sorted((node.get("props") or {}).items()):
+    for k, v in sorted(targets._props(node).items()):
         if not isinstance(v, str):
             continue
         if k in REASONS or k.startswith("decided_") or (k == "trigger" and node.get("type") == "Milestone"):
@@ -119,7 +120,7 @@ def _state(when: str, to: str, day: str, ctx: revisit.Context) -> str:
         return "judgement"
     if when == "changed":
         sid = settingnodes.parse_id(to)
-        if not ctx.root or not sid:
+        if not ctx.root or not sid or sid[1] != "config":   # the evaluator reads changed for config.json only
             return "open"
         return "met" if ctx.config().changed(".".join(sid[2]), day) else "open"
     status = str((ctx.nodes.get(to) or {}).get("status") or "")
@@ -170,7 +171,7 @@ def propose(store: Path, logs: list[Path], root: Path | None = None, project: st
         if t == "decided_by":
             deciders.setdefault(b, []).append(a)
     open_node = {nid for nid, n in ctx.nodes.items() if str(n.get("status") or "") not in CLOSED}
-    counts = {"recorded": 0, "decided": 0}
+    skipped: dict[str, set] = {"recorded": set(), "decided": set(), "no_node": set()}
     out: list[dict] = []
 
     def offer(src: str, etype: str, to: str, props: dict, source: str, text: str, how: str, state: str,
@@ -178,7 +179,7 @@ def propose(store: Path, logs: list[Path], root: Path | None = None, project: st
         if node and node not in (src, to):
             return
         if (src, to, etype) in recorded:
-            counts["recorded"] += 1
+            skipped["recorded"].add((src, to, etype))
             return
         out.append({"from": src, "to": to, "type": etype, "props": props, "source": source,
                     "said": said(text, how), "state": state, "live": live, "day": day,
@@ -188,7 +189,11 @@ def propose(store: Path, logs: list[Path], root: Path | None = None, project: st
     _, entries = revisit._entries(logs, root)
     for _rel, a, text in revisit._revisits([(f, a) for f, a in entries if a["id"] not in gone]):
         src = a["id"]
-        live = src in ctx.nodes and any(d in open_node for d in deciders.get(src, ()))
+        if src not in ctx.nodes:   # a log's ADR the store has no node for yet (brain sync): no edge can start there
+            if not node:
+                skipped["no_node"].add(src)
+            continue
+        live = any(d in open_node for d in deciders.get(src, ()))
         for to, how in _named(text, src, ctx, project):
             n = ctx.nodes[to]
             when = _when(to, n)
@@ -206,15 +211,15 @@ def propose(store: Path, logs: list[Path], root: Path | None = None, project: st
                     continue
                 if prop.startswith("decided_") and "decided_by" in between.get((src, to), ()):
                     if not node or node in (src, to):
-                        counts["decided"] += 1
+                        skipped["decided"].add((src, to))
                     continue
                 kind = KIND_OF.get(str(ctx.nodes[to].get("type")), "")
                 source = "decided_*" if prop.startswith("decided_") else prop
                 offer(src, premises.REST, to, {"kind": kind} if kind else {}, source, text, to, "-",
-                      src in open_node, str((n.get("props") or {}).get("created") or ""))
+                      src in open_node, str(targets._props(n).get("created") or ""))
     out = _dedup(out)
     out.sort(key=lambda p: (not p["live"], p["source"] != "revisit", p["from"], p["type"], p["to"]))
-    return {"v": V, "node": node, "proposals": out, "counts": _counts(out, counts)}
+    return {"v": V, "node": node, "proposals": out, "counts": _counts(out, {k: len(v) for k, v in skipped.items()})}
 
 
 def _dedup(rows: list[dict]) -> list[dict]:
@@ -248,7 +253,8 @@ def summary(doc: dict) -> str:
     return (f"{c['proposals']} premise(s) proposed ({c[premises.REVISIT]} revisit_when, {c[premises.REST]} rests_on; "
             f"{c['live']} from a live source; by source: {src}); revisit_when states: open {c['open']}, met "
             f"{c['met']}, known {c['known']}, judgement {c['judgement']}; left out: {c['recorded']} recorded, "
-            f"{c['decided']} decided_by already")
+            f"{c['decided']} decided_by already" + (f", {c['no_node']} ADR(s) with no node yet (brain sync)"
+                                                     if c.get("no_node") else ""))
 
 
 def render(doc: dict) -> list[str]:

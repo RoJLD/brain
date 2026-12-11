@@ -305,8 +305,9 @@ brain decision premise list --propose [NODE] [--live] [--json]
   Setting's).
 - **Live**: an ADR that still decides a node not closed (a `decided_by` from a node not done, reached, have, retired,
   answered, integrated, archived, dropped or superseded), or a node not closed. `--live` keeps only those.
-- **Left out and counted**: a premise already recorded (`recorded`), a reason prop's target the node is already
-  `decided_by` (`decided`), a node naming itself, an id the store does not hold.
+- **Left out and counted**, each once and over every source (`--live` or not): a premise already recorded
+  (`recorded`), a reason prop's target the node is already `decided_by` (`decided`), an ADR of the log the store has
+  no node for yet (`no_node`: `brain sync` writes it). Left out: a node naming itself, an id the store does not hold.
 
 A proposal is not a premise. The parser cannot tell a trigger from a consequence (« then wi-x »), a citation or an
 item's history (« filed by wi-x »), nor a `done` from « wi-x shows no gain » (a judgement): a session reads each
@@ -316,4 +317,4 @@ where the text asks for another) and records them with the proposal's `command`.
 The `--json` keys are a public contract (`v` 1, keys only added): `v, node, proposals, counts`; each proposal `from,
 to, type, props, source` (`revisit`, `priority_reason`, `decided_*`, `trigger`), `said, state, live, day, end`
 (`id, type, status, title`), `linked` (the other edge types already between the two nodes) and `command`; `counts`:
-`proposals, revisit_when, rests_on, live, open, met, known, judgement, recorded, decided, by_source`.
+`proposals, revisit_when, rests_on, live, open, met, known, judgement, recorded, decided, no_node, by_source`.

@@ -135,8 +135,8 @@ def _premise_propose(args, root: Path, store: Path) -> int:
                                  flag_project=getattr(args, "project", None) or "")
     if args.live:
         doc["proposals"] = [p for p in doc["proposals"] if p["live"]]
-        doc["counts"] = premisepropose._counts(doc["proposals"], {k: doc["counts"][k] for k in ("recorded",
-                                                                                                 "decided")})
+        doc["counts"] = premisepropose._counts(   # what was left out counts every source (docs/premises.md)
+            doc["proposals"], {k: doc["counts"][k] for k in ("recorded", "decided", "no_node")})
     _print_json(doc) if args.json else print("\n".join(premisepropose.render(doc)))
     return 0
 

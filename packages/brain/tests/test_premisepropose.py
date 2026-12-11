@@ -169,6 +169,24 @@ def test_the_text_view_says_nothing_is_written(lab, capsys):
     assert f"- {CUPS} revisit_when -> wi-late [WorkItem done] (kind item, when done) [revisit; met; live]" in out
 
 
+def test_an_adr_without_a_node_odd_props_and_twice_named_targets(lab, capsys):
+    root, store = lab
+    log = root / "notes" / "decisions.md"
+    log.write_text(log.read_text(encoding="utf-8") + "\n## 2026-01-25 — Not synced yet\n\n**Context.** x.\n\n"
+                   "**Decision.** y.\n\n**Revisit if.** wi-now lands.\n", encoding="utf-8")
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {id: wi-odd, type: WorkItem, status: todo, title: Odd, props: [a, b]}\n"
+                f"- {{id: wi-twice, type: WorkItem, status: todo, title: Twice, props: {{decided_a: '{CUPS} and "
+                f"{CUPS}', decided_b: '{CUPS}'}}}}\n")
+    with (store / "edges" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write(f"- {{from: wi-twice, to: {CUPS}, type: decided_by}}\n")
+    doc = proposed(capsys)
+    assert not any(p["from"].startswith("adr-2026-01-25") for p in doc["proposals"])   # check_add would refuse it
+    assert doc["counts"]["no_node"] == 1
+    assert doc["counts"]["decided"] == 2   # wi-now's and wi-twice's, each pair once
+    assert proposed(capsys, "--live")["counts"]["no_node"] == 1
+
+
 def test_said_cuts_a_long_clause():
     text = "x " * 300 + "wi-a"
     assert premisepropose.said(text, "wi-a").endswith("…")
