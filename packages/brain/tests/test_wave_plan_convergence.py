@@ -213,6 +213,14 @@ def test_a_monolith_counts_what_items_say_they_edit_not_what_stands_near_them(tm
     assert wp.monoliths == []
 
 
+def test_one_file_under_two_spellings_is_one_monolith_candidate(tmp_path):
+    """cli.py and brain/cli.py are one file: one row, one split item, its items counted once."""
+    items = [_item("wi-0", "cli.py"), _item("wi-1", "cli.py"), _item("wi-2", "brain/cli.py"),
+             _item("wi-3", "brain/cli.py")]
+    wp = _plan(_store(tmp_path, items))
+    assert [(m["file"], m["items"]) for m in wp.monoliths] == [("brain/cli.py", ["wi-0", "wi-1", "wi-2", "wi-3"])]
+
+
 def test_a_split_command_without_a_project_and_with_a_coderef():
     assert lotpolicy.split_command("", "engine:src/My Module.py").startswith(
         'brain item add wi-split-src-my-module --title "Split src/My Module.py along its features"')
@@ -378,12 +386,23 @@ def test_a_surface_no_strong_entry_gives_comes_from_its_modules_last_prs(tmp_pat
     assert {"items": ["wi-new", "wi-strong"], "files": ["src/d1_5.py"]} in wp.possible
     mods = wp.modules["modules"]
     assert mods["D1"]["prs"] == ["engine #6", "engine #5", "engine #4", "engine #3", "engine #2"]
-    assert mods["D3"] == {"files": ["src/merged.py"], "prs": ["engine #11"]}   # a merge commit's files, its PR's
+    assert mods["D3"] == {"files": ["src/merged.py"], "touched": 1, "prs": ["engine #11"]}   # a merge's, its PR's
     text = "\n".join(lots.render(wp))
     assert "Surface from module history (1): no strong entry" in text
     assert "  wi-new (D1: engine #6, engine #5, engine #4, engine #3, engine #2)" in text
     assert "wi-new [surface from D1's last merged PRs]" in text
     assert wp.as_dict()["module_history"]["read"] == {"engine": 9}
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git not available")
+def test_a_guessed_surface_keeps_the_most_touched_files_up_to_the_cap(engine, monkeypatch):
+    """A module's guess stays small (lotpolicy.MODULE_FILES): the files the most of its PRs touched first."""
+    _commit(engine, {"src/d1_5.py": "again\n", "src/d1_4.py": "again\n"}, "D1 again (wi-done-5) (#20)")
+    monkeypatch.setattr(lotpolicy, "MODULE_FILES", 2)
+    nodes = {f"wi-done-{k}": {"id": f"wi-done-{k}", "type": "WorkItem", "props": {"module": "D1"}} for k in range(6)}
+    row = lotpolicy.module_history([("engine", engine)], nodes)["modules"]["D1"]
+    assert row["prs"] == ["engine #20", "engine #6", "engine #5", "engine #4", "engine #3"]
+    assert row["touched"] == 4 and row["files"] == ["src/d1_4.py", "src/d1_5.py"]   # each touched by two PRs
 
 
 @pytest.mark.parametrize("fault", ["not a repo", "git missing", "git hangs"])

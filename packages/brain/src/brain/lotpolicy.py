@@ -8,7 +8,9 @@ with, read from config.json ``wave_plan``, and the parts of the plan that are po
   leaves at its default (a wrong type, out of range, a key it does not know, a ``wave_plan`` that is no object, a
   config.json that does not read): a wrong value never changes the lots without a word.
 - **Code files** (:func:`is_code`): the only files two items converge on; a log, graph YAML, a generated file, a
-  registry or a doc is not (brain.waveretro.classify, the retro's classes).
+  registry or a doc is not (brain.waveretro.classify, the retro's classes). Its « registry » is narrow (a VERSION file,
+  a test runner): a config file or a registry every command adds a line to is code to it, and joins items,
+  unless the repos' history shows it hot (brain.lots.history_hot).
 - **The surface by module history** (:func:`module_history`): the code files each module's last :data:`MODULE_PRS`
   merged PRs touched, for an item no strong entry describes. brain.lots lists what they meet as possible conflicts;
   they join no lot (a module is coarse: a guess, never a reason to converge).
@@ -37,6 +39,8 @@ BUDGETS = ((2, "400k"), (4, "600k"), (8, "800k"))   # a lot's context budget by 
 STARVATION_SHARE = 0.1   # config.json wave_plan.starvation_share: the share of a wave's places for the oldest items
 CARRY_DAYS = waveretro.STALE_DAYS   # an item older than this is stale: carried with a lot (S), or the slot's
 MODULE_PRS = 5        # the last merged PRs of an item's module whose code files fill a surface no strong entry gives
+MODULE_FILES = 20     # ... at most this many of them, the most touched first: a guess stays small (the pair scan
+                     # is quadratic in items and files: wi-brain-wave-plan-pair-index)
 MONOLITH = waveretro.MONOLITH_PRS   # a code file this many of the wave's items say they edit: a monolith candidate
 KEYS = ("max_items", "max_points", "starvation_share")
 
@@ -160,9 +164,12 @@ def module_history(repos: list[tuple[str, Path]], nodes: dict[str, dict], n: int
     history): in each repo, the last ``n`` first-parent commits of its default branch as last fetched (one ``git log
     --name-only``, a merge's files against its first parent: what its PR brought), each merged PR mapped to the items
     it delivers as brain wave close-merged maps them (its changelog fragments, an item id in its title), each work
-    item to its ``props.module``; a module keeps its ``per`` most recent PRs that touched a code file, over every repo.
-    {"modules": {module: {"files": [path], "prs": [ref]}}, "read": {repo: commits}, "skipped": {repo: why}}; a repo
-    git cannot read is skipped."""
+    item to its ``props.module``; a module keeps its ``per`` most recent PRs that touched a code file, over every repo,
+    and of their code files the :data:`MODULE_FILES` the most of them touched. {"modules": {module: {"files": [path],
+    "touched": the files before that cap, "prs": [ref]}}, "read": {repo: commits}, "skipped": {repo: why}}; a repo git
+    cannot read is skipped. Measured on a planning store of 461 startable items cut as one wave: before the cap, a
+    module's 5 PRs gave up to 100+ files and the cut took 19 min (4 min without the guesses); a wave of about 20
+    items, 17.5 s against 14.7 s."""
     module = {nid: str((node.get("props") or {}).get("module") or "") for nid, node in nodes.items()
               if node.get("type") == "WorkItem"}
     out: dict = {"modules": {}, "read": {}, "skipped": {}}
@@ -177,12 +184,20 @@ def module_history(repos: list[tuple[str, Path]], nodes: dict[str, dict], n: int
     rows_of: dict[str, dict] = {}
     for _, ref, files, mods in sorted(found, key=lambda x: _instant(x[0]), reverse=True):
         for m in sorted(mods):
-            row = rows_of.setdefault(m, {"files": set(), "prs": []})
+            row = rows_of.setdefault(m, {"files": {}, "prs": []})
             if len(row["prs"]) < per:
                 row["prs"].append(ref)
-                row["files"] |= set(files)
-    out["modules"] = {m: {"files": sorted(r["files"]), "prs": r["prs"]} for m, r in sorted(rows_of.items())}
+                for f in files:
+                    row["files"][f] = row["files"].get(f, 0) + 1
+    out["modules"] = {m: {"files": _most_touched(r["files"]), "touched": len(r["files"]), "prs": r["prs"]}
+                      for m, r in sorted(rows_of.items())}
     return out
+
+
+def _most_touched(count: dict[str, int], most: int | None = None) -> list[str]:
+    """At most ``most`` files (default :data:`MODULE_FILES`), those the most PRs touched first (then by path), in path
+    order."""
+    return sorted(sorted(count, key=lambda f: (-count[f], f))[:MODULE_FILES if most is None else most])
 
 
 def module_lines(units: dict, modules: dict) -> list[str]:

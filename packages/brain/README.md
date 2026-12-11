@@ -786,7 +786,10 @@ origin/main before the push. A lot over the **convergence ceiling** (config.json
 `wave_plan.max_points`, 4 size points: S 1, M 2, L 4, XL 8, an unsized item as M, so two L items never converge;
 `brain.lotpolicy`; a value it cannot use, a key it does not know or a config.json that does not read is said on the
 plan's head, the default kept), or whose longest `depends_on` chain is over 3, is split: the links through its most
-shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »). Each lot says its
+shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »): the lots it
+parted still share that code file and may run in one round, an accepted and visible collision merged in the
+lots' order (an ordering edge would turn a cluster of 20 items into 20 rounds; its cure is the monolith
+candidate's split item). Each lot says its
 points and the budget its brief starts under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M); `brain wave
 propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
 candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).

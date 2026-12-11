@@ -24,7 +24,10 @@ with the hot files and joins nothing; two weak entries that meet are listed as p
 A lot over the **convergence ceiling** (brain.lotpolicy: config.json ``wave_plan.max_items`` and ``max_points``, 3
 items and 4 size points by default; two L items never converge), or whose longest ``depends_on`` chain is over
 :data:`CHAIN_CAP`, is split: the links through its most shared file are cut first (as edge betweenness would), until
-it fits or nothing links it; each cut file becomes a merge-order note. A lot's points give its brief's budget. A code
+it fits or nothing links it; each cut file becomes a merge-order note. The lots a cut parted still share
+that code file and may run in one round: an accepted, visible collision (« Lots split », merged in the
+lots' order), not an ordering edge, which would turn a cluster of 20 items into 20 rounds; its cure is
+the split item of a monolith candidate. A lot's points give its brief's budget. A code
 file 4 items or more say they edit is a **monolith candidate**: the plan proposes a split item, the module cut along
 its features. An item with no strong entry gets the code files its module's last merged PRs touched (the surface by
 module history, read from the project's repos): they make possible conflicts, never a lot. **Carry-with** (LC-4,
@@ -494,12 +497,17 @@ def cut(units: dict[str, Unit], ceiling: Ceiling = DEFAULT_CEILING) -> Cut:
 
 
 def _said(links: dict[tuple[str, str], list[str]], units: dict[str, Unit]) -> dict[str, set[str]]:
-    """Each file of a link -> the items of its links whose strong entries name it (a monolith's count)."""
+    """Each file of a link -> the items of its links whose strong entries name it (a monolith's count), one key a
+    file: a spelling that meets a longer one (``cli.py``, ``brain/cli.py``) counts under the longest it meets."""
     by: dict[str, set[str]] = {}
     for pair, files in links.items():
         for f in files:
             by.setdefault(f, set()).update(i for i in pair if any(meet(f, e) for e in units[i].strong))
-    return by
+    out: dict[str, set[str]] = {}
+    for f in sorted(by, key=lambda x: (-len(x), x)):
+        key = next((k for k in out if meet(f, k)), f)
+        out.setdefault(key, set()).update(by[f])
+    return out
 
 
 def _pairs(units: dict[str, Unit]) -> tuple[dict[tuple[str, str], list[str]], list[dict]]:
