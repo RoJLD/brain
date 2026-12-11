@@ -8,14 +8,17 @@
   modification time is within RACY_NS of when it was read (a write in the same clock tick, as git's racy index) is
   checked against its text's digest too, so two writes of the same size in one tick are never confused.
 - ``RESEARCH_GRAPH_YAML_MEMO=0`` turns the memo off; :func:`clear` empties it.
-- The memo may also live on disk, across processes (wi-brain-perf-budgets): within :func:`disk_cache` (a command's
-  run; the brain command opens it on ``<BRAIN_HOME>/cache/yaml``) or under ``RESEARCH_GRAPH_YAML_CACHE=DIR``, a file
-  the process has not parsed yet is read from DIR's entry when that entry was made from the same (path, size,
-  mtime_ns), with the same racy check; else it is parsed and its entry written (a temporary file, then a rename: a
-  reader never sees half an entry). An entry is the memo's pickle, read back by an unpickler that builds the types a
-  safe YAML load gives and refuses any other class. A cache that cannot be read or written is skipped, never an
-  error; ``RESEARCH_GRAPH_YAML_CACHE=0`` turns it off. Entries not rewritten for DISK_DAYS are removed, at most once
-  a day.
+- The memo may also live on disk, across processes (wi-brain-perf-budgets), within :func:`disk_cache` (a command's
+  run: the brain command opens it on ``<BRAIN_HOME>/cache/yaml``): a file the process has not parsed yet is read from
+  the folder's entry when that entry was made from the same (path, size, mtime_ns) by the same parser (DISK_VERSION,
+  the loader, PyYAML's and this package's versions), with the same racy check; else it is parsed and its entry
+  written (a temporary file, then a rename: a reader never sees half an entry). Only a file the block's ``allow``
+  accepts goes to disk (the brain command's: a file of class private or below); any other stays in memory and its
+  old entry, if any, is removed; an ``allow`` that raises refuses. An entry is the memo's pickle, read back by an
+  unpickler that builds the types a safe YAML load gives and refuses any other class. A cache that cannot be read or
+  written is skipped, never an error; ``RESEARCH_GRAPH_YAML_CACHE=0`` turns it off. The first write of a process
+  sweeps the folder: entries not rewritten for DISK_DAYS removed, then the oldest until the folder holds at most
+  DISK_MAX_BYTES (one process's writes may pass the bound until the next sweep).
 """
 
 from __future__ import annotations
@@ -28,22 +31,28 @@ import pickle
 import tempfile
 import time
 from pathlib import Path
+from typing import Callable
 
 import yaml
+
+from . import __version__
 
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 RACY_NS = 2_000_000_000   # 2 s: a coarse file system clock (FAT, some network shares) ticks at 2 s
 # a file-per-item store has a node file per item: 1,246 of them thrashed a cap of 1,024 (1.5 s a re-read, not 0.15 s)
 MAX_ENTRIES = 8192
-DISK_VERSION = 1    # an entry's layout: another version is a miss
-DISK_DAYS = 30      # an entry not rewritten for this long is removed by the daily sweep
+DISK_VERSION = 2    # an entry's layout: another version is a miss
+DISK_DAYS = 30      # an entry not rewritten for this long is removed by the sweep
+DISK_MAX_BYTES = 256 * 1024 * 1024   # the folder's bound: the sweep removes the oldest entries past it
+PARSER = f"{LOADER.__name__} pyyaml {yaml.__version__} research_graph {__version__}"   # who made an entry
 CACHE_ENV = "RESEARCH_GRAPH_YAML_CACHE"
 
 # os.path.normcase(abspath) -> (size, mtime_ns, read_at_ns, digest, pickled data)
 _memo: dict[str, tuple[int, int, int, bytes, bytes]] = {}
 stats = {"hits": 0, "misses": 0}
 disk_stats = {"hits": 0, "writes": 0}   # the disk entries read and written (disk_cache)
-_disk: list[str] = []   # the folders disk_cache opened, innermost last
+# the (folder, allow) disk_cache opened, innermost last
+_disk: list[tuple[str, Callable[[str], bool]]] = []
 
 
 def loads(text: str):
@@ -66,7 +75,7 @@ def load(path: str | os.PathLike):
     if hit is not None:
         stats["hits"] += 1
         return hit[0]
-    folder = _disk_folder() if on else None
+    folder = _disk_folder(p, key) if on else None
     found = _disk_read(folder, p, key, st, text) if folder is not None else None
     if found is not None:
         _keep(key, found[0])
@@ -124,24 +133,35 @@ def clear() -> None:
 
 
 @contextlib.contextmanager
-def disk_cache(folder: str | os.PathLike | None):
-    """The memo kept on disk in ``folder`` too, for the time of the block (None: no change); the environment's
-    ``RESEARCH_GRAPH_YAML_CACHE`` wins (``0`` turns it off)."""
+def disk_cache(folder: str | os.PathLike | None, allow: Callable[[str], bool]):
+    """The memo kept on disk in ``folder`` too, for the time of the block (None: no change), for the files ``allow``
+    accepts (it gets the file's path; one it refuses, or one it raises on, stays in memory and its old entry is
+    removed). ``RESEARCH_GRAPH_YAML_CACHE=0`` turns it off."""
     if folder is None:
         yield
         return
-    _disk.append(os.fspath(folder))
+    _disk.append((os.fspath(folder), allow))
     try:
         yield
     finally:
         _disk.pop()
 
 
-def _disk_folder() -> str | None:
-    env = os.environ.get(CACHE_ENV, "").strip()
-    if env == "0":
+def _disk_folder(p: str, key: str) -> str | None:
+    """The folder ``p``'s entry lives in, when the disk cache is open and its ``allow`` accepts ``p``; else None (and
+    the entry a refused file may have left is removed)."""
+    if not _disk or os.environ.get(CACHE_ENV, "").strip() == "0":
         return None
-    return env or (_disk[-1] if _disk else None)
+    folder, allow = _disk[-1]
+    try:
+        ok = bool(allow(p))
+    except Exception:  # noqa: BLE001 - a class that cannot be read is no permission: memory only
+        ok = False
+    if ok:
+        return folder
+    with contextlib.suppress(OSError):
+        os.unlink(_entry_path(folder, key))   # a store that became sealed leaves no copy behind
+    return None
 
 
 def _entry_path(folder: str, key: str) -> str:
@@ -171,8 +191,8 @@ def _disk_read(folder: str, p: str, key: str, st: os.stat_result, text: str | No
     error, a class the unpickler refuses included."""
     try:
         with open(_entry_path(folder, key), "rb") as fh:
-            version, path, size, mtime_ns, read_at, digest, blob = _Unpickler(fh).load()
-        if (version, path, size, mtime_ns) != (DISK_VERSION, key, st.st_size, st.st_mtime_ns):
+            version, parser, path, size, mtime_ns, read_at, digest, blob = _Unpickler(fh).load()
+        if (version, parser, path, size, mtime_ns) != (DISK_VERSION, PARSER, key, st.st_size, st.st_mtime_ns):
             return None
         if read_at - mtime_ns <= RACY_NS:
             if text is None:
@@ -193,7 +213,7 @@ def _disk_write(folder: str, key: str, entry: tuple) -> None:
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".entry-", suffix=".tmp")
         try:
             with os.fdopen(fd, "wb") as fh:
-                pickle.dump((DISK_VERSION, key, *entry), fh, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump((DISK_VERSION, PARSER, key, *entry), fh, protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp, _entry_path(folder, key))
             disk_stats["writes"] += 1
         except BaseException:
@@ -207,20 +227,27 @@ def _disk_write(folder: str, key: str, entry: tuple) -> None:
 _swept: set[str] = set()
 
 
-def _sweep(folder: str) -> None:
-    """Entries (and torn temporary files) not rewritten for DISK_DAYS removed, at most once a day per folder (its
-    ``.swept`` mark's time) and once per process."""
+def _sweep(folder: str, max_bytes: int | None = None) -> None:
+    """Once per process and folder, at its first write: the entries (and torn temporary files) not rewritten for
+    DISK_DAYS removed, then the oldest ones until the folder holds at most ``max_bytes`` (DISK_MAX_BYTES)."""
     if folder in _swept:
         return
     _swept.add(folder)
-    mark = os.path.join(folder, ".swept")
+    limit = DISK_MAX_BYTES if max_bytes is None else max_bytes
     now = time.time()
+    kept: list[tuple[float, int, str]] = []
     with contextlib.suppress(OSError):
-        if now - os.stat(mark).st_mtime < 86400:
-            return
-    with contextlib.suppress(OSError):
-        Path(mark).touch()
         for e in os.scandir(folder):
-            if e.name != ".swept" and now - e.stat().st_mtime > DISK_DAYS * 86400:
-                with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError):
+                st = e.stat()
+                if now - st.st_mtime > DISK_DAYS * 86400:
                     os.unlink(e.path)
+                else:
+                    kept.append((st.st_mtime, st.st_size, e.path))
+    total = sum(size for _, size, _ in kept)
+    for _, size, path in sorted(kept):   # the oldest first
+        if total <= limit:
+            break
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+            total -= size

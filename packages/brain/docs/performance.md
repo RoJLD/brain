@@ -62,12 +62,27 @@ runs. A module shared by many commands keeps its top-level imports to what every
 `research_graph.yamlio` memoises each parsed store file per process; a command now keeps that memo on disk too, in
 `<BRAIN_HOME>/cache/yaml` (`yamlio.disk_cache`, opened by `brain.cli` around the command's run). A file a command
 has not parsed yet is read back from its entry when the entry was made from the same path, size and modification
-time (a write within 2 s of the read is checked against the text's digest, as in memory); else it is parsed and its
-entry written whole (a temporary file, then a rename). An entry is the memo's pickle, read back by an unpickler that
-builds the types a safe YAML load gives and refuses every other class: an entry is data, never code. A cache that
-cannot be read or written is skipped, never an error. Entries not rewritten for 30 days are removed, at most once a
-day. `RESEARCH_GRAPH_YAML_CACHE=0` turns it off; `RESEARCH_GRAPH_YAML_CACHE=DIR` opens it on DIR for any process
-(a script, the MCP server). The cache is disposable: deleting the folder costs one full parse.
+time by the same parser (the entry's layout version, the loader, PyYAML's and research-graph's versions; a write
+within 2 s of the read is checked against the text's digest, as in memory); else it is parsed and its entry written
+whole (a temporary file, then a rename). An entry is the memo's pickle, read back by an unpickler that builds the
+types a safe YAML load gives and refuses every other class: an entry is data, never code. A cache that cannot be read
+or written is skipped, never an error. The cache is disposable (deleting the folder costs one full parse), versioned,
+and off under `RESEARCH_GRAPH_YAML_CACHE=0`; nothing opens it but a command (no environment variable names a folder).
+
+**Only files of class private or below go to disk** (`brain.yamlcache`): a file's class is the strictest of
+config.json `classes.stores` (its glob read against the config's repo and against the repo that holds the file, so a
+worktree of a project's repo is classed as its main checkout; the deepest machine path that holds it, as
+`$BRAIN_HOME/...` or `~/...`) and of the class floor of every registered project whose repo holds it, as
+`brain.jsonld` reads a store's class. A confidential, sealed, resident, secret or tenant file stays in memory for the
+process, and the entry it may have left from before is removed. It fails closed: a config.json named or found but
+unreadable, malformed classes, an unreadable registry or scope tree keep every file in memory; a project whose floor
+cannot be read keeps its repo's files in memory. On the owner's records, `records/ddr/**` is confidential: `brain
+item show` re-parses its 826 DDR files on each run, which is most of what is left of its time.
+
+**The folder is bounded**: the first write of each process sweeps it, removing the entries not rewritten for 30
+days, then the oldest ones until it holds at most 256 MiB (`yamlio.DISK_MAX_BYTES`; every worktree of a project adds
+its own copy of its stores, since an entry is keyed by the file's path). One process's writes may pass the bound
+until the next process sweeps.
 
 It needs the research-graph of the same release (the `brain` package pins its tag): with an older one, the command
 runs without it.
@@ -99,6 +114,10 @@ One Linux machine (16 cores, Python 3.14, load average about 4), the bench with 
 | `next` | 4,551 / 5,026 | 2,222 / 2,282 | 300: over |
 | `queue` | 3,902 / 4,127 | 1,731 / 1,895 | 300: over |
 
+The read commands' figures above are from before the class gate on the cache (every file cached). With it, measured
+back to back with the base at a lower load (about 2): `version` 706 to 55, `item-show` 3,030 to 2,362, `next` 3,589
+to 2,822, `queue` 3,031 to 2,480 (p50, ms): the confidential DDRs, re-parsed on each run, are most of what is left.
+
 The engine's own ledger over the 7 days before (`brain perf --categories`, every session of the machine, under its
 real load) gave the guard p95 573 ms for `shell`, 614 ms for `edit` and 32 ms for `prefilter`.
 
@@ -109,9 +128,11 @@ What still breaks its budget, and why:
   environment-assignment pattern, about 45 ms). Lazy imports do not move it: every check runs on every call. Its
   route is the compiled hook (`wi-brain-native-hooks`); the prefilter, which lets most read-only shell calls through
   without Python, is already within budget.
-- **The read commands**: parsing is gone from the warm path; what is left is the command's own work over every
-  store of every project (`item show` checks an id across the stores; `next` and `queue` read the decision records,
-  the JSON ledgers and the graph through networkx), the domain modules each command imports (`next`: the lots,
+- **The read commands**: the private stores' parsing is gone from the warm path; what is left is the confidential
+  records' parsing (826 DDRs, which the class rule keeps off the disk), the command's own work over every store of
+  every project (`item show` checks an id across the stores; `next` and `queue` read the decision records, the JSON
+  ledgers and the graph through networkx), the domain modules each command imports (`next`: the lots,
   collisions and waves modules, about 130 brain modules), and regex compiles. Their route is a graph index that
   answers a read without loading every store (an index refreshed when the graph changes, or the resident `brain
-  serve`), then the lazy imports of the domain modules they need.
+  serve`, which keeps the confidential records in its memory, never on disk), then the lazy imports of the domain
+  modules they need.

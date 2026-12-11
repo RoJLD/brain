@@ -124,9 +124,10 @@ def test_a_command_runs_with_the_yaml_memo_on_disk_in_its_home(monkeypatch):
     from brain import paths
     monkeypatch.delenv(yamlio.CACHE_ENV, raising=False)
     seen = []
-    monkeypatch.setattr(cli, "_dispatch", lambda args: seen.append(yamlio._disk_folder()) or 0)
+    monkeypatch.setattr(cli, "_dispatch",
+                        lambda args: seen.append(yamlio._disk[-1][0] if yamlio._disk else None) or 0)
     assert cli.main(["items"]) == 0
-    assert seen == [str(paths.brain_home() / "cache" / "yaml")] and yamlio._disk_folder() is None
+    assert seen == [str(paths.brain_home() / "cache" / "yaml")] and not yamlio._disk
 
 
 def test_the_facade_names_resolve_when_reached():

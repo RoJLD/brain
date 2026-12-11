@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     from . import selftime, shutdown
     try:
         # a signal stops the command once its current write is whole, its locks released (brain.shutdown)
-        with shutdown.graceful(), selftime.run(selftime.command_task(args)), _yaml_cache():  # exec, error events
+        with shutdown.graceful(), selftime.run(selftime.command_task(args)), _yaml_cache(args):  # exec, error events
             return _dispatch(args)
     except shutdown.Stopped as exc:
         print(f"brain: stopped by {exc.name}; the write in progress was finished or rolled back", file=sys.stderr)
@@ -161,15 +161,17 @@ def main(argv: list[str] | None = None) -> int:
         return exc.exit_code
 
 
-def _yaml_cache():
+def _yaml_cache(args):
     """The YAML memo kept on disk for the command's run, in <BRAIN_HOME>/cache/yaml (research_graph.yamlio's
     disk_cache, wi-brain-perf-budgets): a read command parses only the store files changed since a command last read
-    them. A research_graph without it (a pinned one older than this engine) or a home that cannot be named: none."""
+    them. Only a file of class private or below goes to disk (brain.yamlcache, fail closed). A research_graph without
+    it (a pinned one older than this engine) or a home that cannot be named: none."""
     try:
         from research_graph import yamlio
 
-        from . import paths
-        return yamlio.disk_cache(paths.brain_home() / "cache" / "yaml")
+        from . import paths, yamlcache
+        from .commands._common import root_of
+        return yamlio.disk_cache(paths.brain_home() / "cache" / "yaml", yamlcache.gate(root_of(args)))
     except Exception:  # noqa: BLE001 - no cache is a slower run, never a failed one
         return contextlib.nullcontext()
 
