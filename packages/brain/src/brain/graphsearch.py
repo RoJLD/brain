@@ -66,7 +66,11 @@ KEYS = {"document": ("v", "query", "scope", "engine", "notice", "hits", "stores"
 
 
 class SearchError(ValueError):
-    """A query that cannot run (no word in it)."""
+    """A query that cannot run (no word in it, or the index out of reach)."""
+
+
+class Busy(SearchError):
+    """Another search held the index longer than the wait: try again."""
 
 
 # --- the engine and the index file ----------------------------------------------------------------------------------
@@ -147,15 +151,16 @@ def connect(engine: str) -> sqlite3.Connection:
 
 
 @contextlib.contextmanager
-def opened(engine: str):
+def opened(engine: str, wait: float = LOCK_WAIT):
     """The index of ``engine`` open under its lock (brain.filelock, ``<BRAIN_HOME>/locks/graphs-search-<engine>.lock``):
-    one search at a time reads and writes it, across processes and threads (a cockpit's worker beside a command)."""
+    one search at a time reads and writes it, across processes and threads (a cockpit's worker beside a command).
+    :class:`Busy` once ``wait`` seconds passed with another holder."""
     lock = filelock.Lock(f"graphs-search-{engine}", ttl=LOCK_TTL, what="brain graphs search's index")
     try:
-        lock.acquire(wait=LOCK_WAIT)
+        lock.acquire(wait=wait)
     except filelock.Held as exc:
-        raise SearchError(f"brain graphs search: its index is busy ({filelock.describe(exc.holder)}): "
-                          "try again") from None
+        raise Busy(f"brain graphs search: its index is busy ({filelock.describe(exc.holder)}): "
+                   "try again") from None
     except filelock.LockError as exc:
         raise SearchError(f"brain graphs search: {exc}") from None
     try:
@@ -196,13 +201,14 @@ def _rank(cls: str) -> int:
     return classes.RANK["confidential"] if cls.startswith(classes.TENANT) else classes.RANK.get(cls, len(classes.RANK))
 
 
-def owners(root: Path | None) -> dict[str, list[str]]:
+def owners(root: Path | None) -> dict[str, list[str]] | None:
     """Each registered store (its resolved path) -> the projects that list it as their own (an overlay is another
-    project's store: its owner's floor applies to it). Empty when the registry cannot be read."""
+    project's store: its owner's floor applies to it). None when the registry cannot be read: an overlay's owner is
+    then unknown, and the overlay is never indexed (:func:`classifier`)."""
     try:
         reg = projects.load(root)
-    except Exception:   # no registry, whatever it raises: a store is classed by the projects that read it
-        return {}
+    except Exception:   # no registry, whatever it raises: the owners are unknown (fail closed for overlays)
+        return None
     out: dict[str, list[str]] = {}
     for q in reg.values():
         for s in projects.stores_of(q):
@@ -219,11 +225,14 @@ def classifier(root: Path | None):
         cfg = config.load(root)
     except Exception as exc:   # no config, whatever it raises: every store's class is unknown, so none is indexed
         failed = graphs._one(exc)
-        return lambda store, project: (NEVER, f"config.json cannot be read, {failed}: the index fails closed")
+        return lambda store, project, overlay=False: (NEVER, f"config.json cannot be read, {failed}: the index fails "
+                                                             "closed")
     own = owners(root)
 
-    def classify(store: Path, project: str) -> tuple[str, str]:
-        names = [project, *(n for n in own.get(str(Path(store).resolve()), []) if n != project)]
+    def classify(store: Path, project: str, overlay: bool = False) -> tuple[str, str]:
+        if own is None and overlay:   # another project's store whose owner cannot be read: never indexed
+            return NEVER, "owner unknown: the project registry cannot be read, so its own project's class is unknown"
+        names = [project, *(n for n in (own or {}).get(str(Path(store).resolve()), []) if n != project)]
         best = ("", "")
         for name in names:
             cls, why = _class(cfg, store, name)
@@ -239,13 +248,13 @@ def scope_stores(root: Path, scope: list[projects.Project], classify=None) -> li
     classify = classify or classifier(root)
     out: dict[str, Store] = {}
     for p in scope:
-        for path in [*projects.stores_of(p), *p.overlays]:
+        for path, overlay in [*((s, False) for s in projects.stores_of(p)), *((o, True) for o in p.overlays)]:
             path = Path(path)
             key = str(path.resolve())
             if not (path / "schema.yaml").is_file() or not (path / "nodes").is_dir():
                 out.setdefault(key, Store(key, path, p.name, graphs._rel(path, p.root), error=graphs.NOT_A_STORE))
                 continue
-            cls, why = classify(path, p.name)
+            cls, why = classify(path, p.name, overlay=True) if overlay else classify(path, p.name)
             s = out.setdefault(key, Store(key, path, p.name, graphs._rel(path, p.root), cls, why))
             if _rank(cls) > _rank(s.cls):   # a project that shares it under a stricter floor wins
                 s.cls, s.why = cls, why
@@ -322,7 +331,7 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict
     known = dict(con.execute("SELECT key, stamp FROM stores").fetchall())
     salt = engine_key()
     rebuilt: dict[str, bool] = {}
-    dropped = False
+    dropped = scrub_pending(con)   # an earlier scrub cut short (killed, a full disk): it runs again now
     for s in stores:
         if s.error or _rank(s.cls) >= classes.RANK[NEVER]:
             if s.key in known:
@@ -344,7 +353,8 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict
     outside = set(known) - {s.key for s in stores}
     readers = dict(con.execute("SELECT key, project FROM stores").fetchall()) if outside else {}
     for key in sorted(outside):
-        if not Path(key).is_dir() or (classify and _rank(classify(Path(key), readers.get(key) or "")[0])
+        # outside the scope, whether it is an overlay is not known here: read as one (an unknown owner drops it)
+        if not Path(key).is_dir() or (classify and _rank(classify(Path(key), readers.get(key) or "", overlay=True)[0])
                                       >= classes.RANK[NEVER]):
             _drop(con, key)
             dropped = True
@@ -354,20 +364,34 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict
 
 
 def _drop(con: sqlite3.Connection, key: str) -> None:
+    """A store's rows deleted, and the scrub marked pending in the same transaction (:data:`SCRUB`): a scrub cut
+    short runs again at the next open."""
     with con:
+        con.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (SCRUB,))
         con.execute("DELETE FROM nodes WHERE store = ?", (key,))
         con.execute("DELETE FROM stores WHERE key = ?", (key,))
+
+
+SCRUB = "scrub_pending"   # meta's key while dropped rows may still lie in the file's free pages or FTS5's segments
+
+
+def scrub_pending(con: sqlite3.Connection) -> bool:
+    return con.execute("SELECT 1 FROM meta WHERE key = ?", (SCRUB,)).fetchone() is not None
 
 
 def scrub(con: sqlite3.Connection) -> None:
     """The deleted rows' text out of the file, not only out of the tables: FTS5's segments merged (``optimize``: the
     old ones freed, overwritten under ``secure_delete``), the file rewritten without its free pages (VACUUM), the WAL
-    written back and emptied. Run after a store's rows are dropped (it turned sealed, or it is gone)."""
+    written back and emptied; then the pending mark cleared. Run after a store's rows are dropped (it turned sealed,
+    or it is gone), and at the next open while a scrub cut short left its mark."""
     engine = (con.execute("SELECT value FROM meta WHERE key = 'engine'").fetchone() or ("",))[0]
     with con:
         if engine == "fts5":
             con.execute("INSERT INTO nodes(nodes) VALUES ('optimize')")
     con.execute("VACUUM")
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    with con:
+        con.execute("DELETE FROM meta WHERE key = ?", (SCRUB,))
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
@@ -462,9 +486,11 @@ def left_out(s: Store, confidential: bool) -> dict | None:
 
 
 def search(root: Path, scope: list[projects.Project], words: str, *, every: bool = False, layer: str | None = None,
-           confidential: bool = False, limit: int = LIMIT, engine: str | None = None) -> dict:
+           confidential: bool = False, limit: int = LIMIT, engine: str | None = None,
+           wait: float = LOCK_WAIT) -> dict:
     """The hits for ``words`` in the stores of ``scope`` (``every``: the scope is --all), the index refreshed first for
-    the stores that changed. Raises :class:`SearchError` when ``words`` holds no word."""
+    the stores that changed. Raises :class:`SearchError` when ``words`` holds no word, :class:`Busy` when another
+    search holds the index past ``wait`` seconds (the cockpit waits a few: its quit is never held up)."""
     ts = terms(words)
     if not ts:
         raise SearchError("brain graphs search: no word to search (letters or digits)")
@@ -472,7 +498,7 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
     classify = classifier(root)
     stores = scope_stores(root, scope, classify)
     by_key = {s.key: s for s in stores}
-    with opened(engine) as con:
+    with opened(engine, wait) as con:
         rebuilt = refresh(con, stores, classify)
         counts = dict(con.execute("SELECT key, nodes FROM stores").fetchall())
         searched = [k for k in rebuilt if left_out(by_key[k], confidential) is None]

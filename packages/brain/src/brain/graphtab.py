@@ -45,6 +45,8 @@ NOT_A_STORE = "no schema.yaml or no nodes/"   # the start of brain.graphs' error
 QUERY_LINE = {"command": "brain graphs search", "item": "wi-brain-graphs-search",
               "usage": "brain graphs search WORDS [--layer L] [--project P | --all] [--json] (PREM-8)"}
 HIT_COLUMNS = ("Score", "Project", "Layer", "Type", "Id", "Title")
+COCKPIT_WAIT = 5.0   # seconds the query line waits for another search's lock on the index: never holds up a quit
+BUSY_ROW = "busy: another search holds the index; try again"
 SEP = " · "
 
 
@@ -390,7 +392,7 @@ def hits(root, projs: list, every: bool, words: str, limit: int | None = None) -
     stores that changed). Raises ValueError for a line with no word."""
     from . import graphsearch
     return graphsearch.search(root, list(projs), words, every=every,
-                              limit=limit if limit is not None else graphsearch.LIMIT)
+                              limit=limit if limit is not None else graphsearch.LIMIT, wait=COCKPIT_WAIT)
 
 
 def hit_cells(h: dict) -> tuple[str, ...]:

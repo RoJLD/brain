@@ -228,13 +228,16 @@ brain graphs search zebra --project lab --json
 - **One search at a time** reads and writes the index: its lock (`<BRAIN_HOME>/locks/graphs-search-<engine>.lock`,
   `brain.filelock`) is held from the index's opening to the last hit, across processes and the cockpit's threads, so
   the file is never replaced under a reader; it is written in WAL mode. A search that waits more than two minutes
-  for another one stops and says so (exit 1).
+  for another one stops and says so (exit 1); the cockpit's query line waits five seconds, then shows a « busy, try
+  again » row (its quit is never held up).
 - **The store classes** (SB-6): the index never leaves the machine. A `sealed` store (or stricter) is never indexed
   and its rows are dropped when it becomes so, even while outside the scope searched, then scrubbed from the file
   (`secure_delete`, FTS5's `optimize`, VACUUM: none of its words is left in the file's bytes); a store is classed for
-  the project that reads it and for each project that owns it (an overlay takes its own project's class), and two
-  projects that share a store give it the strictest of their classes; a `confidential` one is indexed but searched
-  only with
+  the project that reads it and for each project that owns it (an overlay takes its own project's class; when the
+  registry cannot be read, its owner is unknown and the overlay is left out: « owner unknown »), two projects that
+  share a store give it the strictest of their classes, and a store declared by a machine path in config.json
+  (`$BRAIN_HOME/...`, `~/...`) takes that store's class; a scrub cut short (the process killed) runs again at the
+  next search, a mark in the index saying it is pending; a `confidential` one is indexed but searched only with
   `--confidential`, as `brain notes find`; a store whose class cannot be read is left out (fail closed). Each store
   left out is named, with why.
 - **Without FTS5** (an interpreter whose SQLite was built without it): the index is a plain table in its own file

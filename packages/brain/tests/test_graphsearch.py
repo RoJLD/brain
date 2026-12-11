@@ -257,6 +257,86 @@ def test_a_store_turned_sealed_leaves_no_word_in_the_index_file(two, capsys, mon
     assert b"Xylophonistic" not in raw and b"xylophonistic" not in raw and b"Atlas lessons" not in raw
 
 
+def test_an_overlay_whose_owner_cannot_be_read_is_never_indexed(two, tmp_path, monkeypatch):
+    lab, other = two
+    _registry(tmp_path, f"lab: {{root: {lab.as_posix()}}}\n"
+                        f"other: {{root: {other.as_posix()}, overlays: [{(lab / 'notes' / 'graph').as_posix()}]}}\n",
+              monkeypatch)
+    scope = [projects.load(tmp_path)["other"]]
+
+    def unreadable(*args, **kwargs):
+        raise OSError("projects.yaml: permission denied")
+    monkeypatch.setattr(projects, "load", unreadable)   # the registry out of reach once the scope is known
+    doc = graphsearch.search(tmp_path, scope, "atlas")
+    assert [h["id"] for h in doc["hits"]] == ["les-maps"]   # its own store, never the overlay
+    assert [(s["store"], s["class"]) for s in doc["skipped"]] == [((lab / "notes" / "graph").as_posix(), "sealed")]
+    assert "owner unknown" in doc["skipped"][0]["why"]
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert con.execute("SELECT count(*) FROM nodes WHERE id = 'wi-graph-atlas'").fetchone() == (0,)
+    con.close()
+
+
+def test_a_store_declared_sealed_by_a_machine_path_is_sealed(two, tmp_path, capsys, monkeypatch):
+    home = tmp_path / "home"
+    vault = home / "vault"
+    store = _store(vault, {"v.yaml": "- {id: les-vault, type: Lesson, status: open, title: Atlas in the vault}\n"})
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"v": 1, "identity": {"owner": "Ada", "kind": "person"}, "classes": {"stores": {
+        "vault": {"class": "sealed", "paths": ["~/vault"]}, "repo": {"class": "private", "paths": ["**"]}}}}),
+        encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    from brain import config
+    cls, why = jsonld.store_class(config.load(tmp_path), store, "")
+    assert cls == "sealed" and "the store vault (sealed)" in why
+    lab, other = two
+    _registry(tmp_path, f"lab: {{root: {lab.as_posix()}}}\nvault: {{root: {vault.as_posix()}}}\n", monkeypatch)
+    doc = _search(capsys, "atlas", "--all", "--confidential")
+    assert "les-vault" not in {h["id"] for h in doc["hits"]}
+    assert [(s["project"], s["class"]) for s in doc["skipped"]] == [("vault", "sealed")]
+    assert b"Atlas in the vault" not in _index_bytes()
+
+
+def test_a_scrub_cut_short_runs_again_at_the_next_open(two, capsys, monkeypatch):
+    lab, other = two
+    classes = {"lab": ("private", "x"), "other": ("private", "x")}
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: classes[project])
+    _search(capsys, "atlas", "--all")
+    real = graphsearch.scrub
+    monkeypatch.setattr(graphsearch, "scrub", lambda con: None)   # the process killed before its scrub
+    classes["other"] = ("sealed", "raised")
+    _search(capsys, "atlas", "--all")
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert graphsearch.scrub_pending(con)   # the mark left in the index, beside the deleted rows
+    con.close()
+    ran = []
+    monkeypatch.setattr(graphsearch, "scrub", lambda con: ran.append(1) or real(con))
+    _search(capsys, "atlas", "--project", "lab")   # nothing dropped by this call: the pending scrub runs all the same
+    assert ran == [1]
+    assert b"Atlas lessons learned" not in _index_bytes() and b"lessons" not in _index_bytes()
+    _search(capsys, "atlas", "--project", "lab")
+    assert ran == [1]   # done: not again
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert not graphsearch.scrub_pending(con)
+    con.close()
+
+
+def test_the_cockpit_waits_a_few_seconds_for_the_index_then_says_busy(two, tmp_path, monkeypatch):
+    from brain import filelock
+    monkeypatch.setattr(graphtab, "COCKPIT_WAIT", 0.3)
+    held = filelock.Lock("graphs-search-fts5", ttl=60).acquire()
+    try:
+        import time
+        start = time.monotonic()
+        with pytest.raises(graphsearch.Busy, match="busy"):
+            graphtab.hits(tmp_path, _scope(two[0]), True, "atlas")
+        assert time.monotonic() - start < 5   # never the command line's two minutes
+    finally:
+        held.release()
+    assert graphtab.hits(tmp_path, _scope(two[0]), True, "atlas")["hits"]
+
+
 def test_only_the_stores_searched_are_listed_in_stores(two, capsys, monkeypatch):
     monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: (
         ("confidential", "x") if project == "other" else ("private", "x")))
@@ -412,6 +492,20 @@ def test_n_on_the_graphs_tab_opens_the_query_line_and_its_hits_fill_a_table(two,
         assert "research_graph --store" in line and "wi-graph-atlas" in line
         app.screen.show({"hits": [], "query": "old", "engine": "fts5"}, "", app.screen.seq - 1)   # an older answer
         assert table.row_count == len(ids)   # dropped: the last query's hits stay
+        from brain import filelock
+        held = filelock.Lock("graphs-search-fts5", ttl=60).acquire()   # another search holds the index
+        try:
+            graphtab.COCKPIT_WAIT, wait = 0.3, graphtab.COCKPIT_WAIT
+            await pilot.press("enter")
+            await _rest(pilot, app)
+            await pilot.pause(0.5)
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.1)
+        finally:
+            graphtab.COCKPIT_WAIT = wait
+            held.release()
+        assert table.row_count == 1 and str(table.get_row_at(0)[5]) == graphtab.BUSY_ROW
+        assert "try again" in str(app.screen.query_one("#gs-line", Static).render())
         await pilot.press("escape")
         await pilot.pause(0.1)
         assert not isinstance(app.screen, GraphSearchScreen) and app.tab == "graphs"

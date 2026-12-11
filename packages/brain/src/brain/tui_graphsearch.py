@@ -68,8 +68,11 @@ class GraphSearchScreen(ModalScreen):
         self.run_worker(lambda: self._query(words, seq), thread=True, group="graph-search")
 
     def _query(self, words: str, seq: int) -> None:
+        from .graphsearch import Busy
         try:
             doc, error = self.run_query(words), ""
+        except Busy as exc:  # another search holds the index past the cockpit's short wait: a row says try again
+            doc, error = None, f"{graphtab.BUSY_ROW} ({exc})"
         except Exception as exc:  # whatever the search raises: shown on the line, the screen stays
             doc, error = None, str(exc) or type(exc).__name__
         try:
@@ -87,7 +90,9 @@ class GraphSearchScreen(ModalScreen):
         self.doc, self.hits = doc, list((doc or {}).get("hits") or [])
         self.query_one("#gs-title", Label).update(graphtab.hits_heading(doc) if doc else graphtab.hits_heading(None))
         if error:
-            line.update(Text(f"search failed: {error}", style="bold red"))
+            busy = error.startswith(graphtab.BUSY_ROW)
+            table.add_row("-", "", "", "", "", graphtab.BUSY_ROW if busy else "search failed", key="~error")
+            line.update(Text(error if busy else f"search failed: {error}", style="yellow" if busy else "bold red"))
             return
         for i, h in enumerate(self.hits):
             table.add_row(*graphtab.hit_cells(h), key=str(i))
