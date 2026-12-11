@@ -199,6 +199,29 @@ def ci_wait_of(cfg: config.Config | None = None, **kw) -> CiWait:
                   _number(merge.get("ci_poll_seconds"), CI_POLL, 1, CI_POLL_MAX), **kw)
 
 
+def _awaitable(g: Gate, wait: CiWait | None, waived) -> dict | None:
+    """The gate's ``ci`` check when a wait can turn it into a pass: blocked only by checks still running (none
+    failed), a wait of more than 0 s, and no other block but ``waived``; else None."""
+    c = next((x for x in g.checks if x["check"] == "ci"), None)
+    if not wait or wait.seconds <= 0 or c is None or c["ok"] or c.get(LOCAL) or not _running_only(g.rollup):
+        return None
+    return None if any(x is not c and x["check"] not in waived for x in g.blocks) else c
+
+
+def _read_checks(view, g: Gate, repo: Path | None) -> tuple[str, list, str]:
+    """(the PR's head, its checks, '') as gh pr view reads them now; ('', [], why) when the read fails or answers
+    what cannot be read."""
+    try:
+        data = view(str(g.pr), g.slug, repo)
+    except GateError as exc:
+        return "", [], str(exc)[:200]
+    data = data if isinstance(data, dict) else {}
+    head, rollup = str(data.get("headRefOid") or ""), data.get("statusCheckRollup")
+    if not head or not isinstance(rollup, list) or not all(isinstance(x, dict) for x in rollup):
+        return "", [], f"gh pr view answered what cannot be read: {str(data)[:120]}"
+    return head, rollup, ""
+
+
 def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -> float:
     """The gate's ``ci`` check, blocked only by checks still running on the head (none failed), awaited: the head's
     checks read again (``view``, gh pr view) every ``wait.poll`` seconds until every one is done or ``wait.seconds``
@@ -208,46 +231,34 @@ def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -
     blocks with it; past the deadline, it blocks naming the checks still running and the wait; a head that changes
     during the wait blocks (what was checked is no longer the PR: gate it again); a read that fails or answers
     garbage is retried until the deadline, then named."""
-    c = next((x for x in g.checks if x["check"] == "ci"), None)
-    if not wait or wait.seconds <= 0 or c is None or c["ok"] or c.get(LOCAL):
-        return 0.0
-    if not _running_only(g.rollup) or any(x is not c and x["check"] not in waived for x in g.blocks):
+    c = _awaitable(g, wait, waived)
+    if c is None:
         return 0.0
     start = wait.clock()
     deadline, last, detail = start + wait.seconds, "", c["detail"]
-    while True:
-        waited = wait.clock() - start
-        if wait.clock() >= deadline:
-            c.update(detail=f"{detail}: still running after waiting {int(waited)} s (merge.ci_wait_seconds "
-                            f"{int(wait.seconds)})" + (f"; the last read: {last}" if last else ""))
-            return waited
+    while wait.clock() < deadline:
         if wait.say:
-            wait.say(f"merge-ready {g.slug}#{g.pr}: {detail}; waiting for it ({int(waited)} s of "
+            wait.say(f"merge-ready {g.slug}#{g.pr}: {detail}; waiting for it ({int(wait.clock() - start)} s of "
                      f"{int(wait.seconds)})")
         wait.sleep(max(0.0, min(wait.poll, deadline - wait.clock())))
+        head, rollup, last = _read_checks(view, g, repo)
         waited = wait.clock() - start
-        try:
-            data = view(str(g.pr), g.slug, repo)
-        except GateError as exc:
-            last = str(exc)[:200]
+        if last:
             continue
-        head = str(data.get("headRefOid") or "") if isinstance(data, dict) else ""
-        rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
-        if not head or not isinstance(rollup, list) or not all(isinstance(x, dict) for x in rollup):
-            last = f"gh pr view answered what cannot be read: {str(data)[:120]}"
-            continue
-        last = ""
         if head != g.head:
             c.update(ok=False, detail=f"the head moved from {g.head[:8]} to {head[:8]} while its CI was awaited "
                                       f"({int(waited)} s): gate the new head")
             return waited
         g.rollup = rollup
-        if _running_only(rollup):
-            detail = ci(rollup)[1]
-            continue
         ok, why = ci(rollup)
-        c.update(ok=ok, detail=f"{why} (after waiting {int(waited)} s)")
-        return waited
+        if not _running_only(rollup):
+            c.update(ok=ok, detail=f"{why} (after waiting {int(waited)} s)")
+            return waited
+        detail = why
+    waited = wait.clock() - start
+    c.update(detail=f"{detail}: still running after waiting {int(waited)} s (merge.ci_wait_seconds "
+                    f"{int(wait.seconds)})" + (f"; the last read: {last}" if last else ""))
+    return waited
 
 
 def repo_settings(slug: str, cfg: config.Config) -> dict:
