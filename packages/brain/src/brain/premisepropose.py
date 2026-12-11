@@ -85,11 +85,20 @@ def _when(nid: str, node: dict) -> str:
 def _named(text: str, own: str, ctx: revisit.Context, project: str) -> list[tuple[str, str]]:
     """(node id, how the text names it) for each node a « Revisit if » names: an id, a wave, a release, a config
     key with a Setting node; in the order of the text, each once."""
-    found: list[tuple[int, str, str]] = []
-    for m in targets._ID_RE.finditer(text):
-        nid = m.group(1).rstrip(".")
-        if nid != own and nid in ctx.nodes:
-            found.append((m.start(), nid, nid))
+    found = [(m.start(), nid, nid) for m in targets._ID_RE.finditer(text)
+             for nid in [m.group(1).rstrip(".")] if nid != own and nid in ctx.nodes]
+    found += _waves_named(text, ctx) + _keys_named(text, ctx, project)
+    seen, out = set(), []
+    for _, nid, how in sorted(found, key=lambda x: x[0]):
+        if nid not in seen:
+            seen.add(nid)
+            out.append((nid, how))
+    return out
+
+
+def _waves_named(text: str, ctx: revisit.Context) -> list[tuple[int, str, str]]:
+    """(position, wave id, how) of each wave a text names, by its name or the release it shipped as."""
+    found = []
     for m in revisit._WAVE_RE.finditer(text):
         wid = f"wave-{(m.group(1) or m.group(2)).lower()}"
         if waves.kind(ctx.nodes.get(wid) or {}) == waves.WAVE:
@@ -99,19 +108,18 @@ def _named(text: str, own: str, ctx: revisit.Context, project: str) -> list[tupl
             wid = ctx.plan.resolve(m.group(1))
             if wid:
                 found.append((m.start(), wid, m.group(1)))
+    return found
+
+
+def _keys_named(text: str, ctx: revisit.Context, project: str) -> list[tuple[int, str, str]]:
+    """(position, Setting id, key) of each dotted config key a text names that has a Setting node."""
+    found = []
     for m in revisit._KEY_RE.finditer(text):
         key = m.group(1)
-        if key in ctx.nodes:
-            continue
         sid = settingnodes.node_id(project, "config", key.split("."))
-        if sid in ctx.nodes:
+        if key not in ctx.nodes and sid in ctx.nodes:
             found.append((m.start(), sid, key))
-    seen, out = set(), []
-    for _, nid, how in sorted(found, key=lambda x: x[0]):
-        if nid not in seen:
-            seen.add(nid)
-            out.append((nid, how))
-    return out
+    return found
 
 
 def _state(when: str, to: str, day: str, ctx: revisit.Context) -> str:
@@ -148,18 +156,9 @@ def _end(ctx: revisit.Context, nid: str) -> dict:
             "title": str(n.get("title") or "")}
 
 
-def propose(store: Path, logs: list[Path], root: Path | None = None, project: str = "brain", node: str = "",
-            today: str = "", flag_project: str = "") -> dict:
-    """The premise edges the prose names and the store does not hold yet (nothing written); ``node``: only the
-    proposals from or to it; ``project``: the Setting nodes' project; ``flag_project``: the ``--project`` each
-    command carries ('' none)."""
-    today = today or date.today().isoformat()
-    premises.ready(store)
-    ctx, gone = revisit.context(store, root, today)
-    if node and node not in ctx.nodes:
-        raise premises.PremiseError(f"{node}: unknown node")
-    edges = targets._edges(store)
-    recorded = {(e["from"], e["to"], e["type"]) for e in premises.edges(store)}
+def _links(edges: list[dict]) -> tuple[dict[tuple[str, str], set[str]], dict[str, list[str]]]:
+    """(the edge types between each pair of nodes, both ways; the nodes each node is decided_by from), premises
+    aside."""
     between: dict[tuple[str, str], set[str]] = {}
     deciders: dict[str, list[str]] = {}
     for e in edges:
@@ -170,56 +169,99 @@ def propose(store: Path, logs: list[Path], root: Path | None = None, project: st
         between.setdefault((b, a), set()).add(t)
         if t == "decided_by":
             deciders.setdefault(b, []).append(a)
-    open_node = {nid for nid, n in ctx.nodes.items() if str(n.get("status") or "") not in CLOSED}
-    skipped: dict[str, set] = {"recorded": set(), "decided": set(), "no_node": set()}
-    out: list[dict] = []
+    return between, deciders
 
-    def offer(src: str, etype: str, to: str, props: dict, source: str, text: str, how: str, state: str,
+
+class _Proposer:
+    """The proposals of one store, gathered source by source."""
+
+    def __init__(self, store: Path, ctx: revisit.Context, node: str, flag_project: str):
+        self.ctx, self.node, self.flag_project = ctx, node, flag_project
+        self.recorded = {(e["from"], e["to"], e["type"]) for e in premises.edges(store)}
+        self.between, self.deciders = _links(targets._edges(store))
+        self.open = {nid for nid, n in ctx.nodes.items() if str(n.get("status") or "") not in CLOSED}
+        self.skipped: dict[str, set] = {"recorded": set(), "decided": set(), "no_node": set()}
+        self.out: list[dict] = []
+
+    def asked(self, src: str, to: str) -> bool:
+        return not self.node or self.node in (src, to)
+
+    def offer(self, src: str, etype: str, to: str, props: dict, source: str, said_in: tuple[str, str], state: str,
               live: bool, day: str) -> None:
-        if node and node not in (src, to):
+        """One proposal, unless NODE leaves it out or the store records it already; ``said_in``: (text, how the
+        text names the target)."""
+        if not self.asked(src, to):
             return
-        if (src, to, etype) in recorded:
-            skipped["recorded"].add((src, to, etype))
+        if (src, to, etype) in self.recorded:
+            self.skipped["recorded"].add((src, to, etype))
             return
-        out.append({"from": src, "to": to, "type": etype, "props": props, "source": source,
-                    "said": said(text, how), "state": state, "live": live, "day": day,
-                    "end": _end(ctx, to), "linked": sorted(between.get((src, to), ())),
-                    "command": _command(src, etype, to, props, flag_project)})
+        self.out.append({"from": src, "to": to, "type": etype, "props": props, "source": source,
+                         "said": said(*said_in), "state": state, "live": live, "day": day,
+                         "end": _end(self.ctx, to), "linked": sorted(self.between.get((src, to), ())),
+                         "command": _command(src, etype, to, props, self.flag_project)})
 
-    _, entries = revisit._entries(logs, root)
-    for _rel, a, text in revisit._revisits([(f, a) for f, a in entries if a["id"] not in gone]):
-        src = a["id"]
-        if src not in ctx.nodes:   # a log's ADR the store has no node for yet (brain sync): no edge can start there
-            if not node:
-                skipped["no_node"].add(src)
-            continue
-        live = any(d in open_node for d in deciders.get(src, ()))
-        for to, how in _named(text, src, ctx, project):
-            n = ctx.nodes[to]
-            when = _when(to, n)
-            props = {"kind": KIND_OF.get(str(n.get("type")), "item" if when == "wave-closed" else ""), "when": when}
-            props = {k: v for k, v in props.items() if v}
-            offer(src, premises.REVISIT, to, props, "revisit", text, how, _state(when, to, a["day"], ctx), live,
-                  a["day"])
-    for src, n in sorted(ctx.nodes.items()):
-        if src in gone or n.get("type") in ("ADR", premises.ASSUMPTION):
-            continue
-        for prop, text in _reason_props(n):
-            for m in targets._ID_RE.finditer(text):
-                to = m.group(1).rstrip(".")
-                if to == src or to not in ctx.nodes or ctx.nodes[to].get("type") == premises.ASSUMPTION:
-                    continue
-                if prop.startswith("decided_") and "decided_by" in between.get((src, to), ()):
-                    if not node or node in (src, to):
-                        skipped["decided"].add((src, to))
-                    continue
-                kind = KIND_OF.get(str(ctx.nodes[to].get("type")), "")
-                source = "decided_*" if prop.startswith("decided_") else prop
-                offer(src, premises.REST, to, {"kind": kind} if kind else {}, source, text, to, "-",
-                      src in open_node, str(targets._props(n).get("created") or ""))
-    out = _dedup(out)
-    out.sort(key=lambda p: (not p["live"], p["source"] != "revisit", p["from"], p["type"], p["to"]))
-    return {"v": V, "node": node, "proposals": out, "counts": _counts(out, {k: len(v) for k, v in skipped.items()})}
+    def revisits(self, logs: list[Path], root: Path | None, gone: set[str], project: str) -> None:
+        """A revisit_when per node the « Revisit if » of each ADR in force names."""
+        _, entries = revisit._entries(logs, root)
+        for _rel, a, text in revisit._revisits([(f, a) for f, a in entries if a["id"] not in gone]):
+            src = a["id"]
+            if src not in self.ctx.nodes:   # a log's ADR with no node yet (brain sync): no edge can start there
+                if not self.node:
+                    self.skipped["no_node"].add(src)
+                continue
+            live = any(d in self.open for d in self.deciders.get(src, ()))
+            for to, how in _named(text, src, self.ctx, project):
+                when = _when(to, self.ctx.nodes[to])
+                kind = KIND_OF.get(str(self.ctx.nodes[to].get("type")), "item" if when == "wave-closed" else "")
+                props = {"kind": kind, "when": when} if kind else {"when": when}
+                self.offer(src, premises.REVISIT, to, props, "revisit", (text, how),
+                           _state(when, to, a["day"], self.ctx), live, a["day"])
+
+    def reasons(self, gone: set[str]) -> None:
+        """A rests_on per node the reason props of each node name."""
+        for src, n in sorted(self.ctx.nodes.items()):
+            if src in gone or n.get("type") in ("ADR", premises.ASSUMPTION):
+                continue
+            day = str(targets._props(n).get("created") or "")
+            for prop, text in _reason_props(n):
+                for to in self._targets(src, prop, text):
+                    kind = KIND_OF.get(str(self.ctx.nodes[to].get("type")), "")
+                    self.offer(src, premises.REST, to, {"kind": kind} if kind else {},
+                               "decided_*" if prop.startswith("decided_") else prop, (text, to), "-",
+                               src in self.open, day)
+
+    def _targets(self, src: str, prop: str, text: str) -> list[str]:
+        """The nodes a reason prop names that may be proposed: not itself, not an Assumption, not a decided_*
+        target the node is already decided_by (counted)."""
+        out = []
+        for m in targets._ID_RE.finditer(text):
+            to = m.group(1).rstrip(".")
+            if to == src or to not in self.ctx.nodes or self.ctx.nodes[to].get("type") == premises.ASSUMPTION:
+                continue
+            if prop.startswith("decided_") and "decided_by" in self.between.get((src, to), ()):
+                if self.asked(src, to):
+                    self.skipped["decided"].add((src, to))
+                continue
+            out.append(to)
+        return out
+
+
+def propose(store: Path, logs: list[Path], root: Path | None = None, project: str = "brain", node: str = "",
+            today: str = "", flag_project: str = "") -> dict:
+    """The premise edges the prose names and the store does not hold yet (nothing written); ``node``: only the
+    proposals from or to it; ``project``: the Setting nodes' project; ``flag_project``: the ``--project`` each
+    command carries ('' none)."""
+    premises.ready(store)
+    ctx, gone = revisit.context(store, root, today or date.today().isoformat())
+    if node and node not in ctx.nodes:
+        raise premises.PremiseError(f"{node}: unknown node")
+    p = _Proposer(store, ctx, node, flag_project)
+    p.revisits(logs, root, gone, project)
+    p.reasons(gone)
+    out = sorted(_dedup(p.out), key=lambda r: (not r["live"], r["source"] != "revisit", r["from"], r["type"],
+                                                r["to"]))
+    return {"v": V, "node": node, "proposals": out, "counts": _counts(out, {k: len(v) for k, v in p.skipped.items()})}
+
 
 
 def _dedup(rows: list[dict]) -> list[dict]:
