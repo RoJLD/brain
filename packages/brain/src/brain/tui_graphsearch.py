@@ -67,7 +67,7 @@ class GraphSearchScreen(ModalScreen):
     def _query(self, words: str) -> None:
         try:
             doc, error = self.run_query(words), ""
-        except Exception as exc:  # noqa: BLE001 - shown on the line, the screen stays
+        except Exception as exc:  # whatever the search raises: shown on the line, the screen stays
             doc, error = None, str(exc) or type(exc).__name__
         self.app.call_from_thread(self.show, doc, error)
 

@@ -149,7 +149,7 @@ def _class(cfg, store: Path, project: str) -> tuple[str, str]:
     from . import jsonld
     try:
         return jsonld.store_class(cfg, store, project)
-    except Exception as exc:   # noqa: BLE001 - a floor or a config that cannot be read: never index the store
+    except Exception as exc:   # a floor or a config that cannot be read, whatever it raises: never index the store
         return NEVER, f"its class cannot be read, {graphs._one(exc)}: the index fails closed"
 
 
@@ -163,7 +163,7 @@ def scope_stores(root: Path, scope: list[projects.Project]) -> list[Store]:
     from . import config
     try:
         cfg = config.load(root)
-    except Exception as exc:   # noqa: BLE001 - no config: every store's class is unknown, so none is indexed
+    except Exception as exc:   # no config, whatever it raises: every store's class is unknown, so none is indexed
         cfg, failed = None, graphs._one(exc)
     else:
         failed = ""
@@ -341,6 +341,19 @@ def open_command(store: Path, nid: str) -> str:
     return f"research_graph --store {shlex.quote(store.resolve().as_posix())} item {shlex.quote(nid)}"
 
 
+def left_out(s: Store, confidential: bool) -> dict | None:
+    """Why the search leaves ``s`` out (``skipped``'s entry), None when it searches it."""
+    if s.error:
+        return {"project": s.project, "store": s.label, "class": None, "why": s.error}
+    if _rank(s.cls) >= classes.RANK[NEVER]:
+        why = f"{s.cls}: never indexed ({s.why})"
+    elif _rank(s.cls) >= classes.RANK["confidential"] and not confidential:
+        why = f"{s.cls}: indexed on this machine, searched only with --confidential ({s.why})"
+    else:
+        return None
+    return {"project": s.project, "store": s.label, "class": s.cls, "why": why}
+
+
 def search(root: Path, scope: list[projects.Project], words: str, *, every: bool = False, layer: str | None = None,
            confidential: bool = False, limit: int = LIMIT, engine: str | None = None) -> dict:
     """The hits for ``words`` in the stores of ``scope`` (``every``: the scope is --all), the index refreshed first for
@@ -350,16 +363,7 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
         raise SearchError("brain graphs search: no word to search (letters or digits)")
     engine = engine or ("fts5" if fts5_available() else "scan")
     stores = scope_stores(root, scope)
-    skipped = []
-    for s in stores:
-        if s.error:
-            skipped.append({"project": s.project, "store": s.label, "class": None, "why": s.error})
-        elif _rank(s.cls) >= classes.RANK[NEVER]:
-            skipped.append({"project": s.project, "store": s.label, "class": s.cls,
-                            "why": f"{s.cls}: never indexed ({s.why})"})
-        elif _rank(s.cls) >= classes.RANK["confidential"] and not confidential:
-            skipped.append({"project": s.project, "store": s.label, "class": s.cls,
-                            "why": f"{s.cls}: indexed on this machine, searched only with --confidential ({s.why})"})
+    skipped = [x for x in (left_out(s, confidential) for s in stores) if x]
     con = connect(engine)
     try:
         rebuilt = refresh(con, stores)
