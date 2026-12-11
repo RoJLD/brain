@@ -89,7 +89,7 @@ seconds), and writes nothing. Like the list, it exits 0 and shows a problem on i
 | `store` | `property-multigraph` | `source` (a store whose layers are all generated: `generated`) | `yaml` | the last commit of its files (`current`, its reason « source of truth, last written DAY (COMMIT) », uncommitted changes said); `unknown` outside git; `missing` when it is no store or its project's root is not on this machine |
 | `overlay` | `property-multigraph` | `import` (another repo's store, read only) | `yaml` | as a store's, « read from another repo » |
 | `code-index` | `code-property-graph` | `analysis` | `kuzu` (GitNexus), `sqlite` (codebase-memory-mcp), else the backend's name | its state against the branch head: `OK` `current`, `STALE` `stale`, `NOT INDEXED` `missing`, `ERROR` `unknown`; the reason is `brain index`'s |
-| `docgraph` | `link-graph` | `generated`, or `import` for a pinned copy | `json` | a document that names the commit it describes (`generated.ref`) against the head of its checkout (`current`, or `stale` with the number of commits behind); a pinned copy as pinned (`unknown`: the read project's head is not read here); `unknown` with why otherwise |
+| `docgraph` | `link-graph` | `generated`, or `import` for a pinned copy | `json` | a document that names the commit it describes (`generated.ref`) against the head of its checkout (`current` only when it is the head; `stale`, with the number of commits behind, when it is an ancestor of the head; `unknown` when it is ahead of the head, on another branch or not in the checkout); a pinned copy as pinned (`unknown`: the read project's head is not read here); `unknown` with why otherwise |
 
 Each entry carries the fields a peer graph atlas's entry holds (`id`, `name`, `family`, `backend`, `browsable`,
 `viewer_url`, `freshness` with its reason, `criticality`, `role`, `source`), so two atlases meet entry by entry,
@@ -102,7 +102,10 @@ it, `null` for a source of truth), `nodes`, `edges`, `layers` and `topology`.
 **Ids.** The hub's grammar (`<kind>:<namespace>/<local>`, atlas_version 1): `graph:<project>/<local>`, the local a
 store's path relative to its project's root (`graph:lab/notes/graph`), `code-index/<repo>/<backend>`,
 `docgraph/<name>`; a layer `<its store's id>#<layer>` (`#(no-layer)` for the nodes no layer holds). A store outside
-its project's root keeps its last two folders, under `overlay/` or `outside/`: an id never holds a machine's folder.
+its project's root (an overlay, a store declared by a full path) is `overlay/<n>` or `outside/<n>`, its rank among
+the project's stores of that kind as declared (`graph:lab/overlay/1`, then `graph:lab/overlay/2`): built from no part
+of its path, an id never holds a machine's folder (a home folder, an account's name), and two overlays at the usual
+`notes/graph` of two repos never share one. Its `source` says where it is.
 
 **A store's layers.** Each layer of the list with what its layer file says of itself (`typology`, `role`,
 `speciality`; research_graph's README, « Graph templates »): a layer of the store's own takes `property-multigraph`,
@@ -115,7 +118,8 @@ catalogue's layers by what they serve: development (work, features, code, docs_t
 one edge in and one out at most, no cycle), `forest` (one edge out at most: one parent, no cycle), `dag` (no cycle),
 `general` (a cycle) —, `bipartite` (no node type is both a source and a target: a separate flag, since a bipartite
 graph is also a forest or a DAG), `acyclic`, `depth` (the longest path in edges; `null` with a cycle) and the node
-types at each end (`from`, `to`; `?` for an end no store of the atlas holds). Then the store's weak `components`, its
+types at each end (`from`, `to`: an end another store of the atlas holds has its type there; `?` only for an end no
+store of the atlas holds, the ends `dangling` counts). Then the store's weak `components`, its
 `largest_component`, its `isolated` nodes and its `dangling` edges (an end no store of the atlas holds: with
 `--project`, an edge to another project's store counts there). The shape `lattice` is reserved for an order checked
 as one (`wi-brain-fca-lattice`): never measured here.

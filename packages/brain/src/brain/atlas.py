@@ -66,14 +66,27 @@ def graph_id(project: str, local: str) -> str:
     return f"{PREFIX}{project}/{local}"
 
 
-def _store_local(path: str, read_only: bool) -> str:
-    """A store's local: its path relative to the project's root; a store outside the root (an overlay, a store
-    declared by a full path) keeps its last two folders under ``overlay/`` or ``outside/``, so that the id holds no
-    machine's folder."""
-    if not (PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()):
-        return path
-    tail = "/".join(PurePosixPath(path.replace("\\", "/")).parts[-2:])
-    return f"{'overlay' if read_only else 'outside'}/{tail}"
+def _outside(path: str) -> bool:
+    return PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()
+
+
+def store_locals(stores: list[dict]) -> list[str]:
+    """Each store row's local, in the registry's order: a store inside its project's root, its path relative to that
+    root; a store outside it (an overlay, a store declared by a full path), ``overlay/<n>`` or ``outside/<n>``, its
+    rank among the project's stores of that kind as declared (1 the first). It is built from no part of the path, so
+    that an id never holds a machine's folder (a home folder, an account's name) and two stores outside the root
+    (two overlays at the usual ``notes/graph`` of two repos) never share an id; the entry's ``source`` says where it
+    is."""
+    rank: Counter = Counter()
+    out = []
+    for s in stores:
+        if not _outside(s["path"]):
+            out.append(s["path"])
+            continue
+        kind = "overlay" if s["read_only"] else "outside"
+        rank[kind] += 1
+        out.append(f"{kind}/{rank[kind]}")
+    return out
 
 
 # --- the shape of an edge type ----------------------------------------------------------------------------------------
@@ -83,32 +96,15 @@ def shape(pairs: list[tuple[str, str]], type_of: dict[str, str]) -> dict:
     most, no cycle), ``forest`` (one edge out at most: one parent, no cycle), ``dag`` (no cycle), else ``general``;
     ``bipartite`` when no node type is both a source and a target; ``depth`` the longest path in edges (``None`` with
     a cycle). A pair given twice counts once in the degrees; ``type_of`` names each node's type (``?`` unknown)."""
-    distinct = set(pairs)
     succ: dict[str, set[str]] = defaultdict(set)
     indeg: Counter = Counter()
     nodes: set[str] = set()
-    for a, b in distinct:
+    for a, b in set(pairs):   # each distinct pair once: a set, so each (a, b) adds one degree
         nodes.update((a, b))
-        if b not in succ[a]:
-            succ[a].add(b)
-            indeg[b] += 1
-    order, ready = [], deque(n for n in nodes if indeg[n] == 0)
-    left = dict(indeg)
-    while ready:
-        n = ready.popleft()
-        order.append(n)
-        for m in succ.get(n, ()):
-            left[m] -= 1
-            if left[m] == 0:
-                ready.append(m)
-    acyclic = len(order) == len(nodes)
-    depth = None
-    if acyclic:
-        longest = dict.fromkeys(nodes, 0)
-        for n in order:
-            for m in succ.get(n, ()):
-                longest[m] = max(longest[m], longest[n] + 1)
-        depth = max(longest.values(), default=0)
+        succ[a].add(b)
+        indeg[b] += 1
+    depth = _depth(nodes, succ, indeg)
+    acyclic = depth is not None
     max_out = max((len(v) for v in succ.values()), default=0)
     max_in = max(indeg.values(), default=0)
     kind = ("general" if not acyclic else "chain" if max_out <= 1 and max_in <= 1 else
@@ -119,13 +115,28 @@ def shape(pairs: list[tuple[str, str]], type_of: dict[str, str]) -> dict:
             "depth": depth, "from": dict(sorted(sources.items())), "to": dict(sorted(targets.items()))}
 
 
-def topology(types: dict[str, str], edges: list[tuple[str, str, str]], known: set[str] | None = None) -> dict:
-    """A store's topology: each edge type's shape (:func:`shape`), its weak components and isolated nodes over its
-    own nodes, and its edges whose end no store of the atlas holds (``dangling``; ``known``: every node id the atlas
-    read, the store's own included)."""
-    by_type: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    for et, a, b in edges:
-        by_type[et].append((a, b))
+def _depth(nodes: set[str], succ: dict[str, set[str]], indeg: Counter) -> int | None:
+    """The longest path in edges over a topological order (Kahn's), ``None`` when a cycle leaves nodes unordered."""
+    order, ready = [], deque(n for n in nodes if indeg[n] == 0)
+    left = dict(indeg)
+    while ready:
+        n = ready.popleft()
+        order.append(n)
+        for m in succ.get(n, ()):
+            left[m] -= 1
+            if left[m] == 0:
+                ready.append(m)
+    if len(order) != len(nodes):
+        return None
+    longest = dict.fromkeys(nodes, 0)
+    for n in order:
+        for m in succ.get(n, ()):
+            longest[m] = max(longest[m], longest[n] + 1)
+    return max(longest.values(), default=0)
+
+
+def _components(types: dict[str, str], edges: list[tuple[str, str, str]]) -> tuple[Counter, set[str]]:
+    """The weak components over the store's own nodes (each root's size) and the own nodes an edge touches."""
     parent = {n: n for n in types}
 
     def find(n: str) -> str:
@@ -133,19 +144,27 @@ def topology(types: dict[str, str], edges: list[tuple[str, str, str]], known: se
             parent[n] = parent[parent[n]]
             n = parent[n]
         return n
-    linked: set[str] = set()
+    linked = {end for _, a, b in edges for end in (a, b) if end in parent}
     for _, a, b in edges:
-        for end in (a, b):
-            if end in parent:
-                linked.add(end)
         if a in parent and b in parent:
             ra, rb = find(a), find(b)
             if ra != rb:
                 parent[ra] = rb
-    sizes = Counter(find(n) for n in types)
-    known = known if known is not None else set(types)
+    return Counter(find(n) for n in types), linked
+
+
+def topology(types: dict[str, str], edges: list[tuple[str, str, str]], known: dict[str, str] | None = None) -> dict:
+    """A store's topology: each edge type's shape (:func:`shape`), its weak components and isolated nodes over its
+    own nodes, and its edges whose end no store of the atlas holds (``dangling``). ``known``: every node the atlas
+    read with its type, the store's own included, so that an end another store of the atlas holds has its type in
+    ``from``/``to`` (``?`` only for an end no store of the atlas holds); the store's own nodes when not given."""
+    by_type: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for et, a, b in edges:
+        by_type[et].append((a, b))
+    sizes, linked = _components(types, edges)
+    known = known if known is not None else types
     dangling = sum(1 for _, a, b in edges if a not in known or b not in known)
-    return {"edge_types": {et: shape(pairs, types) for et, pairs in
+    return {"edge_types": {et: shape(pairs, known) for et, pairs in
                            sorted(by_type.items(), key=lambda kv: (-len(kv[1]), kv[0]))},
             "components": len(sizes), "largest_component": max(sizes.values(), default=0),
             "isolated": sum(1 for n in types if n not in linked), "dangling": dangling}
@@ -185,13 +204,31 @@ def _docgraph_fresh(d: dict, generated: dict, folder: Path | None) -> dict:
     if not ref:
         return _fresh("unknown", "names no commit it describes (generated.ref)" + (f"; generated {at}" if at else ""),
                       None, day)
-    behind = graphs._git(folder, "rev-list", "--count", f"{ref}..HEAD") if folder and SHA.fullmatch(ref) else None
-    if behind is None or not behind.strip().isdigit():
-        return _fresh("unknown", f"describes {ref[:12]}, a commit this checkout does not hold", ref, day)
-    n = int(behind)
-    if n == 0:
-        return _fresh("current", f"describes the head ({ref[:12]})", ref, day)
-    return _fresh("stale", f"describes {ref[:12]}, {n} commit(s) behind the head", ref, day)
+    state, reason = _against_head(folder, ref)
+    return _fresh(state, reason, ref, day)
+
+
+def _against_head(folder: Path | None, ref: str) -> tuple[str, str]:
+    """The commit a document describes against its checkout's head: ``current`` only when it is the head itself;
+    ``stale`` when it is an ancestor of the head (with the number of commits behind); ``unknown`` with why when the
+    checkout lacks it, or when it is ahead of the head or on another line of history (the head does not hold what it
+    describes, and no count of commits behind says how far)."""
+    at = ref[:12]
+    commit = _git_line(folder, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") if SHA.fullmatch(ref) else None
+    head = _git_line(folder, "rev-parse", "--verify", "--quiet", "HEAD")
+    if not commit or not head:
+        return "unknown", f"describes {at}, a commit this checkout does not hold"
+    if commit == head:
+        return "current", f"describes the head ({at})"
+    if graphs._git(folder, "merge-base", "--is-ancestor", commit, head) is None:
+        return "unknown", f"describes {at}, a commit not in the head's history (ahead of the head or on another branch)"
+    behind = (_git_line(folder, "rev-list", "--count", f"{commit}..{head}") or "?")
+    return "stale", f"describes {at}, {behind} commit(s) behind the head"
+
+
+def _git_line(folder: Path | None, *args: str) -> str:
+    """git's output in ``folder`` on one line, ``""`` when git fails or there is no folder."""
+    return (graphs._git(folder, *args) or "").strip() if folder else ""
 
 
 # --- entries -------------------------------------------------------------------------------------------------------
@@ -226,38 +263,47 @@ def _layer(la: dict, store_id: str, cat: dict, read_only: bool) -> dict:
             "edges": la["edge_count"], "freshness": _git_fresh(la["freshness"], role)}
 
 
-def store_graph(project: str, base: Path | None, s: dict, cat: dict, known: set[str], found: bool = True) -> dict:
+def _store_fresh(s: dict, base: Path | None, found: bool) -> dict:
+    """A store's freshness: missing when its project's root or the store is not there, else its files' last commit."""
+    if not found:
+        return _fresh("missing", "the project's root is not on this machine")
+    if s["error"] and not s["layers"]:
+        return _fresh("missing", graphs._one(s["error"]))
+    files = sorted({f for la in s["layers"] for f in la["files"]})
+    if not files:
+        return _fresh("unknown", "holds no node or edge file")
+    folder = Path(s["path"]) if Path(s["path"]).is_absolute() or base is None else base / s["path"]
+    return _git_fresh(graphs.freshness(folder, files), "import" if s["read_only"] else "source")
+
+
+def _store_people(s: dict) -> dict:
+    """Who writes a store (its own commands for a written layer, each generator), who reads it, what regenerates
+    it; an overlay is written in its own repo."""
+    readers = sorted({r for la in s["layers"] for r in la["read_by"]} | set(STORE_READERS))
+    if s["read_only"]:
+        return {"writer": ["its own repo (read only here)"], "readers": readers, "regenerate": None}
+    generators = sorted({la["generator"] for la in s["layers"] if la["generator"]})
+    written = [STORE_WRITER] if any(la["mode"] != "generated" for la in s["layers"]) else []
+    return {"writer": written + generators, "readers": readers, "regenerate": "brain sync" if generators else None}
+
+
+def store_graph(project: str, base: Path | None, s: dict, cat: dict, known: dict[str, str], found: bool = True,
+                local: str | None = None) -> dict:
     """A store's (or an overlay's) atlas entry, from its row of brain.graphs (its ``_graph`` taken out); ``found``:
-    whether the project's root is on this machine."""
+    whether the project's root is on this machine; ``local``: its id's local (:func:`store_locals`; its path when
+    not given); ``known``: see :func:`topology`."""
     measured = s.pop("_graph", None)
     read_only = s["read_only"]
-    local = _store_local(s["path"], read_only)
+    local = local if local is not None else store_locals([s])[0]
     sid = graph_id(project, local)
     layer_rows = [_layer(la, sid, cat, read_only) for la in s["layers"]]
-    if not found:
-        fresh = _fresh("missing", "the project's root is not on this machine")
-    elif s["error"] and not s["layers"]:
-        fresh = _fresh("missing", graphs._one(s["error"]))
-    else:
-        folder = Path(s["path"]) if Path(s["path"]).is_absolute() or base is None else base / s["path"]
-        files = sorted({f for la in s["layers"] for f in la["files"]})
-        role0 = "import" if read_only else "source"
-        fresh = _git_fresh(graphs.freshness(folder, files) if files else None, role0)
-        if not files:
-            fresh = _fresh("unknown", "holds no node or edge file")
     roles = {la["role"] for la in layer_rows}
     role = "import" if read_only else ("generated" if roles == {"generated"} else "source")
-    writers = [] if read_only else ([STORE_WRITER] if any(la["mode"] != "generated" for la in s["layers"]) else [])
-    writers += [] if read_only else sorted({la["generator"] for la in s["layers"] if la["generator"]})
-    readers = sorted({r for la in s["layers"] for r in la["read_by"]} | set(STORE_READERS))
     return _entry(project, local, "overlay" if read_only else "store",
                   typology="property-multigraph", role=role,
                   speciality=_ordered((la["speciality"] for la in layer_rows), SPECIALITIES),
-                  backend="yaml", tool="research_graph", source=s["path"], freshness=fresh,
-                  writer=writers or (["its own repo (read only here)"] if read_only else []), readers=readers,
-                  regenerate=None if read_only or not any(la["generator"] for la in s["layers"]) else
-                  "brain sync",
-                  nodes=s["nodes"], edges=s["edges"], layers=layer_rows,
+                  backend="yaml", tool="research_graph", source=s["path"], freshness=_store_fresh(s, base, found),
+                  **_store_people(s), nodes=s["nodes"], edges=s["edges"], layers=layer_rows,
                   topology=topology(measured["types"], measured["edges"], known) if measured else None)
 
 
@@ -295,23 +341,24 @@ def relations(projects_out: list[dict]) -> list[dict]:
     ``joins`` it (cross-store edges, counted, kept on the entry by :func:`_cross`). The vocabulary's other types
     (``derives``, ``imports``, ``exports``, ``projects``, ``realises``) are produced by the entries that ship them
     (docs/graphs.md, « What the atlas does not do yet »)."""
-    out: list[dict] = []
-    for p in projects_out:
-        stores = [g for g in p["graphs"] if g["kind"] == "store"]
-        for o in (g for g in p["graphs"] if g["kind"] == "overlay"):
-            if stores:
-                out.append(_relation("joins", stores[0]["id"], o["id"], "overlays: read with the store"))
-        maps = [g for g in p["graphs"] if g["kind"] == "code-index" and "brain code-map" in g["readers"]]
-        for s in stores:
-            code = next((la for la in s["layers"] if la["name"] == "code"), None)
-            if code:
-                out += [_relation("joins", code["id"], m["id"], "brain code-map") for m in maps]
+    out = [r for p in projects_out for r in _project_relations(p["graphs"])]
     for p in projects_out:
         for g in p["graphs"]:
-            if g.get("_cross"):
-                for other, n in sorted(g.pop("_cross").items()):
-                    out.append(_relation("joins", g["id"], other, "cross-store edges", n))
-            g.pop("_cross", None)
+            out += [_relation("joins", g["id"], other, "cross-store edges", n)
+                    for other, n in sorted((g.pop("_cross", None) or {}).items())]
+    return out
+
+
+def _project_relations(entries: list[dict]) -> list[dict]:
+    """A project's own relations: its first store joins each overlay; a store's code layer joins each code index
+    ``brain code-map`` reads."""
+    stores = [g for g in entries if g["kind"] == "store"]
+    out = [_relation("joins", stores[0]["id"], o["id"], "overlays: read with the store")
+           for o in entries if o["kind"] == "overlay" and stores]
+    maps = [g for g in entries if g["kind"] == "code-index" and "brain code-map" in g["readers"]]
+    for s in stores:
+        code = next((la for la in s["layers"] if la["name"] == "code"), None)
+        out += [_relation("joins", code["id"], m["id"], "brain code-map") for m in maps] if code else []
     return out
 
 
@@ -332,23 +379,19 @@ def build(root: Path, scope: list[projects.Project], every: bool) -> dict:
     """The atlas of ``scope``'s graphs (``every``: --all): brain.graphs' registry with the additive keys."""
     reg = graphs.registry(root, scope, every, measure=True)
     cat = rg_layers.catalogue()
-    owners: dict[str, str] = {}
-    measured: dict[int, tuple[dict, str]] = {}
+    owners: dict[str, str] = {}   # each node id the atlas read: the store that holds it (the first, when two do)
+    known: dict[str, str] = {}    # and its type there, for every store's from/to (topology)
     for p in reg["projects"]:
-        for s in p["stores"]:
-            g = s.get("_graph")
-            if g:
-                sid = graph_id(p["name"], _store_local(s["path"], s["read_only"]))
-                for nid in g["types"]:
-                    owners.setdefault(nid, sid)
-                measured[id(s)] = (g, sid)
-    known = set(owners)
+        for s, local in zip(p["stores"], store_locals(p["stores"]), strict=True):
+            for nid, ntype in (s.get("_graph") or {}).get("types", {}).items():
+                owners.setdefault(nid, graph_id(p["name"], local))
+                known.setdefault(nid, ntype)
     for p in reg["projects"]:
         base = Path(p["root"]) if p["root"] else None
         entries = []
-        for s in p["stores"]:
-            g, _ = measured.get(id(s), (None, ""))
-            entry = store_graph(p["name"], base, s, cat, known, bool(p["found"]))
+        for s, local in zip(p["stores"], store_locals(p["stores"]), strict=True):
+            g = s.get("_graph")
+            entry = store_graph(p["name"], base, s, cat, known, bool(p["found"]), local)
             if g:
                 _cross(entry, g["edges"], set(g["types"]), owners)
             entries.append(entry)

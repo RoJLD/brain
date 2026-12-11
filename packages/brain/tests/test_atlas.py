@@ -126,9 +126,15 @@ def test_a_pair_given_twice_is_one_parent_and_still_counted():
 
 def test_a_store_s_components_isolated_nodes_and_dangling_edges():
     types = {"a": "X", "b": "X", "c": "X", "d": "X"}
-    t = atlas.topology(types, [("e", "a", "b"), ("e", "c", "elsewhere")], known=set(types))
+    t = atlas.topology(types, [("e", "a", "b"), ("e", "c", "elsewhere")], known=types)
     assert (t["components"], t["largest_component"], t["isolated"], t["dangling"]) == (3, 2, 1, 1)
     assert list(t["edge_types"]) == ["e"]
+
+
+def test_an_end_another_store_holds_has_its_type_and_only_a_dangling_end_is_unknown():
+    own = {"a": "X"}
+    t = atlas.topology(own, [("e", "a", "theirs"), ("e", "a", "nowhere")], known={**own, "theirs": "Y"})
+    assert t["edge_types"]["e"]["to"] == {"?": 1, "Y": 1} and t["dangling"] == 1
 
 
 # --- the command ----------------------------------------------------------------------------------------------
@@ -186,6 +192,14 @@ def test_the_measured_shapes_of_the_store_s_edge_types(two, capsys):
     assert list(e)[0] == "learned_from" or e[list(e)[0]]["count"] >= e[list(e)[-1]]["count"]
     # with --project, the other store's les-1 is no node the atlas read: dangling, like nowhere-1
     assert t["dangling"] == 2 and t["isolated"] == 0
+    assert e["learned_from"]["to"] == {"?": 2}
+
+
+def test_an_end_held_by_another_store_of_the_atlas_has_its_type(two, capsys):
+    doc = _json(capsys, ["graphs", "--all", "--atlas", "--json"])
+    t = _graphs(doc)["graph:lab/notes/graph"]["topology"]
+    # les-1 is the other store's Lesson: typed; nowhere-1 no store holds: '?', the one dangling edge
+    assert t["edge_types"]["learned_from"]["to"] == {"?": 1, "Lesson": 1} and t["dangling"] == 1
 
 
 def test_uncommitted_changes_and_a_root_not_on_this_machine_are_said(two, capsys):
@@ -226,12 +240,45 @@ def test_an_overlay_is_an_import_joined_to_its_store_and_its_id_holds_no_machine
                    encoding="utf-8")
     doc = _json(capsys, ["--project", "lab", "graphs", "--atlas", "--json"])
     overlay = next(g for g in _graphs(doc).values() if g["kind"] == "overlay")
-    assert overlay["id"] == "graph:lab/overlay/notes/graph" and str(tmp_path) not in overlay["id"]
+    assert overlay["id"] == "graph:lab/overlay/1" and str(tmp_path) not in overlay["id"]
     assert (overlay["role"], overlay["writer"], overlay["regenerate"]) == (
         "import", ["its own repo (read only here)"], None)
     assert {la["role"] for la in overlay["layers"]} == {"import"}
     assert {"type": "joins", "from": "graph:lab/notes/graph", "to": overlay["id"],
             "via": "overlays: read with the store", "count": None} in doc["relations"]
+
+
+def test_two_overlays_at_the_usual_place_get_two_ids_and_their_cross_store_edges_join_them(tmp_path, capsys,
+                                                                                         monkeypatch):
+    lab, a, b = tmp_path / "lab", tmp_path / "repoA", tmp_path / "repoB"
+    _store(lab, OTHER_NODES)
+    _store(a, {"work.yaml": "- {id: wi-x, type: WorkItem, status: todo, title: X}\n"},
+           {"work.yaml": "- {from: wi-x, to: wi-y, type: depends_on}\n"})
+    _store(b, {"work.yaml": "- {id: wi-y, type: WorkItem, status: todo, title: Y}\n"})
+    reg = tmp_path / "projects.yaml"
+    reg.write_text(f"lab: {{root: {lab.as_posix()}, overlays: [{(a / 'notes' / 'graph').as_posix()}, "
+                   f"{(b / 'notes' / 'graph').as_posix()}]}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    doc = _json(capsys, ["--project", "lab", "graphs", "--atlas", "--json"])
+    entries = [g for p in doc["projects"] for g in p["graphs"]]
+    ids = [g["id"] for g in entries]
+    assert ids == ["graph:lab/notes/graph", "graph:lab/overlay/1", "graph:lab/overlay/2"]
+    layer_ids = [la["id"] for g in entries for la in g["layers"]]
+    assert len(set(layer_ids)) == len(layer_ids)
+    assert [g["source"] for g in entries[1:]] == [(a / "notes" / "graph").as_posix(), (b / "notes" / "graph").as_posix()]
+    joins = [(r["from"], r["to"], r["via"]) for r in doc["relations"]]
+    assert joins == [("graph:lab/notes/graph", "graph:lab/overlay/1", "overlays: read with the store"),
+                     ("graph:lab/notes/graph", "graph:lab/overlay/2", "overlays: read with the store"),
+                     ("graph:lab/overlay/1", "graph:lab/overlay/2", "cross-store edges")]
+
+
+@pytest.mark.parametrize("path", ["/srv/someone/graph", "D:/people/someone/graph", "D:\\people\\someone\\graph",
+                                  "/x"])
+def test_a_store_outside_the_root_has_a_local_of_no_path_part(path):
+    """A store two folders under an account's folder (or at the filesystem's root) keeps none of its path."""
+    rows = [{"path": "notes/graph", "read_only": False}, {"path": path, "read_only": True},
+            {"path": path, "read_only": False}, {"path": "/srv/b/notes/graph", "read_only": True}]
+    assert atlas.store_locals(rows) == ["notes/graph", "overlay/1", "outside/1", "overlay/2"]
 
 
 def test_the_text_says_each_graph_its_shapes_and_the_relations(two, capsys):
@@ -291,6 +338,28 @@ def test_a_documentation_graph_against_the_head_it_describes(tmp_path):
     for ref in ("0" * 40, "--all"):   # a commit this checkout lacks; an option never reaches git
         assert atlas.docgraph_graph("lab", _doc_row(ref=ref), repo)["freshness"]["state"] == "unknown"
     assert "names no commit" in atlas.docgraph_graph("lab", _doc_row(), repo)["freshness"]["reason"]
+    short = atlas.docgraph_graph("lab", _doc_row(ref=run_git(repo, "rev-parse", "--short", "HEAD").strip()), repo)
+    assert short["freshness"]["state"] == "current"
+
+
+def test_a_documentation_graph_ahead_of_the_head_or_off_its_history_is_unknown(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+    _commit(repo)
+    first = run_git(repo, "rev-parse", "HEAD").strip()
+    (repo / "a.txt").write_text("b", encoding="utf-8")
+    run_git(repo, "commit", "-qam", "second")
+    second = run_git(repo, "rev-parse", "HEAD").strip()
+    run_git(repo, "checkout", "-q", "-b", "side", first)
+    (repo / "a.txt").write_text("c", encoding="utf-8")
+    run_git(repo, "commit", "-qam", "side")
+    run_git(repo, "checkout", "-q", first)   # the checkout sits on the older commit
+    ahead = atlas.docgraph_graph("lab", _doc_row(ref=second), repo)["freshness"]
+    assert ahead["state"] == "unknown" and "not in the head's history" in ahead["reason"]
+    run_git(repo, "checkout", "-q", "side")   # the document describes another branch's commit
+    off = atlas.docgraph_graph("lab", _doc_row(ref=second), repo)["freshness"]
+    assert off["state"] == "unknown" and "behind" not in off["reason"]
 
 
 def test_a_pinned_documentation_graph_is_an_import_as_pinned():
@@ -310,11 +379,15 @@ def test_the_built_keys_are_the_declared_ones(two, capsys):
     entries = [g for p in doc["projects"] for g in p["graphs"]]
     assert {g["kind"] for g in entries} <= set(k["kinds"])
     for g in entries:
-        assert set(g) == set(k["entry"]) and set(g["freshness"]) == set(k["freshness"])
-        assert all(set(la) == set(k["layer"]) and set(la["freshness"]) == set(k["freshness"]) for la in g["layers"])
-        if g["topology"]:
-            assert set(g["topology"]) == set(k["topology"])
-            assert all(set(e) == set(k["edge_type"]) and e["shape"] in k["shapes"]
-                       for e in g["topology"]["edge_types"].values())
+        _declared_entry(g, k)
     assert doc["relations"] and all(set(r) == set(k["relation"]) and r["type"] in k["relations"]
                                     for r in doc["relations"])
+
+
+def _declared_entry(g: dict, k: dict) -> None:
+    assert set(g) == set(k["entry"]) and set(g["freshness"]) == set(k["freshness"])
+    assert all(set(la) == set(k["layer"]) and set(la["freshness"]) == set(k["freshness"]) for la in g["layers"])
+    if g["topology"]:
+        assert set(g["topology"]) == set(k["topology"])
+        assert all(set(e) == set(k["edge_type"]) and e["shape"] in k["shapes"]
+                   for e in g["topology"]["edge_types"].values())
