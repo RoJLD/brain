@@ -177,6 +177,13 @@ KEYS = {
                "became-process, split_into with active (the original keeps its id) or split, split_from on the new "
                "project; targets are registry ids, never aliases; brain sync's Project nodes (project-<id>) carry "
                "it as edges (brain.projectids, brain.projectnodes)",
+    "perimeter": "whom the project mainly serves, one of life, career, enterprise, institution, gov, foundation "
+                 "(foundation: what serves every perimeter); a project without one inherits the "
+                 "nearest one along its scope chain (a container of scopes.yaml or a parent project), its own value "
+                 "winning; an unknown value a note (strict, CI: an error), kept by readers; brain projects "
+                 "--perimeter filters by it (brain.scopes.facets)",
+    "distribution": "own (the owner's own use) or distributed (a product used by others); inherited and checked as "
+                    "perimeter is",
     "software": "the software pack's keys grouped (wi-brain-software-pack), {repos, audit, code_index, production}: each "
                 "as at the top level, where it stays accepted as an alias; a key given in both places is an error",
 }
@@ -188,8 +195,17 @@ LIFECYCLE_KEYS = ("typologies", "stage", "shape", "profile", "since", "paused") 
 # LC-1's profiles (the purpose and the audience, question 1 of the qualification, spec-brain-product-lifecycle 3.10)
 LIFECYCLE_PROFILES = ("maker", "client", "startup", "internal", "open-source", "research")
 ACCESS = ("write", "read")
+# The facets of a project: whom it mainly serves, the perimeters of a life and of organisations (life, career,
+# enterprise for a venture or an established company, institution with the associations, gov, and foundation: what
+# serves every perimeter), and who uses it (own, distributed: a product used by others). Version 1 of the key: a later engine may add a value, which this one notes and
+# keeps (facet_errors, brain.scopes.facets).
+PERIMETER = "perimeter"
+DISTRIBUTION = "distribution"
+PERIMETERS = ("life", "career", "enterprise", "institution", "gov", "foundation")
+DISTRIBUTIONS = ("own", "distributed")
+FACETS = {PERIMETER: PERIMETERS, DISTRIBUTION: DISTRIBUTIONS}
 # every entry may hold its names besides (brain.projectids.NAME_KEYS: aliases, label), whatever its kind
-READ_ONLY_KEYS = {"title", "access", "parent", "classes", "lineage", *projectids.NAME_KEYS}
+READ_ONLY_KEYS = {"title", "access", "parent", "classes", "lineage", *FACETS, *projectids.NAME_KEYS}
 KNOWLEDGE = "knowledge"
 KNOWLEDGE_KEYS = {"title", "kind", "root", "parent", "classes", *projectids.NAME_KEYS}   # a notes home: the folder brain notes reads
 # the decision logs research_graph covers for a store given none (research_graph.validate.DEFAULT_DECISIONS; not
@@ -811,8 +827,8 @@ def _check_mount(where: str, entry: dict) -> list[str]:
 
 
 def _check_read_only(where: str, entry: dict) -> list[str]:
-    """A read-only project holds title and access only: a root, a store, a ledger or a guard's list would be a way to
-    write or read into it."""
+    """A read-only project holds title and access only (its place, class floor, names and facets besides): a root, a
+    store, a ledger or a guard's list would be a way to write or read into it."""
     errors = []
     extra = sorted(set(map(str, entry)) - READ_ONLY_KEYS)
     if extra:
@@ -820,6 +836,22 @@ def _check_read_only(where: str, entry: dict) -> list[str]:
                       f"{', '.join(extra)} (each is a way to write or read into it)")
     if "title" in entry and not isinstance(entry["title"], str):
         errors.append(f"{where}: title is a string")
+    return errors + facet_errors(where, entry)
+
+
+def facet_errors(where: str, entry: dict) -> list[str]:
+    """A project's (or a container's) ``perimeter`` and ``distribution`` (:data:`FACETS`): absent is allowed; a value
+    that is not a word is an error; a word this engine does not know is a note in read mode and an error in strict
+    mode (CI), never dropped: a later engine's value, which readers keep as written (brain.scopes.facets)."""
+    errors = []
+    for key, known in FACETS.items():
+        if key not in entry:
+            continue
+        value = entry[key]
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"{where}: {key} is one of {', '.join(known)}")
+        elif value not in known:
+            errors += schema.tolerate(f"{where}: {key} {value!r} is not one of {', '.join(known)}")
     return errors
 
 
@@ -900,6 +932,7 @@ def check(root: Path | None = None) -> list[str]:
         if unknown:   # read mode: a newer brain's key, noted and kept; strict (CI): an error
             errors += schema.tolerate(f"{where}: unknown key(s) {', '.join(unknown)} (brain projects --keys lists them)")
         errors += _software_errors(where, entry)
+        errors += facet_errors(where, entry)
         entry = lifted(entry)
         errors += [f"{where}: {k} is a string" for k in ("root", "title") if k in entry
                    and not isinstance(entry[k], str)]
