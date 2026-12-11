@@ -3,6 +3,7 @@ the Claude Code CLI the desktop app keeps under ~/.claude/remote/ccd-cli/<versio
 clone of a tag (no default branch for brain status) in a folder no registry names, and the Python versions the CI
 matrix left out although they install."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -34,9 +35,12 @@ def _find(*dirs: Path) -> list[str]:
     return [out] if isinstance(out, str) else list(out or [])
 
 
-def _program(path: Path) -> Path:
+def _program(path: Path, mode: int = 0o755, mtime: int | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"#!/bin/sh\n")
+    path.chmod(mode)
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
     return path
 
 
@@ -53,6 +57,40 @@ def test_the_desktop_apps_remote_cli_is_found_the_newest_version_first(tmp_path)
 
 
 @needs_ps
+def test_the_apps_own_names_with_a_build_id_are_versions(tmp_path):
+    """A remote host, 2026-12-11 (wi-brain-installer-claude-cli-desktop): the app names each copy
+    <version>-<build hex id>, the program itself; the installer refused every one and stopped at « Claude Code CLI not
+    found »."""
+    home = tmp_path / "home" / ".claude"
+    cli = home / "remote" / "ccd-cli"
+    _program(cli / "2.1.335-4bf1cf401f44")
+    _program(cli / "2.1.341-6bd0a1ec9fd4")
+    # two builds of one version: the newer file wins, here the one after the other in name and listing order
+    _program(cli / "2.1.345-0cb6427fc088", mtime=1_900_000_000)
+    newest = _program(cli / "2.1.345-1cb6427fc088", mtime=2_000_000_000)
+    (cli / "2.1.350-5cb6427fc088").mkdir()                        # an empty version folder is skipped
+    _program(cli / "2.1.351-partial")                             # a suffix that is no hex build id is no version
+    _program(cli / "2.1.352-abc")                                 # nor one too short to be a build id
+    _program(cli / "2.1.353-")
+    assert _find(home) == [str(newest)]
+    os.utime(cli / "2.1.345-0cb6427fc088", (2_100_000_000, 2_100_000_000))
+    assert _find(home) == [str(cli / "2.1.345-0cb6427fc088")]           # the mtime decides, not the order
+
+
+@needs_ps
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no execute bit to read")
+def test_a_remote_cli_this_user_cannot_run_is_never_taken(tmp_path):
+    home = tmp_path / "home" / ".claude"
+    cli = home / "remote" / "ccd-cli"
+    runnable = _program(cli / "2.1.341-6bd0a1ec9fd4")
+    _program(cli / "2.1.345-0cb6427fc088", mode=0o644)                  # a copy cut short keeps no execute bit
+    _program(cli / "2.1.346" / "claude", mode=0o644)                    # nor in a version folder
+    assert _find(home) == [str(runnable)]
+    (cli / "2.1.341-6bd0a1ec9fd4").chmod(0o644)
+    assert _find(home) == []                                             # none runnable: nothing, no error
+
+
+@needs_ps
 def test_a_second_claude_folder_is_searched_and_none_found_is_empty(tmp_path):
     config, home = tmp_path / "config", tmp_path / "home" / ".claude"   # CLAUDE_CONFIG_DIR, then ~/.claude
     assert _find(config, home) == []                                     # no remote folder: nothing, no error
@@ -66,7 +104,8 @@ def test_the_installer_looks_for_the_remote_cli_after_the_path_and_the_desktop_a
     steps = [text.index("(Get-Command claude -ErrorAction SilentlyContinue).Source"),
              text.index("'Claude-Data\\*\\claude-code\\*\\*\\claude.exe'"),
              text.index("$Claude = Find-RemoteClaude @($home_claude, (Join-Path $HOME '.claude'))"),
-             text.index("throw 'Claude Code CLI not found")]
+             text.index("throw 'Claude Code CLI not found"),
+             text.index('"cli      $Claude"')]                                  # the output names the CLI it took
     assert steps == sorted(steps)
     guarded = text[:steps[2]].rstrip().splitlines()[-2:]                # only when nothing found it before
     assert guarded[0].strip() == "if (-not $Claude) {", guarded

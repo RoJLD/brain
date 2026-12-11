@@ -49,7 +49,7 @@ Run it again after each step: what is done turns `ok` and `[done]`.
 | ICU (`libicuuc`) | yes, for `pwsh`: it does not start without it | the root line (`libicu-dev` on Debian and Ubuntu, `libicu` on Fedora and openSUSE, `icu-libs` on Alpine, `icu` on Arch) |
 | `gh` | no: the GitHub login and the PRs | `gh` in your home, no sudo |
 | `curl` (or `wget`), `tar` | for the home installs | the root line |
-| `claude` | no: the installer's Claude Code steps | found on the PATH, in `~/.local/bin`, or where the desktop app's remote mode puts its CLI (`~/.claude/remote/ccd-cli/<version>`, then passed to the installer as `-Claude`) |
+| `claude` | no: the installer's Claude Code steps | found on the PATH, in `~/.local/bin`, or where the desktop app's remote mode puts its CLI (`~/.claude/remote/ccd-cli/<version>` or `<version>-<build id>`: the newest runnable one, then passed to the installer as `-Claude`) |
 | the scheduler | for the alerts pass | lingering off joins the root line (`loginctl enable-linger`; read from systemd's own file when the user has no logind session, after `su -`); without a user systemd, the crontab (`cron`, `cronie`) |
 | `~/.local/bin` on the PATH | where the command and the home installs land | said; most distributions' `~/.profile` adds it at the next login once it exists |
 
