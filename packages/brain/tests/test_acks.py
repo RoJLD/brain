@@ -46,7 +46,10 @@ def _ack(i: str, at: datetime) -> dict:
     ("ack m-coord-2215, starting", [], ["m-coord-2215"]),
     ("Acks m-a-1, m-b-2 and m-c-3\nACKED: m-d-4", [], ["m-a-1", "m-b-2", "m-c-3", "m-d-4"]),   # opens, then alone
     ("ACK M-Lot1-0099. Next: msg M-Lot1-0100", ["m-lot1-0100"], ["m-lot1-0099"]),   # lower case, both sides
-    ("Done.\n- ack m-b-2\n> `ack m-c-3`\n**acks: m-d-4**", [], ["m-b-2", "m-c-3", "m-d-4"]),   # markers, markdown
+    ("Done.\n- ack m-b-2\n`ack m-c-3`\n**acks: m-d-4**", [], ["m-b-2", "m-c-3", "m-d-4"]),   # markers, markdown
+    # never quoted, fenced, carried in another message's element, nor past the first lines (coordinator's review)
+    ("Done.\n> ack m-q-1\n```\nack m-f-1\n```\n" + '<cross-session-message from="local_y">\nack m-n-1\n'
+     "</cross-session-message>\n" + "line\n" * 12 + "ack m-late-1", [], []),
     ("`ack m-coord-7` - done", [], ["m-coord-7"]),                         # markdown at the message's start
     ("Done.\n**Ack:** m-x1\n1. ack m-a1\nack — m-b1", [], ["m-x1", "m-a1", "m-b1"]),   # bold colon, numbers, dash
     ("wi-brain-msg-ack-watch, msg-id and m-abc carry no id", [], []),     # no m- token, or one without a digit
@@ -200,12 +203,58 @@ def test_each_sender_is_watched_a_quote_is_not_and_its_own_ack_never_counts():
                        delay=30, done={})
     assert [(r["session"], r["why"]) for r in got] == [("s-3", "not delivered")]   # the first acked, the reuse not
     mine = {**to_w, "to": "Lot 1 (demo)"}
-    resend = _sent("m-a-1", T0 + timedelta(minutes=20))   # the same session sends it again: it counts from there
-    assert acks.unacked([mine, resend], now=later, delay=30, done={})[0]["at"] == "2026-12-11T01:20:00Z"
+    resend = {**mine, "at": "2026-12-11T01:20:00Z"}   # the same session sends it again: it counts from there
+    assert [r["at"] for r in acks.unacked([mine, resend], now=later, delay=30, done={})] == ["2026-12-11T01:20:00Z"]
     own = {**_ack("m-a-1", T0 + timedelta(minutes=5)), "from": "local_me"}
     assert len(acks.unacked([mine, own], now=later, delay=30, done={})) == 1
     other = {**own, "from": "bridge:session_demo"}
     assert acks.unacked([mine, other], now=later, delay=30, done={}) == []
+
+
+def test_one_id_sent_to_two_sessions_waits_for_both_acks():
+    """Coordinator's review: one id sent to B then C, only C acks: B's missing ack stays listed."""
+    to_b = {**_sent("m-a-1", T0), "to": "local_b"}
+    to_c = {**_sent("m-a-1", T0 + timedelta(minutes=1)), "to": "local_c"}
+    ack_c = {**_ack("m-a-1", T0 + timedelta(minutes=2)), "from": "local_c"}
+    got = acks.unacked([to_b, to_c, ack_c], now=T0 + timedelta(hours=1), delay=30, done={})
+    assert [r["to"] for r in got] == ["local_b"]
+
+
+def test_an_ack_a_little_before_its_sends_hook_time_answers_it():
+    """The send's line is written by an async hook after the tool: a quick ack may bear an earlier time (SKEW_S)."""
+    sent = _sent("m-a-1", T0)
+    for before, cleared in ((acks.SKEW_S - 1, True), (acks.SKEW_S + 60, False)):
+        ack = _ack("m-a-1", T0 - timedelta(seconds=before))
+        assert (acks.unacked([sent, ack], now=T0 + timedelta(hours=1), delay=30, done={}) == []) is cleared
+
+
+def test_one_malformed_line_never_blocks_a_write_nor_a_read(brain_home):
+    """Coordinator's review: a valid-JSON ack-in line whose `from` is not a string made every later write fail."""
+    f = brain_home / "ledger" / "acks-2026-12.jsonl"
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({**_ack("m-a-1", T0), "from": {"not": "a string"}}) + "\n", encoding="utf-8")
+    acks.write([_ack("m-b-2", T0 + timedelta(minutes=1))])
+    assert [r["ids"] for r in acks.read()] == [["m-b-2"]]
+    assert "1 malformed line(s) of the acks ledger skipped" in (brain_home / "ledger" / "errors.log").read_text(
+        encoding="utf-8")
+
+
+def test_many_unclosed_elements_parse_at_once_and_a_process_budget_stops_the_rest(monkeypatch):
+    """Coordinator's review: 3 000 unclosed elements took 1.9 s with a backtracking regex; and a Stop hook stops
+    parsing peer messages past BUDGET_S seconds."""
+    import time
+    content = "Another Claude session sent a message:\n" + '<cross-session-message from="local_y">ack m-a-1\n' * 3000
+    rec = {"type": "user", "isMeta": True, "message": {"content": content}}
+    t = time.perf_counter()
+    assert acks.peer_messages(rec) == []   # unclosed: nothing read
+    assert time.perf_counter() - t < 0.5
+    nested = ("Another Claude session sent a message:\n<cross-session-message from=\"local_y\">done\n"
+              "<cross-session-message from=\"local_z\">ack m-a-1</cross-session-message>\n</cross-session-message>")
+    assert [f for f, _ in acks.peer_messages({**rec, "message": {"content": nested}})] == ["local_y"]
+    assert acks.ack_lines({**rec, "message": {"content": nested}}) == []   # the carried element's ack is not y's
+    monkeypatch.setattr(acks, "_spent", [acks.BUDGET_S + 1, True])
+    ok = {"type": "user", "origin": {"kind": "peer", "from": "local_y", "body": "ack m-a-1"}}
+    assert acks.ack_lines(ok) == []
 
 
 def test_a_malformed_ledger_line_never_costs_the_queue(brain_home):

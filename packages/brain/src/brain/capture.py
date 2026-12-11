@@ -541,7 +541,7 @@ def _unacked(sid: str) -> list[str]:
     """The messages this session sent with no ack back (brain.acks), as its report names them; [] on an error (logged:
     the report goes on)."""
     try:
-        return [acks.text(r) for r in acks.unacked(session=sid)]
+        return [acks.text(r)[:200] for r in acks.unacked(session=sid)][:10]
     except Exception as exc:  # noqa: BLE001 - never at the report's cost
         _log_error("report unacked", exc)
         return []

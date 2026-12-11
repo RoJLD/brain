@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import paths, secretscan, stateio, transcript
+from . import acks, paths, secretscan, stateio, transcript
 
 HOST_ENV = "CLAUDE_CODE_HOST_SESSION_ID"
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
@@ -649,9 +649,8 @@ def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_s
                  ddrs_pending: list[str] | None = None, head: str = "", at: str = "",
                  brief_items: list[str] | None = None, unacked: list[str] | None = None) -> dict:
     """The child's report from what is already on disk (zero token): the last wrap-up, the SR, the session's own
-    ids, its plan, its pending DDRs, the items its brief names (the budget watch's) and the messages it sent with no
-    ack back (``unacked``: brain.acks.text of each, wi-brain-msg-ack-watch); texts cut to :data:`REPORT_TEXT`
-    characters and secret-scanned."""
+    ids, its plan, its pending DDRs, the items its brief names (the budget watch's) and its ``unacked`` messages
+    (brain.acks); texts cut to :data:`REPORT_TEXT` characters and secret-scanned."""
     from . import cockpit
     wrap, final, turn_ = last_wrap_up(last_turn(records)), last_text(records), cockpit.turn(records)
     plan_steps = plan_steps or []
@@ -665,8 +664,7 @@ def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_s
                                         *_ITEM_RE.findall(named)]))[:20],
            "ddrs": list(dict.fromkeys([*(ddrs_pending or []), *_DDR_RE.findall(named)]))[:20],
            "waits_on": _cut(waits), "next": _cut(nxt), "recap": _cut(wrap.get("recap") or ""),
-           "plan": f"{done}/{len(plan_steps)}" if plan_steps else "",
-           "unacked": [_cut(u, 200) for u in (unacked or [])[:10]]}
+           "plan": f"{done}/{len(plan_steps)}" if plan_steps else "", "unacked": (unacked or [])[:10]}
     return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked")})[0]
 
 REPORT_V = 1  # sessions/<id>.report.json's v (brain.stateio)
@@ -757,18 +755,10 @@ def report_lines(rep: dict, indent: str = "    ") -> list[str]:
         out.append(f"{indent}waits on: {rep['waits_on']}")
     if rep.get("next"):
         out.append(f"{indent}next: {rep['next']}")
-    out += _unacked_lines(rep.get("unacked") or [], indent)
+    out += acks.report_lines(rep.get("unacked"), indent)
     if rep.get("recap"):
         out.append(f"{indent}recap ({str(rep.get('at') or '')[:16].replace('T', ' ')} UTC): {rep['recap']}")
     return out
-
-
-def _unacked_lines(unacked: list[str], indent: str) -> list[str]:
-    """'unacked: <the first three>; and N more' (brain.acks), [] without one."""
-    if not unacked:
-        return []
-    more = len(unacked) - 3
-    return [f"{indent}unacked: " + "; ".join(unacked[:3]) + (f"; and {more} more" if more > 0 else "")]
 
 
 def _has_live(tree: Tree, key: str, seen: set[str] | None = None) -> bool:
