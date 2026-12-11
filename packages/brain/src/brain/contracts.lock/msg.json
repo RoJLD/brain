@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/msg.schema.json",
+ "v": 1,
+ "where": "a message line, streams/msg/<writer>.jsonl on a machine's branch machines/<machine> (brain.msg/v1)"
+}

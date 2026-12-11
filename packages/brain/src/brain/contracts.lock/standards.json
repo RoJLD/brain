@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/standards.schema.json",
+ "v": 1,
+ "where": "a standards catalog"
+}

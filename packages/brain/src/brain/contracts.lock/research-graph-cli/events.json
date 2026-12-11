@@ -1,0 +1,9 @@
+{
+ "events": [
+  "--all-types",
+  "--id",
+  "--json",
+  "--rev",
+  "--since"
+ ]
+}

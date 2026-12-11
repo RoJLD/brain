@@ -279,7 +279,8 @@ jobs:
   contracts:
     # The contract registry's check (wi-brain-contract-registry; packages/brain/docs/formats.md, « The contract
     # registry »): on every PR, each public contract (a persisted format, a --json output a program reads, the CLI's
-    # commands and flags, a hook file) whose entry in contracts.lock.json moved since its target's tip, and the
+    # commands and flags, a hook file) whose file in the lock folder contracts.lock/ (or whose schema file) moved
+    # since its target's tip, and the
     # Contract: line naming the version it carries and its ADR, in the PR body as it was at the push or its own
     # commits. Fails the run on a change no line resolves, or a version that went down. The lock itself is kept in
     # step with the code by the brain job's tests/test_contracts.py.
@@ -302,6 +303,11 @@ jobs:
           pip install -q --require-hashes -r packages/brain/locks/base.txt
           pip install -q --no-deps --no-build-isolation -e . -e packages/brain
           printf '%s\n' "$PR_BODY" | brain contracts check --against "$BASE" --pr-body - | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Is each document's list what its fragments assemble?
+        # wi-brain-engine-hot-files (packages/brain/docs/formats.md, « Doc fragments »): a region edited by hand or
+        # left stale fails here and in the brain job's tests/test_docfragments.py (brain doc-fragments --write)
+        shell: bash
+        run: brain doc-fragments | tee -a "$GITHUB_STEP_SUMMARY"
 
   release-check:
     # The version PR's check (docs/release.md; spec-brain-data-compat, gate item 6), before any tag: a registered schema

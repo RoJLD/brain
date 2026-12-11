@@ -1,0 +1,11 @@
+{
+ "access": [],
+ "access explain": [
+  "--client",
+  "--json",
+  "--lang",
+  "--project",
+  "--scope",
+  "<person>"
+ ]
+}

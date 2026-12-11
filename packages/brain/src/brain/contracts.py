@@ -15,10 +15,17 @@ Each contract's **version** comes from its one source, never retyped here: a sch
 ``<name>/v<N>`` id of a contract versioned by its id), a format's ``known_v`` in ``brain.migrations``, a hook file's
 format line. A contract without one (``projects.yaml``, the CLI surface) has ``None``: its surface is its version.
 
-**The lock** (``contracts.lock.json`` beside this module, written by ``brain contracts --write`` and never by hand)
-holds each contract's version and the digest of its surface: the schema with its prose left out (``description``,
-``title``, ``$comment``, ``examples``), the keys a loader knows, the CLI's leaves and flags. ``tests/test_contracts.py``
-refuses a lock that the code no longer matches, so a change to a contract shows in a PR as a change of the lock.
+**The lock** (the folder ``contracts.lock/`` beside this module, written by ``brain contracts --write`` and never by
+hand; lock v2, wi-brain-engine-hot-files) holds one file per contract, ``<id>.json``: its kind, where, version and
+schema file, and, for a contract with no schema file, its surface (the keys a loader knows, a format's line); a split
+surface (the CLIs') lives in ``<id>/<part>.json``, one file per top-level command. No digest is stored: a schema's is
+computed from the schema file of the same tree (its prose left out: ``description``, ``title``, ``$comment``,
+``examples``), a surface's from the surface itself; so two PRs that change different contracts, or different commands
+of the CLI, write different files and git merges them. ``_lock.json`` carries the layout's ``v``: a reader refuses a
+newer one, never guesses it; an entry it does not know is a contract like any other (added or removed), an entry's key
+it does not know is left out of the judgement. The single file of lock v1 (``contracts.lock.json``) is still read, at
+a ``REF`` before the move, and ``--write`` removes it. ``tests/test_contracts.py`` refuses a lock that the code no
+longer matches, so a change to a contract shows in a PR as a change of the lock or of the schema file.
 
 **The check** (:func:`check`, ``brain contracts check --against REF``) compares the lock at ``REF`` with the lock of
 the working tree: every contract added, changed or removed needs a **Contract: line**, in the PR's body or a commit
@@ -44,9 +51,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-LOCK = Path(__file__).resolve().parent / "contracts.lock.json"
-LOCK_PATH = "packages/brain/src/brain/contracts.lock.json"   # its path in the engine's repo, where the check reads it
-LOCK_V = 1
+PKG = Path(__file__).resolve().parent
+PKG_PATH = "packages/brain/src/brain"   # the brain package's path in the engine's repo, where the check reads it
+LOCK = PKG / "contracts.lock"          # lock v2: a folder, one file per contract
+LOCK_PATH = f"{PKG_PATH}/contracts.lock"
+LEGACY = PKG / "contracts.lock.json"   # lock v1: one file, read at a REF before v2, removed by --write
+LEGACY_PATH = f"{PKG_PATH}/contracts.lock.json"
+LOCK_V = 2
+HEADER = "_lock.json"                  # the folder's own file: the layout's v
+ROOT_PART = "_root"                    # a split surface's part for its "" key (the top level's flags)
+ENTRY = re.compile(r"^[a-z0-9][\w.-]*$")   # a contract id, an entry file's stem
 KINDS = ("format", "output", "interface")
 PROSE = frozenset({"description", "title", "$comment", "examples"})   # a schema's annotations: not its contract
 CONTRACT = re.compile(r"^[ \t>*-]*Contract:[ \t]*([a-z0-9][\w.-]*)[ \t]+(?:v(\d+)[ \t]+)?(\S+)[ \t]*$",
@@ -65,20 +79,27 @@ class Contract:
     version: Callable[[], int | None]
     surface: Callable[[], object]
     schema: str = ""   # the engine file that defines it, relative to the brain package, when there is one
+    split: bool = False   # its surface kept in one file per top-level key (the CLIs: one per command)
 
     def row(self) -> dict:
-        """Its lock entry; a contract with no schema file shows its surface too, so a PR's diff of the lock names
-        the flag or the key that moved (a schema's own diff shows a schema's)."""
+        """Its lock entry as the check judges it; a contract with no schema file keeps its surface too, as it is
+        (lists stay lists: lossless), so a PR's diff of the lock names the flag or the key that moved (a schema's own
+        diff shows a schema's). The digest is never stored (lock v2): a schema's is its prose-free content's, a
+        surface's the surface's own, as lock v1 digested it; both computed alike from a tree's files by
+        :func:`read_tree`."""
         surface = self.surface()
         out = {"kind": self.kind, "where": self.where, "v": self.version(), "schema": self.schema,
                "digest": digest(surface)}
         if not self.schema:
-            out["surface"] = shown(surface)
+            out["surface"] = json.loads(json.dumps(surface))   # as a file gives it back: tuples are lists
+        if self.split:
+            out["split"] = True
         return out
 
 
 def shown(surface):
-    """A surface as the lock shows it: a mapping of lists as one line per key (``queue``: ``--all --json``)."""
+    """A surface as a person reads it: a mapping of lists as one line per key (``queue``: ``--all --json``); lock v1
+    stored it so, and the check's detail prints it so. Lossy (an item holding a space), so never digested."""
     if isinstance(surface, dict):
         return {k: " ".join(map(str, v)) if isinstance(v, list) else v for k, v in surface.items()}
     return surface
@@ -318,9 +339,10 @@ def _registry() -> tuple[Contract, ...]:
                  _const_v("guards", "NODE_CLI_FORMAT"), lambda: _const_line("guards", "NODE_CLI_FORMAT")),
         Contract("hook-contract", "interface", "plugins/<plugin>/hooks/contract.txt",
                  _const_v("render", "HOOK_CONTRACT_FORMAT"), lambda: _const_line("render", "HOOK_CONTRACT_FORMAT")),
-        Contract("cli", "interface", "brain's commands, their positionals and flags", _none, cli_surface),
+        Contract("cli", "interface", "brain's commands, their positionals and flags", _none, cli_surface,
+                 split=True),
         Contract("research-graph-cli", "interface", "research_graph's commands, their positionals and flags", _none,
-                 research_graph_surface),
+                 research_graph_surface, split=True),
         Contract("graph-layers", "format", "research_graph's layer catalogue (templates/layers/<name>.yaml, each "
                  "with its version)", _none, graph_layers),
         Contract("graph-jsonld", "format", "brain graph export --format jsonld's document (brain-graph-jsonld, its "
@@ -361,32 +383,211 @@ def by_id() -> dict[str, Contract]:
 
 # --- the lock -------------------------------------------------------------------------------------------------------
 
+class LockError(ValueError):
+    """A lock that cannot be judged: a newer layout than this engine's, an entry that is not a JSON object, a key
+    given in two parts of a split surface."""
+
+
 def lock() -> dict:
-    """The lock as this engine's code gives it: each contract's kind, where, version, schema and digest."""
+    """The lock as this engine's code gives it, as the check judges it: each contract's kind, where, version, schema
+    and digest (and its surface, for one with no schema file)."""
     return {"v": LOCK_V, "contracts": {c.id: c.row() for c in registry()}}
 
 
-def lock_text(data: dict | None = None) -> str:
-    return json.dumps(lock() if data is None else data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+def _json(data) -> str:
+    return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _part(key: str) -> str:
+    """The part of a split surface a key is kept in: its first word (``graph export``: ``graph``), ``_root`` for
+    the top level."""
+    return key.split(" ", 1)[0] or ROOT_PART
+
+
+def files(data: dict | None = None) -> dict[str, str]:
+    """The lock folder's files, by their path in it, as ``brain contracts --write`` writes them: ``_lock.json``, one
+    ``<id>.json`` per contract (no digest: :meth:`Contract.row`), a split surface's parts in ``<id>/<part>.json``."""
+    data = lock() if data is None else data
+    out = {HEADER: _json({"v": LOCK_V})}
+    for cid, e in data["contracts"].items():
+        entry = {k: e.get(k) for k in ("kind", "where", "v", "schema")}
+        surface = e.get("surface")
+        if e.get("split") and isinstance(surface, dict):
+            entry["split"] = True
+            parts: dict[str, dict] = {}
+            for key, value in surface.items():
+                parts.setdefault(_part(key), {})[key] = value
+            for name, part in parts.items():
+                out[f"{cid}/{name}.json"] = _json(part)
+        elif not e.get("schema"):
+            entry["surface"] = surface
+        out[f"{cid}.json"] = _json(entry)
+    return out
+
+
+def schema_digest(schema: str, text: str | None) -> str:
+    """A schema file's digest as :meth:`Contract.row` computes it from the code: its content without its prose (a
+    store schema as the schema diff reads it, placeholders left out). A lock entry whose schema file is missing from
+    its tree, or does not parse, raises :class:`LockError`: such a lock cannot be judged, and a digest left empty on
+    both sides would hide the change."""
+    if text is None:
+        raise LockError(f"{schema}: the lock names it and the tree holds no such file")
+    import yaml   # the store schema's reader raises its errors
+    try:
+        if schema.endswith(".json"):
+            return digest(_prose_free(json.loads(text)))
+        from . import schemadiff
+        return digest(schemadiff._load(Path(schema).name, text))
+    except (ValueError, yaml.YAMLError) as exc:   # JSON's and YAML's parse errors (json.JSONDecodeError is a ValueError)
+        raise LockError(f"{schema} does not parse: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}") \
+            from None
+
+
+def _split_surface(stem: str, names: list[str], get: Callable[[str], str | None]) -> dict:
+    """A split surface, from its parts ``<stem>/<part>.json``; a key in two parts raises :class:`LockError`."""
+    surface: dict = {}
+    for part in names:
+        if not (part.startswith(f"{stem}/") and part.count("/") == 1 and part.endswith(".json")):
+            continue
+        for key, value in _object(get(part), part).items():
+            if key in surface:
+                raise LockError(f"{part}: {key!r} is in another part of {stem} too")
+            surface[key] = value
+    return surface
+
+
+def _entry(stem: str, names: list[str], get: Callable[[str], str | None],
+           schema_text: Callable[[str], str | None]) -> dict:
+    """One entry as the check judges it: its known keys (an unknown one left out), its surface, its digest."""
+    e = _object(get(f"{stem}.json"), f"{stem}.json")
+    row = {k: e.get(k) for k in ("kind", "where", "v", "schema")}
+    if e.get("split") is True:
+        row["split"] = True
+        row["surface"] = _split_surface(stem, names, get)
+    elif "surface" in e:
+        row["surface"] = e["surface"]
+    row["digest"] = (schema_digest(row["schema"], schema_text(row["schema"])) if row.get("schema")
+                     else digest(row.get("surface")))
+    return row
+
+
+def _header_v(get: Callable[[str], str | None], names: list[str]) -> int:
+    """The layout's v, from ``_lock.json``: one this engine can judge, else :class:`LockError`."""
+    if HEADER not in names:
+        raise LockError(f"no {HEADER} in the lock folder")
+    v = _object(get(HEADER), HEADER).get("v")
+    if not isinstance(v, int) or isinstance(v, bool) or v < 2:
+        raise LockError(f"{HEADER}: v {v!r} is not a lock folder's (2 or above)")
+    if v > LOCK_V:
+        raise LockError(f"a lock v{v}, newer than this engine's v{LOCK_V}: upgrade brain to judge it")
+    return v
+
+
+def read_tree(names: list[str], get: Callable[[str], str | None],
+              schema_text: Callable[[str], str | None]) -> dict:
+    """A lock v2 as the check judges it, from a tree's files: ``names`` the paths in the lock folder, ``get`` a
+    file's text by that path, ``schema_text`` a schema file's text by its path in the brain package. A digest is
+    computed, never read (:meth:`Contract.row`). A layout newer than :data:`LOCK_V`, an entry that is not a JSON
+    object, a key in two parts of a split surface, or a schema file missing or not parsing raises
+    :class:`LockError`; a file that is not an entry (not JSON, a folder no split entry names) and an entry's key this
+    engine does not know are left out."""
+    names = sorted({n.replace("\\", "/") for n in names})
+    v = _header_v(get, names)
+    stems = [n[:-5] for n in names if "/" not in n and n.endswith(".json") and n != HEADER and ENTRY.match(n[:-5])]
+    return {"v": v, "contracts": {stem: _entry(stem, names, get, schema_text) for stem in stems}}
+
+
+def _object(text: str | None, name: str) -> dict:
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        raise LockError(f"{name} is not JSON") from None
+    if not isinstance(data, dict):
+        raise LockError(f"{name} is not a JSON object")
+    return data
+
+
+def read_folder(folder: Path = LOCK) -> dict:
+    """The lock folder of a working tree, read as :func:`read_tree` reads one (its schemas the tree's own)."""
+    names = [p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()]
+    pkg = folder.parent
+
+    def get(name: str) -> str | None:
+        return (folder / name).read_text(encoding="utf-8")
+
+    def schema_text(schema: str) -> str | None:
+        p = pkg / schema
+        return p.read_text(encoding="utf-8") if p.is_file() else None
+
+    return read_tree(names, get, schema_text)
 
 
 def read_lock(text: str | None) -> dict | None:
-    """A lock's text as a dict; None for no lock (a tree before the registry) or one that does not parse."""
+    """A lock v1's text (the single ``contracts.lock.json``) as the check judges a lock: None for no lock (a tree
+    before the registry) or one that does not parse. Its stored digests are kept: lock v1 digested a schema and a
+    surface as lock v2 computes them (the surface as the code gives it, not as v1 showed it), so the two compare."""
     if not text:
         return None
     try:
         data = json.loads(text)
     except ValueError:
         return None
-    return data if isinstance(data, dict) and isinstance(data.get("contracts"), dict) else None
+    if not (isinstance(data, dict) and isinstance(data.get("contracts"), dict)):
+        return None
+    out = {}
+    for cid, e in data["contracts"].items():
+        if not isinstance(e, dict):
+            continue
+        out[cid] = dict(e)
+    return {"v": data.get("v"), "contracts": out}
 
 
-def stale(path: Path = LOCK) -> list[str]:
-    """The contracts whose lock entry the code no longer matches (``brain contracts --write`` rewrites it)."""
-    have = (read_lock(path.read_text(encoding="utf-8")) if path.is_file() else None) or {"contracts": {}}
-    want = lock()["contracts"]
-    ids = sorted(set(have["contracts"]) | set(want))
-    return [i for i in ids if have["contracts"].get(i) != want.get(i)]
+def _owner(name: str) -> str:
+    """The contract a lock file belongs to (``cli/graph.json``: cli); the header's is the lock's own."""
+    return "(lock)" if name == HEADER else name.split("/", 1)[0].removesuffix(".json")
+
+
+def _present(folder: Path) -> dict[str, str]:
+    """The lock files a folder holds: its JSON files, at its top and one level down."""
+    if not folder.is_dir():
+        return {}
+    return {p.relative_to(folder).as_posix(): p.read_text(encoding="utf-8")
+            for p in folder.rglob("*.json") if p.is_file() and len(p.relative_to(folder).parts) <= 2}
+
+
+def stale(folder: Path = LOCK) -> list[str]:
+    """The contracts whose lock files the code no longer gives byte for byte (``brain contracts --write`` rewrites
+    them): an entry or a part changed, missing or left over; ``(lock)`` for the header; the lock v1's file beside the
+    folder too, by its name, until ``--write`` removes it."""
+    want, have = files(), _present(folder)
+    out = {_owner(n) for n in set(want) | set(have) if want.get(n) != have.get(n)}
+    if (folder.parent / LEGACY.name).is_file():
+        out.add(LEGACY.name)
+    return sorted(out)
+
+
+def write(folder: Path = LOCK) -> list[str]:
+    """Write the lock folder from the code (lock v2), remove the files no contract gives any more, and the lock v1's
+    file beside it (the migration); return the paths changed, in the folder (the old file by its name)."""
+    want, have = files(), _present(folder)
+    changed = []
+    for name, text in want.items():
+        if have.get(name) != text:
+            p = folder / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8", newline="\n")
+            changed.append(name)
+    for name in sorted(set(have) - set(want)):
+        (folder / name).unlink()
+        changed.append(name)
+    for d in sorted((p for p in folder.iterdir() if p.is_dir()), reverse=True):
+        if not any(d.iterdir()):
+            d.rmdir()
+    legacy = folder.parent / LEGACY.name
+    if legacy.is_file():
+        legacy.unlink()
+        changed.append(LEGACY.name)
+    return changed
 
 
 # --- the check ------------------------------------------------------------------------------------------------------
@@ -406,11 +607,12 @@ class Change:
 
 
 def detail(a: dict | None, b: dict | None) -> list[str]:
-    """What moved in a changed contract: the keys of its shown surface removed, added or changed; its schema file."""
+    """What moved in a changed contract: the keys of its surface removed, added or changed, each shown as a line
+    (:func:`shown`: a lock v1's surface and a lock v2's compare alike); its schema file."""
     a, b = a or {}, b or {}
     if a.get("schema") or b.get("schema"):
         return [f"{b.get('schema') or a.get('schema')} changed: brain schema diff says what it narrows"]
-    sa, sb = a.get("surface"), b.get("surface")
+    sa, sb = shown(a.get("surface")), shown(b.get("surface"))
     if isinstance(sa, dict) and isinstance(sb, dict):
         out = [f"removed {k!r}" for k in sorted(set(sa) - set(sb))]
         out += [f"added {k!r}" for k in sorted(set(sb) - set(sa))]

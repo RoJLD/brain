@@ -1,0 +1,8 @@
+{
+ "probes": [
+  "--json",
+  "--kinds",
+  "--last",
+  "--list"
+ ]
+}

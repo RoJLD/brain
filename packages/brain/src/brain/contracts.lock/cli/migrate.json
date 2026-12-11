@@ -1,0 +1,10 @@
+{
+ "migrate": [
+  "--apply",
+  "--dev-engine",
+  "--force",
+  "--json",
+  "--plan",
+  "--root"
+ ]
+}

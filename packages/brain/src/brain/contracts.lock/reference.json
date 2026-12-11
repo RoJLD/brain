@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/reference.schema.json",
+ "v": 1,
+ "where": "docs/reference.yaml"
+}

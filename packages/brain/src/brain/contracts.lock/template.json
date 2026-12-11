@@ -1,0 +1,20 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "TEMPLATE_KEYS": [
+   "append",
+   "classes",
+   "engine",
+   "extends",
+   "files",
+   "graphs",
+   "name",
+   "takes",
+   "title",
+   "version"
+  ]
+ },
+ "v": null,
+ "where": "a template's template.yaml"
+}

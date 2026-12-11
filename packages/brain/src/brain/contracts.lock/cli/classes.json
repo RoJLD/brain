@@ -1,0 +1,10 @@
+{
+ "classes": [
+  "--check",
+  "--json",
+  "--matrix",
+  "--project",
+  "--suggest",
+  "<paths>"
+ ]
+}

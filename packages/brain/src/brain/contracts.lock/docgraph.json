@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/docgraph.schema.json",
+ "v": 1,
+ "where": "a documentation graph (docgraph/v<N>)"
+}

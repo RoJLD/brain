@@ -61,7 +61,7 @@ What it does, every command reading files and git, never a model:
 Python 3.10 or later. The command depends on PyYAML and on `research-graph` at the same tag.
 
 ```bash
-pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.10.0#subdirectory=packages/brain"
+pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.11.0#subdirectory=packages/brain"
 ```
 
 On Windows, `installer/install.ps1` does it in a venv of its own (`~/.brain/venv`, `BRAIN_HOME`), puts the `brain`
@@ -408,7 +408,9 @@ fixture, or `Compat: breaking <adr-id>`). `brain schema diff --against <tag>` pr
 
 Every public contract (each persisted format, the `--json` outputs a program reads, the CLI's commands and flags, the
 hook files) is declared once in `brain.contracts` with its version, and `brain contracts` lists them. A change to one
-moves its entry in `contracts.lock.json` (`brain contracts --write`), and `brain contracts check --against <ref>`
+moves its file in the lock folder `contracts.lock/` (`brain contracts --write`; one file per contract, the CLI's
+one per command, so two PRs that change different contracts merge without a conflict), and
+`brain contracts check --against <ref>`
 (CI's `contracts` job) asks the PR for a `Contract: <id> v<N> adr-<id>` line naming the version it carries and the
 decision ([`docs/formats.md`](docs/formats.md), « The contract registry »).
 
@@ -853,21 +855,21 @@ item's cost poorly).
 Sessions read a brain through its commands, not its files: the graph's YAML, the decision log, the journal and the
 generated views are long, and a hand read returns far more than the question needs. Each read command takes `--json`
 and needs no `research_graph` on the PATH (the graph is loaded in brain's own process, with the other stores its edges
-name):
+name; the list below is assembled from `docs/fragments/readme-reading/`, one file per command: « Adding a
+command »):
 
+<!-- fragments: docs/fragments/readme-reading -->
 ```
-brain item show ID [--history] [--json]        # its organ (its module, by hand or derived from its links), props in
-                                               # full, edges both ways, the ids its props name, its blockers,
-                                               # the ADRs behind it (direct, inherited, superseded) and its specs, the
-                                               # DDRs that name it; --history: its changes from git (slow on a large store)
-brain items [--status S]... [--all] [--priority P]... [--wave X.Y.Z|ID] [--milestone M]... [--prop K[=TEXT]]...
-            [--text WORDS] [--type T]... [--repo R] [--limit N] [--json]
+brain adr revisit [--all] [--today D] [--json] # the ADRs whose Revisit if is already met or lapsed: a node closed,
+                                               # a wave closed, a day past, a config key changed (docs/revisit.md)
 brain adr show REF [--titles] [--json]         # the ADR REF names (id, title, or the start of its id), else the ADRs
                                                # that decide the node REF (a rule, an item, a spec), with their text
 brain adr target [--needs] [--json]            # the one-way-door ADRs against the register of future needs
                                                # (docs/adr-target.md: Scope, Target compatibility; advisory)
-brain adr revisit [--all] [--today D] [--json] # the ADRs whose Revisit if is already met or lapsed: a node closed,
-                                               # a wave closed, a day past, a config key changed (docs/revisit.md)
+brain decision impact NODE|--diff [--as V] [--json]
+                                               # what a change of a node, an ADR, a setting, a DDR's options or a
+                                               # diff does to the decisions in force: invalidates, weakens,
+                                               # enables, confirms, review (docs/premises.md « The impact »)
 brain decision premise add NODE --rests-on ID | --revisit-when ID --when W | --affects ID --effect E | --assume S
                                                # a premise of any decision-bearing node, as graph data
                                                # (docs/premises.md); list [NODE] [--json]; rm NODE ID [--type T]
@@ -876,13 +878,6 @@ brain decision premise eval [NODE] [--write] [--json]  # the checks and premise 
                                                # revisit DDRs in the decision queue (docs/premises.md)
 brain decision premises NODE [--json]          # what NODE rests on, what would reopen it, what it affects, and
                                                # what rests on it
-brain decision impact NODE|--diff [--as V] [--json]
-                                               # what a change of a node, an ADR, a setting, a DDR's options or a
-                                               # diff does to the decisions in force: invalidates, weakens,
-                                               # enables, confirms, review (docs/premises.md « The impact »)
-brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
-                                               # generated, last commit), the catalogue's layers it lacks, the code
-                                               # index, docgraph documents, the source files (docs/graphs.md)
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]
                                                # the store as one JSON-LD document (docs/graph-export.md): local
                                                # context, schema.org, SKOS, PROV-O; private stores at most
@@ -894,15 +889,25 @@ brain graph import ADAPTER [--from DIR] [--out DIR] [--dry-run] [--json]
                                                # an import adapter's Markdown records (front-matter ids and typed
                                                # links, md-records v 1) into a generated store of its own, the source
                                                # only read; what is left out in import.json (docs/graph-import.md)
-brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
-                                               # knowledge.adapters) against this machine: its requirements, its
-                                               # fallback, its state folder (docs/tiers.md)
 brain graph split [--write] [--json]           # the work nodes to their own files, nodes/<id>.yaml, and their
                                                # edges to edges/<id>.yaml (docs/formats.md, « A node's own
                                                # files »): a plan, then --write; the writers follow
-brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
+brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
+                                               # generated, last commit), the catalogue's layers it lacks, the code
+                                               # index, docgraph documents, the source files (docs/graphs.md)
+brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
+                                               # knowledge.adapters) against this machine: its requirements, its
+                                               # fallback, its state folder (docs/tiers.md)
+brain item show ID [--history] [--json]        # its organ (its module, by hand or derived from its links), props in
+                                               # full, edges both ways, the ids its props name, its blockers,
+                                               # the ADRs behind it (direct, inherited, superseded) and its specs, the
+                                               # DDRs that name it; --history: its changes from git (slow on a large store)
+brain items [--status S]... [--all] [--priority P]... [--wave X.Y.Z|ID] [--milestone M]... [--prop K[=TEXT]]...
+            [--text WORDS] [--type T]... [--repo R] [--limit N] [--json]
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
+brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
+<!-- /fragments -->
 
 An item closes with its evidence: `brain item close ID --pr "repo #N"` for a code item, `--evidence TEXT`
 (repeatable: a render id, a document's version, a DDR) for another kind. The definition of done comes in two layers
@@ -3171,6 +3176,12 @@ def run(args, root: Path) -> int:
   whose `NO_PROJECT` names a parser it does not register or sits on a run-only command, and
   `tests/test_cli_registry.py` fails on any. A new command touches no shared list: two command PRs no longer
   conflict in the test.
+- Its documentation goes where its subject is; a read command gets its line in the README's list as a file of its
+  own, `docs/fragments/readme-reading/<command>.md`, and `brain doc-fragments --write` assembles the list (a new
+  format's row, likewise, is `docs/fragments/formats-table/<format>.md`). A list kept as fragments is never edited
+  between its `<!-- fragments: ... -->` lines: the suite fails on a region that is not its fragments
+  ([`docs/formats.md`](docs/formats.md), « Doc fragments »). Its lock entry moves by `brain contracts --write`: the
+  file of its own command, `src/brain/contracts.lock/cli/<command>.json`.
 - Every command runs under `brain.shutdown.graceful()`: SIGINT (Ctrl+C), SIGTERM, SIGHUP and SIGBREAK (Ctrl+Break
   on Windows) stop it with `Stopped` (a `KeyboardInterrupt`), so its `finally` and `with` blocks run and its locks
   are released; one that arrives inside `brain.shutdown.critical()` (each ledger line, each atomic state write)

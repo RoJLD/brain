@@ -1,0 +1,7 @@
+{
+ "kind": "interface",
+ "schema": "",
+ "surface": "#brain.hook-contract/v1",
+ "v": 1,
+ "where": "plugins/<plugin>/hooks/contract.txt"
+}

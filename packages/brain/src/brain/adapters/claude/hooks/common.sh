@@ -16,7 +16,7 @@
 # folder Python's Path.home() names on Windows.
 
 brain_t0=$EPOCHREALTIME
-brain_version=0.10.0
+brain_version=0.11.0
 export BRAIN_HOOK_VERSION=$brain_version
 
 # selftime_bash TASK [EXIT [CATEGORY]]: the exec event of this hook's bash run (project brain, the task, the engine's

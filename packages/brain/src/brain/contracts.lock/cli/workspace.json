@@ -1,0 +1,11 @@
+{
+ "workspace": [],
+ "workspace explain": [
+  "--agent",
+  "--item",
+  "--json",
+  "--machine",
+  "--project",
+  "--refresh"
+ ]
+}

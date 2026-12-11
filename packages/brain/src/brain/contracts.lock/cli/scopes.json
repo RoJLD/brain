@@ -1,0 +1,12 @@
+{
+ "scopes": [
+  "--archived",
+  "--deny",
+  "--depth",
+  "--json",
+  "--lang",
+  "--project",
+  "--scope",
+  "--types"
+ ]
+}

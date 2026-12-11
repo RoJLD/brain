@@ -1,0 +1,11 @@
+{
+ "reference": [
+  "--asof",
+  "--force",
+  "--out",
+  "--project",
+  "--public",
+  "--repo",
+  "--write"
+ ]
+}

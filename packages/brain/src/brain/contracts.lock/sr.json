@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/sr.schema.json",
+ "v": 1,
+ "where": "records/sr/<yyyy-mm>/<id>.yaml"
+}

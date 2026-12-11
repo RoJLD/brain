@@ -1,0 +1,8 @@
+{
+ "sync": [
+  "--all",
+  "--force",
+  "--offline",
+  "--project"
+ ]
+}

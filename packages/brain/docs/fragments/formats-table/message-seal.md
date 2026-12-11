@@ -1,0 +1,1 @@
+| the seal of a message body | a message line's `seal` (`{alg, to, data}`), its plaintext `brain.msg/v1 body <id>` then the text | `alg` (`age`) | - | an `alg` this engine does not know: the body is not opened (said), the headers read |
