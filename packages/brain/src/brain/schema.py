@@ -26,9 +26,9 @@ from pathlib import Path
 KINDS = ("ddr", "sr", "ar")
 SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
                      "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
-                     "workspace", "sample", "brain-api", "msg")  # msg: a brain.msg/v1 line (brain.msg); event: the
-# execution-time ledger and the ops error events (brain.timing); config: a personal brain's config.json
-# (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
+                     "workspace", "sample", "brain-api", "msg", "ack")  # ack: a line of the acks ledger (brain.acks)
+# msg: a brain.msg/v1 line (brain.msg); event: the execution-time ledger and the ops error events (brain.timing);
+# config: a personal brain's config.json (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
 # a standards catalog (brain.standards); modules: an entry of a store's modules.yaml (brain.modules, brain.modulemap);
 # status: the status document brain doctor --json prints (brain.probe), versioned by its id (schema: <name>/v<N>),
 # not by a top-level v; permissions: permissions.yaml (brain.permissions), described for brain schema diff and the

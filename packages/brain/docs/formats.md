@@ -48,6 +48,7 @@ their default.
 <!-- fragments: fragments/formats-table -->
 | Format | Where | Version | Unknown field or key (read mode) | Higher `v` |
 |---|---|---|---|---|
+| acks ledger line | `<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`, by the month of `at` (`brain.acks`, wi-brain-msg-ack-watch): `sent`, one per message a session sent by SendMessage (the PostToolUse hook), and `ack-in`, one per message from another session that acks ids (the Stop hook); metadata only, never a message's text | `v` per line (`ack.schema.json`): `v`, `kind`, `at`, `ids` required; `acks`, `session`, `host_id`, `cwd`, `to`, `from`, `delivery`, `app_msg`, `length` optional; a `delivery` a reader does not know is read as delivered | a reader takes the keys it knows; the schema allows any other key, so an additive key keeps `v` | a line of a higher `v` is skipped at read |
 | AR | `records/ar/<yyyy-mm>.jsonl`, one line each | `v` per line (`ar.schema.json`) | a warning; the line is never rewritten | the line is skipped and counted (a warning; an error in strict mode) |
 | automation.json | `<BRAIN_HOME>/automation.json`, the machine's levels, which may only lower config.json's (written by hand, never by the engine) | `v` (`brain.automation.SECTION_V`; absent reads 1) | a note of `brain automation explain`, the file kept as written | every gesture reads `manual` (fail closed), as for a file that cannot be read |
 | claim (`claim/v1`) | `claim.json`, the one file of the root commit a ref `refs/claims/<project>/<item>` points at, on the planning repo's remote ([the README](../README.md), « Claims »; wi-brain-claims, OW-1); fixture `tests/fixtures/claims/claim-v1.json` | `v` 1 | kept and reported (`brain claims` names it; a renew keeps it) | read as it is (a release, a break or a release on merge deletes it from its sha, the last one never a newer `v`'s; a renew rewrites the known fields and keeps the others) |
@@ -503,7 +504,7 @@ over. Each class keeps (`stateio.LOG_RETENTION`, this month counted):
 |---|---|---|
 | errors | `ledger/errors.log`, `ledger/errors-YYYY-MM[-n].log` | 6 months |
 | timing | `ledger/engine/exec-[bash-]YYYY-MM-DD.jsonl` (brain.selftime, the hooks' `exec-bash-`; one a day since 0.7.1, the months' `exec-[bash-]YYYY-MM.jsonl` before still read), `ledger/engine/error-YYYY-MM.jsonl` | 3 months |
-| ledger | `ledger/<name>-YYYY-MM.jsonl` (actions, decisions, events, guard decisions, the queue) | kept: records nothing else holds |
+| ledger | `ledger/<name>-YYYY-MM.jsonl` (actions, decisions, events, guard decisions, the queue, the acks) | kept: records nothing else holds |
 | starts | `usage/starts.jsonl`, `usage/starts-YYYY-MM[-n].jsonl` (the governor's brainstorm starts, read for 10 minutes; and its stream starts, let through or asked about, while `usage.guard.wave_quota` is on: `"stream": true`, `name`, `asked`, read for a minute) | 2 months |
 | quota | `usage/quota.jsonl`, `usage/quota-YYYY-MM[-n].jsonl` (`brain usage quota --observe`'s readings) | 12 months |
 | notify | `notify/YYYY-MM.jsonl` (the notifications' audit: one file per month already; the older months go at a month's first line) | 6 months |

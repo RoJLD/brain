@@ -13,12 +13,16 @@ Events (hook payload fields checked against the Claude Code hooks reference, 202
   a commit added; the model and version come from the transcript's last assistant record;
 - ``post-tool-use`` on AskUserQuestion (tool_input.questions, tool_response.answers): one DDR per question, answered
   and read by the asking session, plus its AR;
+- ``post-tool-use`` on SendMessage (tool_input.to and .message, tool_response.success, .message, .msg_id): one
+  ``sent`` line in ``ledger/acks-<month>.jsonl`` (brain.acks: the ids the message asks acks for, its delivery, never
+  its text);
 - ``post-tool-use`` on a plan tool (``brain.plan.PLAN_TOOLS``: the desktop app's update_plan and wrap_up, TodoWrite;
   tool_input): the session's plan, ``sessions/<session_id>.plan.json``, its steps n/m for the cockpit;
 - ``stop`` (Stop): the session's SR snapshot, ``sessions/<session_id>.json``, updated incrementally, with its place
   in the session tree (host_id, name, parent, children, role); and its end-of-turn report,
   ``sessions/<session_id>.report.json`` (brain.sessions.build_report: PRs, head, items, DDRs, what it waits on, what
-  comes next, the recap), which brain sessions tree reads;
+  comes next, the recap, the messages it sent with no ack back), which brain sessions tree reads; and the acks the
+  turn's messages from other sessions carry, ``ack-in`` lines in ``ledger/acks-<month>.jsonl`` (brain.acks);
 - ``session-end`` (SessionEnd: reason; 1.5 s budget): one event line.
 
 Each payload is first compared with its event's keys (:data:`PAYLOAD_KEYS`), and the Stop hook's transcript records
@@ -36,7 +40,7 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actions, faults, midsession, paths, plan, schema, scrub, secretscan, timing, transcript
+from . import acks, actions, faults, midsession, paths, plan, schema, scrub, secretscan, timing, transcript
 from . import answers as answers_lane
 
 SR_V = 1     # sessions/<id>.json (schemas/sr.schema.json)
@@ -413,6 +417,9 @@ def post_tool_use(payload: dict, family: str = "") -> None:
     if tool in plan.PLAN_TOOLS:
         plan.capture(payload, _now())
         return
+    if tool in acks.TOOLS:   # a message to another session: its ids and delivery (wi-brain-msg-ack-watch)
+        acks.write([line] if (line := acks.sent_line(payload, _now())) else [])
+        return
     if tool not in ("Bash", "PowerShell"):
         return
     command = (payload.get("tool_input") or {}).get("command") or ""
@@ -437,6 +444,10 @@ def stop(payload: dict) -> None:
     if stats.offset > Path(path).stat().st_size:  # the file was rewritten: start over
         stats = transcript.SessionStats()
     stats.feed_file(path)
+    try:   # the acks other sessions sent (wi-brain-msg-ack-watch): never at the snapshot's cost
+        acks.write(stats.ack_lines)
+    except Exception as exc:  # noqa: BLE001
+        _log_error("stop acks", exc)
     if stats.contract:
         try:
             note_contract("transcript", stats.contract)
@@ -520,10 +531,20 @@ def _child_report(sid: str, path: Path, sr: dict, tree: dict) -> None:
         steps = (hook or {}).get("steps") or []
         head = actions.git(sr["folder"], "rev-parse", "--short", "HEAD") if sr.get("folder") else ""
         rep = sessions.build_report(sid, records, sr, tree, steps, _pending_ddrs(sid), head, _now(),
-                                    brief_items=sessions.watch_state(sid).get("items"))
+                                    brief_items=sessions.watch_state(sid).get("items"), unacked=_unacked(sid))
         sessions.write_report(sid, rep)
     except (OSError, ValueError) as exc:
         _log_error("child-report", exc)
+
+
+def _unacked(sid: str) -> list[str]:
+    """The messages this session sent with no ack back (brain.acks), as its report names them; [] on an error (logged:
+    the report goes on)."""
+    try:
+        return [acks.text(r)[:200] for r in acks.unacked(session=sid)][:10]
+    except Exception as exc:  # noqa: BLE001 - never at the report's cost
+        _log_error("report unacked", exc)
+        return []
 
 
 def _pending_ddrs(sid: str) -> list[str]:
