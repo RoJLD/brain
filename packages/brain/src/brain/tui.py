@@ -658,7 +658,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
     def _waits(self) -> None:
         """The probed panels not probed yet drawn again (their countdown, the probe's progress), and the subtitle."""
         panels = self.cockpit.snapshot()["panels"]
-        waiting = {n for n in cockpit.PROBE_PANELS if panels.get(n) is None}
+        waiting = {n for n in cockpit.PROBE_PANELS + cockpit.GRAPHS_READ if panels.get(n) is None}
         if waiting:
             self.draw(waiting)
         self._subtitle()

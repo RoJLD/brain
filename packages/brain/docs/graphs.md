@@ -180,7 +180,7 @@ Edges, Changed (the last commit's day, `*` for uncommitted changes) and Read by;
 | `current` | a layer whose files are committed | green |
 | `unknown` | a layer outside git or never committed | dim |
 | `missing` | a store not there, or a project not on this machine | dim |
-| `unreadable` | a store or a documentation graph that does not read | red |
+| `unreadable` | a store or a documentation graph that does not read, or a store read in part (a file left out: its own row beside its layers) | red |
 | `OK`, `STALE`, `NOT INDEXED`, `ERROR` | a code index, as `brain index` says it | green, yellow, yellow, red |
 | `ok` | a documentation graph that reads | green |
 | `stale` | a row whose freshness carries its own state (the atlas's words) | yellow |

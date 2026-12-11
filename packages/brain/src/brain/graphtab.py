@@ -10,7 +10,8 @@ come with their pinned documentation graphs):
 
 - **layer**: each layer of each store and overlay (``<store> · <layer>``), its nodes, edges, mode, the last commit of
   its files and its readers;
-- **store**: a store that cannot be read or is not there (its error), which holds no layer to show;
+- **store**: a store that cannot be read or is not there (its error), which holds no layer to show, or one read in
+  part (a file left out, its schema), beside its layers;
 - **code index**: each repo and backend of the project's ``code_index:``, with its state as ``brain index`` says it;
 - **docgraph**: each documentation graph under the project's ``docgraph/`` (a pinned copy under its read project).
 
@@ -116,7 +117,8 @@ def _layer_row(p: dict, s: dict, la: dict, sources: list) -> dict:
             "nodes": _int(la.get("nodes")), "edges": _int(la.get("edge_count")), "mode": str(la.get("mode") or ""),
             "day": day, "commit": commit, "uncommitted": dirty, "read_only": bool(s.get("read_only")),
             "version": la.get("version"), "catalogue_version": la.get("catalogue_version"),
-            "catalogue": bool(la.get("catalogue")), "types": dict(la.get("types") or {}),
+            "catalogue": bool(la.get("catalogue")),
+            "types": dict(la["types"]) if isinstance(la.get("types"), dict) else {},
             "edge_types": dict(la.get("edges") or {}) if isinstance(la.get("edges"), dict) else {},
             "files": len(_list(la.get("files"))), "writes": _list(la.get("query")),
             "regenerate": [gen] if gen else [], "impact": _list(la.get("impact")), "read_by": _list(la.get("read_by")),
@@ -167,7 +169,9 @@ def project_rows(p: dict) -> list[dict]:
     out = []
     for s in _dicts(p.get("stores")):
         layers = _dicts(s.get("layers"))
-        out += [_layer_row(p, s, la, sources) for la in layers] if layers else [_store_row(p, s)]
+        out += [_layer_row(p, s, la, sources) for la in layers]
+        if not layers or s.get("error"):   # a store read in part (a file left out, its schema): its error on a row
+            out.append(_store_row(p, s))
     out += [_code_row(c) for c in _dicts(p.get("code_index"))] + [_docgraph_row(d) for d in _dicts(p.get("docgraph"))]
     access = str(p.get("access") or "write")
     return [{**r, "access": access} for r in out]
@@ -308,7 +312,7 @@ def _sources(r: dict) -> list[str]:
     """A generated layer's project sources (what brain sync reads beside the graph)."""
     if r.get("mode") not in ("generated", "mixed"):
         return []
-    return [f"{s.get('name')}: {', '.join(map(str, s.get('paths') or [])) or 'inline'}"
+    return [f"{s.get('name')}: {', '.join(map(str, _list(s.get('paths')))) or 'inline'}"
             + ("" if s.get("exists") else " (missing)") for s in r.get("sources") or []]
 
 
@@ -323,7 +327,13 @@ def detail(r: dict) -> tuple[str, list[tuple[str, list[str]]]]:
         ("Read by", list(r.get("read_by") or []) or ["- (no engine command reads it yet)"]),
         ("In the catalogue, not in this store", _planned(r)),
         ("The project's sources beside the graph", _sources(r)),
-        ("From", [f"brain --project {r['project']} graphs --json (docs/graphs.md)"])]
+        ("From", [_source_command(r)])]
+
+
+def _source_command(r: dict) -> str:
+    """The command that lists the row: a project the brain only reads has no --project of its own, --all holds it."""
+    scope = "--all" if r.get("access") == "read" else f"--project {r['project']}"
+    return f"brain graphs {scope} --json (docs/graphs.md)"
 
 
 def query_line(words: str) -> list[str] | None:
