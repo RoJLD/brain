@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import lots, nextrelease, planclaims, priorities, queue, waves
+from .. import ageing, lots, nextrelease, planclaims, priorities, queue, waves
 from ._common import _project, _repos, _store
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -22,7 +22,10 @@ USAGE = """\
                  ranked by {owner}'s priority (confirmed before proposed), then {owner}'s order (props.order), then
                  value over effort (WSJF: the value derived from the features delivered, a milestone moved and the
                  items unblocked, or props.value high|medium|low with props.value_reason; the effort from
-                 props.size); --explain: each score's parts and the values {owner} set (brain.ranking); the
+                 props.size); an open P2 or P3 climbs a quarter of a band per full week of age beyond 14 days, one
+                 band at most and never past a P1 (its age from props.created, else its node's first commit; the
+                 planner's lots stay unaged: brain.ageing; --json: ageing); --explain: each score's parts, its
+                 ageing (aged 30 d (created 2026-11-11): P3 -> band 2.5) and the values {owner} set (brain.ranking); the
                  release forecast: whether the current wave ships as the patch it is named for or as a minor (from a
                  tag 1.0.0 on, or a major), the
                  first PR that tipped it and why (release_check --preview of the engine checkout's origin/main,
@@ -72,14 +75,16 @@ def cmd_next(args, root: Path) -> int:
     pl = planclaims.mark(waves.load(store, root), view)
     merged = _merged(pl, repos)
     counted = lots.as_done(pl, merged[1])
-    rep = waves.next_report(counted)
+    ages = ageing.read(store, counted.nodes)   # its P2 and P3 items climb by their age (wi-brain-next-ageing)
+    rep = waves.next_report(counted.aged(ages))
     wp = _lots(args, root, store, rep, merged, view)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     lane = priorities.rows(pl.nodes, pl.ranker)   # the priorities proposed, to validate (wi-brain-priority-proposal)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
-                                "proposals": lane, "claims": view.as_dict(), "session_asks": asked}, indent=2,
+                                "proposals": lane, "claims": view.as_dict(), "session_asks": asked,
+                                "ageing": ages.as_dict()}, indent=2,
                          ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
@@ -118,7 +123,8 @@ def register(sub, ctx) -> None:
                                      f"{ctx.who}, then the next wave (zero token)")
     nx.add_argument("--json", action="store_true", help="the data, as JSON")
     nx.add_argument("--explain", action="store_true", help="each carried and startable item's score: value (its "
-                                                           "parts, or the owner's props.value) over effort (its size)")
+                                                           "parts, or the owner's props.value) over effort (its size), "
+                                                           "and the band its age lifts it (brain.ageing)")
 
 
 run = cmd_next
