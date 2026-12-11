@@ -969,10 +969,10 @@ same file:
 |---|---|
 | `_lock.json` | the layout's version, `{"v": 2}` |
 | `<id>.json` | the contract's `kind`, `where`, `v` and `schema` (its schema file, relative to the brain package); for one with no schema file, its `surface` (the keys a loader knows, a format line); for a split one, `"split": true` |
-| `<id>/<part>.json` | a split surface (`cli`, `research-graph-cli`), one file per top-level command (`cli/graph.json`: `graph`, `graph export`...; `_root.json` the top level's flags): each leaf and its positionals and flags, one line |
+| `<id>/<part>.json` | a split surface (`cli`, `research-graph-cli`), one file per top-level command (`cli/graph.json`: `graph`, `graph export`...; `_root.json` the top level's flags): each leaf and the list of its positionals and flags |
 
 No digest is stored: the check computes a schema's from the schema file of the same tree (without its prose:
-`description`, `title`, `$comment`, `examples`), and a surface's from the surface the file shows, so a change to a
+`description`, `title`, `$comment`, `examples`), and a surface's from the surface the file holds (lists kept as lists, as the code gives them), so a change to a
 schema shows in a PR as the schema's own diff and a change to the CLI as the line of its command. Measured over the
 40 PRs that moved the lock v1 (2026-11-26 to 2026-12-11), its 59 pairs of PRs open at the same time all conflicted on
 its one file (the CLI's digest line moved with any command); one file per contract alone left 41 (the CLI's file);
@@ -986,7 +986,7 @@ refuses to judge it (exit 2) rather than guess. A file of the folder that is no 
 entry names) is left out; an entry this engine does not know is a contract like any other, judged added or removed; a
 key of an entry it does not know is left out of the judgement (only `kind`, `v`, `schema` and the digest are judged),
 and `--write` rewrites the entry without it. A `REF` before the move holds the single file of lock v1: the check reads
-it, its schema digests as stored and its surfaces' digests computed again as lock v2 computes them, so the move itself
+it with its digests as stored (lock v1 digested a schema and a surface as lock v2 computes them), so the move itself
 judges no contract changed.
 
 **The check**, `brain contracts check --against REF`, compares the engine repo's lock at `REF` with the working
