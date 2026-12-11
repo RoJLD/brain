@@ -49,6 +49,7 @@ PASSTHROUGH = {
     "TERM": "the terminal's type: brain.planviews gives the legacy console (linux) words for its glyphs; the tests pass "
             "plain or set it themselves",
     "PYTHONPATH": "passed to the venv a test builds (brain.detail): the checkout under test",
+    "PYTHONDONTWRITEBYTECODE": "dropped from the bench's children (brain.perfbench), never read for a decision",
     "PYTEST_CURRENT_TEST": "pytest's own: the engine refuses the real ~/.brain and keystore under it",
     "EPOCHREALTIME": "bash's own clock (the hooks' timings)",
     "BASH_SOURCE": "bash's own",

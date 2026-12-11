@@ -61,43 +61,58 @@ def load(path: str | os.PathLike):
     p = os.fspath(path)
     st = os.stat(p)
     key = os.path.normcase(os.path.abspath(p))
-    hit = _memo.get(key) if _on() else None
-    text = None
-    if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
-        if hit[2] - st.st_mtime_ns > RACY_NS:
-            stats["hits"] += 1
-            return _unpickle(hit[4])
-        text = Path(p).read_text(encoding="utf-8")
-        if hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest() == hit[3]:
-            stats["hits"] += 1
-            return _unpickle(hit[4])
-    folder = _disk_folder() if _on() else None
-    if folder is not None:
-        found = _disk_read(folder, p, key, st, text)
-        if found is not None:
-            entry, data = found
-            if len(_memo) >= MAX_ENTRIES:
-                _memo.pop(next(iter(_memo)))
-            _memo[key] = entry
-            disk_stats["hits"] += 1
-            return data
+    on = _on()
+    hit, text = _memo_read(p, key, st) if on else (None, None)
+    if hit is not None:
+        stats["hits"] += 1
+        return hit[0]
+    folder = _disk_folder() if on else None
+    found = _disk_read(folder, p, key, st, text) if folder is not None else None
+    if found is not None:
+        _keep(key, found[0])
+        disk_stats["hits"] += 1
+        return found[1]
     stats["misses"] += 1
     read_at = time.time_ns()
     if text is None:
         text = Path(p).read_text(encoding="utf-8")
     data = loads(text)
-    if _on():
-        try:
-            blob = pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL)
-        except (pickle.PicklingError, TypeError, RecursionError):
-            return data
-        if len(_memo) >= MAX_ENTRIES:
-            _memo.pop(next(iter(_memo)))
-        _memo[key] = (st.st_size, st.st_mtime_ns, read_at,
-                      hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest(), blob)
-        if folder is not None:
-            _disk_write(folder, key, _memo[key])
+    if on:
+        _remember(key, st, read_at, text, data, folder)
     return data
+
+
+def _memo_read(p: str, key: str, st: os.stat_result) -> tuple[tuple | None, str | None]:
+    """((a fresh copy of the data,) or None, the text when it had to be read): the memo's entry of ``key`` when it
+    was made from this (size, mtime_ns), a racy one checked against the text's digest."""
+    hit = _memo.get(key)
+    if not hit or hit[0] != st.st_size or hit[1] != st.st_mtime_ns:
+        return None, None
+    if hit[2] - st.st_mtime_ns > RACY_NS:
+        return (_unpickle(hit[4]),), None
+    text = Path(p).read_text(encoding="utf-8")
+    if hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest() == hit[3]:
+        return (_unpickle(hit[4]),), text
+    return None, text
+
+
+def _keep(key: str, entry: tuple) -> None:
+    if len(_memo) >= MAX_ENTRIES:
+        _memo.pop(next(iter(_memo)))
+    _memo[key] = entry
+
+
+def _remember(key: str, st: os.stat_result, read_at: int, text: str, data, folder: str | None) -> None:
+    """``data`` kept in the memo (and in ``folder``'s entry, when the disk cache is open); data that cannot be
+    pickled is not kept."""
+    try:
+        blob = pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL)
+    except (pickle.PicklingError, TypeError, RecursionError):
+        return
+    entry = (st.st_size, st.st_mtime_ns, read_at, hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest(), blob)
+    _keep(key, entry)
+    if folder is not None:
+        _disk_write(folder, key, entry)
 
 
 def clear() -> None:

@@ -135,4 +135,4 @@ def test_the_facade_names_resolve_when_reached():
     assert (cli.features, cli.graph, cli.links) == (features, graph, links)
     assert cli.check_registry is _stores.check_registry and cli._sync_store is _stores._sync_store
     with pytest.raises(AttributeError):
-        cli.no_such_name  # noqa: B018
+        _ = cli.no_such_name
