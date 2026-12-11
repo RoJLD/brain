@@ -4585,11 +4585,36 @@ def _push_remote(d: str) -> str:
         _git_out(d, "config", f"branch.{branch}.remote").strip() or "origin"
 
 
+# What a push's deadline keeps after the stale check's fetch: the check's own reads (0.4 s for a 2.5 MB node file
+# on a quiet Linux machine, ten times that on a loaded Windows one) and the checks after it
+# (wi-brain-push-guard-merge-timeout). A fetch given less than FETCH_MIN_S is not run: the base is not refreshed and
+# the push refused, unless the checkout fetched it moments ago (mergecheck.stale, _fresh).
+STALE_RESERVE_S = 8.0
+FETCH_MIN_S = 1.0
+
+
+def _time_left() -> float:
+    """Seconds left before this guard run's deadline (the worker's _Clock); infinite outside a hook's run (the MCP
+    server, brain commands, tests)."""
+    clock = getattr(_local, "clock", None)
+    if clock is None:
+        return float("inf")
+    return clock.start + clock.limit() - time.perf_counter()
+
+
+def _fetch_budget(most: float) -> float:
+    """The seconds a push's stale check gives git fetch: ``most`` (mergecheck.FETCH_TIMEOUT), cut to what the deadline
+    leaves past STALE_RESERVE_S; 0 (no fetch) below FETCH_MIN_S. A slow fetch then no longer runs a branch that
+    merged main past its deadline, refused again and again."""
+    left = min(most, _time_left() - STALE_RESERVE_S)
+    return left if left >= FETCH_MIN_S else 0.0
+
+
 def check_merge_stale(cmds: list[tuple[list[str], str]]) -> str | None:
     """A git push of a branch whose merge of the base (origin's default branch), not on the remote branch yet, lost
     what it merged or what a fresh base holds, or resolved a watched file against a base that has moved since on it
-    (brain.mergecheck.stale: it fetches the base again, once per push, bounded). A tag, a deletion and a branch with
-    no merge of the base pass; so does a repo with no such base."""
+    (brain.mergecheck.stale: it fetches the base again, once per push, within what the deadline leaves, _fetch_budget).
+    A tag, a deletion and a branch with no merge of the base pass; so does a repo with no such base."""
     for _, d, args in _pushes(cmds):
         # imported for a push only: ~0.17 s at rest, ~0.46 s cold, that every other shell call paid (the step
         # merges:stale of the exec events, wi-brain-guard-timing-by-category)
@@ -4609,7 +4634,8 @@ def check_merge_stale(cmds: list[tuple[list[str], str]]) -> str | None:
             if _tag(d, ref):
                 continue
             why = mergecheck.stale(Path(top), sha, project, fetch=not fetched,
-                                   pushed=_pushed_ref(d, remote, refspecs, ref), fetched=fetched)
+                                   pushed=_pushed_ref(d, remote, refspecs, ref), fetched=fetched,
+                                   fetch_timeout=_fetch_budget(mergecheck.FETCH_TIMEOUT))
             if why:
                 return f"git push refused: {ref} ({sha[:8]}): {why}"
     return None

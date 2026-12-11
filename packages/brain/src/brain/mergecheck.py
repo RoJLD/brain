@@ -31,6 +31,7 @@ watched file the branch changes too (a resolution made against a stale main: mer
 from __future__ import annotations
 
 import re
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -111,16 +112,28 @@ def _contains(repo: Path, ancestor: str, rev: str) -> bool:
     return bool(rev) and git(repo, "merge-base", ancestor, rev, allow=(0, 1)).strip() == ancestor
 
 
+MERGES_READ = 50   # the merges of a branch's first-parent chain the checks walk, newest first
+
+
+def _brought_from(repo: Path, base_sha: str, head: str) -> str:
+    """The first parent of the newest merge on ``head``'s first-parent chain that brought ``base_sha`` in (its first
+    parent lacks it), else ''. The walk stops at that merge: one git call for the chain (--parents names each merge's
+    first parent) and one per merge read, not two per merge of the branch (each of them was read, and a branch that
+    merged main often ran the push guard past its deadline, wi-brain-push-guard-merge-timeout)."""
+    for row in git(repo, "rev-list", "--first-parent", "--merges", "--parents", "-n", str(MERGES_READ), head,
+                   f"^{base_sha}").splitlines():
+        shas = row.split()
+        if len(shas) > 1 and not _contains(repo, base_sha, shas[1]):
+            return shas[1]
+    return ""
+
+
 def sides(repo: Path, base_sha: str, worktree: bool, head: str = "HEAD") -> dict[str, str]:
     """{"ours": the branch before the merge, "mb": its merge base with the base, "merge": MERGE_HEAD or ''}: while a
     merge is uncommitted, ours is HEAD; else the newest merge commit since the base's history (its first parent), else
     ``head`` (no merge: nothing of main to lose)."""
     merge = _rev(repo, "MERGE_HEAD") if worktree else ""
-    ours = head
-    if not merge:
-        merges = git(repo, "rev-list", "--first-parent", "--merges", "-n", "50", head, f"^{base_sha}").split()
-        brought = [m for m in merges if not _contains(repo, base_sha, _rev(repo, f"{m}^1"))]
-        ours = f"{brought[0]}^1" if brought else head   # the merge that brought the base in
+    ours = (_brought_from(repo, base_sha, head) or head) if not merge else head
     ours_sha = _rev(repo, ours)
     mb = git(repo, "merge-base", ours_sha, base_sha, allow=(0, 1)).strip()
     return {"ours": ours_sha, "mb": mb, "merge": merge}
@@ -138,6 +151,10 @@ def _nodes(text: str) -> dict[str, dict]:
         data = graph.load_yaml(text) if text else []
     except yaml.YAMLError:
         return {m.group(1): {} for m in (_ID.match(ln) for ln in text.splitlines()) if m}
+    return _flatten(data)
+
+
+def _flatten(data) -> dict[str, dict]:
     out = {}
     for n in data if isinstance(data, list) else []:
         if isinstance(n, dict) and n.get("id"):
@@ -145,6 +162,106 @@ def _nodes(text: str) -> dict[str, dict]:
             flat.update({f"props.{k}": v for k, v in (n.get("props") or {}).items()})
             out[str(n["id"])] = flat
     return out
+
+
+# --- a node file read node by node (wi-brain-push-guard-merge-timeout) --------------------------------------------
+# A store's node file is one YAML list, a node per item, its id on the item's first line. Parsed whole, a personal
+# brain's work.yaml (2.5 MB) cost 0.3 s a time on a quiet Linux machine, four to six times a check and twice a push:
+# the push guard ran past its deadline on a loaded Windows machine. Cut into its items, only the nodes main changed are parsed;
+# a file of any other shape is parsed whole, as before.
+
+_ITEM = re.compile(r"^-(?:[ \t]|$)")   # a top-level item starts at column 0
+# an item's id, read only when it is a plain word followed by what ends it there (a comma or the brace in the flow
+# style, the line's end or a comment in the block style): « wi-x y » or a quoted id is not read, the file read whole
+# (review of wi-brain-push-guard-merge-timeout: a regex cut « wi-x y » to « wi-x » and missed its loss)
+_WORD = r"([A-Za-z](?:[\w.:/-]*[\w./-])?)"   # never ending on a colon (a mapping's)
+_FLOW_ID = re.compile(rf"^-[ \t]*\{{[ \t]*id:[ \t]+{_WORD}[ \t]*[,}}]")
+_BLOCK_ID = re.compile(rf"^-[ \t]+id:[ \t]+{_WORD}(?:[ \t]+#.*)?[ \t]*$")
+# the line after a block id that is not the item's next key nor a comment: the id's plain scalar may go on there
+_CONTINUED = re.compile(r"^[ \t]+(?![ \t]|[\w.-]+:(?:[ \t]|$)|#|$)")
+_YAML_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}   # a plain word YAML reads otherwise
+_REFERENCE = re.compile(r"(?:^|[\s:,\[{])[&*!][\w-]")   # an anchor, an alias or a tag: a node may read another's
+
+
+class _Whole(Exception):
+    """A node file that the item by item reading cannot take: it is read whole."""
+
+
+def _blocks(text: str) -> dict[str, str] | None:
+    """id -> the text of its item, for a node file of one top-level list whose items each name their id on their
+    first line (``- {id: x, ...}`` or ``- id: x``); None for any other shape: something at column 0 that is neither an
+    item nor a comment, an item whose id is not on its first line or is not a plain word, an id twice, an anchor, an
+    alias or a tag anywhere (a node could read another's value)."""
+    if not text:
+        return {}
+    if _REFERENCE.search(text):
+        return None
+    items: list[list[str]] = []
+    for line in text.splitlines():
+        if _ITEM.match(line):
+            items.append([line])
+        elif items:
+            items[-1].append(line)
+        elif line.strip() and not line.lstrip().startswith("#"):
+            return None   # a preamble that is not a comment: not a plain list of nodes
+    if any(_BLOCK_ID.match(item[0]) and len(item) > 1 and _CONTINUED.match(item[1]) for item in items):
+        return None   # a block id continued on the next line (« wi-x » then « y »: YAML reads « wi-x y »)
+    out = {_item_id(item[0]): "\n".join(item) for item in items}
+    return out if len(out) == len(items) and "" not in out else None   # an id twice, or one not plain
+
+
+def _item_id(line: str) -> str:
+    """The id an item's first line names, when YAML reads it back as the same plain word; else ''."""
+    m = _FLOW_ID.match(line) or _BLOCK_ID.match(line)
+    nid = m.group(1) if m else ""
+    return nid if nid.lower() not in _YAML_WORDS else ""
+
+
+def _block_fields(blocks: dict[str, str], nid: str) -> dict:
+    """The fields of the node ``nid`` parsed from its item alone ({} when the file has none); _Whole when the item
+    does not parse alone into that one node."""
+    text = blocks.get(nid)
+    if text is None:
+        return {}
+    try:
+        got = _flatten(graph.load_yaml(text))
+    except yaml.YAMLError as exc:
+        raise _Whole from exc
+    if list(got) != [nid]:
+        raise _Whole
+    return got[nid]
+
+
+def _lost_by_items(base: str, mb: str, ours: str, result: str) -> tuple[list[tuple[str, str, object]], list[str]]:
+    """lost_nodes read item by item: a node whose item main did not change (base's text is the merge base's), or that
+    the result keeps as main has it (the same text), is not parsed. _Whole when a file is not of that shape."""
+    b, m, o, r = (_blocks(t) for t in (base, mb, ours, result))
+    if b is None or m is None or o is None or r is None:
+        raise _Whole
+    changed, gone = [], []
+    for nid, text in b.items():
+        if nid not in r:
+            if nid not in m or nid in o:
+                gone.append(nid)
+            continue
+        if text == m.get(nid) or text == r[nid]:
+            continue
+        fields, old, res = _block_fields(b, nid), _block_fields(m, nid), _block_fields(r, nid)
+        changed += [(nid, k, v) for k, v in fields.items() if old.get(k) != v and res.get(k) != v]
+    return changed, sorted(gone)
+
+
+def _fields(text: str, ids: list[str]) -> dict[str, dict]:
+    """id -> the fields of each node of ``ids`` in a node file's text ({} for one it lacks), only their items parsed
+    when the file allows it."""
+    blocks = _blocks(text)
+    if blocks is not None:
+        try:
+            return {nid: _block_fields(blocks, nid) for nid in ids}
+        except _Whole:
+            pass
+    whole = _nodes(text)
+    return {nid: whole.get(nid, {}) for nid in ids}
 
 
 def lost_lines(base: str, mb: str, result: str) -> list[tuple[int, str]]:
@@ -162,7 +279,12 @@ def lost_lines(base: str, mb: str, result: str) -> list[tuple[int, str]]:
 
 def lost_nodes(base: str, mb: str, ours: str, result: str) -> tuple[list[tuple[str, str, object]], list[str]]:
     """(id, field, main's value) of each field main changed on a node that the result does not keep, and the ids of
-    the nodes main has that the result lacks, unless the branch removed them (in the merge base, not in ours)."""
+    the nodes main has that the result lacks, unless the branch removed them (in the merge base, not in ours). Read
+    item by item when the files allow it (_lost_by_items: only the nodes main changed are parsed), else whole."""
+    try:
+        return _lost_by_items(base, mb, ours, result)
+    except _Whole:
+        pass
     b, m, o, r = _nodes(base), _nodes(mb), _nodes(ours), _nodes(result)
     changed, gone = [], []
     for nid, fields in b.items():
@@ -211,40 +333,107 @@ def check(repo: Path, project: projects.Project | None = None, base: str = "", f
 def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[list[dict], list[dict]]:
     """A node file's lost fields (``both``: the branch changed the field too, a « check it by eye ») and lost ids."""
     changed, gone = lost_nodes(*texts, ours, result)
-    o, m = _nodes(ours), _nodes(texts[1])
+    ids = list(dict.fromkeys(nid for nid, _, _ in changed))   # nothing changed: nothing parsed again
+    o, m = (_fields(ours, ids), _fields(texts[1], ids)) if ids else ({}, {})
     lost = [{"path": path, "line": 0, "text": f"{nid} {k}: {v}",
              "both": o.get(nid, {}).get(k) != m.get(nid, {}).get(k)} for nid, k, v in changed]
     return lost, [{"path": path, "id": nid} for nid in gone]
 
 
-FETCH_TIMEOUT = 20   # seconds the push guard gives git fetch; past it, the base as last fetched
+FETCH_TIMEOUT = 20   # seconds the push guard gives git fetch at most; past it, not refreshed: refused (stale)
+FETCH_STEP = "merges:fetch"   # the fetch's own step of the push guard's exec event (brain perf --categories)
 
 
 def merged_base(repo: Path, base_sha: str, head: str, pushed: str = "") -> tuple[str, str]:
     """(the merge, the commit of the base it brought in) for the newest merge on ``head``'s first-parent chain whose
     second parent is an ancestor of the base (a merge of main, or of a branch since merged into it), not yet in
     ``pushed`` (the remote branch the push updates: a merge already there was checked when it went); ('', '')
-    otherwise."""
-    for m in git(repo, "rev-list", "--first-parent", "--merges", "-n", "50", head, f"^{base_sha}",
-                 *([f"^{pushed}"] if pushed else [])).split():
-        p2 = _rev(repo, f"{m}^2")
+    otherwise. Each merge's second parent comes with the chain (--parents): one git call per merge read, not two."""
+    for row in git(repo, "rev-list", "--first-parent", "--merges", "--parents", "-n", str(MERGES_READ), head,
+                   f"^{base_sha}", *([f"^{pushed}"] if pushed else [])).splitlines():
+        shas = row.split()
+        p2 = shas[2] if len(shas) > 2 else ""
         if p2 and _contains(repo, p2, base_sha):
-            return m, p2
+            return shas[0], p2
     return "", ""
 
 
-def _fetch(repo: Path, base: str) -> str:
-    """Fetch the remote base (``origin/main``) within FETCH_TIMEOUT; '' when done or not a remote ref, else why not."""
+def _fetch(repo: Path, base: str, timeout: float = FETCH_TIMEOUT) -> str:
+    """Fetch the remote base (``origin/main``) within ``timeout`` seconds (FETCH_TIMEOUT; the push guard gives the
+    time its deadline leaves); '' when done or not a remote ref, else why not."""
     remote, _, branch = base.partition("/")
     if not branch or remote not in set(git(repo, "remote").split()):
         return ""
     from .inventory import _run_git
     try:
         code, _, err = _run_git(repo, ["fetch", "--quiet", remote,
-                                       f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}"], timeout=FETCH_TIMEOUT)
+                                       f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}"], timeout=timeout)
     except AuditError as exc:   # a timeout, git missing
         return str(exc)
     return "" if code == 0 else (err.decode("utf-8", "replace").strip().splitlines() or [f"exit {code}"])[-1]
+
+
+FRESH_S = 60   # a fetch the push guard cannot run is not needed when this checkout fetched that recently (_fresh)
+
+
+def _fresh(repo: Path, base: str) -> bool:
+    """Whether this checkout ran ``git fetch <remote> <branch>`` for ``base`` (origin/main) less than FRESH_S seconds
+    ago: its FETCH_HEAD (one per worktree) was written between FRESH_SKEW_S in the future and FRESH_S in the past, and
+    holds that one ref and nothing else but tags: one for-merge line, the branch from the remote's URL (as git writes
+    it, _fetch_head_url) at the commit the remote-tracking ref holds. An appended file, a fetch of several refs, a
+    future time beyond the skew, anything unreadable: not fresh (review of wi-brain-push-guard-merge-timeout, round 2:
+    each was a false ok)."""
+    remote, _, branch = base.partition("/")
+    if not branch or remote not in set(git(repo, "remote").split()):
+        return False
+    url = _fetch_head_url(git(repo, "remote", "get-url", remote, allow=(0, 2)).strip())
+    name = git(repo, "rev-parse", "--git-path", "FETCH_HEAD").strip()
+    path = Path(name) if Path(name).is_absolute() else repo / name
+    try:
+        age = time.time() - path.stat().st_mtime
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    refs = [ln.split("\t") for ln in lines if ln.strip() and "\tnot-for-merge\ttag '" not in ln]
+    sha = _rev(repo, base)
+    return (bool(url and sha) and -FRESH_SKEW_S <= age <= FRESH_S and len(refs) == 1 and len(refs[0]) == 3
+            and refs[0] == [sha, "", f"branch '{branch}' of {url}"])
+
+
+FRESH_SKEW_S = 2   # a FETCH_HEAD this far in the future still counts (two clocks' skew); further, never fresh
+
+
+def _fetch_head_url(url: str) -> str:
+    """A remote's URL as git fetch writes it in FETCH_HEAD (transport_anonymize_url, then its display): the userinfo
+    taken out (an https URL's user and token before ``@``: ``https://host/p``; ``ssh://git@host/p`` -> ``ssh://host/p``,
+    ``git@host:p`` -> ``host:p``), then trailing slashes and one ``.git``. A local path stays as it is."""
+    at, sep = url.find("@"), url.find("://")
+    if at > 0 and sep < 0 and ":" in url[at + 1:] and "/" not in url[:at]:   # scp-like user@host:path
+        url = url[at + 1:]
+    elif at > 0 and 0 < sep < at and "/" not in url[sep + 3:at]:   # the userinfo of scheme://user@host/path
+        url = url[:sep + 3] + url[at + 1:]
+    url = url.rstrip("/")
+    return url[:-4] if url.endswith(".git") and len(url) > 4 else url
+
+
+def _fetch_base(repo: Path, base: str, timeout: float) -> str:
+    """The base fetched again within ``timeout`` seconds (none: no fetch); '' when it is fresh, else why not (stale
+    refuses then). A fetch that could not run or failed still counts as fresh when this checkout fetched the base
+    moments ago (_fresh): the way out of the refusal, « fetch in a call of its own, then push again ». Never instead of
+    a fetch that can run: a PR lands in seconds. Its time is the exec event's step FETCH_STEP."""
+    from . import selftime
+    t0 = time.perf_counter()
+    try:
+        if timeout > 0:
+            err = _fetch(repo, base, timeout)
+            if not err:
+                return ""
+            why = f"git fetch failed: {err}"
+        else:
+            why = "no git fetch: the push guard's deadline left no time for it"
+        return "" if _fresh(repo, base) else why
+    finally:
+        selftime.step(FETCH_STEP, time.perf_counter() - t0)
 
 
 def _changed(repo: Path, a: str, b: str) -> set[str]:
@@ -259,22 +448,40 @@ def _lost(r: dict) -> list[str]:
 
 
 def stale(repo: Path, head: str, project: projects.Project | None = None, base: str = "",
-          fetch: bool = True, pushed: str = "", fetched: list | None = None) -> str:
+          fetch: bool = True, pushed: str = "", fetched: list | None = None,
+          fetch_timeout: float = FETCH_TIMEOUT) -> str:
     """Why a push of ``head`` would carry a merge resolution made against a stale base, or '' (no merge of the base
     on the branch that ``pushed``, the remote branch, lacks; or nothing lost or moved under it). In order: the
     resolution lost a line or a node of what it merged; it lost one of a fresh base (when not behind); the base has
-    moved since the merge on a watched file the merge itself resolved (changed against both its parents)."""
+    moved since the merge on a watched file the merge itself resolved (changed against both its parents). The fetch
+    gets ``fetch_timeout`` seconds (the push guard: what its deadline leaves). A base that could not be refreshed (no
+    time left, the fetch failed), unless this checkout fetched it less than FRESH_S seconds ago (_fresh), never
+    passes: the check still says what it finds against the base as last fetched, else refuses, « fetch, then retry »
+    (review of wi-brain-push-guard-merge-timeout: an unrefreshed base read as fresh was a false ok)."""
     base = base or default_base(repo)
     if not _rev(repo, base) or not merged_base(repo, _rev(repo, base), head, pushed)[0]:
         return ""   # no merge of the base as last fetched: none of a fresher one either, and no fetch paid
-    why_fetch = _fetch(repo, base) if fetch else ""
+    why_fetch = _fetch_base(repo, base, fetch_timeout) if fetch else ""
     if fetch and fetched is not None:
-        fetched.append(base)   # the caller's other refs need no fetch
+        fetched.append(base)   # the caller's other refs need no fetch (a first ref not refreshed is refused)
+    why = _stale_against(repo, head, project, base, pushed, why_fetch)
+    if why or not why_fetch:
+        return why
+    remote = base.partition("/")[0]
+    return (f"{base} could not be refreshed ({why_fetch}), so the merge cannot be checked against a fresh {base}: "
+            f"git fetch {remote} {base.partition('/')[2]} (in a call of its own), then push again within "
+            f"{FRESH_S} s (the guard reads that fetch when it cannot run its own)")
+
+
+def _stale_against(repo: Path, head: str, project: projects.Project | None, base: str, pushed: str,
+                   why_fetch: str) -> str:
+    """stale's three checks against ``base`` as it stands (fetched or not: ``why_fetch`` says why not, in a refusal's
+    note)."""
     base_sha = _rev(repo, base)
     m, p2 = merged_base(repo, base_sha, head, pushed)
     if not m:
         return ""
-    note = f" (git fetch failed: {why_fetch}; {base} as last fetched)" if why_fetch else ""
+    note = f" ({why_fetch}; {base} as last fetched)" if why_fetch else ""
     sides_ = [(p2, f"the commit of {base} it merged ({p2[:8]})")]
     sides_ += [(base_sha, f"a fresh {base}")] if p2 != base_sha else []   # the merge took the fresh base: once
     for against, what in sides_:
