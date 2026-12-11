@@ -712,14 +712,18 @@ def _message_thread(h: dict) -> str:
     return str(h.get("thread") or h.get("item") or (msg.slug(subject) if subject else ""))
 
 
-def _message_headers(h: dict, cfg_data: dict | None) -> tuple[dict, list[str]]:
-    """A cached message's subject, thread and item as its entry shows them (brain.msgguard.screen_headers: the
-    secret scan and the owner's guard, the screen its body gets when it is opened; None when held back, never shown),
-    and why each held back one is."""
+def _message_headers(h: dict, cfg_data: dict | None) -> tuple[str, str, list[str]]:
+    """(the subject as a cached message's entry shows it, the item it may attach, the detail's words on its thread,
+    its item and what is held back): its subject, thread and item screened like a body (brain.msgguard.screen_headers:
+    the secret scan and the owner's guard), one held back said so, never shown."""
     from . import msgguard
-    shown, held = msgguard.screen_headers({"subject": " ".join(str(h.get("subject") or "").split()),
-                                           "thread": _message_thread(h), "item": str(h.get("item") or "")}, cfg_data)
-    return shown, [held[k] for k in msgguard.SCREENED if k in held]
+    raw = " ".join(str(h.get("subject") or "").split())
+    shown, held = msgguard.screen_headers({"subject": raw, "thread": _message_thread(h),
+                                           "item": str(h.get("item") or "")}, cfg_data)
+    subject = shown["subject"] or ("(subject held back)" if raw else "(no subject)")
+    words = [f"thread {shown['thread']}" if shown["thread"] else "", f"item {shown['item']}" if shown["item"] else "",
+             *(held[k] for k in msgguard.SCREENED if k in held)]
+    return subject, shown["item"] or "", words
 
 
 def _message_entry(h: dict, g: Graph, today: date, cfg_data: dict | None = None) -> dict:
@@ -727,15 +731,10 @@ def _message_entry(h: dict, g: Graph, today: date, cfg_data: dict | None = None)
     category), what it holds up the item it names, the thread it belongs to; its body never: brain msg read opens it.
     Its subject, thread and item are screened like a body (:func:`_message_headers`): one held back is said so."""
     frm = h.get("from") if isinstance(h.get("from"), dict) else {}
-    shown, held = _message_headers(h, cfg_data)
-    raw = " ".join(str(h.get("subject") or "").split())
-    subject = shown["subject"] or ("(subject held back)" if raw else "(no subject)")
-    category = owner_only(raw)
+    subject, item, words = _message_headers(h, cfg_data)
+    category = owner_only(" ".join(str(h.get("subject") or "").split()))
     signed = h.get("signature") in (None, "verified")
-    item = shown["item"] or ""
-    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {frm.get('seat') or '?'}",
-                                   f"thread {shown['thread']}" if shown["thread"] else "",
-                                   f"item {item}" if item else "", *held,
+    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {frm.get('seat') or '?'}", *words,
                                    "" if signed else "its signature not verified here: its body is held back") if x)
     return _entry("action" if category else "decision", "message", MSG_PREFIX + h["id"],
                   f"« {subject} » from {frm.get('seat') or '?'}", since=str(h.get("at") or ""), today=today, g=g,
