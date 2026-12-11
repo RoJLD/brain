@@ -27,7 +27,9 @@ window (a merge commit ``Merge pull request #N``, or a squash commit ``Title (#N
 - **stale startable items**: the store's startable items created more than :data:`STALE_DAYS` days before the
   window's end, by priority;
 - **decided but not applied**: the DDRs answered more than :data:`DECIDED_DAYS` days before the window's end whose
-  linked items of this store are still todo.
+  linked items of this store are still todo;
+- **stale placements**: the open items a reached wave up to this one left behind (brain.staleplacement), as the graph
+  reads now.
 
 Each threshold crossed (:data:`THRESHOLDS`) names the lessons of the store that watch it (``props.retro_check``, one
 key or several, comma-separated); ``--seen`` marks each one seen again from the wave (brain.lessons.seen), which files

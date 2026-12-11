@@ -40,6 +40,7 @@ The PRs merged in the window are the commits of the default branch's first-paren
 | **Surfaces** | Each item a wave PR delivers (its `props.pr` names the PR, as `repo #N` or `owner/repo#N`, or the PR added its changelog fragment): its predicted surface (`brain.collisions.weighted`, strong and weak entries, as the graph reads now) against the files its PRs touched. Precision: the predicted entries a touched file matches. Recall: the touched files that an entry matches, log, graph and generated files left out (no surface predicts a fragment). |
 | **Stale startable items** | The store's startable items (todo, nothing they wait on) created more than 14 days before the window's end, by priority. |
 | **Decided but not applied** | The DDRs answered more than 7 days before the window's end whose linked items of this store are still todo (an item of another store is not counted). |
+| **Stale placements** | The open items a reached wave left behind, as the graph reads now (`brain.staleplacement`, docs/placements.md « Stale placements »): a wave prop that names a reached wave while the item is in no pending wave, or a `part_of` edge to a reached wave not carried on; only those whose reached wave is the wave measured or one before it. Each names its fix (10 shown, `--all` for every one). |
 
 ## Thresholds and lessons
 
@@ -53,6 +54,7 @@ The PRs merged in the window are the commits of the default branch's first-paren
 | `surface-precision` | the predicted surfaces' precision under 20 % (over 3 items measured or more) |
 | `stale-startable` | a stale startable item |
 | `decided-not-applied` | a DDR decided but not applied |
+| `stale-placement` | an open item a reached wave (the one measured or one before it) left behind; its value counts the items |
 
 A lesson watches a threshold by its `props.retro_check` (one key, or several comma-separated: `brain item set
 <lesson> retro_check=changelog-rounds,adr-renumbers`); an archived lesson watches nothing. Each threshold crossed is
@@ -69,7 +71,8 @@ is not counted again: a second run, or a second threshold it watches, leaves it 
 (per repo), `summary` (`prs`, `squash`, `with_round`, `rounds`, `max_rounds`, `rounds_per_pr`, `kinds`, `files`),
 `before` (the same, for the wave before, or null), `prs` (each with its `rounds`: `sha`, `kind`, `files`), `hot`,
 `monoliths`, `renumbers`, `changelog_rounds`, `surfaces` (per item: `prs`, `predicted`, `strong`, `touched`, `hits`,
-`found`, `precision`, `recall`), `surface_totals`, `stale` (by priority), `decided`, `crossed` (`key`, `value`,
+`found`, `precision`, `recall`), `surface_totals`, `stale` (by priority), `decided`, `stale_placement` (each:
+`item`, `kind` prop or part_of, `wave`, `key`, `text`, `current`, `fix`), `crossed` (`key`, `value`,
 `means`, `lessons`, `seen`, `already`) and `unknown_checks`.
 
 The rule for what format 1 does not know: a reader ignores a key it does not know and treats an enum value it does

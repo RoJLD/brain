@@ -83,6 +83,38 @@ and the names of no wave or item. `Placement.constraints()` gives the
 composer its rules: `pin`, `choice`, `earliest`, `latest`, `before_era`, `after_era`, `after`, `together`, `own_lot`,
 `out`.
 
+## Stale placements: what a reached wave left behind
+
+A wave's milestone counts only the items still linked to it, so a wave can read 100 % and be reached while items
+planned for it fell out of it. `brain check` warns of each open item (todo, doing, blocked) a reached wave left
+behind (`brain.staleplacement`, `wi-brain-wave-stale-placement`), in two kinds:
+
+- **prop**: its `props.wave_planned`, `props.planned_wave` or `props.wave` names a reached wave (a pin, a choice, or
+  a bound: « s12 or later », « after s12 »), read as above, while the item is in no pending wave (neither `part_of`
+  one nor carried to one) and its placement names no pending wave either. A text that names no wave, no stage and no
+  « out » is read again with its parentheses opened (« with the format wave (s11), beside wi-x »). A stage
+  (« after 1.0 ») is not a wave: an item placed after a stage is not stale;
+- **part_of**: it is `part_of` a reached wave and not carried, or carried (`props.carried_to`) to a wave that is not
+  pending.
+
+An item carried to a pending wave (`part_of` its first wave, `props.carried_to` the wave now) is not stale: that is
+how a carry is written. A dropped wave is not a reached one (brain check's plan errors cover it). Each line names the
+item, the reached wave and the fix, the first pending wave in it:
+
+```text
+warning: plan: stale placement: wi-x: open, props.wave_planned 's10' names wave-s10, reached, and it is in no pending
+wave: brain item link wi-x part_of wave-s16 (or brain item set wi-x wave_planned=wave-s16; for the backlog, clear
+props.wave_planned)
+warning: plan: stale placement: wi-y: open, part_of wave-s14, reached, and not carried: brain item set wi-y
+props.carried_to=wave-s16 (or drop it)
+```
+
+It is a warning, never an error: a store's old data never turns its check red. Replayed on the graph that showed the
+gap (waves s10 to s14 read reached with 28 open items planned for them), it flagged 26 items: 20 of the 23 the
+owner's triage found stale (the three it missed are placed « after 1.0 », which the triage kept) and 6 older ones,
+of waves s8, s9 and 0.4.1. `brain wave retro` lists the same findings, for the waves up to the one it measures
+(docs/wave-retro.md).
+
 ## `brain wave placements --json`
 
 `format` 1, keys only added: `format`, `place_v`, `counts` (by status), `items` (each: `id`, `status`, `wave`, `pin`,

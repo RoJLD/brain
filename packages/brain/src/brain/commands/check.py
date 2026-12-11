@@ -17,6 +17,8 @@ PHASE = "both"   # its handlers: early first, then run with the root (brain.comm
 USAGE_ORDER = 120   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain check [--all]   the records (schema, ids, secret scan), the open items attached to no milestone (a warning),
+                        the open items a reached wave left behind (a wave prop naming it, or part_of it and not
+                        carried: a warning with its fix, docs/placements.md « Stale placements »),
                         the proposed specs ready to turn active (a warning), the hard-rule ratio (Rule nodes with an enforced_by edge; a soft rule is a warning), the
                         generated views (a stale one: a warning on the default branch, an error under config.json
                         views.strict; one views: line on another branch; a warning outside git; brain views,
