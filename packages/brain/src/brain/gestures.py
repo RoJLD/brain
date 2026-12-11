@@ -84,6 +84,8 @@ GESTURES: tuple[Gesture, ...] = (
             "Remote Control", loose=True),
     Gesture(("schedule", "install"), "scheduled", "it creates, changes or removes scheduled tasks",
             flags=("--apply",), cli="gate"),
+    Gesture(("night", "run"), "arming", "it starts unattended sessions that spend the plan's quota and may merge "
+            "their PRs (the night queue)", flags=("--apply",)),
     Gesture(("ipc", "otel-headers"), "keys", "it prints the machine's token (Claude Code's otelHeadersHelper runs "
             "it)", loose=True, cli="none"),
     Gesture(("vault", "open"), "keys", "it decrypts a sealed store with a key", decrypts=True),
@@ -272,6 +274,9 @@ CATALOGUE: tuple[Automation, ...] = (
                note="the owner's merge of config.json is the raise; lowering a level is anyone's"),
     Automation("money", "anything touching money", "terminal", "manual", "manual", floor="money"),
     Automation("arming", "arm a live system (live orders)", "terminal", "manual", "manual", floor="arming"),
+    Automation("night-run", "run the night queue: unattended sessions that spend the quota and may merge their PRs",
+               "terminal", "manual", "manual", floor="arming", commands=("brain night run --apply",),
+               note="the owner's terminal or their scheduled task, never a session (wi-brain-night-queue-v1)"),
     Automation("visibility", "a repository's visibility", "terminal", "manual", "manual", floor="visibility"),
     Automation("accounts", "create or change an account", "terminal", "manual", "manual", floor="accounts"),
     Automation("legal", "accept terms, a licence, a legal act", "terminal", "manual", "manual", floor="legal"),

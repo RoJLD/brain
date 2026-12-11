@@ -547,6 +547,23 @@
           }
         }
       }
+    },
+    "night": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The night queue v1 (brain night; brain.nightqueue, wi-brain-night-queue-v1): the lots queued in the evening run one by one, unattended, each a headless Claude Code session (claude -p), merged only under the standing authorization, stopped at the first failure or at the quota stop, a morning digest. Owner-only (brain config set refuses it). The run itself is the owner's gesture or their scheduled task's (brain night run --apply); no key here installs or arms anything.",
+      "properties": {
+        "claude": {"type": "string", "minLength": 1, "description": "The claude CLI the night runs (an absolute path, ~, or relative to config.json's folder). Default: claude on the PATH. Its login is the machine's own (claude auth status): the night never types, reads or stores a key."},
+        "merge": {"type": "boolean", "description": "true: a PR a lot pushed that touches no one-way door is merged alone, on the merger machine: brain merge-ready gates it (the standing authorization's conditions: the review stamp with no finding open, every CI check green at the head, the public check), then gh pr merge --match-head-commit; never brain ship --run, which takes the whole queue. Default false: every PR is held for the morning."},
+        "quota_stop": {"type": "number", "minimum": 1, "maximum": 100, "description": "The weekly quota's percent from which the night starts no lot and no turn (default 85, the standing ADR's stop); a week with no reading in force stops it too."},
+        "restart_at": {"type": "number", "minimum": 0.1, "maximum": 0.95, "description": "The share of a lot's context budget at which it gets no further turn: a coordinator writes its hand-over note and a fresh successor carries on, a lot stops checkpointed for the morning (default 0.6)."},
+        "max_restarts": {"type": "integer", "minimum": 0, "maximum": 10, "description": "How many successors a coordinator may get in one night (default 3)."},
+        "max_turns": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many turns a lot's sessions may take in one night (default 20)."},
+        "lot_timeout_minutes": {"type": "integer", "minimum": 5, "maximum": 1440, "description": "The bound of one headless turn, and of the merger's run for a lot's PRs (default 240)."},
+        "permission_mode": {"enum": ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"], "description": "The sessions' --permission-mode. Default none: the CLI's settings decide; a permission prompt is always denied (--permission-prompts none: nobody answers at night)."},
+        "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "description": "The GitHub repos (OWNER/NAME) whose PRs the night may merge, those the owner's standing merge authorization covers without conditions the night cannot check (a UI checked in a browser, a suite under another shell): a PR of any other repo is held for the morning. Default none: nothing is merged, night.merge on or off."},
+        "hold": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "More file globs (fnmatch, on the PR's paths) that hold a PR for the morning as a one-way door, beside the engine's own (a contract lock, a schema, a licence, pyproject.toml, migrations.py)."}
+      }
     }
   },
   "$defs": {

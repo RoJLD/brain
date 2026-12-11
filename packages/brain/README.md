@@ -1732,6 +1732,45 @@ With config.json `guards.archive_leftovers` at `refuse` (or `ask`), the guard re
 the owner's card) while a note its target wrote leaves a point to no item ([`docs/guards.md`](docs/guards.md), « The
 leftovers gate »).
 
+### The night queue
+
+The lots a coordinator prepares in the evening run one by one overnight, unattended, at zero token on the engine's
+side (`brain.nightqueue`, wi-brain-night-queue-v1, machine-wide; runbook [`docs/night.md`](docs/night.md)). Each lot
+is a headless Claude Code session, `claude -p` in the lot's worktree: the desktop app starts a session only in a turn
+its owner typed, so the night goes through the CLI, on the machine's own Claude Code login (`claude auth status`; the
+night never types, reads or stores a key, and refuses to start without a login).
+
+- **`brain night add ID --cwd DIR --brief FILE [--kind lot|coordinator] [--budget N] [--model M] [--effort E]`**,
+  `brain night list [--json]`, `brain night remove ID`: the queue, `<BRAIN_HOME>/night/queue.json` (`v` 1), in its
+  order.
+- **`brain night plan [--json]`**: what a run would do now, nothing started: the CLI found and logged in, the weekly
+  quota against `night.quota_stop` (85), merges on or off (`night.merge`, off by default), each lot ready or not and
+  its command. Exit 1 when the run is blocked.
+- **`brain night run --apply`**: the owner's gesture or their scheduled task's (the guard refuses it to a session,
+  category `arming`, and it refuses itself while any session marker is set; without `--apply`, the plan; SIGTERM,
+  SIGHUP and Ctrl+C stop the running session's tree and write the digest before the lock goes). Each ready lot in
+  order: the quota checked first (the week's reading plus the night's own spend since it, converted by the ledger's
+  calibrated $ per %; at the stop, or unknown: no reading, one older than 12 hours, or one older than 60 minutes
+  without a conversion, the night stops), the session told to read its brief and
+  to write its result file (`done`, `continue` or `failed`, its PRs, whether one touches a one-way door); `continue`
+  gets another turn while its context stays under `night.restart_at` (0.6) of its budget (an unknown context counts
+  as past it); past it a coordinator writes its hand-over note and a fresh successor carries on
+  (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (its worktree's branch and head commit) is
+  gated; one the lot merged itself is flagged, and a one-way door there stops the night. Each PR is held for the
+  morning (merges off, a repo not in `night.repos`, a checkpointed lot, a draft, a one-way door: a contract lock, a
+  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the merger machine) or merged
+  alone: `brain merge-ready` for that PR, then `gh pr merge --match-head-commit` (never `brain ship --run`, which takes
+  the whole queue). A PR merged already is checked first, by its head commit in the lot's worktree. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
+  merger did not do) stops the night; a lot that ran leaves the queue at once, and the digest is written after each
+  lot and on a crash.
+- **`brain night digest [--date YYYY-MM-DD] [--json]`**: the morning digest, `<BRAIN_HOME>/night/digest-<run id>.json`
+  (`v` 1, the run id its start in UTC) and its Markdown, its lines through the secret patterns: merged, merged by a
+  lot itself, waiting on the owner (held PRs, a failed or stopped lot's PRs never gated, checkpointed or stopped
+  lots), failed, each lot's turns, restarts and cost.
+
+v1 is bounded: one machine, one lot at a time; the scheduled task that starts it, and the machine kept awake, are the
+owner's to plan and apply (wi-brain-night-test-phase).
+
 ## Lessons
 
 What each finished item teaches is a node of the graph, so it can be found, counted and fixed, at zero token

@@ -81,6 +81,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `transcripts` | `~/.claude/projects` | sealed | external | the agent's transcripts |
 | `usage` | `$BRAIN_HOME/usage` | sealed | log | the token ledger's views, `quota.json`, the session starts, the audits |
 | `budget` | `$BRAIN_HOME/budget` | sealed | truth-local | the context budget watch's marks |
+| `night` | `$BRAIN_HOME/night` | sealed | truth-local | the night queue (`queue.json`), each night's runs (the lots' result files and hand-over notes) and its digests ([night.md](night.md)) |
 | `session-rules` | `$BRAIN_HOME/session-rules` | sealed | truth-local | the rules injection's marks per session (inject-rules.sh writes `<session>.ok`, budget.sh `<session>.seen`) |
 | `forecast` | `$BRAIN_HOME/forecast` | sealed | derived | the forecasts |
 | `adapters` | `$BRAIN_HOME/adapters` | sealed | derived | the graph adapters' state, one folder per adapter: a target's id table, rebuilt when lost ([tiers.md](tiers.md#graph-adapters)) |

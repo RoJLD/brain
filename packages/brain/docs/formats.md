@@ -411,6 +411,8 @@ projects) keeps its `v` 1 unwritten, so that brain 0.2.5, which reads every key 
 | `tui.json` | `v` 1 (beside the older `cockpit: 1`, kept) | the cockpit shows the saved views but does not remember new ones (« brain tui: ... written by a newer brain ... the views are not remembered ») |
 | `memory-sync/state.json` | `v` 1 | the memory sync refuses before any fetch: `last.json` says « failed » and the alert names brain update |
 | `ship/queue.json` | `v` 1 | `brain ship` refuses to queue a PR or to run the merger (exit 1, the refusal said); `--list` still reads it |
+| `night/queue.json` | `v` 1 (`nightqueue.V`) | `brain night add` and `remove` refuse (exit 2, the refusal said); `brain night run --apply` starts no lot (the digest says blocked); `list` and `plan` still read it |
+| `night/digest-<run id>.json` | `v` 1 (the run id its start in UTC, `2026-12-12T010000Z`; written whole after each lot of the run, not through `brain.stateio`, every string through `brain.secretscan`; its Markdown beside it) | none: a digest is written once; `brain night digest` reads any `v` and prints the keys it knows |
 | `formats/<project>.json` | `v` 1 | `brain formats check` runs and reports as usual, and remembers no result: each check runs again next time |
 | `release/verified.json` | `v` 1 (derived: written whole by each verify, not through `brain.stateio`) | `brain release verify` runs and reports its checks, says it recorded nothing and removes the previous record, so `brain release status` reads no verify on this machine rather than an older pass |
 | `vault/device.json` | `v` 1 | `brain vault device init` (`--rotate` too) and `device forget-previous` refuse before the keystore is touched |
@@ -544,6 +546,7 @@ foreign one is never written here.
 | `tidy.hygiene_read` | `cache/hygiene/<project>.json` | derived (local) | none is right: brain check says the line is not measured; `v` 1, any other read as none, as is one whose `root` (the main checkout measured) is not the project's; written by `brain tidy`, refresh's tidy, the alerts pass and `brain check --hygiene` |
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
 | `outbox.put`, `outbox.replay` | `outbox/queue.json` | truth-local | through `brain.stateio`; a newer brain's is read-only (nothing queued, said) |
+| `nightqueue.load_queue`, `nightqueue.add`, `nightqueue.remove`, `nightqueue.run` | `night/queue.json` | truth-local | through `brain.stateio`; its entries keep the keys they do not know |
 | `ship.entries`, `ship.enqueue`, `ship.update`, `ship.set_red` | `ship/queue.json` | truth-local | through `brain.stateio`, each write under the lock `ship-queue.lock`; its `entries` and its `red` bases keep the keys they do not know |
 | `watch.connect` (`fetch`, `score`, `match --apply`, `list`) | `watch/<project>.sqlite` | truth-local | SQLite, not `brain.stateio`: `PRAGMA user_version` 2 ([watch.md](watch.md); 1 had no `scores` table, added at its first open for a write, in one transaction); a newer engine's is read, never written (« written by a newer brain »), a file that is not SQLite is named and left as it is; each signal's entries in one transaction; losing it costs the history (the sources are read again, the matches applied again) |
 
@@ -843,7 +846,7 @@ A format whose `v` is bumped ships its migration (wi-brain-migrate): a step per 
 holds: the brain's `config.json` (the `brain config migrate` of the boundary design is this command) and these
 truth-local files of `$BRAIN_HOME`: `schedules/installed.json`, `alerts/state.json`, `vault/state.json`,
 `vault/device.json`, `usage/sessions.json`, `tui.json`, `memory-sync/state.json`, `machine.json`,
-`spool/spool.json`, `session-archive/index.json`, `net/breakers.json`, `outbox/queue.json` and `ship/queue.json`
+`spool/spool.json`, `session-archive/index.json`, `net/breakers.json`, `outbox/queue.json`, `ship/queue.json` and `night/queue.json`
 (`brain.migrations.FORMATS`). A log is never rewritten (its reader upcasts a line), a derived file is rebuilt, and a
 session's own files live as long as their session: none of them is migrated (`brain.migrations.EXCLUDED` names each
 `stateio.load` caller left out, and why). A project's own formats and its database migrations are its own tool's

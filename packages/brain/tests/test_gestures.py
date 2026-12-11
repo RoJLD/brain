@@ -8,9 +8,8 @@ import re
 from pathlib import Path
 
 import pytest
+from brain import cli, detail, gestures, guards, nightqueue, succession, vault
 from test_guards import _needs_python, bash, pwsh
-
-from brain import cli, detail, gestures, guards, succession, vault
 
 PERMISSIONS = Path(__file__).resolve().parent / "fixtures" / "permissions.yaml"  # installer declared
 DOC = Path(__file__).resolve().parents[1] / "docs" / "guards.md"
@@ -161,6 +160,7 @@ OWN = {
     "brain task add": lambda env: _task(env),   # brain.commands.task.run, before it reads the store
     "brain task done": lambda env: _task(env),
     "brain task defer": lambda env: _task(env),
+    "brain night run --apply": lambda env: nightqueue.refused(env),   # brain.commands.night._run, before the lock
 }
 
 

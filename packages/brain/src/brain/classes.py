@@ -135,6 +135,9 @@ ENGINE_STORES = {
                    "months), the session starts (starts.jsonl, 2 months), the usage audits and their weekly records "
                    "(<project>/audits.jsonl, kept)"),
     "budget": Known("$BRAIN_HOME/budget", "sealed", "truth-local", "the context budget watch's marks per session"),
+    "night": Known("$BRAIN_HOME/night", "sealed", "truth-local",
+                   "the night queue (queue.json), each night's runs (the lots' result files and hand-over notes) and "
+                   "its digests (digest-<date>.json and .md): brain.nightqueue"),
     "session-rules": Known("$BRAIN_HOME/session-rules", "sealed", "truth-local",
                            "the rules injection's marks per session (inject-rules.sh, budget.sh)"),
     "forecast": Known("$BRAIN_HOME/forecast", "sealed", "derived", "the forecasts, one folder per project"),

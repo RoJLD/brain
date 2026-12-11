@@ -1,0 +1,35 @@
+{
+ "night": [],
+ "night add": [
+  "--brief",
+  "--budget",
+  "--cwd",
+  "--effort",
+  "--kind",
+  "--model",
+  "--project",
+  "<id>"
+ ],
+ "night digest": [
+  "--date",
+  "--json",
+  "--project"
+ ],
+ "night list": [
+  "--json",
+  "--project"
+ ],
+ "night plan": [
+  "--json",
+  "--project"
+ ],
+ "night remove": [
+  "--project",
+  "<id>"
+ ],
+ "night run": [
+  "--apply",
+  "--json",
+  "--project"
+ ]
+}

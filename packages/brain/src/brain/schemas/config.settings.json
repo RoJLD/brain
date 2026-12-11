@@ -3,7 +3,7 @@
   "owner_only": {
     "description": "Keys brain config set and unset refuse: moved by a reviewed PR to config.json only, never by a command a session or an app can run.",
     "keys": ["v", "identity.*", "floor.*", "guards.*", "secrets", "vault.*", "public.*", "classes.*", "automation.*",
-             "merge.*", "coordination.*", "engine.pin", "engine.repo", "engine.min", "engine.verify_tags"]
+             "merge.*", "coordination.*", "night.*", "engine.pin", "engine.repo", "engine.min", "engine.verify_tags"]
   },
   "masked": {
     "description": "Keys whose value names people, users, hosts, accounts, recipients, repos, headers or environment variables: brain config list and get show <masked> in their place, in text and JSON. A path key's absolute value (it names a home folder) is masked too.",
@@ -19,6 +19,6 @@
     "description": "Text keys that hold a path (kind path): relative to config.json's folder unless absolute or ~.",
     "keys": ["registry", "source", "memory", "records", "scopes", "rules_diff.subjects", "engine.installer",
              "engine.clone", "knowledge.path", "branches.archive.store", "spool.remote",
-             "inventory.nodes_file.checkout", "inventory.agent_json.path"]
+             "inventory.nodes_file.checkout", "inventory.agent_json.path", "night.claude"]
   }
 }
