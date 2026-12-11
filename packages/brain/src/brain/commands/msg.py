@@ -238,6 +238,15 @@ def _read(args, root: Path) -> int:
     return 0
 
 
+def _thread_json(key: str, out: list, b: msg.Board, cfg_data: dict | None) -> dict:
+    """``brain msg thread --json``: its rows screened (brain.msg.header_row), and its key echoed only when the screen
+    lets it show, on its own and as the slug of its rows' subjects (the origins every reader uses)."""
+    rows = [{**msg.header_row(m, b, cfg_data), "body": body, "not_opened": why or None} for m, body, why in out]
+    origins = [s for m, _, _ in out for s in b.thread_origins(m)]
+    held = msg.screen_headers({"thread": key}, cfg_data, origins)[1] or any("thread" in r["held_back"] for r in rows)
+    return {"thread": None if held else key, "messages": rows}
+
+
 def _thread(args, root: Path) -> int:
     cfg = _cfg(root)
     st = _store(cfg, root)
@@ -255,12 +264,7 @@ def _thread(args, root: Path) -> int:
         body, why = _opened(m, cfg.data)
         out.append((m, body, why))
     if args.json:
-        rows_ = [{**msg.header_row(m, b, cfg.data), "body": body, "not_opened": why or None} for m, body, why in out]
-        # the thread held back on its own, or as the slug of a subject held back in any of its rows, is not echoed
-        origins = [s for m, _, _ in out for s in b.thread_origins(m)]   # the subjects its rows' threads come from
-        held = (msg.screen_headers({"thread": key}, cfg.data, origins)[1]
-                or any("thread" in r["held_back"] for r in rows_))
-        print(json.dumps({"thread": None if held else key, "messages": rows_}, ensure_ascii=False, indent=1))
+        print(json.dumps(_thread_json(key, out, b, cfg.data), ensure_ascii=False, indent=1))
         return 0
     for m, body, why in out:
         print(msg.framed(m, body, b, why, cfg.data))
