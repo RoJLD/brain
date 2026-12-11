@@ -9,7 +9,7 @@ Your brain is yours: it lives in a folder and a git repo of your own, in your ow
 sends nothing anywhere (no telemetry, no account); its machine-local state lives in `~/.brain`. You hold your own keys.
 
 Read this page at the tag you install, `https://github.com/RoJLD/brain/blob/<tag>/docs/install.md` (for instance
-[`blob/v0.10.0`](https://github.com/RoJLD/brain/blob/v0.10.0/docs/install.md)): `main` may already describe commands
+[`blob/v0.11.0`](https://github.com/RoJLD/brain/blob/v0.11.0/docs/install.md)): `main` may already describe commands
 that your tag does not have.
 
 ## Windows
@@ -33,11 +33,11 @@ git --version
 
 The installer makes a venv of its own in `~/.brain\venv` (where the hooks look for it), copies the `brain` launcher
 into `~/.brain\bin` and adds that folder alone to your user PATH. It prints a plan first; `-Apply` does it. Run it
-from the tag you were given (here v0.10.0), then put the clone back on its default branch:
+from the tag you were given (here v0.11.0), then put the clone back on its default branch:
 
 ```powershell
 git clone https://github.com/RoJLD/brain.git "$HOME\brain"
-git -C "$HOME\brain" switch --detach v0.10.0
+git -C "$HOME\brain" switch --detach v0.11.0
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain\packages\brain\installer\install.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain\packages\brain\installer\install.ps1" -Apply
 git -C "$HOME\brain" switch -
@@ -57,14 +57,14 @@ the extras it wants in the same run: the default profile's is `tui`, the cockpit
 installs none). Open a new PowerShell window, then:
 
 ```powershell
-brain --version        # brain 0.10.0
+brain --version        # brain 0.11.0
 ```
 
 Without the installer, the same by hand (the venv must be `~/.brain\venv` for the hooks to find it):
 
 ```powershell
 py -3 -m venv "$HOME\.brain\venv"
-& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.10.0#subdirectory=packages/brain"
+& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.11.0#subdirectory=packages/brain"
 & "$HOME\.brain\venv\Scripts\brain.exe" --version
 ```
 
@@ -211,12 +211,12 @@ echo 'export BRAIN_MACHINE=my-server' >> ~/.profile
 
 With the installer (a plan, then `-Apply`): its venv in `~/.brain/venv`, the `brain` command linked into
 `~/.local/bin`, which Ubuntu's `~/.profile` puts on the PATH at the next login once the folder exists. The clone is
-the Windows section's: full, in `~/brain`, the installer run from the tag (here v0.10.0), the clone then back on its
+the Windows section's: full, in `~/brain`, the installer run from the tag (here v0.11.0), the clone then back on its
 default branch:
 
 ```bash
 git clone https://github.com/RoJLD/brain.git ~/brain
-git -C ~/brain switch --detach v0.10.0
+git -C ~/brain switch --detach v0.11.0
 pwsh -NoProfile -File ~/brain/packages/brain/installer/install.ps1
 pwsh -NoProfile -File ~/brain/packages/brain/installer/install.ps1 -Apply
 git -C ~/brain switch -
@@ -228,7 +228,7 @@ By hand, without `pwsh`:
 
 ```bash
 python3 -m venv ~/.brain/venv
-~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.10.0#subdirectory=packages/brain"
+~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.11.0#subdirectory=packages/brain"
 mkdir -p ~/.local/bin && ln -sf ~/.brain/venv/bin/brain ~/.local/bin/brain
 exec bash -l               # Ubuntu's ~/.profile puts ~/.local/bin on the PATH once it exists
 brain --version
@@ -328,7 +328,7 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   has closed, and opens the cockpit again.
 - **Upgrade by hand** (0.2.2, and any version where `brain update --help` fails): the same `pip install` with the new
   tag, in the venv, for instance
-  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.10.0#subdirectory=packages/brain"`
+  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.11.0#subdirectory=packages/brain"`
   (or `install.ps1 -Apply` from the clone at that tag, which also swaps the launcher: with a brain of your own it
   installs `engine.pin`, so move the pin first), then `brain --version`, `engine.pin` moved and committed as above,
   then `brain sync` in your brain.
