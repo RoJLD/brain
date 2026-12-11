@@ -56,7 +56,6 @@ def test_the_desktop_apps_remote_cli_is_found_the_newest_version_first(tmp_path)
     assert _find(home) == [str(newest)]
 
 
-
 @needs_ps
 def test_the_apps_own_names_with_a_build_id_are_versions(tmp_path):
     """svc-03, 2026-12-11 (wi-brain-installer-claude-cli-desktop): the app names each copy <version>-<build hex id>,
@@ -65,13 +64,16 @@ def test_the_apps_own_names_with_a_build_id_are_versions(tmp_path):
     cli = home / "remote" / "ccd-cli"
     _program(cli / "2.1.335-4bf1cf401f44")
     _program(cli / "2.1.341-6bd0a1ec9fd4")
-    newest = _program(cli / "2.1.345-0cb6427fc088", mtime=2_000_000_000)
-    _program(cli / "2.1.345-1cb6427fc088", mtime=1_900_000_000)   # an older build of the same version: the newer file wins
+    # two builds of one version: the newer file wins, here the one after the other in name and listing order
+    _program(cli / "2.1.345-0cb6427fc088", mtime=1_900_000_000)
+    newest = _program(cli / "2.1.345-1cb6427fc088", mtime=2_000_000_000)
     (cli / "2.1.350-5cb6427fc088").mkdir()                        # an empty version folder is skipped
     _program(cli / "2.1.351-partial")                             # a suffix that is no hex build id is no version
     _program(cli / "2.1.352-abc")                                 # nor one too short to be a build id
     _program(cli / "2.1.353-")
     assert _find(home) == [str(newest)]
+    os.utime(cli / "2.1.345-0cb6427fc088", (2_100_000_000, 2_100_000_000))
+    assert _find(home) == [str(cli / "2.1.345-0cb6427fc088")]           # the mtime decides, not the order
 
 
 @needs_ps
@@ -85,6 +87,7 @@ def test_a_remote_cli_this_user_cannot_run_is_never_taken(tmp_path):
     assert _find(home) == [str(runnable)]
     (cli / "2.1.341-6bd0a1ec9fd4").chmod(0o644)
     assert _find(home) == []                                             # none runnable: nothing, no error
+
 
 @needs_ps
 def test_a_second_claude_folder_is_searched_and_none_found_is_empty(tmp_path):

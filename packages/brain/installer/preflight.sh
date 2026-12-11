@@ -329,7 +329,7 @@ else
     # number (the newer file between two builds of one), never a name that is no version nor a file this user cannot run
     _best=''
     for _e in "$home"/.claude/remote/ccd-cli/*; do
-        _n=${_e##*/}; _n=${_n#v}
+        _n=${_e##*/}; _n=${_n#[vV]}
         case $_n in *-*)
             _h=${_n#*-}; _n=${_n%%-*}
             case $_h in ''|*[!0-9a-fA-F]*) continue ;; esac
