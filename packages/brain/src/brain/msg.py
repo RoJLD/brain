@@ -520,9 +520,10 @@ def me(env=None, write: bool = True) -> Me:
 
 def build(who: Me, *, to: list[dict], kind: str, subject: str = "", body: str = "", thread: str = "", item: str = "",
           project: str = "", reply_to: str = "", status: str = "", via: dict | None = None, cfg_data: dict | None = None,
-          adapter=None, at: datetime | None = None) -> dict:
+          adapter=None, at: datetime | None = None, origins=()) -> dict:
     """A ``brain.msg/v1`` line: checked, scanned, the body sealed. MsgError for what the format or the guards
-    refuse."""
+    refuse. ``origins``: the subjects a reply's or an ack's carried thread is read through (:meth:`Board.thread_origins`
+    of its parent), so the thread takes its subject's verdict at send as at read."""
     if kind not in KINDS:
         raise MsgError(f"kind {kind!r}: one of {', '.join(KINDS)}")
     if kind == "status" and status not in STATUSES:
@@ -556,7 +557,7 @@ def build(who: Me, *, to: list[dict], kind: str, subject: str = "", body: str = 
                  ("item", item), ("project", project), ("reply_to", reply_to), ("status", status)):
         if v:
             rec[k] = v
-    _, held = screen_headers({k: rec.get(k) for k in ("subject", "thread", "item", "project")}, cfg_data)
+    _, held = screen_headers({k: rec.get(k) for k in ("subject", "thread", "item", "project")}, cfg_data, origins)
     for k in ("thread", "item", "project"):   # what every reader would hold back is never sent; its value not echoed
         if k in held:
             raise MsgError(f"refused: {held[k].removesuffix(': held back')}; nothing written")

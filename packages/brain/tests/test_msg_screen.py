@@ -277,3 +277,23 @@ def test_a_forged_project_is_neither_shown_nor_carried(fleet):
         code, out, _ = _cli("--root", root, "msg", "inbox", "--json")
         row = json.loads(out)["messages"][0]
         assert row["project"] is None and "project" in row["held_back"]
+
+
+
+def test_a_reply_an_ack_and_thread_json_keep_a_thread_its_subject_lets_show(fleet):
+    fleet.key("alpha")
+    fleet.key("beta")
+    with fleet.on("alpha", session="sa"):
+        parent = fleet.send(["machine:beta"], subject=SENTENCE, body="the plan")
+    assert parent["thread"] == msg.slug(SENTENCE)
+    root = str(fleet.root)
+    with fleet.on("beta", session="sb"):
+        stream.fetch(fleet.store())
+        for cmd in (("reply", parent["id"], "--body", "agreed"), ("ack", parent["id"])):
+            code, out, err = _cli("--root", root, "msg", *cmd, "--json")
+            assert code == 0, err   # the carried thread takes its subject's verdict at send, as every reader does
+            assert json.loads(out)["message"]["thread"] == msg.slug(SENTENCE)
+        code, out, err = _cli("--root", root, "msg", "thread", parent["id"], "--json")
+        assert code == 0, err
+        data = json.loads(out)
+        assert data["thread"] == msg.slug(SENTENCE) and all(m["thread"] == data["thread"] for m in data["messages"])

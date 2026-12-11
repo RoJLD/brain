@@ -139,6 +139,7 @@ def _reply(args, root: Path) -> int:
     if args.to:
         to = [msg.parse_to(t) for t in args.to]
     rec = msg.build(who, to=to, kind=args.kind, body=_body(args), **_carried(parent, b, cfg.data),
+                    origins=b.thread_origins(parent),
                     reply_to=parent.id, cfg_data=cfg.data)
     return _post(st, who, rec, cfg, root, args.json)
 
@@ -152,7 +153,8 @@ def _ack(args, root: Path) -> int:
     status = "answered" if args.answered else "open" if args.open else "handled"
     to = [{"kind": "seat", "id": target.seat}] if target.seat else [{"kind": "all"}]
     rec = msg.build(who, to=to, kind="status", status=status, reply_to=target.id,
-                    thread=_carried(target, b, cfg.data)["thread"], cfg_data=cfg.data)
+                    thread=_carried(target, b, cfg.data)["thread"], origins=b.thread_origins(target),
+                    cfg_data=cfg.data)
     return _post(st, who, rec, cfg, root, args.json)
 
 
@@ -255,7 +257,9 @@ def _thread(args, root: Path) -> int:
     if args.json:
         rows_ = [{**msg.header_row(m, b, cfg.data), "body": body, "not_opened": why or None} for m, body, why in out]
         # the thread held back on its own, or as the slug of a subject held back in any of its rows, is not echoed
-        held = msg.screen_headers({"thread": key}, cfg.data)[1] or any("thread" in r["held_back"] for r in rows_)
+        origins = [s for m, _, _ in out for s in b.thread_origins(m)]   # the subjects its rows' threads come from
+        held = (msg.screen_headers({"thread": key}, cfg.data, origins)[1]
+                or any("thread" in r["held_back"] for r in rows_))
         print(json.dumps({"thread": None if held else key, "messages": rows_}, ensure_ascii=False, indent=1))
         return 0
     for m, body, why in out:
