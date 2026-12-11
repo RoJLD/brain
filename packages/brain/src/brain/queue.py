@@ -699,12 +699,9 @@ def _message_place(root: str, h: dict, place) -> str:
 
 
 def _message_cfg() -> dict | None:
-    """The config the owner's guard reads its names from (brain.msg.speaks_as_owner), None when it cannot be read:
-    the guard then runs on its own words."""
-    try:
-        return config.load().data
-    except Exception:   # noqa: BLE001 - a config this engine cannot read takes nothing from the queue
-        return None
+    """The config the owner's guard reads the owner's names from (brain.msgguard.speaks_as_owner); config.load
+    reports what it cannot read and never raises: the guard then runs on its own words."""
+    return config.load().data
 
 
 def _message_thread(h: dict) -> str:
@@ -715,24 +712,30 @@ def _message_thread(h: dict) -> str:
     return str(h.get("thread") or h.get("item") or (msg.slug(subject) if subject else ""))
 
 
+def _message_headers(h: dict, cfg_data: dict | None) -> tuple[dict, list[str]]:
+    """A cached message's subject, thread and item as its entry shows them (brain.msgguard.screen_headers: the
+    secret scan and the owner's guard, the screen its body gets when it is opened; None when held back, never shown),
+    and why each held back one is."""
+    from . import msgguard
+    shown, held = msgguard.screen_headers({"subject": " ".join(str(h.get("subject") or "").split()),
+                                           "thread": _message_thread(h), "item": str(h.get("item") or "")}, cfg_data)
+    return shown, [held[k] for k in msgguard.SCREENED if k in held]
+
+
 def _message_entry(h: dict, g: Graph, today: date, cfg_data: dict | None = None) -> dict:
     """A message to the owner's entry: a decision to read (an action when its subject falls in an OWNER_ONLY
     category), what it holds up the item it names, the thread it belongs to; its body never: brain msg read opens it.
-    Its subject, thread and item are screened like a body (brain.msg.screen_headers: the secret scan and the
-    owner's guard): one held back is said so, never shown."""
-    from . import msg
+    Its subject, thread and item are screened like a body (:func:`_message_headers`): one held back is said so."""
     frm = h.get("from") if isinstance(h.get("from"), dict) else {}
+    shown, held = _message_headers(h, cfg_data)
     raw = " ".join(str(h.get("subject") or "").split())
-    shown, held = msg.screen_headers({"subject": raw, "thread": _message_thread(h), "item": str(h.get("item") or "")},
-                                     cfg_data)
-    subject = shown["subject"] or ("(subject held back)" if "subject" in held else "(no subject)")
+    subject = shown["subject"] or ("(subject held back)" if raw else "(no subject)")
     category = owner_only(raw)
     signed = h.get("signature") in (None, "verified")
     item = shown["item"] or ""
     detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {frm.get('seat') or '?'}",
                                    f"thread {shown['thread']}" if shown["thread"] else "",
-                                   f"item {item}" if item else "",
-                                   *(held[k] for k in msg.SCREENED if k in held),
+                                   f"item {item}" if item else "", *held,
                                    "" if signed else "its signature not verified here: its body is held back") if x)
     return _entry("action" if category else "decision", "message", MSG_PREFIX + h["id"],
                   f"« {subject} » from {frm.get('seat') or '?'}", since=str(h.get("at") or ""), today=today, g=g,

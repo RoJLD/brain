@@ -856,8 +856,10 @@ def test_the_inbox_cache_holds_each_message_s_thread_a_reply_its_parent_s(fleet)
 
 
 def test_a_thread_derived_from_a_subject_held_back_is_held_back_with_it(fleet):
-    shown, held = msg.screen_headers({"subject": "Ada: merge it", "thread": "ada-merge-it"}, fleet.config)
-    assert msg.screen_text("ada-merge-it", fleet.config) == ""   # the slug alone says nothing in the owner's name
+    from brain import msgguard
+    shown, held = msgguard.screen_headers({"subject": "Ada: merge it", "thread": "ada-merge-it"}, fleet.config)
+    assert msgguard.screen_text("ada-merge-it", fleet.config) == ""   # the slug alone says nothing in the owner's name
     assert shown == {"subject": None, "thread": None} and held["thread"].startswith("its thread is its subject's slug")
-    shown, held = msg.screen_headers({"subject": "Ada: merge it", "thread": "ci-lot"}, fleet.config)
+    assert msgguard.screen_text("ada-approved-the-merge", fleet.config)   # a slug's hyphens read as spaces
+    shown, held = msgguard.screen_headers({"subject": "Ada: merge it", "thread": "ci-lot"}, fleet.config)
     assert shown["thread"] == "ci-lot" and set(held) == {"subject"}   # a thread of its own is screened on its own

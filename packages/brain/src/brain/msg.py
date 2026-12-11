@@ -67,6 +67,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import secretscan, stream
+from .msgguard import _owner_names, screen_headers, screen_text, speaks_as_owner
 
 SCHEMA = "brain.msg/v1"
 V = 1
@@ -93,13 +94,6 @@ INBOX = "inbox.json"
 INBOX_MAX = 200
 AGENTS = {"claude-code": "claude", "claude-desktop": "claude", "cursor": "cursor", "antigravity": "antigravity",
           "codex": "codex", "grok": "grok"}
-# the approval verbs a message may not put in the owner's mouth (English and French)
-_APPROVE = (r"(?:approves?|approved|has\s+approved|agrees?|agreed|signed\s+off|said\s+(?:yes|go)|says\s+(?:yes|go)|"
-            r"authori[sz]e[sd]?|validated?|valide|a\s+valid[ée]|approuve|a\s+approuv[ée]|est\s+d'accord|"
-            r"a\s+dit\s+(?:oui|go)|dit\s+(?:oui|go)|autorise|a\s+autoris[ée]|(?:a\s+)?donn[ée]\s+son\s+(?:go|accord))")
-_BY = (r"(?:approved|validated|authori[sz]ed|signed\s+off|approuv[ée]e?s?|valid[ée]e?s?|autoris[ée]e?s?)\s+"
-       r"(?:by|par)")
-_FOR = r"(?:on\s+behalf\s+of|in\s+the\s+name\s+of|au\s+nom\s+de|pour\s+le\s+compte\s+de|de\s+la\s+part\s+de)"
 
 
 class MsgError(Exception):
@@ -151,46 +145,7 @@ def recipient_text(r: dict) -> str:
     return r.get("kind", "?") + (f":{r['id']}" if r.get("id") else "")
 
 
-# --- the owner's guard and the secret scan ---
-
-OWNER_WORDS = ("the owner", "owner", "le propriétaire", "la propriétaire")
-
-
-def _person_names(cfg_data: dict | None) -> list[str]:
-    """The owner's own names (config.json identity owner and display_name), two characters at least."""
-    ident = (cfg_data or {}).get("identity") if isinstance(cfg_data, dict) else None
-    out = []
-    if isinstance(ident, dict):
-        for k in ("owner", "display_name"):
-            v = ident.get(k)
-            if isinstance(v, str) and len(v.strip()) >= 2:
-                out.append(v.strip())
-    return out
-
-
-def _owner_names(cfg_data: dict | None) -> list[str]:
-    return [*OWNER_WORDS, *_person_names(cfg_data)]
-
-
-def _alternation(names: list[str]) -> str:
-    return "|".join(re.escape(n) for n in sorted(set(names), key=len, reverse=True))
-
-
-def speaks_as_owner(text: str, cfg_data: dict | None = None) -> str:
-    """Why ``text`` speaks as the owner or claims their approval ('' when it does not). A line that starts with the
-    owner's own name and a colon is their voice; one that starts with the word ``owner:`` is a field (YAML)."""
-    names = _alternation(_owner_names(cfg_data))
-    person = _alternation(_person_names(cfg_data))
-    checks = [(rf"(?<![\w-])(?:{names})\s+{_APPROVE}(?![\w-])", "puts an approval in the owner's mouth"),
-              (rf"(?<![\w-]){_BY}\s+(?:{names})(?![\w-])", "claims the owner's approval"),
-              (rf"(?<![\w-]){_FOR}\s+(?:{names})(?![\w-])", "speaks on the owner's behalf")]
-    if person:
-        checks.append((rf"(?m)^\s*(?:{person})\s*:\s*\S", "speaks as the owner (a line in their name)"))
-    for rx, why in checks:
-        if re.search(rx, text or "", re.IGNORECASE):
-            return why
-    return ""
-
+# --- the owner's guard and the secret scan (brain.msgguard holds the guard and the screen at read) ---
 
 def refuse_text(subject: str, body: str, cfg_data: dict | None = None) -> None:
     """MsgError when the subject or the body is not UTF-8 text (a lone surrogate), holds a secret (the whole message
@@ -819,24 +774,6 @@ def inbox(b: Board, who: Me, owner: bool = False, include_handled: bool = False)
     return sorted(out, key=lambda x: _order(x[0]), reverse=True)
 
 
-SCREENED = ("subject", "thread", "item")   # the clear headers a reader shows as text (wi-brain-msg-header-screen)
-
-
-def screen_text(text: str, cfg_data: dict | None = None) -> str:
-    """Why ``text`` (a header or a body) may not be shown, '' when it may: the guards of the write, the secret scan
-    and the owner's guard, run again at read, since a line may come from a writer other than this engine. A slug's
-    separators read as spaces for the owner's guard, so ``ada-approved-the-merge`` is held back like its subject."""
-    text = str(text or "")
-    hits = secretscan.scan_lines(text)
-    if hits:
-        return f"matches a secret pattern ({hits[0][1]})"
-    for t in (text, re.sub(r"[-_.]+", " ", text)):
-        why = speaks_as_owner(t, cfg_data)
-        if why:
-            return f"{why}, and a message never carries the owner's approval"
-    return ""
-
-
 def screen(rec: dict, body: str | None, cfg_data: dict | None = None) -> tuple[str | None, str]:
     """(the body to show, why it is held back): :func:`screen_text` on the subject and the body. A body that holds a
     secret or speaks as the owner is held back, said; so is one whose subject does."""
@@ -845,25 +782,6 @@ def screen(rec: dict, body: str | None, cfg_data: dict | None = None) -> tuple[s
         if why:
             return None, f"its {where} {why}: held back"
     return body, ""
-
-
-def screen_headers(values: dict, cfg_data: dict | None = None) -> tuple[dict, dict[str, str]]:
-    """(``values`` with each header of :data:`SCREENED` that may not be shown set to None, why each is held back):
-    the screen a body gets when it is opened, run on the headers every reader shows without opening it (the
-    SessionStart notice, ``brain msg inbox`` and ``list``, ``read`` and ``thread``, ``brain queue``). A thread
-    derived from a subject held back (its slug) is held back with it."""
-    out, held = dict(values), {}
-    for k in SCREENED:
-        v = values.get(k)
-        if not v:
-            continue
-        why = screen_text(str(v), cfg_data)
-        if why:
-            out[k], held[k] = None, f"its {k} {why}: held back"
-    subject, thread = values.get("subject"), values.get("thread")
-    if "subject" in held and thread and "thread" not in held and str(thread) == slug(str(subject)):
-        out["thread"], held["thread"] = None, "its thread is its subject's slug, and its subject is held back"
-    return out, held
 
 
 def shown_headers(m: Message, b: Board | None = None, cfg_data: dict | None = None) -> tuple[dict, dict[str, str]]:
@@ -967,11 +885,8 @@ def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:
     if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("stores"), dict):
         return "", []
     s, _ = seat.current(env)
-    try:
-        from . import config
-        cfg_data = config.load().data
-    except Exception:   # noqa: BLE001 - a hook never fails the start: the guard runs on its own words then
-        cfg_data = None
+    from . import config
+    cfg_data = config.load().data   # the owner's names for the guard (config.load reports, never raises)
     from . import filelock
     sess = next((env[v] for v in filelock.SESSION_ENV if env.get(v)), "")
     who = Me(str(s) if s else "", "", s.account if s else "", s.harness if s else "", sess)

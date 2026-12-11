@@ -54,14 +54,14 @@ message's (a seal lifted from another line, another sealed file pasted in) is re
 
 ## The screen at read
 
-A line may come from a writer other than this engine, so a reader runs the two guards again (`brain.msg.screen_text`)
-on everything it shows as text:
+A line may come from a writer other than this engine, so a reader runs the two guards again
+(`brain.msgguard.screen_text`) on everything it shows as text:
 
 - **the body**, when it is opened (`brain msg read`, `thread`): one that holds a secret or speaks as the owner is held
   back, and so is the body of a message whose subject does;
-- **the headers shown without the body** (`brain.msg.screen_headers`): the subject, the thread and the item, wherever
-  they are shown: the SessionStart notice, `brain msg inbox` and `list`, `read` and `thread`, and the owner's queue
-  (`brain queue`, the cockpit). A header held back is said so (`(subject held back)`; `null` in `--json`, with
+- **the headers shown without the body** (`brain.msgguard.screen_headers`): the subject, the thread and the item,
+  wherever they are shown: the SessionStart notice, `brain msg inbox` and `list`, `read` and `thread`, and the
+  owner's queue (`brain queue`, the cockpit). A header held back is said so (`(subject held back)`; `null` in `--json`, with
   `held_back` saying why), never printed. A slug's hyphens read as spaces for the owner's guard
   (`ada-approved-the-merge`), and a thread that is its subject's slug is held back with the subject.
 

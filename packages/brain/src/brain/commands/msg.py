@@ -156,7 +156,7 @@ def _maybe_fetch(st: stream.Store, args) -> stream.Sync | None:
 
 def _line(m: msg.Message, b: msg.Board, how: str = "", cfg_data: dict | None = None) -> str:
     """One message's row in ``brain msg inbox`` and ``list``: its subject and thread screened like a body
-    (brain.msg.screen_headers), a header held back said so, never printed."""
+    (brain.msgguard.screen_headers), a header held back said so, never printed."""
     frm = m.rec.get("from") or {}
     shown, held = msg.shown_headers(m, b, cfg_data)
     thread = shown["thread"] or ("(thread held back)" if "thread" in held else "")
