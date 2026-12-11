@@ -113,6 +113,19 @@ def machine_store(declared: list, path: Path):
     return best
 
 
+def file_store(declared: list, root: Path, f: Path):
+    """(the file's label, the declared store that classes it or None): the first store whose glob matches its path in
+    the repo at ``root``, or the store of the deepest machine path that holds it, the stricter of the two."""
+    from . import classes
+    p = f.resolve()
+    rel = p.relative_to(root).as_posix() if p.is_relative_to(root) else ""
+    s = classes.store_of(declared, rel) if rel and declared else None
+    m = machine_store(declared, p) if declared else None   # declared by a machine path ($BRAIN_HOME/..., ~/...)
+    if m is not None and (s is None or _rank(m.cls) > _rank(s.cls)):   # in or out of the repo: the stricter
+        s = m
+    return rel or p.as_posix(), s
+
+
 def store_class(cfg, store: Path, project: str) -> tuple[str, str]:
     """(the store's class, why): the strictest of its files' (config.json ``classes.stores``: the first store whose
     glob matches, or the store declared by the deepest machine path that holds the file, $BRAIN_HOME/... or ~/...,
@@ -125,17 +138,12 @@ def store_class(cfg, store: Path, project: str) -> tuple[str, str]:
     best, why = "private", "it holds no file: private by default"
     first = True
     for f in store_files(store):
-        p = f.resolve()
-        rel = p.relative_to(root).as_posix() if p.is_relative_to(root) else ""
-        s = classes.store_of(declared, rel) if rel and declared else None
-        m = machine_store(declared, p) if declared else None   # declared by a machine path ($BRAIN_HOME/..., ~/...)
-        if m is not None and (s is None or _rank(m.cls) > _rank(s.cls)):   # in or out of the repo: the stricter
-            s = m
+        label, s = file_store(declared, root, f)
         cls = s.cls if s is not None else "private"
         if first or _rank(cls) > _rank(best):
             best = cls
-            why = (f"its file {rel or p.as_posix()} is in the store {s.name} ({s.cls})" if s is not None
-                   else f"its file {rel or p.as_posix()} is in no declared store: private by default")
+            why = (f"its file {label} is in the store {s.name} ({s.cls})" if s is not None
+                   else f"its file {label} is in no declared store: private by default")
         first = False
     try:
         fl, node = classes.floor(cfg, project) if project else ("", "")

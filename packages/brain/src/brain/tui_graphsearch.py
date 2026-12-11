@@ -90,9 +90,7 @@ class GraphSearchScreen(ModalScreen):
         self.doc, self.hits = doc, list((doc or {}).get("hits") or [])
         self.query_one("#gs-title", Label).update(graphtab.hits_heading(doc) if doc else graphtab.hits_heading(None))
         if error:
-            busy = error.startswith(graphtab.BUSY_ROW)
-            table.add_row("-", "", "", "", "", graphtab.BUSY_ROW if busy else "search failed", key="~error")
-            line.update(Text(error if busy else f"search failed: {error}", style="yellow" if busy else "bold red"))
+            self._failed(table, line, error)
             return
         for i, h in enumerate(self.hits):
             table.add_row(*graphtab.hit_cells(h), key=str(i))
@@ -102,6 +100,13 @@ class GraphSearchScreen(ModalScreen):
             return
         table.move_cursor(row=0)
         self._line(0, notice)
+
+    @staticmethod
+    def _failed(table: DataTable, line: Static, error: str) -> None:
+        """One row that says it: « busy, try again » when another search held the index, else the search failed."""
+        busy = error.startswith(graphtab.BUSY_ROW)
+        table.add_row("-", "", "", "", "", graphtab.BUSY_ROW if busy else "search failed", key="~error")
+        line.update(Text(error if busy else f"search failed: {error}", style="yellow" if busy else "bold red"))
 
     def _line(self, row: int, notice: str = "") -> None:
         if 0 <= row < len(self.hits):

@@ -41,6 +41,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
 from research_graph import layers as rg_layers
 
 from . import __version__, classes, filelock, graphs, paths, projects
@@ -207,7 +208,7 @@ def owners(root: Path | None) -> dict[str, list[str]] | None:
     then unknown, and the overlay is never indexed (:func:`classifier`)."""
     try:
         reg = projects.load(root)
-    except Exception:   # no registry, whatever it raises: the owners are unknown (fail closed for overlays)
+    except (OSError, ValueError, yaml.YAMLError, SystemExit):   # unreadable, malformed or refused: owners unknown
         return None
     out: dict[str, list[str]] = {}
     for q in reg.values():
