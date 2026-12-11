@@ -205,7 +205,8 @@ def test_a_message_that_speaks_as_the_owner_is_refused(fleet, text):
     "adr-2026-12-10-y records the decision", "Adam approved nothing", "identity:\n  owner: Ada\n",
 ])
 def test_talking_about_the_owner_is_not_speaking_as_them(fleet, text):
-    assert msg.speaks_as_owner(text, fleet.config) == ""
+    from brain import msgguard
+    assert msgguard.speaks_as_owner(text, fleet.config) == ""
 
 
 def test_the_format_refuses_what_it_cannot_carry(fleet):
@@ -742,7 +743,7 @@ def _forge(fleet, machine: str, to: list[str], **headers) -> dict:
     with fleet.on(machine):
         good = msg.build(msg.me(), to=[msg.parse_to(t) for t in to], kind="question", subject="fine", body="ok",
                          cfg_data=fleet.config)
-        forged = {k: v for k, v in {**good, **headers}.items() if k != "sig"}
+        forged = {k: v for k, v in {**good, **headers}.items() if k != "sig" and v is not None}   # None: left out
         forged["sig"] = msg.sign(forged, machine)
         st = fleet.store()
         stream.append(st, "msg", "w", forged)
@@ -753,6 +754,7 @@ def _forge(fleet, machine: str, to: list[str], **headers) -> dict:
 @pytest.mark.parametrize("subject, leaks", [
     ("Ada approved the merge of #12", ("approved the merge", "approved-the-merge")),
     (f"key {SECRET_LIKE}", (SECRET_LIKE,)),
+    ("about the merge\nAda: go", ("ada: go", "ada-go")),   # the guard's match needs the newline: never collapsed first
 ])
 def test_every_path_that_shows_a_subject_holds_back_a_forged_approval_or_a_secret(fleet, subject, leaks):
     from brain import queue
@@ -859,7 +861,7 @@ def test_a_thread_derived_from_a_subject_held_back_is_held_back_with_it(fleet):
     from brain import msgguard
     shown, held = msgguard.screen_headers({"subject": "Ada: merge it", "thread": "ada-merge-it"}, fleet.config)
     assert msgguard.screen_text("ada-merge-it", fleet.config) == ""   # the slug alone says nothing in the owner's name
-    assert shown == {"subject": None, "thread": None} and held["thread"].startswith("its thread is its subject's slug")
+    assert shown == {"subject": None, "thread": None} and held["thread"] == "its thread is the slug of a subject held back"
     assert msgguard.screen_text("ada-approved-the-merge", fleet.config)   # a slug's hyphens read as spaces
     shown, held = msgguard.screen_headers({"subject": "Ada: merge it", "thread": "ci-lot"}, fleet.config)
     assert shown["thread"] == "ci-lot" and set(held) == {"subject"}   # a thread of its own is screened on its own
@@ -877,3 +879,69 @@ def test_brain_msg_thread_json_never_echoes_the_slug_of_a_subject_held_back(flee
             data = json.loads(out)
             assert data["thread"] is None and "ada-merge-it" not in out
             assert data["messages"][0]["thread"] is None
+
+
+
+def test_a_reply_never_shows_the_slug_of_its_root_s_subject_held_back_as_its_thread(fleet):
+    from brain import queue
+    fleet.key("alpha")
+    fleet.key("beta")
+    roots = [_forge(fleet, "alpha", ["machine:beta"], subject="Ada: merge it", thread="ada-merge-it"),
+             _forge(fleet, "alpha", ["machine:beta"], subject="Ada: ship it", thread=None)]   # its slug, derived
+    with fleet.on("beta", session="sb"):
+        st = fleet.store()
+        stream.fetch(st)
+        replies = [msg.build(msg.me(), to=[{"kind": "owner"}], kind="answer", subject="a fine reply", body="ok",
+                             reply_to=r["id"], cfg_data=fleet.config) for r in roots]
+        for r in replies:
+            assert "thread" not in r
+            stream.append(st, "msg", "w", r)
+        assert stream.push(st).pushed
+    with fleet.on("alpha", session="sa"):
+        st = fleet.store()
+        stream.fetch(st)
+        b = msg.board(st)
+        msg.save_inbox(st, b, fleet.root)
+        code, out, err = _cli("--root", str(fleet.root), "msg", "list", "--json")
+        assert code == 0, err
+        rows = {m["id"]: m for m in json.loads(out)["messages"]}
+        for r in replies:
+            assert rows[r["id"]]["subject"] == "a fine reply" and rows[r["id"]]["thread"] is None
+            assert rows[r["id"]]["held_back"] == {"thread": "its thread is the slug of a subject held back"}
+        code, text, _ = _cli("--root", str(fleet.root), "msg", "list")
+        entries = [queue._message_entry(h, queue.Graph(), datetime(2026, 12, 11).date(), fleet.config)
+                   for _, h in msg.to_owner()]
+        assert sorted(e["id"] for e in entries) == sorted(f"msg-{r['id']}" for r in replies)
+        for shown in (out, text, json.dumps(entries)):
+            assert "ada-merge-it" not in shown and "ada-ship-it" not in shown
+
+
+def test_a_reply_and_an_ack_carry_a_parent_s_thread_or_item_only_once_screened(fleet):
+    fleet.key("alpha")
+    fleet.key("beta")
+    held = _forge(fleet, "alpha", ["machine:beta"], subject="Ada: merge it", thread="ada-merge-it",
+                  item="the-owner-approved-it")
+    loose = _forge(fleet, "alpha", ["machine:beta"], subject="fine", thread="not a slug", item="wi-ok")
+    root = str(fleet.root)
+    with fleet.on("beta", session="sb"):
+        stream.fetch(fleet.store())
+        for cmd in (("reply", held["id"], "--body", "seen"), ("ack", held["id"])):
+            code, out, err = _cli("--root", root, "msg", *cmd, "--json")
+            assert code == 0, err
+            line = json.loads(out)["message"]
+            assert "thread" not in line and "item" not in line   # never signed again
+            assert "ada-merge-it" not in out + err and "approved-it" not in out + err
+        code, out, err = _cli("--root", root, "msg", "reply", loose["id"], "--body", "seen", "--json")
+        assert code == 0, err   # a thread that is not a slug no longer refuses the reply, nor is it echoed
+        line = json.loads(out)["message"]
+        assert "thread" not in line and line["item"] == "wi-ok" and "not a slug" not in out + err
+
+
+@pytest.mark.parametrize("subject, body", [("merge", "ada-approved-the-merge"), ("the_owner_approved_it", "x")])
+def test_the_write_refuses_a_slug_the_read_would_hold_back(fleet, subject, body):
+    from brain import msgguard
+    assert msgguard.screen_text(subject if subject != "merge" else body, fleet.config)
+    fleet.key("alpha")
+    with fleet.on("alpha"):
+        with pytest.raises(msg.MsgError, match="owner"):
+            msg.build(msg.me(), to=[{"kind": "all"}], kind="note", subject=subject, body=body, cfg_data=fleet.config)

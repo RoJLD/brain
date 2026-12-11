@@ -717,10 +717,11 @@ def _message_headers(h: dict, cfg_data: dict | None) -> tuple[str, str, list[str
     its item and what is held back): its subject, thread and item screened like a body (brain.msgguard.screen_headers:
     the secret scan and the owner's guard), one held back said so, never shown."""
     from . import msgguard
-    raw = " ".join(str(h.get("subject") or "").split())
+    raw = str(h.get("subject") or "")   # screened as written, collapsed only to be shown
     shown, held = msgguard.screen_headers({"subject": raw, "thread": _message_thread(h),
-                                           "item": str(h.get("item") or "")}, cfg_data)
-    subject = shown["subject"] or ("(subject held back)" if raw else "(no subject)")
+                                           "item": str(h.get("item") or "")}, cfg_data,
+                                          [str(h["thread_from"])] if h.get("thread_from") else [])
+    subject = " ".join((shown["subject"] or "").split()) or ("(subject held back)" if raw.strip() else "(no subject)")
     words = [f"thread {shown['thread']}" if shown["thread"] else "", f"item {shown['item']}" if shown["item"] else "",
              *(held[k] for k in msgguard.SCREENED if k in held)]
     return subject, shown["item"] or "", words

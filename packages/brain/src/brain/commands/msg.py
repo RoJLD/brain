@@ -120,6 +120,14 @@ def _find(b: msg.Board, ident: str) -> msg.Message:
     return m
 
 
+def _carried(m: msg.Message, b: msg.Board, cfg_data: dict | None) -> dict:
+    """The thread and the item a reply or an ack carries from ``m``: screened like a header
+    (brain.msgguard.screen_headers); one held back, or not a slug (another writer's line), is carried as nothing:
+    never echoed, never signed again. A reply without them still reads its thread through ``reply_to``."""
+    shown, _ = msg.shown_headers(m, b, cfg_data)
+    return {k: v if (v := str(shown.get(k) or "")) and msg.SLUG_RE.fullmatch(v) else "" for k in ("thread", "item")}
+
+
 def _reply(args, root: Path) -> int:
     cfg = _cfg(root)
     who = msg.me()
@@ -129,9 +137,9 @@ def _reply(args, root: Path) -> int:
     to = [{"kind": "seat", "id": parent.seat}] if parent.seat else []
     if args.to:
         to = [msg.parse_to(t) for t in args.to]
-    rec = msg.build(who, to=to, kind=args.kind, body=_body(args), thread=b.thread_of(parent),
-                    item=str(parent.rec.get("item") or ""), project=str(parent.rec.get("project") or ""),
-                    reply_to=parent.id, cfg_data=cfg.data)
+    project = str(parent.rec.get("project") or "")
+    rec = msg.build(who, to=to, kind=args.kind, body=_body(args), **_carried(parent, b, cfg.data),
+                    project=project if msg.SLUG_RE.fullmatch(project) else "", reply_to=parent.id, cfg_data=cfg.data)
     return _post(st, who, rec, cfg, root, args.json)
 
 
@@ -143,8 +151,8 @@ def _ack(args, root: Path) -> int:
     target = _find(b, args.id)
     status = "answered" if args.answered else "open" if args.open else "handled"
     to = [{"kind": "seat", "id": target.seat}] if target.seat else [{"kind": "all"}]
-    rec = msg.build(who, to=to, kind="status", status=status, reply_to=target.id, thread=b.thread_of(target),
-                    cfg_data=cfg.data)
+    rec = msg.build(who, to=to, kind="status", status=status, reply_to=target.id,
+                    thread=_carried(target, b, cfg.data)["thread"], cfg_data=cfg.data)
     return _post(st, who, rec, cfg, root, args.json)
 
 

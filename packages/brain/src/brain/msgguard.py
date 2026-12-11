@@ -68,26 +68,36 @@ def speaks_as_owner(text: str, cfg_data: dict | None = None) -> str:
 SCREENED = ("subject", "thread", "item")   # the clear headers a reader shows as text (wi-brain-msg-header-screen)
 
 
+def owner_why(text: str, cfg_data: dict | None = None) -> str:
+    """:func:`speaks_as_owner` on ``text`` as written, then with a slug's separators read as spaces (so
+    ``ada-approved-the-merge`` speaks like ``Ada approved the merge``): the one form the write (brain.msg.refuse_text)
+    and the read (:func:`screen_text`) both check, so a message the write accepts is never held back at read."""
+    text = str(text or "")
+    for t in (text, re.sub(r"[-_.]+", " ", text)):
+        why = speaks_as_owner(t, cfg_data)
+        if why:
+            return why
+    return ""
+
+
 def screen_text(text: str, cfg_data: dict | None = None) -> str:
-    """Why ``text`` (a header or a body) may not be shown, '' when it may: the guards of the write, the secret scan
-    and the owner's guard, run again at read, since a line may come from a writer other than this engine. A slug's
-    separators read as spaces for the owner's guard, so ``ada-approved-the-merge`` is held back like its subject."""
+    """Why ``text`` (a header or a body, as written: never collapsed first) may not be shown, '' when it may: the
+    guards of the write, the secret scan and the owner's guard (:func:`owner_why`), run again at read, since a line
+    may come from a writer other than this engine."""
     text = str(text or "")
     hits = secretscan.scan_lines(text)
     if hits:
         return f"matches a secret pattern ({hits[0][1]})"
-    for t in (text, re.sub(r"[-_.]+", " ", text)):
-        why = speaks_as_owner(t, cfg_data)
-        if why:
-            return f"{why}, and a message never carries the owner's approval"
-    return ""
+    why = owner_why(text, cfg_data)
+    return f"{why}, and a message never carries the owner's approval" if why else ""
 
 
-def screen_headers(values: dict, cfg_data: dict | None = None) -> tuple[dict, dict[str, str]]:
+def screen_headers(values: dict, cfg_data: dict | None = None, origins=()) -> tuple[dict, dict[str, str]]:
     """(``values`` with each header of :data:`SCREENED` that may not be shown set to None, why each is held back):
     the screen a body gets when it is opened, run on the headers every reader shows without opening it (the
-    SessionStart notice, ``brain msg inbox`` and ``list``, ``read`` and ``thread``, ``brain queue``). A thread
-    derived from a subject held back (its slug) is held back with it."""
+    SessionStart notice, ``brain msg inbox`` and ``list``, ``read`` and ``thread``, ``brain queue``), each as written.
+    A thread that is the slug of a subject held back, its own or one of ``origins`` (the subjects of the messages its
+    thread is read through: brain.msg.Board.chain), is held back with it."""
     out, held = dict(values), {}
     for k in SCREENED:
         v = values.get(k)
@@ -96,8 +106,11 @@ def screen_headers(values: dict, cfg_data: dict | None = None) -> tuple[dict, di
         why = screen_text(str(v), cfg_data)
         if why:
             out[k], held[k] = None, f"its {k} {why}: held back"
-    subject, thread = values.get("subject"), values.get("thread")
-    from .msg import slug
-    if "subject" in held and thread and "thread" not in held and str(thread) == slug(str(subject)):
-        out["thread"], held["thread"] = None, "its thread is its subject's slug, and its subject is held back"
+    thread = values.get("thread")
+    if thread and "thread" not in held:
+        from .msg import slug
+        for s in (values.get("subject"), *origins):
+            if s and str(thread) == slug(str(s)) and screen_text(str(s), cfg_data):
+                out["thread"], held["thread"] = None, "its thread is the slug of a subject held back"
+                break
     return out, held

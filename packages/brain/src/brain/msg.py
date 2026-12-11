@@ -67,7 +67,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import secretscan, stream
-from .msgguard import _owner_names, screen_headers, screen_text, speaks_as_owner
+from .msgguard import _owner_names, owner_why, screen_headers, screen_text
 
 SCHEMA = "brain.msg/v1"
 V = 1
@@ -157,7 +157,7 @@ def refuse_text(subject: str, body: str, cfg_data: dict | None = None) -> None:
         if hits:
             raise MsgError(f"refused: the {where}'s line {hits[0][0]} matches a secret pattern ({hits[0][1]}); "
                            "nothing written")
-        why = speaks_as_owner(text, cfg_data)
+        why = owner_why(text, cfg_data)   # the form the read checks (brain.msgguard.screen_text), slugs included
         if why:
             raise MsgError(f"refused: the {where} {why}; a message never carries the owner's approval (name the ADR "
                            "or the DDR that records it instead); nothing written")
@@ -541,8 +541,8 @@ def build(who: Me, *, to: list[dict], kind: str, subject: str = "", body: str = 
     if kind != "status" and not subject and not reply_to:
         raise MsgError("a message has a subject (a reply takes its parent's)")
     for name, v in (("thread", thread), ("item", item), ("project", project)):
-        if v and not SLUG_RE.fullmatch(v):
-            raise MsgError(f"{name} {v!r}: letters, digits, '.', '_', '-'")
+        if v and not SLUG_RE.fullmatch(v):   # the value not echoed: a reply's comes from another writer's line
+            raise MsgError(f"the {name} is letters, digits, '.', '_', '-' (100 at most)")
     if reply_to and not ID_RE.fullmatch(reply_to):
         raise MsgError(f"reply_to {reply_to!r} is not a message's id")
     if (who.harness or "").lower() in [n.lower() for n in _owner_names(cfg_data)]:
@@ -643,16 +643,25 @@ class Board:
     skipped: int = 0
     refused: list[str] = field(default_factory=list)
 
-    def thread_of(self, m: Message) -> str:
-        seen = set()
-        cur = m
+    def chain(self, m: Message) -> list[Message]:
+        """``m``, then the parents its thread is read through: up to the first that names a thread, else the root."""
+        out, seen, cur = [m], set(), m
         while not cur.rec.get("thread") and cur.rec.get("reply_to") in self.messages and cur.id not in seen:
             seen.add(cur.id)
             cur = self.messages[cur.rec["reply_to"]]
+            out.append(cur)
+        return out
+
+    def thread_of(self, m: Message) -> str:
+        cur = self.chain(m)[-1]
         r = cur.rec
         if r.get("thread") or r.get("item"):
             return str(r.get("thread") or r.get("item"))
         return slug(r["subject"]) if r.get("subject") else str(r.get("reply_to") or cur.id)
+
+    def thread_origins(self, m: Message) -> list[str]:
+        """The subjects of :meth:`chain`: a thread that is the slug of one held back is held back with it."""
+        return [str(c.rec["subject"]) for c in self.chain(m) if c.rec.get("subject")]
 
     def subject_of(self, m: Message) -> str:
         cur, seen = m, set()
@@ -791,7 +800,14 @@ def shown_headers(m: Message, b: Board | None = None, cfg_data: dict | None = No
               "thread": b.thread_of(m) if b else str(m.rec.get("thread") or "")}
     if m.rec.get("item"):
         values["item"] = str(m.rec["item"])
-    return screen_headers(values, cfg_data)
+    return screen_headers(values, cfg_data, b.thread_origins(m) if b else ())
+
+
+def thread_from(m: Message, b: Board) -> str:
+    """The subject in ``m``'s chain whose slug its thread is ('' when none): the inbox cache keeps it, so the
+    owner's queue holds the thread back with that subject (brain.queue)."""
+    thread = b.thread_of(m)
+    return next((s for s in b.thread_origins(m) if slug(s) == thread), "")
 
 
 def header_row(m: Message, b: Board, cfg_data: dict | None = None) -> dict:
@@ -844,7 +860,7 @@ def save_inbox(st: stream.Store, b: Board, root: Path | None, fetch_minutes: int
                       "messages": [{**{k: m.rec[k] for k in ("id", "at", "from", "to", "kind", "subject", "item",
                                                              "project") if k in m.rec},
                                     "subject": b.subject_of(m), "thread": b.thread_of(m), "state": m.state,
-                                    "signature": m.sig}
+                                    "signature": m.sig, **({"thread_from": t} if (t := thread_from(m, b)) else {})}
                                    for m in rows]}
     f = inbox_file()
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -921,9 +937,8 @@ def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:
     waiting.sort(key=lambda x: x[0], reverse=True)
     at, h, how = waiting[0]
     frm = (h.get("from") or {}).get("seat", "?")
-    subj = " ".join(str(h.get("subject") or "").split())
-    shown, held = screen_headers({"subject": subj}, cfg_data)
-    subj = (shown["subject"] or "")[:80]
+    shown, held = screen_headers({"subject": str(h.get("subject") or "")}, cfg_data)   # as written: never collapsed
+    subj = " ".join((shown["subject"] or "").split())[:80]                            # first, only to be shown
     line = (f"Messages: {len(waiting)} open for this session (newest {at} from {frm} to {how}"
             + (f", « {subj} »" if subj else "") + (", its subject held back" if held else "")
             + "): `brain msg inbox` lists them, `brain msg read ID` opens one. "
