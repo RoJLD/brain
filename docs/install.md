@@ -271,8 +271,9 @@ of a repo whose checkout is absent ([packages/brain/docs/partial-machine.md](../
 
 Anthropic's installer puts `claude` in `~/.local/bin`; then the steps of the Windows section 4, with `~/my-brain`. On a
 machine you reach from the Claude desktop app over SSH, the app keeps its own CLI under
-`~/.claude/remote/ccd-cli/<version>`, off the PATH: the installer takes the newest there when no `claude` is on the
-PATH (`-Claude <path>` names another). Its login, like `gh auth login` and git's credentials, is yours to do on the machine. The hooks run under bash and find
+`~/.claude/remote/ccd-cli/<version>`, off the PATH (`<version>` alone or with its build's id, `2.1.345-0cb6427fc088`,
+the program itself or a folder holding `claude`): the installer takes the newest version there that you can run when
+no `claude` is on the PATH, and its `cli` line names it (`-Claude <path>` names another). Its login, like `gh auth login` and git's credentials, is yours to do on the machine. The hooks run under bash and find
 the engine in `~/.brain/venv/bin/python`.
 
 ### 5. The schedules: the alerts pass on a machine that stays on

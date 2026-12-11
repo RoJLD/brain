@@ -324,11 +324,24 @@ claude=''
 if have claude; then claude=$(command -v claude)
 elif [ -x "$local_bin/claude" ]; then claude="$local_bin/claude"
 else
+    # the desktop app's remote CLI: ~/.claude/remote/ccd-cli/<version>, the program itself or a folder holding claude,
+    # named by the version alone (2.1.30) or with the build's hex id (2.1.345-0cb6427fc088); the newest version by
+    # number (the newer file between two builds of one), never a name that is no version nor a file this user cannot run
     _best=''
-    for _f in "$home"/.claude/remote/ccd-cli/*/claude; do
-        [ -x "$_f" ] || continue
-        _v=${_f%/claude}; _v=${_v##*/}
-        if [ -z "$_best" ] || newer "$_v" "$_best"; then _best=$_v; claude=$_f; fi
+    for _e in "$home"/.claude/remote/ccd-cli/*; do
+        _n=${_e##*/}; _n=${_n#v}
+        case $_n in *-*)
+            _h=${_n#*-}; _n=${_n%%-*}
+            case $_h in ''|*[!0-9a-fA-F]*) continue ;; esac
+            [ ${#_h} -ge 6 ] && [ ${#_h} -le 64 ] || continue ;;
+        esac
+        # 1 to 4 numbers of 9 digits at most, as install.ps1 reads them
+        case $_n in ''|.*|*.|*..*|*[!0-9.]*|*.*.*.*.*|*[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*) continue ;; esac
+        if [ -d "$_e" ]; then _f=$_e/claude; else _f=$_e; fi
+        [ -f "$_f" ] && [ -x "$_f" ] || continue
+        if [ -z "$_best" ] || newer "$_n" "$_best" || { ! newer "$_best" "$_n" && [ "$_f" -nt "$claude" ]; }; then
+            _best=$_n; claude=$_f
+        fi
     done
 fi
 claude_flag=''

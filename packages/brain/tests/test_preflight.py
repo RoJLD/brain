@@ -441,9 +441,45 @@ def test_the_newest_remote_claude_is_taken(machine):
     remote = machine.home / ".claude" / "remote" / "ccd-cli"
     machine.stub("claude", where=remote / "2.9.0")
     newest = machine.stub("claude", where=remote / "2.10.0")
-    machine.stub("claude", where=remote / "2.10")
+    same = machine.stub("claude", where=remote / "2.10")         # the same version as 2.10.0: the newer file wins
+    os.utime(same, (1_900_000_000, 1_900_000_000))
+    os.utime(newest, (2_000_000_000, 2_000_000_000))
     assert f"ok       claude {newest}" in machine.run().stdout
 
+
+
+@needs_posix
+def test_the_apps_own_remote_names_are_read_the_newest_runnable_first(machine):
+    """svc-03, 2026-12-11 (wi-brain-installer-claude-cli-desktop): the app names each copy <version>-<build hex id>, the
+    program itself, not a folder holding claude."""
+    machine.complete()
+    (machine.bin / "claude").unlink()
+    remote = machine.home / ".claude" / "remote" / "ccd-cli"
+    machine.stub("2.1.335-4bf1cf401f44", where=remote)
+    newest = machine.stub("2.1.345-0cb6427fc088", where=remote)
+    os.utime(newest, (2_000_000_000, 2_000_000_000))
+    older_build = machine.stub("2.1.345-1cb6427fc088", where=remote)   # the same version: the newer file wins
+    os.utime(older_build, (1_900_000_000, 1_900_000_000))
+    machine.stub("2.1.346-5cb6427fc088", where=remote).chmod(0o644)    # one this user cannot run is never taken
+    machine.stub("claude", where=remote / "2.1.347").chmod(0o644)
+    (remote / "2.1.348-6cb6427fc088").mkdir()                          # an empty version folder is skipped
+    machine.stub("2.1.349-partial", where=remote)                      # a suffix that is no hex build id
+    machine.stub("2.1.350-abc", where=remote)                          # one too short to be a build id
+    machine.stub("2.1.351.1.2", where=remote)                          # five numbers: no version for install.ps1
+    machine.stub("12345678901", where=remote)                          # a number install.ps1 cannot hold
+    out = machine.run().stdout
+    assert f"ok       claude {newest}" in out
+    assert f"install.ps1 -Claude {newest}" in out
+
+
+@needs_posix
+def test_no_runnable_remote_claude_is_reported_missing(machine):
+    machine.complete()
+    (machine.bin / "claude").unlink()
+    remote = machine.home / ".claude" / "remote" / "ccd-cli"
+    machine.stub("2.1.345-0cb6427fc088", where=remote).chmod(0o644)
+    (remote / "2.1.346").mkdir()
+    assert "missing  claude (optional)" in machine.run().stdout
 
 @needs_posix
 def test_the_login_file_is_the_one_bash_reads(machine):
