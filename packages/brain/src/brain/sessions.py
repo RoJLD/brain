@@ -757,12 +757,18 @@ def report_lines(rep: dict, indent: str = "    ") -> list[str]:
         out.append(f"{indent}waits on: {rep['waits_on']}")
     if rep.get("next"):
         out.append(f"{indent}next: {rep['next']}")
-    if rep.get("unacked"):
-        more = len(rep["unacked"]) - 3
-        out.append(f"{indent}unacked: " + "; ".join(rep["unacked"][:3]) + (f"; and {more} more" if more > 0 else ""))
+    out += _unacked_lines(rep.get("unacked") or [], indent)
     if rep.get("recap"):
         out.append(f"{indent}recap ({str(rep.get('at') or '')[:16].replace('T', ' ')} UTC): {rep['recap']}")
     return out
+
+
+def _unacked_lines(unacked: list[str], indent: str) -> list[str]:
+    """'unacked: <the first three>; and N more' (brain.acks), [] without one."""
+    if not unacked:
+        return []
+    more = len(unacked) - 3
+    return [f"{indent}unacked: " + "; ".join(unacked[:3]) + (f"; and {more} more" if more > 0 else "")]
 
 
 def _has_live(tree: Tree, key: str, seen: set[str] | None = None) -> bool:

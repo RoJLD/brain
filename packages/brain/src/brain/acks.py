@@ -6,11 +6,13 @@ needs to be read carries an id and asks for an ack, and the Brain watches the id
 ``m-``, holds a digit, at most 48 characters; ``id``, ``id:``, ``msg`` and ``msg:`` before it mark the request) and
 asks to « reply ack m-coord-2215 ». Its reader opens its next message to the sender with ``ack m-coord-2215`` (``ack``,
 ``acks``, ``acked``, ``ack:``; several ids after one ``ack``, separated by commas or « and »), before the work it asks
-for. An ack opens a line or a clause (after ``.``, ``;``, ``:``, ``!`` or ``?``): « reply ack m-x », « please ack
-m-x », « no ack m-x yet » are no acks. An id named without its keyword is neither a request nor an ack; an id a message
-both acks and names after ``id`` is acked, not asked. An ``ack-in`` line clears an id only when it comes from the
-session the id was sent to, where both are the app's ``local_`` ids (a reminder relayed by a third session clears
-nothing); a bridge's or a name's recipient cannot be matched, so any ack counts for it.
+for. An ack opens the message or stands alone on its line (a list or quote marker, markdown around it): « Reminder:
+ack m-x », « reply ack m-x », « no ack m-x yet » are no acks. An id named without its keyword is neither a request nor
+an ack; an id a message both asks and acks is what its first occurrence makes it. An ``ack-in`` line clears an id only
+when it comes from the session the id was sent to, where both are the app's ``local_`` ids (a reminder relayed by a
+third session clears nothing), and never from the sender itself; a bridge's or a name's recipient cannot be matched,
+so any other ack counts for it. The first session that asks an id keeps it: a reply that quotes « id: m-x » takes
+nothing over.
 
 **The ledger**, ``<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`` (``schemas/ack.schema.json``, ``v`` 1), metadata only,
 never a message's text:
@@ -54,13 +56,17 @@ DELIVERY = ("delivered", "queued", "undelivered", "accepted", "failed", "unknown
 NOT_DELIVERED = ("undelivered", "failed")
 DONE_PREFIX = "ack-"           # brain queue done ack-<id> (brain.queue)
 
-_ID = r"m-[a-z0-9]+(?:[-.][a-z0-9]+){0,5}"
+_ID = r"m-[a-z0-9]+(?:[-.][a-z0-9]+)*"   # its length bounded after the match (ID_MAX)
 _EDGE_L, _EDGE_R = r"(?<![\w-])", r"(?![\w-])"
 ID_RE = re.compile(_EDGE_L + "(" + _ID + ")" + _EDGE_R, re.I)
 _REQUEST_RE = re.compile(_EDGE_L + r"(?:id|msg)\s*[:=#]?\s*(" + _ID + ")" + _EDGE_R, re.I)
-# an ack opens a line or a clause (after . ; : ! ?), a list marker allowed: never « reply ack », « no ack », « for ack »
-_ACK_RE = re.compile(r"(?:^|(?<=[.;:!?]))[ \t]*(?:[-*>][ \t]+)?ack(?:s|ed)?[ \t]*:?[ \t]*(" + _ID
-                     + r"(?:[ \t]*(?:,|&|\band\b)[ \t]*" + _ID + r")*)" + _EDGE_R, re.I | re.M)
+_WRAP = r"[`*_]*"   # markdown around an ack: `ack m-x`, **ack m-x**
+# an ack at a line's start (a list or quote marker allowed); :func:`acks_in` keeps it when it opens the message or
+# stands alone on its line: never « Reminder: ack m-x », « reply ack m-x », « no ack m-x yet »
+_ACK_RE = re.compile(r"^[ \t]*(?:[-*>][ \t]+)?" + _WRAP + r"ack(?:s|ed)?" + _WRAP + r"[ \t]*:?[ \t]*" + _WRAP + "("
+                     + _ID + r"(?:[ \t]*(?:,|&|\band\b)[ \t]*" + _ID + r")*)" + _WRAP + _EDGE_R + r"([^\n]*)$",
+                     re.I | re.M)
+_ALONE = " \t.!;,`*_)"   # what may follow an ack alone on its line
 _DELIVERY_RE = re.compile(r"\(delivery:\s*([a-z_]+)\s*;\s*message_id:\s*([0-9A-Za-z-]{1,64})\)")
 PEER_HEAD = "Another Claude session sent a message"   # how the app opens a message from a session (Claude Code 2.1)
 _PEER_RE = re.compile(r'<cross-session-message\b[^>]*?\bfrom="([^"]{1,200})"[^>]*>(.*?)</cross-session-message>', re.S)
@@ -77,21 +83,36 @@ def _uniq(ids) -> list[str]:
     return list(dict.fromkeys(i for i in ids if i))[:MAX_IDS]
 
 
+def _parse(text: str) -> tuple[list[str], list[str]]:
+    """(the ids ``text`` asks, the ids it acks). An ack is ``ack m-..., m-...`` that opens the message or stands alone
+    on its line (a list or quote marker and markdown around it allowed); a request is an id after ``id`` or ``msg``.
+    An id that is both is what its first occurrence makes it: « id: m-x ... reply: ack m-x » asks m-x, « ack m-x (your
+    id: m-x) » acks it."""
+    text = text or ""
+    first: dict[str, tuple[int, str]] = {}
+    head = len(text) - len(text.lstrip())
+    for m in _ACK_RE.finditer(text):
+        if m.start() > head and m.group(2).strip(_ALONE):
+            continue   # inside a line that says more: a relay, a reminder, a denial
+        for t in ID_RE.finditer(m.group(1)):
+            first.setdefault(_valid(t.group(1)), (m.start(1) + t.start(1), "ack"))
+    for m in _REQUEST_RE.finditer(text):
+        i = _valid(m.group(1))
+        if i and (i not in first or m.start(1) < first[i][0]):
+            first[i] = (m.start(1), "ask")
+    order = sorted((pos, i, kind) for i, (pos, kind) in first.items() if i)
+    return (_uniq(i for _, i, k in order if k == "ask"), _uniq(i for _, i, k in order if k == "ack"))
+
+
 def acks_in(text: str) -> list[str]:
-    """The ids ``text`` acks: ``ack m-..., m-...`` where the keyword opens a line or a clause (after ``.``, ``;``,
-    ``:``, ``!`` or ``?``; a list marker allowed), never in the middle of one: « reply ack m-x », « please ack m-x »,
-    « no ack m-x yet » or « waiting for ack m-x » relay or deny an ack, they are none."""
-    out = []
-    for m in _ACK_RE.finditer(text or ""):
-        out += [_valid(t) for t in ID_RE.findall(m.group(1))]
-    return _uniq(out)
+    """The ids ``text`` acks (:func:`_parse`): « Reminder: ack m-x », « reply ack m-x », « no ack m-x yet » ack
+    nothing."""
+    return _parse(text)[1]
 
 
 def requests(text: str) -> list[str]:
-    """The ids ``text`` asks acks for (``id: m-...``), in order, once each, minus those it acks: a reply that quotes
-    « your id: m-x » next to its ack acks m-x and asks nothing."""
-    acked = set(acks_in(text))
-    return [i for i in _uniq(_valid(m.group(1)) for m in _REQUEST_RE.finditer(text or "")) if i not in acked]
+    """The ids ``text`` asks acks for (``id: m-...``, :func:`_parse`), in order, once each."""
+    return _parse(text)[0]
 
 
 # --- the hooks' side ---
@@ -140,26 +161,36 @@ def sent_line(payload: dict, at: str = "") -> dict | None:
     return line
 
 
+def _from_origin(rec: dict) -> list[tuple[str, str]]:
+    """(sender, text) of the app's ``origin`` when its ``kind`` is peer: its ``body``, or each of its ``members``."""
+    origin = rec.get("origin") if isinstance(rec.get("origin"), dict) else {}
+    if origin.get("kind") != "peer":
+        return []
+    members = origin.get("members") if isinstance(origin.get("members"), list) else None
+    bodies = [m.get("body") for m in members if isinstance(m, dict)] if members else [origin.get("body")]
+    return [(str(origin.get("from") or ""), b) for b in bodies if isinstance(b, str)]
+
+
+def _text_of(rec: dict) -> str:
+    message = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+    content = message.get("content")
+    if isinstance(content, list):
+        return "\n".join(b["text"] for b in content
+                         if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
+    return content if isinstance(content, str) else ""
+
+
 def peer_messages(rec: dict) -> list[tuple[str, str]]:
     """(sender, text) of each message from another session a transcript record carries: the app's ``origin``
     (``kind`` peer: its ``body``, or each of its ``members``), else the ``<cross-session-message>`` elements of a
     user record's text, when the app injected it (``isMeta``) or it opens as the app opens one (:data:`PEER_HEAD`)."""
     if rec.get("type") != "user":
         return []
-    origin = rec.get("origin") if isinstance(rec.get("origin"), dict) else {}
-    if origin.get("kind") == "peer":
-        frm = str(origin.get("from") or "")
-        members = origin.get("members") if isinstance(origin.get("members"), list) else None
-        bodies = [m.get("body") for m in members if isinstance(m, dict)] if members else [origin.get("body")]
-        found = [(frm, b) for b in bodies if isinstance(b, str)]
-        if found:
-            return found
-    message = rec.get("message") if isinstance(rec.get("message"), dict) else {}
-    content = message.get("content")
-    if isinstance(content, list):
-        content = "\n".join(b["text"] for b in content
-                            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
-    if not isinstance(content, str) or "<cross-session-message" not in content:
+    found = _from_origin(rec)
+    if found:
+        return found
+    content = _text_of(rec)
+    if "<cross-session-message" not in content:
         return []
     if not rec.get("isMeta") and not content.lstrip().startswith(PEER_HEAD):
         return []   # the owner's own prompt that quotes such an element is no message from a session
@@ -278,6 +309,15 @@ def done_stamps(folder: Path | None = None) -> dict[str, str]:
     return out
 
 
+def _same_sender(a: dict, b: dict) -> bool:
+    """Whether two sent lines come from one session (its transcript id, else its app id): a reply that quotes
+    « id: m-x » never takes m-x over from the session that asked it."""
+    for k in ("session", "host_id"):
+        if a.get(k) and b.get(k):
+            return a.get(k) == b.get(k)
+    return True
+
+
 def from_recipient(to: str, frm: str) -> bool:
     """Whether an ack from ``frm`` answers a message sent to ``to``: the same app id when both are the app's
     (``local_...``); any sender when either is not (a bridge's id, a name: nothing to match them by)."""
@@ -286,46 +326,60 @@ def from_recipient(to: str, frm: str) -> bool:
     return True
 
 
+def _index(lines: list[dict]) -> tuple[dict[str, dict], dict[str, list[tuple[str, str]]]]:
+    """({id: its last sent line, the first sender's}, {id: [(time, from) of each ack-in line]})."""
+    last: dict[str, dict] = {}
+    acked: dict[str, list[tuple[str, str]]] = {}
+    for r in lines:
+        kind = r.get("kind")
+        for i in (x for x in r.get("ids") or [] if isinstance(x, str)):
+            if kind == "sent" and (i not in last or _same_sender(last[i], r)):   # the first sender keeps its id
+                last[i] = r
+            elif kind == "ack-in":
+                acked.setdefault(i, []).append((str(r.get("at") or ""), str(r.get("from") or "")))
+    return last, acked
+
+
+def _cleared(i: str, r: dict, acked: list[tuple[str, str]], done: dict) -> bool:
+    """Whether the id ``i`` of the sent line ``r`` got an ack since, from its recipient and not its sender, or a
+    ``brain queue done`` stamp since."""
+    sent_at, host, to = str(r.get("at")), str(r.get("host_id") or ""), str(r.get("to") or "")
+    if str(done.get(DONE_PREFIX + i) or "") >= sent_at:
+        return True
+    return any(at >= sent_at and frm != host and from_recipient(to, frm) for at, frm in acked)
+
+
+def _why(r: dict, age: int, delay: int) -> str:
+    """'not delivered' at once, 'unacked' past the delay, '' before it."""
+    if (r.get("delivery") or "unknown") in NOT_DELIVERED:
+        return "not delivered"
+    return "unacked" if age >= delay else ""
+
+
 def unacked(lines: list[dict] | None = None, *, now: datetime | None = None, delay: int | None = None,
             days: int = DAYS, done: dict[str, str] | None = None, session: str = "") -> list[dict]:
     """The ids sent and not acked: [{id, to, at, delivery, why (unacked or not delivered), minutes, session, host_id,
     cwd}], the oldest first. An id counts from its last ``sent`` line within ``days``: acked by an ``ack-in`` line
-    at or after it from its recipient (:func:`from_recipient`); cleared by a ``brain queue done ack-<id>`` stamp at or after it (``done``: ref -> time, default
-    :func:`done_stamps`); ``session``: only the ids that transcript id sent."""
+    at or after it from its recipient (:func:`from_recipient`), never from its sender; the first session that sent an
+    id keeps it (:func:`_same_sender`); cleared by a ``brain queue done ack-<id>`` stamp at or after it (``done``: ref
+    -> time, default :func:`done_stamps`); ``session``: only the ids that transcript id sent."""
     now = now or datetime.now(timezone.utc)
     delay = minutes() if delay is None else delay
-    lines = read() if lines is None else lines
     done = done_stamps() if done is None else done
+    last, acked = _index(read() if lines is None else lines)
     since = now - timedelta(days=days)
-    last: dict[str, dict] = {}
-    acked: dict[str, list[tuple[str, str]]] = {}
-    for r in lines:
-        for i in r.get("ids") or []:
-            if not isinstance(i, str):
-                continue
-            if r.get("kind") == "sent":
-                last[i] = r
-            elif r.get("kind") == "ack-in":
-                acked.setdefault(i, []).append((str(r.get("at") or ""), str(r.get("from") or "")))
     out = []
     for i, r in last.items():
         at = _ts(r.get("at") or "")
-        if at is None or at < since or (session and r.get("session") != session):
-            continue
-        sent_at = str(r.get("at"))
-        if any(at_ >= sent_at and from_recipient(r.get("to") or "", frm) for at_, frm in acked.get(i, ())) \
-                or done.get(DONE_PREFIX + i, "") >= sent_at:
+        if at is None or at < since or (session and r.get("session") != session) or _cleared(i, r, acked.get(i, []),
+                                                                                              done):
             continue
         age = int((now - at).total_seconds() // 60)
-        state = r.get("delivery") or "unknown"
-        if state in NOT_DELIVERED:
-            why = "not delivered"
-        elif age >= delay:
-            why = "unacked"
-        else:
-            continue
-        out.append({"id": i, "to": r.get("to") or "", "at": sent_at, "delivery": state, "why": why, "minutes": age,
-                    **{k: r.get(k) or "" for k in ("session", "host_id", "cwd")}})
+        why = _why(r, age, delay)
+        if why:
+            out.append({"id": i, "to": str(r.get("to") or ""), "at": str(r.get("at")), "minutes": age, "why": why,
+                        "delivery": r.get("delivery") or "unknown",
+                        **{k: str(r.get(k) or "") for k in ("session", "host_id", "cwd")}})
     return sorted(out, key=lambda e: e["at"])
 
 

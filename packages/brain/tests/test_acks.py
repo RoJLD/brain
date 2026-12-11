@@ -44,19 +44,26 @@ def _ack(i: str, at: datetime) -> dict:
 @pytest.mark.parametrize("text, asked, acked", [
     ("id: m-coord-2215 (reply ack m-coord-2215)", ["m-coord-2215"], []),  # a request that quotes its own ack
     ("ack m-coord-2215, starting", [], ["m-coord-2215"]),
-    ("Acks m-a-1, m-b-2 and m-c-3; ACKED: m-d-4", [], ["m-a-1", "m-b-2", "m-c-3", "m-d-4"]),
-    ("msg M-Lot1-0100. Then: ack m-lot1-0099", ["m-lot1-0100"], ["m-lot1-0099"]),   # lower case, both sides
-    ("From lot 2: acks m-a-1.\n- ack m-b-2\n> ack m-c-3", [], ["m-a-1", "m-b-2", "m-c-3"]),   # clause, list, quote
+    ("Acks m-a-1, m-b-2 and m-c-3\nACKED: m-d-4", [], ["m-a-1", "m-b-2", "m-c-3", "m-d-4"]),   # opens, then alone
+    ("ACK M-Lot1-0099. Next: msg M-Lot1-0100", ["m-lot1-0100"], ["m-lot1-0099"]),   # lower case, both sides
+    ("Done.\n- ack m-b-2\n> `ack m-c-3`\n**acks: m-d-4**", [], ["m-b-2", "m-c-3", "m-d-4"]),   # markers, markdown
+    ("`ack m-coord-7` - done", [], ["m-coord-7"]),                         # markdown at the message's start
     ("wi-brain-msg-ack-watch, msg-id and m-abc carry no id", [], []),     # no m- token, or one without a digit
     ("m-coord-2215 named alone, nothing asked", [], []),                 # an id without its keyword
     ("ack m-" + "a" * 50 + "1", [], []),                                  # past 48 characters
+    ("id: m-coord-wave3-lot2-pr7-run2-try3-x9", ["m-coord-wave3-lot2-pr7-run2-try3-x9"], []),   # many segments
     ("acknowledge m-x-1", [], []),                                        # only ack, acks, acked
-    # a relay, a reminder, a denial: the keyword inside a clause acks nothing (review round 1)
+    # a relay, a reminder, a denial: an ack inside a line that says more acks nothing (review rounds 1 and 2)
     ("Coordinator wants it: reply ack m-coord-1", [], []),
     ("Still waiting: please ack m-coord-5", [], []),
+    ("Reminder: ack m-w-1 please", [], []),
+    ("Hi.\nStill waiting? Ack m-coord-8 please.", [], []),
     ("no ack m-a-1 yet; I have not acked m-a-1, waiting for ack m-a-1", [], []),
-    # a reply that quotes « your id: m-x » next to its ack acks it and asks nothing (review round 1)
+    # an id both asked and acked is what its first occurrence makes it (review rounds 1 and 2)
     ("ack m-coord-1 (your id: m-coord-1), starting", [], ["m-coord-1"]),
+    ("Please review PR #3. id: m-coord-1. Reply: ack m-coord-1", ["m-coord-1"], []),
+    ("id: m-coord-3\nack m-coord-3", ["m-coord-3"], []),
+    ("Task X. id: m-coord-7. Ack m-coord-7 when read.", ["m-coord-7"], []),
 ])
 def test_the_convention(text, asked, acked):
     assert acks.requests(text) == asked
@@ -166,6 +173,28 @@ def test_an_ack_counts_from_the_recipient_only_when_both_are_app_ids():
         assert acks.unacked([{**_sent("m-a-1", T0), "to": to}, third], now=later, delay=30, done={}) == []
     assert acks.from_recipient("local_x", "local_x") and not acks.from_recipient("local_x", "local_y")
     assert acks.from_recipient("local_x", "bridge:session_demo") and acks.from_recipient("name", "local_y")
+
+
+def test_the_first_sender_keeps_its_id_and_its_own_ack_never_counts():
+    """Review round 2: a reply that quotes « id: m-x » takes nothing over; the sender's own reminder that reaches
+    this machine as a peer message clears nothing, even to a name."""
+    later = T0 + timedelta(hours=1)
+    mine = {**_sent("m-a-1", T0), "host_id": "local_me", "to": "Lot 1 (demo)"}
+    quote = {**_sent("m-a-1", T0 + timedelta(minutes=10), session="s-2"), "host_id": "local_w"}
+    [row] = acks.unacked([mine, quote], now=later, delay=30, done={})
+    assert (row["session"], row["at"]) == ("s-1", "2026-12-11T01:00:00Z")
+    resend = _sent("m-a-1", T0 + timedelta(minutes=20))   # the same session sends it again: it counts from there
+    assert acks.unacked([mine, resend], now=later, delay=30, done={})[0]["at"] == "2026-12-11T01:20:00Z"
+    own = {**_ack("m-a-1", T0 + timedelta(minutes=5)), "from": "local_me"}
+    assert len(acks.unacked([mine, own], now=later, delay=30, done={})) == 1
+    other = {**own, "from": "bridge:session_demo"}
+    assert acks.unacked([mine, other], now=later, delay=30, done={}) == []
+
+
+def test_a_malformed_ledger_line_never_costs_the_queue(brain_home):
+    acks.write([{**_sent("m-a-1", T0), "to": 5, "session": None}, _ack("m-a-1", T0 + timedelta(minutes=5))])
+    rows = queue.unacked(days=10000)
+    assert isinstance(rows, list)
 
 
 def test_an_unreadable_ledger_file_is_logged_not_silent(brain_home):

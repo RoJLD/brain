@@ -565,10 +565,10 @@ def scan(days: int = DAYS, today: date | None = None, projects_dir: Path | None 
 def unacked(days: int = DAYS, stamps: dict | None = None) -> list[dict]:
     """The messages sent to other sessions with no ack back (brain.acks, wi-brain-msg-ack-watch): an id past
     config.json ``coordination.ack_minutes``, or not delivered, within the last ``days``; [] when the ledger cannot be
-    read."""
+    read (logged: the queue goes on)."""
     try:
         return acks.unacked(days=days, done=done_stamps() if stamps is None else stamps)
-    except (OSError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - a malformed ledger line never costs the owner their queue; logged
         from .capture import _log_error
         _log_error("queue unacked", exc)
         return []

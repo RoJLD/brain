@@ -202,9 +202,11 @@ never « read ». `brain.acks` (wi-brain-msg-ack-watch) watches the ones that ne
 - **The convention.** A message that needs an ack carries `id: m-<sender>-<n>` (`m-coord-2215`: a token that starts
   `m-` and holds a digit, at most 48 characters) and asks to « reply ack m-coord-2215 ». Its reader opens its next
   message to the sender with `ack m-coord-2215` (`acks m-a, m-b` for several), before the work it asks for. Only
-  `id`/`msg` before a token asks; `ack` acks only where it opens a line or a clause (after `.`, `;`, `:`, `!` or `?`),
-  so « reply ack m-x », « please ack m-x » or « no ack m-x yet » ack nothing. An id a message both acks and names
-  after `id` (« ack m-x, your id: m-x ») is acked, not asked.
+  `id`/`msg` before a token asks; `ack` acks only where it opens the message or stands alone on its line (a list or
+  quote marker and markdown around it allowed), so « Reminder: ack m-x », « reply ack m-x » or « no ack m-x yet » ack
+  nothing. An id a message both asks and acks is what its first occurrence makes it: « id: m-x … reply: ack m-x »
+  asks, « ack m-x (your id: m-x) » acks. The first session that asks an id keeps it: a reply quoting « id: m-x »
+  takes nothing over.
 - **The hooks.** The PostToolUse hook on SendMessage writes one `sent` line per message to
   `<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`: the ids it asks, the acks it sends, its recipient, the app's delivery
   (`delivered`, `queued`, `undelivered`; `accepted` over a bridge; `failed`; `unknown` without a result) and message
@@ -216,8 +218,8 @@ never « read ». `brain.acks` (wi-brain-msg-ack-watch) watches the ones that ne
   sender's folder (`ack-<id>`, its recipient, its delivery, its age; the ids of folders outside every registered
   project under `brain queue --all`), and the sender's end-of-turn report (`brain sessions tree`) names its own
   (`unacked`). An ack counts only from the session the id was sent to when both are the app's `local_` ids (a
-  reminder relayed by a third session clears nothing; a successor's ack neither: `brain queue done`); over a bridge
-  or to a name, any ack counts. Sent again, an id counts from its new send. `brain queue done ack-<id>` clears one
+  reminder relayed by a third session clears nothing; a successor's ack neither: `brain queue done`), never from the
+  sender itself; over a bridge or to a name, any other ack counts. Sent again, an id counts from its new send. `brain queue done ack-<id>` clears one
   read another way (a reply without the ack). A ledger file that cannot be read is named in `ledger/errors.log`.
 - **Its bounds.** The ledger is the machine's: an ack reaches the sender's session, so both lines of an id are
   written on the sender's machine. A session that does not run the Brain's hooks writes nothing; an ack a session
