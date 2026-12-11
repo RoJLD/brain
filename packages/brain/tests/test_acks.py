@@ -48,6 +48,7 @@ def _ack(i: str, at: datetime) -> dict:
     ("ACK M-Lot1-0099. Next: msg M-Lot1-0100", ["m-lot1-0100"], ["m-lot1-0099"]),   # lower case, both sides
     ("Done.\n- ack m-b-2\n> `ack m-c-3`\n**acks: m-d-4**", [], ["m-b-2", "m-c-3", "m-d-4"]),   # markers, markdown
     ("`ack m-coord-7` - done", [], ["m-coord-7"]),                         # markdown at the message's start
+    ("Done.\n**Ack:** m-x1\n1. ack m-a1\nack — m-b1", [], ["m-x1", "m-a1", "m-b1"]),   # bold colon, numbers, dash
     ("wi-brain-msg-ack-watch, msg-id and m-abc carry no id", [], []),     # no m- token, or one without a digit
     ("m-coord-2215 named alone, nothing asked", [], []),                 # an id without its keyword
     ("ack m-" + "a" * 50 + "1", [], []),                                  # past 48 characters
@@ -68,6 +69,15 @@ def _ack(i: str, at: datetime) -> dict:
 def test_the_convention(text, asked, acked):
     assert acks.requests(text) == asked
     assert acks.acks_in(text) == acked
+
+
+def test_a_long_run_of_spaces_parses_at_once():
+    """Review round 3: a hook never stalls on a message of 20 000 spaces after « ack » or « id »."""
+    import time
+    t = time.perf_counter()
+    for text in ("ack" + " " * 20000, "id" + " " * 20000 + "x", "\n".join(["ack m-x-1 " + " " * 5000] * 4)):
+        acks._parse(text)
+    assert time.perf_counter() - t < 1.0
 
 
 def test_ids_are_kept_once_and_bounded():
@@ -175,14 +185,21 @@ def test_an_ack_counts_from_the_recipient_only_when_both_are_app_ids():
     assert acks.from_recipient("local_x", "bridge:session_demo") and acks.from_recipient("name", "local_y")
 
 
-def test_the_first_sender_keeps_its_id_and_its_own_ack_never_counts():
-    """Review round 2: a reply that quotes « id: m-x » takes nothing over; the sender's own reminder that reaches
+def test_each_sender_is_watched_a_quote_is_not_and_its_own_ack_never_counts():
+    """Review rounds 2 and 3: a reply that quotes « id: m-x » of a message sent to it asks nothing and takes nothing
+    over; an id another session reuses is watched for it too, never hidden; the sender's own reminder that reaches
     this machine as a peer message clears nothing, even to a name."""
     later = T0 + timedelta(hours=1)
-    mine = {**_sent("m-a-1", T0), "host_id": "local_me", "to": "Lot 1 (demo)"}
-    quote = {**_sent("m-a-1", T0 + timedelta(minutes=10), session="s-2"), "host_id": "local_w"}
-    [row] = acks.unacked([mine, quote], now=later, delay=30, done={})
+    to_w = {**_sent("m-a-1", T0), "host_id": "local_me", "to": "local_w"}
+    quote = {**_sent("m-a-1", T0 + timedelta(minutes=10), session="s-2"), "host_id": "local_w", "to": "local_me"}
+    [row] = acks.unacked([to_w, quote], now=later, delay=30, done={})
     assert (row["session"], row["at"]) == ("s-1", "2026-12-11T01:00:00Z")
+    reuse = {**_sent("m-a-1", T0 + timedelta(minutes=40), "undelivered", session="s-3"), "host_id": "local_z",
+             "to": "local_q"}
+    got = acks.unacked([to_w, _ack("m-a-1", T0 + timedelta(minutes=5)) | {"from": "local_w"}, reuse], now=later,
+                       delay=30, done={})
+    assert [(r["session"], r["why"]) for r in got] == [("s-3", "not delivered")]   # the first acked, the reuse not
+    mine = {**to_w, "to": "Lot 1 (demo)"}
     resend = _sent("m-a-1", T0 + timedelta(minutes=20))   # the same session sends it again: it counts from there
     assert acks.unacked([mine, resend], now=later, delay=30, done={})[0]["at"] == "2026-12-11T01:20:00Z"
     own = {**_ack("m-a-1", T0 + timedelta(minutes=5)), "from": "local_me"}

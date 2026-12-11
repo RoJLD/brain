@@ -11,8 +11,8 @@ ack m-x », « reply ack m-x », « no ack m-x yet » are no acks. An id named w
 an ack; an id a message both asks and acks is what its first occurrence makes it. An ``ack-in`` line clears an id only
 when it comes from the session the id was sent to, where both are the app's ``local_`` ids (a reminder relayed by a
 third session clears nothing), and never from the sender itself; a bridge's or a name's recipient cannot be matched,
-so any other ack counts for it. The first session that asks an id keeps it: a reply that quotes « id: m-x » takes
-nothing over.
+so any other ack counts for it. Each session that asks an id is watched on its own (an id reused by another session
+is never hidden); a reply that quotes « id: m-x » of a message sent to it asks nothing.
 
 **The ledger**, ``<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`` (``schemas/ack.schema.json``, ``v`` 1), metadata only,
 never a message's text:
@@ -39,7 +39,6 @@ machine's: an ack reaches the sender's session, on the sender's machine, so both
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -59,13 +58,14 @@ DONE_PREFIX = "ack-"           # brain queue done ack-<id> (brain.queue)
 _ID = r"m-[a-z0-9]+(?:[-.][a-z0-9]+)*"   # its length bounded after the match (ID_MAX)
 _EDGE_L, _EDGE_R = r"(?<![\w-])", r"(?![\w-])"
 ID_RE = re.compile(_EDGE_L + "(" + _ID + ")" + _EDGE_R, re.I)
-_REQUEST_RE = re.compile(_EDGE_L + r"(?:id|msg)\s*[:=#]?\s*(" + _ID + ")" + _EDGE_R, re.I)
-_WRAP = r"[`*_]*"   # markdown around an ack: `ack m-x`, **ack m-x**
+_SP = r"[ \t]{0,8}"   # bounded: a long run of spaces never backtracks for long in a hook
+_REQUEST_RE = re.compile(_EDGE_L + r"(?:id|msg)" + _SP + r"[:=#]?" + _SP + "(" + _ID + ")" + _EDGE_R, re.I)
+_WRAP = r"[`*_]{0,3}"   # markdown around an ack: `ack m-x`, **ack m-x**, **Ack:** m-x
 # an ack at a line's start (a list or quote marker allowed); :func:`acks_in` keeps it when it opens the message or
 # stands alone on its line: never « Reminder: ack m-x », « reply ack m-x », « no ack m-x yet »
-_ACK_RE = re.compile(r"^[ \t]*(?:[-*>][ \t]+)?" + _WRAP + r"ack(?:s|ed)?" + _WRAP + r"[ \t]*:?[ \t]*" + _WRAP + "("
-                     + _ID + r"(?:[ \t]*(?:,|&|\band\b)[ \t]*" + _ID + r")*)" + _WRAP + _EDGE_R + r"([^\n]*)$",
-                     re.I | re.M)
+_ACK_RE = re.compile(r"^" + _SP + r"(?:(?:[-*>+]|\d{1,3}[.)])[ \t]{1,8})?" + _WRAP + r"ack(?:s|ed)?" + _WRAP + _SP
+                     + r"(?::|\u2014|\u2013|--?)?" + _WRAP + _SP + _WRAP + "(" + _ID + r"(?:" + _SP
+                     + r"(?:,|&|\band\b)" + _SP + _ID + r")*)" + _WRAP + _EDGE_R + r"([^\n]*)$", re.I | re.M)
 _ALONE = " \t.!;,`*_)"   # what may follow an ack alone on its line
 _DELIVERY_RE = re.compile(r"\(delivery:\s*([a-z_]+)\s*;\s*message_id:\s*([0-9A-Za-z-]{1,64})\)")
 PEER_HEAD = "Another Claude session sent a message"   # how the app opens a message from a session (Claude Code 2.1)
@@ -139,8 +139,9 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def sent_line(payload: dict, at: str = "") -> dict | None:
-    """The ``sent`` line of a PostToolUse payload on SendMessage (None for another tool or no recipient)."""
+def sent_line(payload: dict, at: str = "", host: str | None = None) -> dict | None:
+    """The ``sent`` line of a PostToolUse payload on SendMessage (None for another tool or no recipient); ``host``:
+    the sender's app id, by default brain.sessions.host_for's (an id a nested ``claude`` inherited is none)."""
     if payload.get("tool_name") not in TOOLS:
         return None
     inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
@@ -154,8 +155,10 @@ def sent_line(payload: dict, at: str = "") -> dict | None:
     line = {"v": V, "kind": "sent", "at": at or _now(), "session": str(payload.get("session_id") or "")[:100],
             "to": to, "ids": asked, "acks": [i for i in acks_in(text) if i not in asked], "delivery": state,
             "length": len(text)}
-    host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")[:100]
-    for k, v in (("host_id", host), ("app_msg", app), ("cwd", str(payload.get("cwd") or "")[:500])):
+    if host is None:
+        from . import sessions
+        host = sessions.host_for(line["session"])
+    for k, v in (("host_id", str(host or "")[:100]), ("app_msg", app), ("cwd", str(payload.get("cwd") or "")[:500])):
         if v:
             line[k] = v
     return line
@@ -309,13 +312,16 @@ def done_stamps(folder: Path | None = None) -> dict[str, str]:
     return out
 
 
-def _same_sender(a: dict, b: dict) -> bool:
-    """Whether two sent lines come from one session (its transcript id, else its app id): a reply that quotes
-    « id: m-x » never takes m-x over from the session that asked it."""
-    for k in ("session", "host_id"):
-        if a.get(k) and b.get(k):
-            return a.get(k) == b.get(k)
-    return True
+def _sender(r: dict) -> str:
+    """Who sent a line: its transcript id, else its app id ('' when it names neither)."""
+    return str(r.get("session") or r.get("host_id") or "")
+
+
+def _quotes(r: dict, earlier: list[dict]) -> bool:
+    """Whether the sent line ``r`` only quotes an id another session sent to it: a reply's « your id: m-x » is no
+    request of its own."""
+    host = str(r.get("host_id") or "")
+    return bool(host) and any(e.get("to") == host and _sender(e) != _sender(r) for e in earlier)
 
 
 def from_recipient(to: str, frm: str) -> bool:
@@ -326,15 +332,19 @@ def from_recipient(to: str, frm: str) -> bool:
     return True
 
 
-def _index(lines: list[dict]) -> tuple[dict[str, dict], dict[str, list[tuple[str, str]]]]:
-    """({id: its last sent line, the first sender's}, {id: [(time, from) of each ack-in line]})."""
-    last: dict[str, dict] = {}
+def _index(lines: list[dict]) -> tuple[dict[tuple[str, str], dict], dict[str, list[tuple[str, str]]]]:
+    """({(id, sender): that sender's last sent line}, {id: [(time, from) of each ack-in line]}): each session that
+    asks an id is watched on its own (an id reused elsewhere is never hidden), except one that quotes an id sent to
+    it (:func:`_quotes`)."""
+    last: dict[tuple[str, str], dict] = {}
+    sends: dict[str, list[dict]] = {}
     acked: dict[str, list[tuple[str, str]]] = {}
     for r in lines:
         kind = r.get("kind")
         for i in (x for x in r.get("ids") or [] if isinstance(x, str)):
-            if kind == "sent" and (i not in last or _same_sender(last[i], r)):   # the first sender keeps its id
-                last[i] = r
+            if kind == "sent" and not _quotes(r, sends.get(i, [])):
+                last[(i, _sender(r))] = r
+                sends.setdefault(i, []).append(r)
             elif kind == "ack-in":
                 acked.setdefault(i, []).append((str(r.get("at") or ""), str(r.get("from") or "")))
     return last, acked
@@ -360,8 +370,9 @@ def unacked(lines: list[dict] | None = None, *, now: datetime | None = None, del
             days: int = DAYS, done: dict[str, str] | None = None, session: str = "") -> list[dict]:
     """The ids sent and not acked: [{id, to, at, delivery, why (unacked or not delivered), minutes, session, host_id,
     cwd}], the oldest first. An id counts from its last ``sent`` line within ``days``: acked by an ``ack-in`` line
-    at or after it from its recipient (:func:`from_recipient`), never from its sender; the first session that sent an
-    id keeps it (:func:`_same_sender`); cleared by a ``brain queue done ack-<id>`` stamp at or after it (``done``: ref
+    at or after it from its recipient (:func:`from_recipient`), never from its sender; each sender's own (an id
+    reused by another session is watched for it too; a reply quoting an id sent to it is none: :func:`_index`);
+    cleared by a ``brain queue done ack-<id>`` stamp at or after it (``done``: ref
     -> time, default :func:`done_stamps`); ``session``: only the ids that transcript id sent."""
     now = now or datetime.now(timezone.utc)
     delay = minutes() if delay is None else delay
@@ -369,7 +380,7 @@ def unacked(lines: list[dict] | None = None, *, now: datetime | None = None, del
     last, acked = _index(read() if lines is None else lines)
     since = now - timedelta(days=days)
     out = []
-    for i, r in last.items():
+    for (i, _), r in last.items():
         at = _ts(r.get("at") or "")
         if at is None or at < since or (session and r.get("session") != session) or _cleared(i, r, acked.get(i, []),
                                                                                               done):

@@ -205,8 +205,8 @@ never « read ». `brain.acks` (wi-brain-msg-ack-watch) watches the ones that ne
   `id`/`msg` before a token asks; `ack` acks only where it opens the message or stands alone on its line (a list or
   quote marker and markdown around it allowed), so « Reminder: ack m-x », « reply ack m-x » or « no ack m-x yet » ack
   nothing. An id a message both asks and acks is what its first occurrence makes it: « id: m-x … reply: ack m-x »
-  asks, « ack m-x (your id: m-x) » acks. The first session that asks an id keeps it: a reply quoting « id: m-x »
-  takes nothing over.
+  asks, « ack m-x (your id: m-x) » acks. Each session that asks an id is watched on its own (an id reused by another
+  session is never hidden); a reply quoting « id: m-x » of a message sent to it asks nothing.
 - **The hooks.** The PostToolUse hook on SendMessage writes one `sent` line per message to
   `<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`: the ids it asks, the acks it sends, its recipient, the app's delivery
   (`delivered`, `queued`, `undelivered`; `accepted` over a bridge; `failed`; `unknown` without a result) and message
