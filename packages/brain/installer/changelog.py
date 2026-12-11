@@ -97,8 +97,8 @@ def check(repo: Path, notes: list[str] | None = None) -> list[str]:
 
 def adr_titles(repo: Path, notes: list[str] | None = None) -> list[str]:
     """The fragment lines that repeat an ADR's title or id of the records, private or not merged yet, which
-    ``brain check --public`` refuses in the public repo (brain.fragmenttitles, with brain.privateids' matcher);
-    nothing, and a note in ``notes``, when no records store is reachable (the brain package missing, as in CI, or no
+    ``brain check --public`` refuses in the public repo (brain.fragmenttitles, with brain.privateids' matcher; any
+    other private id that check refuses, another project's item or a DDR, is refused with them); nothing, and a note in ``notes``, when no records store is reachable (the brain package missing, as in CI, or no
     config.json: a stranger's clone)."""
     try:
         from brain import fragmenttitles

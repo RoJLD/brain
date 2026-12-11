@@ -492,8 +492,8 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found, unread = scan_tree(repo, files, r)
     if r.graph is not None:   # the changelog fragments against the ADRs the store does not hold yet (a records PR)
         from . import fragmenttitles
-        drafts = fragmenttitles.scan(repo, [f for f in files if fragmenttitles.is_fragment(f)], cfg, slug=slug,
-                                     store=False)
+        frags = [f for f in files if fragmenttitles.is_fragment(f) and not r.allowed(f)]
+        drafts = fragmenttitles.scan(repo, frags, cfg, slug=slug, store=False)
         found += [Finding("graph", path, n, what) for path, n, what in drafts.findings]
     commits, leaks, failed = 0, None, False
     if history and not engine and head:

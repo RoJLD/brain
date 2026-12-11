@@ -12,9 +12,11 @@ every push until a PR rewords the fragment. This check refuses the line first, w
   remote, else config.json engine.repo);
 - the ADRs of the same projects' decision logs in every worktree of their repos (``git worktree list``) that the
   store does not hold yet: an ADR written in a records worktree whose PR has not merged, or not synced into the
-  store, which the public check will refuse once it is.
+  store, which the public check will refuse once it is. Neither a scientific decision log (the public check refuses
+  no SDR) nor a project with a store published with the public repo (its decisions are public there) is read.
 
-It runs in ``python packages/brain/installer/changelog.py check`` (so in release_check.py, on every PR, and in
+With the store's index, a fragment line holding any other id the public check refuses (another project's item, a
+DDR) is refused as well, as it would be there. It runs in ``python packages/brain/installer/changelog.py check`` (so in release_check.py, on every PR, and in
 ``brain release prepare``) and in ``brain check --public`` (so before every push to the public repo, by the push
 guard: the worktrees' ADRs only, the store's being the ``graph`` check's already). With no records store reachable
 (no config.json, no public repo named, a registry with no ADR, the brain package missing: a stranger's clone, CI) it
@@ -23,6 +25,7 @@ checks nothing and says so in a note.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -80,18 +83,20 @@ def drafts(cfg, base: privateids.Index) -> Drafts:
     for log, kind in _logs(loaded, labels, base.published):
         for wt, text in _worktree_texts(log, kind, tops, seen):
             for nid, title in entries(text, kind):
-                _add(out, base, known, nid, title, kind, wt)
+                _add(out, base, known, nid, title, wt)
     return out
 
 
 def _logs(loaded: dict, labels: list[str], published: list[str]) -> list[tuple[Path, str]]:
-    """(decision log, adr or sdr) of each project of ``loaded`` with a store not ``published``."""
+    """(ADR log, ``adr``) of each project of ``loaded`` with a store and none ``published``: a scientific decision
+    log is not read (the public check refuses no SDR, brain.privateids indexing the ADR nodes' titles alone), nor a
+    project with a published store (its decisions, public in that repo, are not in the store's index to compare)."""
     out = []
     for pname, p in loaded.items():
         mine = [lab for lab in labels if lab.split(":", 1)[0] == pname]
-        if mine and not all(lab in published for lab in mine):
-            out += [(Path(x), "sdr" if Path(x).name == "scientific_decisions.md" else "adr")
-                    for x in (p.decision_logs or [p.decisions]) if x]
+        if mine and not any(lab in published for lab in mine):
+            out += [(Path(x), "adr") for x in (p.decision_logs or [p.decisions])
+                    if x and Path(x).name != "scientific_decisions.md"]
     return out
 
 
@@ -113,21 +118,24 @@ def _worktree_texts(log: Path, kind: str, tops: dict, seen: set) -> list[tuple[s
         other = Path(wt) / rel
         if not (other.is_file() or notes.fragmented(other)):
             continue
-        text = notes.log_text(other)
-        if (kind, text) not in seen:
-            seen.add((kind, text))
+        try:
+            text = notes.log_text(other)
+        except (OSError, UnicodeDecodeError):   # a worktree removed meanwhile, a log that is not UTF-8: not read
+            continue
+        key = (kind, hashlib.sha256(text.encode("utf-8")).hexdigest())
+        if key not in seen:
+            seen.add(key)
             out.append((wt, text))
     return out
 
 
-def _add(out: Drafts, base: privateids.Index, known: set, nid: str, title: str, kind: str, wt: str) -> None:
+def _add(out: Drafts, base: privateids.Index, known: set, nid: str, title: str, wt: str) -> None:
     """The ADR ``nid`` of the worktree ``wt`` into ``out``: its title when ``base`` refuses no such words, its id when
-    ``base`` does not hold it (an ADR's only: an SDR's id is not a shape the public check refuses)."""
+    ``base`` does not hold it."""
     w = privateids.words(title)
     key = tuple(w[:privateids.WINDOW])
     new_title = len(w) >= privateids.MIN_WORDS and key not in known and key not in out.index.titles.get(len(key), {})
-    new_id = (kind == "adr" and bool(privateids.TOKEN.fullmatch(nid)) and nid not in base.ids
-              and nid not in out.index.ids)
+    new_id = bool(privateids.TOKEN.fullmatch(nid)) and nid not in base.ids and nid not in out.index.ids
     if new_title:
         privateids.add_title(out.index, nid, title)
     if new_id:
@@ -174,15 +182,20 @@ def find(line: str, base: privateids.Index | None, dr: Drafts) -> list[str]:
 def scan(repo: Path, files: list[str] | None = None, cfg=None, *, slug: str = "", store: bool = True) -> Report:
     """The fragments of ``repo`` (``files``, repo-relative: its fragments by default) checked against the records'
     ADRs; ``slug``: the public repo (default: the checkout's remote's, else config.json engine.repo); ``store``: the
-    store's index too, not only the worktrees' drafts (the public check reads it itself)."""
+    store's index too, not only the worktrees' drafts (the public check reads it itself). With the store's index, a
+    line holding any id the public check refuses (another project's item, a DDR) is refused too, as it would be
+    there. No fragment to read: nothing read, not even the records."""
     rep = Report()
+    paths = fragments(repo) if files is None else [f for f in files if is_fragment(f)]
+    if not paths:
+        return rep
     reached = _reach(repo, cfg, slug)
     if isinstance(reached, str):
         rep.notes.append(SKIPPED + reached)
         return rep
     base, dr, rep.notes = reached
     rep.checked = True
-    for path in fragments(repo) if files is None else [f for f in files if is_fragment(f)]:
+    for path in paths:
         try:
             text = (repo / path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):

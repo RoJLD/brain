@@ -98,6 +98,44 @@ def test_the_public_check_reads_the_drafts_in_fragments_only(ada, capsys):
     assert "graph 0" in capsys.readouterr().out
 
 
+def test_a_fragmented_records_log_is_read_too(ada):
+    """A decision log kept as one file per entry (notes/decisions/, research_graph.fragments) in the worktree."""
+    folder = ada.parent / "records" / "notes" / "decisions"
+    folder.mkdir()
+    (folder / "adr-2026-12-12-the-folder-entries-are-read-as-well.md").write_text(
+        "---\nformat: 1\nkind: adr\nat: 2026-12-12T09:00:00Z\n---\n\n## 2026-12-12 — The folder entries are read as "
+        "well\n\nWhy.\n", encoding="utf-8")
+    _frag(ada, "- The folder entries are read as well.")
+    (problem,) = changelog.check(ada)
+    assert "the title of the private ADR adr-2026-12-12-the-folder-entries-are-read-as-well (not in the store" in problem
+
+
+def test_a_scientific_decision_is_not_refused(ada):
+    """The public check refuses no SDR (brain.privateids indexes the ADR nodes' titles alone): neither does this."""
+    brain = ada.parent / "ada-brain"
+    (brain / "notes" / "scientific_decisions.md").write_text(
+        "# SDR\n\n## 2026-01-02 — Every run uses a frozen seed\n\nWhy.\n", encoding="utf-8")
+    (brain / "projects.yaml").write_text("mine: {root: ., repos: [., ../engine], decisions: [notes/decisions.md, "
+                                         "notes/scientific_decisions.md]}\n", encoding="utf-8")
+    _frag(ada, "- Every run uses a frozen seed now.")
+    assert changelog.check(ada) == []
+
+
+def test_a_fragment_under_public_allow_is_not_read_against_the_drafts(ada, capsys):
+    _frag(ada, "- Fragments are checked against the records' titles.")
+    f = ada.parent / "ada-brain" / config.FILE
+    data = json.loads(f.read_text(encoding="utf-8"))
+    data["public"]["allow"] = {"packages/brain/changes/*.md": "quoted on purpose"}
+    f.write_text(json.dumps(data), encoding="utf-8")
+    assert cli.main(["check", "--public", "--repo", str(ada)]) == 0
+
+
+def test_no_fragment_reads_no_records(ada, monkeypatch):
+    monkeypatch.setattr(fragmenttitles, "_reach", lambda *a: pytest.fail("the records read with no fragment"))
+    assert fragmenttitles.scan(ada) == fragmenttitles.Report()
+    assert fragmenttitles.scan(ada, ["docs/x.md"]) == fragmenttitles.Report()
+
+
 def test_an_adr_id_of_an_open_worktree_is_refused_too(ada):
     _frag(ada, f"- As {DRAFT_ADR} says.")
     problems = changelog.check(ada)   # its id, and its title inside the id's words, as privateids finds them

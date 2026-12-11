@@ -160,6 +160,18 @@ def test_any_pr_with_an_unreleased_section_or_a_bad_fragment_fails(repo, capsys)
     assert "wi-x.md: its first line is 'section:" in text
 
 
+def test_the_fragments_adr_check_says_when_it_could_not_run(repo, capsys, monkeypatch, tmp_path):
+    """wi-brain-fragment-adr-title-lint: with no records store reachable (no config.json), the fragments' check
+    against the records' ADR titles is skipped and the job says so, its fragments passing."""
+    write(repo, "packages/brain/changes/wi-x.md", "section: Fixes\n\n- a fix\n")
+    commit(repo)
+    monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "nowhere" / "config.json"))
+    rc, text = run(repo, capsys)
+    assert rc == 0 and "not a version PR" in text
+    assert ("release-check: the changelog fragments are not checked against the records' ADR titles: no config.json "
+            "found") in text
+
+
 def test_a_version_pr_with_a_fragment_left_fails(repo, capsys):
     versions(repo, "0.2.6")
     changelogs(repo, "0.2.6")

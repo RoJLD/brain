@@ -2642,7 +2642,9 @@ then fails the check above. So a fragment's lines are also matched, with the sam
 registered projects' decision logs in every worktree of their repos that the store does not hold yet: `brain check
 --public` refuses such a line as `graph` (`... (not in the store yet: written in <worktree>)`), so the push guard
 refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
-fragment line that repeats an ADR of the store or of a worktree, naming the ADR and asking for a rewording. With no
+fragment line that repeats an ADR of the store or of a worktree, naming the ADR and asking for a rewording (and any
+other id the check above refuses). A scientific decision log is not read (the check refuses no SDR), nor the logs of
+a project with a store pushed with the public repo. With no
 records store reachable (no `config.json`, no public repo named, the brain package not installed: a stranger's clone,
 CI's `release-check` job) it checks nothing and says so in a note.
 
