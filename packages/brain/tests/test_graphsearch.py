@@ -153,8 +153,20 @@ def test_without_fts5_a_plain_scan_said_once(two, capsys, monkeypatch):
     assert cli.main(["graphs", "search", "atlas", "--all"]) == 0
     out, err = capsys.readouterr()
     assert err.count("FTS5 is missing") == 1 and "(a plain scan)" in out.splitlines()[0]
-    # a word with a LIKE wildcard is a plain character
-    assert _search(capsys, "a_las", "--all")["hits"] == []
+    # an underscore separates words as FTS5 splits them; a word is matched within one field, case folded as Unicode
+    assert [h["id"] for h in _search(capsys, "graph_regis", "--all")["hits"]] == ["wi-graph-atlas"]
+    assert _search(capsys, "atlasregistry", "--all")["hits"] == []
+    (two[1] / "notes" / "graph" / "nodes" / "season.yaml").write_text(
+        "- {id: les-summer, type: Lesson, status: open, title: Leçons de l'été}\n", encoding="utf-8")
+    assert [h["id"] for h in _search(capsys, "ÉTÉ", "LEÇONS", "--all")["hits"]] == ["les-summer"]
+
+
+def test_a_query_of_signs_alone_is_refused_not_sent_to_fts5(two, capsys):
+    for words in ("_", "__ -- **", '"'):
+        with pytest.raises(SystemExit) as no_word:
+            cli.main(["graphs", "search", "--project", "lab", "--", words])
+        assert "no word to search" in str(no_word.value.code)
+    assert [h["id"] for h in _search(capsys, '"zebra"', "--project", "lab")["hits"]] == ["adr-2026-01-01-zebra"]
 
 
 def test_a_sealed_store_is_never_indexed_and_a_confidential_one_needs_the_flag(two, capsys, monkeypatch):
@@ -175,12 +187,29 @@ def test_a_sealed_store_is_never_indexed_and_a_confidential_one_needs_the_flag(t
     assert con.execute("SELECT count(*) FROM nodes WHERE id = 'les-maps'").fetchone() == (0,)
     con.close()
 
+    # a store that becomes sealed while it is outside the scope searched loses its rows all the same
+    classes["other"] = ("private", "x")
+    _search(capsys, "atlas", "--all")
+    classes["other"] = ("sealed", "raised since")
+    _search(capsys, "atlas", "--project", "lab")
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert con.execute("SELECT DISTINCT project FROM stores").fetchall() == [("lab",)]
+    con.close()
+
     def broken(cfg, store, project):
         raise jsonld.Refused("the floor cannot be read")
     monkeypatch.setattr(jsonld, "store_class", broken)   # fails closed: no store indexed, each one said
     closed = _search(capsys, "atlas", "--all", "--confidential")
     assert closed["hits"] == [] and {s["class"] for s in closed["skipped"]} == {"sealed"}
     assert "cannot be read" in closed["skipped"][0]["why"]
+
+
+def test_a_store_two_projects_share_takes_the_strictest_of_their_classes(two, tmp_path):
+    lab, _ = two
+    pair = [projects.Project("a", lab), projects.Project("b", lab)]
+    floors = {"a": ("private", "a's"), "b": ("sealed", "b's floor")}
+    got = graphsearch.scope_stores(tmp_path, pair, lambda store, project: floors[project])
+    assert [(s.project, s.cls, s.why) for s in got] == [("a", "sealed", "b's floor")]   # named by the first
 
 
 # --- the command line -----------------------------------------------------------------------------------------------
@@ -275,6 +304,8 @@ def test_n_on_the_graphs_tab_opens_the_query_line_and_its_hits_fill_a_table(two,
         assert ids[0] == "wi-graph-atlas" and "les-maps" in ids
         line = str(app.screen.query_one("#gs-line", Static).render())
         assert "research_graph --store" in line and "wi-graph-atlas" in line
+        app.screen.show({"hits": [], "query": "old", "engine": "fts5"}, "", app.screen.seq - 1)   # an older answer
+        assert table.row_count == len(ids)   # dropped: the last query's hits stay
         await pilot.press("escape")
         await pilot.pause(0.1)
         assert not isinstance(app.screen, GraphSearchScreen) and app.tab == "graphs"

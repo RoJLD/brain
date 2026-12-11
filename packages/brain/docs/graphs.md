@@ -225,12 +225,16 @@ brain graphs search zebra --project lab --json
   stores reads the index as it is. A store gone from the disk loses its rows; an index that does not open is made
   again (an empty file written aside, then renamed).
 - **The store classes** (SB-6): the index never leaves the machine. A `sealed` store (or stricter) is never indexed
-  and its rows are dropped when it becomes so; a `confidential` one is indexed but searched only with
+  and its rows are dropped when it becomes so, even while outside the scope searched; a store two projects share takes
+  the strictest of their classes; a `confidential` one is indexed but searched only with
   `--confidential`, as `brain notes find`; a store whose class cannot be read is left out (fail closed). Each store
   left out is named, with why.
 - **Without FTS5** (an interpreter whose SQLite was built without it): the index is a plain table in its own file
-  (`index-scan.sqlite`) and the search a plain scan, each word a substring, a simple score (the id, then the title,
-  the type, the rest). It is said once per call, on stderr and in the JSON's `notice`.
+  (`index-scan.sqlite`) and the search a plain scan, each word a substring of one field, case folded as Unicode
+  folds it (FTS5 also ignores accents: `ete` finds `été` there, not in the scan), a simple score (the id, then the
+  title, the type, the rest). It is said once per call, on stderr and in the JSON's `notice`.
+- **Words** are runs of letters and digits, as FTS5 splits them: an underscore or a sign separates two words, and a
+  query of signs alone is refused (exit 1).
 
 Its `--json` keys are a public contract, the output contract `graphs-search` of `brain contracts` (`v` 1, keys only
 added):

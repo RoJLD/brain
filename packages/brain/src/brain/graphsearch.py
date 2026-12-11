@@ -107,6 +107,10 @@ def _sound(path: Path, engine: str) -> bool:
             con.execute("SELECT count(*) FROM nodes").fetchone()   # an fts5 table SQLite cannot open raises here
         finally:
             con.close()
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc):   # another call is writing it: a live index, never one to replace
+            raise
+        return False
     except sqlite3.DatabaseError:
         return False
     return got.get("v") == str(INDEX_V) and got.get("engine") == engine
@@ -157,33 +161,35 @@ def _rank(cls: str) -> int:
     return classes.RANK["confidential"] if cls.startswith(classes.TENANT) else classes.RANK.get(cls, len(classes.RANK))
 
 
-def scope_stores(root: Path, scope: list[projects.Project]) -> list[Store]:
-    """Each store and overlay of the projects in ``scope``, once each (two projects that share a store: the first),
-    with its class."""
+def classifier(root: Path):
+    """``(store, project) -> (class, why)`` from config.json at ``root``; every store ``sealed`` when it cannot be read
+    (no store is indexed then)."""
     from . import config
     try:
         cfg = config.load(root)
     except Exception as exc:   # no config, whatever it raises: every store's class is unknown, so none is indexed
-        cfg, failed = None, graphs._one(exc)
-    else:
-        failed = ""
-    out, seen = [], set()
+        failed = graphs._one(exc)
+        return lambda store, project: (NEVER, f"config.json cannot be read, {failed}: the index fails closed")
+    return lambda store, project: _class(cfg, store, project)
+
+
+def scope_stores(root: Path, scope: list[projects.Project], classify=None) -> list[Store]:
+    """Each store and overlay of the projects in ``scope``, once each (two projects that share a store: named by the
+    first, its class the strictest of theirs), with its class."""
+    classify = classify or classifier(root)
+    out: dict[str, Store] = {}
     for p in scope:
         for path in [*projects.stores_of(p), *p.overlays]:
             path = Path(path)
             key = str(path.resolve())
-            if key in seen:
-                continue
-            seen.add(key)
-            s = Store(key, path, p.name, graphs._rel(path, p.root))
             if not (path / "schema.yaml").is_file() or not (path / "nodes").is_dir():
-                s.error = graphs.NOT_A_STORE
-            elif cfg is None:
-                s.cls, s.why = NEVER, f"config.json cannot be read, {failed}: the index fails closed"
-            else:
-                s.cls, s.why = _class(cfg, path, p.name)
-            out.append(s)
-    return out
+                out.setdefault(key, Store(key, path, p.name, graphs._rel(path, p.root), error=graphs.NOT_A_STORE))
+                continue
+            cls, why = classify(path, p.name)
+            s = out.setdefault(key, Store(key, path, p.name, graphs._rel(path, p.root), cls, why))
+            if _rank(cls) > _rank(s.cls):   # a project that shares it under a stricter floor wins
+                s.cls, s.why = cls, why
+    return list(out.values())
 
 
 # --- a store's rows ---------------------------------------------------------------------------------------------------
@@ -240,10 +246,11 @@ def rows(store: Path) -> list[tuple[str, str, str, str, str]]:
     return out
 
 
-def refresh(con: sqlite3.Connection, stores: list[Store]) -> dict[str, bool]:
+def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict[str, bool]:
     """The index brought up to the stores: each indexable store whose stamp changed has its rows replaced in one
-    transaction; a store of ``NEVER`` or stricter, or no store at all, loses its rows; a store gone from the disk
-    too. Returns {key: rebuilt} for the indexable stores."""
+    transaction; a store of ``NEVER`` or stricter, or no store at all, loses its rows. A store the index holds
+    outside the scope loses them too when it is gone from the disk or, read again by ``classify`` (``(store,
+    project) -> (class, why)``), has become ``NEVER`` or stricter. Returns {key: rebuilt} for the indexable stores."""
     known = dict(con.execute("SELECT key, stamp FROM stores").fetchall())
     rebuilt: dict[str, bool] = {}
     for s in stores:
@@ -263,8 +270,11 @@ def refresh(con: sqlite3.Connection, stores: list[Store]) -> dict[str, bool]:
             con.execute("INSERT OR REPLACE INTO stores VALUES (?, ?, ?, ?, ?, ?)",
                         (s.key, s.project, s.label, s.cls, now, len(got)))
         rebuilt[s.key] = True
-    for key in set(known) - {s.key for s in stores}:
-        if not Path(key).is_dir():
+    outside = set(known) - {s.key for s in stores}
+    owners = dict(con.execute("SELECT key, project FROM stores").fetchall()) if outside else {}
+    for key in sorted(outside):
+        if not Path(key).is_dir() or (classify and _rank(classify(Path(key), owners.get(key) or "")[0])
+                                      >= classes.RANK[NEVER]):
             _drop(con, key)
     return rebuilt
 
@@ -278,7 +288,9 @@ def _drop(con: sqlite3.Connection, key: str) -> None:
 # --- the query --------------------------------------------------------------------------------------------------------
 
 def terms(words: str) -> list[str]:
-    return re.findall(r"\w+", words or "")
+    """The query's words: its runs of letters and digits, as FTS5's unicode61 tokenizer splits them (an underscore or
+    a sign separates words, never makes one)."""
+    return re.findall(r"[^\W_]+", words or "")
 
 
 def _layer_value(layer: str | None) -> str | None:
@@ -299,40 +311,49 @@ def _fts_rows(con, keys: list[str], ts: list[str], layer: str | None, limit: int
     return [(st, la, i, ty, ti, " ".join(sn.split()), round(-r, 4)) for st, la, i, ty, ti, sn, r in got]
 
 
-def _like(term: str) -> str:
-    return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-
-
-def _scan_snippet(title: str, body: str, ts: list[str]) -> str:
+def _scan_snippet(title: str, body: str, folded: list[str]) -> str:
+    """The words found in the body (else the title), in brackets, with some context each side. ``casefold`` keeps a
+    string's length for the text a graph holds (letters that grow, as ß, only shift the window)."""
     for source in (body, title):
-        low = source.lower()
-        at = min((low.find(t.lower()) for t in ts if t.lower() in low), default=-1)
+        low = source.casefold()
+        at = min((low.find(t) for t in folded if t in low), default=-1)
         if at >= 0:
             start, end = max(0, at - SCAN_CONTEXT), min(len(source), at + SCAN_CONTEXT)
             part = source[start:end]
-            for t in ts:
+            for t in folded:
                 part = re.sub(f"({re.escape(t)})", r"[\1]", part, flags=re.IGNORECASE)
             return ("..." if start else "") + part + ("..." if end < len(source) else "")
     return body[:2 * SCAN_CONTEXT]
 
 
-def _scan_score(nid: str, ntype: str, title: str, body: str, ts: list[str]) -> float:
+SCAN_FIELDS = (("id", 2), ("title", 4), ("type", 3), ("body", 5))   # a weight's name and the field's index in a row
+
+
+def _scan_score(row: tuple, folded: list[str]) -> float | None:
+    """The row's score, None when a word is in none of its fields (each word within one field, case folded as
+    Unicode folds it)."""
+    fields = [(WEIGHTS[name], str(row[i]).casefold()) for name, i in SCAN_FIELDS]
     score = 0.0
-    for t in (t.lower() for t in ts):
-        for field, weight in ((nid, WEIGHTS["id"]), (title, WEIGHTS["title"]), (ntype, WEIGHTS["type"]),
-                              (body, WEIGHTS["body"])):
-            if t in field.lower():
-                score += weight
+    for t in folded:
+        found = [w for w, field in fields if t in field]
+        if not found:
+            return None
+        score += sum(found)
     return score
 
 
 def _scan_rows(con, keys: list[str], ts: list[str], layer: str | None, limit: int) -> list[tuple]:
-    like = " AND ".join("(id || ' ' || type || ' ' || title || ' ' || body) LIKE ? ESCAPE '\\'" for _ in ts)
-    where = [f"store IN ({','.join('?' * len(keys))})", like] + (["layer = ?"] if layer is not None else [])
+    """The plain scan: the stores' rows read, each word a case-folded substring of one field (as FTS5 folds it)."""
+    where = [f"store IN ({','.join('?' * len(keys))})"] + (["layer = ?"] if layer is not None else [])
     got = con.execute(f"SELECT store, layer, id, type, title, body FROM nodes WHERE {' AND '.join(where)}",
-                      [*keys, *(_like(t) for t in ts), *([layer] if layer is not None else [])]).fetchall()
-    scored = [(st, la, i, ty, ti, _scan_snippet(ti, bo, ts), _scan_score(i, ty, ti, bo, ts))
-              for st, la, i, ty, ti, bo in got]
+                      [*keys, *([layer] if layer is not None else [])]).fetchall()
+    folded = [t.casefold() for t in ts]
+    scored = []
+    for row in got:
+        score = _scan_score(row, folded)
+        if score is not None:
+            st, la, i, ty, ti, bo = row
+            scored.append((st, la, i, ty, ti, _scan_snippet(ti, bo, folded), score))
     return sorted(scored, key=lambda r: (-r[6], r[2]))[:limit]
 
 
@@ -362,11 +383,12 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
     if not ts:
         raise SearchError("brain graphs search: no word to search (letters or digits)")
     engine = engine or ("fts5" if fts5_available() else "scan")
-    stores = scope_stores(root, scope)
+    classify = classifier(root)
+    stores = scope_stores(root, scope, classify)
     by_key = {s.key: s for s in stores}
     con = connect(engine)
     try:
-        rebuilt = refresh(con, stores)
+        rebuilt = refresh(con, stores, classify)
         counts = dict(con.execute("SELECT key, nodes FROM stores").fetchall())
         searched = [k for k in rebuilt if left_out(by_key[k], confidential) is None]
         found = _query(con, engine, searched, ts, _layer_value(layer), limit)

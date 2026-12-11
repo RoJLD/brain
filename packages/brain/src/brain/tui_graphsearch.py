@@ -34,6 +34,7 @@ class GraphSearchScreen(ModalScreen):
         self.run_query, self.words, self.scope = run, words, scope
         self.doc: dict | None = None
         self.hits: list[dict] = []
+        self.seq = 0   # the last query asked
 
     def compose(self) -> ComposeResult:
         with Vertical(id="gs"):
@@ -62,17 +63,25 @@ class GraphSearchScreen(ModalScreen):
             return
         self.query_one("#gs-line", Static).update(Text(f"searching « {words.strip()} » in {self.scope}..."
                                                        if self.scope else f"searching « {words.strip()} »..."))
-        self.run_worker(lambda: self._query(words), thread=True, exclusive=True, group="graph-search")
+        self.seq += 1   # a thread cannot be cancelled: an older query's answer is dropped when it comes (show)
+        seq = self.seq
+        self.run_worker(lambda: self._query(words, seq), thread=True, group="graph-search")
 
-    def _query(self, words: str) -> None:
+    def _query(self, words: str, seq: int) -> None:
         try:
             doc, error = self.run_query(words), ""
         except Exception as exc:  # whatever the search raises: shown on the line, the screen stays
             doc, error = None, str(exc) or type(exc).__name__
-        self.app.call_from_thread(self.show, doc, error)
+        try:
+            self.app.call_from_thread(self.show, doc, error, seq)
+        except Exception:  # the app closing under the thread: nothing left to draw on
+            pass
 
-    def show(self, doc: dict | None, error: str = "") -> None:
-        """The hits in the table, the first selected; an error or the scan's notice on the line under it."""
+    def show(self, doc: dict | None, error: str = "", seq: int | None = None) -> None:
+        """The hits in the table, the first selected; an error or the scan's notice on the line under it. An answer to
+        an older query than the last one asked (``seq``), or one that comes once the screen is closed, is dropped."""
+        if (seq is not None and seq != self.seq) or not self.is_attached:
+            return
         table, line = self.query_one("#gs-hits", DataTable), self.query_one("#gs-line", Static)
         table.clear()
         self.doc, self.hits = doc, list((doc or {}).get("hits") or [])
