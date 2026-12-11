@@ -35,7 +35,7 @@ SPECIALITIES = rg_layers.SPECIALITIES
 # An edge type's shape, from the most to the least specific; ``lattice`` is reserved for a checked order
 # (wi-brain-fca-lattice), never measured here.
 SHAPES = ("chain", "forest", "dag", "general", "lattice")
-STATES = ("current", "stale", "missing", "unknown")
+STATES = ("current", "stale", "missing", "unreadable", "unknown")
 RELATIONS = ("derives", "imports", "exports", "projects", "joins", "realises")
 CODE_STATE = {"OK": "current", "STALE": "stale", "NOT INDEXED": "missing", "ERROR": "unknown"}
 CODE_STORAGE = {"gitnexus": "kuzu", "cbm": "sqlite"}   # what each code index backend keeps its graph in; else its name
@@ -264,11 +264,15 @@ def _layer(la: dict, store_id: str, cat: dict, read_only: bool) -> dict:
 
 
 def _store_fresh(s: dict, base: Path | None, found: bool) -> dict:
-    """A store's freshness: missing when its project's root or the store is not there, else its files' last commit."""
+    """A store's freshness: missing when its project's root or the store is not there; unreadable when its schema or
+    one of its node or edge files does not parse (the file and the error its reason: what was counted is not the
+    store); else its files' last commit."""
     if not found:
         return _fresh("missing", "the project's root is not on this machine")
-    if s["error"] and not s["layers"]:
-        return _fresh("missing", graphs._one(s["error"]))
+    if s["error"] == graphs.NOT_A_STORE:
+        return _fresh("missing", s["error"])
+    if s["error"]:
+        return _fresh("unreadable", graphs._one(s["error"]))
     files = sorted({f for la in s["layers"] for f in la["files"]})
     if not files:
         return _fresh("unknown", "holds no node or edge file")
@@ -307,12 +311,22 @@ def store_graph(project: str, base: Path | None, s: dict, cat: dict, known: dict
                   topology=topology(measured["types"], measured["edges"], known) if measured else None)
 
 
+def _code_fresh(c: dict) -> dict:
+    """A code index's freshness: its state as brain index says it; a row read from the record of a backend this
+    machine lacks is unknown (the index may live elsewhere), its record's state kept in the reason."""
+    why = graphs._one(c["why"])
+    if c.pop("_absent", False):
+        return _fresh("unknown", f"backend {c['backend']} is not on this machine; its last record says {c['state']}"
+                                 + (f": {why}" if why else ""))
+    return _fresh(CODE_STATE.get(c["state"], "unknown"), why)
+
+
 def code_graph(project: str, c: dict) -> dict:
     backend = c["backend"] or "-"
     return _entry(project, f"code-index/{c['repo'] or '-'}/{backend}", "code-index",
                   typology="code-property-graph", role="analysis", speciality=["development"],
                   backend=CODE_STORAGE.get(c["backend"], c["backend"]), tool=c["backend"], source=c["repo"],
-                  freshness=_fresh(CODE_STATE.get(c["state"], "unknown"), graphs._one(c["why"])),
+                  freshness=_code_fresh(c),
                   writer=[f"brain index --backend {c['backend']}"] if c["backend"] else [],
                   readers=sorted(set(c["read_by"]) | set(c["query"])),
                   regenerate=f"brain index --backend {c['backend']}" if c["backend"] else None)
@@ -363,12 +377,12 @@ def _project_relations(entries: list[dict]) -> list[dict]:
 
 
 def _cross(entry: dict, edges: list[tuple[str, str, str]], own: set[str], owners: dict[str, str]) -> None:
-    """The other stores ``entry``'s edges name, with how many edges: kept on the entry until :func:`relations`."""
+    """The other stores ``entry``'s edges name, with how many edges (an edge counts once per other store, both its
+    ends there or one): kept on the entry until :func:`relations`."""
     found: Counter = Counter()
     for _, a, b in edges:
-        for end in (a, b):
-            if end not in own and end in owners and owners[end] != entry["id"]:
-                found[owners[end]] += 1
+        found.update({owners[end] for end in (a, b)
+                      if end not in own and end in owners and owners[end] != entry["id"]})
     if found:
         entry["_cross"] = dict(found)
 

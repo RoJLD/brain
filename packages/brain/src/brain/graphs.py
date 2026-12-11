@@ -158,6 +158,7 @@ def freshness(folder: Path, names: list[str]) -> dict | None:
             "uncommitted": any(m in dirty or any(d.startswith(m + "/") for d in dirty) for m in mine)}
 
 
+NOT_A_STORE = "no schema.yaml or no nodes/ (not a graph store)"   # a store row's error when it is no store at all
 PATHS_PER_CALL = 200   # paths per git command line (freshness): 200 own files' paths stay far below Windows' limit
 
 
@@ -293,7 +294,7 @@ def store_entry(store: Path, base: Path, *, read_only: bool = False, measure: bo
     entry = {"path": label, "kind": "intention", "read_only": read_only, "error": "", "nodes": 0, "edges": 0,
              "layers": [], "planned": []}
     if not (store / "schema.yaml").is_file() or not (store / "nodes").is_dir():
-        entry["error"] = "no schema.yaml or no nodes/ (not a graph store)"
+        entry["error"] = NOT_A_STORE
         return entry
     schema, error = _schema(store)
     cat = rg_layers.catalogue()
@@ -364,7 +365,7 @@ def _code_row(repo: str, backend: str, state: str, why: str) -> dict:
             "read_by": [cmd for purpose, cmd in CODE_READERS if purpose in serves]}
 
 
-def code_index(project: projects.Project, root: Path) -> list[dict]:
+def code_index(project: projects.Project, root: Path, measure: bool = False) -> list[dict]:
     """The project's ``code_index:`` repos, once per backend this machine has or that recorded the repo, with their
     state from the records and git alone (no service called)."""
     if not project.code_index:
@@ -388,7 +389,10 @@ def code_index(project: projects.Project, root: Path) -> list[dict]:
             state, why = codebackends.cbm_state(r, rec)
         else:
             state, why = codebackends.xerj_state(r, rec)
-        return _code_row(r.name, backend, state, why)
+        out = _code_row(r.name, backend, state, why)
+        if measure:   # the atlas: a row read from a record whose backend this machine lacks (taken out by brain.atlas)
+            out["_absent"] = not have[backend]
+        return out
     return _pmap(row, wanted)
 
 
@@ -470,7 +474,7 @@ def project_entry(project: projects.Project, root: Path, read_only_docs: set[str
     docs = ([d for d in docgraph_documents(project.root, measure) if d["name"] not in read_only_docs]
             if owns_root else [])
     return {"name": project.name, "title": project.title, "root": project.root.as_posix(), "access": "write",
-            "found": project.root.is_dir(), "stores": stores, "code_index": code_index(project, root),
+            "found": project.root.is_dir(), "stores": stores, "code_index": code_index(project, root, measure),
             "docgraph": docs, "sources": sources(project, owns_root)}
 
 

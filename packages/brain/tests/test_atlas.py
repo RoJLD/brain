@@ -391,3 +391,38 @@ def _declared_entry(g: dict, k: dict) -> None:
         assert set(g["topology"]) == set(k["topology"])
         assert all(set(e) == set(k["edge_type"]) and e["shape"] in k["shapes"]
                    for e in g["topology"]["edge_types"].values())
+
+
+@pytest.mark.parametrize("broken, said", [("nodes/work.yaml", "left out, not parsed: nodes/work.yaml"),
+                                          ("schema.yaml", "schema.yaml does not parse")])
+def test_a_store_that_does_not_parse_is_unreadable_never_current(two, capsys, broken, said):
+    lab, _ = two
+    (lab / "notes" / "graph" / broken).write_text("- {id: [unclosed\n", encoding="utf-8")
+    run_git(lab, "commit", "-qam", "break it")   # committed: git alone would call it current
+    doc = _json(capsys, ["--project", "lab", "graphs", "--atlas", "--json"])
+    f = _graphs(doc)["graph:lab/notes/graph"]["freshness"]
+    assert f["state"] == "unreadable" and said in f["reason"]
+    assert "unreadable" in atlas.STATES
+
+
+def test_a_folder_that_is_no_store_is_missing(tmp_path):
+    row = {"path": "notes/graph", "kind": "intention", "read_only": False, "error": atlas.graphs.NOT_A_STORE,
+           "nodes": 0, "edges": 0, "layers": [], "planned": []}
+    f = atlas.store_graph("lab", tmp_path, row, {}, {})["freshness"]
+    assert (f["state"], f["reason"]) == ("missing", atlas.graphs.NOT_A_STORE)
+
+
+def test_an_edge_with_both_ends_in_another_store_counts_once():
+    entry = {"id": "graph:lab/notes/graph"}
+    owners = {"x": "graph:other/notes/graph", "y": "graph:other/notes/graph", "z": "graph:third/notes/graph",
+              "a": "graph:lab/notes/graph"}
+    atlas._cross(entry, [("e", "x", "y"), ("e", "a", "x"), ("e", "x", "z")], {"a"}, owners)
+    assert entry["_cross"] == {"graph:other/notes/graph": 3, "graph:third/notes/graph": 1}
+
+
+def test_a_code_index_whose_backend_is_not_on_this_machine_is_unknown():
+    row = {"repo": "lab", "backend": "cbm", "kind": "federated", "state": "OK", "why": "at the head",
+           "query": [], "impact": [], "read_by": [], "_absent": True}
+    g = atlas.code_graph("lab", row)
+    assert g["freshness"]["state"] == "unknown" and "_absent" not in row
+    assert g["freshness"]["reason"] == "backend cbm is not on this machine; its last record says OK: at the head"

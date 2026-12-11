@@ -532,7 +532,7 @@
    "where": "brain graph export --format lens's document (brain-graph-lens, its meta.v)"
   },
   "graphs-atlas": {
-   "digest": "bb5fe3d732c41950",
+   "digest": "be868d8371dd7930",
    "kind": "output",
    "schema": "",
    "surface": {
@@ -549,7 +549,7 @@
     "roles": "source generated view import analysis export other",
     "shapes": "chain forest dag general lattice",
     "specialities": "development decisions operations research knowledge other",
-    "states": "current stale missing unknown",
+    "states": "current stale missing unreadable unknown",
     "topology": "edge_types components largest_component isolated dangling",
     "typologies": "property-multigraph link-graph code-property-graph graph-of-graphs architecture bipartite-registry neural rdf simulation other"
    },

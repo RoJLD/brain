@@ -86,9 +86,9 @@ seconds), and writes nothing. Like the list, it exits 0 and shows a problem on i
 
 | Kind | Typology | Role | Backend | Freshness |
 |---|---|---|---|---|
-| `store` | `property-multigraph` | `source` (a store whose layers are all generated: `generated`) | `yaml` | the last commit of its files (`current`, its reason « source of truth, last written DAY (COMMIT) », uncommitted changes said); `unknown` outside git; `missing` when it is no store or its project's root is not on this machine |
+| `store` | `property-multigraph` | `source` (a store whose layers are all generated: `generated`) | `yaml` | the last commit of its files (`current`, its reason « source of truth, last written DAY (COMMIT) », uncommitted changes said); `unknown` outside git; `missing` when it is no store or its project's root is not on this machine; `unreadable` when its `schema.yaml` or a node or edge file does not parse (the file and the error its reason: what was counted is not the whole store) |
 | `overlay` | `property-multigraph` | `import` (another repo's store, read only) | `yaml` | as a store's, « read from another repo » |
-| `code-index` | `code-property-graph` | `analysis` | `kuzu` (GitNexus), `sqlite` (codebase-memory-mcp), else the backend's name | its state against the branch head: `OK` `current`, `STALE` `stale`, `NOT INDEXED` `missing`, `ERROR` `unknown`; the reason is `brain index`'s |
+| `code-index` | `code-property-graph` | `analysis` | `kuzu` (GitNexus), `sqlite` (codebase-memory-mcp), else the backend's name | its state against the branch head: `OK` `current`, `STALE` `stale`, `NOT INDEXED` `missing`, `ERROR` `unknown`; the reason is `brain index`'s; a row read from the record of a backend this machine lacks is `unknown` (the index may live elsewhere), its record's state kept in the reason |
 | `docgraph` | `link-graph` | `generated`, or `import` for a pinned copy | `json` | a document that names the commit it describes (`generated.ref`) against the head of its checkout (`current` only when it is the head; `stale`, with the number of commits behind, when it is an ancestor of the head; `unknown` when it is ahead of the head, on another branch or not in the checkout); a pinned copy as pinned (`unknown`: the read project's head is not read here); `unknown` with why otherwise |
 
 Each entry carries the fields a peer graph atlas's entry holds (`id`, `name`, `family`, `backend`, `browsable`,
@@ -150,7 +150,7 @@ shape, state or relation it does not know as it is, and never refuses it; each v
 ```text
 {v: 1, atlas: 1, scope, projects: [{...v 1's keys..., graphs: [
    {id, project, name, kind: store|overlay|code-index|docgraph, typology, role, speciality: [..], family, criticality,
-    backend, tool, browsable, viewer_url, source, freshness: {state: current|stale|missing|unknown, reason, commit, day},
+    backend, tool, browsable, viewer_url, source, freshness: {state: current|stale|missing|unreadable|unknown, reason, commit, day},
     writer: [..], readers: [..], regenerate, nodes, edges,
     layers: [{id, name, catalogue, typology, role, speciality, mode, nodes, edges, freshness}],
     topology: {edge_types: {type: {count, shape: chain|forest|dag|general, bipartite, acyclic, depth,
