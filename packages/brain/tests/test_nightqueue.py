@@ -1,0 +1,378 @@
+"""The night queue v1 (brain.nightqueue, wi-brain-night-queue-v1): the queue, the plan, the run with its stops (a
+fake quota, a fake failing lot), the coordinator's restart at its threshold, the merge gate's paths, the digest."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from brain import cli, config
+from brain import nightqueue as nq
+
+NOW = datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc)
+CLAUDE = "/opt/fake/claude"
+RESULT_RE = re.compile(r"write (\S+\.result\.json)")
+NOTE_RE = re.compile(r"hand-over note to (\S+\.md)")
+
+
+def settings(**kw) -> dict:
+    return {**nq.DEFAULTS, "claude": CLAUDE, **kw}
+
+
+@pytest.fixture(autouse=True)
+def fake_claude_path(monkeypatch):
+    """The fake CLI's path is found as a file would be; any other path as the module finds it."""
+    real = nq.claude_path
+    monkeypatch.setattr(nq, "claude_path", lambda st: CLAUDE if st.get("claude") == CLAUDE else real(st))
+
+
+class Fake:
+    """The machine as the night sees it: the claude CLI (its version, its login, each headless turn played from a
+    script), gh pr view and brain ship. Every call is recorded."""
+
+    def __init__(self, turns=None, logged_in=True, prs=None, ship=None):
+        self.turns = list(turns or [])   # per headless turn: a dict (below) or a callable(argv) -> Result
+        self.logged_in = logged_in
+        self.prs = prs or {}             # number -> gh pr view's JSON
+        self.ship = ship or {}           # number -> brain ship --run's status for it (merged, refused, failed)
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv, cwd, timeout):
+        argv = [str(a) for a in argv]
+        self.calls.append(argv)
+        if argv[0] == CLAUDE and argv[1:] == ["--version"]:
+            return nq.Result(0, "2.1.345 (Claude Code)\n")
+        if argv[0] == CLAUDE and argv[1:3] == ["auth", "status"]:
+            return nq.Result(0, json.dumps({"loggedIn": self.logged_in, "authMethod": "claude.ai"
+                                            if self.logged_in else "none"}))
+        if argv[0] == CLAUDE and "-p" in argv:
+            return self._turn(argv)
+        if argv[:3] == ["gh", "pr", "view"]:
+            n = int(argv[3])
+            info = {"number": n, "title": f"Lot change {n}", "headRefName": f"claude/lot-{n}",
+                    "headRefOid": f"{n:040d}", "body": "", "files": [{"path": "packages/brain/src/brain/x.py"}],
+                    "state": "OPEN", "isDraft": False, **self.prs.get(n, {})}
+            return nq.Result(0, json.dumps(info))
+        if argv[2:4] == ["brain", "ship"] and "--run" not in argv:
+            return nq.Result(0, json.dumps({"ok": True}))
+        if argv[2:4] == ["brain", "ship"] and "--run" in argv:
+            done = [{"repo": "acme/lab", "pr": n, "status": s, "reason": "" if s == "merged" else f"{s} why"}
+                    for n, s in self.ship.items()]
+            return nq.Result(0, json.dumps({"ok": True, "done": done, "stopped": ""}))
+        raise AssertionError(f"unexpected call: {argv}")
+
+    def _turn(self, argv):
+        step = self.turns.pop(0)
+        if callable(step):
+            return step(argv)
+        prompt = argv[-1]
+        note = NOTE_RE.search(prompt)
+        if note and step.get("note", True):
+            Path(note.group(1)).write_text("done: x; left: y\n", encoding="utf-8")
+        res = RESULT_RE.search(prompt)
+        if res and "result" in step:
+            Path(res.group(1)).write_text(json.dumps(step["result"]), encoding="utf-8")
+        out = {"type": "result", "is_error": step.get("is_error", False), "session_id": step.get("sid", "s"),
+               "total_cost_usd": step.get("cost", 1.5), "result": step.get("text", "ok"),
+               "usage": {"iterations": [{"input_tokens": 10, "cache_read_input_tokens": step.get("context", 1000),
+                                          "cache_creation_input_tokens": 0, "output_tokens": 0}]}}
+        return nq.Result(step.get("rc", 0), json.dumps(out), timed_out=step.get("timed_out", False))
+
+
+def done(*prs, one_way=False):
+    return {"result": {"v": 1, "status": "done", "prs": [{"repo": "acme/lab", "number": n} for n in prs],
+                       "one_way_door": one_way, "note": "pushed"}}
+
+
+def cont():
+    return {"result": {"v": 1, "status": "continue", "prs": []}}
+
+
+@pytest.fixture
+def lots(tmp_path):
+    """Two lots queued, each with its worktree and its brief."""
+    out = []
+    for name in ("wi-a", "wi-b"):
+        wt = tmp_path / "wt" / name
+        wt.mkdir(parents=True)
+        brief = tmp_path / f"{name}.md"
+        brief.write_text(f"# Brief {name}\n", encoding="utf-8")
+        lot = nq.make_lot(name, str(wt), str(brief), budget=400_000, now=NOW)
+        nq.add(lot)
+        out.append(lot)
+    return out
+
+
+def quota(*pcts):
+    """A fake quota: each call reads the next percent (the last one repeats); None is a week with no reading."""
+    seq = list(pcts)
+
+    def read():
+        p = seq.pop(0) if len(seq) > 1 else seq[0]
+        return {"pct": p, "how": "fake" if p is not None else "no reading"}
+    return read
+
+
+def queued() -> list[str]:
+    return [x["id"] for x in nq.lots_of(nq.load_queue(aside=False))]
+
+
+def headless(fake: Fake) -> list[list[str]]:
+    return [c for c in fake.calls if c[0] == CLAUDE and "-p" in c]
+
+
+# --- settings, queue, launcher, quota --------------------------------------------------------------------------------
+
+def test_settings_take_the_defaults_for_a_value_out_of_bounds(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"night": {"quota_stop": 120, "restart_at": 0.5, "merge": "yes", "max_turns": 3,
+                                         "claude": "bin/claude", "permission_mode": "nope", "hold": ["a/*", 3]}}),
+                   encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    st = nq.settings(config.load())
+    assert st["quota_stop"] == 85.0 and st["restart_at"] == 0.5 and st["merge"] is False and st["max_turns"] == 3
+    assert st["claude"] == str(tmp_path / "bin" / "claude") and st["permission_mode"] == "" and st["hold"] == ["a/*"]
+
+
+def test_the_queue_adds_replaces_in_place_and_removes(lots, tmp_path):
+    assert queued() == ["wi-a", "wi-b"]
+    again = nq.make_lot("wi-a", lots[0]["cwd"], lots[0]["brief"], kind="coordinator", budget=600_000)
+    assert nq.add(again) == 1 and queued() == ["wi-a", "wi-b"]
+    assert nq.lots_of(nq.load_queue())[0]["kind"] == "coordinator"
+    assert json.loads(nq.queue_file().read_text(encoding="utf-8"))["v"] == 1
+    assert nq.remove("wi-a") and not nq.remove("wi-a") and queued() == ["wi-b"]
+
+
+@pytest.mark.parametrize("kw, why", [({"lot_id": "bad id"}, "item's id"), ({"kind": "boss"}, "kind"),
+                                     ({"budget": 10}, "context budget"), ({"cwd": "rel/dir"}, "absolute")])
+def test_a_lot_is_checked_when_queued(tmp_path, kw, why):
+    args = {"lot_id": "wi-a", "cwd": str(tmp_path), "brief": str(tmp_path / "b.md"), **kw}
+    with pytest.raises(nq.NightError, match=why):
+        nq.make_lot(**args)
+
+
+def test_the_launcher_says_when_it_is_missing_or_not_logged_in(tmp_path):
+    assert "no claude CLI" in nq.launcher(settings(claude=str(tmp_path / "none")), Fake())["why"]
+    exe = tmp_path / "claude"
+    exe.write_text("", encoding="utf-8")
+    off = Fake(logged_in=False)
+    la = nq.launcher(settings(claude=str(exe)), lambda a, c, t: off([CLAUDE, *a[1:]], c, t))
+    assert la["version"].startswith("2.1.345") and not la["logged_in"] and "owner logs it in" in la["why"]
+    assert all(c[1:] in (["--version"], ["auth", "status"]) for c in off.calls)   # read only: no -p, no key
+
+
+@pytest.mark.parametrize("pct, stops", [(None, "unknown"), (85.0, "85 %"), (91.2, "91.2 %"), (84.9, "")])
+def test_the_quota_stops_at_85_and_when_unknown(pct, stops):
+    why = nq.quota_stop(settings(), {"pct": pct, "how": "x"})
+    assert (stops in why) if stops else why == ""
+
+
+# --- the plan ----------------------------------------------------------------------------------------------------------
+
+def test_the_plan_lists_each_lot_and_starts_nothing(lots, tmp_path):
+    Path(lots[1]["brief"]).unlink()
+    fake = Fake()
+    p = nq.plan(settings(), nq.lots_of(nq.load_queue()), {"path": CLAUDE, "logged_in": True, "why": ""},
+                {"pct": 40.0, "how": "fake"}, NOW)
+    assert p["ok"] and [r["ready"] for r in p["lots"]] == [True, False] and "no brief" in p["lots"][1]["why"][0]
+    assert p["lots"][0]["argv"][:4] == [CLAUDE, "-p", "--output-format", "json"] and not fake.calls
+    assert any("ready to run" in line for line in nq.render_plan(p))
+
+
+def test_the_plan_is_blocked_by_the_login_the_quota_and_an_empty_queue():
+    p = nq.plan(settings(), [], {"path": CLAUDE, "logged_in": False, "why": "not logged in"}, {"pct": 90.0}, NOW)
+    assert not p["ok"] and len(p["blocks"]) == 3 and "queue is empty" in p["blocks"][2]
+
+
+# --- the run and its stops ---------------------------------------------------------------------------------------------
+
+def test_a_night_runs_each_lot_holds_its_prs_with_merges_off_and_writes_the_digest(lots):
+    fake = Fake(turns=[done(11), done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["done", "done"] and d["stop"]["reason"] == ""
+    assert [g["state"] for r in d["lots"] for g in r["gate"]] == ["held", "held"]
+    assert "night.merge is off" in d["lots"][0]["gate"][0]["why"]
+    assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)   # held: brain ship never called
+    assert queued() == []   # the lots that ran left the queue
+    f = nq.digest_file("2026-12-12")
+    assert json.loads(f.read_text(encoding="utf-8"))["v"] == 1
+    md = f.with_suffix(".md").read_text(encoding="utf-8")
+    assert "## Waiting on the owner (2)" in md and "acme/lab#11" in md and "ran to its end" in md
+    first = headless(fake)[0]
+    assert first[first.index("--session-id") + 1] and "--permission-prompts" in first and \
+        first[first.index("--name") + 1] == "night-wi-a"
+
+
+@pytest.mark.parametrize("step, why", [
+    ({"is_error": True, "text": "Not logged in"}, "Not logged in"),
+    ({"rc": 1, "result": {"status": "done"}}, "exit 1"),
+    ({"timed_out": True}, "bound"),
+    ({}, "wrote no result"),
+    ({"result": {"status": "failed"}}, "reported failed"),
+])
+def test_the_first_failing_lot_stops_the_night(lots, step, why):
+    fake = Fake(turns=[step, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["failed", "not_run"]
+    assert d["stop"]["reason"] == "failure" and why in d["stop"]["detail"]
+    assert len(headless(fake)) == 1 and queued() == ["wi-a", "wi-b"]   # both stay for the morning
+    assert "## Failed (1)" in "\n".join(nq.render_digest(d))
+
+
+def test_the_quota_reaching_85_stops_the_night_before_the_next_lot(lots):
+    fake = Fake(turns=[done(11), done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(80.0, 80.0, 86.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["done", "not_run"] and d["stop"]["reason"] == "quota"
+    assert "86 %" in d["stop"]["detail"] and len(headless(fake)) == 1 and queued() == ["wi-b"]
+
+
+@pytest.mark.parametrize("pct", [None, 85.0])
+def test_a_quota_at_the_stop_or_unknown_starts_no_session(lots, pct):
+    fake = Fake(turns=[])
+    d = nq.run(settings(), runner=fake, quota=quota(pct), now=lambda: NOW)
+    assert d["stop"]["reason"] == "quota" and {r["state"] for r in d["lots"]} == {"not_run"} and not headless(fake)
+
+
+def test_a_launcher_not_logged_in_blocks_the_night(lots):
+    fake = Fake(turns=[], logged_in=False)
+    d = nq.run(settings(), runner=fake, quota=quota(10.0), now=lambda: NOW)
+    assert d["stop"]["reason"] == "blocked" and "not logged in" in d["stop"]["detail"] and not headless(fake)
+
+
+def test_the_quota_between_turns_stops_a_lot(lots):
+    fake = Fake(turns=[cont(), done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0, 40.0, 90.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "stopped" and d["stop"]["reason"] == "quota" and d["lots"][1]["state"] == "not_run"
+
+
+# --- turns, the coordinator's restart -------------------------------------------------------------------------------
+
+def test_a_lot_that_continues_under_its_threshold_gets_another_turn_in_the_same_session(lots):
+    fake = Fake(turns=[cont(), done(11), done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    first, second = headless(fake)[:2]
+    sid = first[first.index("--session-id") + 1]
+    assert second[second.index("--resume") + 1] == sid and d["lots"][0]["turns"] == 2
+
+
+def test_a_coordinator_past_its_threshold_hands_over_to_a_fresh_successor(lots):
+    nq.add(nq.make_lot("wi-a", lots[0]["cwd"], lots[0]["brief"], kind="coordinator", budget=400_000))
+    nq.remove("wi-b")
+    fake = Fake(turns=[{**cont(), "context": 300_000}, cont(), done(21)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    rec = d["lots"][0]
+    assert rec["state"] == "done" and rec["restarts"] == 1 and rec["turns"] == 3
+    start, hand, successor = headless(fake)
+    sid = start[start.index("--session-id") + 1]
+    assert hand[hand.index("--resume") + 1] == sid and "hand-over note" in hand[-1]
+    assert "--session-id" in successor and successor[successor.index("--session-id") + 1] != sid
+    note = NOTE_RE.search(hand[-1]).group(1)
+    assert note in successor[-1] and lots[0]["brief"] in successor[-1]
+
+
+def test_a_coordinator_whose_hand_over_note_is_missing_fails(lots):
+    nq.add(nq.make_lot("wi-a", lots[0]["cwd"], lots[0]["brief"], kind="coordinator", budget=400_000))
+    fake = Fake(turns=[{**cont(), "context": 300_000}, {**cont(), "note": False}])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "failed" and "hand-over note" in d["stop"]["detail"]
+
+
+def test_the_restarts_are_bounded(lots):
+    nq.add(nq.make_lot("wi-a", lots[0]["cwd"], lots[0]["brief"], kind="coordinator", budget=400_000))
+    over = {**cont(), "context": 300_000}
+    fake = Fake(turns=[over, cont(), over, done(12)])
+    d = nq.run(settings(max_restarts=1), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "checkpoint" and "max_restarts" in d["lots"][0]["why"]
+    assert d["lots"][1]["state"] == "done"   # a checkpoint is no failure: the night goes on
+
+
+def test_a_lot_past_its_threshold_stops_checkpointed_and_its_prs_are_gated(lots):
+    step = {"result": {"status": "continue", "prs": [{"repo": "acme/lab", "number": 31}]}, "context": 250_000}
+    fake = Fake(turns=[step, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "checkpoint" and d["lots"][0]["gate"][0]["number"] == 31
+    assert "checkpointed" in "\n".join(nq.render_digest(d))
+
+
+def test_the_context_is_the_last_api_calls():
+    res = {"usage": {"iterations": [{"input_tokens": 9}, {"input_tokens": 3, "cache_read_input_tokens": 100,
+                                                          "cache_creation_input_tokens": 7, "output_tokens": 2}]}}
+    assert nq.context_tokens(res) == 112 and nq.context_tokens({"usage": {"iterations": []}}) is None
+
+
+# --- the merge gate -----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("info, lot_says, extra, hit", [
+    ({"files": [{"path": "packages/brain/src/brain/contracts.lock/cli.json"}]}, False, (), "contracts.lock"),
+    ({"files": [{"path": "packages/brain/src/brain/schemas/config.schema.json"}]}, False, (), "schema"),
+    ({"files": [{"path": "LICENSE"}]}, False, (), "LICENSE"),
+    ({"title": "Release 0.11.1"}, False, (), "version"),
+    ({"headRefName": "claude/pin-engine"}, False, (), "version"),
+    ({"body": "Why\n\nContract: cli v3 adr-x"}, False, (), "contract"),
+    ({}, True, (), "lot says"),
+    ({"files": [{"path": "notes/graph/x.yaml"}]}, False, ("notes/graph/*",), "notes/graph/x.yaml"),
+])
+def test_a_one_way_door_is_held(info, lot_says, extra, hit):
+    assert any(hit in w for w in nq.one_way(info, lot_says, list(extra)))
+
+
+def test_a_plain_pr_is_no_one_way_door():
+    assert nq.one_way({"title": "Fix the ranking", "headRefName": "claude/x", "body": "plain",
+                       "files": [{"path": "src/a.py"}]}, False) == []
+
+
+def test_with_merges_on_a_pr_goes_through_brain_ship(lots):
+    fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "refused"})
+    d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    gates = [g for r in d["lots"] for g in r["gate"]]
+    assert [g["state"] for g in gates] == ["merged", "held"] and "refused why" in gates[1]["why"]
+    queues = [c for c in fake.calls if c[2:4] == ["brain", "ship"] and "--run" not in c]
+    assert [c[4] for c in queues] == ["11", "12"] and "--slug" in queues[0]
+    md = "\n".join(nq.render_digest(d))
+    assert "## Merged (1)" in md and "acme/lab#12: the merge gate refused it" in md
+
+
+def test_with_merges_on_a_one_way_door_never_reaches_brain_ship(lots):
+    fake = Fake(turns=[done(11, one_way=True), done(12)], prs={12: {"title": "Bump to 0.12.0"}})
+    d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [g["state"] for r in d["lots"] for g in r["gate"]] == ["held", "held"]
+    assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)
+
+
+def test_a_failed_merge_stops_the_night(lots):
+    fake = Fake(turns=[done(11), done(12)], ship={11: "failed"})
+    d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"][0]["state"] == "failed" and d["stop"]["reason"] == "failure"
+    assert d["lots"][1]["state"] == "not_run"
+
+
+# --- the command ---------------------------------------------------------------------------------------------------------
+
+def test_the_run_is_refused_in_a_claude_code_session(monkeypatch, capsys):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert cli.main(["night", "run", "--apply"]) == 2
+    assert "owner's gesture" in capsys.readouterr().err
+
+
+def test_the_command_queues_lists_plans_and_reads_the_digest(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"night": {"claude": str(tmp_path / "no-claude")}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    brief = tmp_path / "b.md"
+    brief.write_text("x", encoding="utf-8")
+    assert cli.main(["night", "add", "wi-a", "--cwd", str(tmp_path), "--brief", str(brief)]) == 0
+    assert cli.main(["night", "add", "bad id", "--cwd", str(tmp_path), "--brief", str(brief)]) == 2
+    capsys.readouterr()
+    assert cli.main(["night", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out)[0]["id"] == "wi-a"
+    assert cli.main(["night", "plan", "--json"]) == 1   # no claude CLI: blocked
+    assert "no claude CLI" in json.loads(capsys.readouterr().out)["blocks"][0]
+    assert cli.main(["night", "run"]) == 1   # without --apply: the plan
+    assert cli.main(["night", "digest"]) == 1
+    nq.write_digest({"v": 1, "started": "2026-12-12T01:00:00Z", "lots": []}, "2026-12-12")
+    capsys.readouterr()
+    assert cli.main(["night", "digest", "--date", "2026-12-12"]) == 0 and "# Night digest" in capsys.readouterr().out
+    assert cli.main(["night", "remove", "wi-a"]) == 0 and cli.main(["night", "remove", "wi-a"]) == 1

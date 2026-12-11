@@ -1732,6 +1732,35 @@ With config.json `guards.archive_leftovers` at `refuse` (or `ask`), the guard re
 the owner's card) while a note its target wrote leaves a point to no item ([`docs/guards.md`](docs/guards.md), « The
 leftovers gate »).
 
+### The night queue
+
+The lots a coordinator prepares in the evening run one by one overnight, unattended, at zero token on the engine's
+side (`brain.nightqueue`, wi-brain-night-queue-v1, machine-wide; runbook [`docs/night.md`](docs/night.md)). Each lot
+is a headless Claude Code session, `claude -p` in the lot's worktree: the desktop app starts a session only in a turn
+its owner typed, so the night goes through the CLI, on the machine's own Claude Code login (`claude auth status`; the
+night never types, reads or stores a key, and refuses to start without a login).
+
+- **`brain night add ID --cwd DIR --brief FILE [--kind lot|coordinator] [--budget N] [--model M] [--effort E]`**,
+  `brain night list [--json]`, `brain night remove ID`: the queue, `<BRAIN_HOME>/night/queue.json` (`v` 1), in its
+  order.
+- **`brain night plan [--json]`**: what a run would do now, nothing started: the CLI found and logged in, the weekly
+  quota against `night.quota_stop` (85), merges on or off (`night.merge`, off by default), each lot ready or not and
+  its command. Exit 1 when the run is blocked.
+- **`brain night run --apply`**: the owner's gesture or their scheduled task's (refused in a Claude Code session's
+  shell; without `--apply`, the plan). Each ready lot in order: the quota checked first (at the stop, or with no
+  reading of the week in force, the night stops), the session told to read its brief and to write its result file
+  (`done`, `continue` or `failed`, its PRs, whether one touches a one-way door); `continue` gets another turn while
+  its context stays under `night.restart_at` (0.6) of its budget; past it a coordinator writes its hand-over note and
+  a fresh successor carries on (`night.max_restarts`), a lot stops checkpointed. Each PR is held for the morning
+  (merges off, a one-way door: a contract lock, a schema, a licence, a version, tag or pin PR, a `Contract:` line,
+  `night.hold`) or queued with `brain ship` and merged by `brain ship --run` under its gate. The first failure (a
+  session's error, a timeout, no result, a merge the merger failed) stops the night.
+- **`brain night digest [--date YYYY-MM-DD] [--json]`**: the morning digest, `<BRAIN_HOME>/night/digest-<date>.json`
+  (`v` 1) and its Markdown: merged, waiting on the owner, failed, each lot's turns, restarts and cost.
+
+v1 is bounded: one machine, one lot at a time; the scheduled task that starts it, and the machine kept awake, are the
+owner's to plan and apply (wi-brain-night-test-phase).
+
 ## Lessons
 
 What each finished item teaches is a node of the graph, so it can be found, counted and fixed, at zero token
