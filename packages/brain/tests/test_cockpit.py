@@ -662,7 +662,6 @@ def test_the_settings_are_remembered(tmp_path, monkeypatch, store, capsys):
 # --- the tabs (wi-brain-tui-layout, UX-18) ---
 
 def test_the_tabs_are_the_eleven_of_ux18_and_graphs_with_their_keys():
-    """UX-18's eleven, and Graphs after Features (PREM-6, its key G: the digits are taken)."""
     assert [(n, t["key"]) for n, t in cockpit.TABS.items()] == [
         ("overview", "0"), ("queue", "1"), ("sessions", "2"), ("frontier", "3"), ("milestones", "4"), ("ideas", "5"),
         ("lessons", "6"), ("features", "7"), ("graphs", "G"), ("health", "8"), ("resources", "9"), ("settings", ",")]

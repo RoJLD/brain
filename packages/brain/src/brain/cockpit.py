@@ -939,9 +939,12 @@ def _keep_plugged(name: str, r: dict, v: dict) -> bool:
     return all(v[f] in (ALL, plugin_panels.cell(r.get(f))) for f in FILTERS[name])
 
 
+def _keep_graphs(name: str, r: dict, v: dict) -> bool:
+    """The Graphs tab's filters (brain.graphtab)."""
+    return graphtab.keep(r, v)
+
+
 def _keep(name: str, r: dict, v: dict) -> bool:
-    if name == "graphs":
-        return graphtab.keep(r, v)
     if name == "sessions":
         return v["state"] == ALL or (r["state"] != "ended" if v["state"] == "open" else r["state"] == v["state"])
     if name == "queue":
@@ -973,7 +976,7 @@ def shown(name: str, panel: dict | None, view: dict | None = None, search: str =
     rows = entries(name, panel)
     v = view_of(name, view) if view is not None and name in SORTS else None
     if v:
-        keep = _keep_plugged if name in PLUGGED else _keep
+        keep = _keep_plugged if name in PLUGGED else _keep_graphs if name == "graphs" else _keep
         rows = [r for r in rows if keep(name, r, v)]
     words = search.lower().split()
     if words:
