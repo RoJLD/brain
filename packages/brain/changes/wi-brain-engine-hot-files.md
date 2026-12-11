@@ -1,6 +1,7 @@
 section: Changes
 
-- Hot files of the engine taken out at their source (`wi-brain-engine-hot-files`, LC-1). The contracts lock is the folder
+- The contracts lock and the doc lists no longer conflict between PRs (`wi-brain-engine-hot-files`, LC-1). The
+  contracts lock is the folder
   `src/brain/contracts.lock/` (lock v2): one file per contract, the CLI's surface one file per command, no digest
   stored (a schema's computed from its file, a surface's from itself); `brain contracts --write` writes it and removes
   the old `contracts.lock.json`, which `brain contracts check` still reads at a base before the move (the move judges
