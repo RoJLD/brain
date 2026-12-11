@@ -6,7 +6,8 @@
   "--no-briefs"
  ],
  "sessions self": [
-  "--json"
+  "--json",
+  "--parent"
  ],
  "sessions show": [
   "--all",
