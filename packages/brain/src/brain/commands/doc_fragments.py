@@ -12,9 +12,9 @@ from pathlib import Path
 
 from .. import docfragments
 
-ORDER = 46   # its place in brain --help's list of commands (brain.commands)
+ORDER = 48   # its place in brain --help's list of commands (brain.commands)
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
-USAGE_ORDER = 33   # its usage lines' place in brain --help's epilog
+USAGE_ORDER = 35   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain doc-fragments [FILE]... [--repo-dir D] [--write] [--json]   the regions of a repo's Markdown documents kept
                  as fragments (<!-- fragments: DIR --> ... <!-- /fragments -->: DIR's _head.md, its other *.md in
