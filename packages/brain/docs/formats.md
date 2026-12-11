@@ -299,8 +299,12 @@ then `brain doc-fragments --write`.
 `brain doc-fragments` checks every tracked or untracked `*.md` of the repository that holds a region (or the FILEs
 given) and exits 1 when a region is not what its folder assembles, or a marker is wrong: a region with no end, an end
 with no start, a start inside a region, a word after the folder this grammar does not know (refused, never guessed: a
-later grammar may add one), a folder missing, empty or outside the repository, a fragment holding a marker line.
-`--write` assembles the stale regions in place (CRLF kept), and writes nothing while a marker is wrong. The engine's
+later grammar may add one), a folder missing, empty or outside the repository, a fragment holding a marker line,
+and a fragment (or `_head.md`, `_tail.md`) that is a symbolic link, which could bring a file from outside its folder
+into the document. Every file, the document and its fragments alike, is read one way: UTF-8, a leading byte-order
+mark taken off, CRLF and a lone CR read as LF; the check and the writer split the lines alike, so neither a BOM nor a
+stray CR passes the check while it changes the document. `--write` assembles the stale regions in place (the
+document's own BOM and CRLF put back), and writes nothing while a marker is wrong. The engine's
 suite runs the same check on its own documents (`tests/test_docfragments.py`), so CI's `brain` job fails on a region
 edited by hand or left stale.
 

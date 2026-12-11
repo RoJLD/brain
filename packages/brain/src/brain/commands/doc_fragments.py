@@ -42,39 +42,43 @@ def _rel(path: Path, top: Path) -> str:
         return str(path)
 
 
-def early(args) -> int:
-    """Any folder, a brain or not (CI's checkout of the engine holds no graph store)."""
-    top = _top(args.repo_dir)
-    docs = None
-    if args.files:
-        docs = [Path(f).resolve() for f in args.files]
-        missing = [str(f) for f in docs if not f.is_file()]
-        if missing:
-            print(f"brain doc-fragments: no such file: {', '.join(missing)}", file=sys.stderr)
-            return 2
-    found, errors = docfragments.scan(top, docs)
-    written: list[Path] = []
-    if args.write and not errors:
-        written = docfragments.write(found)
-    stale = [r for r in found if r.stale and r.doc not in written]
-    if args.json:
-        print(json.dumps({"format": docfragments.FORMAT, "errors": errors, "written": [_rel(d, top) for d in written],
-                          "regions": [{"doc": _rel(r.doc, top), "line": r.line, "folder": _rel(r.folder, top),
-                                       "fragments": r.fragments, "stale": r.stale and r.doc not in written}
-                                      for r in found]}, ensure_ascii=False, indent=1, sort_keys=True))
-        return 1 if errors or stale else 0
+def _json(top: Path, found, errors: list[str], written: list[Path]) -> None:
+    print(json.dumps({"format": docfragments.FORMAT, "errors": errors, "written": [_rel(d, top) for d in written],
+                      "regions": [{"doc": _rel(r.doc, top), "line": r.line, "folder": _rel(r.folder, top),
+                                   "fragments": r.fragments, "stale": r.stale and r.doc not in written}
+                                  for r in found]}, ensure_ascii=False, indent=1, sort_keys=True))
+
+
+def _text(top: Path, found, errors: list[str], written: list[Path], wrote: bool) -> None:
     for r in found:
         state = "written" if r.doc in written and r.stale else "stale" if r.stale else "up to date"
         print(f"{_rel(r.doc, top)}:{r.line}  {_rel(r.folder, top)} ({r.fragments} fragments): {state}")
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
+    stale = [r for r in found if r.stale and r.doc not in written]
     if stale:
         print(f"brain doc-fragments: {len(stale)} region(s) stale: brain doc-fragments --write", file=sys.stderr)
-    if errors and args.write:
+    if errors and wrote:
         print("brain doc-fragments: nothing written while a marker or a folder is wrong", file=sys.stderr)
     if not found and not errors:
         print("brain doc-fragments: no region in this repository")
-    return 1 if errors or stale else 0
+
+
+def early(args) -> int:
+    """Any folder, a brain or not (CI's checkout of the engine holds no graph store)."""
+    top = _top(args.repo_dir)
+    docs = [Path(f).resolve() for f in args.files] if args.files else None
+    missing = [str(f) for f in docs or [] if not f.is_file()]
+    if missing:
+        print(f"brain doc-fragments: no such file: {', '.join(missing)}", file=sys.stderr)
+        return 2
+    found, errors = docfragments.scan(top, docs)
+    written = docfragments.write(found) if args.write and not errors else []
+    if args.json:
+        _json(top, found, errors, written)
+    else:
+        _text(top, found, errors, written, args.write)
+    return 1 if errors or any(r.stale and r.doc not in written for r in found) else 0
 
 
 def register(sub, ctx) -> None:

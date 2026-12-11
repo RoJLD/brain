@@ -251,8 +251,27 @@ def test_a_schema_digest_is_computed_alike_from_its_file():
         if c.schema:
             text = (contracts.PKG / c.schema).read_text(encoding="utf-8")
             assert contracts.schema_digest(c.schema, text) == c.row()["digest"], c.id
-    assert contracts.schema_digest("schemas/x.schema.json", None) is None
-    assert contracts.schema_digest("schemas/x.schema.json", "{not json") is None
+    with pytest.raises(contracts.LockError, match="no such file"):
+        contracts.schema_digest("schemas/x.schema.json", None)
+    with pytest.raises(contracts.LockError, match="does not parse"):
+        contracts.schema_digest("schemas/x.schema.json", "{not json")
+    with pytest.raises(contracts.LockError, match="does not parse"):
+        contracts.schema_digest("templates/schemas/default.yaml", "a: [unclosed")
+
+
+def test_a_schema_missing_or_broken_at_ref_is_not_judged(make_repo, capsys):
+    """A lock entry whose schema file is gone, or does not parse, at REF: exit 2, never an empty digest on both sides
+    that would hide a change (review of wi-brain-engine-hot-files)."""
+    repo = make_repo("engine", {"README.md": "x\n"})
+    _write_lock(repo, _lock(queue=_row("output", 1, "schemas/queue.schema.json")))
+    make_repo.commit(repo, msg="a lock naming a schema the tree lacks")
+    assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)]) == 2
+    assert "no such file" in capsys.readouterr().err
+    _queue_schema(repo, QS)
+    (repo / contracts.PKG_PATH / "schemas/queue.schema.json").write_text("{broken", encoding="utf-8")
+    make_repo.commit(repo, msg="a schema that does not parse")
+    assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)]) == 2
+    assert "does not parse" in capsys.readouterr().err
 
 
 def test_a_stale_lock_is_named_and_write_puts_it_right(tmp_path):
@@ -270,7 +289,7 @@ def test_a_stale_lock_is_named_and_write_puts_it_right(tmp_path):
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=60)
 
 
 def test_two_branches_that_change_the_lock_merge_without_a_conflict(make_repo):

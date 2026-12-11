@@ -424,18 +424,62 @@ def files(data: dict | None = None) -> dict[str, str]:
     return out
 
 
-def schema_digest(schema: str, text: str | None) -> str | None:
+def schema_digest(schema: str, text: str | None) -> str:
     """A schema file's digest as :meth:`Contract.row` computes it from the code: its content without its prose (a
-    store schema as the schema diff reads it, placeholders left out); None for no file or one that does not parse."""
+    store schema as the schema diff reads it, placeholders left out). A lock entry whose schema file is missing from
+    its tree, or does not parse, raises :class:`LockError`: such a lock cannot be judged, and a digest left empty on
+    both sides would hide the change."""
     if text is None:
-        return None
+        raise LockError(f"{schema}: the lock names it and the tree holds no such file")
+    import yaml   # the store schema's reader raises its errors
     try:
         if schema.endswith(".json"):
             return digest(_prose_free(json.loads(text)))
         from . import schemadiff
         return digest(schemadiff._load(Path(schema).name, text))
-    except Exception:   # a schema that does not parse at that tree: no digest, so the other side's differs
-        return None
+    except (ValueError, yaml.YAMLError) as exc:   # JSON's and YAML's parse errors (json.JSONDecodeError is a ValueError)
+        raise LockError(f"{schema} does not parse: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}") \
+            from None
+
+
+def _split_surface(stem: str, names: list[str], get: Callable[[str], str | None]) -> dict:
+    """A split surface, from its parts ``<stem>/<part>.json``; a key in two parts raises :class:`LockError`."""
+    surface: dict = {}
+    for part in names:
+        if not (part.startswith(f"{stem}/") and part.count("/") == 1 and part.endswith(".json")):
+            continue
+        for key, value in _object(get(part), part).items():
+            if key in surface:
+                raise LockError(f"{part}: {key!r} is in another part of {stem} too")
+            surface[key] = value
+    return surface
+
+
+def _entry(stem: str, names: list[str], get: Callable[[str], str | None],
+           schema_text: Callable[[str], str | None]) -> dict:
+    """One entry as the check judges it: its known keys (an unknown one left out), its surface, its digest."""
+    e = _object(get(f"{stem}.json"), f"{stem}.json")
+    row = {k: e.get(k) for k in ("kind", "where", "v", "schema")}
+    if e.get("split") is True:
+        row["split"] = True
+        row["surface"] = _split_surface(stem, names, get)
+    elif "surface" in e:
+        row["surface"] = e["surface"]
+    row["digest"] = (schema_digest(row["schema"], schema_text(row["schema"])) if row.get("schema")
+                     else digest(row.get("surface")))
+    return row
+
+
+def _header_v(get: Callable[[str], str | None], names: list[str]) -> int:
+    """The layout's v, from ``_lock.json``: one this engine can judge, else :class:`LockError`."""
+    if HEADER not in names:
+        raise LockError(f"no {HEADER} in the lock folder")
+    v = _object(get(HEADER), HEADER).get("v")
+    if not isinstance(v, int) or isinstance(v, bool) or v < 2:
+        raise LockError(f"{HEADER}: v {v!r} is not a lock folder's (2 or above)")
+    if v > LOCK_V:
+        raise LockError(f"a lock v{v}, newer than this engine's v{LOCK_V}: upgrade brain to judge it")
+    return v
 
 
 def read_tree(names: list[str], get: Callable[[str], str | None],
@@ -443,42 +487,13 @@ def read_tree(names: list[str], get: Callable[[str], str | None],
     """A lock v2 as the check judges it, from a tree's files: ``names`` the paths in the lock folder, ``get`` a
     file's text by that path, ``schema_text`` a schema file's text by its path in the brain package. A digest is
     computed, never read (:meth:`Contract.row`). A layout newer than :data:`LOCK_V`, an entry that is not a JSON
-    object, or a key in two parts of a split surface raises :class:`LockError`; a file that is not an entry (not
-    JSON, a folder no split entry names) and an entry's key this engine does not know are left out."""
+    object, a key in two parts of a split surface, or a schema file missing or not parsing raises
+    :class:`LockError`; a file that is not an entry (not JSON, a folder no split entry names) and an entry's key this
+    engine does not know are left out."""
     names = sorted({n.replace("\\", "/") for n in names})
-    if HEADER not in names:
-        raise LockError(f"no {HEADER} in the lock folder")
-    header = _object(get(HEADER), HEADER)
-    v = header.get("v")
-    if not isinstance(v, int) or isinstance(v, bool) or v < 2:
-        raise LockError(f"{HEADER}: v {v!r} is not a lock folder's (2 or above)")
-    if v > LOCK_V:
-        raise LockError(f"a lock v{v}, newer than this engine's v{LOCK_V}: upgrade brain to judge it")
-    out: dict[str, dict] = {}
-    for name in names:
-        if "/" in name or not name.endswith(".json") or name == HEADER or not ENTRY.match(name[:-5]):
-            continue
-        stem = name[:-5]
-        e = _object(get(name), name)
-        row = {k: e.get(k) for k in ("kind", "where", "v", "schema")}
-        if e.get("split") is True:
-            surface: dict = {}
-            for part in names:
-                if part.startswith(f"{stem}/") and part.count("/") == 1 and part.endswith(".json"):
-                    for key, value in _object(get(part), part).items():
-                        if key in surface:
-                            raise LockError(f"{part}: {key!r} is in another part of {stem} too")
-                        surface[key] = value
-            row["split"] = True
-            row["surface"] = surface
-        elif "surface" in e:
-            row["surface"] = e["surface"]
-        if row.get("schema"):
-            row["digest"] = schema_digest(row["schema"], schema_text(row["schema"]))
-        else:
-            row["digest"] = digest(row.get("surface"))
-        out[stem] = row
-    return {"v": v, "contracts": out}
+    v = _header_v(get, names)
+    stems = [n[:-5] for n in names if "/" not in n and n.endswith(".json") and n != HEADER and ENTRY.match(n[:-5])]
+    return {"v": v, "contracts": {stem: _entry(stem, names, get, schema_text) for stem in stems}}
 
 
 def _object(text: str | None, name: str) -> dict:
