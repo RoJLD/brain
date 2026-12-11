@@ -928,6 +928,10 @@ brain graph split [--write] [--json]           # the work nodes to their own fil
 brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
                                                # generated, last commit), the catalogue's layers it lacks, the code
                                                # index, docgraph documents, the source files (docs/graphs.md)
+brain graphs --atlas [--project P | --all] [--json]
+                                               # the graph atlas: what each graph is (typology, role, specialities,
+                                               # backend, freshness and its reason, writer, readers), the shape of
+                                               # each edge type, the relations (docs/graphs.md « The atlas »)
 brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
                                                # knowledge.adapters) against this machine: its requirements, its
                                                # fallback, its state folder (docs/tiers.md)

@@ -6,6 +6,9 @@ version: 1
 title: "The backlog: work items, the milestones they move and the specs they follow"
 requires: []
 mode: written
+typology: property-multigraph
+role: source
+speciality: development
 node_types:
   WorkItem: "a backlog task: todo, doing, blocked (by something outside the graph), done or dropped"
   Milestone: "a step reached on a verifiable trigger (props.trigger), the items part_of it move it"

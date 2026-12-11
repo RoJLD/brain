@@ -4,6 +4,9 @@ version: 1
 title: "The lessons: what a finished item, PR or incident taught, and what checks it happens no more"
 requires: [work]
 mode: written
+typology: property-multigraph
+role: source
+speciality: decisions
 node_types:
   Lesson: "what an item, a PR or an incident taught: its trigger, the anti-pattern, the check that tells it recurred"
 edge_types:

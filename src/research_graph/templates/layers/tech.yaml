@@ -11,6 +11,9 @@ title: "The technologies: the choices the bricks rest on, their rings, limits, a
   watch"
 requires: [decisions]
 mode: written
+typology: property-multigraph
+role: source
+speciality: knowledge
 node_types:
   Technology: "a technical choice (a library, a format, a service, a protocol, a model, a hardware class): props ring
     (adopt, trial, assess, hold, superseded), kind, licence, vendor, local, switching_cost, url, since, modules,

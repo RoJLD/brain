@@ -4,6 +4,9 @@ version: 1
 title: "The agents' tooling a brain delivers: plugins, their skills, hooks and MCP servers"
 requires: [decisions]
 mode: written
+typology: property-multigraph
+role: source
+speciality: development
 node_types:
   Plugin: "a plugin of the brain's marketplace (plugins/<name>/)"
   Skill: "a skill of a plugin (plugins/<name>/skills/<skill>/SKILL.md)"

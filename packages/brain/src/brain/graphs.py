@@ -158,6 +158,7 @@ def freshness(folder: Path, names: list[str]) -> dict | None:
             "uncommitted": any(m in dirty or any(d.startswith(m + "/") for d in dirty) for m in mine)}
 
 
+NOT_A_STORE = "no schema.yaml or no nodes/ (not a graph store)"   # a store row's error when it is no store at all
 PATHS_PER_CALL = 200   # paths per git command line (freshness): 200 own files' paths stay far below Windows' limit
 
 
@@ -226,8 +227,10 @@ class _Tally:
     """A store's layers as its files are read: each node and edge counted in its layer, each file in the layers it
     feeds."""
 
-    def __init__(self, schema: dict, cat: dict, recorded: dict):
-        self.cat, self.recorded = cat, recorded
+    def __init__(self, schema: dict, cat: dict, recorded: dict, measure: bool = False):
+        self.cat, self.recorded, self.measure = cat, recorded, measure
+        self.node_type: dict[str, str] = {}   # measure: each node's type, for the atlas's topology (brain.atlas)
+        self.edge_list: list[tuple[str, str, str]] = []   # measure: (type, from, to) of each edge
         self.by_type, self.by_edge = _type_layers(schema, cat), _edge_layers(cat)
         self.found: dict[str | None, dict] = {}
         self.node_layer: dict[str, str | None] = {}
@@ -246,6 +249,8 @@ class _Tally:
         la["types"][str(n.get("type"))] += 1
         la["nodes"] += 1
         self.node_layer[str(n.get("id"))] = name
+        if self.measure:
+            self.node_type[str(n.get("id"))] = str(n.get("type"))
 
     def edge_layer(self, et: str, src: str | None, dst: str | None) -> str | None:
         """An edge's layer: among the catalogue's layers that declare its type, its source node's, else its target
@@ -262,6 +267,8 @@ class _Tally:
         la = self._layer(name, rel)
         la["edges"][et] += 1
         la["edge_count"] += 1
+        if self.measure:
+            self.edge_list.append((et, str(e.get("from")), str(e.get("to"))))
 
 
 def _finish(la: dict) -> dict:
@@ -279,19 +286,23 @@ def _edge_files(store: Path) -> list[Path]:
             if f.is_file()]
 
 
-def store_entry(store: Path, base: Path, *, read_only: bool = False) -> dict:
-    """One store as the registry lists it (see the module's docstring); ``base`` is what its path is relative to."""
+def store_entry(store: Path, base: Path, *, read_only: bool = False, measure: bool = False) -> dict:
+    """One store as the registry lists it (see the module's docstring); ``base`` is what its path is relative to.
+    ``measure`` (the atlas): the entry also holds ``_graph``, its nodes' types and its edges, which brain.atlas measures
+    and takes out; never printed."""
     label = _rel(store, base)
     entry = {"path": label, "kind": "intention", "read_only": read_only, "error": "", "nodes": 0, "edges": 0,
              "layers": [], "planned": []}
     if not (store / "schema.yaml").is_file() or not (store / "nodes").is_dir():
-        entry["error"] = "no schema.yaml or no nodes/ (not a graph store)"
+        entry["error"] = NOT_A_STORE
         return entry
     schema, error = _schema(store)
     cat = rg_layers.catalogue()
     recorded = _recorded(schema)
-    tally = _Tally(schema, cat, recorded)
+    tally = _Tally(schema, cat, recorded, measure)
     found = _read(store, tally)
+    if measure:
+        entry["_graph"] = {"types": tally.node_type, "edges": tally.edge_list}
     for la, fresh in zip(found, _pmap(lambda la: freshness(store, la["files"]), found), strict=True):
         la["freshness"] = fresh
     if tally.unreadable:
@@ -354,7 +365,7 @@ def _code_row(repo: str, backend: str, state: str, why: str) -> dict:
             "read_by": [cmd for purpose, cmd in CODE_READERS if purpose in serves]}
 
 
-def code_index(project: projects.Project, root: Path) -> list[dict]:
+def code_index(project: projects.Project, root: Path, measure: bool = False) -> list[dict]:
     """The project's ``code_index:`` repos, once per backend this machine has or that recorded the repo, with their
     state from the records and git alone (no service called)."""
     if not project.code_index:
@@ -378,27 +389,33 @@ def code_index(project: projects.Project, root: Path) -> list[dict]:
             state, why = codebackends.cbm_state(r, rec)
         else:
             state, why = codebackends.xerj_state(r, rec)
-        return _code_row(r.name, backend, state, why)
+        out = _code_row(r.name, backend, state, why)
+        if measure:   # the atlas: a row read from a record whose backend this machine lacks (taken out by brain.atlas)
+            out["_absent"] = not have[backend]
+        return out
     return _pmap(row, wanted)
 
 
-def _docgraph_row(s: docjoin.Source) -> dict:
+def _docgraph_row(s: docjoin.Source, measure: bool = False) -> dict:
     doc = s.doc or {}
 
     def count(key: str) -> int:   # a document whose nodes or edges is not a list counts none (its error says why)
         value = doc.get(key)
         return sum(1 for x in value if isinstance(x, dict)) if isinstance(value, list) else 0
-    return {"name": s.name, "path": s.path, "kind": "federated", "read_only": s.read_only, "ok": s.ok,
-            "error": s.errors[0] if s.errors else "", "ref": s.ref or None, "nodes": count("nodes"),
-            "edges": count("edges"), "read_by": list(DOCGRAPH_READ)}
+    row = {"name": s.name, "path": s.path, "kind": "federated", "read_only": s.read_only, "ok": s.ok,
+           "error": s.errors[0] if s.errors else "", "ref": s.ref or None, "nodes": count("nodes"),
+           "edges": count("edges"), "read_by": list(DOCGRAPH_READ)}
+    if measure:   # the atlas: who generated it and when (docgraph/v1 generated), taken out by brain.atlas
+        row["_generated"] = doc.get("generated") if isinstance(doc.get("generated"), dict) else {}
+    return row
 
 
-def docgraph_documents(root: Path) -> list[dict]:
+def docgraph_documents(root: Path, measure: bool = False) -> list[dict]:
     """The documentation graphs under ``root``'s ``docgraph/`` folder (brain.docjoin), each read and validated."""
     if not (root / docjoin.DIR).is_dir():
         return []
     try:
-        return [_docgraph_row(s) for s in docjoin.sources(root)]
+        return [_docgraph_row(s, measure) for s in docjoin.sources(root)]
     except (OSError, ValueError) as exc:
         return [{"name": "", "path": docjoin.DIR, "kind": "federated", "read_only": False, "ok": False,
                  "error": str(exc), "ref": None, "nodes": 0, "edges": 0, "read_by": list(DOCGRAPH_READ)}]
@@ -447,15 +464,17 @@ def sources(project: projects.Project, owns_root: bool) -> list[dict]:
 
 # --- the registry -------------------------------------------------------------------------------------------------
 
-def project_entry(project: projects.Project, root: Path, read_only_docs: set[str]) -> dict:
-    """One project's graphs. ``read_only_docs``: the docgraph documents left to their read project's entry."""
+def project_entry(project: projects.Project, root: Path, read_only_docs: set[str], measure: bool = False) -> dict:
+    """One project's graphs. ``read_only_docs``: the docgraph documents left to their read project's entry;
+    ``measure``: see :func:`store_entry`."""
     owns_root = not project.shares_root_with
     # the files are read in this thread (the YAML memo is not shared across threads); only git runs side by side
-    stores = [store_entry(s, project.root) for s in projects.stores_of(project)]
-    stores += [store_entry(o, project.root, read_only=True) for o in project.overlays]
-    docs = [d for d in docgraph_documents(project.root) if d["name"] not in read_only_docs] if owns_root else []
+    stores = [store_entry(s, project.root, measure=measure) for s in projects.stores_of(project)]
+    stores += [store_entry(o, project.root, read_only=True, measure=measure) for o in project.overlays]
+    docs = ([d for d in docgraph_documents(project.root, measure) if d["name"] not in read_only_docs]
+            if owns_root else [])
     return {"name": project.name, "title": project.title, "root": project.root.as_posix(), "access": "write",
-            "found": project.root.is_dir(), "stores": stores, "code_index": code_index(project, root),
+            "found": project.root.is_dir(), "stores": stores, "code_index": code_index(project, root, measure),
             "docgraph": docs, "sources": sources(project, owns_root)}
 
 
@@ -465,16 +484,17 @@ def read_only_entry(r: projects.ReadOnly, docs: list[dict]) -> dict:
             "code_index": [], "docgraph": docs, "sources": []}
 
 
-def registry(root: Path, scope: list[projects.Project], every: bool) -> dict:
-    """The registry of ``scope``'s graphs; ``every`` (--all) adds the projects the brain only reads."""
+def registry(root: Path, scope: list[projects.Project], every: bool, measure: bool = False) -> dict:
+    """The registry of ``scope``'s graphs; ``every`` (--all) adds the projects the brain only reads; ``measure``:
+    see :func:`store_entry` (brain.atlas reads it)."""
     _clear()
     read_only = projects.readonly(root) if every else {}
     pinned: dict[str, list[dict]] = {}
     if every:
-        for d in docgraph_documents(root):
+        for d in docgraph_documents(root, measure):
             if d["name"] in read_only:
                 pinned.setdefault(d["name"], []).append(d)
-    out = [project_entry(p, root, set(read_only)) for p in scope]
+    out = [project_entry(p, root, set(read_only), measure) for p in scope]
     out += [read_only_entry(r, pinned.get(name, [])) for name, r in read_only.items()]
     return {"v": V, "scope": "all" if every else "project", "projects": out}
 

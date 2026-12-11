@@ -4,6 +4,9 @@ version: 1
 title: "The records: the questions put to the owner, the agent sessions and what they did"
 requires: [work, decisions]
 mode: generated
+typology: property-multigraph
+role: generated
+speciality: decisions
 generator: "brain sync (records/: ddr/, sr/, ar/), only when the schema has the DDR type"
 node_types:
   DDR: "a decision discussion record: a question put to the owner, its options, recommendation and answer"

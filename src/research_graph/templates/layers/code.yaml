@@ -5,6 +5,9 @@ version: 1
 title: "The code: the repositories and the files or symbols a node is implemented by"
 requires: []
 mode: written
+typology: property-multigraph
+role: source
+speciality: development
 node_types:
   Repo: "a repository, repo-<name>: every CodeRef names one"
   CodeRef: "a file or Python symbol of a repo, code:<repo>:<path>[::<symbol>]; receives only implemented_by"
