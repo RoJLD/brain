@@ -121,15 +121,6 @@ def test_a_scientific_decision_is_not_refused(ada):
     assert changelog.check(ada) == []
 
 
-def test_a_fragment_under_public_allow_is_not_read_against_the_drafts(ada, capsys):
-    _frag(ada, "- Fragments are checked against the records' titles.")
-    f = ada.parent / "ada-brain" / config.FILE
-    data = json.loads(f.read_text(encoding="utf-8"))
-    data["public"]["allow"] = {"packages/brain/changes/*.md": "quoted on purpose"}
-    f.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main(["check", "--public", "--repo", str(ada)]) == 0
-
-
 def test_no_fragment_reads_no_records(ada, monkeypatch):
     monkeypatch.setattr(fragmenttitles, "_reach", lambda *a: pytest.fail("the records read with no fragment"))
     assert fragmenttitles.scan(ada) == fragmenttitles.Report()
@@ -153,12 +144,44 @@ def test_no_store_reachable_skips_with_a_note(ada, tmp_path, monkeypatch, capsys
     assert changelog.main(["--repo", str(ada), "check"]) == 0
     assert "changelog: note: the changelog fragments are not checked" in capsys.readouterr().err
     import brain
-    monkeypatch.setitem(sys.modules, "brain.fragmenttitles", None)   # the import fails: the package is missing
+    monkeypatch.setitem(sys.modules, "brain.fragmenttitles", None)   # an engine older than the check: no module
     monkeypatch.delattr(brain, "fragmenttitles")
+    notes_ = []
+    assert changelog.check(ada, notes_) == []
+    assert notes_ == ["the changelog fragments are not checked against the records' ADR titles: the installed engine "
+                      f"predates the check (brain {brain.__version__}), so it is off here until the engine this "
+                      "checkout holds is installed"]
+    monkeypatch.setitem(sys.modules, "brain", None)   # no brain package at all (CI's release-check job)
     notes_ = []
     assert changelog.check(ada, notes_) == []
     assert notes_ == ["the changelog fragments are not checked against the records' ADR titles: the brain package "
                       "is not installed, so no records store is reachable"]
+
+
+def test_a_fragment_under_public_allow_passes_both_checks(ada, capsys):
+    """public.allow excepts a fragment from both checks alike: the changelog check reads it no more than brain check
+    --public (one rule, so the two never disagree about a file)."""
+    _frag(ada, "- Les choix souverains du moteur public, and fragments are checked against the records' titles.")
+    assert len(changelog.check(ada)) == 2   # the store's ADR and the draft
+    f = ada.parent / "ada-brain" / config.FILE
+    data = json.loads(f.read_text(encoding="utf-8"))
+    data["public"]["allow"] = {"packages/brain/changes/*.md": "quoted on purpose"}
+    f.write_text(json.dumps(data), encoding="utf-8")
+    assert changelog.check(ada) == []
+    assert cli.main(["check", "--public", "--repo", str(ada)]) == 0
+
+
+def test_history_checks_the_commits_fragment_lines_against_the_drafts(ada, make_repo, capsys):
+    """A fragment committed, then reworded in a later commit before the push: the tree is clean, but the commit to
+    push still adds the draft's title; --history refuses it, as it refuses the store's ADRs."""
+    make_repo.commit(ada, {"packages/brain/changes/wi-mine-task.md":
+                           "section: Changes\n\n- Fragments are checked against the records' titles.\n"})
+    make_repo.commit(ada, {"packages/brain/changes/wi-mine-task.md": "section: Changes\n\n- Reworded.\n"})
+    assert cli.main(["check", "--public", "--repo", str(ada)]) == 0
+    capsys.readouterr()
+    assert cli.main(["check", "--public", "--repo", str(ada), "--history"]) == 1
+    out = capsys.readouterr().out
+    assert f"packages/brain/changes/wi-mine-task.md:3: graph: the title of the private ADR {DRAFT_ADR}" in out
 
 
 def test_a_registry_that_cannot_be_read_skips_with_its_note(ada, monkeypatch):

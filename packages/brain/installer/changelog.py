@@ -104,13 +104,24 @@ def adr_titles(repo: Path, notes: list[str] | None = None) -> list[str]:
         from brain import fragmenttitles
     except ImportError:
         if notes is not None:
-            notes.append("the changelog fragments are not checked against the records' ADR titles: the brain package "
-                         "is not installed, so no records store is reachable")
+            notes.append("the changelog fragments are not checked against the records' ADR titles: " + _no_check())
         return []
     rep = fragmenttitles.scan(repo)
     if notes is not None:
         notes += rep.notes
     return rep.problems()
+
+
+def _no_check() -> str:
+    """Why brain.fragmenttitles cannot be imported: no brain package at all (CI), or an installed engine older than
+    the check, which is then off on this machine until the pin carries it."""
+    try:
+        import brain
+    except ImportError:
+        return "the brain package is not installed, so no records store is reachable"
+    version = getattr(brain, "__version__", "") or "unknown version"
+    return (f"the installed engine predates the check (brain {version}), so it is off here until the engine this "
+            f"checkout holds is installed")
 
 
 def pending(repo: Path) -> list[str]:

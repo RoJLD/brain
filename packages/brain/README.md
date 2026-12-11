@@ -2640,13 +2640,15 @@ fragment (`packages/brain/changes/<item>.md`) tends to restate its item's decisi
 a records worktree, that ADR reaches the store only once the records PR merges, after the engine PR, and engine main
 then fails the check above. So a fragment's lines are also matched, with the same matcher, against the ADRs of the
 registered projects' decision logs in every worktree of their repos that the store does not hold yet: `brain check
---public` refuses such a line as `graph` (`... (not in the store yet: written in <worktree>)`), so the push guard
-refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
+--public` refuses such a line as `graph` (`... (not in the store yet: written in <worktree>)`), in the tree and,
+with `--history`, in the commits to push, so the push guard refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
 fragment line that repeats an ADR of the store or of a worktree, naming the ADR and asking for a rewording (and any
 other id the check above refuses). A scientific decision log is not read (the check refuses no SDR), nor the logs of
-a project with a store pushed with the public repo. With no
+a project with a store pushed with the public repo; a fragment under `public.allow` is read by neither check. With no
 records store reachable (no `config.json`, no public repo named, the brain package not installed: a stranger's clone,
-CI's `release-check` job) it checks nothing and says so in a note.
+CI's `release-check` job) it checks nothing and says so in a note; an installed engine older than the check is named
+in the note (`the installed engine predates the check (brain X.Y.Z)`), the check being off there until it is
+installed.
 
 **The secret scan, hardened** (`wi-brain-secretscan-hardening`, brain.secretscan), before the first machine snapshot.
 A PEM private key matches as a whole block, from its `BEGIN` line to its `END` line (to the text's end when it has

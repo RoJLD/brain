@@ -16,11 +16,13 @@ every push until a PR rewords the fragment. This check refuses the line first, w
   no SDR) nor a project with a store published with the public repo (its decisions are public there) is read.
 
 With the store's index, a fragment line holding any other id the public check refuses (another project's item, a
-DDR) is refused as well, as it would be there. It runs in ``python packages/brain/installer/changelog.py check`` (so in release_check.py, on every PR, and in
-``brain release prepare``) and in ``brain check --public`` (so before every push to the public repo, by the push
-guard: the worktrees' ADRs only, the store's being the ``graph`` check's already). With no records store reachable
-(no config.json, no public repo named, a registry with no ADR, the brain package missing: a stranger's clone, CI) it
-checks nothing and says so in a note.
+DDR) is refused as well, as it would be there; a fragment under ``public.allow`` is read by neither check. It runs
+in ``python packages/brain/installer/changelog.py check`` (so in release_check.py, on every PR, and in ``brain release
+prepare``) and in ``brain check --public`` (so before every push to the public repo, by the push guard), where
+brain.public.scan_lines reads the worktrees' drafts in the fragments of the tree and, with ``--history``, of the
+commits to push (the store's ADRs being the ``graph`` check's already). With no records store reachable (no
+config.json, no public repo named, a registry with no ADR, the brain package missing or older than the check: a
+stranger's clone, CI) it checks nothing and says so in a note.
 """
 
 from __future__ import annotations
@@ -179,37 +181,39 @@ def find(line: str, base: privateids.Index | None, dr: Drafts) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def scan(repo: Path, files: list[str] | None = None, cfg=None, *, slug: str = "", store: bool = True) -> Report:
-    """The fragments of ``repo`` (``files``, repo-relative: its fragments by default) checked against the records'
-    ADRs; ``slug``: the public repo (default: the checkout's remote's, else config.json engine.repo); ``store``: the
-    store's index too, not only the worktrees' drafts (the public check reads it itself). With the store's index, a
-    line holding any id the public check refuses (another project's item, a DDR) is refused too, as it would be
-    there. No fragment to read: nothing read, not even the records."""
+def scan(repo: Path, files: list[str] | None = None, cfg=None, *, slug: str = "") -> Report:
+    """The fragments of ``repo`` (``files``, repo-relative: its fragments by default) checked against the store's
+    index and the records worktrees' drafts, as ``brain check --public`` checks them: a file under ``public.allow``
+    is not read, and a line holding any other id that check refuses (another project's item, a DDR) is refused too;
+    ``slug``: the public repo (default: the checkout's remote's, else config.json engine.repo). No fragment to read:
+    nothing read, not even the records."""
+    from . import boundary, config
     rep = Report()
     paths = fragments(repo) if files is None else [f for f in files if is_fragment(f)]
     if not paths:
         return rep
+    cfg = cfg or config.load()
     reached = _reach(repo, cfg, slug)
     if isinstance(reached, str):
         rep.notes.append(SKIPPED + reached)
         return rep
     base, dr, rep.notes = reached
     rep.checked = True
-    for path in paths:
+    allow = [boundary.glob_regex(g) for g in config.allowed(cfg)]   # public.Rules.allowed's globs
+    for path in [p for p in paths if not any(rx.match(p) for rx in allow)]:
         try:
             text = (repo / path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         for n, line in enumerate(text.splitlines(), 1):
-            rep.findings += [(path, n, reword(what)) for what in find(line, base if store else None, dr)]
+            rep.findings += [(path, n, reword(what)) for what in find(line, base, dr)]
     return rep
 
 
 def _reach(repo: Path, cfg, slug: str) -> tuple[privateids.Index, Drafts, list[str]] | str:
     """(the store's index, the worktrees' drafts, the index's notes) of the records ``brain check --public`` reads for
     ``repo``, or why none is reachable."""
-    from . import config, public
-    cfg = cfg or config.load()
+    from . import public
     if cfg.file is None:
         return "no config.json found, so no records store is reachable"
     slug = slug or public.remote_of(repo, cfg)[1]
