@@ -123,6 +123,15 @@ def test_no_store_reachable_skips_with_a_note(ada, tmp_path, monkeypatch, capsys
                       "is not installed, so no records store is reachable"]
 
 
+def test_a_registry_that_cannot_be_read_skips_with_its_note(ada, monkeypatch):
+    _frag(ada, "- Les choix souverains du moteur public.")
+    unreadable = privateids.Index(errors=["the personal graph's ids are not checked: the registry cannot be read (x)"])
+    monkeypatch.setattr(privateids, "index", lambda root, slug: unreadable)
+    rep = fragmenttitles.scan(ada)
+    assert not rep.checked and rep.findings == []
+    assert rep.notes == [fragmenttitles.SKIPPED + unreadable.errors[0]]
+
+
 def test_a_brain_without_a_public_repo_skips_with_a_note(ada):
     _frag(ada, "- Les choix souverains du moteur public.")
     cfg = config.load()

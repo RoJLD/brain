@@ -67,52 +67,73 @@ def reword(what: str) -> str:
 
 
 def drafts(cfg, base: privateids.Index) -> Drafts:
-    """The ADRs written in another worktree of a registered project's decision log, that ``base`` does not hold: the
-    projects whose stores are all published (``base.published``) aside, their decisions being public already."""
-    from . import crossstore, notes, projects, tidy
+    """The ADRs written in a worktree of a registered project's decision log that ``base`` does not hold: the
+    projects whose stores are all published (``base.published``) aside, their decisions being public already. The
+    registry is read as :func:`brain.privateids.index` read it (:func:`scan` reads no draft when it could not)."""
+    from . import crossstore, projects
+    loaded = projects.load(cfg.root)
+    labels = [label for label, _ in crossstore.stores(list(loaded.values()))]
     out = Drafts()
-    try:
-        loaded = projects.load(cfg.root)
-        labels = [label for label, _ in crossstore.stores(list(loaded.values()))]
-    except Exception:   # noqa: BLE001 - an unreadable registry: privateids.index says it in its errors
-        return out
     known = {k for keys in base.titles.values() for k in keys}
-    tops: dict[str, list[str]] = {}
-    read: set[tuple[str, str]] = set()
+    tops: dict[Path, list[str]] = {}
+    seen: set[tuple[str, str]] = set()
+    for log, kind in _logs(loaded, labels, base.published):
+        for wt, text in _worktree_texts(log, kind, tops, seen):
+            for nid, title in entries(text, kind):
+                _add(out, base, known, nid, title, kind, wt)
+    return out
+
+
+def _logs(loaded: dict, labels: list[str], published: list[str]) -> list[tuple[Path, str]]:
+    """(decision log, adr or sdr) of each project of ``loaded`` with a store not ``published``."""
+    out = []
     for pname, p in loaded.items():
         mine = [lab for lab in labels if lab.split(":", 1)[0] == pname]
-        if not mine or all(lab in base.published for lab in mine):
-            continue
-        for log in [x for x in (p.decision_logs or [p.decisions]) if x]:
-            top = _top(Path(log).parent)
-            if top is None:
-                continue
-            if str(top) not in tops:
-                tops[str(top)] = [w.path for w in tidy.worktrees(top) if not w.prunable]
-            rel = Path(log).resolve().relative_to(top)
-            kind = "sdr" if Path(log).name == "scientific_decisions.md" else "adr"
-            for wt in tops[str(top)]:
-                other = Path(wt) / rel
-                if not (other.is_file() or notes.fragmented(other)):
-                    continue
-                text = notes.log_text(other)
-                if (kind, text) in read:   # most worktrees hold the same log: read once
-                    continue
-                read.add((kind, text))
-                for nid, title in entries(text, kind):
-                    w = privateids.words(title)
-                    key = tuple(w[:privateids.WINDOW])
-                    new_title = (len(w) >= privateids.MIN_WORDS and key not in known
-                                 and key not in out.index.titles.get(len(key), {}))
-                    new_id = (kind == "adr" and bool(privateids.TOKEN.fullmatch(nid)) and nid not in base.ids
-                              and nid not in out.index.ids)
-                    if new_title:
-                        privateids.add_title(out.index, nid, title)
-                    if new_id:
-                        out.index.ids[nid] = f"the private ADR {nid}"
-                    if new_title or new_id:
-                        out.where.setdefault(nid, wt)
+        if mine and not all(lab in published for lab in mine):
+            out += [(Path(x), "sdr" if Path(x).name == "scientific_decisions.md" else "adr")
+                    for x in (p.decision_logs or [p.decisions]) if x]
     return out
+
+
+def _worktree_texts(log: Path, kind: str, tops: dict, seen: set) -> list[tuple[str, str]]:
+    """(worktree, the log's text there) for each worktree of ``log``'s repo that holds it, a text ``seen`` already
+    (most worktrees hold the same log) read once; ``tops``: each repo's worktrees, listed once."""
+    from . import notes, tidy
+    top = _top(log.parent)
+    try:
+        rel = log.resolve().relative_to(top) if top is not None else None
+    except ValueError:   # a log outside its checkout (a link): no worktree holds it
+        rel = None
+    if top is None or rel is None:
+        return []
+    if top not in tops:
+        tops[top] = [w.path for w in tidy.worktrees(top) if not w.prunable]
+    out = []
+    for wt in tops[top]:
+        other = Path(wt) / rel
+        if not (other.is_file() or notes.fragmented(other)):
+            continue
+        text = notes.log_text(other)
+        if (kind, text) not in seen:
+            seen.add((kind, text))
+            out.append((wt, text))
+    return out
+
+
+def _add(out: Drafts, base: privateids.Index, known: set, nid: str, title: str, kind: str, wt: str) -> None:
+    """The ADR ``nid`` of the worktree ``wt`` into ``out``: its title when ``base`` refuses no such words, its id when
+    ``base`` does not hold it (an ADR's only: an SDR's id is not a shape the public check refuses)."""
+    w = privateids.words(title)
+    key = tuple(w[:privateids.WINDOW])
+    new_title = len(w) >= privateids.MIN_WORDS and key not in known and key not in out.index.titles.get(len(key), {})
+    new_id = (kind == "adr" and bool(privateids.TOKEN.fullmatch(nid)) and nid not in base.ids
+              and nid not in out.index.ids)
+    if new_title:
+        privateids.add_title(out.index, nid, title)
+    if new_id:
+        out.index.ids[nid] = f"the private ADR {nid}"
+    if new_title or new_id:
+        out.where.setdefault(nid, wt)
 
 
 def entries(text: str, kind: str = "adr") -> list[tuple[str, str]]:
@@ -154,27 +175,12 @@ def scan(repo: Path, files: list[str] | None = None, cfg=None, *, slug: str = ""
     """The fragments of ``repo`` (``files``, repo-relative: its fragments by default) checked against the records'
     ADRs; ``slug``: the public repo (default: the checkout's remote's, else config.json engine.repo); ``store``: the
     store's index too, not only the worktrees' drafts (the public check reads it itself)."""
-    from . import config, public
     rep = Report()
-    try:
-        cfg = cfg or config.load()
-    except Exception as exc:   # noqa: BLE001 - a config.json that does not load: no store reachable, said
-        rep.notes.append(SKIPPED + f"config.json cannot be read ({exc})")
+    reached = _reach(repo, cfg, slug)
+    if isinstance(reached, str):
+        rep.notes.append(SKIPPED + reached)
         return rep
-    if cfg.file is None:
-        rep.notes.append(SKIPPED + "no config.json found, so no records store is reachable")
-        return rep
-    slug = slug or public.remote_of(repo, cfg)[1]
-    slug = slug if public.is_public(slug, cfg) else public.engine_repo(cfg)
-    if not slug:
-        rep.notes.append(SKIPPED + "config.json public.repos names no public repo")
-        return rep
-    base = privateids.index(cfg.root, slug)
-    rep.notes += base.errors
-    dr = drafts(cfg, base)
-    if not base and not dr.index:
-        rep.notes.append(SKIPPED + f"no ADR in the registry's stores ({cfg.root})")
-        return rep
+    base, dr, rep.notes = reached
     rep.checked = True
     for path in fragments(repo) if files is None else [f for f in files if is_fragment(f)]:
         try:
@@ -184,3 +190,23 @@ def scan(repo: Path, files: list[str] | None = None, cfg=None, *, slug: str = ""
         for n, line in enumerate(text.splitlines(), 1):
             rep.findings += [(path, n, reword(what)) for what in find(line, base if store else None, dr)]
     return rep
+
+
+def _reach(repo: Path, cfg, slug: str) -> tuple[privateids.Index, Drafts, list[str]] | str:
+    """(the store's index, the worktrees' drafts, the index's notes) of the records ``brain check --public`` reads for
+    ``repo``, or why none is reachable."""
+    from . import config, public
+    cfg = cfg or config.load()
+    if cfg.file is None:
+        return "no config.json found, so no records store is reachable"
+    slug = slug or public.remote_of(repo, cfg)[1]
+    slug = slug if public.is_public(slug, cfg) else public.engine_repo(cfg)
+    if not slug:
+        return "config.json public.repos names no public repo" + (f" ({cfg.error})" if cfg.error else "")
+    base = privateids.index(cfg.root, slug)
+    if not base and base.errors:   # the registry, or every store, could not be read
+        return "; ".join(base.errors)
+    dr = drafts(cfg, base)
+    if not base and not dr.index:
+        return f"no ADR in the registry's stores ({cfg.root})"
+    return base, dr, list(base.errors)
