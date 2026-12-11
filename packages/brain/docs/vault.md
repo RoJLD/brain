@@ -461,7 +461,9 @@ env` opens the names it is given with this machine's device key (then its previo
 pipe: a console is refused, so a value never reaches a screen (a terminal that hands programs a pipe, as Git Bash's
 mintty does without winpty, is not seen as one: never run it there by hand). A launcher reads it, sets the values in the environment
 of the process it starts, and of no other. `brain up` does the same for a stack that declares `secrets: {VAR: name}`
-(brain.stacks), and never shows the output of such a stack's failed start (it may echo what it was given). Every opening is one line of `$BRAIN_HOME/vault/opens.jsonl`: the time, the name, its scope, the
+(brain.stacks), and never shows the output of such a stack's failed start (it may echo what it was given). The key is
+read from 0.11.0 on: an engine up to 0.10.0 refuses it, and with it every stack of the registry, so declare it once
+every machine runs 0.11.0 or later. Every opening is one line of `$BRAIN_HOME/vault/opens.jsonl`: the time, the name, its scope, the
 launcher's `--for` (an app, a stack), whether an agent's session variable was set, and the outcome; never a value.
 Each seal is a line there too (`action` seal or reseal, `replaced` when it took the place of a value), so a value an
 agent's session replaced shows. A name sealed in both scopes (another machine pushed a shared secret of a machine

@@ -23,10 +23,13 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
    (`BRAIN_STRICT`, as a CI runs it): until the brain's CI and every machine run this release (step 1), ask without
    `--touches`, or that CI's `brain record check` and `brain check` fail on the DDR.
 
-One refusal is new and needs nothing beforehand: the push guard's `merges:stale` no longer lets a branch that merged
+Two refusals are new and need nothing beforehand: the push guard's `merges:stale` no longer lets a branch that merged
 the default branch through when it could not refresh the base (no time left, a failed or timed-out fetch); it says
 « git fetch origin main, then push again within 60 s », and reads the checkout's own fetch when it is that recent.
-The optional keys and commands of this release are each off until you turn them on (### Changes). Nothing to run for
+And, in a brain whose `config.json` already sets `floor.refuse: true`, the floor refuses a session's write of a
+`machines/<machine>` branch (a push whose destination, HEAD or default is one, a refspec pattern that covers one, a
+`gh api` write of `git/refs/heads/machines/...`): only `brain msg` and `brain stream` write there;
+`BRAIN_GUARD_ALLOW=floor:machines` lifts it, the owner's. The optional keys and commands of this release are each off until you turn them on (### Changes). Nothing to run for
 the rest.
 
 ### Added
@@ -275,7 +278,9 @@ the rest.
   memo's capacity is tested in research-graph's own suite, where it is the checkout's, not in brain's, where a venv
   may hold the pinned research-graph (`test_graphsplit`).
 - Optional, each off until you turn it on; the ones that write what an older engine misreads wait until every machine
-  runs this release:
+  runs this release. Each new `config.json` key below is unknown to an engine up to 0.10.0, which notes it in read
+  mode and refuses it in strict mode (`BRAIN_STRICT`, as a CI runs it): declare it once every machine and the
+  brain's CI run this release, or that CI's `brain check` fails on config.json.
   - `config.json` `guards.generated: true` turns on the generated guard (a session's commit of a file the views' one
     writer writes is refused); `views.paths` (globs from a project's root, such as `AGENTS.md` and `.agents/`)
     declares more such files, for the guard and for `brain views`.
@@ -289,6 +294,10 @@ the rest.
   - `config.json` `coordination.stream` and `brain msg key init`, then `brain msg key add`, turn on messages between
     machines (`brain msg`): each machine's public keys declared, the stream on a private planning repo's remote (a
     public one is refused). The SessionStart hook fetches the stream only once this machine has read it.
+  - `projects.yaml` a stack's `secrets: {VAR: name}` (with `brain secrets seal`) gives a stack its app secrets at
+    `brain up`; an engine up to 0.10.0 refuses the key, in read mode too, and with it the whole registry of stacks
+    (`brain check` fails, `brain up`, `brain down` and `brain health` refuse every stack): declare it once every
+    machine runs this release.
   - Creating `notes/journal/` or `notes/decisions/` switches that log to one file per entry; an engine up to 0.10.0
     does not read those files: switch once every machine runs this release.
   - `brain graph split --write` moves a store's work nodes into their own files; an engine up to 0.10.0 still reads
