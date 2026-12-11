@@ -1,0 +1,3 @@
+{
+ "retro": "--json --no-scan --note --project --record --wave <item>"
+}

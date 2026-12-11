@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/ar.schema.json",
+ "v": 1,
+ "where": "records/ar/<yyyy-mm>.jsonl"
+}

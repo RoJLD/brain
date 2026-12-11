@@ -1,0 +1,1 @@
+| docs/reference.yaml | a repo's `docs/`, opt-in ([views.md](views.md), « The technical reference ») | `v` (`reference.schema.json`) | ignored, the file kept as written (in strict mode, CI: `brain reference` and `brain check` report it) | refused |

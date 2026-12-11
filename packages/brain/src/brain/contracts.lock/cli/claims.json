@@ -1,0 +1,3 @@
+{
+ "claims": "--all --fresh --json --project --remote"
+}

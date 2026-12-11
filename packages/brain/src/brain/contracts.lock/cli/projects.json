@@ -1,0 +1,4 @@
+{
+ "projects": "--absent --json --keys --project",
+ "projects clone": "--apply --json --project"
+}

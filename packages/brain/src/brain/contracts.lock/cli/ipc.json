@@ -1,0 +1,6 @@
+{
+ "ipc": "",
+ "ipc claude-settings": "--json --settings",
+ "ipc otel-headers": "",
+ "ipc token": "--init --plan"
+}

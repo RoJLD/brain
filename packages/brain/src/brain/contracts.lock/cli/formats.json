@@ -1,0 +1,5 @@
+{
+ "formats": "",
+ "formats check": "--all --format --fresh --json --project --timeout",
+ "formats list": "--all --json --project"
+}

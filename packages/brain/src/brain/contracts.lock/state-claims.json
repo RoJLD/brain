@@ -1,0 +1,10 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "path": "claims/held.json",
+  "reads": ""
+ },
+ "v": 1,
+ "where": "$BRAIN_HOME/claims/held.json"
+}

@@ -1,0 +1,5 @@
+{
+ "telemetry": "",
+ "telemetry status": "--dir --json --stale-hours --timeout --url",
+ "telemetry summary": "--days --dir --json --session --top"
+}

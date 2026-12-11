@@ -3,7 +3,10 @@ registry »): every public contract declared once with its version, a lock the c
 change to a declared contract carries its version and an ADR."""
 
 import json
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from brain import cli, contracts, migrations, queue, schema
 
@@ -94,19 +97,52 @@ def test_added_and_removed_contracts_are_changes_too():
     assert [(c.id, c.change, bool(c.resolved)) for c in found] == [("cli", "added", True), ("queue", "removed", False)]
 
 
+def _row(kind="interface", v=None, schema="", surface=None, split=False, where="w"):
+    row = {"kind": kind, "where": where, "v": v, "schema": schema}
+    if surface is not None:
+        row["surface"] = surface
+        row["digest"] = contracts.digest(surface)
+    if split:
+        row["split"] = True
+    return row
+
+
 def _write_lock(repo: Path, data: dict) -> None:
-    f = repo / LOCK
+    """A lock v2 folder of ``data``'s entries (rows as :meth:`Contract.row` gives them), as --write lays it out."""
+    folder = repo / LOCK
+    if folder.is_dir():
+        for f in sorted(folder.rglob("*.json"), reverse=True):
+            f.unlink()
+    for name, text in contracts.files(data).items():
+        f = folder / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _write_legacy(repo: Path, data: dict) -> None:
+    f = repo / contracts.LEGACY_PATH
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(contracts.lock_text(data), encoding="utf-8", newline="\n")
+    f.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+
+
+QS = {"type": "object", "properties": {"v": {"const": 1}}}
+
+
+def _queue_schema(repo: Path, schema_doc: dict) -> None:
+    f = repo / contracts.PKG_PATH / "schemas/queue.schema.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(schema_doc), encoding="utf-8")
 
 
 def test_the_command_reads_the_lock_at_ref_and_the_commit_messages(make_repo, capsys):
     repo = make_repo("engine", {"README.md": "x\n"})
     rc = cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)])
     assert rc == 0 and "nothing to judge" in capsys.readouterr().out
-    _write_lock(repo, _lock(queue=Q1))
+    q = _row("output", 1, "schemas/queue.schema.json")
+    _queue_schema(repo, QS)
+    _write_lock(repo, _lock(queue=q))
     make_repo.commit(repo, msg="the registry")
-    _write_lock(repo, _lock(queue={**Q1, "digest": "b"}))
+    _queue_schema(repo, {**QS, "required": ["v"]})   # the schema moved: its digest, computed, moves with it
     rc = cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo), "--json"])
     data = json.loads(capsys.readouterr().out)
     assert rc == 1 and data["changes"][0]["need"].startswith("needs a 'Contract: queue v1")
@@ -116,27 +152,151 @@ def test_the_command_reads_the_lock_at_ref_and_the_commit_messages(make_repo, ca
     assert cli.main(["contracts", "check", "--against", "nope", "--repo-dir", str(repo)]) == 2
 
 
+def test_a_cli_part_moved_names_the_leaf(make_repo, capsys):
+    repo = make_repo("engine", {"README.md": "x\n"})
+    _write_lock(repo, _lock(cli=_row(surface={"": "--root", "graph": "", "graph export": "--out"}, split=True)))
+    make_repo.commit(repo, msg="the registry")
+    assert (repo / LOCK / "cli" / "graph.json").is_file() and (repo / LOCK / "cli" / "_root.json").is_file()
+    _write_lock(repo, _lock(cli=_row(surface={"": "--root", "graph": "", "graph export": "--out --to"}, split=True)))
+    rc = cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)])
+    out = capsys.readouterr().out
+    assert rc == 1 and "changed 'graph export': --out -> --out --to" in out
+
+
 def test_rewording_where_is_no_change():
     assert contracts.check(_lock(queue=Q1), _lock(queue={**Q1, "where": "brain queue --json, reworded"}), "") == []
 
 
 def test_a_lock_deleted_by_the_change_is_refused_in_both_outputs(make_repo, capsys):
     repo = make_repo("engine", {"README.md": "x\n"})
-    _write_lock(repo, _lock(queue=Q1))
+    _write_lock(repo, _lock(cli=_row(surface={"q": "--json"})))
     make_repo.commit(repo, msg="the registry")
-    (repo / LOCK).unlink()
+    for f in sorted((repo / LOCK).rglob("*.json")):
+        f.unlink()
+    (repo / LOCK).rmdir()
     assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)]) == 2
     assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo), "--json"]) == 2
 
 
-def test_a_stale_lock_is_named(tmp_path):
-    lock = tmp_path / "contracts.lock.json"
-    lock.write_text(contracts.lock_text(), encoding="utf-8")
-    assert contracts.stale(lock) == []
-    data = contracts.lock()
-    data["contracts"]["cli"]["digest"] = "0"
-    lock.write_text(contracts.lock_text(data), encoding="utf-8")
-    assert contracts.stale(lock) == ["cli"]
+def test_the_migration_reads_the_single_file_lock_at_ref(make_repo, capsys):
+    """A REF before lock v2 holds contracts.lock.json: read as lock v2 judges, so the move itself changes nothing,
+    and a change made with it still needs its line."""
+    repo = make_repo("engine", {"README.md": "x\n"})
+    _queue_schema(repo, QS)
+    old_q = {"kind": "output", "where": "w", "v": 1, "schema": "schemas/queue.schema.json",
+             "digest": contracts.digest(contracts._prose_free(QS))}
+    old_cli = {"kind": "interface", "where": "w", "v": None, "schema": "", "digest": "a digest of the raw lists",
+               "surface": {"q": "--json"}}
+    _write_legacy(repo, {"v": 1, "contracts": {"queue": old_q, "cli": old_cli}})
+    make_repo.commit(repo, msg="lock v1")
+    (repo / contracts.LEGACY_PATH).unlink()
+    _write_lock(repo, _lock(queue=_row("output", 1, "schemas/queue.schema.json"),
+                            cli=_row(surface={"q": "--json"}, split=True)))
+    rc = cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)])
+    assert rc == 0 and "0 changed" in capsys.readouterr().out
+    _write_lock(repo, _lock(queue=_row("output", 1, "schemas/queue.schema.json"),
+                            cli=_row(surface={"q": "--json --all"}, split=True)))
+    assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)]) == 1
+    assert "changed 'q': --json -> --json --all" in capsys.readouterr().out
+
+
+def test_this_engines_lock_v1_reads_as_its_lock_v2():
+    """The real move: the registry's rows written in lock v1's shape (the digest of the raw surface) judge equal to
+    the folder --write lays out, so the first check after the move finds no change."""
+    v1 = {"v": 1, "contracts": {}}
+    for c in contracts.registry():
+        surface = c.surface()
+        row = {"kind": c.kind, "where": c.where, "v": c.version(), "schema": c.schema, "digest": contracts.digest(surface)}
+        if not c.schema:
+            row["surface"] = contracts.shown(surface)
+        v1["contracts"][c.id] = row
+    before = contracts.read_lock(json.dumps(v1))
+    assert contracts.check(before, contracts.read_folder(), "") == []
+
+
+def test_a_newer_lock_or_a_broken_entry_is_not_judged(make_repo, capsys):
+    repo = make_repo("engine", {"README.md": "x\n"})
+    _write_lock(repo, _lock(cli=_row(surface={"q": "--json"})))
+    (repo / LOCK / contracts.HEADER).write_text('{"v": 3}\n', encoding="utf-8")
+    make_repo.commit(repo, msg="a newer engine's lock")
+    assert cli.main(["contracts", "check", "--against", "HEAD", "--repo-dir", str(repo)]) == 2
+    assert "newer than this engine's" in capsys.readouterr().err
+    names = [contracts.HEADER, "a.json"]
+    texts = {contracts.HEADER: '{"v": 2}', "a.json": "[1]"}
+    with pytest.raises(contracts.LockError, match="not a JSON object"):
+        contracts.read_tree(names, texts.get, lambda s: None)
+    with pytest.raises(contracts.LockError, match="no _lock.json"):
+        contracts.read_tree(["a.json"], texts.get, lambda s: None)
+    split = {contracts.HEADER: '{"v": 2}', "c.json": '{"split": true}', "c/a.json": '{"x": "1"}',
+             "c/b.json": '{"x": "2"}'}
+    with pytest.raises(contracts.LockError, match="in another part"):
+        contracts.read_tree(list(split), split.get, lambda s: None)
+
+
+def test_unknown_entries_keys_and_files():
+    """An entry this engine does not know is a contract like another (added, removed); an entry's unknown key is
+    left out of the judgement; a file that is no entry is left out."""
+    texts = {contracts.HEADER: '{"v": 2, "later": 1}',
+             "x-later.json": '{"kind": "format", "v": 1, "schema": "", "surface": "s", "later": [1]}',
+             "README.md": "not an entry", "_notes.json": "{}", "orphan/a.json": '{"k": "v"}'}
+    lock = contracts.read_tree(list(texts), texts.get, lambda s: None)
+    assert list(lock["contracts"]) == ["x-later"]
+    assert "later" not in lock["contracts"]["x-later"]
+    [c] = contracts.check(_lock(), lock, "")
+    assert (c.id, c.change) == ("x-later", "added")
+
+
+def test_a_schema_digest_is_computed_alike_from_its_file():
+    for c in contracts.registry():
+        if c.schema:
+            text = (contracts.PKG / c.schema).read_text(encoding="utf-8")
+            assert contracts.schema_digest(c.schema, text) == c.row()["digest"], c.id
+    assert contracts.schema_digest("schemas/x.schema.json", None) is None
+    assert contracts.schema_digest("schemas/x.schema.json", "{not json") is None
+
+
+def test_a_stale_lock_is_named_and_write_puts_it_right(tmp_path):
+    folder = tmp_path / "contracts.lock"
+    assert contracts.write(folder) and contracts.stale(folder) == []
+    assert contracts.write(folder) == []   # idempotent
+    part = folder / "cli" / "queue.json"
+    part.write_text(part.read_text(encoding="utf-8").replace("--json", "--jsn"), encoding="utf-8")
+    (folder / "gone.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "contracts.lock.json").write_text("{}\n", encoding="utf-8")
+    assert contracts.stale(folder) == ["cli", "contracts.lock.json", "gone"]
+    changed = contracts.write(folder)
+    assert set(changed) == {"cli/queue.json", "gone.json", "contracts.lock.json"}
+    assert contracts.stale(folder) == [] and not (tmp_path / "contracts.lock.json").exists()
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+def test_two_branches_that_change_the_lock_merge_without_a_conflict(make_repo):
+    """LC-1's measure (wi-brain-engine-hot-files): two PRs, one adding a command and one a flag of another, a third
+    changing a schema contract's file, merge into one another as git merges them, and the merged folder is the lock
+    of both changes."""
+    base = {"": "--root", "graph": "", "graph export": "--out", "wave": "", "wave plan": "--json"}
+    repo = make_repo("engine", {"README.md": "x\n"})
+    _queue_schema(repo, QS)
+    q = _row("output", 1, "schemas/queue.schema.json")
+    _write_lock(repo, _lock(cli=_row(surface=base, split=True), queue=q))
+    make_repo.commit(repo, msg="base")
+    _git(repo, "checkout", "-q", "-b", "a")
+    _write_lock(repo, _lock(cli=_row(surface={**base, "wave retro": "--json"}, split=True), queue=q))
+    make_repo.commit(repo, msg="a: wave retro")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "b")
+    _write_lock(repo, _lock(cli=_row(surface={**base, "graph export": "--out --to", "msg": "--json"}, split=True),
+                            queue=q))
+    _queue_schema(repo, {**QS, "required": ["v"]})
+    make_repo.commit(repo, msg="b: graph export --to, msg, queue key")
+    merged = _git(repo, "merge", "-q", "--no-edit", "a")
+    assert merged.returncode == 0, merged.stdout + merged.stderr
+    lock = contracts.read_folder(repo / LOCK)
+    assert lock["contracts"]["cli"]["surface"] == {**base, "wave retro": "--json", "graph export": "--out --to",
+                                                   "msg": "--json"}
 
 
 def test_research_graph_cli_and_its_layers_are_contracts():

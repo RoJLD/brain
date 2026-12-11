@@ -1,0 +1,8 @@
+{
+ "layers": "--json",
+ "layers add": "--layer-file --write <names>",
+ "layers compose": "--layer-file --owner <names>",
+ "layers propose": "--stage --typology",
+ "layers show": "--json <name>",
+ "layers upgrade": "--write <names>"
+}

@@ -1,0 +1,14 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "format": "leftovers/v1",
+  "id_prefixes": "wi ddr les adr feat spec ms wave era",
+  "kinds": "resolved now done none unresolved",
+  "point": "section line text kind ids unknown props why shape",
+  "report": "v format unresolved now errors ok notes",
+  "sections": "left leftovers not done follow-up follow-ups follow up follow ups followup for whoever continues findings for whoever continues"
+ },
+ "v": 1,
+ "where": "a note's left sections (## Left, Not done, Follow-up, For whoever continues) and brain leftovers check --json (leftovers/v<N>)"
+}

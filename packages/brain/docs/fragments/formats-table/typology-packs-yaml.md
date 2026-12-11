@@ -1,0 +1,1 @@
+| typology_packs.yaml | the engine's `src/brain/typology_packs.yaml` (the typology packs it ships, [typologies.md](typologies.md#typology-packs)); a brain takes one in `source/packs.yaml` with `from: engine` | `v` (the engine's: a brain never writes it) | - (a brain's pack keys are packs.yaml's, below) | - |

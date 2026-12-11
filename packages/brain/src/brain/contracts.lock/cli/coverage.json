@@ -1,0 +1,3 @@
+{
+ "coverage": "--cwd --force --from --from-ci --json --project --python --repo --run --write -n"
+}

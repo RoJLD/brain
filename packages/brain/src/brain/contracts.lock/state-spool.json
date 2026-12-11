@@ -1,0 +1,10 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "path": "spool/spool.json",
+  "reads": ""
+ },
+ "v": 1,
+ "where": "$BRAIN_HOME/spool/spool.json"
+}

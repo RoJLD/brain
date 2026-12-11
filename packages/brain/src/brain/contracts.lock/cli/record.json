@@ -1,0 +1,9 @@
+{
+ "record": "",
+ "record ar": "--action --adr --at --branch --ddr --dry-run --effort --from-transcript --import --item --key --kind --model --pr --project --repo --session --sha --since --subject --tag --tool --url --version",
+ "record backfill": "--dry-run --no-ledger --no-subagents --project --quiet-hours --since --until --update",
+ "record check": "--project",
+ "record ddr": "--about-item --adr --answer --applied --archive --at --blocking --blocks --by --context --dry-run --file --id --import --multi --option --other --project --question --read --replace --session --since --slug --spec --title --via --why",
+ "record sr": "--closed --dry-run --item --project --replace --session --summary --transcript",
+ "record sync": "--project"
+}

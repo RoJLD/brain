@@ -1,0 +1,3 @@
+{
+ "merge-check": "--base --json --no-fetch --path --project --repo --worktree"
+}

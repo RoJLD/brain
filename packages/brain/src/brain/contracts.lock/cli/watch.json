@@ -1,0 +1,8 @@
+{
+ "watch": "--json --project",
+ "watch fetch": "--force --json --project --signal",
+ "watch list": "--days --json --limit --project --signal",
+ "watch match": "--apply --json --project",
+ "watch score": "--json --project --signal",
+ "watch signals": "--json --project"
+}

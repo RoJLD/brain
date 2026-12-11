@@ -248,6 +248,7 @@ def test_a_repo_that_cannot_be_read_is_said(root, tmp_path, capsys):
     ("packages/brain/changes/wi-x.md", "log"), ("notes/graph/nodes/work.yaml", "graph"),
     ("lab/graph/edges/work.yaml", "graph"), ("notes/graph/nodes/_generated_decisions.yaml", "graph"),
     ("packages/brain/src/brain/contracts.lock.json", "generated"), ("FEATURES.md", "generated"),
+    ("packages/brain/src/brain/contracts.lock/cli/graph.json", "generated"),
     ("docs/reference/README.md", "generated"), ("notes/kanban_graph.md", "generated"),
     ("tests/run-tests.ps1", "registry"), ("VERSION", "registry"), ("README.md", "doc"), ("docs/formats.md", "doc"),
     ("hub.ps1", "code"), ("src/a.py", "code"), ("docs\\guide.md", "doc"),

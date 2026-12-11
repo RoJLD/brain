@@ -1,0 +1,4 @@
+{
+ "schema": "",
+ "schema diff": "--against --json --pr-body --project --repo-dir --strict"
+}

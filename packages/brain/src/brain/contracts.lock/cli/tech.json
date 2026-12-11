@@ -1,0 +1,10 @@
+{
+ "tech": "--expertise --json --module --project --write",
+ "tech add": "--adr --alias --alternative-to --depends-on --expertise --kind --licence --local --module --no-local --project --ring --since --switching-cost --title --trigger --url --used-by --vendor --why-not-now <id>",
+ "tech alternatives": "--json --project <tech>",
+ "tech dependents": "--json --project <tech>",
+ "tech deps": "--json --project <tech>",
+ "tech limit": "--check --failure-mode --measured-by --metric --project --slug --statement --threshold <tech>",
+ "tech rings": "--expertise --json --module --project --write",
+ "tech why": "--json --project <tech>"
+}

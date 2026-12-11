@@ -1,0 +1,6 @@
+{
+ "typologies": "--json --lang",
+ "typologies packs": "--json --project",
+ "typologies propose": "--apply --json --project <name>",
+ "typologies show": "--json --lang --project --stage <id>"
+}

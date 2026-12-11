@@ -1,0 +1,6 @@
+{
+ "schedule": "",
+ "schedule install": "--apply --json --project",
+ "schedule list": "--json --project",
+ "schedule set": "--apply --at --days --disable --enable --every --hidden --json --project --visible <name>"
+}

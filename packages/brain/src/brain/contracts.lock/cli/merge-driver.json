@@ -1,0 +1,7 @@
+{
+ "merge-driver": "",
+ "merge-driver install": "--apply --json --launcher --project --repo",
+ "merge-driver replay": "--json --project --repo --since <merges>",
+ "merge-driver run": "--project <base> <ours> <path> <size> <theirs>",
+ "merge-driver status": "--json --project --repo"
+}

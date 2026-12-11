@@ -1,0 +1,10 @@
+{
+ "standards": "",
+ "standards check": "--json --project",
+ "standards ci": "--json --project --write",
+ "standards lenses": "--json --project",
+ "standards list": "--applicable --catalog --domain --enforcement --json --profile --project --stage --status",
+ "standards rules": "--json --project --write",
+ "standards score": "--json --project",
+ "standards show": "--json --project <id>"
+}

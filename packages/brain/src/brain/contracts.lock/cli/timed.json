@@ -1,0 +1,3 @@
+{
+ "timed": "--project --quiet --shell --task --version <command>"
+}

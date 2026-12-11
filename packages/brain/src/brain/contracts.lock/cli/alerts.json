@@ -1,0 +1,5 @@
+{
+ "alerts": "--all --dry-run --fail-on --json --notify --project --quick",
+ "alerts raise": "--code --level --link --project --source --task <key> <message>",
+ "alerts resolve": "--code --level --link --project --source --task <key> <message>"
+}

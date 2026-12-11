@@ -1,0 +1,6 @@
+{
+ "notes": "",
+ "notes check": "--dir --json",
+ "notes find": "--confidential --dir --json --limit --scope <words>",
+ "notes init": "--apply --from --json <dir>"
+}

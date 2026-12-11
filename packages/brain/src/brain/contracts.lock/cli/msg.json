@@ -1,0 +1,15 @@
+{
+ "msg": "",
+ "msg ack": "--answered --handled --json --open --project <id>",
+ "msg fetch": "--json --project --quiet",
+ "msg inbox": "--all --fetch --json --owner --project",
+ "msg key": "--json",
+ "msg key add": "--age --apply --project --sign <machine>",
+ "msg key init": "--project --rotate",
+ "msg list": "--item --json --project --state --to",
+ "msg push": "--json --project",
+ "msg read": "--json --project <id>",
+ "msg reply": "--body --body-file --json --kind --project --to <id>",
+ "msg send": "--body --body-file --item --json --kind --project --subject --thread --to",
+ "msg thread": "--json --project <key>"
+}

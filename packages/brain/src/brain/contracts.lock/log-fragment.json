@@ -1,0 +1,12 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "advisory": "unknown key  newer format ",
+  "keys": "format kind at continues",
+  "kinds": "journal adr sdr",
+  "name": "^[a-z]+-\\d{4}-\\d{2}-\\d{2}[A-Za-z0-9_.-]*$"
+ },
+ "v": 1,
+ "where": "a journal's or a decision log's fragment, notes/<log>/<id>.md (its front matter's format)"
+}

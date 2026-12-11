@@ -1,0 +1,4 @@
+{
+ "prepush": "",
+ "prepush install": "--apply --json --repo"
+}

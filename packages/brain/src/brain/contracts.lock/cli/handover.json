@@ -1,0 +1,7 @@
+{
+ "handover": "",
+ "handover check": "--id --json --project --successor",
+ "handover root": "--clear --project --reason <host>",
+ "handover wait": "--id --json --project --successor --timeout",
+ "handover write": "--from --id --project --successor"
+}

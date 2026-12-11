@@ -1,0 +1,6 @@
+{
+ "task": "",
+ "task add": "--area --context --due --every --id --json --milestone --priority --project --scheduled --start --waiting-for <title>",
+ "task defer": "--due --json --project --start --to <id>",
+ "task done": "--json --outcome --project <id>"
+}

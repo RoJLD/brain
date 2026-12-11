@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/config.schema.json",
+ "v": 1,
+ "where": "config.json"
+}

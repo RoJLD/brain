@@ -1,0 +1,8 @@
+{
+ "branches": "--all --json --project",
+ "branches archive": "--delete --project --repo <branch>",
+ "branches archived": "--all --json --project --repo",
+ "branches prune": "--all --apply --json --project --repo",
+ "branches restore": "--date --project --repo <branch>",
+ "branches settings": "--all --apply --json --project"
+}

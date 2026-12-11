@@ -1,0 +1,11 @@
+{
+ "features": "",
+ "features add": "--adr --code --doc --domain --item --module --parent --project --prop --repo --spec --status --test --title --value <id>",
+ "features link": "--adr --code --doc --item --parent --project --spec --test <id>",
+ "features list": "--domain --json --module --project --repo --status --value",
+ "features render": "--force --out --project --repo --write",
+ "features search": "--json --limit --project <text>",
+ "features set": "--project <assign> <id>",
+ "features show": "--json --project <id>",
+ "features sync": "--offline --project"
+}

@@ -1,0 +1,8 @@
+{
+ "identity": "",
+ "identity allowed-signers": "--project --write",
+ "identity attach": "--project <sig>",
+ "identity check": "--project",
+ "identity payload": "--project <id>",
+ "identity unsigned": "--json --project --write"
+}

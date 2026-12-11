@@ -1,0 +1,9 @@
+{
+ "release": "",
+ "release apply": "--no-tests --offline --planning --yes",
+ "release pin": "--json --planning --write <tag>",
+ "release prepare": "--no-freeze --planning --repo --repo-name --store --theme --write <version>",
+ "release status": "--json --offline --planning --store <version>",
+ "release tag": "--branch --json --planning --remote --repo --yes <tag>",
+ "release verify": "--json --no-tests --planning"
+}

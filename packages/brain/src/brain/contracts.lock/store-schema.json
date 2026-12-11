@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "templates/schemas/default.yaml",
+ "v": null,
+ "where": "a graph store's schema.yaml (as brain init writes it)"
+}

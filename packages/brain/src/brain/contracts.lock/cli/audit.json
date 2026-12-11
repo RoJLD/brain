@@ -1,0 +1,3 @@
+{
+ "audit": "--all --diff --fail-on --force --items --json --limit --pr-body --project --repo --repo-dir --scope --store --trend --verbose --write -v"
+}

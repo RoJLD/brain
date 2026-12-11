@@ -1,0 +1,14 @@
+{
+ "item": "",
+ "item add": "--adr --after --anchor --edges-file --file --idea --milestone --priority --project --prop --reason --size --size-reason --spec --status --theme --title --type <id>",
+ "item alias": "",
+ "item alias add": "--project <id> <names>",
+ "item alias rm": "--project <id> <name>",
+ "item clauses": "--json --project <id>",
+ "item close": "--evidence --outcome --pr --project --status <id>",
+ "item link": "--edges-file --project --prop <id> <to> <type>",
+ "item priority": "--accept --all --backfill --by --json --project --recompute --set --write <ids>",
+ "item set": "--project <assign> <id>",
+ "item show": "--history --json --project <id>",
+ "item unlink": "--project <id> <to>"
+}

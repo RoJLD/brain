@@ -1,0 +1,8 @@
+{
+ "review": "",
+ "review check": "--base --body --pr --project --repo <head>",
+ "review prep": "--item --json --no-scout --out --project --repo <target>",
+ "review rounds": "--json --project --repo --rounds <pr>",
+ "review score": "--json --project --wave",
+ "review stamp": "--contested --findings --fixed --high --item --note --pr --project --repo --stream --wave <head>"
+}
