@@ -82,3 +82,27 @@ def test_one_views_write_is_a_fixed_point_and_a_second_changes_nothing(tmp_path,
     out = capsys.readouterr().out
     assert "fixed point in 1 pass(es)" in out and "is stale" not in out
     assert views.dirty(root) == written and {p: (root / p).read_bytes() for p in written} == before
+
+
+def _count_links_writes(monkeypatch) -> list[int]:
+    calls = [0]
+    real = links.write
+
+    def counted(*a, **k):
+        calls[0] += 1
+        return real(*a, **k)
+    monkeypatch.setattr(links, "write", counted)
+    return calls
+
+
+def test_a_sync_that_changes_no_doc_derives_the_links_graph_once(tmp_path, monkeypatch, capsys):
+    """The loop costs nothing when no doc the links graph reads moved (review of RoJLD/brain#435): one derivation;
+    a sync that rewrote K1's page derives it twice, the second pass the fixed point's proof."""
+    root = _brain(tmp_path, monkeypatch)
+    calls = _count_links_writes(monkeypatch)
+    capsys.readouterr()
+    assert cli.main(["sync", "--offline"]) == 0
+    assert calls[0] == 1 and "derived views: a fixed point in 1 pass(es)" in capsys.readouterr().out
+    _close_pour(root)
+    assert cli.main(["sync", "--offline"]) == 0
+    assert calls[0] == 3 and "derived views: a fixed point in 2 pass(es)" in capsys.readouterr().out

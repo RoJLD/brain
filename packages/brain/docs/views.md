@@ -118,11 +118,12 @@ longer the writer's. The commit clears that ledger. One run is a fixed point
 (`wi-brain-views-pr-refuses-stale-main`): sync writes the links graph from the docs, then rewrites docs it reads
 (`docs/reference/`, the root's README), so a single pass could leave `_generated_links.yaml` citing a heading those
 pages no longer hold and `notes/docs_graph.md` counting their old links, and the writer's own check called stale the
-files it had just written. Sync now writes the docs view after every doc of its pass, then writes the links graph
-again and, while it moves, the views derived from it (`FEATURES.md`, the module, plan and rings maps,
-`docs/reference/`, the README, the docs view): three passes at most, their count said (« derived views: a fixed
-point in N pass(es) »; after the third, a warning names the files still moving, and the check names them stale). A
-second run changes nothing. Its check holds the
+files it had just written. Sync now writes the docs view after every doc of its pass; when the pass changed a doc
+the links graph reads (the docs set and the specs, compared by digest), it writes the links graph again and, while it
+moves, the views derived from it (`FEATURES.md`, the module, plan and rings maps, `docs/reference/`, the README, the
+docs view): three passes at most, their count said (« derived views: a fixed point in N pass(es) »; after the third,
+a warning names the files still moving, and the check names them stale). A pass that changed no such doc derives the
+links graph once. A second run changes nothing. Its check holds the
 views to the default branch's rules even on its `chore/views-<date>` branch: a view its sync left stale is an error
 there, as it would be on the default branch once the commit is merged. It says so when HEAD is not the default
 branch's tip (the views written are then that branch's), and `--commit` commits nothing when HEAD lacks that tip

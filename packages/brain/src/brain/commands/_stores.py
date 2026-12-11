@@ -463,6 +463,7 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
     rc = _sync_graph(args, project, root, store, layout, owner=True)
     if rc:
         return rc
+    read = _links_docs(root) if links.applies(store) else {}   # the docs as the links graph is about to read them
     if _graph_views(args, root, store):   # derived from the files: they may be what makes the store load again
         return 1
     held = _views_held(root, store)   # never a view rewritten from the graph of a store that does not load
@@ -481,7 +482,7 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
         print(line)
     if held is None:
         _write_docs_view(project, root, store)   # after every doc this pass writes: its rows read their files
-        held = _to_fixed_point(args, project, root, store)
+        held = _to_fixed_point(args, project, root, store, read)
     if held is not None:
         return held
     return graph.research_graph(root, store, *layout, "kanban", "--write")
@@ -500,17 +501,37 @@ def _derived_views(args, project: projects.Project, root: Path, store: Path) -> 
     return 0
 
 
-def _to_fixed_point(args, project: projects.Project, root: Path, store: Path) -> int | None:
+def _links_docs(root: Path) -> dict[str, str]:
+    """{path: sha256} of the docs the links graph reads in ``root``'s working tree (inventory.is_doc and the specs,
+    tracked or not ignored); {} when git cannot list them."""
+    from .. import inventory
+    try:
+        out = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-co",
+                              "--exclude-standard", "-z"], capture_output=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    paths = [p for p in out.decode("utf-8", "replace").split("\0") if p and (inventory.is_doc(p) or links.is_spec(p))]
+    return {p: views._digest(root / p) for p in sorted(paths)}
+
+
+def _to_fixed_point(args, project: projects.Project, root: Path, store: Path, read: dict[str, str]) -> int | None:
     """The derived views written again while the links graph moves (wi-brain-views-pr-refuses-stale-main): the links
     graph is derived from the docs, and the same pass then rewrites docs it reads (docs/reference/, the README), so
     one pass may leave it citing a heading those pages no longer hold, and brain check (the one writer's own) would
-    call stale a file the writer wrote. Each further pass writes the links graph again first; the first that leaves
-    it as it stood ends the loop, PASSES passes in all at most, their count said. None when the views stand
-    (written, or a fixed point the cap kept from being reached: said, brain check names what moves), else the code
-    to return: 1 when the links graph cannot be written, :func:`_views_held`'s when the store no longer loads."""
+    call stale a file the writer wrote. ``read``: the docs' digests as the last links graph read them
+    (:func:`_links_docs`). A pass that changed none of them is a fixed point, and the links graph is not derived
+    again; otherwise each further pass writes it again first, and the first that leaves it as it stood ends the loop,
+    PASSES passes in all at most, their count said. None when the views stand (written, or a fixed point the cap
+    kept from being reached: said, brain check names what moves), else the code to return: 1 when the links graph
+    cannot be written, :func:`_views_held`'s when the store no longer loads."""
     if not links.applies(store):
         return None
     for n in range(2, PASSES + 1):
+        now = _links_docs(root)
+        if now == read:   # no doc it reads changed since: the links graph stands, no second derivation
+            print(f"derived views: a fixed point in {n - 1} pass(es)")
+            return None
+        read = now
         was = _links_text(store)
         if _write_links(args, root, store):
             return 1
@@ -523,6 +544,9 @@ def _to_fixed_point(args, project: projects.Project, root: Path, store: Path) ->
         if _derived_views(args, project, root, store):
             return 1
         _write_docs_view(project, root, store)
+    if _links_docs(root) == read:   # the last pass changed no doc the links graph reads
+        print(f"derived views: a fixed point in {PASSES} pass(es)")
+        return None
     try:
         moving = links.stale(root, store, *_links_repo(args, root))
     except AuditError as exc:
