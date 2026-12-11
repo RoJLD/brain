@@ -124,7 +124,7 @@ class Unit:
 
 def points_of(size: str) -> int:
     """An item's size points (:data:`POINTS`): S 1, M 2, L 4, XL 8; unsized or off the scale, M's."""
-    return POINTS.get(str(size or ""), POINTS["M"])
+    return POINTS.get(str(size or "").upper(), POINTS["M"])
 
 
 def budget_of(points: int) -> str:
@@ -282,8 +282,9 @@ def module_history(repos: list[tuple[str, Path]], nodes: dict[str, dict], n: int
     history): in each repo, the last ``n`` first-parent commits of its default branch as last fetched (one ``git log
     --name-only``, a merge's files against its first parent: what its PR brought), each merged PR mapped to the items
     it delivers as brain wave close-merged maps them (its changelog fragments, an item id in its title:
-    brain.closemerged.items_of), each item to its ``props.module``; a module keeps its ``per`` most recent PRs, over
-    every repo. {"modules": {module: {"files": [path], "prs": [ref]}}, "read": {repo: commits}, "skipped": {repo:
+    brain.closemerged.items_of), each item to its ``props.module``; a module keeps its ``per`` most recent PRs that
+    touched a code file (:func:`is_code`: a records or docs PR tells nothing of a surface), over every repo, and their
+    code files. {"modules": {module: {"files": [path], "prs": [ref]}}, "read": {repo: commits}, "skipped": {repo:
     why}}; a repo git cannot read is skipped."""
     module = {nid: str((node.get("props") or {}).get("module") or "") for nid, node in nodes.items()
               if node.get("type") == "WorkItem"}
@@ -310,8 +311,9 @@ def module_history(repos: list[tuple[str, Path]], nodes: dict[str, dict], n: int
             mp = closemerged.MergedPR(name, pr[0], pr[1], "", when[:10],
                                       [f for f in files if closemerged.is_fragment(f)])
             mods = {module[i] for i in closemerged.items_of(mp, ids)[0] if module.get(i)}
-            if mods:
-                found.append((when.strip(), mp.ref, files, mods))
+            code = [f for f in files if is_code(f)]
+            if mods and code:   # a PR that touched no code file (records, docs) tells nothing of a surface
+                found.append((when.strip(), mp.ref, code, mods))
     for _, ref, files, mods in sorted(found, key=lambda x: _instant(x[0]), reverse=True):
         for m in sorted(mods):
             row = out["modules"].setdefault(m, {"files": set(), "prs": []})
@@ -529,9 +531,9 @@ class Cut:
     monoliths: list[dict] = field(default_factory=list)
 
 
-def lots_of(units: dict[str, Unit]) -> tuple[list[Lot], list[dict]]:
-    """The lots (unnumbered rounds) and the predicted conflicts (:func:`cut`'s)."""
-    c = cut(units)
+def lots_of(units: dict[str, Unit], ceiling: Ceiling = Ceiling()) -> tuple[list[Lot], list[dict]]:
+    """The lots (unnumbered rounds) and the predicted conflicts (:func:`cut`'s, under ``ceiling``)."""
+    c = cut(units, ceiling)
     return c.lots, c.conflicts
 
 
@@ -898,7 +900,7 @@ def _outside(pl: waves.Plan, wid: str):
 
 def _stale(pl: waves.Plan, nid: str, today: date, days: int) -> int | None:
     """The age of ``nid`` in days when it is older than ``days`` (props.created), else None."""
-    age = _age(waveretro._day((pl.nodes.get(nid) or {}).get("props", {}).get("created")), today)
+    age = _age(waveretro._day(waves._props(pl.nodes.get(nid) or {}).get("created")), today)
     return age if age is not None and age > days else None
 
 
@@ -907,7 +909,8 @@ def carry_with(pl: waves.Plan, st: resume.Store, wid: str, lots: list[Lot], unit
                today: date | None = None, days: int = CARRY_DAYS) -> dict[str, dict]:
     """Carry-with (LC-4; spec-brain-lot-convergence §5): a startable item of size S older than ``days`` days
     (props.created), outside the wave (in no wave or a later one), whose strong code entries all lie inside a lot's
-    files joins that lot's ``carried``, the first lot in the plan's order it fits under the ``ceiling`` (its items,
+    strong ones (what its items say they edit; a weak entry, a module's CodeRef or its history, is no evidence) joins
+    that lot's ``carried``, the first lot in the plan's order it fits under the ``ceiling`` (its items,
     the carried ones included, and their points); a broad or unchecked lot carries nothing, an item with no strong
     entry is never carried. {item: {lot, age, move}}: the lot's brief lists it « carried with », ``move`` the command
     that puts it in the wave."""
@@ -917,7 +920,7 @@ def carry_with(pl: waves.Plan, st: resume.Store, wid: str, lots: list[Lot], unit
     for nid, node in pl.nodes.items():
         if not pl.is_item(nid) or nid in units or not pl.startable(nid) or not outside(nid):
             continue
-        if str((node.get("props") or {}).get("size") or "") != "S":
+        if str(waves._props(node).get("size") or "").upper() != "S":
             continue
         age = _stale(pl, nid, day, days)
         if age is not None:
@@ -931,11 +934,12 @@ def carry_with(pl: waves.Plan, st: resume.Store, wid: str, lots: list[Lot], unit
         if not u.strong or u.broad:
             continue
         for lot in lots:
-            if lot.broad or not lot.checked or not lot.files:
+            sure = [f for i in lot.items for f in units[i].strong]   # what the lot's items say they edit
+            if lot.broad or not lot.checked or not sure:
                 continue
             if not ceiling.fits(len(lot.items) + len(lot.carried) + 1, lot.points + u.points):
                 continue
-            if all(any(meet(e, f) for f in lot.files) for e in u.strong):
+            if all(any(meet(e, f) for f in sure) for e in u.strong):
                 lot.carried.append(nid)
                 lot.weigh(units, extra=POINTS["S"] * len(lot.carried))
                 out[nid] = {"lot": lot.n, "age": -neg, "move": waves.move_command(pl, nid, wid)}

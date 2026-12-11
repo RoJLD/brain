@@ -215,6 +215,15 @@ def test_a_carried_item_is_not_a_starvation_candidate(tmp_path):
     assert wp.starvation["candidates"] == ["wi-other"]
 
 
+def test_a_weak_entry_of_the_lot_carries_nothing(tmp_path):
+    """api.py only stands near the lot (a context prop): an item on api.py is not carried with it."""
+    items = [_item("wi-a", "core.py", context="see api.py")]
+    outside = [_item("wi-near", "api.py", created=OLD), _item("wi-lower", "core.py", "s", created=OLD)]
+    wp = _plan(_store(tmp_path, items, outside))
+    assert "api.py" in wp.lots[0].files and "api.py" not in wp.units["wi-a"].strong
+    assert list(wp.carried) == ["wi-lower"]   # a size written lowercase is still S
+
+
 def test_an_unchecked_or_broad_lot_carries_nothing(tmp_path):
     items = [_item("wi-blank", "Nothing named"), _item("wi-debt", "core.py", audit_repo="engine")]
     outside = [_item("wi-old", "core.py", created=OLD)]
@@ -292,6 +301,8 @@ def engine(tmp_path, monkeypatch):
     for k in range(1, 6):
         _commit(repo, {f"src/d1_{k}.py": "x\n", "notes/graph/nodes/work.yaml": f"- {k}\n", "README.md": f"{k}\n"},
                 f"D1 work {k} (wi-done-{k}) (#{k + 1})")
+    _commit(repo, {"notes/graph/nodes/work.yaml": "- records\n", "notes/journal.md": "x\n"},
+            "Close wi-done-5: ticked (#7)")   # a records PR: no code file, it never counts for D1
     _commit(repo, {"src/other.py": "x\n"}, "D2 work (wi-done-d2) (#10)")
     run_git(repo, "checkout", "-q", "-b", "feature")
     _commit(repo, {"src/merged.py": "x\n"}, "on the branch")
@@ -324,7 +335,7 @@ def test_a_surface_no_strong_entry_gives_comes_from_its_modules_last_prs(tmp_pat
     assert "Surface from module history (1): no strong entry" in text
     assert "  wi-new (D1: engine #6, engine #5, engine #4, engine #3, engine #2)" in text
     assert "wi-new [surface from D1's last merged PRs]" in text
-    assert wp.as_dict()["module_history"]["read"] == {"engine": 8}
+    assert wp.as_dict()["module_history"]["read"] == {"engine": 9}
 
 
 @pytest.mark.parametrize("fault", ["not a repo", "git missing", "git hangs"])

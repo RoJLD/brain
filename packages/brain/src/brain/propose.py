@@ -59,7 +59,7 @@ from pathlib import Path
 from . import collisions, lots, placement, resume, waves
 
 FORMAT = 1
-POINTS = {"S": 1, "M": 2, "L": 4, "XL": 8}   # a size's points (the roadmap's lots: an L is four S)
+POINTS = lots.POINTS   # a size's points (the roadmap's lots: an L is four S), the lot ceiling's
 DEFAULT_SIZE = "M"
 DEFAULT_ITEMS = 12     # a window's items when no reached wave tells
 DEFAULT_POINTS = 32    # a window's points when no reached wave tells
@@ -552,7 +552,7 @@ def _lots(plan: waves.Plan, st: resume.Store, ids: list[str], own: set[str], at_
     for i, u in units.items():
         u.after = sorted(lots._inside(plan, i, set(units)))
     _acyclic(units)
-    found = _grouped(plan, _alone(lots.cut(units).lots, units, own), units, own)
+    found = _grouped(plan, _alone(lots.cut(units, lots.params_of(None).ceiling).lots, units, own), units, own)
     return _numbered(lots.rounds_of(found, units, at_once))
 
 
