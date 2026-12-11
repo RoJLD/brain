@@ -4,7 +4,6 @@ fake quota, a fake failing lot), the coordinator's restart at its threshold, the
 from __future__ import annotations
 
 import json
-import os
 import re
 import signal
 import sys
@@ -15,7 +14,6 @@ from pathlib import Path
 import pytest
 from brain import cli, config, filelock, gestures, nightgate
 from brain import nightqueue as nq
-from brain.commands import night as night_cmd
 
 NOW = datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc)
 RID = "2026-12-12T010000Z"
@@ -460,11 +458,13 @@ def test_a_merged_pr_whose_head_is_not_the_lots_is_not_flagged(lots):
 
 
 def test_a_second_signal_while_the_tree_is_stopped_is_ignored():
-    seen = []
+    """No real signal is sent: on Windows os.kill(own pid, SIGTERM) is TerminateProcess, which would end the test's
+    own worker. The handlers are read instead: ignored inside, the test's own back after."""
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
     with nq._shielded():
-        seen.append(signal.getsignal(signal.SIGTERM))
-        os.kill(os.getpid(), signal.SIGTERM)   # ignored: the kill goes on
-    assert seen == [signal.SIG_IGN] and signal.getsignal(signal.SIGTERM) is not signal.SIG_IGN
+        inside = {s: signal.getsignal(s) for s in before}
+    assert set(inside.values()) == {signal.SIG_IGN}
+    assert {s: signal.getsignal(s) for s in before} == before
 
 
 # --- the review's fail-closed cases ------------------------------------------------------------------------------------
@@ -617,17 +617,21 @@ def test_sigterm_during_a_run_releases_the_lock_after_the_digest(monkeypatch, ca
     for name in gestures.MARKER_NAMES:
         monkeypatch.delenv(name, raising=False)
     seen = {}
+    before = signal.getsignal(signal.SIGTERM)
 
     def run(st, say):
+        """The handler the command installed for SIGTERM, called as the signal would call it: no real signal (on
+        Windows os.kill(own pid, SIGTERM) is TerminateProcess, which would end the test's own worker)."""
         seen["held"] = filelock.Lock("night", ttl=60).holder() != {}
-        os.kill(os.getpid(), signal.SIGTERM)
-        time.sleep(1)   # the handler raises before this returns
+        handler = signal.getsignal(signal.SIGTERM)
+        seen["installed"] = handler is not before and callable(handler)
+        handler(signal.SIGTERM, None)
         return {}
     monkeypatch.setattr(nq, "run", run)
-    assert cli.main(["night", "run", "--apply"]) == 130 and seen["held"]
+    assert cli.main(["night", "run", "--apply"]) == 130 and seen["held"] and seen["installed"]
     assert "interrupted (Interrupted)" in capsys.readouterr().err
     assert filelock.Lock("night", ttl=60).holder() == {}   # released
-    assert signal.getsignal(signal.SIGTERM) is not night_cmd._trap_signals   # handlers restored
+    assert signal.getsignal(signal.SIGTERM) is before   # the command's handlers restored: the worker's own back
 
 
 @pytest.mark.parametrize("env", [{"CLAUDECODE": ""}, {"CLAUDE_CODE_ENTRYPOINT": "cli"},
