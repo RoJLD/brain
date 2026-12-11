@@ -299,12 +299,15 @@ brain decision premise list --propose [NODE] [--live] [--json]
 - The `kind` follows the target: `item` (WorkItem, Milestone, Spec, Feature, a wave), `decision` (ADR, DDR),
   `doctrine` (Rule, Lesson), `config` (Setting).
 - **The state** says what recording it would do now: `open` (not met: the evaluator files it when its target
-  closes), `met` (met already: the next `brain sync` would file it at once as a revisit DDR, and `brain adr revisit`
-  already lists it), `known` (the target closed on or before the ADR's own day: the ADR was written knowing it),
-  `judgement` (never evaluated), `-` for a `rests_on` to a node (the evaluator reads only an Assumption's or a
-  Setting's).
+  closes), `met` (met already, after the ADR's day: `brain adr revisit` already lists it), `known` (the target
+  closed on or before the ADR's own day: the ADR was written knowing it), `judgement` (never evaluated), `-` for a
+  `rests_on` to a node (the evaluator reads only an Assumption's or a Setting's).
+- **`met` and `known` file at once.** The evaluator compares no day: either one, once recorded, is filed as a revisit
+  DDR by the next `brain sync`. Such a proposal says `files_at_once: true` (the text view: « files a revisit DDR at
+  once ») and carries no add line (`command` empty): record it by hand only to put that question in the queue.
 - **Live**: an ADR that still decides a node not closed (a `decided_by` from a node not done, reached, have, retired,
-  answered, integrated, archived, dropped or superseded), or a node not closed. `--live` keeps only those.
+  answered, integrated, archived, dropped or superseded), or a node not closed. `--live` keeps only those (with
+  `--propose` only: refused without it).
 - **Left out and counted**, each once and over every source (`--live` or not): a premise already recorded
   (`recorded`), a reason prop's target the node is already `decided_by` (`decided`), an ADR of the log the store has
   no node for yet (`no_node`: `brain sync` writes it). Left out: a node naming itself, an id the store does not hold.
@@ -315,6 +318,8 @@ proposal's `said` (the clause that names it) against its ADR or prop, keeps the 
 where the text asks for another) and records them with the proposal's `command`. The ADR's text is never edited.
 
 The `--json` keys are a public contract (`v` 1, keys only added): `v, node, proposals, counts`; each proposal `from,
-to, type, props, source` (`revisit`, `priority_reason`, `decided_*`, `trigger`), `said, state, live, day, end`
-(`id, type, status, title`), `linked` (the other edge types already between the two nodes) and `command`; `counts`:
+to, type, props, source` (`revisit`, `priority_reason`, `decided_*`, `trigger`), `said` (the clause
+that names it, a window centred on the id past 240 characters), `state, files_at_once, live, day, end` (`id, type,
+status, title`), `linked` (the other edge types already between the two nodes) and `command` (empty when
+`files_at_once`); `counts`:
 `proposals, revisit_when, rests_on, live, open, met, known, judgement, recorded, decided, no_node, by_source`.

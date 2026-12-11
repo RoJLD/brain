@@ -21,10 +21,12 @@ The ``kind`` follows the target's type: ``item`` (WorkItem, Milestone, Spec, Fea
 ``doctrine`` (Rule, Lesson), ``config`` (Setting).
 
 Each proposal says what writing it would do now (``state``): ``open`` (a ``revisit_when`` not met yet: the evaluator
-files it once its target closes), ``met`` (met already: the next ``brain sync`` would file it at once as a revisit
-DDR; ``brain adr revisit`` already lists it), ``known`` (the target closed on or before the ADR's day: the ADR was
-written knowing it, the trigger can never mean anything), ``judgement`` (never evaluated), or ``-`` for a
-``rests_on`` to a node (the evaluator reads only an Assumption's or a Setting's). It says whether its source is
+files it once its target closes), ``met`` (met already, after the ADR's day; ``brain adr revisit`` already lists
+it), ``known`` (the target closed on or before the ADR's day: the ADR was written knowing it, the trigger can never
+mean anything), ``judgement`` (never evaluated), or ``-`` for a ``rests_on`` to a node (the evaluator reads only an
+Assumption's or a Setting's). A ``met`` or ``known`` one, once recorded, is filed at once as a revisit DDR by the next
+``brain sync`` (the evaluator compares no day): ``files_at_once`` says so, and it carries no add line (``command``
+empty): record it by hand only to ask that question. It says whether its source is
 **live**: an ADR that still decides a node not closed (a ``decided_by`` edge from a node whose status is not done,
 reached, have, retired, answered, integrated, archived, dropped or superseded), a node not closed itself. Left out and
 counted, each once: a premise already recorded (``recorded``), a reason prop's target the node is already
@@ -32,8 +34,8 @@ counted, each once: a premise already recorded (``recorded``), a reason prop's t
 it); the node itself. These three count every source, ``--live`` or not.
 
 The ``--json`` keys are a public contract (``v`` 1, keys only added): ``v, node, proposals, counts``; each proposal
-``from, to, type, props, source, said, state, live, day, end, linked, command``; ``end`` the target's ``id, type,
-status, title``; ``linked`` the other edge types already between the two nodes; ``counts`` ``proposals,
+``from, to, type, props, source, said, state, files_at_once, live, day, end, linked, command``; ``end`` the target's
+``id, type, status, title``; ``linked`` the other edge types already between the two nodes; ``counts`` ``proposals,
 revisit_when, rests_on, live, open, met, known, judgement, recorded, decided, no_node`` and ``by_source``.
 """
 
@@ -52,6 +54,7 @@ KIND_OF = {"WorkItem": "item", "Milestone": "item", "Spec": "item", "Feature": "
            "DDR": "decision", "Rule": "doctrine", "Lesson": "doctrine", "Setting": "config"}
 CLOSED = ("done", "reached", "have", "retired", "answered", "integrated", "archived", "dropped", "superseded")
 STATES = ("open", "met", "known", "judgement", "-")
+FILES_AT_ONCE = ("met", "known")   # recorded, the next sync files it at once as a revisit DDR: no add line given
 SAID_MAX = 240
 
 
@@ -67,10 +70,20 @@ def _reason_props(node: dict) -> list[tuple[str, str]]:
 
 
 def said(text: str, ref: str) -> str:
-    """The clause of ``text`` that names ``ref`` (split on « ; »), whitespace folded, cut at :data:`SAID_MAX`."""
-    parts = [p for p in re.split(r";\s+", text) if ref in p] or [text]
+    """The clause of ``text`` that names ``ref`` (split on « ; »; ``ref`` matched whole, as :func:`_named` reads
+    ids: never as the start of a longer id), whitespace folded; past :data:`SAID_MAX`, a window of it centred on
+    ``ref``, an ellipsis on each side cut."""
+    named = re.compile(rf"(?<![\w./-]){re.escape(ref)}(?![\w-])")
+    parts = [p for p in re.split(r";\s+", text) if named.search(p)] or [text]
     s = " ".join(parts[0].split())
-    return s if len(s) <= SAID_MAX else s[:SAID_MAX - 1].rstrip() + "…"
+    if len(s) <= SAID_MAX:
+        return s
+    m = named.search(s)
+    room = SAID_MAX - 2   # room for an ellipsis on each side
+    at, width = (m.start(), m.end() - m.start()) if m else (0, 0)
+    end = min(len(s), max(0, at - max(0, room - width) // 2) + room)
+    start = max(0, end - room)
+    return ("…" if start else "") + s[start:end].strip() + ("…" if end < len(s) else "")
 
 
 def _when(nid: str, node: dict) -> str:
@@ -195,10 +208,11 @@ class _Proposer:
         if (src, to, etype) in self.recorded:
             self.skipped["recorded"].add((src, to, etype))
             return
+        files = state in FILES_AT_ONCE
         self.out.append({"from": src, "to": to, "type": etype, "props": props, "source": source,
-                         "said": said(*said_in), "state": state, "live": live, "day": day,
+                         "said": said(*said_in), "state": state, "files_at_once": files, "live": live, "day": day,
                          "end": _end(self.ctx, to), "linked": sorted(self.between.get((src, to), ())),
-                         "command": _command(src, etype, to, props, self.flag_project)})
+                         "command": "" if files else _command(src, etype, to, props, self.flag_project)})
 
     def revisits(self, logs: list[Path], root: Path | None, gone: set[str], project: str) -> None:
         """A revisit_when per node the « Revisit if » of each ADR in force names."""
@@ -303,11 +317,13 @@ def render(doc: dict) -> list[str]:
     lines = [summary(doc)]
     for p in doc["proposals"]:
         props = ", ".join(f"{k} {v}" for k, v in p["props"].items())
-        flags = [p["source"], p["state"]] + (["live"] if p["live"] else []) \
+        flags = [p["source"], p["state"]] + (["files a revisit DDR at once: no add line"] if p["files_at_once"]
+                                             else []) + (["live"] if p["live"] else []) \
             + ([f"linked {'/'.join(p['linked'])}"] if p["linked"] else [])
         lines.append(f"- {p['from']} {p['type']} -> {p['to']} [{p['end']['type'] or '?'} {p['end']['status']}]"
                      f" ({props}) [{'; '.join(flags)}]")
         lines.append(f"    « {p['said']} »")
-    lines.append("a proposal: review each against its text, then record it with its line (--json: command); "
-                 "nothing is written here")
+    lines.append("a proposal: review each against its text, then record it with its line (--json: command; a met or "
+                 "known one has none: recorded, the next brain sync files it at once as a revisit DDR); nothing is "
+                 "written here")
     return lines

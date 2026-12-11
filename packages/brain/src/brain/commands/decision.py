@@ -74,8 +74,9 @@ USAGE = """\
   brain decision premise list --propose [NODE] [--live] [--json]   the premises the prose names by id and the store
                  lacks, proposed at zero token, nothing written (the backfill; docs/premises.md): a revisit_when per
                  node, wave or config Setting an ADR's Revisit if names, a rests_on per node a reason prop names
-                 (priority_reason, decided_*, a milestone's trigger); each with its state (open, met: a sync would
-                 file it as a revisit DDR, known: closed by the ADR's day, judgement), live or not, and its line
+                 (priority_reason, decided_*, a milestone's trigger); each with its state (open, met, known: closed
+                 by the ADR's day, judgement), live or not, and its line; a met or known one has none: recorded,
+                 the next sync files it at once as a revisit DDR (files_at_once); --live: with --propose only
   brain decision premise eval [NODE] [--write] [--offline] [--today D] [--json]   the checkable Assumptions' checks
                  (v1: node, config through its Setting node, measure, date, visibility) and the premise triggers,
                  evaluated at zero token; --write records the status changes (dated, props.history) and files each met
@@ -104,12 +105,8 @@ def cmd_premise(args, root: Path) -> int:
             doc = premises.of(store, args.node)
             _print_json(doc) if args.json else print("\n".join(premises.render(doc)))
             return 0
-        if args.premise_cmd == "list" and args.propose:
-            return _premise_propose(args, root, store)
         if args.premise_cmd == "list":
-            doc = premises.listing(store, args.node or "")
-            _print_json(doc) if args.json else print("\n".join(premises.render_list(doc)))
-            return 0
+            return _premise_list(args, root, store, premises)
         if args.premise_cmd == "eval":
             return _premise_eval(args, root, store)
         if args.premise_cmd == "rm":
@@ -125,10 +122,22 @@ def cmd_premise(args, root: Path) -> int:
         return 1
 
 
+def _premise_list(args, root: Path, store: Path, premises) -> int:
+    """``brain decision premise list``: the premises recorded, or (--propose, --live) the ones proposed."""
+    if args.propose or args.live:
+        return _premise_propose(args, root, store)
+    doc = premises.listing(store, args.node or "")
+    _print_json(doc) if args.json else print("\n".join(premises.render_list(doc)))
+    return 0
+
+
 def _premise_propose(args, root: Path, store: Path) -> int:
     """``brain decision premise list --propose``: the premises the prose names, proposed (brain.premisepropose);
     nothing written."""
     from .. import premisepropose
+    if not args.propose:
+        print("brain: --live filters the proposals: with --propose only", file=sys.stderr)
+        return 1
     project = _project(args, root)
     logs = [p for p in (project.decision_logs or [project.decisions]) if p]
     doc = premisepropose.propose(store, logs, project.root, project.name, args.node or "",
@@ -815,9 +824,11 @@ def _register_premises(de) -> None:
                     help="the premises the prose names by id and the store lacks, proposed, nothing written: a "
                          "revisit_when per node an ADR's Revisit if names, a rests_on per node a reason prop names "
                          "(priority_reason, decided_*, a milestone's trigger); each with its state, its source and "
-                         "the brain decision premise add line that records it")
-    pl.add_argument("--live", action="store_true", help="--propose: only from a live source (an ADR that still "
-                                                        "decides a node not closed, a node not closed)")
+                         "the brain decision premise add line that records it (none for a met or known one: the "
+                         "next sync would file it at once as a revisit DDR)")
+    pl.add_argument("--live", action="store_true", help="with --propose only (refused without): the proposals from a "
+                                                        "live source (an ADR that still decides a node not closed, a "
+                                                        "node not closed)")
     pe = pm.add_parser("eval", help="the checkable Assumptions and the premise triggers evaluated now, at zero token "
                                     "(a plan; --write records the statuses and files the met triggers as revisit DDRs)")
     pe.add_argument("node", nargs="?", help="only the premises of NODE (an Assumption: its check too)")

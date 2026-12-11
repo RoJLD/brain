@@ -166,7 +166,22 @@ def test_the_text_view_says_nothing_is_written(lab, capsys):
     out = capsys.readouterr().out
     assert out.startswith("10 premise(s) proposed (7 revisit_when, 3 rests_on;")
     assert "nothing is written here" in out
-    assert f"- {CUPS} revisit_when -> wi-late [WorkItem done] (kind item, when done) [revisit; met; live]" in out
+    assert (f"- {CUPS} revisit_when -> wi-late [WorkItem done] (kind item, when done) [revisit; met; files a revisit "
+            "DDR at once: no add line; live]") in out
+
+
+def test_met_and_known_give_no_add_line(lab, capsys):
+    got = by_pair(proposed(capsys))
+    for to, state in (("wi-late", "met"), ("wi-early", "known")):
+        p = got[(CUPS, "revisit_when", to)]
+        assert (p["state"], p["files_at_once"], p["command"]) == (state, True, "")   # a sync would file it at once
+    now = got[(CUPS, "revisit_when", "wi-now")]
+    assert not now["files_at_once"] and now["command"].startswith(f"brain decision premise add {CUPS} ")
+
+
+def test_live_without_propose_is_refused(lab, capsys):
+    assert brain("decision", "premise", "list", "--live") == 1
+    assert "--live filters the proposals: with --propose only" in capsys.readouterr().err
 
 
 def test_an_adr_without_a_node_odd_props_and_twice_named_targets(lab, capsys):
@@ -189,6 +204,14 @@ def test_an_adr_without_a_node_odd_props_and_twice_named_targets(lab, capsys):
 
 def test_said_cuts_a_long_clause():
     text = "x " * 300 + "wi-a"
-    assert premisepropose.said(text, "wi-a").endswith("…")
-    assert len(premisepropose.said(text, "wi-a")) == premisepropose.SAID_MAX
+    cut = premisepropose.said(text, "wi-a")
+    assert cut.startswith("…") and cut.endswith("wi-a") and len(cut) <= premisepropose.SAID_MAX   # the ref kept
+    mid = premisepropose.said("x " * 300 + "wi-a " + "y " * 300, "wi-a")
+    assert mid.startswith("…") and mid.endswith("…") and "wi-a" in mid and len(mid) <= premisepropose.SAID_MAX
+    assert abs(mid.index("wi-a") - len(mid) // 2) < 10                                           # centred on it
     assert premisepropose.said("a wi-a; b wi-b", "wi-b") == "b wi-b"
+
+
+def test_said_matches_the_whole_id_not_the_start_of_another():
+    assert premisepropose.said("wi-a-b lands; then wi-a", "wi-a") == "then wi-a"
+    assert premisepropose.said("wave s2 closes; s2 x", "wave s2") == "wave s2 closes"
