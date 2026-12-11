@@ -714,7 +714,7 @@ def _message_thread(h: dict) -> str:
 
 def _message_headers(h: dict, cfg_data: dict | None) -> tuple[str, str, list[str]]:
     """(the subject as a cached message's entry shows it, the item it may attach, the detail's words on its thread,
-    its item and what is held back): its subject, thread and item screened like a body (brain.msgguard.screen_headers:
+    its item and what is held back): its headers screened like a body (brain.msgguard.screen_headers:
     the secret scan and the owner's guard), one held back said so, never shown."""
     from . import msgguard
     raw = str(h.get("subject") or "")   # screened as written, collapsed only to be shown
@@ -730,7 +730,7 @@ def _message_headers(h: dict, cfg_data: dict | None) -> tuple[str, str, list[str
 def _message_entry(h: dict, g: Graph, today: date, cfg_data: dict | None = None) -> dict:
     """A message to the owner's entry: a decision to read (an action when its subject falls in an OWNER_ONLY
     category), what it holds up the item it names, the thread it belongs to; its body never: brain msg read opens it.
-    Its subject, thread and item are screened like a body (:func:`_message_headers`): one held back is said so."""
+    Its subject, thread, item and project are screened (:func:`_message_headers`): one held back is said so."""
     frm = h.get("from") if isinstance(h.get("from"), dict) else {}
     subject, item, words = _message_headers(h, cfg_data)
     category = owner_only(" ".join(str(h.get("subject") or "").split()))

@@ -157,7 +157,7 @@ def refuse_text(subject: str, body: str, cfg_data: dict | None = None) -> None:
         if hits:
             raise MsgError(f"refused: the {where}'s line {hits[0][0]} matches a secret pattern ({hits[0][1]}); "
                            "nothing written")
-        why = owner_why(text, cfg_data)   # the form the read checks (brain.msgguard.screen_text), slugs included
+        why = owner_why(text, cfg_data)   # free text as written: the form the read checks (brain.msgguard)
         if why:
             raise MsgError(f"refused: the {where} {why}; a message never carries the owner's approval (name the ADR "
                            "or the DDR that records it instead); nothing written")
@@ -556,6 +556,10 @@ def build(who: Me, *, to: list[dict], kind: str, subject: str = "", body: str = 
                  ("item", item), ("project", project), ("reply_to", reply_to), ("status", status)):
         if v:
             rec[k] = v
+    _, held = screen_headers({k: rec.get(k) for k in ("subject", "thread", "item", "project")}, cfg_data)
+    for k in ("thread", "item", "project"):   # what every reader would hold back is never sent; its value not echoed
+        if k in held:
+            raise MsgError(f"refused: {held[k].removesuffix(': held back')}; nothing written")
     if via:
         rec["via"] = via
     if body:
@@ -798,8 +802,9 @@ def shown_headers(m: Message, b: Board | None = None, cfg_data: dict | None = No
     and its item."""
     values = {"subject": b.subject_of(m) if b else str(m.rec.get("subject") or ""),
               "thread": b.thread_of(m) if b else str(m.rec.get("thread") or "")}
-    if m.rec.get("item"):
-        values["item"] = str(m.rec["item"])
+    for k in ("item", "project"):
+        if m.rec.get(k):
+            values[k] = str(m.rec[k])
     return screen_headers(values, cfg_data, b.thread_origins(m) if b else ())
 
 

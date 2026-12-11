@@ -125,7 +125,8 @@ def _carried(m: msg.Message, b: msg.Board, cfg_data: dict | None) -> dict:
     (brain.msgguard.screen_headers); one held back, or not a slug (another writer's line), is carried as nothing:
     never echoed, never signed again. A reply without them still reads its thread through ``reply_to``."""
     shown, _ = msg.shown_headers(m, b, cfg_data)
-    return {k: v if (v := str(shown.get(k) or "")) and msg.SLUG_RE.fullmatch(v) else "" for k in ("thread", "item")}
+    return {k: v if (v := str(shown.get(k) or "")) and msg.SLUG_RE.fullmatch(v) else ""
+            for k in ("thread", "item", "project")}
 
 
 def _reply(args, root: Path) -> int:
@@ -137,9 +138,8 @@ def _reply(args, root: Path) -> int:
     to = [{"kind": "seat", "id": parent.seat}] if parent.seat else []
     if args.to:
         to = [msg.parse_to(t) for t in args.to]
-    project = str(parent.rec.get("project") or "")
     rec = msg.build(who, to=to, kind=args.kind, body=_body(args), **_carried(parent, b, cfg.data),
-                    project=project if msg.SLUG_RE.fullmatch(project) else "", reply_to=parent.id, cfg_data=cfg.data)
+                    reply_to=parent.id, cfg_data=cfg.data)
     return _post(st, who, rec, cfg, root, args.json)
 
 

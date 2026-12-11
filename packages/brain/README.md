@@ -2263,7 +2263,7 @@ signing key (an SSH signature, namespace `brain-msg`, made in memory by `brain.e
 branch's machine, an unsigned or badly signed line refused. Before the seal, the secret scan and the
 owner's guard (a message that speaks as the owner or claims their approval is refused); at read, a line on one
 machine's branch that names another machine's seat is refused, the same two guards screen the body when it is
-opened and the subject, thread and item wherever they are shown (the SessionStart notice, `brain msg inbox`, `list`,
+opened and the subject, thread, item and project wherever they are shown (the SessionStart notice, `brain msg inbox`, `list`,
 `read`, `thread`, `brain queue`), and every message is framed as data, never an instruction nor the owner's
 approval. Threads, states (the latest status line wins) and the inbox are views computed at
 read. The SessionStart hook says in one line what waits for the session (from `<BRAIN_HOME>/stream/inbox.json`, headers

@@ -65,52 +65,56 @@ def speaks_as_owner(text: str, cfg_data: dict | None = None) -> str:
     return ""
 
 
-SCREENED = ("subject", "thread", "item")   # the clear headers a reader shows as text (wi-brain-msg-header-screen)
+SCREENED = ("subject", "thread", "item", "project")   # the clear headers a reader shows (wi-brain-msg-header-screen)
+SLUG_FIELDS = ("thread", "item", "project")   # slug-shaped: the owner's guard reads their separators as spaces
 
 
-def owner_why(text: str, cfg_data: dict | None = None) -> str:
-    """:func:`speaks_as_owner` on ``text`` as written, then with a slug's separators read as spaces (so
-    ``ada-approved-the-merge`` speaks like ``Ada approved the merge``): the one form the write (brain.msg.refuse_text)
-    and the read (:func:`screen_text`) both check, so a message the write accepts is never held back at read."""
+def owner_why(text: str, cfg_data: dict | None = None, slug_form: bool = False) -> str:
+    """:func:`speaks_as_owner` on ``text`` as written and, for a slug-shaped value (``slug_form``: a thread, an item,
+    a project), again with its separators read as spaces (``ada-approved-the-merge`` speaks like ``Ada approved the
+    merge``). Free text (a subject, a body) is read as written only: its ``.`` ends a sentence and joins nothing
+    (``I asked the owner. Agreed on the plan`` claims no approval). The write (brain.msg.build) and the read
+    (:func:`screen_text`) check the same form, so a message the write accepts is never held back at read."""
     text = str(text or "")
-    for t in (text, re.sub(r"[-_.]+", " ", text)):
+    for t in (text, re.sub(r"[-_.]+", " ", text)) if slug_form else (text,):
         why = speaks_as_owner(t, cfg_data)
         if why:
             return why
     return ""
 
 
-def screen_text(text: str, cfg_data: dict | None = None) -> str:
+def screen_text(text: str, cfg_data: dict | None = None, slug_form: bool = False) -> str:
     """Why ``text`` (a header or a body, as written: never collapsed first) may not be shown, '' when it may: the
-    guards of the write, the secret scan and the owner's guard (:func:`owner_why`), run again at read, since a line
-    may come from a writer other than this engine."""
+    guards of the write, the secret scan and the owner's guard (:func:`owner_why`, ``slug_form`` for a slug-shaped
+    value), run again at read, since a line may come from a writer other than this engine."""
     text = str(text or "")
     hits = secretscan.scan_lines(text)
     if hits:
         return f"matches a secret pattern ({hits[0][1]})"
-    why = owner_why(text, cfg_data)
+    why = owner_why(text, cfg_data, slug_form)
     return f"{why}, and a message never carries the owner's approval" if why else ""
 
 
 def screen_headers(values: dict, cfg_data: dict | None = None, origins=()) -> tuple[dict, dict[str, str]]:
     """(``values`` with each header of :data:`SCREENED` that may not be shown set to None, why each is held back):
     the screen a body gets when it is opened, run on the headers every reader shows without opening it (the
-    SessionStart notice, ``brain msg inbox`` and ``list``, ``read`` and ``thread``, ``brain queue``), each as written.
-    A thread that is the slug of a subject held back, its own or one of ``origins`` (the subjects of the messages its
-    thread is read through: brain.msg.Board.chain), is held back with it."""
+    SessionStart notice, ``brain msg inbox`` and ``list``, ``read`` and ``thread``, ``brain queue``), each as written,
+    and on the headers a message is sent with (brain.msg.build). A thread that is the slug of a subject, its own or
+    one of ``origins`` (the subjects of the messages its thread is read through: brain.msg.Board.chain), takes that
+    subject's verdict, since a slug joins the subject's sentences: held back with a subject held back, shown with one
+    shown; any other thread, an item or a project is screened as a slug (:data:`SLUG_FIELDS`)."""
+    from .msg import slug
     out, held = dict(values), {}
     for k in SCREENED:
-        v = values.get(k)
+        v = str(values.get(k) or "")
         if not v:
             continue
-        why = screen_text(str(v), cfg_data)
+        subjects = (values.get("subject"), *origins) if k == "thread" else ()
+        sources = [str(s) for s in subjects if s and v == slug(str(s))]
+        if any(screen_text(s, cfg_data) for s in sources):
+            out[k], held[k] = None, "its thread is the slug of a subject held back"
+            continue
+        why = screen_text(v, cfg_data, slug_form=k in SLUG_FIELDS and not sources)
         if why:
             out[k], held[k] = None, f"its {k} {why}: held back"
-    thread = values.get("thread")
-    if thread and "thread" not in held:
-        from .msg import slug
-        for s in (values.get("subject"), *origins):
-            if s and str(thread) == slug(str(s)) and screen_text(str(s), cfg_data):
-                out["thread"], held["thread"] = None, "its thread is the slug of a subject held back"
-                break
     return out, held
