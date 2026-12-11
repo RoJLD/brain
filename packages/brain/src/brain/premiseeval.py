@@ -70,6 +70,7 @@ from . import graph, premises
 
 V = 1
 HISTORY_MAX = 20
+TITLE_MAX = 100   # a revisit DDR's title: schemas/ddr.schema.json caps ``title`` at 100 (a test keeps them equal)
 GH_TIMEOUT = 15.0
 CLOSED = ("done", "reached", "have", "retired", "answered", "integrated", "archived", "dropped")
 PUBLISHED = ("published", "released", "have")
@@ -608,8 +609,10 @@ def file(root: Path, t: dict, project: str, today: str, at: str = "") -> str:
         options.append(f"Reconsider: {then}:: the option the premise named, put to a decision")
     options.append("Keep it as it is:: nothing changes; this trigger is not filed again (a new premise edge is)")
     title = f"Revisit {src}: {_say(t)}"
+    if len(title) > TITLE_MAX:   # the full source and trigger stay in the question and the context
+        title = title[:TITLE_MAX - 1].rstrip() + "…"
     ddr, _ = decisions.ask(
-        root, title=title[:200], at=at or f"{today}T00:00:00Z", slug=f"revisit-{t['key']}-{actions.slug(src, 30)}",
+        root, title=title, at=at or f"{today}T00:00:00Z", slug=f"revisit-{t['key']}-{actions.slug(src, 30)}",
         question=f"{src} {_say(t)}, and that is now so: {t['evidence']}. Look at the decision again?",
         context=f"Filed by the premise evaluator (brain decision premise eval) on {today}: {t['type']} {src} -> "
                 f"{t['to']}, key {t['key']}. Nothing changed by itself (PREM-2, TG-2).",

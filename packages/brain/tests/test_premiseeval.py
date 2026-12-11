@@ -204,6 +204,21 @@ def test_the_history_keeps_the_last_lines(lab):
 
 # --- the triggers ----------------------------------------------------------------------------------------------
 
+def test_a_revisit_ddr_title_stays_within_the_schema(lab):
+    """wi-brain-premise-revisit-title: a long source and target made a title over the DDR schema's 100 characters
+    (the DDR failed records.validate and brain views --pr); the title is cut there, the full trigger kept."""
+    root, _store = lab
+    schema = json.loads((Path(records.__file__).parent / "schemas" / "ddr.schema.json").read_text(encoding="utf-8"))
+    assert premiseeval.TITLE_MAX == schema["properties"]["title"]["maxLength"]
+    target = "wi-" + "a-long-target-item-name-" * 4
+    t = {"type": premises.REVISIT, "from": CUPS, "to": target, "when": "done", "then": "", "holds": "",
+         "key": "k1", "evidence": f"{target} is done"}
+    _, ddr = decisions.find(root, premiseeval.file(root, t, "lab", "2026-06-01"), exact=True)
+    assert len(ddr["title"]) == premiseeval.TITLE_MAX and ddr["title"].endswith("…")
+    assert target in ddr["question"]
+    records.validate("ddr", ddr)
+
+
 def test_a_met_trigger_is_filed_once_as_a_revisit_ddr(lab):
     root, store = lab
     premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done", "then": "TOML"})
