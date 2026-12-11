@@ -28,7 +28,11 @@ repo. It refuses, one finding per line, exit code 1:
 
 - ``graph``: the personal graph's ids and ADR titles (brain.privateids, wi-brain-public-private-ids): an ADR's or a
   DDR's id, any id of another project than the public repo's own (``wi-``, ``adr-``, ``feat-``, ``ddr-``, ``spec-``,
-  ``les-``, as a store of the registry holds it), an ADR's title on its first 8 words.
+  ``les-``, as a store of the registry holds it), an ADR's title on its first 8 words; in a changelog fragment
+  (``packages/brain/changes/``, ``changes/``), also an ADR's title or id that a worktree of the records repo holds and
+  the store not yet, a records PR still open (brain.fragmenttitles, wi-brain-fragment-adr-title-lint: Rules.drafts,
+  read by :func:`scan_lines` in the tree and, with ``--history``, in the commits to push), so that the engine PR is
+  refused before the records merge and main fails this check.
 
 ``public.allow`` (``{glob: reason}``) excepts a file from every check but ``secret`` (a licence keeps its author's
 name). The tracked files are read at HEAD's working tree; ``--history`` adds the lines and the files of every commit
@@ -63,7 +67,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import boundary, config, diffs, paths, privateids, secretscan
+from . import boundary, config, diffs, fragmenttitles, paths, privateids, secretscan
 
 STAMPS = "public-check"
 STAMP_V = 2  # none: no v and no key (up to 0.2.5); 2: keyed by the engine, the rules and gitleaks
@@ -243,6 +247,7 @@ class Rules:
     any_term: re.Pattern | None = None   # every term in one regex: a line none matches skips the terms one by one
     graph: privateids.Index | None = None   # the personal graph's ids and ADR titles (rules(cfg, slug))
     public: re.Pattern | None = None   # the public names (rules(cfg)): a denied term inside one is masked
+    drafts: object = None   # brain.fragmenttitles.Drafts: the records worktrees' ADRs, for the fragments (check())
 
     def __post_init__(self) -> None:
         if self.any_term is None and self.terms:
@@ -324,6 +329,7 @@ def scan_lines(path: str, lines, r: Rules, commit: str = "") -> list[Finding]:
                     out.append(Finding("denied", path, n, f"{cat} term {term!r}", commit))
         if not allowed and r.graph:   # apart from the terms' prefilter: a line with no denied term may hold an id
             out += [Finding("graph", path, n, what, commit) for what in privateids.find(line, r.graph)]
+        out += [] if allowed else _draft_findings(path, n, line, r, commit)
         out += [Finding("secret", path, n, f"looks like a secret ({name})", commit)
                 for name in secretscan.find_in_line(line, path)[:1]]
         if allowed or ALLOW_MARK in line:
@@ -332,6 +338,21 @@ def scan_lines(path: str, lines, r: Rules, commit: str = "") -> list[Finding]:
         out += [Finding("domain", path, n, f"matches public.patterns {name}", commit)
                 for name, rx in r.patterns if rx.search(line)]
     return out
+
+
+def _draft_findings(path: str, n: int, line: str, r: Rules, commit: str) -> list[Finding]:
+    """The ``graph`` findings of a changelog fragment's line against the records worktrees' ADRs not in the store yet
+    (``r.drafts``, a records PR still open: brain.fragmenttitles); none for another file or without drafts."""
+    if r.drafts is None or not fragmenttitles.is_fragment(path):
+        return []
+    return [Finding("graph", path, n, fragmenttitles.reword(what), commit)
+            for what in fragmenttitles.find(line, None, r.drafts)]
+
+
+def with_drafts(r: Rules, cfg: config.Config, files: list[str], history: bool) -> None:
+    """``r.drafts`` read when the graph is checked and a fragment may be read: one tracked, or the commits to push."""
+    if r.graph is not None and (history or any(fragmenttitles.is_fragment(f) for f in files)):
+        r.drafts = fragmenttitles.drafts(cfg, r.graph)
 
 
 def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
@@ -486,6 +507,7 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     notes = list(r.errors) + notes
     if not config.deny_terms(cfg):
         notes.append("config.json has no public.deny: no private term is looked for")
+    with_drafts(r, cfg, files, history and not engine)   # the fragments, of the tree and of the commits to push
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
     if history and not engine and head:

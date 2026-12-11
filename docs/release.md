@@ -253,7 +253,10 @@ research-graph: a first line `section: Upgrade|Added|Fixes|Changes`, a blank lin
 so that parallel PRs never collide in one `## Unreleased`; `changelog.py compile` puts them in the section order
 Upgrade, Added, Fixes, Changes, and the version PR then numbers the Upgrade steps. Within a section, a list fragment
 after a list continues it, and anything else (a closing paragraph such as « Nothing to run for the rest ») gets a blank
-line before it, so it never reads as the last step's continuation.
+line before it, so it never reads as the last step's continuation. A fragment never repeats an ADR's title or id of
+the records: `changelog.py check` refuses one, of the store or of a records worktree whose PR has not merged, where a
+records store is reachable (a note says it was skipped otherwise, as in CI), and `brain check --public` refuses the
+latter before the push (packages/brain/README.md, « The changelog fragments against the records' ADRs »).
 
 **The fixture freeze.** `packages/brain/tests/fixtures/formats/<format>/v<N>/` holds what the readers are tested on, and
 it only grows: an `older` file is what a released engine wrote, and is never edited. By hand:
