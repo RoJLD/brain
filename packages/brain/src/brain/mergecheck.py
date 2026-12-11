@@ -165,9 +165,9 @@ def _flatten(data) -> dict[str, dict]:
 
 
 # --- a node file read node by node (wi-brain-push-guard-merge-timeout) --------------------------------------------
-# A store's node file is one YAML list, a node per item, its id on the item's first line. Parsed whole, a personal brain's
-# work.yaml (2.5 MB) cost 0.3 s a time on a quiet Linux machine, four to six times a check and twice a push: the push
-# guard ran past its deadline on a loaded Windows machine. Cut into its items, only the nodes main changed are parsed;
+# A store's node file is one YAML list, a node per item, its id on the item's first line. Parsed whole, a personal
+# brain's work.yaml (2.5 MB) cost 0.3 s a time on a quiet Linux machine, four to six times a check and twice a push:
+# the push guard ran past its deadline on a loaded Windows machine. Cut into its items, only the nodes main changed are parsed;
 # a file of any other shape is parsed whole, as before.
 
 _ITEM = re.compile(r"^-(?:[ \t]|$)")   # a top-level item starts at column 0
@@ -177,6 +177,8 @@ _ITEM = re.compile(r"^-(?:[ \t]|$)")   # a top-level item starts at column 0
 _WORD = r"([A-Za-z](?:[\w.:/-]*[\w./-])?)"   # never ending on a colon (a mapping's)
 _FLOW_ID = re.compile(rf"^-[ \t]*\{{[ \t]*id:[ \t]+{_WORD}[ \t]*[,}}]")
 _BLOCK_ID = re.compile(rf"^-[ \t]+id:[ \t]+{_WORD}(?:[ \t]+#.*)?[ \t]*$")
+# the line after a block id that is not the item's next key nor a comment: the id's plain scalar may go on there
+_CONTINUED = re.compile(r"^[ \t]+(?![ \t]|[\w.-]+:(?:[ \t]|$)|#|$)")
 _YAML_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}   # a plain word YAML reads otherwise
 _REFERENCE = re.compile(r"(?:^|[\s:,\[{])[&*!][\w-]")   # an anchor, an alias or a tag: a node may read another's
 
@@ -202,6 +204,8 @@ def _blocks(text: str) -> dict[str, str] | None:
             items[-1].append(line)
         elif line.strip() and not line.lstrip().startswith("#"):
             return None   # a preamble that is not a comment: not a plain list of nodes
+    if any(_BLOCK_ID.match(item[0]) and len(item) > 1 and _CONTINUED.match(item[1]) for item in items):
+        return None   # a block id continued on the next line (« wi-x » then « y »: YAML reads « wi-x y »)
     out = {_item_id(item[0]): "\n".join(item) for item in items}
     return out if len(out) == len(items) and "" not in out else None   # an id twice, or one not plain
 
@@ -336,7 +340,7 @@ def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[l
     return lost, [{"path": path, "id": nid} for nid in gone]
 
 
-FETCH_TIMEOUT = 20   # seconds the push guard gives git fetch; past it, the base as last fetched
+FETCH_TIMEOUT = 20   # seconds the push guard gives git fetch at most; past it, not refreshed: refused (stale)
 FETCH_STEP = "merges:fetch"   # the fetch's own step of the push guard's exec event (brain perf --categories)
 
 
@@ -373,24 +377,43 @@ FRESH_S = 60   # a fetch the push guard cannot run is not needed when this check
 
 
 def _fresh(repo: Path, base: str) -> bool:
-    """Whether this checkout fetched the remote ``base`` (origin/main) less than FRESH_S seconds ago: its FETCH_HEAD
-    (written by every git fetch, an unchanged ref included; one per worktree) is that recent and names the branch,
-    from the remote's URL, at the commit the remote-tracking ref holds. Anything else, or anything unreadable: not
-    fresh (the guard fetches)."""
+    """Whether this checkout ran ``git fetch <remote> <branch>`` for ``base`` (origin/main) less than FRESH_S seconds
+    ago: its FETCH_HEAD (one per worktree) was written between FRESH_SKEW_S in the future and FRESH_S in the past, and
+    holds that one ref and nothing else but tags: one for-merge line, the branch from the remote's URL (as git writes
+    it, _fetch_head_url) at the commit the remote-tracking ref holds. An appended file, a fetch of several refs, a
+    future time beyond the skew, anything unreadable: not fresh (review of wi-brain-push-guard-merge-timeout, round 2:
+    each was a false ok)."""
     remote, _, branch = base.partition("/")
     if not branch or remote not in set(git(repo, "remote").split()):
         return False
-    url = git(repo, "remote", "get-url", remote, allow=(0, 2)).strip().rstrip("/").removesuffix(".git")
+    url = _fetch_head_url(git(repo, "remote", "get-url", remote, allow=(0, 2)).strip())
     name = git(repo, "rev-parse", "--git-path", "FETCH_HEAD").strip()
     path = Path(name) if Path(name).is_absolute() else repo / name
     try:
-        if not url or time.time() - path.stat().st_mtime > FRESH_S:
-            return False
+        age = time.time() - path.stat().st_mtime
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return False
+    refs = [ln.split("\t") for ln in lines if ln.strip() and "\tnot-for-merge\ttag '" not in ln]
     sha = _rev(repo, base)
-    return bool(sha) and any(ln.startswith(sha) and ln.endswith(f"branch '{branch}' of {url}") for ln in lines)
+    return (bool(url and sha) and -FRESH_SKEW_S <= age <= FRESH_S and len(refs) == 1 and len(refs[0]) == 3
+            and refs[0] == [sha, "", f"branch '{branch}' of {url}"])
+
+
+FRESH_SKEW_S = 2   # a FETCH_HEAD this far in the future still counts (two clocks' skew); further, never fresh
+
+
+def _fetch_head_url(url: str) -> str:
+    """A remote's URL as git fetch writes it in FETCH_HEAD (transport_anonymize_url, then its display): the userinfo
+    taken out (an https URL's user and token before ``@``: ``https://host/p``; ``ssh://git@host/p`` -> ``ssh://host/p``,
+    ``git@host:p`` -> ``host:p``), then trailing slashes and one ``.git``. A local path stays as it is."""
+    at, sep = url.find("@"), url.find("://")
+    if at > 0 and sep < 0 and ":" in url[at + 1:] and "/" not in url[:at]:   # scp-like user@host:path
+        url = url[at + 1:]
+    elif at > 0 and 0 < sep < at and "/" not in url[sep + 3:at]:   # the userinfo of scheme://user@host/path
+        url = url[:sep + 3] + url[at + 1:]
+    url = url.rstrip("/")
+    return url[:-4] if url.endswith(".git") and len(url) > 4 else url
 
 
 def _fetch_base(repo: Path, base: str, timeout: float) -> str:
@@ -432,8 +455,9 @@ def stale(repo: Path, head: str, project: projects.Project | None = None, base: 
     resolution lost a line or a node of what it merged; it lost one of a fresh base (when not behind); the base has
     moved since the merge on a watched file the merge itself resolved (changed against both its parents). The fetch
     gets ``fetch_timeout`` seconds (the push guard: what its deadline leaves). A base that could not be refreshed (no
-    time left, the fetch failed), unless this checkout fetched it less than FRESH_S seconds ago (_fresh), never passes: the check still says what it finds against the base as last fetched, else refuses, « fetch, then
-    retry » (review of wi-brain-push-guard-merge-timeout: an unrefreshed base read as fresh was a false ok)."""
+    time left, the fetch failed), unless this checkout fetched it less than FRESH_S seconds ago (_fresh), never
+    passes: the check still says what it finds against the base as last fetched, else refuses, « fetch, then retry »
+    (review of wi-brain-push-guard-merge-timeout: an unrefreshed base read as fresh was a false ok)."""
     base = base or default_base(repo)
     if not _rev(repo, base) or not merged_base(repo, _rev(repo, base), head, pushed)[0]:
         return ""   # no merge of the base as last fetched: none of a fresher one either, and no fetch paid

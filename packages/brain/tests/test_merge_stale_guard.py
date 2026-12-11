@@ -189,7 +189,9 @@ def test_a_base_fetched_moments_ago_is_not_fetched_again_and_passes(two, monkeyp
     assert _push(ours) is None and fetches == []
     _age_fetch_head(ours)   # older than FRESH_S: fetched again (here: no time left, so refused)
     assert "could not be refreshed" in _push(ours)
-    run_git(ours, "fetch", "-q")   # a plain git fetch names main too
+    run_git(ours, "fetch", "-q")   # a plain git fetch: every branch, none for merge; not the way out it names
+    assert "could not be refreshed" in _push(ours)
+    run_git(ours, "fetch", "-q", "origin", "main")
     assert _push(ours) is None and fetches == []
     monkeypatch.setattr(guards._local, "clock", _Clock(25.0), raising=False)
     assert _push(ours) is None and len(fetches) == 1   # time for its own fetch: it runs it (a PR lands in seconds)
@@ -208,6 +210,54 @@ def test_a_fetch_head_of_another_branch_or_remote_is_not_fresh(two):
     assert not mergecheck._fresh(ours, "origin/main")
 
 
+def _fetch_head(repo):
+    return repo / run_git(repo, "rev-parse", "--git-path", "FETCH_HEAD").strip()
+
+
+def test_a_fetch_head_from_the_future_is_not_fresh(two):
+    """Review, round 2: the age had no lower bound; a FETCH_HEAD stamped in the future (a skewed clock, a touch) was
+    fresh for ever. Two seconds of skew pass, more do not."""
+    ours = _clean_merge_then_main_moves(two)
+    run_git(ours, "fetch", "-q", "origin", "main")
+    _age_fetch_head(ours, -1)
+    assert mergecheck._fresh(ours, "origin/main")
+    _age_fetch_head(ours, -mergecheck.FRESH_SKEW_S - 10)
+    assert not mergecheck._fresh(ours, "origin/main")
+
+
+def test_an_appended_or_many_ref_fetch_head_is_not_fresh(two):
+    """Review, round 2: an old line of main beside a fresh mtime passed. Only a FETCH_HEAD of that one ref counts."""
+    ours = _clean_merge_then_main_moves(two)
+    run_git(ours, "fetch", "-q", "origin", "main")
+    line = _fetch_head(ours).read_text(encoding="utf-8")
+    run_git(ours, "fetch", "-q", "--append", "origin", "main")   # two lines: written by more than one fetch
+    assert not mergecheck._fresh(ours, "origin/main")
+    _fetch_head(ours).write_text(line.replace("\t\t", "\tnot-for-merge\t"), encoding="utf-8")   # not for merge
+    assert not mergecheck._fresh(ours, "origin/main")
+    _fetch_head(ours).write_text(line, encoding="utf-8")
+    assert mergecheck._fresh(ours, "origin/main")
+
+
+@pytest.mark.parametrize("url, written", [
+    ("https://user:t0ken@example.com/o/r.git", "https://example.com/o/r"),   # a fake token gitleaks:allow
+    ("ssh://git@example.com/o/r.git", "ssh://example.com/o/r"),
+    ("ssh://git@example.com:2222/o/r.git/", "ssh://example.com:2222/o/r"),
+    ("git@example.com:o/r.git", "example.com:o/r"),                          # scp-like
+    ("https://example.com/o/r", "https://example.com/o/r"),
+    ("/srv/git/r.git", "/srv/git/r"),                                          # a local path
+])
+def test_the_remote_url_is_compared_as_git_writes_it(two, url, written):
+    """Review, round 2: git writes FETCH_HEAD with the URL anonymised, so « fetch, then push again » never passed for
+    an SSH remote or one with credentials."""
+    assert mergecheck._fetch_head_url(url) == written
+    ours = _clean_merge_then_main_moves(two)
+    run_git(ours, "fetch", "-q", "origin", "main")
+    sha = run_git(ours, "rev-parse", "origin/main").strip()
+    run_git(ours, "remote", "set-url", "origin", url)
+    _fetch_head(ours).write_text(f"{sha}\t\tbranch 'main' of {written}\n", encoding="utf-8")
+    assert mergecheck._fresh(ours, "origin/main")
+
+
 def test_a_field_only_main_changed_is_refused_one_both_changed_is_not():
     """Review, C: a node field main changed that the resolution reverts is lost; one the branch changed too stays
     brain merge-check's « check it by eye »."""
@@ -224,7 +274,8 @@ def test_a_field_only_main_changed_is_refused_one_both_changed_is_not():
 
 
 def _merges_of_main(two, n):
-    """A branch that merged main ``n`` times, main moving between each (lots that merged main to catch up); the last merge
+    """A branch that merged main ``n`` times, main moving between each (lots that merged main to catch up); the last
+    merge
     resolves the changelog by hand."""
     ours, theirs, make_repo = two
     for i in range(n):
@@ -328,7 +379,8 @@ def _real_shaped(rng, ids, status, extra):
             out.append("# --- a section comment ---")
         out.append(f"- {{id: {nid}, type: WorkItem, status: {status.get(nid, 'todo')},")
         out.append(f"   title: \"{nid}: a title, with a comma and a colon: here\",")
-        out.append(f"   props: {{priority: P{rng.randint(1, 3) if nid in extra else 2}, created: \"2026-12-0{len(nid) % 9 + 1}\","
+        priority = rng.randint(1, 3) if nid in extra else 2
+        out.append(f"   props: {{priority: P{priority}, created: \"2026-12-0{len(nid) % 9 + 1}\","
                    f" tags: [guard, push], note: '{extra.get(nid, 'none')}'}}}}")
     return "\n".join(out) + "\n"
 
@@ -414,6 +466,7 @@ def test_a_block_style_file_is_read_item_by_item():
     "- {id: 'wi-a'}\n",                               # a quoted id the regex does not read
     "- {id: wi-a b, x: 1}\n",                         # an id with a space (review, round 1)
     "- id: wi-a#b\n  x: 1\n",                         # a block id with a hash in it: not a comment
+    "- id: wi-a\n    b\n  x: 1\n",                    # a block id continued on the next line (review, round 2)
 ])
 def test_a_file_of_any_other_shape_is_read_whole(text, monkeypatch):
     assert mergecheck._blocks(text) is None

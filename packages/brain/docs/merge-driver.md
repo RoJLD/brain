@@ -129,9 +129,15 @@ refuses the push in three cases:
 When the base could not be refreshed, the push never passes on the base as last fetched, since that would be a false
 ok. This happens when no time was left for the fetch, or when it failed or timed out. The guard still names what it
 finds lost against the last-fetched base. Otherwise it refuses with the way out: `git fetch origin main` in a call of
-its own, then push again within 60 seconds. When the guard cannot run its own fetch, it reads that one instead: this
-checkout's `FETCH_HEAD`, written less than 60 s ago, naming the branch from that remote at the commit `origin/main`
-holds. It never reads it in place of a fetch it can run, because a PR lands in seconds.
+its own, then push again within 60 seconds. When the guard cannot run its own fetch, it reads that one instead. It
+takes this checkout's `FETCH_HEAD` only under four conditions:
+- it was written at most 60 s ago, and no more than 2 s in the future;
+- it holds that one ref and nothing else but tags;
+- that ref is for merge;
+- it names the branch from that remote's URL (as git writes it, credentials left out) at the commit `origin/main`
+  holds.
+
+It never reads it in place of a fetch it can run, because a PR lands in seconds.
 
 A field both sides changed on a node stays `brain merge-check`'s « check it by eye », never a refusal. A merge that
 resolved nothing, followed by the branch's own change to a file main moves, passes: GitHub's merge keeps both. The

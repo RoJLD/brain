@@ -4587,7 +4587,8 @@ def _push_remote(d: str) -> str:
 
 # What a push's deadline keeps after the stale check's fetch: the check's own reads (0.4 s for a 2.5 MB node file
 # on a quiet Linux machine, ten times that on a loaded Windows one) and the checks after it
-# (wi-brain-push-guard-merge-timeout). A fetch given less than FETCH_MIN_S is not run: the base as last fetched.
+# (wi-brain-push-guard-merge-timeout). A fetch given less than FETCH_MIN_S is not run: the base is not refreshed and
+# the push refused, unless the checkout fetched it moments ago (mergecheck.stale, _fresh).
 STALE_RESERVE_S = 8.0
 FETCH_MIN_S = 1.0
 
