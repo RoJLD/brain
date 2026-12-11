@@ -9,7 +9,9 @@ From the merged PR (``gh pr view``: its title, body, merge date, head branch and
 - a journal line, :func:`brain.graph.close_line`'s, at the end of today's entry (a new entry when today has none);
 - the features the PR's title or body names with a status (``feat-x: have``, brain.features.named; a feature's
   ``public_id`` names it too), set as ``brain features sync-prs`` sets them: its status, ``status_pr`` and
-  ``status_merged``, a PR already applied (its merge not after ``status_merged``) left out;
+  ``status_merged``, a PR already applied (its merge not after ``status_merged``) left out, and so is a PR of another
+  repo than the ones that deliver the feature or a status below its own (brain.features.refusal: a records PR quoting
+  an engine feature's declaration sets nothing);
 - its changelog fragment checked: a fragment the PR carries (brain.closemerged.is_fragment) named after the item
   (``<item>.md``, ``<item>-<section>.md``); none is said, never refused;
 - the milestones it moves checked: each milestone the item is ``part_of`` with no open member left is listed with its
@@ -89,6 +91,7 @@ class Plan:
     features: list[tuple[str, str, str]] = field(default_factory=list)   # (feature, its status, the new one)
     features_done: list[str] = field(default_factory=list)   # named, already applied
     features_unknown: list[str] = field(default_factory=list)   # named, not a feature
+    features_left: list[tuple[str, str]] = field(default_factory=list)   # (feature, why the PR does not set it)
     fragments: list[str] = field(default_factory=list)       # the PR's fragments named after the item
     other_fragments: list[str] = field(default_factory=list)
     milestones: list[Milestone] = field(default_factory=list)
@@ -113,6 +116,7 @@ class Plan:
                 "refs": self.refs, "outcome": self.outcome, "journal": self.line,
                 "features": [{"id": f, "from": old, "to": new} for f, old, new in self.features],
                 "features_applied": self.features_done, "features_unknown": self.features_unknown,
+                "features_left": [{"id": f, "why": why} for f, why in self.features_left],
                 "fragments": self.fragments, "other_fragments": self.other_fragments,
                 "milestones": [{"id": m.id, "title": m.title, "trigger": m.trigger, "open": m.open}
                                for m in self.milestones],
@@ -175,7 +179,7 @@ def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str 
     p.outcome = " ".join((outcome or pr.title).split())
     closed = {**node, "status": "done", "props": {**props, "pr": p.refs, "done": f"{pr.day} {p.outcome}".strip()}}
     p.line = graph.close_line(closed if p.closes else node)
-    _features(p, index)
+    _features(p, index, store)
     _fragments(p)
     _milestones(p, store)
     p.claims = _claims_plan(p, store, look)
@@ -198,8 +202,16 @@ def _problems(item: str, node: dict, pr: PR) -> list[str]:
     return out
 
 
-def _features(p: Plan, index: dict) -> None:
+def _feature_model(store: Path) -> features.Model:
+    try:
+        return features.load_store(store)
+    except features.FeatureError:   # a store with no Feature type: no feature to set
+        return features.Model()
+
+
+def _features(p: Plan, index: dict, store: Path) -> None:
     feats = {nid: n for nid, (_, n) in index.items() if n.get("type") == features.TYPE}
+    m = _feature_model(store) if feats else features.Model()
     alias = {str((n.get("props") or {}).get(features.PUBLIC_ID) or ""): nid for nid, n in feats.items()}
     alias.pop("", None)
     seen = set()
@@ -211,11 +223,15 @@ def _features(p: Plan, index: dict) -> None:
         if fid in seen:
             continue
         seen.add(fid)
-        props = feats[fid].get("props") or {}
-        if p.pr.merged_at and p.pr.merged_at <= str(props.get("status_merged") or ""):
+        props, repos = feats[fid].get("props") or {}, features.delivered_by(m, fid)
+        current = str(feats[fid].get("status") or "")
+        if (p.pr.merged_at and p.pr.merged_at <= str(props.get("status_merged") or "")
+                and not features.foreign_evidence(repos, feats[fid])):
             p.features_done.append(fid)
+        elif why := features.refusal(repos, current, p.pr.repo, status):
+            p.features_left.append((fid, why))
         else:
-            p.features.append((fid, str(feats[fid].get("status") or ""), status))
+            p.features.append((fid, current, status))
 
 
 def _fragments(p: Plan) -> None:
@@ -364,6 +380,7 @@ def render(p: Plan, written: list[str] | None = None) -> list[str]:
     lines += written if written is not None else _plan_lines(p)
     lines += [f"feature already applied: {f}" for f in p.features_done]
     lines += [f"feature named, unknown: {f}" for f in p.features_unknown]
+    lines += [f"feature left: {f} ({why})" for f, why in p.features_left]
     lines.append(_fragment_line(p))
     lines += [_milestone_line(p, m) for m in p.milestones]
     lines += [p.tidy_note] if p.tidy_note else []

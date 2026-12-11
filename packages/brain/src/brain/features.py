@@ -20,7 +20,12 @@ from it and are never edited:
 - a SQLite index with full-text search (FTS5, standard library), a cache under ``<BRAIN_HOME>/features`` rebuilt when
   the store's files change: ``brain features list|search|show``;
 - the status: ``brain sync`` reads the merged PRs that name a feature with a status (``feat-brain-x: have``) and sets
-  it, with the PR as evidence (``status_pr``, ``status_merged``); never a hook.
+  it, with the PR as evidence (``status_pr``, ``status_merged``); never a hook. Only a PR of the repo that delivers
+  the feature (the repos of its CodeRefs, else its ``repo`` prop) sets it, and never to a status below the one it has
+  (a hand change can lower it): a records PR that names an engine feature, quoting its engine PR's declaration,
+  leaves it as it is (wi-brain-features-sync-status-pr-engine). A feature whose evidence is a PR of another repo,
+  stamped before that rule, takes again its own repo's last PR that declares its status or a later one
+  (:func:`delivered_by`, :func:`refusal`, :func:`sync_prs`).
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ FEATURE_ID = re.compile(r"feat-[a-z0-9][a-z0-9-]*[a-z0-9]")
 PUBLIC_TITLE = "public_title"   # the neutral title a public repo's FEATURES.md shows (the graph keeps the title)
 PUBLIC_ID = "public_id"         # the neutral id it shows, for an id that names the owner or a private project
 STATUSES = ("have", "partial", "planned", "no")
+RANK = {s: i for i, s in enumerate(reversed(STATUSES))}   # no < planned < partial < have: the sync only goes up
 VALUES = ("high", "medium", "low")
 OUT_LINKS = ("implemented_by", "tested_by", "documented_in", "specified_by", "decided_by", "part_of")
 VIEW = "FEATURES.md"
@@ -597,6 +603,40 @@ def named(text: str) -> list[tuple[str, str]]:
     return PR_STATUS.findall(text or "")
 
 
+def delivered_by(m: Model, fid: str) -> set[str]:
+    """The repos that deliver the feature: those of the CodeRefs it is ``implemented_by`` (lowercased), else its
+    ``repo`` prop (the repo whose FEATURES.md lists it, which can be the planning repo for an engine feature); empty
+    when it has neither."""
+    repos = set()
+    for cid in m.code(fid, active=False):
+        try:
+            repos.add(parse_code_ref(cid)[0].lower())
+        except ValueError:
+            continue
+    return repos or ({m.repo[fid]} if m.repo.get(fid) else set())
+
+
+def refusal(repos: set[str], current: str, repo: str, status: str) -> str:
+    """Why a merged PR of ``repo`` that declares ``status`` for a feature delivered by ``repos``
+    (:func:`delivered_by`), whose status is ``current``, does not set it; '' when it does. A PR of another repo (a
+    records PR naming an engine feature: a mention, not its delivery) is refused, and so is a status below
+    ``current`` (the sync never moves a status backwards; a hand change can). A feature with no repo takes a PR of
+    any repo, as before."""
+    if repos and repo.strip().lower() not in repos:
+        return f"a PR of {repo}, the feature is delivered by {', '.join(sorted(repos))}"
+    if RANK.get(status, 0) < RANK.get(current, 0):
+        return f"{status} is below its status {current}"
+    return ""
+
+
+def foreign_evidence(repos: set[str], node: dict) -> bool:
+    """The feature's ``status_pr`` (``"repo #N"``) is a PR of none of the repos that deliver it: evidence the sync
+    replaces with its own repo's PR whatever ``status_merged`` says."""
+    ref = str((node.get("props") or {}).get("status_pr") or "")
+    name = ref.partition(" #")[0].strip().lower() if " #" in ref else ""
+    return bool(repos and name and name not in repos)
+
+
 def fetch_prs(repo_dir: Path, limit: int = PR_LIMIT) -> list[dict] | None:
     """The repo's last merged PRs (gh pr list), None when gh cannot answer."""
     cmd = ["gh", "pr", "list", "--state", "merged", "--limit", str(limit), "--json", "number,title,body,mergedAt"]
@@ -614,14 +654,20 @@ def fetch_prs(repo_dir: Path, limit: int = PR_LIMIT) -> list[dict] | None:
     return got if isinstance(got, list) else None
 
 
-def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=None) -> int:
-    """Set each feature's status from the merged PRs that name it with a status, in merge order, after its
-    ``status_merged`` (so a PR applies once and a later hand change stands); returns the features changed."""
+def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=None, write: bool = True) -> int:
+    """Set each feature's status from the merged PRs that declare one for it, in merge order, after its
+    ``status_merged`` (so a PR applies once and a later hand change stands); only a PR of the feature's own repo, and
+    never to a lower status (:func:`refusal`). A feature whose ``status_pr`` is a PR of another repo
+    (:func:`foreign_evidence`) reads its own repo's PRs from the start: the last one that declares its status or a
+    later one becomes its evidence, none leaves it as it is. ``write=False`` prints the plan and writes nothing;
+    returns the features changed (or that would change)."""
     out = out or sys.stdout
     index = graph.node_index(store, generated=False)
     feats = {nid: n for nid, (_, n) in index.items() if n.get("type") == TYPE}
     if not feats:
         return 0
+    m = load_store(store)
+    delivers = {fid: delivered_by(m, fid) for fid in feats}
     events = []
     for name, folder in repos:
         prs = fetch(folder)
@@ -631,23 +677,29 @@ def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=No
         for pr in prs:
             for fid, status in named(f"{pr.get('title', '')}\n{pr.get('body', '')}"):
                 events.append((str(pr.get("mergedAt") or ""), name, int(pr.get("number") or 0), fid, status))
-    changed = 0
     plan: dict[str, tuple] = {}
+    level = {fid: str(n.get("status") or "") for fid, n in feats.items()}   # the status as the PRs move it
     for merged, name, num, fid, status in sorted(set(events)):
         if fid not in feats:
             print(f"features: {name} #{num} names {fid}, which is not a feature", file=out)
             continue
-        props = feats[fid].get("props") or {}
-        if merged and merged <= str(props.get("status_merged") or ""):
+        node = feats[fid]
+        done = str((node.get("props") or {}).get("status_merged") or "")
+        if not foreign_evidence(delivers[fid], node) and merged and merged <= done:
+            continue
+        if refusal(delivers[fid], level[fid], name, status):
             continue
         plan[fid] = (merged, name, num, status)
+        level[fid] = status
     for fid, (merged, name, num, status) in sorted(plan.items()):
-        old = feats[fid].get("status")
-        set_feature(store, fid, [f"status={status}", f"status_pr={name} #{num}", f"status_merged={merged}"])
-        changed += 1
-        print(f"features: {fid} {old} -> {status} ({name} #{num})" if old != status
-              else f"features: {fid} {status}, evidence {name} #{num}", file=out)
-    return changed
+        node = feats[fid]
+        old, props = node.get("status"), node.get("props") or {}
+        if write:
+            set_feature(store, fid, [f"status={status}", f"status_pr={name} #{num}", f"status_merged={merged}"])
+        was = f" (was {props.get('status_pr')})" if foreign_evidence(delivers[fid], node) else ""
+        print(f"features: {fid} {old} -> {status} ({name} #{num}){was}" if old != status
+              else f"features: {fid} {status}, evidence {name} #{num}{was}", file=out)
+    return len(plan)
 
 
 # --- the SQLite index ---
