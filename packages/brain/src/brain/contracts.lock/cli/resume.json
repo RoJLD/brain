@@ -1,0 +1,13 @@
+{
+ "resume": [
+  "--all",
+  "--budget",
+  "--health",
+  "--hook",
+  "--notes",
+  "--offline",
+  "--project",
+  "--scope",
+  "--write"
+ ]
+}

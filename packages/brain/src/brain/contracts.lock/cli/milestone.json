@@ -1,0 +1,37 @@
+{
+ "milestone": [],
+ "milestone add": [
+  "--at",
+  "--context",
+  "--ddr",
+  "--item",
+  "--option",
+  "--parent",
+  "--project",
+  "--session",
+  "--title",
+  "--trigger",
+  "--why",
+  "<id>"
+ ],
+ "milestone apply": [
+  "--only",
+  "--project",
+  "--set",
+  "--skip",
+  "--write"
+ ],
+ "milestone path": [
+  "--check",
+  "--history",
+  "--json",
+  "--project",
+  "--width"
+ ],
+ "milestone suggest": [
+  "--all",
+  "--only",
+  "--project",
+  "--write"
+ ]
+}

@@ -1,0 +1,1 @@
+| automation.json | `<BRAIN_HOME>/automation.json`, the machine's levels, which may only lower config.json's (written by hand, never by the engine) | `v` (`brain.automation.SECTION_V`; absent reads 1) | a note of `brain automation explain`, the file kept as written | every gesture reads `manual` (fail closed), as for a file that cannot be read |

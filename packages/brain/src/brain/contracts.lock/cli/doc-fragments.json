@@ -1,0 +1,9 @@
+{
+ "doc-fragments": [
+  "--json",
+  "--project",
+  "--repo-dir",
+  "--write",
+  "<files>"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "floor": [],
+ "floor lock": [
+  "--account",
+  "--apply",
+  "--lower",
+  "--project",
+  "--wait"
+ ],
+ "floor status": [
+  "--project"
+ ],
+ "floor unlock": [
+  "--account",
+  "--apply",
+  "--project",
+  "--wait"
+ ]
+}

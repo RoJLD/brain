@@ -1,0 +1,16 @@
+{
+ "stream": [
+  "--fetch",
+  "--json"
+ ],
+ "stream beat": [
+  "--item",
+  "--json",
+  "--project"
+ ],
+ "stream status": [
+  "--fetch",
+  "--json",
+  "--project"
+ ]
+}

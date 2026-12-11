@@ -1,0 +1,7 @@
+{
+ "kind": "interface",
+ "schema": "",
+ "surface": "#brain.announce-mark/v1",
+ "v": 1,
+ "where": "<BRAIN_HOME>/announce/<session>.mark"
+}

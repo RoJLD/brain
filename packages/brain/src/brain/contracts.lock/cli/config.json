@@ -1,0 +1,30 @@
+{
+ "config": [
+  "--check",
+  "--json",
+  "--keys",
+  "--project"
+ ],
+ "config get": [
+  "--json",
+  "--project",
+  "<key>"
+ ],
+ "config list": [
+  "--json",
+  "--project"
+ ],
+ "config set": [
+  "--apply",
+  "--json",
+  "--project",
+  "<key>",
+  "<value>"
+ ],
+ "config unset": [
+  "--apply",
+  "--json",
+  "--project",
+  "<key>"
+ ]
+}

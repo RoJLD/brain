@@ -1,0 +1,11 @@
+{
+ "modules": [
+  "--check",
+  "--diff",
+  "--force",
+  "--json",
+  "--personas",
+  "--project",
+  "--write"
+ ]
+}

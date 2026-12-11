@@ -1,0 +1,17 @@
+{
+ "check": [
+  "--all",
+  "--engine",
+  "--formats",
+  "--history",
+  "--hygiene",
+  "--json",
+  "--private-text",
+  "--project",
+  "--public",
+  "--refresh",
+  "--remote",
+  "--repo",
+  "--since"
+ ]
+}

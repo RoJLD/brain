@@ -1,0 +1,7 @@
+{
+ "next": [
+  "--explain",
+  "--json",
+  "--project"
+ ]
+}

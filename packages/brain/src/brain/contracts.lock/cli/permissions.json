@@ -1,0 +1,50 @@
+{
+ "permissions": [
+  "--all",
+  "--days",
+  "--explain",
+  "--item",
+  "--json",
+  "--machine",
+  "--project",
+  "--requests",
+  "--scope",
+  "--search",
+  "--session",
+  "--sort",
+  "--status"
+ ],
+ "permissions check": [
+  "--project"
+ ],
+ "permissions grant": [
+  "--by",
+  "--call",
+  "--days",
+  "--dry-run",
+  "--for-days",
+  "--global",
+  "--machine",
+  "--profile",
+  "--project",
+  "--rule",
+  "--session",
+  "--tenant",
+  "--until",
+  "--verdict",
+  "--while",
+  "--why",
+  "<perm>"
+ ],
+ "permissions render": [
+  "--json",
+  "--level",
+  "--machine",
+  "--out",
+  "--project",
+  "--repo",
+  "--session",
+  "--target",
+  "--write"
+ ]
+}
