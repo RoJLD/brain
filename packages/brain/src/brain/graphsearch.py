@@ -363,28 +363,35 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
         raise SearchError("brain graphs search: no word to search (letters or digits)")
     engine = engine or ("fts5" if fts5_available() else "scan")
     stores = scope_stores(root, scope)
-    skipped = [x for x in (left_out(s, confidential) for s in stores) if x]
+    by_key = {s.key: s for s in stores}
     con = connect(engine)
     try:
         rebuilt = refresh(con, stores)
         counts = dict(con.execute("SELECT key, nodes FROM stores").fetchall())
-        by_key = {s.key: s for s in stores}
-        searched = [k for k in rebuilt if confidential or _rank(by_key[k].cls) < classes.RANK["confidential"]]
-        found = []
-        if searched:
-            pick = _fts_rows if engine == "fts5" else _scan_rows
-            found = pick(con, searched, ts, _layer_value(layer), limit)
+        searched = [k for k in rebuilt if left_out(by_key[k], confidential) is None]
+        found = _query(con, engine, searched, ts, _layer_value(layer), limit)
     finally:
         con.close()
-    hits = [{"id": i, "type": ty, "layer": la or None, "store": by_key[st].label, "project": by_key[st].project,
-             "title": ti, "snippet": sn, "score": sc, "open": open_command(by_key[st].path, i)}
-            for st, la, i, ty, ti, sn, sc in found]
-    return {"v": V, "query": " ".join(ts), "scope": "all" if every else "project", "engine": engine,
-            "notice": NOTICE if engine == "scan" else "",
-            "hits": hits,
+    doc = {"v": V, "query": " ".join(ts), "scope": "all" if every else "project", "engine": engine,
+           "notice": NOTICE if engine == "scan" else ""}
+    return {**doc, "hits": [_hit(by_key[row[0]], row) for row in found],
             "stores": [{"project": by_key[k].project, "store": by_key[k].label, "class": by_key[k].cls,
                         "nodes": counts.get(k, 0), "rebuilt": rebuilt[k]} for k in rebuilt],
-            "skipped": skipped}
+            "skipped": [x for x in (left_out(s, confidential) for s in stores) if x]}
+
+
+def _query(con: sqlite3.Connection, engine: str, keys: list[str], ts: list[str], layer: str | None,
+           limit: int) -> list[tuple]:
+    """The rows that match, best first: ``(store, layer, id, type, title, snippet, score)``."""
+    if not keys:
+        return []
+    return (_fts_rows if engine == "fts5" else _scan_rows)(con, keys, ts, layer, limit)
+
+
+def _hit(s: Store, row: tuple) -> dict:
+    _, layer, nid, ntype, title, snippet, score = row
+    return {"id": nid, "type": ntype, "layer": layer or None, "store": s.label, "project": s.project, "title": title,
+            "snippet": snippet, "score": score, "open": open_command(s.path, nid)}
 
 
 # --- the text ---------------------------------------------------------------------------------------------------------
