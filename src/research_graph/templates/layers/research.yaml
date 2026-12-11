@@ -5,6 +5,9 @@ version: 1
 title: "The research: hypotheses at three levels, the experiments that test them, their runs and verdicts"
 requires: [work, decisions]
 mode: written
+typology: property-multigraph
+role: source
+speciality: research
 generator: "research_graph sync writes Experiment stubs (experiments/exp*/), SDR stubs (the SDR log) and L2 stubs"
 node_types:
   Hypothesis: "a research question (L0), a named mechanism (L1) or a pre-registered prediction (L2)"

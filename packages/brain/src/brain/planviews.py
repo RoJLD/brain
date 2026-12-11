@@ -248,7 +248,7 @@ def _lots(c: _Ctx, wid: str) -> list[tuple]:
     units = lots.units_of(c.plan, c.st, wid)
     if not units:
         return []
-    found, _ = lots.lots_of(units)
+    found, _ = lots.lots_of(units, lots.params_of(None).ceiling)   # config.json wave_plan, as brain wave plan
     out = [(r, lot) for r, group in enumerate(lots.rounds_of(found, units, c.at_once), 1) for lot in group]
     for n, (_, lot) in enumerate(out, 1):
         lot.n = n

@@ -4,6 +4,9 @@ version: 1
 title: "The docs, tests and CI jobs a node is documented in, tested by and run by, generated from the repos' trees"
 requires: [work]
 mode: generated
+typology: link-graph
+role: generated
+speciality: development
 generator: "brain sync (brain.links: nodes/_generated_links.yaml), only when the schema has Doc, Test or Workflow"
 node_types:
   Doc: "a section of a doc: a README, docs/** or a runbook (headings 1-2), a spec of docs/specs (1-3)"

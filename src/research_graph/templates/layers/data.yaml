@@ -5,6 +5,9 @@ version: 1
 title: "The data: the datasets, where they come from, the code that pulls them and the steps that derive them"
 requires: [work]
 mode: written
+typology: property-multigraph
+role: source
+speciality: research
 node_types:
   Source: "where data comes from: a provider, an API, a site, an instrument"
   Dataset: "a dataset the project reads or produces"

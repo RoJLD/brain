@@ -105,6 +105,7 @@ SCHEMAS = {
     "personas": (f"{SRC}/schemas/personas.schema.json",),   # a store's personas.yaml, its presets (brain.presets)
     "queue": (f"{SRC}/schemas/queue.schema.json",),   # the queue document brain queue --json prints (brain.queue)
     "focus": (f"{SRC}/schemas/focus.schema.json",),   # a line of the owner's focus ledger (brain.focus)
+    "ack": (f"{SRC}/schemas/ack.schema.json",),   # a line of the acks ledger (brain.acks)
     "sample": (f"{SRC}/schemas/sample.schema.json",),   # a line of brain sample (brain.sample)
     "msg": (f"{SRC}/schemas/msg.schema.json",),   # a brain.msg/v1 line of a machine's stream (brain.msg)
     "brain-api": (f"{SRC}/schemas/brain-api.schema.json",),   # an answer of brain serve (brain.readapi)

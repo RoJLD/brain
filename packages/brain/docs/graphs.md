@@ -69,9 +69,103 @@ Paths are relative to the project's root (a store outside it keeps its full path
 (`access: read`, with `--all`) has no store, code index or source: only its pinned documentation graph, when one is
 kept.
 
+## The atlas
+
+`brain graphs --atlas` says what each graph of the list **is**: the federation's atlas (every graph stays in its
+store with its writer; nothing is copied or merged). `brain.atlas`, `wi-brain-graph-atlas-registry`.
+
+```bash
+brain graphs --atlas                    # the project at the current folder
+brain graphs --atlas --all --json       # every project, then those the brain only reads; the hub's map reads this
+```
+
+It reads what `brain graphs` reads, plus each store's edges once (the Brain's own store of about 30,000 edges in a few
+seconds), and writes nothing. Like the list, it exits 0 and shows a problem on its row.
+
+### One entry per graph
+
+| Kind | Typology | Role | Backend | Freshness |
+|---|---|---|---|---|
+| `store` | `property-multigraph` | `source` (a store whose layers are all generated: `generated`) | `yaml` | the last commit of its files (`current`, its reason « source of truth, last written DAY (COMMIT) », uncommitted changes said); `unknown` outside git; `missing` when it is no store or its project's root is not on this machine; `unreadable` when its `schema.yaml` or a node or edge file does not parse (the file and the error its reason: what was counted is not the whole store) |
+| `overlay` | `property-multigraph` | `import` (another repo's store, read only) | `yaml` | as a store's, « read from another repo » |
+| `code-index` | `code-property-graph` | `analysis` | `kuzu` (GitNexus), `sqlite` (codebase-memory-mcp), else the backend's name | its state against the branch head: `OK` `current`, `STALE` `stale`, `NOT INDEXED` `missing`, `ERROR` `unknown`; the reason is `brain index`'s; a row read from the record of a backend this machine lacks is `unknown` (the index may live elsewhere), its record's state kept in the reason |
+| `docgraph` | `link-graph` | `generated`, or `import` for a pinned copy | `json` | a document that names the commit it describes (`generated.ref`) against the head of its checkout (`current` only when it is the head; `stale`, with the number of commits behind, when it is an ancestor of the head; `unknown` when it is ahead of the head, on another branch or not in the checkout); a pinned copy as pinned (`unknown`: the read project's head is not read here); `unknown` with why otherwise |
+
+Each entry carries the fields a peer graph atlas's entry holds (`id`, `name`, `family`, `backend`, `browsable`,
+`viewer_url`, `freshness` with its reason, `criticality`, `role`, `source`), so two atlases meet entry by entry,
+mapped and never renamed; `family` and `criticality` stay `null` until their vocabularies are mapped (a peer's
+entries, read from its pinned registries, bring theirs). Then the atlas's own: `project`, `kind`,
+`typology`, `speciality` (a list: a store's is the union of its layers'), `tool` (what reads or writes it:
+`research_graph`, a code index backend, `docgraph`), `writer`, `readers`, `regenerate` (the command that rewrites
+it, `null` for a source of truth), `nodes`, `edges`, `layers` and `topology`.
+
+**Ids.** The hub's grammar (`<kind>:<namespace>/<local>`, atlas_version 1): `graph:<project>/<local>`, the local a
+store's path relative to its project's root (`graph:lab/notes/graph`), `code-index/<repo>/<backend>`,
+`docgraph/<name>`; a layer `<its store's id>#<layer>` (`#(no-layer)` for the nodes no layer holds). A store outside
+its project's root (an overlay, a store declared by a full path) is `overlay/<n>` or `outside/<n>`, its rank among
+the project's stores of that kind as declared (`graph:lab/overlay/1`, then `graph:lab/overlay/2`): built from no part
+of its path, an id never holds a machine's folder (a home folder, an account's name), and two overlays at the usual
+`notes/graph` of two repos never share one. Its `source` says where it is.
+
+**A store's layers.** Each layer of the list with what its layer file says of itself (`typology`, `role`,
+`speciality`; research_graph's README, « Graph templates »): a layer of the store's own takes `property-multigraph`,
+`source` (or `generated`) and no speciality. An overlay's layers are `import`. The specialities (GA-3) group the
+catalogue's layers by what they serve: development (work, features, code, docs_tests, delivery), decisions
+(decisions, records, rules, lessons, settings), operations (operations, fleet), research (research, data), knowledge
+(concept, tech, ideas).
+
+**A store's topology, measured.** Per edge type, from the store's own files: `count`, `shape` — `chain` (each node
+one edge in and one out at most, no cycle), `forest` (one edge out at most: one parent, no cycle), `dag` (no cycle),
+`general` (a cycle) —, `bipartite` (no node type is both a source and a target: a separate flag, since a bipartite
+graph is also a forest or a DAG), `acyclic`, `depth` (the longest path in edges; `null` with a cycle) and the node
+types at each end (`from`, `to`: an end another store of the atlas holds has its type there; `?` only for an end no
+store of the atlas holds, the ends `dangling` counts). Then the store's weak `components`, its
+`largest_component`, its `isolated` nodes and its `dangling` edges (an end no store of the atlas holds: with
+`--project`, an edge to another project's store counts there). The shape `lattice` is reserved for an order checked
+as one (`wi-brain-fca-lattice`): never measured here.
+
+**Freshness and its reason.** Never « unknown » without a reason: an unknown state says why (not in git, a pinned
+copy, a commit this checkout lacks), so that « no stale graph » is never read where nothing was measured. A generated
+layer is as last regenerated; its sources are not compared (a source changed in a way that changes none of its nodes
+leaves the layer's files as they are, and a comparison would call it stale for good).
+
+### The relations between graphs
+
+`relations`: `{type, from, to, via, count}`, each between two entries' ids:
+
+- `joins` a project's store and its overlay (`via` « overlays: read with the store »);
+- `joins` a store's code layer and each code index `brain code-map` reads (`via` « brain code-map »);
+- `joins` a store and another store whose nodes its edges name (`via` « cross-store edges », `count` the edges).
+
+The vocabulary also holds `derives`, `imports`, `exports`, `projects` and `realises`, produced by the entries that
+ship them (below).
+
+### The atlas's keys (`atlas` 1)
+
+A public contract, `graphs-atlas` in the contract registry (`brain.atlas.KEYS`): the `brain graphs --json` document
+(`v` 1) unchanged, plus `atlas` (1), `relations` and each project's `graphs`. Keys are only added; a change of a
+key's meaning, or of a vocabulary's word, is `atlas` 2. A reader shows a kind, typology, role, speciality, backend,
+shape, state or relation it does not know as it is, and never refuses it; each vocabulary is closed with `other`.
+
+```text
+{v: 1, atlas: 1, scope, projects: [{...v 1's keys..., graphs: [
+   {id, project, name, kind: store|overlay|code-index|docgraph, typology, role, speciality: [..], family, criticality,
+    backend, tool, browsable, viewer_url, source, freshness: {state: current|stale|missing|unreadable|unknown, reason, commit, day},
+    writer: [..], readers: [..], regenerate, nodes, edges,
+    layers: [{id, name, catalogue, typology, role, speciality, mode, nodes, edges, freshness}],
+    topology: {edge_types: {type: {count, shape: chain|forest|dag|general, bipartite, acyclic, depth,
+                                   from: {type: n}, to: {type: n}}},
+               components, largest_component, isolated, dangling} | null}]}],
+ relations: [{type: joins|derives|imports|exports|projects|realises, from, to, via, count}]}
+```
+
 ## What it does not do yet
 
 - Search across the layers (`brain graphs search`), the cockpit's Graphs tab and the graph RAG (`brain context`) read
   this list; they are not built. Each one that ships adds itself to `read_by`.
 - A layer planned but not in the catalogue yet (a layer the owner's backlog plans) is not listed: the list says what
   the engine can add now.
+- The atlas lists the graphs of the registry. The graph adapters' imports and exports (`$BRAIN_HOME/adapters/<id>/`,
+  the relations `imports` and `exports`), the engine's derived views (the scope tree, the module map, the plan, the
+  forecast: `derives`), the projections to GitNexus (`projects`), the modules a project realises (`realises`) and
+  a peer's pinned graph and lens registries are entries and relations still to add.

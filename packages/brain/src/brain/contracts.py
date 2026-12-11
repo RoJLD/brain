@@ -259,6 +259,22 @@ def _leftovers_surface() -> dict:
             "kinds": list(leftovers.KINDS), "report": list(leftovers.REPORT_KEYS), "point": list(leftovers.POINT_KEYS)}
 
 
+def _atlas_v() -> int:
+    from . import atlas
+    return atlas.ATLAS
+
+
+def _atlas_surface() -> dict:
+    """What a reader of brain graphs --atlas --json keeps reading (brain.atlas): its keys by object and its closed
+    vocabularies, the layer files' included (research_graph.layers); a graph's own counts and names are its data."""
+    from research_graph import layers
+
+    from . import atlas
+    return {**{k: list(v) for k, v in atlas.KEYS.items()}, "prefix": atlas.PREFIX,
+            "typologies": list(layers.TYPOLOGIES), "roles": list(layers.ROLES),
+            "specialities": list(layers.SPECIALITIES)}
+
+
 def _lens_v() -> int:
     from . import lensgraph
     return lensgraph.V
@@ -312,6 +328,7 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("notes", "format", "a note's front matter"),
         _schema_contract("personas", "format", "personas.yaml"),
         _schema_contract("focus", "format", "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"),
+        _schema_contract("ack", "format", "<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl (brain.acks)"),
         _schema_contract("sample", "format", "brain sample's lines (--out FILE)"),
         _schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
                          "machines/<machine> (brain.msg/v1)"),
@@ -353,6 +370,8 @@ def _registry() -> tuple[Contract, ...]:
                  _lens_v, _lens_surface),
         Contract("log-fragment", "format", "a journal's or a decision log's fragment, notes/<log>/<id>.md (its front "
                  "matter's format)", _log_fragment_v, _log_fragment_surface),
+        Contract("graphs-atlas", "output", "brain graphs --atlas --json: the atlas's keys beside brain graphs --json "
+                 "v 1's (its atlas key)", _atlas_v, _atlas_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

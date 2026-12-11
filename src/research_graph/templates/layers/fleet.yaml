@@ -4,6 +4,9 @@ version: 1
 title: "The fleet: the machines a project runs on and their profiles"
 requires: [decisions]
 mode: written
+typology: property-multigraph
+role: source
+speciality: operations
 node_types:
   Host: "a machine of the fleet: a workstation, a server, a cluster"
   Profile: "a host's profile: what it runs and how"
