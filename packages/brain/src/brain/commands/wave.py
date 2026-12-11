@@ -85,8 +85,15 @@ USAGE = """\
                  predicted surface shares (brain collisions', weighted: a strong entry, what the item says it edits,
                  on one side at least; two weak ones, a spec or a module's files, are a possible conflict only), hot
                  files (READMEs, CHANGELOGs, formats.md, FEATURES.md, config.schema.json, changes/, and those the
-                 repos' last 100 commits add to most) counted apart, a lot over 8 items or a chain over 3 split at
-                 its most shared file, a broad item (over 30 files, a standing debt item) alone and last,
+                 repos' last 100 commits add to most) counted apart, only a code file joining two items (a log,
+                 graph YAML, a generated file or a doc counted with the hot files), a lot over the ceiling
+                 (config.json wave_plan.max_items 3 and max_points 4: S 1, M 2, L 4, XL 8) or a chain over 3
+                 split at its most shared file, each lot with its points and its brief's budget (400k up to
+                 2 points, 600k up to 4), the monolith candidates (a code file 4+ items edit) with a split
+                 item proposed, an item with no strong entry given its module's last 5 merged PRs' code
+                 files (possible conflicts only), a stale S item (over 14 days) carried with a lot that
+                 holds its surface, a starvation slot beside the quick-win slot
+                 (wave_plan.starvation_share, 0.1) for the oldest startable items, a broad item (over 30 files, a standing debt item) alone and last,
                  in rounds by their depends_on, the lots that unblock the most first, at most a round of: the smaller
                  of the app's working sessions (usage.guard.app_working, 5) and the guard's sessions cap, less the
                  master's; the machine's test-worker pool (usage.guard.test_workers, default the logical processors)

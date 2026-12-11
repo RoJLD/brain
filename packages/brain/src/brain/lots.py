@@ -16,16 +16,27 @@ ends with ``/`` and the other's name (``cli.py`` meets ``packages/brain/src/brai
 mostly by additions: the registries every command adds a line to). They never put two items in one lot; the plan lists
 who shares them in the lots' order, to add and never rewrite, and to merge origin/main before the push.
 
-**The lots.** Items that meet on a file that is not hot, a strong entry on one side at least, go into one lot
-(transitively: a lot is a connected group), run in sequence by one session, in the order of their ``depends_on``
-edges, then priority; two weak entries that meet are listed as possible conflicts and join nothing. A lot over
-:data:`LOT_CAP` items, or whose longest ``depends_on`` chain is over :data:`CHAIN_CAP`, is split: the links through its
-most shared file are cut first (as edge betweenness would), until it fits or nothing links it; each cut file becomes a
-merge-order note. A broad item (a surface over :data:`BROAD_FILES` files, or a repo's standing debt item:
-``props.audit_repo`` or ``props.standing``) joins no lot: a lot of its own, in the last round when nothing waits on
-it. An item with no known surface is a lot of its own, said unchecked. A lot that holds a prerequisite of another
-comes in an earlier round; lots that depend on each other both ways are merged. Within a round, the lots that unblock
-the most items come first.
+**The lots** (convergence: wi-brain-wave-plan-convergence, spec-brain-lot-convergence §3, the owner's LC-3). Items
+that meet on a **code** file that is not hot, a strong entry on one side at least, go into one lot (transitively: a
+lot is a connected group), one session and one PR, run in the order of their ``depends_on`` edges, then priority; a
+strong entry that is no code (brain.lotpolicy.is_code: a log, graph YAML, a generated file, a registry, a doc) counts
+with the hot files and joins nothing; two weak entries that meet are listed as possible conflicts and join nothing.
+A lot over the **convergence ceiling** (brain.lotpolicy: config.json ``wave_plan.max_items`` and ``max_points``, 3
+items and 4 size points by default; two L items never converge), or whose longest ``depends_on`` chain is over
+:data:`CHAIN_CAP`, is split: the links through its most shared file are cut first (as edge betweenness would), until
+it fits or nothing links it; each cut file becomes a merge-order note. The lots a cut parted still share
+that code file and may run in one round: an accepted, visible collision (« Lots split », merged in the
+lots' order), not an ordering edge, which would turn a cluster of 20 items into 20 rounds; its cure is
+the split item of a monolith candidate. A lot's points give its brief's budget. A code
+file 4 items or more say they edit is a **monolith candidate**: the plan proposes a split item, the module cut along
+its features. An item with no strong entry gets the code files its module's last merged PRs touched (the surface by
+module history, read from the project's repos): they make possible conflicts, never a lot. **Carry-with** (LC-4,
+:func:`carry_with`): a startable item of size S older than :data:`CARRY_DAYS` days, outside the wave, whose strong
+code entries lie inside a lot's strong ones is carried with that lot, within the ceiling. A broad item (a surface
+over :data:`BROAD_FILES` files, or a repo's standing debt item: ``props.audit_repo`` or ``props.standing``) joins no
+lot: a lot of its own, in the last round when nothing waits on it. An item with no known surface is a lot of its own,
+said unchecked. A lot that holds a prerequisite of another comes in an earlier round; lots that depend on each other
+both ways are merged. Within a round, the lots that unblock the most items come first.
 
 **The size** (wi-brain-wave-plan-app-caps; spec-brain-parallel-lots G8, the owner's PL-3). A round holds at most the
 lots that may run at once: the smaller of the desktop app's working sessions (config.json ``usage.guard.app_working``,
@@ -46,28 +57,34 @@ and refuses nothing; ``brain next`` shows the current wave's plan in short.
 
 **The quick-win slot.** The plan's head says the wave's quick-win slot (brain.waves.quickwin_slot,
 wi-brain-wave-quickwin-slot): about a fifth of its places kept for items of size S with a high value, what fills it
-and, while a place is free, the startable quick wins outside the wave that would.
+and, while a place is free, the startable quick wins outside the wave that would. Beside it, **the starvation slot**
+(brain.lotpolicy.starvation_slot, wi-brain-starvation-slot, LC-4): config.json ``wave_plan.starvation_share`` of its
+places (0.1 by default, 0 none) kept for the oldest startable items (over :data:`CARRY_DAYS` days), what fills it and
+the candidates outside the wave that would.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import closemerged, collisions, governor, planclaims, quota, resume, wavegate, waves
+from . import closemerged, collisions, governor, lotpolicy, planclaims, quota, resume, wavegate, waveretro, waves
+from .lotpolicy import (CARRY_DAYS, POINTS, Ceiling, Params, budget_of, is_code, module_history, params_of,
+                        points_of, split_command, starvation_line, starvation_slot)
 
 HOT = ("README.md", "CHANGELOG.md", "FEATURES.md", "formats.md", "config.schema.json", "changes/")
 HISTORY_PRS = 100     # the last first-parent commits of each repo's default branch read for hot files
 HISTORY_SHARE = 0.10  # a file touched by this share of them or more ...
 HISTORY_MIN = 5       # ... and by this many at least ...
 ADDITIVE = 0.5        # ... with this many lines deleted at most per line added: hot by history
-LOT_CAP = 8           # a lot over this many items is split
+LOT_CAP = 8           # brain wave propose's joins: the most items one session runs in turn (lots that share no file)
 CHAIN_CAP = 3         # a lot whose longest depends_on chain is over this many items is split
 BROAD_FILES = 30      # an item with more strong entries than this is broad: a lot of its own, last
 AT_ONCE = 3   # the PRs one machine verifies at once when there is no test-worker pool (usage.guard.test_workers 0)
 LOT_WORKERS = 4   # the test workers one lot's suite uses (-n 4: spec-brain-parallel-lots), over the machine's pool
+DEFAULT_CEILING = Ceiling()   # the engine's ceiling, when no config.json wave_plan is read
 PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
@@ -86,10 +103,18 @@ class Unit:
     merged: list[str] = field(default_factory=list)      # its merged PRs, when --include-merged keeps it
     strong: list[str] = field(default_factory=list)      # the entries of ``files`` that say what it edits
     broad: bool = False                                  # a lot of its own, last (BROAD_FILES, a standing debt item)
+    size: str = ""                                       # props.size ('' unsized: counts as M)
+    created: str = ""                                    # props.created's day, '' when none
+    module: str = ""                                     # props.module
+    history: list[str] = field(default_factory=list)     # the files its module's last merged PRs touched (weak)
 
     @property
     def known(self) -> bool:
         return bool(self.files or self.hot)
+
+    @property
+    def points(self) -> int:
+        return points_of(self.size)
 
 
 @dataclass
@@ -103,6 +128,14 @@ class Lot:
     round: int = 0
     broad: bool = False
     waits: str = ""    # why it does not start with the first lots: its prerequisites' lots, or the cap that binds
+    points: int = 0    # its items' size points, the carried ones included (:data:`POINTS`)
+    budget: str = ""   # the context budget its brief starts under, from its points (:func:`budget_of`)
+    carried: list[str] = field(default_factory=list)   # stale S items carried with it (:func:`carry_with`, LC-4)
+
+    def weigh(self, units: dict[str, "Unit"], extra: int = 0) -> None:
+        """Its points (its items' and ``extra`` more: the carried ones') and its budget."""
+        self.points = sum(units[i].points for i in self.items) + extra
+        self.budget = budget_of(self.points)
 
 
 @dataclass
@@ -122,9 +155,18 @@ class WavePlan:
     history: dict = field(default_factory=dict)          # hot by history (:func:`history_hot`)
     claims: dict = field(default_factory=dict)           # the claims read (brain.planclaims.View.as_dict)
     claim_lines: list[str] = field(default_factory=list)  # what the plan says of them (none when claims are off)
+    params: Params = field(default_factory=Params)       # config.json wave_plan read (the ceiling, the slot's share)
+    starvation: dict = field(default_factory=dict)       # the wave's starvation slot (:func:`starvation_slot`)
+    carried: dict = field(default_factory=dict)          # carried with a lot: item -> {lot, age, move}
+    monoliths: list[dict] = field(default_factory=list)  # code files 4+ items collide on (:func:`monoliths_of`)
+    modules: dict = field(default_factory=dict)          # the modules' merged PRs read (:func:`module_history`)
 
     def as_dict(self) -> dict:
         return {"wave": self.wave, "id": self.wid, "caps": self.caps, "slot": self.slot, "merged": self.merged,
+                "ceiling": {"items": self.params.ceiling.items, "points": self.params.ceiling.points},
+                "starvation": self.starvation, "carried": self.carried, "monoliths": self.monoliths,
+                "module_history": self.modules,
+                "config_errors": list(self.params.errors),
                 "claims": self.claims,
                 "rounds": [[asdict(self.lots[n - 1]) for n in r] for r in self.rounds],
                 "conflicts": self.conflicts, "possible": self.possible, "cuts": self.cuts,
@@ -201,17 +243,17 @@ def meet(a: str, b: str) -> bool:
 
 
 def shared(a: Unit, b: Unit) -> list[str]:
-    """The files two items both touch, hot ones aside, a strong entry on one side at least: the reason they share a
-    lot; the longer spelling of each."""
-    sa, sb = set(a.strong), set(b.strong)
-    return sorted({max(x, y, key=len) for x in a.files for y in b.files if meet(x, y) and (x in sa or y in sb)})
+    """The files two items both touch, hot ones aside, a strong entry on one side at least and the other side no
+    guess from its module's history: the reason they share a lot; the longer spelling of each."""
+    sa, sb, ha, hb = set(a.strong), set(b.strong), set(a.history), set(b.history)
+    return sorted({max(x, y, key=len) for x in a.files for y in b.files
+                   if meet(x, y) and ((x in sa and y not in hb) or (y in sb and x not in ha))})
 
 
 def possible(a: Unit, b: Unit) -> list[str]:
-    """The files two items meet on through weak entries alone: a possible conflict, listed, never a lot."""
-    sa, sb = set(a.strong), set(b.strong)
-    return sorted({max(x, y, key=len) for x in a.files if x not in sa for y in b.files if y not in sb
-                   and meet(x, y)} - set(shared(a, b)))
+    """The files two items meet on otherwise: through weak entries alone, or a module-history guess on one side; a
+    possible conflict, listed, never a lot."""
+    return sorted({max(x, y, key=len) for x in a.files for y in b.files if meet(x, y)} - set(shared(a, b)))
 
 
 def _rank(u: Unit) -> tuple:
@@ -219,32 +261,52 @@ def _rank(u: Unit) -> tuple:
 
 
 def _unit(plan: waves.Plan, st: resume.Store, nid: str, extra_hot: tuple[str, ...], history: tuple[str, ...] = (),
-          code: dict | None = None) -> Unit:
+          code: dict | None = None, modules: dict | None = None) -> Unit:
     """One item with its weighted surface (a CodeRef as ``repo:path``, a name as it is), split into files (its strong
-    ones said) and hot files; broad when it is over :data:`BROAD_FILES` files or a standing debt item."""
+    ones said) and hot files, every strong entry that is no code (:func:`is_code`) counted with the hot ones (a weak
+    one stays: it only ever meets another weak one, a possible conflict); broad when it is over :data:`BROAD_FILES`
+    files or a standing debt item. With no strong entry at all, the code files its module's last merged PRs touched
+    (``modules``: brain.lotpolicy.module_history's) join its files as weak entries (``history``, :func:`_guessed`)."""
     node = st.nodes.get(nid) or plan.nodes.get(nid) or {"id": nid}
     strong, weak = collisions.weighted(node, st, code=code)
-    entries = sorted(set(strong) | set(weak))
-    hot = [e for e in entries if _hot_by(e, extra_hot, history)]
-    props = node.get("props") or {}
-    priority = str(props.get("priority") or "")
+    entries, hot, files, sure = _sorted_surface(strong, weak, extra_hot, history)
+    props = waves._props(node)
+    text = {k: str(props.get(k) or "") for k in ("priority", "module", "size", "cost_estimate")}
+    added = [] if strong else _guessed((modules or {}).get(text["module"]) or {}, entries, extra_hot, history)
+    return Unit(nid, str(node.get("title") or ""), plan.status(nid), text["priority"], sorted(files + added), hot,
+                usd=wavegate.estimate_usd(text["cost_estimate"]), strong=sure,
+                broad=standing(props) or len(sure) > BROAD_FILES, size=text["size"],
+                created=waveretro._day(props.get("created")), module=text["module"], history=added)
+
+
+def _sorted_surface(strong, weak, extra_hot: tuple[str, ...], history: tuple[str, ...]) -> tuple[list, ...]:
+    """(entries, hot, files, sure) of a weighted surface: the hot ones (by name, by history, and every strong entry
+    that is no code), the files left, the strong ones among them."""
+    strong = set(strong)
+    entries = sorted(strong | set(weak))
+    hot = [e for e in entries if _hot_by(e, extra_hot, history) or (e in strong and not is_code(e))]
     files = [e for e in entries if e not in hot]
-    sure = [e for e in files if e in set(strong)]
-    return Unit(nid, str(node.get("title") or ""), plan.status(nid), priority, files, hot,
-                usd=wavegate.estimate_usd(str(props.get("cost_estimate") or "")),
-                strong=sure, broad=standing(props) or len(sure) > BROAD_FILES)
+    return entries, hot, files, [e for e in files if e in strong]
+
+
+def _guessed(row: dict, entries: list[str], extra_hot: tuple[str, ...], history: tuple[str, ...]) -> list[str]:
+    """A module's history row's code files (brain.lotpolicy.module_history), the hot ones and those the item names
+    already left out."""
+    return [f for f in row.get("files") or []
+            if is_code(f) and not _hot_by(f, extra_hot, history) and not any(meet(f, e) for e in entries)]
 
 
 standing = closemerged.standing   # a repo's standing debt item: one test, the lots' and the merged overlay's
 
 
 def units_of(plan: waves.Plan, st: resume.Store, wid: str, extra_hot: tuple[str, ...] = (),
-             history: tuple[str, ...] = ()) -> dict[str, Unit]:
+             history: tuple[str, ...] = (), modules: dict | None = None) -> dict[str, Unit]:
     """The wave's open items, each with its surface split into files and hot files (``history``: the paths hot by
-    history), and its open prerequisites; an item another worker holds (brain.planclaims) is in no lot: it counts as
-    an open prerequisite outside the lots."""
+    history; ``modules``: the files each module's last merged PRs touched, :func:`module_history`'s ``modules``), and
+    its open prerequisites; an item another worker holds (brain.planclaims) is in no lot: it counts as an open
+    prerequisite outside the lots."""
     code = collisions.coderefs(st)
-    out = {i: _unit(plan, st, i, extra_hot, history, code) for i in plan.items_of(wid)
+    out = {i: _unit(plan, st, i, extra_hot, history, code, modules) for i in plan.items_of(wid)
            if plan.status(i) in waves.OPEN and not plan.held(i)}
     for i, u in out.items():
         u.claimed = sorted(d for d in plan.blockers(i) if plan.held(d))
@@ -348,11 +410,12 @@ class Cut:
     conflicts: list[dict]
     possible: list[dict]
     cuts: list[dict]
+    monoliths: list[dict] = field(default_factory=list)
 
 
-def lots_of(units: dict[str, Unit]) -> tuple[list[Lot], list[dict]]:
-    """The lots (unnumbered rounds) and the predicted conflicts (:func:`cut`'s)."""
-    c = cut(units)
+def lots_of(units: dict[str, Unit], ceiling: Ceiling = DEFAULT_CEILING) -> tuple[list[Lot], list[dict]]:
+    """The lots (unnumbered rounds) and the predicted conflicts (:func:`cut`'s, under ``ceiling``)."""
+    c = cut(units, ceiling)
     return c.lots, c.conflicts
 
 
@@ -378,14 +441,16 @@ def _components(ids: list[str], links: dict[tuple[str, str], list[str]]) -> list
 
 
 def _split_lot(ids: list[str], links: dict[tuple[str, str], list[str]], units: dict[str, Unit],
-           cuts: list[dict]) -> list[list[str]]:
-    """``ids`` (one component) in components that fit :data:`LOT_CAP` and :data:`CHAIN_CAP`: while one does not, the
-    links through its most shared file are cut (the file noted in ``cuts`` with the items that touch it)."""
+               cuts: list[dict], ceiling: Ceiling = DEFAULT_CEILING) -> list[list[str]]:
+    """``ids`` (one component) in components that fit the convergence ``ceiling`` (its items and size points, LC-3)
+    and :data:`CHAIN_CAP`: while one does not, the links through its most shared file are cut (the file noted in
+    ``cuts`` with the items that touch it). Two L items never fit 4 points: they never converge."""
     out, todo = [], [ids]
     while todo:
         comp = todo.pop()
         inner = _inner(links, comp)
-        if not inner or (len(comp) <= LOT_CAP and chain(comp, units) <= CHAIN_CAP):
+        if not inner or (ceiling.fits(len(comp), sum(units[i].points for i in comp))
+                         and chain(comp, units) <= CHAIN_CAP):
             out.append(comp)
             continue
         top = _most_shared(inner)
@@ -411,13 +476,15 @@ def _most_shared(inner: dict[tuple[str, str], list[str]]) -> str:
     return min(count, key=lambda f: (-count[f], f))
 
 
-def cut(units: dict[str, Unit]) -> Cut:
-    """The lots: the items linked by a shared file (:func:`shared`) in connected groups, a broad item alone, each
-    group over the caps split (:func:`_split_lot`), the groups that depend on each other both ways merged."""
+def cut(units: dict[str, Unit], ceiling: Ceiling = DEFAULT_CEILING) -> Cut:
+    """The lots: the items linked by a shared code file (:func:`shared`) in connected groups, a broad item alone,
+    each group over the convergence ``ceiling`` or :data:`CHAIN_CAP` split (:func:`_split_lot`), the groups that
+    depend on each other both ways merged; and the monolith candidates (:func:`monoliths_of`)."""
     ids = sorted(units)
     links, maybe = _pairs(units)
+    mono = lotpolicy.monoliths_of(_said(links, units))
     cuts: list[dict] = []
-    groups = [g for comp in _components(ids, links) for g in _split_lot(comp, links, units, cuts)]
+    groups = [g for comp in _components(ids, links) for g in _split_lot(comp, links, units, cuts, ceiling)]
     u = _Union(ids)
     for g in groups:
         for i in g[1:]:
@@ -426,7 +493,21 @@ def cut(units: dict[str, Unit]) -> Cut:
         u.join(a, b)
     lots = [_lot(ids_, units) for ids_ in u.groups().values()]
     conflicts = [{"items": list(k), "files": v} for k, v in sorted(links.items()) if v]
-    return Cut(lots, conflicts, maybe, cuts)
+    return Cut(lots, conflicts, maybe, cuts, mono)
+
+
+def _said(links: dict[tuple[str, str], list[str]], units: dict[str, Unit]) -> dict[str, set[str]]:
+    """Each file of a link -> the items of its links whose strong entries name it (a monolith's count), one key a
+    file: a spelling that meets a longer one (``cli.py``, ``brain/cli.py``) counts under the longest it meets."""
+    by: dict[str, set[str]] = {}
+    for pair, files in links.items():
+        for f in files:
+            by.setdefault(f, set()).update(i for i in pair if any(meet(f, e) for e in units[i].strong))
+    out: dict[str, set[str]] = {}
+    for f in sorted(by, key=lambda x: (-len(x), x)):
+        key = next((k for k in out if meet(f, k)), f)
+        out.setdefault(key, set()).update(by[f])
+    return out
 
 
 def _pairs(units: dict[str, Unit]) -> tuple[dict[tuple[str, str], list[str]], list[dict]]:
@@ -453,9 +534,11 @@ def _lot(ids: list[str], units: dict[str, Unit]) -> Lot:
     """A lot of ``ids`` (unnumbered): its items in their order, its files, its hot files, what it unblocks."""
     order = _order(ids, units)
     unblocks = sum(1 for o in units.values() if o.id not in ids and set(o.after) & set(ids))
-    return Lot(0, order, sorted({f for i in order for f in units[i].files}),
-               sorted({f for i in order for f in units[i].hot}), unblocks, all(units[i].known for i in order),
-               broad=all(units[i].broad for i in order))
+    lot = Lot(0, order, sorted({f for i in order for f in units[i].files}),
+              sorted({f for i in order for f in units[i].hot}), unblocks, all(units[i].known for i in order),
+              broad=all(units[i].broad for i in order))
+    lot.weigh(units)
+    return lot
 
 
 def rounds_of(lots: list[Lot], units: dict[str, Unit], at_once: int) -> list[list[Lot]]:
@@ -628,32 +711,89 @@ def as_done(pl: waves.Plan, ids) -> waves.Plan:
 def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_once: int | None = None,
          hot: tuple[str, ...] = (), repos: list[tuple[str, Path]] | None = None,
          include_merged: bool = False, merged: tuple[dict, dict] | None = None,
-         read_merged: bool = True, workers: int | None = None, claims=None) -> WavePlan:
+         read_merged: bool = True, workers: int | None = None, claims=None, today: date | None = None,
+         settings: Params | None = None) -> WavePlan:
     """The plan of ``wave`` (its release or id; default the current wave, brain next's) in ``store``. With ``repos``
     ((name, checkout)), the items their merged PRs deliver and not closed yet count as done (:func:`merged_of`; or
     ``merged``, that pair already read; none read when ``read_merged`` is false), unless ``include_merged`` keeps them
-    in the lots, said merged; and the files hot by their history count hot (:func:`history_hot`). ``claims``
-    (brain.planclaims.View): the items another worker holds are in no lot, listed apart.
+    in the lots, said merged; the files hot by their history count hot (:func:`history_hot`); and an item with no
+    strong entry gets the files its module's last merged PRs touched (:func:`module_history`). ``claims``
+    (brain.planclaims.View): the items another worker holds are in no lot, listed apart. ``settings``: config.json
+    ``wave_plan`` (default read from ``root``, :func:`params_of`): the convergence ceiling and the starvation slot's
+    share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot).
     :class:`ValueError` when the store holds no such wave."""
     pl = planclaims.mark(waves.load(store, root), claims)
     wid = _wave_id(pl, wave, store)
+    prm = settings if settings is not None else params_of(root)
+    day = today or datetime.now(timezone.utc).date()
     if merged is None and repos and read_merged:
         merged = merged_of(pl, wid, repos)
     pl, said = _overlaid(pl, merged, include_merged)
     history = history_hot(repos) if repos else {}
-    units = units_of(pl, resume.Store.load(store), wid, tuple(hot), tuple((history.get("files") or {})))
+    st = resume.Store.load(store)
+    mods = module_history(repos, st.nodes) if repos else {}
+    hot_hist = tuple((history.get("files") or {}))
+    units = units_of(pl, st, wid, tuple(hot), hot_hist, mods.get("modules"))
     for i, u in units.items():
         u.merged = (said.get("items") or {}).get(i, [])
     caps = caps_in_force(root, project, at_once, workers)
-    c = cut(units)
+    c = cut(units, prm.ceiling)
     rounds = rounds_of(c.lots, units, caps["at_once"])
     if caps["max_streams"] is not None:
         streams_now(root, caps, rounds[0] if rounds else [], units)
     numbered = _numbered(rounds)
     waiting(numbered, units, caps)
-    return WavePlan(pl.label(wid), wid, units, numbered, [[lot.n for lot in g] for g in rounds], c.conflicts,
-                    _hot_shared(units, numbered), caps, waves.quickwin_slot(pl, wid), said, c.possible, c.cuts,
-                    _history_of(history, units), *_claims_of(pl, wid, claims))
+    slot = waves.quickwin_slot(pl, wid)
+    wp = WavePlan(pl.label(wid), wid, units, numbered, [[lot.n for lot in g] for g in rounds], c.conflicts,
+                  _hot_shared(units, numbered), caps, slot, said, c.possible, c.cuts,
+                  _history_of(history, units), *_claims_of(pl, wid, claims), params=prm, modules=mods)
+    _policy(wp, pl, st, c, (tuple(hot), hot_hist), day, project)
+    return wp
+
+
+def _policy(wp: WavePlan, pl: waves.Plan, st: resume.Store, c: Cut, hot: tuple, day: date, project: str) -> None:
+    """The plan's policy parts (brain.lotpolicy): carry-with, then the quick-win slot without the items carried, the
+    starvation slot without either's (no item proposed twice), the monolith candidates with their split items."""
+    wp.carried = carry_with(pl, st, wp.wid, wp.lots, wp.units, wp.params.ceiling, *hot, day)
+    if wp.carried:
+        wp.slot = waves.quickwin_slot(pl, wp.wid, exclude=set(wp.carried))
+    wp.starvation = starvation_slot(pl, wp.wid, wp.params.starvation, day,
+                                    exclude={*wp.carried, *wp.slot.get("candidates", ())})
+    wp.monoliths = [{**m, "split": split_command(project, m["file"])} for m in c.monoliths]
+
+
+def carry_with(pl: waves.Plan, st: resume.Store, wid: str, lots: list[Lot], units: dict[str, Unit],
+               ceiling: Ceiling, extra_hot: tuple[str, ...] = (), history: tuple[str, ...] = (),
+               today: date | None = None, days: int = CARRY_DAYS) -> dict[str, dict]:
+    """Carry-with (LC-4; spec-brain-lot-convergence §5): a startable item of size S older than ``days`` days
+    (props.created), outside the wave (in no wave or a later one: brain.lotpolicy.stale_pool), whose strong code
+    entries all lie inside a lot's strong ones (what its items say they edit; a weak entry, a module's CodeRef or its
+    history, is no evidence) joins that lot's ``carried``, the first lot in the plan's order it fits under the
+    ``ceiling`` (its items, the carried ones included, and their points); a broad or unchecked lot carries nothing, an
+    item with no strong entry is never carried. {item: {lot, age, move}}: the lot's brief lists it « carried with »,
+    ``move`` the command that puts it in the wave."""
+    day = today or datetime.now(timezone.utc).date()
+    pool = lotpolicy.stale_pool(pl, wid, day, set(units), days, size="S")
+    out: dict[str, dict] = {}
+    code = collisions.coderefs(st) if pool else {}
+    for nid, age in pool:
+        u = _unit(pl, st, nid, extra_hot, history, code)
+        lot = next((lot for lot in lots if _carries(lot, u, units, ceiling)), None) if u.strong and not u.broad \
+            else None
+        if lot is not None:
+            lot.carried.append(nid)
+            lot.weigh(units, extra=POINTS["S"] * len(lot.carried))
+            out[nid] = {"lot": lot.n, "age": age, "move": waves.move_command(pl, nid, wid)}
+    return out
+
+
+def _carries(lot: Lot, u: Unit, units: dict[str, Unit], ceiling: Ceiling) -> bool:
+    """Whether ``lot`` may carry ``u``: checked, not broad, room under the ceiling, and every strong entry of ``u``
+    inside its items' strong ones."""
+    sure = [f for i in lot.items for f in units[i].strong]
+    return (not lot.broad and lot.checked and bool(sure)
+            and ceiling.fits(len(lot.items) + len(lot.carried) + 1, lot.points + u.points)
+            and all(any(meet(e, f) for f in sure) for e in u.strong))
 
 
 def _claims_of(pl: waves.Plan, wid: str, view) -> tuple[dict, list[str]]:
@@ -763,6 +903,8 @@ def _item(u: Unit) -> str:
         notes.append(f"waits on {', '.join(u.outside)} outside the wave")
     if u.claimed:
         notes.append(f"waits on {', '.join(u.claimed)}, claimed by another worker")
+    if u.history:
+        notes.append(f"surface from {u.module}'s last merged PRs")
     return u.id + (f" [{', '.join(notes)}]" if notes else "")
 
 
@@ -771,16 +913,24 @@ def _files(files: list[str], n: int = 6) -> str:
 
 
 def _lot_lines(wp: WavePlan, lot: Lot) -> list[str]:
-    """A lot's two lines: its items in their order, then its files."""
+    """A lot's lines: its items in their order, with its size points and its brief's budget; its files; the items
+    carried with it."""
     if not lot.checked:
         what = "unchecked: no known surface"
     else:
         what = f"files: {_files(lot.files)}" if lot.files else "no file but hot ones"
     extra = f"; hot: {_files(lot.hot)}" if lot.hot else ""
-    unb = f", unblocks {lot.unblocks}" if lot.unblocks else ""
+    unb = f", {lot.points} point(s), budget {lot.budget}" if lot.points else ""
+    over = not lot.broad and not wp.params.ceiling.fits(len(lot.items) + len(lot.carried), lot.points)
+    unb += ", over the ceiling" if over else ""
+    unb += f", unblocks {lot.unblocks}" if lot.unblocks else ""
     unb += ", broad: alone" if lot.broad else ""
-    return [f"  Lot {lot.n} ({len(lot.items)} item(s){unb}): " + " -> ".join(_item(wp.units[i]) for i in lot.items),
-            f"    {what}{extra}"]
+    out = [f"  Lot {lot.n} ({len(lot.items)} item(s){unb}): " + " -> ".join(_item(wp.units[i]) for i in lot.items),
+           f"    {what}{extra}"]
+    if lot.carried:
+        out.append("    carried with (S, over " + f"{CARRY_DAYS} days, its surface inside the lot's): " + ", ".join(
+            f"{i} ({wp.carried[i]['age']} d; {wp.carried[i]['move']})" for i in lot.carried))
+    return out
 
 
 def merged_lines(wp: WavePlan) -> list[str]:
@@ -839,8 +989,13 @@ def close_advice(release: str, kept: dict) -> str:
 
 def render(wp: WavePlan) -> list[str]:
     c = wp.caps
+    ce = wp.params.ceiling
     lines = [f"Wave {wp.wave} ({wp.wid}): {len(wp.units)} open item(s) in {len(wp.lots)} lot(s) over "
-             f"{len(wp.rounds)} round(s) (zero token; brain wave plan)", *_caps_lines(c)]
+             f"{len(wp.rounds)} round(s) (zero token; brain wave plan)",
+             f"Convergence: items share a lot on a code file, at most {ce.items} item(s) and {ce.points} size "
+             f"point(s) a lot (S 1, M 2, L 4; config.json wave_plan.max_items, max_points); a lot's budget from its "
+             "points: 400k up to 2, 600k up to 4", *_caps_lines(c)]
+    lines += [f"config.json {e}" for e in wp.params.errors]
     if c.get("streams"):
         lines.append(f"Streams that fit now: {c['streams']['line']}")
     return _render_tail(wp, lines)
@@ -873,6 +1028,9 @@ def _render_tail(wp: WavePlan, lines: list[str]) -> list[str]:
     line = waves.slot_line(wp.slot, wp.wid)
     if line:
         lines.append(line[:1].upper() + line[1:])
+    line = starvation_line(wp.starvation)
+    if line:
+        lines.append(line)
     for r, group in enumerate(wp.rounds, 1):
         lines.append(f"Round {r} ({len(group)} lot(s)):")
         for n in group:
@@ -884,7 +1042,8 @@ def _render_tail(wp: WavePlan, lines: list[str]) -> list[str]:
     lines += _list(f"Possible conflicts ({len(wp.possible)}), weak entries alone (a spec, a broad feature, a module, "
                    "context props; or a broad item): no lot joined", [
                        f"  {' + '.join(x['items'])}: {_files(x['files'], 3)}" for x in wp.possible])
-    lines += _cut_lines(wp) + _hot_lines(wp)
+    lines += _cut_lines(wp) + lotpolicy.monolith_lines(wp.monoliths) + _hot_lines(wp)
+    lines += lotpolicy.module_lines(wp.units, wp.modules)
     unknown = sorted(u.id for u in wp.units.values() if not u.known)
     lines.append(f"No known surface ({len(unknown)}): each a lot of its own, unchecked (a feature's CodeRef, a "
                  f"module or a file named in its title or props gives one; wi-brain-touched-surface)")
@@ -897,8 +1056,9 @@ def _cut_lines(wp: WavePlan) -> list[str]:
     if not wp.cuts:
         return []
     of = {i: lot.n for lot in wp.lots for i in lot.items}
-    return [f"Lots split ({len(wp.cuts)} file(s) cut, over {LOT_CAP} items or a chain over {CHAIN_CAP}): merge in "
-            "the lots' order, origin/main merged before each push"] + [
+    ce = wp.params.ceiling
+    return [f"Lots split ({len(wp.cuts)} file(s) cut, over the ceiling of {ce.items} item(s) and {ce.points} "
+            f"point(s) or a chain over {CHAIN_CAP}): merge in the lots' order, origin/main merged before each push"] + [
         f"  {x['file']}: " + ", ".join(f"{i} (lot {of[i]})" for i in sorted(x["items"], key=lambda i: (of[i], i)))
         for x in wp.cuts]
 

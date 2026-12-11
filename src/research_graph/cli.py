@@ -473,7 +473,7 @@ def _layers(args) -> int:
 
 def _layers_list(args, have) -> int:
     rows = [{"layer": la.name, "version": la.version, "mode": la.mode, "requires": list(la.requires),
-             "types": list(la.node_types), "title": la.title,
+             "types": list(la.node_types), "title": la.title, **la.atlas(),
              **({"in_store": la.name in have["present"]} if have else {})} for la in layers.catalogue().values()]
     if args.json:
         _print_json({"layers": rows, "store": have})
@@ -487,11 +487,19 @@ def _layers_list(args, have) -> int:
     return 0
 
 
-def _layer_lines(la) -> list[str]:
-    """``layers show``: one layer, said."""
+def _layer_head(la) -> list[str]:
+    """``layers show``'s first lines: the layer, what it requires, what it says of itself for the atlas, its
+    generator."""
     out = [f"{la.name} v{la.version} ({la.mode}): {la.title}"]
     out += [f"requires: {', '.join(la.requires)}"] if la.requires else []
-    out += [f"generator: {la.data['generator']}"] if la.data.get("generator") else []
+    said = [f"{key} {value}" for key, value in la.atlas().items() if value]
+    out += [f"atlas: {', '.join(said)}"] if said else []
+    return out + ([f"generator: {la.data['generator']}"] if la.data.get("generator") else [])
+
+
+def _layer_lines(la) -> list[str]:
+    """``layers show``: one layer, said."""
+    out = _layer_head(la)
     out += [f"  {t}: {why}" + (f" [{', '.join(la.status_by_type[t])}]" if t in la.status_by_type else "")
             for t, why in la.node_types.items()]
     out += [f"  -{et}-> " + ("; ".join(f"{layers.flow(p['from'])} -> {layers.flow(p['to'])}" for p in pairs)

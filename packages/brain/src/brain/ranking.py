@@ -1,7 +1,9 @@
 """The rank of the work frontier (wi-brain-prioritization), at zero token: the owner's priority first (a confirmed
 one before the same one proposed), then the owner's explicit order (``props.order``, lower first), then WSJF, value
 over effort, then the id. ``brain next`` lists each wave's items in this order, its quick wins first, and ``--explain``
-shows each score's parts; the cockpit's frontier sorts by it and shows the size, the value and the score.
+shows each score's parts; the cockpit's frontier sorts by it and shows the size, the value and the score. Given ages
+(``brain next``'s, brain.ageing), an open P2 or P3 item climbs by its age: a quarter of a band per full week beyond
+14 days, one band at most, and an aged P2 that reaches the P1s' band ranks after every P1 (``Ranker.key``).
 
 - **Value**, derived by default from the graph (COST-5's default score, ``SCORE``): a base, plus the value of the
   features the item delivers (``delivers`` edges to Feature nodes and their ``props.value``), plus a milestone it moves
@@ -37,7 +39,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 
-from . import sizing
+from . import ageing, sizing
 
 # COST-5's default score: value = base + the value of the features delivered + a milestone moved + 0.5 per open
 # item unblocked (brain forecast's tie-breaker too).
@@ -60,6 +62,8 @@ class Score:
     size: str = ""        # props.size, "" when none (the effort is DEFAULT_SIZE's)
     hours: float = 0.0
     score: float = 0.0
+    aged: float = 0.0     # the priority bands it climbs by its age (brain.ageing), 0 when it is not aged
+    age: dict = field(default_factory=dict)   # {days, born, source, priority, band} when aged
 
     @property
     def level(self) -> str:
@@ -75,16 +79,21 @@ class Score:
     def as_dict(self) -> dict:
         return {"value": self.value, "level": self.level, "parts": dict(self.parts), "override": self.override,
                 "size": self.size, "hours": self.hours, "score": self.score, "quick_win": self.quick_win,
-                "explain": self.explain()}
+                "aged": self.aged, "age": dict(self.age) or None, "explain": self.explain()}
 
     def explain(self) -> str:
-        """``score 12.5 = value 3.75 / 0.3 h (S)``, the value's parts or its override."""
+        """``score 12.5 = value 3.75 / 0.3 h (S)``, the value's parts or its override, then its ageing when it climbs
+        (``; aged 30 d (created 2026-11-11): P3 -> band 2.5``, brain.ageing)."""
         if self.override:
             why = f"{self.override}, the owner's (derived {_g(sum(self.parts.values()))})"
         else:
             why = " + ".join(f"{k} {_g(v)}" for k, v in self.parts.items() if v or k == "base")
         size = self.size or f"{DEFAULT_SIZE}?, no size"
-        return f"score {_g(self.score)} = value {_g(self.value)} ({why}) / {_g(self.hours)} h ({size})"
+        text = f"score {_g(self.score)} = value {_g(self.value)} ({why}) / {_g(self.hours)} h ({size})"
+        if self.aged:
+            a = self.age
+            text += f"; aged {a['days']} d ({a['source']} {a['born']}): {a['priority']} -> band {_g(a['band'])}"
+        return text
 
 
 def _g(x: float) -> str:
@@ -92,10 +101,12 @@ def _g(x: float) -> str:
 
 
 class Ranker:
-    """The scores of a store's open items, from its nodes ({id: node}) and edges (dicts with from, to, type)."""
+    """The scores of a store's open items, from its nodes ({id: node}) and edges (dicts with from, to, type);
+    ``ages`` (brain.ageing.Ages, brain next's): the P2 and P3 items climb by their age, none without it."""
 
-    def __init__(self, nodes: dict, edges) -> None:
+    def __init__(self, nodes: dict, edges, ages: ageing.Ages | None = None) -> None:
         self.nodes = nodes
+        self.ages = ages
         self.features: dict[str, set[str]] = {}
         self.moves: dict[str, set[str]] = {}
         waiting: dict[str, set[str]] = {}   # target -> the open items that wait on it (one count per item)
@@ -132,17 +143,44 @@ class Ranker:
         size = str(p.get("size") or "")
         size = size if size in sizing.SIZES else ""   # off the scale (brain check warns): DEFAULT_SIZE's effort
         hours = sizing.HOURS[size or DEFAULT_SIZE]
-        return Score(nid, round(value, 4), parts, override, size, hours, round(value / hours, 4))
+        aged, age = self._aged(nid, node)
+        return Score(nid, round(value, 4), parts, override, size, hours, round(value / hours, 4), aged, age)
 
-    def key(self, nid: str) -> tuple:
-        """The rank: priority (confirmed before proposed, none last), the owner's order, the score (highest first),
-        the id."""
+    def _aged(self, nid: str, node: dict) -> tuple[float, dict]:
+        """The bands an open P2 or P3 work item climbs by its age, and what it stands on (brain.ageing)."""
+        if self.ages is None or node.get("type") != "WorkItem" or node.get("status") not in OPEN:
+            return 0.0, {}
+        pri, _ = self.priority(nid)
+        if pri not in ageing.LEVELS:
+            return 0.0, {}
+        born, source = self.ages.of(nid, _props(node))
+        aged = ageing.bonus(born, self.ages.today)
+        if not aged:
+            return 0.0, {}
+        band = max(PRIORITY[pri] - aged, ageing.FLOOR)
+        return round(PRIORITY[pri] - band, 4), {"days": (self.ages.today - born).days, "born": born.isoformat(),
+                                                "source": source, "priority": pri, "band": band}
+
+    def priority(self, nid: str) -> tuple[str, bool]:
+        """An item's priority (P0 to P3, "" when it has none) and whether it is only proposed."""
         p = _props(self.nodes.get(nid) or {})
         pri, proposed = str(p.get("priority") or ""), False
         if pri not in PRIORITY:
             pri, proposed = str(p.get("priority_proposed") or "").rstrip("?"), True
+        return (pri, proposed) if pri in PRIORITY else ("", proposed)
+
+    def key(self, nid: str) -> tuple:
+        """The rank: priority (confirmed before proposed, none last; with ``ages``, an aged P2 or P3 one band higher
+        at most, after every item born in P1's band when it reaches it), the owner's order, the score (highest first),
+        the id."""
+        pri, proposed = self.priority(nid)
+        s = self.score(nid)
         order = order_of(self.nodes.get(nid) or {})
-        return PRIORITY.get(pri, 9), proposed, math.inf if order is None else order, -self.score(nid).score, nid
+        tail = (proposed, math.inf if order is None else order, -s.score, nid)
+        if self.ages is None:   # unaged (the planner's, the cockpit's): the key's shape of old
+            return (PRIORITY.get(pri, 9), *tail)
+        band = PRIORITY.get(pri, 9) - s.aged
+        return band, bool(s.aged) and band <= ageing.FLOOR, *tail   # an aged P2 never passes a fresh P1
 
     def ranked(self, ids) -> list[str]:
         return sorted(ids, key=self.key)

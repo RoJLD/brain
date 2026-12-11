@@ -4,6 +4,9 @@ version: 1
 title: "The rules in force: a section of a rules file, the decision behind it and what checks it"
 requires: [decisions]
 mode: written
+typology: property-multigraph
+role: source
+speciality: decisions
 node_types:
   Rule: "a rule in force: a section of a rules file (rules/global.md, a CLAUDE.md)"
 edge_types:

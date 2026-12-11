@@ -4,6 +4,9 @@ version: 1
 title: "The features: the product's capabilities, their status set from merged PRs, and the items that deliver them"
 requires: [work]
 mode: written
+typology: property-multigraph
+role: source
+speciality: development
 generator: "brain sync sets the statuses from merged PRs and FEATURES.md (brain.features)"
 node_types:
   Feature: "a capability of the product: have, partial, planned or no"

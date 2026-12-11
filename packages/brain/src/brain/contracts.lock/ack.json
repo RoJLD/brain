@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/ack.schema.json",
+ "v": 1,
+ "where": "<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl (brain.acks)"
+}

@@ -14,6 +14,9 @@ version: 1
 title: "The concepts: the ideas a system embodies, the mechanisms that realise them and the analogies between
   mechanisms, with their strength, mapping and limits"
 mode: written
+typology: property-multigraph
+role: source
+speciality: knowledge
 node_types:
   Concept: "a domain-neutral idea (recurrence, gating, continuous-time state, credit assignment...): props definition,
     domain (computation, dynamics, learning, biology, control...), formal (an equation, or none)"

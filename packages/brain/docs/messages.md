@@ -193,6 +193,46 @@ brain stream [status] [--fetch] [--json]
 brain stream beat [--item ID]
 ```
 
+## Acks between sessions (SendMessage)
+
+The messages above are the Brain's own. The sessions also write to each other through the app (SendMessage), whose
+result says at best « delivered » or « queued », and over a Remote Control bridge only « accepted by the server »:
+never « read ». `brain.acks` (wi-brain-msg-ack-watch) watches the ones that need to be read, at zero token.
+
+- **The convention.** A message that needs an ack carries `id: m-<sender>-<n>` (`m-coord-2215`: a token that starts
+  `m-` and holds a digit, at most 48 characters) and asks to « reply ack m-coord-2215 ». Its reader opens its next
+  message to the sender with `ack m-coord-2215` (`acks m-a, m-b` for several), before the work it asks for. Only
+  `id`/`msg` before a token asks; `ack` acks only where it opens the writer's own text or stands alone on one of its
+  first 10 lines (a list marker and markdown around it allowed), so « Reminder: ack m-x », « reply ack m-x » or « no
+  ack m-x yet » ack nothing, nor does an ack in a quoted line (`>`), a fenced block or another message's
+  `<cross-session-message>` element the text carries. An id a message both asks and acks is what its first occurrence makes it: « id: m-x … reply: ack m-x »
+  asks, « ack m-x (your id: m-x) » acks. Each send of an id to each recipient is watched on its own: one id sent to
+  two sessions waits for both acks, and an id reused by another session is never hidden; a reply quoting « id: m-x »
+  of a message sent to it asks nothing.
+- **The hooks.** The PostToolUse hook on SendMessage writes one `sent` line per message to
+  `<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`: the ids it asks, the acks it sends, its recipient, the app's delivery
+  (`delivered`, `queued`, `undelivered`; `accepted` over a bridge; `failed`; `unknown` without a result) and message
+  id, its length; the Stop hook writes one `ack-in` line per message from another session (the transcript's
+  `origin.kind` `peer`, else the `<cross-session-message>` elements of a record the app injected) that acks ids.
+  Never a message's text (`schemas/ack.schema.json`).
+- **What surfaces.** An id with no ack from its recipient past config.json `coordination.ack_minutes` (default 30), or
+  whose last send was not delivered (at once), over the last 7 days: `brain queue` lists it under the project of the
+  sender's folder (`ack-<id>`, its recipient, its delivery, its age; the ids of folders outside every registered
+  project under `brain queue --all`), and the sender's end-of-turn report (`brain sessions tree`) names its own
+  (`unacked`). An ack counts only from the session the id was sent to when both are the app's `local_` ids (a
+  reminder relayed by a third session clears nothing; a successor's ack neither: `brain queue done`), never from the
+  sender itself; over a bridge or to a name, any other ack counts. An ack is matched by id and recipient, its time
+  only against the send's: an ack up to 2 minutes before the time the async hook gave the send still answers it.
+  Sent again, an id counts from its new send. `brain queue done ack-<id>` clears one
+  read another way (a reply without the ack). A ledger file that cannot be read, and a malformed line (skipped,
+  counted), are named in `ledger/errors.log`; the Stop hook stops reading peer messages for acks after 2 s of it in
+  one run, said there too.
+- **Its bounds.** The ledger is the machine's: an ack reaches the sender's session, so both lines of an id are
+  written on the sender's machine. A session that does not run the Brain's hooks writes nothing; an ack a session
+  writes in its own text, not in a message, is not seen. The durable threads across machines and their read receipts
+  are `wi-brain-agent-threads`; the full message ledger (every message's metadata, read delays) is
+  `wi-brain-message-ledger`, of which this is the first slice.
+
 ## What it is not (yet)
 
 - **The agent's own signature.** A line is signed by its machine; the agent and its client are headers. The signed
