@@ -21,7 +21,7 @@ from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisio
                 sizing, skew, specs, staleplacement,
                 stacks, techgraph, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
-from ._common import _now, _on_main, _project, _queue_changed, _repos, _scope, _store_label
+from ._common import _now, _on_main, _project, _queue_changed, _repos, _root_repo, _scope, _store_label
 from .features import _features_view
 from .record import cmd_record_check
 
@@ -367,7 +367,7 @@ def _sync_graph(args, project: projects.Project, root: Path, store: Path, layout
         repos = [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()]
         if not repos and not owner:   # a project that spans no repo: its features are named by the root's PRs
             repos = [(projects._repo_folder(root).lower(), root)]
-        features.sync_prs(store, repos)
+        features.sync_prs(store, repos, default_repo=_root_repo(args, root))
     _recompute_priorities(store)
     return graph.research_graph(root, store, *layout, "sync", "--write")
 

@@ -178,6 +178,129 @@ def test_sync_prs_in_merge_order_once_and_a_later_hand_change_stands(fstore, cap
     assert "the merged PRs of lab were not read (gh)" in capsys.readouterr().out
 
 
+def _seed_two_repos(s):
+    """An engine feature listed in the planning repo's matrix (repo plan, its code in eng), one with no code (repo
+    eng), and one of the planning repo (repo plan, no code)."""
+    graph.add_item(s, "repo-eng", "eng", node_type="Repo", status="active", file=features.CODE_NODES)
+    features.add(s, "feat-eng-docs", "Doc fragments", "docs", "plan", code=["code:eng:src/eng/frag.py"])
+    features.add(s, "feat-eng-acks", "Acks", "messages", "eng")
+    features.add(s, "feat-plan-board", "The board", "backlog", "plan")
+
+
+def _pr(num, body, merged):
+    return {"number": num, "title": "t", "body": body, "mergedAt": merged}
+
+
+def test_delivered_by_reads_the_coderefs_first_then_the_repo_prop(fstore):
+    _seed(fstore)
+    _seed_two_repos(fstore)
+    m = features.load_store(fstore)
+    assert features.delivered_by(m, "feat-eng-docs") == {"eng"}      # its code, not the matrix that lists it
+    assert features.delivered_by(m, "feat-eng-acks") == {"eng"}      # no code: its repo prop
+    assert features.delivered_by(m, "feat-lab-core-fast") == {"sib"}
+    assert features.refusal({"eng"}, "planned", "plan", "have") == "a PR of plan, the feature is delivered by eng"
+    assert features.refusal({"eng"}, "have", "eng", "partial") == "partial is below its status have"
+    assert features.refusal({"eng"}, "partial", "ENG", "have") == ""
+    assert features.refusal(set(), "planned", "any", "have") == "no delivering repo known (no CodeRef, no repo prop)"
+    # a feature moved to eng whose old CodeRef in plan was retired: only eng delivers it
+    feat = {"id": "feat-moved", "type": "Feature", "status": "have", "props": {"repo": "plan"}}
+    old = {"id": "code:plan:old/frag.py", "type": "CodeRef", "status": "retired"}
+    new = {"id": "code:eng:src/frag.py", "type": "CodeRef", "status": "active"}
+    edges = [{"from": "feat-moved", "to": c["id"], "type": "implemented_by"} for c in (old, new)]
+    assert features.delivered_by(features.build([[feat, old, new]], [edges]), "feat-moved") == {"eng"}
+    new["status"] = "retired"   # only retired ones: all of them
+    assert features.delivered_by(features.build([[feat, old, new]], [edges]), "feat-moved") == {"eng", "plan"}
+    assert features.load_store(fstore, coverage=False).coverage == {}
+    # foreign evidence: another repo's "repo #N", any case; no " #" is no evidence of a repo
+    assert features.foreign_evidence({"eng"}, {"props": {"status_pr": "Plan #3"}})
+    assert not features.foreign_evidence({"eng"}, {"props": {"status_pr": "ENG #3"}})
+    assert not features.foreign_evidence({"eng"}, {"props": {"status_pr": "by hand"}})
+    assert not features.foreign_evidence(set(), {"props": {"status_pr": "plan #3"}})
+    # a store whose schema has no Feature type: each feature falls back to its repo prop
+    (fstore / "schema.yaml").write_text(SCHEMA.replace("Feature, ", ""), encoding="utf-8")
+    assert features.delivering(fstore, {"feat-x": {"props": {"repo": "Eng"}}, "feat-y": {}}) == {
+        "feat-x": {"eng"}, "feat-y": set()}
+    assert features.delivering(fstore, {"feat-y": {}}, "Lab") == {"feat-y": {"lab"}}
+
+
+def test_sync_prs_refuses_a_feature_with_no_delivering_repo_known(fstore, capsys):
+    """No CodeRef and no repo prop: no PR stamps it (a records PR could otherwise), unless the store's repo stands
+    for the missing prop, as FEATURES.md reads it."""
+    _seed(fstore)
+    features.set_feature(fstore, "feat-lab-search", ["repo="])   # no repo prop, no code
+    assert "repo" not in graph.node_index(fstore)["feat-lab-search"][1]["props"]
+    prs = {"lab": [_pr(5, "feat-lab-search: have", "2026-12-11T10:00:00Z")],
+           "plan": [_pr(9, "feat-lab-search: have", "2026-12-11T11:00:00Z")]}
+    repos = [("lab", Path("lab")), ("plan", Path("plan"))]
+    assert features.sync_prs(fstore, repos, fetch=lambda f: prs[str(f)]) == 0
+    assert graph.node_index(fstore)["feat-lab-search"][1]["status"] == "planned"
+    assert features.sync_prs(fstore, repos, fetch=lambda f: prs[str(f)], default_repo="lab") == 1
+    node = graph.node_index(fstore)["feat-lab-search"][1]
+    assert node["status"] == "have" and node["props"]["status_pr"] == "lab #5"   # never plan #9
+
+
+def test_sync_prs_takes_only_the_delivering_repos_prs_never_a_records_pr(fstore, capsys):
+    """The 2026-12-11 defect: a records PR that quotes the engine PR's declaration (`feat-x: have`) restamped the
+    feature with itself; now only the engine's PR sets it, before or after the records PR."""
+    _seed(fstore)
+    _seed_two_repos(fstore)
+    eng = [_pr(428, "feat-eng-docs: have\nfeat-eng-acks: have\nfeat-plan-board: have", "2026-12-11T10:00:00Z")]
+    plan = [_pr(1437, "- feat-eng-docs: have (`status_pr: eng #428`)\n- `feat-eng-acks: have`",
+                "2026-12-11T12:00:00Z"),
+            _pr(1440, "feat-plan-board: partial", "2026-12-11T13:00:00Z")]
+    repos = [("eng", Path("eng")), ("plan", Path("plan"))]
+    fetch = {"eng": eng, "plan": plan}
+    assert features.sync_prs(fstore, repos, fetch=lambda f: fetch[str(f)]) == 3
+    nodes = graph.node_index(fstore)
+    for fid in ("feat-eng-docs", "feat-eng-acks"):
+        assert nodes[fid][1]["status"] == "have"
+        assert nodes[fid][1]["props"]["status_pr"] == "eng #428"
+        assert nodes[fid][1]["props"]["status_merged"] == "2026-12-11T10:00:00Z"
+    board = nodes["feat-plan-board"][1]
+    assert board["status"] == "partial" and board["props"]["status_pr"] == "plan #1440"   # its own repo's PR
+    capsys.readouterr()
+    assert features.sync_prs(fstore, repos, fetch=lambda f: fetch[str(f)]) == 0   # applied once, nothing to restamp
+
+
+def test_sync_prs_never_moves_a_status_backwards(fstore, capsys):
+    _seed(fstore)
+    prs = [_pr(1, "feat-lab-search: have", "2026-11-01T10:00:00Z"),
+           _pr(2, "feat-lab-search: planned (have once released)", "2026-11-02T10:00:00Z"),
+           _pr(3, "feat-lab-core: partial", "2026-11-03T10:00:00Z")]   # feat-lab-core is have
+    assert features.sync_prs(fstore, [("lab", fstore)], fetch=lambda _: prs) == 1
+    nodes = graph.node_index(fstore)
+    assert nodes["feat-lab-search"][1]["status"] == "have"
+    assert nodes["feat-lab-search"][1]["props"]["status_pr"] == "lab #1"   # #2 is below: it moves nothing
+    assert nodes["feat-lab-core"][1]["status"] == "have" and "status_pr" not in nodes["feat-lab-core"][1]["props"]
+    features.set_feature(fstore, "feat-lab-core", ["status=partial"])      # a hand change can lower it
+    assert graph.node_index(fstore)["feat-lab-core"][1]["status"] == "partial"
+
+
+def test_sync_prs_gives_a_records_stamp_back_to_the_engine_pr_and_dry_runs(fstore, capsys):
+    """A feature stamped by a records PR before the rule (its status_merged after the engine PR's merge) takes the
+    engine PR again; with no engine PR that declares its status or a later one, it is left as it is."""
+    _seed(fstore)
+    _seed_two_repos(fstore)
+    features.set_feature(fstore, "feat-eng-docs", ["status=have", "status_pr=plan #1437",
+                                                   "status_merged=2026-12-11T12:00:00Z"])
+    features.set_feature(fstore, "feat-eng-acks", ["status=have", "status_pr=plan #1420",
+                                                   "status_merged=2026-12-11T12:00:00Z"])
+    eng = [_pr(428, "feat-eng-docs: have", "2026-12-11T10:00:00Z"),
+           _pr(431, "feat-eng-acks: partial", "2026-12-11T09:00:00Z")]   # below have: no evidence for have
+    repos = [("eng", Path("eng")), ("plan", Path("plan"))]
+    fetch = {"eng": eng, "plan": [_pr(1437, "feat-eng-docs: have", "2026-12-11T12:00:00Z")]}
+    before = (fstore / "nodes" / "features.yaml").read_text(encoding="utf-8")
+    assert features.sync_prs(fstore, repos, fetch=lambda f: fetch[str(f)], write=False) == 1
+    assert "features: feat-eng-docs have, evidence eng #428 (was plan #1437)" in capsys.readouterr().out
+    assert (fstore / "nodes" / "features.yaml").read_text(encoding="utf-8") == before   # the dry run wrote nothing
+    assert features.sync_prs(fstore, repos, fetch=lambda f: fetch[str(f)]) == 1
+    nodes = graph.node_index(fstore)
+    assert nodes["feat-eng-docs"][1]["props"]["status_pr"] == "eng #428"
+    assert nodes["feat-eng-docs"][1]["props"]["status_merged"] == "2026-12-11T10:00:00Z"
+    assert nodes["feat-eng-acks"][1]["props"]["status_pr"] == "plan #1420"   # left: nothing better to show
+    assert features.sync_prs(fstore, repos, fetch=lambda f: fetch[str(f)]) == 0
+
+
 def _cli_project(tmp_path, monkeypatch, fstore):
     root = fstore.parent.parent
     (tmp_path / "projects.yaml").write_text(f"lab:\n  root: {root.as_posix()}\n", encoding="utf-8")

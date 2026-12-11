@@ -483,6 +483,18 @@ public render existed; `config.json` `features.public_strict: true` (the owner's
 accept the public render only. The render has no date and sorts what it lists: the same
 graph gives the same file.
 
+A feature's status comes from the merged PRs that declare it in their title or body (`feat-brain-x: have`): `brain
+sync` (and `brain features sync`) reads the last merged PRs of each repo of the project and sets the status, with the
+PR as evidence (`status_pr`, `status_merged`), once per PR. Only a PR of a repo that delivers the feature sets it: the
+repos of its CodeRefs (`implemented_by`), else its `repo` prop, else the repo that holds the store (as `FEATURES.md`
+reads a feature with no `repo`); with none known, no PR sets it. A records PR of the planning repo that quotes an
+engine feature's declaration sets nothing, and never replaces the engine PR's evidence. The sync never moves a status
+backwards (`have` > `partial` > `planned` > `no`): a PR that declares a lower status is skipped, and lowering one is
+a `brain features set`. A feature whose `status_pr` is a PR of another repo, stamped before this rule, takes again its
+own repo's last PR that declares its status or a later one; with none, it is left as it is. `brain close --pr` applies
+the same rule to the PR it closes with: the features it leaves are listed as `feature left: <id> (<why>)`, the JSON
+key `features_left`.
+
 ### The technical reference
 
 `brain reference --write` writes `docs/reference/`: an arc42 skeleton, its twelve sections from the graph (goals and
