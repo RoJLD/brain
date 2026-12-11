@@ -123,10 +123,11 @@ def bench(runs: int, root: Path | None, item: str | None, home: bool, with_impor
             # a warm-up, timed as cold: the bytecode caches and the YAML cache written, the files in the page cache
             cold, _ = run_once(argv, stdin, env, work)
             results = [run_once(argv, stdin, env, work) for _ in range(runs)]
-            row = {"case": name, **summary([t for t, _ in results]), "cold": round(cold, 1), "exit": results[-1][1]}
+            failed = next((code for _, code in results if code), 0)   # a run that failed was not measured
+            row = {"case": name, **summary([t for t, _ in results]), "cold": round(cold, 1), "exit": failed}
             budget = BUDGETS.get(name)
             if budget is not None:
-                row.update(budget=budget, ok=row["p95"] <= budget)
+                row.update(budget=budget, ok=not failed and row["p95"] <= budget)
             if with_imports:
                 row.update(imports(argv, stdin, env, work))
             rows.append(row)
@@ -140,7 +141,7 @@ def render(rows: list[dict]) -> str:
             lines.append(f"{r['case']:16} skipped: {r['skipped']}")
             continue
         budget = f"{r['budget']}" if "budget" in r else "-"
-        verdict = ("ok" if r["ok"] else "OVER") if "budget" in r else ""
+        verdict = f"exit {r['exit']}" if r["exit"] else ("ok" if r["ok"] else "OVER") if "budget" in r else ""
         extra = f"  imports {r['import_ms']} ms, {r['brain_modules']} brain modules" if "import_ms" in r else ""
         lines.append(f"{r['case']:16} {r['n']:>3} {r['cold']:>8} {r['p50']:>8} {r['p95']:>8} {r['max']:>8} "
                      f"{budget:>7}  {verdict:7}{extra}")

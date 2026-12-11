@@ -36,9 +36,13 @@ def _imported(script: str, args: list[str], tmp_path: Path, stdin: str | None = 
     ``args`` in a fresh interpreter (``flags`` before ``-c``, as -I): no wall clock, no -X importtime (brain.cli
     reconfigures stderr, which drops its lines)."""
     out = tmp_path / f"modules-{len(list(tmp_path.iterdir()))}.json"
-    subprocess.run([sys.executable, *flags, "-c", PROBE, str(out), script, *args], input=stdin, capture_output=True,
-                   text=True, cwd=tmp_path, timeout=120)
+    proc = subprocess.run([sys.executable, *flags, "-c", PROBE, str(out), script, *args], input=stdin,
+                          capture_output=True, text=True, cwd=tmp_path, timeout=120)
+    LAST[:] = [proc]
     return set(json.loads(out.read_text(encoding="utf-8")))
+
+
+LAST: list = []   # the last probe's process, for a test that checks the command ran
 
 
 def _brain(mods: set[str]) -> set[str]:
@@ -68,6 +72,16 @@ def test_the_hot_read_commands_leave_the_cockpit_out(command, tmp_path):
     mods = _imported("-", [command, "--help"], tmp_path)
     assert f"brain.commands.{command}" in mods
     assert not _hits(mods, HEAVY), sorted(_hits(mods, HEAVY))
+
+
+@pytest.mark.parametrize("argv", [["item", "show", "wi-one"], ["next"], ["queue"]])
+def test_the_hot_read_commands_run_without_the_tui(argv, store, tmp_path):
+    """Their runs too, not only their parsers: the imports moved into handlers (detail, the cockpit) stay out."""
+    mods = _imported("-", ["--root", str(store.parents[1]), *argv], tmp_path)
+    assert LAST[0].returncode == 0, LAST[0].stderr[-2000:]   # the command ran to its end
+    assert f"brain.commands.{argv[0]}" in mods and "research_graph.yamlio" in mods
+    tui = ("brain.cockpit", "brain.detail", "textual", "psutil")
+    assert not _hits(mods, tui), sorted(_hits(mods, tui))
 
 
 @pytest.mark.parametrize("kind", ["shell", "edit"])
@@ -115,3 +129,10 @@ def test_a_short_run_reports_each_case_and_its_verdict(capsys):
     assert "floor" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         perfbench.main(["--runs", "0"])
+
+
+def test_a_case_whose_command_fails_never_passes_its_budget(tmp_path, capsys):
+    """A fast failure is no measure: brain next at a folder with no store exits non-zero in milliseconds."""
+    assert perfbench.main(["--runs", "1", "--root", str(tmp_path), "--case", "next", "--json", "--check"]) == 1
+    (row,) = json.loads(capsys.readouterr().out)["rows"]
+    assert row["exit"] != 0 and row["ok"] is False

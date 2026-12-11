@@ -36,9 +36,10 @@ def load() -> tuple[ModuleType, ...]:
 
 def module_of(word: str) -> ModuleType | None:
     """The command module of the file ``word`` names (``-`` read as ``_``), imported alone; None when no module has
-    that name: an alias, a project's plugin or a typo, which only every module's parsers tell apart."""
+    that name: an alias, a project's plugin or a typo, which only every module's parsers tell apart. A command name
+    never holds ``_`` (merge_check is a typo of merge-check)."""
     name = word.replace("-", "_")
-    if name.startswith("_") or name not in _names():
+    if "_" in word or name not in _names():
         return None
     return importlib.import_module(f"{__package__}.{name}")
 

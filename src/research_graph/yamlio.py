@@ -62,7 +62,7 @@ def load(path: str | os.PathLike):
     st = os.stat(p)
     key = os.path.normcase(os.path.abspath(p))
     on = _on()
-    hit, text = _memo_read(p, key, st) if on else (None, None)
+    hit, text, read_at = _memo_read(p, key, st) if on else (None, None, 0)
     if hit is not None:
         stats["hits"] += 1
         return hit[0]
@@ -73,8 +73,8 @@ def load(path: str | os.PathLike):
         disk_stats["hits"] += 1
         return found[1]
     stats["misses"] += 1
-    read_at = time.time_ns()
-    if text is None:
+    if text is None:   # read_at: before the text kept was read, so a racy write after it is never taken for old
+        read_at = time.time_ns()
         text = Path(p).read_text(encoding="utf-8")
     data = loads(text)
     if on:
@@ -82,18 +82,20 @@ def load(path: str | os.PathLike):
     return data
 
 
-def _memo_read(p: str, key: str, st: os.stat_result) -> tuple[tuple | None, str | None]:
-    """((a fresh copy of the data,) or None, the text when it had to be read): the memo's entry of ``key`` when it
-    was made from this (size, mtime_ns), a racy one checked against the text's digest."""
+def _memo_read(p: str, key: str, st: os.stat_result) -> tuple[tuple | None, str | None, int]:
+    """((a fresh copy of the data,) or None, the text when it had to be read, the time just before that read): the
+    memo's entry of ``key`` when it was made from this (size, mtime_ns), a racy one checked against the text's
+    digest."""
     hit = _memo.get(key)
     if not hit or hit[0] != st.st_size or hit[1] != st.st_mtime_ns:
-        return None, None
+        return None, None, 0
     if hit[2] - st.st_mtime_ns > RACY_NS:
-        return (_unpickle(hit[4]),), None
+        return (_unpickle(hit[4]),), None, 0
+    read_at = time.time_ns()
     text = Path(p).read_text(encoding="utf-8")
     if hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest() == hit[3]:
-        return (_unpickle(hit[4]),), text
-    return None, text
+        return (_unpickle(hit[4]),), text, read_at
+    return None, text, read_at
 
 
 def _keep(key: str, entry: tuple) -> None:

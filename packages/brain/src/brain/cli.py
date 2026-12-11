@@ -85,7 +85,8 @@ def _modules(argv: list[str]) -> tuple:
     if parts is None:
         return () if "--version" in argv and not _asks_help(argv) else registry.load()
     before, word, _after = parts
-    mod = None if _asks_help(before) else registry.module_of(word)
+    # a bare '-' before the word is argparse's command word, not an option as split reads it
+    mod = None if _asks_help(before) or "-" in before else registry.module_of(word)
     return (mod,) if mod is not None else registry.load()
 
 

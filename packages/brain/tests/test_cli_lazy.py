@@ -52,7 +52,7 @@ def test_the_modules_a_command_line_needs():
     assert cli._modules(["--version"]) == ()                               # no command module at all
     every = _registry.load()
     for argv in (["--help"], ["-h", "item"], ["--he", "item"], ["--version", "--help"], [], ["lessons"],
-                 ["nosuch"], ["acme", "run"], ["_registry"], ["--root", "."]):
+                 ["nosuch"], ["acme", "run"], ["_registry"], ["--root", "."], ["merge_check"], ["-", "status"]):
         assert cli._modules(argv) == every, argv   # the epilog, an alias, a plugin, a typo: the full list
 
 
