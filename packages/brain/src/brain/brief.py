@@ -279,8 +279,9 @@ def default_coordinator(nid: str, env=None) -> tuple[str, str]:
                      "id its task names)")
     if parent["child"] and not parent["kids"] and not parent["task"]:
         return own, ("the coordinator is this session's own id: it was started by another one and its task's first "
-                     "paragraph names no item, so a lot's own task cannot be told; a lot refreshing its brief passes "
-                     "--coordinator (the local_ id its task names)")
+                     "paragraph names no item, so a lot's own task cannot be told (expected for a coordinator's "
+                     "hand-over, which coordinates its lots); a lot refreshing its brief passes --coordinator (the "
+                     "local_ id its task names)")
     return own, ""
 
 

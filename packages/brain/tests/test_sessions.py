@@ -846,6 +846,14 @@ def test_task_item_is_the_first_id_on_the_tasks_first_line():
     assert usage.task_item(LOT_BG + "ultracode: you are the lot for wi-brain-foo\nwith wi-brain-bar.\n\n"
                            "wi-brain-baz") == "wi-brain-foo"
     assert usage.task_item("ultracode\nTask class strategic\nBudget 600k\n\nRead it.\n\nThen wi-brain-foo.") == ""
+    # round 3: a preamble line that also carries the task keeps it; only the first paragraph left is read; no glob
+    assert usage.task_item("Task class standard, context budget 400k. You are the lot for wi-brain-x.\n\n"
+                           "Read your brief; neighbours wi-brain-y.") == "wi-brain-x"
+    assert usage.task_item("ultracode\n\nTask class: standard. Context budget: 400k.\n\n"
+                           "You are the lot for wi-brain-x") == "wi-brain-x"
+    assert usage.task_item("Read the hand-over note first.\n\nYou are the lot for wi-brain-x.") == ""
+    assert usage.task_item("Sweep the wi-vcc-* items, then wi-vcc-a.") == "wi-vcc-a"
+    assert usage.task_item("Sweep wi-vcc* only.") == ""
 
 
 def test_parent_of_reads_the_apps_file_and_never_a_detached_or_archived_parent(app, brain_home):
@@ -920,6 +928,14 @@ def test_a_successor_with_a_live_predecessor_names_itself(brain_home, tmp_path):
     child = _env(CHILD, C_CLI)
     assert sessions.parent_of(child)["id"] == MASTER and sessions.parent_of(child)["task"] == ""
     who, why = brief.default_coordinator("wi-brain-x", child)
+    assert who == CHILD and "names no item" in why and "--coordinator" in why
+
+
+def test_a_task_whose_first_paragraph_names_no_item_warns(brain_home, tmp_path):
+    """Round 3: the item of a later paragraph is never taken; the brief names the session itself and says why."""
+    from brain import brief
+    _remote_family(brain_home, tmp_path, task="Read the hand-over note first.\n\nYou are the lot for wi-brain-x.")
+    who, why = brief.default_coordinator("wi-brain-x", _env(CHILD, C_CLI))
     assert who == CHILD and "names no item" in why and "--coordinator" in why
 
 
