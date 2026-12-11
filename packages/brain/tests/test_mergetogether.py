@@ -172,3 +172,35 @@ def test_brain_merge_ready_with_exits_by_the_answer(prs, monkeypatch, capsys):
     assert "not ready; merge order: #1, #2, #3" in text and "then  #2" in text and text.count("stamp: ") == 2
     assert cli.main([*base, "--test"]) == 2
     assert "--test and --python go with --with" in capsys.readouterr().err
+
+
+def test_a_wait_on_a_later_prs_ci_gates_the_earlier_prs_again(prs, monkeypatch, make_repo):
+    """wi-brain-gate-wait-running-ci: the first PR's head moves while the second's CI is awaited; its gate is run
+    again after the wait, so the set is judged (and stamped) on the head it has now."""
+    monkeypatch.setattr(mergetogether, "chosen_tests", _none)
+    running = [{"__typename": "CheckRun", "name": "tests", "status": "IN_PROGRESS", "conclusion": ""}]
+    state = {"ci3": running}
+    old = prs.heads[1]
+
+    def view(number, slug, cwd=None):
+        data = prs.view(number, slug, cwd)
+        return {**data, "statusCheckRollup": state["ci3"]} if data["number"] == 3 else data
+
+    class Clock:
+        t = 0.0
+
+        def __call__(self):
+            return self.t
+
+        def sleep(self, s):
+            self.t += s
+            run_git(prs.repo, "switch", "-q", "pr1")   # a push to PR 1 during the wait
+            prs.heads[1] = make_repo.commit(prs.repo, {"a1.txt": "pushed during the wait\n"}, msg="PR 1, again")
+            run_git(prs.repo, "switch", "-q", "main")
+            review.stamp(prs.heads[1], 0, 0)
+            state["ci3"] = GREEN
+    clock = Clock()
+    wait = mergeready.CiWait(600, 20, clock=clock, sleep=clock.sleep)
+    t = mergetogether.check(prs.repo, ["1", "3"], "owner/lab", view=view, cfg=CFG, fetch=False, wait=wait)
+    assert [g.head for g in t.gates] == [prs.heads[1], prs.heads[3]] and prs.heads[1] != old
+    assert t.gates[1].waited == 20 and t.ready, mergetogether.lines(t)

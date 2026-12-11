@@ -72,6 +72,7 @@ class Gate:
     base: str = ""
     checks: list[dict] = field(default_factory=list)   # {"check", "ok", "detail"}
     rollup: list = field(default_factory=list)          # the head's checks as gh last read them (await_ci)
+    waited: float = 0.0                                 # the seconds this gate awaited a running check (await_ci)
 
     def add(self, check: str, ok: bool, detail: str, local: bool = False) -> None:
         self.checks.append({"check": check, "ok": ok, "detail": detail, **({LOCAL: True} if local else {})})
@@ -475,9 +476,9 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
             review_exempt(slug, cfg, _names(repo, mb, g.head)))
     _public(g, data, cfg)
     _pins(g, repo, data, remote)
-    waited = await_ci(g, view, repo, wait)
-    if waited and ci_ok(g):   # every other check is as old as the wait: the whole gate again, now, no wait
-        return regated(gate(repo, pr, slug, remote, fetch, view, cfg), waited)
+    g.waited = await_ci(g, view, repo, wait)
+    if g.waited and ci_ok(g):   # every other check is as old as the wait: the whole gate again, now, no wait
+        return regated(gate(repo, pr, slug, remote, fetch, view, cfg), g.waited)
     return g
 
 
@@ -488,6 +489,7 @@ def ci_ok(g: Gate) -> bool:
 def regated(g: Gate, waited: float) -> Gate:
     """``g``, the gate run again after a wait that ended green, its ``ci`` detail saying so (a check that started
     running again since blocks as any running check does: no second wait)."""
+    g.waited = waited
     for c in g.checks:
         if c["check"] == "ci":
             c["detail"] += f" (gated again after waiting {int(waited)} s for the CI)"

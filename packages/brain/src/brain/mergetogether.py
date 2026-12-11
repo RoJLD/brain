@@ -233,12 +233,16 @@ def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tu
 def _gates(repo: Path, prs: list[str], slug: str, remote: str, fetch: bool, view, cfg,
            wait=None) -> list[mergeready.Gate]:
     """Each PR's gate, a PR given twice (by number, URL or branch) once; ``wait``: a check still running on a head
-    awaited (brain.mergeready.await_ci)."""
+    awaited (brain.mergeready.await_ci). A gate that waited makes every gate before it as old as its wait: those are
+    run again, at once and with no wait, so that no stamp is written on a check older than the last wait."""
     gates: list[mergeready.Gate] = []
     for pr in prs:
         g = mergeready.gate(repo, pr, slug, remote, fetch=fetch, view=view, cfg=cfg, wait=wait)
         if g.pr not in {x.pr for x in gates}:
             gates.append(g)
+    last = max((i for i, g in enumerate(gates) if g.waited), default=0)
+    gates[:last] = [mergeready.gate(repo, str(g.pr), slug, remote, fetch=fetch, view=view, cfg=cfg)
+                    for g in gates[:last]]
     return gates
 
 

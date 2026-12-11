@@ -396,7 +396,7 @@ class _Clock:
 
 
 def test_the_first_gate_awaits_a_running_check_then_merges_and_no_wait_refuses_it(tmp_path):
-    """wi-brain-gate-wait-running-ci: SHIP-1 run 1 refused every PR of a batch whose release-check still ran."""
+    """wi-brain-gate-wait-running-ci: a batch was refused while a check was still running on its heads."""
     hub, fake = _setup(tmp_path, 7, checks="RUNNING")
     p, clock = hub.prs[("acme/lab", 7)], _Clock()
 
