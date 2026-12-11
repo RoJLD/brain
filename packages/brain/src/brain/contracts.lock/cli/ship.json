@@ -5,6 +5,7 @@
   "--force",
   "--json",
   "--list",
+  "--no-wait",
   "--project",
   "--remote",
   "--repo-dir",

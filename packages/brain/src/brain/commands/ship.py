@@ -19,11 +19,13 @@ USAGE = """\
                         checkout is --repo-dir or here. With config.json merge.merger naming another machine (central
                         mode): a ship request instead, the label brain-ship on the PR, which the merger's run reads
   brain ship --list [--json]   the queue as a Markdown table (or JSON), the red bases, the merger's lock when held
-  brain ship --run [--batch N] [--train [N]] [--force] [--dry-run] [--json]   the merger: the lock
+  brain ship --run [--batch N] [--train [N]] [--force] [--no-wait] [--dry-run] [--json]   the merger: the lock
                         <BRAIN_HOME>/locks/ship.lock
                         (exit 1 and its holder when another merger holds it; a stale one broken), then each queued PR
                         in order: the merge gate (its fresh check answered by the catch-up, a no-CI repo's ci by the
-                        local checks below; a fork PR or a branch that is the base refused), main merged in, the
+                        local checks below; a CI check still running on the head, nothing else blocking, awaited for
+                        config.json merge.ci_wait_seconds at most, default 600, then refused naming it; --no-wait:
+                        refused at once; a fork PR or a branch that is the base refused), main merged in, the
                         views regenerated once and brain check (then put back as main has them: the PR carries
                         none), merge-check, the targeted tests (--strict); a
                         caught-up head gets the public check before its push, its CI awaited (none for a no-CI repo)
@@ -94,7 +96,8 @@ def _run(args) -> int:
             n = merger.requests(ship.run, merger.registry_repos(say), say)
             if n:
                 say(f"brain ship: {n} ship request(s) queued ({merger.LABEL})")
-        rep = ship.merge_queue(args.batch, say=say, force=args.force, train=args.train)
+        rep = ship.merge_queue(args.batch, say=say, force=args.force, train=args.train,
+                               **({"gate_wait": 0} if args.no_wait else {}))
     except filelock.Held as exc:
         return _fail(args, f"another merger runs: {filelock.describe(exc.holder)}")
     except _errors() as exc:
@@ -148,8 +151,9 @@ def early(args) -> int:
     modes = [bool(args.pr), args.list, args.run]
     if sum(modes) != 1:
         return _fail(args, "give one of PR, --list or --run", 2)
-    if (args.batch is not None or args.dry_run or args.force or args.train is not None) and not args.run:
-        return _fail(args, "--batch, --train, --force and --dry-run go with --run", 2)
+    if (args.batch is not None or args.dry_run or args.force or args.no_wait or args.train is not None) and \
+            not args.run:
+        return _fail(args, "--batch, --train, --force, --no-wait and --dry-run go with --run", 2)
     if args.train is not None and args.train < 1:
         return _fail(args, "--train is 1 or more", 2)
     args.train = args.train or 0
@@ -188,5 +192,7 @@ def register(sub, ctx) -> None:
                    help="--run: the merge train first: independent queued PRs proved once on the train's head and "
                         "merged together, N cars at most (default 8); a red proof bisects to the guilty PR")
     s.add_argument("--force", action="store_true", help="--run: ship the PRs of a base whose last full suite was red")
+    s.add_argument("--no-wait", action="store_true", help="--run: a CI check still running on a PR's head refuses it "
+                                                          "at once (default: awaited, merge.ci_wait_seconds)")
     s.add_argument("--dry-run", action="store_true", help="--run: say what it would do, run nothing")
     s.add_argument("--json", action="store_true")

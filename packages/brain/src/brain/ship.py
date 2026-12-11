@@ -18,8 +18,11 @@ twice or more).
   1. the merge gate (brain.mergeready.gate, the gate's own function, gh read through this module's runner): every
      check it blocks refuses the PR, but ``fresh`` (main moved under the PR's files): catching main up is the
      merger's job, and ``ci`` on a repo that declares no CI (config.json ``merge.repos.<owner/name>.ci: false``,
-     brain.mergeready.LOCAL): steps 2 and 3, the merger's own local checks, stand for it. A PR from a fork, or whose
-     branch is the base or the default branch, is refused: the merger pushes to the base repo's PR branch only;
+     brain.mergeready.LOCAL): steps 2 and 3, the merger's own local checks, stand for it. A check still running on
+     the PR's head, none failed and nothing else blocking, is awaited first (brain.mergeready.await_ci: config.json
+     ``merge.ci_wait_seconds`` at most, default 600, read again every ``merge.ci_poll_seconds``; ``--no-wait`` or 0:
+     refused at once); a head that changes meanwhile is refused. A PR from a fork, or whose branch is the base or the
+     default branch, is refused: the merger pushes to the base repo's PR branch only;
   2. a scratch worktree of the PR's head (no checkout hook run); main merged into it when the head lacks it, with
      the repo's merge driver (a conflict it leaves fails the PR); in a repo with a graph store the views regenerated
      once and the store checked (``brain refresh --offline``, else ``brain check`` when nothing was merged), then the
@@ -503,12 +506,14 @@ class Merger:
                  python: str = "", say: Callable[[str], None] = print, force: bool = False,
                  is_public: Callable[[str], bool] = default_public, sleep: Callable[[float], None] = time.sleep,
                  ci_wait: float = CI_WAIT, release: Callable[[Path, str, str], list[str]] = default_release,
-                 train: int = 0):
+                 train: int = 0, gate_wait: float | None = None, clock: Callable[[], float] = time.monotonic):
         self.runner, self.gate, self.suite, self.release = runner, gate, suite, release
         self.train = max(0, int(train or 0))
         self.batch = max(1, int(batch))
         self.python = python or sys.executable
         self.say, self.force, self.is_public, self.sleep, self.ci_wait = say, force, is_public, sleep, ci_wait
+        self.gate_wait, self.clock = gate_wait, clock   # None: config.json merge.ci_wait_seconds; 0: no wait
+        self._gate_ci_wait = None
         self.report = Report()
         self.batches: dict[tuple[str, str], list[Merged]] = {}
         self.lock: filelock.Lock | None = None
@@ -645,12 +650,28 @@ class Merger:
         name = r.out.strip().splitlines()[-1] if r.ok and r.out.strip() else ""
         return name[len(remote) + 1:] if name.startswith(f"{remote}/") else ""
 
+    def _ci_wait(self):
+        """The first gate's CI wait (brain.mergeready.CiWait): config.json merge's, or ``gate_wait`` seconds; this
+        merger's sleep and clock, its progress lines said."""
+        from . import mergeready
+        if self._gate_ci_wait is None:
+            w = mergeready.ci_wait_of(clock=self.clock, sleep=self.sleep, say=self.say)
+            if self.gate_wait is not None:
+                w.seconds = max(0.0, float(self.gate_wait))
+            self._gate_ci_wait = w
+        return self._gate_ci_wait
+
     def _gated(self, e: dict, top: Path, remote: str):
-        """The gate's answer for the entry: the Gate when the merger may go on, else the entry's final state."""
+        """The gate's answer for the entry: the Gate when the merger may go on, else the entry's final state. A check
+        still running on the head, nothing else blocking but what the merger answers itself, is awaited first
+        (brain.mergeready.await_ci)."""
         from . import mergeready
         from .inventory import AuditError
         try:
             g = self.gate(top, int(e["pr"]), str(e["repo"]), remote, self.view)
+            waited = mergeready.await_ci(g, self.view, top, self._ci_wait(), waived=WAIVED)
+            if waited and mergeready.ci_ok(g):   # the other checks are as old as the wait: the gate again, now
+                g = mergeready.regated(self.gate(top, int(e["pr"]), str(e["repo"]), remote, self.view), waited)
         except (mergeready.GateError, AuditError, OSError, ValueError) as exc:
             return self._done(e, "failed", f"the merge gate could not run: {exc}")
         blocks = [c for c in g.blocks if c["check"] not in WAIVED and not c.get(mergeready.LOCAL)]

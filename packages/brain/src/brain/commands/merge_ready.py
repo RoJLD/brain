@@ -14,11 +14,15 @@ ORDER = 502   # its place in brain --help's list of commands (brain.commands), a
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
 USAGE_ORDER = 161
 USAGE = """\
-  brain merge-ready PR [--repo-dir D] [--slug OWNER/NAME] [--remote R] [--no-fetch] [--json]   the merge gate: the
-                        PR open and not a draft; the base and its head fetched again, main not moved under a file the
-                        PR touches; brain merge-check on the head against that merge base; every CI check green on it
-                        (a repo whose config.json merge.repos.<owner/name>.ci is false and whose head reports none: a
-                        local block, which only brain ship's local checks answer); the review's stamp for the head
+  brain merge-ready PR [--repo-dir D] [--slug OWNER/NAME] [--remote R] [--no-fetch] [--no-wait] [--json]
+                        the merge gate: the PR open and not a draft; the base and its head fetched again, main not
+                        moved under a file the PR touches; brain merge-check on the head against that merge base;
+                        every CI check green on it (one failed blocks at once; one still running, when nothing else
+                        blocks, is awaited: read again every config.json merge.ci_poll_seconds, default 20, for
+                        merge.ci_wait_seconds at most, default 600, then it blocks naming the checks still running; a
+                        head that changes meanwhile blocks; --no-wait: it blocks at once; a repo whose config.json
+                        merge.repos.<owner/name>.ci is false and whose head reports none: a local block, which only
+                        brain ship's local checks answer); the review's stamp for the head
                         with no finding open (none for a PR whose every file merge.repos.<owner/name>.review_exempt
                         covers); for a public repo, the public check's stamp; nothing private in the PR's title and
                         body (a private repo's: no secret). Exit 0, a stamp under
@@ -42,7 +46,8 @@ def _together(args, top: Path) -> int:
     prs = list(dict.fromkeys([str(args.pr), *_ids(args.with_)]))
     try:
         t = mergetogether.check(top, prs, args.slug or "", args.remote or "", fetch=not args.no_fetch,
-                                test=args.test, python=args.python or "", project=getattr(args, "project", "") or "")
+                                test=args.test, python=args.python or "", project=getattr(args, "project", "") or "",
+                                wait=_wait(args))
     except (AuditError, mergeready.GateError) as exc:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
@@ -58,6 +63,14 @@ def _together(args, top: Path) -> int:
         for f in written:
             print(f"stamp: {f}")
     return 0 if t.ready else 1
+
+
+def _wait(args):
+    """The CI wait of config.json merge (brain.mergeready.ci_wait_of), its progress on stderr; None for --no-wait."""
+    from .. import mergeready
+    if args.no_wait:
+        return None
+    return mergeready.ci_wait_of(say=lambda line: print(line, file=sys.stderr, flush=True))
 
 
 def _set(args) -> int:
@@ -83,7 +96,7 @@ def early(args) -> int:
     try:
         top = Path(git_top(Path(args.repo_dir or ".").resolve()))
         g = mergeready.gate(top, args.pr, args.slug or "", args.remote or "", fetch=not args.no_fetch,
-                            view=mergeready.gh_view)
+                            view=mergeready.gh_view, wait=_wait(args))
     except (AuditError, mergeready.GateError) as exc:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
@@ -117,6 +130,8 @@ def register(sub, ctx) -> None:
     mr.add_argument("--slug", metavar="OWNER/NAME", help="the GitHub repo (default: the remote's)")
     mr.add_argument("--remote", help="the remote the base and the head are fetched from (default: origin)")
     mr.add_argument("--no-fetch", action="store_true", help="the base and the head as last fetched")
+    mr.add_argument("--no-wait", action="store_true", help="a CI check still running on the head blocks at once "
+                                                           "(default: awaited, config.json merge.ci_wait_seconds)")
     mr.add_argument("--with", dest="with_", action="append", metavar="PR",
                     help="another PR merged with it, in this order (repeatable, or comma-separated)")
     mr.add_argument("--test", action="store_true", help="--with: run the tests brain impact chooses for the set in a "

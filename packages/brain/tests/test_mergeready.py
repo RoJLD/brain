@@ -307,3 +307,180 @@ def test_a_merge_of_a_branch_that_is_not_the_base_carries_nothing(pr, make_repo)
     pr.data["headRefOid"] = head
     assert mergeready.carried_review(pr.repo, head, run_git(pr.repo, "rev-parse", "origin/main").strip()) == (None, "")
     assert "review" in _blocks(_gate(pr))
+
+
+# --- a check still running on the head, awaited (wi-brain-gate-wait-running-ci) ----------------------------------
+
+# gh pr view's statusCheckRollup as gh prints it (its fields copied from a real answer; names and URLs invented): a
+# job done, a job still running (gh's zero time for completedAt, an empty conclusion) and a commit status pending.
+DONE = {"__typename": "CheckRun", "completedAt": "2026-12-11T03:28:02Z", "conclusion": "SUCCESS",
+        "detailsUrl": "https://example.invalid/runs/1/job/1", "name": "test (3.12)",
+        "startedAt": "2026-12-11T03:27:42Z", "status": "COMPLETED", "workflowName": "ci"}
+RUNNING = {**DONE, "completedAt": "0001-01-01T00:00:00Z", "conclusion": "", "name": "release-check",
+           "status": "IN_PROGRESS"}
+QUEUED = {**RUNNING, "name": "brain (3.12)", "status": "QUEUED", "startedAt": "0001-01-01T00:00:00Z"}
+PENDING = {"__typename": "StatusContext", "context": "deploy", "state": "PENDING", "targetUrl": "",
+           "startedAt": "2026-12-11T03:27:42Z"}
+
+
+class Clock:
+    """The injected clock: ``sleep`` advances it, never a real sleep."""
+
+    def __init__(self):
+        self.t, self.slept = 1000.0, []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.slept.append(s)
+        self.t += s
+
+
+class Gh:
+    """A fake gh pr view: the gate's first read answers ``pr.data``, each read after it the next step of ``script``
+    (a dict merged into the PR, an exception raised, or a callable run whose answer is the step); the last step
+    repeats."""
+
+    def __init__(self, pr, *script):
+        self.pr, self.script, self.reads = pr, list(script), 0
+
+    def __call__(self, number, slug, cwd=None):
+        self.reads += 1
+        if self.reads > 1 and self.script:
+            step = self.script[min(self.reads - 2, len(self.script) - 1)]
+            if isinstance(step, Exception):
+                raise step
+            if callable(step):
+                step = step()
+            if step is not None:
+                self.pr.data = {**self.pr.data, **step}
+        return dict(self.pr.data)
+
+
+def _waiting(pr, *script, seconds=60, poll=20):
+    clock, gh, lines = Clock(), Gh(pr, *script), []
+    w = mergeready.CiWait(seconds, poll, clock=clock, sleep=clock.sleep, say=lines.append)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=gh, cfg=CFG, wait=w)
+    return g, gh, clock, lines
+
+
+def _ci(g):
+    return next(c for c in g.checks if c["check"] == "ci")
+
+
+def test_a_running_check_is_awaited_until_it_succeeds(pr):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+    g, gh, clock, lines = _waiting(pr, None, {"statusCheckRollup": [DONE, {**DONE, "name": "release-check"}]})
+    assert g.ready, g.checks
+    assert _ci(g)["detail"] == "2 check(s) green (gated again after waiting 40 s for the CI)"
+    assert clock.slept == [20, 20] and gh.reads == 4   # the gate's read, one per poll, the gate run again
+    assert lines and "running: release-check" in lines[0] and "waiting for it (0 s of 60)" in lines[0]
+
+
+def test_main_moving_under_the_prs_file_during_the_wait_blocks_after_it(pr):
+    """Every other check is as old as the wait: a wait that ends green runs the whole gate again."""
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+
+    def main_moves():
+        pr.on_main({"a.txt": "a, on main meanwhile\n"})
+        return {"statusCheckRollup": [DONE]}
+    g, gh, clock, _ = _waiting(pr, main_moves, None)   # main moves once, at the first poll
+    assert _blocks(g) == {"fresh"} and "a.txt" in g.checks[1]["detail"], g.checks
+    assert _ci(g)["ok"] and "gated again after waiting 20 s" in _ci(g)["detail"]
+
+
+def test_a_running_check_that_fails_during_the_wait_blocks_at_once(pr):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING, QUEUED]
+    failed = {**DONE, "name": "release-check", "conclusion": "FAILURE"}
+    g, gh, clock, _ = _waiting(pr, {"statusCheckRollup": [DONE, failed, QUEUED]})
+    assert _blocks(g) == {"ci"}
+    assert _ci(g)["detail"] == "running: brain (3.12); failed: release-check (failure) (after waiting 20 s)"
+    assert clock.slept == [20] and gh.reads == 2   # no read after the failure: it never waits on the others
+
+
+def test_a_check_still_running_at_the_deadline_blocks_naming_it_and_the_wait(pr):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING, PENDING]
+    g, gh, clock, lines = _waiting(pr, None, seconds=50, poll=20)
+    assert _blocks(g) == {"ci"}
+    assert _ci(g)["detail"] == ("running: release-check, deploy: still running after waiting 50 s "
+                                "(merge.ci_wait_seconds 50)")
+    assert clock.slept == [20, 20, 10] and gh.reads == 4   # the last sleep cut to the deadline
+    assert len(lines) == 3
+
+
+def test_a_head_that_changes_during_the_wait_blocks(pr):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+    old = pr.data["headRefOid"]
+    g, gh, clock, _ = _waiting(pr, {"headRefOid": "c" * 40, "statusCheckRollup": [DONE]})
+    assert _blocks(g) == {"ci"} and g.head == old
+    assert _ci(g)["detail"] == f"the head moved from {old[:8]} to cccccccc while its CI was awaited (20 s): gate " \
+                               "the new head"
+    assert gh.reads == 2
+
+
+def test_a_failed_check_never_waits_nor_does_a_gate_that_blocks_elsewhere(pr):
+    failed = {**DONE, "name": "lint", "conclusion": "FAILURE"}
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [failed, RUNNING]
+    g, gh, clock, _ = _waiting(pr, {"statusCheckRollup": [failed, DONE]})
+    assert _blocks(g) == {"ci"} and gh.reads == 1 and clock.slept == []
+    assert _ci(g)["detail"] == "running: release-check; failed: lint (failure)"
+    pr.data.update(statusCheckRollup=[DONE, RUNNING], isDraft=True)   # open blocks: the wait would change nothing
+    g, gh, clock, _ = _waiting(pr, {"statusCheckRollup": [DONE]})
+    assert _blocks(g) == {"ci", "open"} and gh.reads == 1 and clock.slept == []
+
+
+def test_no_wait_or_a_zero_wait_blocks_a_running_check_at_once(pr):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+    gh = Gh(pr, {"statusCheckRollup": [DONE]})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=gh, cfg=CFG)   # --no-wait: no CiWait
+    assert _blocks(g) == {"ci"} and _ci(g)["detail"] == "running: release-check" and gh.reads == 1
+    g, gh, clock, _ = _waiting(pr, {"statusCheckRollup": [DONE]}, seconds=0)
+    assert _blocks(g) == {"ci"} and gh.reads == 1 and clock.slept == []
+
+
+def test_gh_down_or_answering_garbage_during_the_wait_is_retried_then_named(pr):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+    down = mergeready.GateError("gh pr view 7: HTTP 502")
+    g, gh, clock, _ = _waiting(pr, down, {"statusCheckRollup": "garbage"}, {"statusCheckRollup": [DONE]})
+    assert g.ready and gh.reads == 5, g.checks   # down, garbage, then green: retried; then the gate again
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+    g, gh, clock, _ = _waiting(pr, down, seconds=40)
+    assert _blocks(g) == {"ci"}
+    assert _ci(g)["detail"] == ("running: release-check: still running after waiting 40 s (merge.ci_wait_seconds "
+                                "40); the last read: gh pr view 7: HTTP 502")
+
+
+def test_the_wait_reads_merge_ci_wait_seconds_and_ci_poll_seconds_bad_values_default():
+    w = mergeready.ci_wait_of(CFG)
+    assert (w.seconds, w.poll) == (mergeready.CI_WAIT, mergeready.CI_POLL) == (600, 20)
+    cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": 0, "ci_poll_seconds": 5}})
+    assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (0, 5)
+    for bad in ("600", True, -1, 10 ** 6, None):
+        cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": bad, "ci_poll_seconds": bad}})
+        assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (600, 20), bad
+
+
+def test_brain_merge_ready_awaits_a_running_check_and_no_wait_refuses_at_once(pr, monkeypatch, capsys):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+    gh, clock = Gh(pr, {"statusCheckRollup": [DONE]}), Clock()
+    monkeypatch.setattr(mergeready, "gh_view", gh)
+    real = mergeready.ci_wait_of
+    monkeypatch.setattr(mergeready, "ci_wait_of", lambda cfg=None, **kw: real(
+        CFG, **{**kw, "clock": clock, "sleep": clock.sleep}))
+    args = ["merge-ready", "7", "--repo-dir", str(pr.repo), "--slug", "owner/lab", "--no-fetch"]
+    assert cli.main([*args, "--no-wait"]) == 1 and gh.reads == 1
+    assert "running: release-check" in capsys.readouterr().out
+    gh.reads = 0
+    assert cli.main(args) == 0 and clock.slept == [20]
+    captured = capsys.readouterr()
+    assert "READY" in captured.out and "waiting for it" in captured.err
