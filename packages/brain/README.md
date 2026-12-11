@@ -925,6 +925,10 @@ brain decision premise add NODE --rests-on ID | --revisit-when ID --when W | --a
 brain decision premise eval [NODE] [--write] [--json]  # the checks and premise triggers read at zero token; --write
                                                # (and brain sync) records status changes, files met triggers as
                                                # revisit DDRs in the decision queue (docs/premises.md)
+brain decision premise list --propose [NODE] [--live] [--json]
+                                               # the premises the prose names by id and the store lacks (Revisit
+                                               # ifs, priority_reason, decided_*, milestone triggers), proposed,
+                                               # nothing written: the backfill (docs/premises.md)
 brain decision premises NODE [--json]          # what NODE rests on, what would reopen it, what it affects, and
                                                # what rests on it
 brain graph export --format jsonld [--select TERM...] [--hops N] [--out FILE]

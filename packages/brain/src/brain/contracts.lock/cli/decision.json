@@ -137,7 +137,9 @@
  ],
  "decision premise list": [
   "--json",
+  "--live",
   "--project",
+  "--propose",
   "<node>"
  ],
  "decision premise rm": [
