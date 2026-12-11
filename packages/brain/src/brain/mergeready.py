@@ -475,7 +475,22 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
             review_exempt(slug, cfg, _names(repo, mb, g.head)))
     _public(g, data, cfg)
     _pins(g, repo, data, remote)
-    await_ci(g, view, repo, wait)
+    waited = await_ci(g, view, repo, wait)
+    if waited and ci_ok(g):   # every other check is as old as the wait: the whole gate again, now, no wait
+        return regated(gate(repo, pr, slug, remote, fetch, view, cfg), waited)
+    return g
+
+
+def ci_ok(g: Gate) -> bool:
+    return any(c["check"] == "ci" and c["ok"] for c in g.checks)
+
+
+def regated(g: Gate, waited: float) -> Gate:
+    """``g``, the gate run again after a wait that ended green, its ``ci`` detail saying so (a check that started
+    running again since blocks as any running check does: no second wait)."""
+    for c in g.checks:
+        if c["check"] == "ci":
+            c["detail"] += f" (gated again after waiting {int(waited)} s for the CI)"
     return g
 
 

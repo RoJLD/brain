@@ -669,7 +669,9 @@ class Merger:
         from .inventory import AuditError
         try:
             g = self.gate(top, int(e["pr"]), str(e["repo"]), remote, self.view)
-            mergeready.await_ci(g, self.view, top, self._ci_wait(), waived=WAIVED)
+            waited = mergeready.await_ci(g, self.view, top, self._ci_wait(), waived=WAIVED)
+            if waited and mergeready.ci_ok(g):   # the other checks are as old as the wait: the gate again, now
+                g = mergeready.regated(self.gate(top, int(e["pr"]), str(e["repo"]), remote, self.view), waited)
         except (mergeready.GateError, AuditError, OSError, ValueError) as exc:
             return self._done(e, "failed", f"the merge gate could not run: {exc}")
         blocks = [c for c in g.blocks if c["check"] not in WAIVED and not c.get(mergeready.LOCAL)]

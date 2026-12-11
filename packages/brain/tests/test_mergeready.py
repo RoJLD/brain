@@ -339,7 +339,8 @@ class Clock:
 
 class Gh:
     """A fake gh pr view: the gate's first read answers ``pr.data``, each read after it the next step of ``script``
-    (a dict merged into the PR, or an exception raised); the last step repeats."""
+    (a dict merged into the PR, an exception raised, or a callable run whose answer is the step); the last step
+    repeats."""
 
     def __init__(self, pr, *script):
         self.pr, self.script, self.reads = pr, list(script), 0
@@ -350,6 +351,8 @@ class Gh:
             step = self.script[min(self.reads - 2, len(self.script) - 1)]
             if isinstance(step, Exception):
                 raise step
+            if callable(step):
+                step = step()
             if step is not None:
                 self.pr.data = {**self.pr.data, **step}
         return dict(self.pr.data)
@@ -371,9 +374,22 @@ def test_a_running_check_is_awaited_until_it_succeeds(pr):
     pr.data["statusCheckRollup"] = [DONE, RUNNING]
     g, gh, clock, lines = _waiting(pr, None, {"statusCheckRollup": [DONE, {**DONE, "name": "release-check"}]})
     assert g.ready, g.checks
-    assert _ci(g)["detail"] == "2 check(s) green (after waiting 40 s)"
-    assert clock.slept == [20, 20] and gh.reads == 3   # the gate's read, then one per poll
+    assert _ci(g)["detail"] == "2 check(s) green (gated again after waiting 40 s for the CI)"
+    assert clock.slept == [20, 20] and gh.reads == 4   # the gate's read, one per poll, the gate run again
     assert lines and "running: release-check" in lines[0] and "waiting for it (0 s of 60)" in lines[0]
+
+
+def test_main_moving_under_the_prs_file_during_the_wait_blocks_after_it(pr):
+    """Every other check is as old as the wait: a wait that ends green runs the whole gate again."""
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+
+    def main_moves():
+        pr.on_main({"a.txt": "a, on main meanwhile\n"})
+        return {"statusCheckRollup": [DONE]}
+    g, gh, clock, _ = _waiting(pr, main_moves, None)   # main moves once, at the first poll
+    assert _blocks(g) == {"fresh"} and "a.txt" in g.checks[1]["detail"], g.checks
+    assert _ci(g)["ok"] and "gated again after waiting 20 s" in _ci(g)["detail"]
 
 
 def test_a_running_check_that_fails_during_the_wait_blocks_at_once(pr):
@@ -435,7 +451,7 @@ def test_gh_down_or_answering_garbage_during_the_wait_is_retried_then_named(pr):
     pr.data["statusCheckRollup"] = [DONE, RUNNING]
     down = mergeready.GateError("gh pr view 7: HTTP 502")
     g, gh, clock, _ = _waiting(pr, down, {"statusCheckRollup": "garbage"}, {"statusCheckRollup": [DONE]})
-    assert g.ready and gh.reads == 4, g.checks   # down, garbage, then green: retried
+    assert g.ready and gh.reads == 5, g.checks   # down, garbage, then green: retried; then the gate again
     pr.data["statusCheckRollup"] = [DONE, RUNNING]
     g, gh, clock, _ = _waiting(pr, down, seconds=40)
     assert _blocks(g) == {"ci"}

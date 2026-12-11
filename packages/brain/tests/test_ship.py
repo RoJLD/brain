@@ -405,8 +405,14 @@ def test_the_first_gate_awaits_a_running_check_then_merges_and_no_wait_refuses_i
         if len(clock.slept) == 2:
             p["checks"] = "SUCCESS"
     lines: list[str] = []
-    rep = _merger(fake, _ci_gate(), sleep=sleep, clock=clock, gate_wait=600, say=lines.append).run()
+    gated, gate = [], _ci_gate()
+
+    def counting(*a):
+        gated.append(1)
+        return gate(*a)
+    rep = _merger(fake, counting, sleep=sleep, clock=clock, gate_wait=600, say=lines.append).run()
     assert rep.ok and [d["status"] for d in rep.done] == ["merged"], rep.done
+    assert len(gated) == 2   # the gate again once the wait ended green: its other checks were as old as the wait
     assert clock.slept == [mergeready.CI_POLL] * 2 and any("waiting for it" in x for x in lines)
     hub, fake = _setup(tmp_path, 8, checks="RUNNING")
     rep = _merger(fake, _ci_gate(), sleep=clock.sleep, clock=clock).run()   # gate_wait 0: --no-wait

@@ -169,10 +169,13 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
   (default 20) for `merge.ci_wait_seconds` at most (default 600), each read said on stderr. Done green, the check
-  passes (`after waiting N s`); one failing meanwhile blocks at once; past the wait it blocks naming the checks still
+  passes, and the whole gate runs again once, at once and with no wait, since every other check is as old as the
+  wait (`gated again after waiting N s for the CI`; main moved under the PR's files meanwhile blocks `fresh`); one
+  failing meanwhile blocks at once; past the wait it blocks naming the checks still
   running and the wait; a head that changes during the wait blocks (gate the new head); a read that fails or answers
   garbage is retried until the wait ends, then named. `--no-wait`, or `merge.ci_wait_seconds: 0`, blocks a running
-  check at once, as before. A repo whose `config.json` says it has no CI
+  check at once, as before. The command can then take up to `merge.ci_wait_seconds` more: a session whose shell
+  call has a shorter timeout runs it in the background with a bound, or passes `--no-wait`. A repo whose `config.json` says it has no CI
   (`merge.repos.<owner/name>.ci: false`, below) and whose head reports no check blocks marked `local`: `brain ship`'s
   merger answers it with its own local checks (step 2 and 3 of the merge queue), `brain merge-ready` alone never;
 - **review**: `brain review stamp` recorded the review of this very head ([review.md](review.md)), with no finding left
