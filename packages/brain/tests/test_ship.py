@@ -175,7 +175,7 @@ def _setup(tmp_path, *prs, rules=(), **kw):
 
 def _merger(fake, gate=None, batch=5, suite=None, **kw):
     kw = {"say": lambda line: None, "is_public": lambda repo: False, "sleep": lambda s: None, "ci_wait": 0,
-          "release": lambda top, merged_at, commit: [], **kw}   # the claim step: its own tests below
+          "gate_wait": 0, "release": lambda top, merged_at, commit: [], **kw}   # the claim step: its own tests below
     return ship.Merger(fake, gate or _gate(), suite or _suite_at(fake), batch, **kw)
 
 
@@ -369,6 +369,70 @@ def test_the_ci_wait_polls_until_green(tmp_path):
         if len(slept) == 2:
             p["new_checks"] = "SUCCESS"
     assert _merger(fake, sleep=sleep, ci_wait=3600).run().ok and slept == [ship.CI_POLL] * 2
+
+
+def _ci_gate():
+    """A gate whose ci check is the real one, on the rollup the merger's view reads (every other check green)."""
+    def gate(top, pr, slug, remote, view):
+        data = view(pr, slug, top)
+        g = mergeready.Gate(int(pr), slug, data["headRefOid"], data["baseRefName"])
+        g.rollup = data["statusCheckRollup"]
+        for c in CHECKS:
+            g.add(c, *(mergeready.ci(g.rollup) if c == "ci" else (True, f"{c} detail")))
+        return g
+    return gate
+
+
+class _Clock:
+    def __init__(self):
+        self.t, self.slept = 0.0, []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.slept.append(s)
+        self.t += s
+
+
+def test_the_first_gate_awaits_a_running_check_then_merges_and_no_wait_refuses_it(tmp_path):
+    """wi-brain-gate-wait-running-ci: SHIP-1 run 1 refused every PR of a batch whose release-check still ran."""
+    hub, fake = _setup(tmp_path, 7, checks="RUNNING")
+    p, clock = hub.prs[("acme/lab", 7)], _Clock()
+
+    def sleep(s):
+        clock.sleep(s)
+        if len(clock.slept) == 2:
+            p["checks"] = "SUCCESS"
+    lines: list[str] = []
+    rep = _merger(fake, _ci_gate(), sleep=sleep, clock=clock, gate_wait=600, say=lines.append).run()
+    assert rep.ok and [d["status"] for d in rep.done] == ["merged"], rep.done
+    assert clock.slept == [mergeready.CI_POLL] * 2 and any("waiting for it" in x for x in lines)
+    hub, fake = _setup(tmp_path, 8, checks="RUNNING")
+    rep = _merger(fake, _ci_gate(), sleep=clock.sleep, clock=clock).run()   # gate_wait 0: --no-wait
+    assert rep.done[-1]["status"] == "refused" and "ci: running: tests" in rep.done[-1]["reason"]
+
+
+def test_the_first_gate_refuses_past_the_wait_or_when_the_head_moves(tmp_path):
+    hub, fake = _setup(tmp_path, 7, checks="RUNNING")
+    clock = _Clock()
+    rep = _merger(fake, _ci_gate(), sleep=clock.sleep, clock=clock, gate_wait=60).run()
+    assert rep.done[0]["status"] == "refused" and "still running after waiting 60 s" in rep.done[0]["reason"]
+    assert not fake.ran("pr merge")
+    hub, fake = _setup(tmp_path, 8, checks="RUNNING")
+    p = hub.prs[("acme/lab", 8)]
+
+    def sleep(s):
+        clock.sleep(s)
+        p["head"] = "c" * 40   # a push during the wait
+    rep = _merger(fake, _ci_gate(), sleep=sleep, clock=clock, gate_wait=600).run()
+    assert rep.done[-1]["status"] == "refused" and "the head moved from aaaaaaaa to cccccccc" in rep.done[-1]["reason"]
+    assert not fake.ran("pr merge 8 ")
+
+
+def test_brain_ship_no_wait_goes_with_run_only(capsys):
+    assert cli.main(["ship", "7", "--no-wait"]) == 2
+    assert "--no-wait" in capsys.readouterr().err
 
 
 def test_the_gate_on_the_caught_up_head_refuses_with_nothing_waived(tmp_path):

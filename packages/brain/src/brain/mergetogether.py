@@ -230,21 +230,23 @@ def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tu
             print(f"brain merge-ready: warning: {left}", file=sys.stderr)
 
 
-def _gates(repo: Path, prs: list[str], slug: str, remote: str, fetch: bool, view, cfg) -> list[mergeready.Gate]:
-    """Each PR's gate, a PR given twice (by number, URL or branch) once."""
+def _gates(repo: Path, prs: list[str], slug: str, remote: str, fetch: bool, view, cfg,
+           wait=None) -> list[mergeready.Gate]:
+    """Each PR's gate, a PR given twice (by number, URL or branch) once; ``wait``: a check still running on a head
+    awaited (brain.mergeready.await_ci)."""
     gates: list[mergeready.Gate] = []
     for pr in prs:
-        g = mergeready.gate(repo, pr, slug, remote, fetch=fetch, view=view, cfg=cfg)
+        g = mergeready.gate(repo, pr, slug, remote, fetch=fetch, view=view, cfg=cfg, wait=wait)
         if g.pr not in {x.pr for x in gates}:
             gates.append(g)
     return gates
 
 
 def check(repo: Path, prs: list[str], slug: str = "", remote: str = "", fetch: bool = True, test: bool = False,
-          python: str = "", project: str = "", view=None, cfg=None) -> Together:
+          python: str = "", project: str = "", view=None, cfg=None, wait=None) -> Together:
     """The merge gate for ``prs`` merged together, in that order (module docstring); ``view``: gh pr view's answer
-    (default brain.mergeready.gh_view)."""
-    t = Together(_gates(repo, prs, slug, remote, fetch, view or mergeready.gh_view, cfg))
+    (default brain.mergeready.gh_view); ``wait``: each head's running CI awaited (brain.mergeready.CiWait)."""
+    t = Together(_gates(repo, prs, slug, remote, fetch, view or mergeready.gh_view, cfg, wait))
     bases = {g.base for g in t.gates}
     if len(t.gates) < 2:
         t.error = "a set of one PR: --with names another (brain merge-ready PR alone checks one)"

@@ -8,7 +8,11 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
 - **merge-check**: ``brain merge-check`` on the head against the merge base: nothing the base brought up to it is lost
   (its lines in the journals, decision logs, edge files and CHANGELOGs, its nodes), a head that merged an older base
   included; a no-op for a head that merged nothing;
-- **ci**: every check of the head completed green (success, neutral or skipped); one running or failed blocks. A
+- **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
+  running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
+  head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
+  (default 600; 0, or ``--no-wait``: it blocks at once); past that it blocks naming the checks still running and the
+  wait, and a head that changes during the wait blocks. A
   repo whose config.json says it has no CI (``merge.repos.<owner/name>.ci: false``) and whose head reports no check
   blocks here with a check marked :data:`LOCAL`: the merger's own local checks (brain ship: the views regenerated or
   the store checked, the targeted tests) answer it, never ``brain merge-ready`` alone;
@@ -36,9 +40,11 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from . import config, mergecheck, paths, public, resume, review
 from .inventory import AuditError, git
@@ -48,6 +54,10 @@ FIELDS = "number,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,titl
 GH_TIMEOUT = 120
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 LOCAL = "local"   # a check's key: a block the merger's own local checks answer (brain ship), not this gate
+CI_WAIT = 600       # config.json merge.ci_wait_seconds: a check still running on the head awaited this long at most
+CI_WAIT_MAX = 7200
+CI_POLL = 20        # merge.ci_poll_seconds: the head's checks read again this often while awaited
+CI_POLL_MAX = 600
 
 
 class GateError(Exception):
@@ -61,6 +71,7 @@ class Gate:
     head: str = ""
     base: str = ""
     checks: list[dict] = field(default_factory=list)   # {"check", "ok", "detail"}
+    rollup: list = field(default_factory=list)          # the head's checks as gh last read them (await_ci)
 
     def add(self, check: str, ok: bool, detail: str, local: bool = False) -> None:
         self.checks.append({"check": check, "ok": ok, "detail": detail, **({LOCAL: True} if local else {})})
@@ -152,6 +163,91 @@ def ci(rollup: list[dict]) -> tuple[bool, str]:
     if by["failed"] or by["running"]:
         return False, "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items() if k != "ok" and v)
     return True, f"{len(rollup)} check(s) green"
+
+
+def _running_only(rollup) -> bool:
+    """Some check of the head still running and none failed: the one state a wait can change into a pass."""
+    if not isinstance(rollup, list) or not rollup or not all(isinstance(c, dict) for c in rollup):
+        return False
+    states = {_check_state(c) for c in rollup}
+    return "running" in states and "failed" not in states
+
+
+@dataclass
+class CiWait:
+    """How long the gate awaits a check still running on the head (config.json ``merge.ci_wait_seconds``, 0: not at
+    all) and how often it reads the checks again (``merge.ci_poll_seconds``). ``clock`` and ``sleep`` are injectable:
+    the tests never sleep; ``say`` takes a progress line per read."""
+    seconds: float = CI_WAIT
+    poll: float = CI_POLL
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    say: Callable[[str], None] | None = None
+
+
+def _number(v, default: float, low: float, high: float) -> float:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high else default
+
+
+def ci_wait_of(cfg: config.Config | None = None, **kw) -> CiWait:
+    """The gate's CI wait from config.json ``merge``: ``ci_wait_seconds`` (default :data:`CI_WAIT`, 0 to
+    :data:`CI_WAIT_MAX`) and ``ci_poll_seconds`` (default :data:`CI_POLL`, 1 to :data:`CI_POLL_MAX`); a value out of
+    range or of another type is the default (brain check reports it against the schema)."""
+    cfg = cfg or config.load()
+    merge = cfg.data.get("merge") if isinstance(cfg.data.get("merge"), dict) else {}
+    return CiWait(_number(merge.get("ci_wait_seconds"), CI_WAIT, 0, CI_WAIT_MAX),
+                  _number(merge.get("ci_poll_seconds"), CI_POLL, 1, CI_POLL_MAX), **kw)
+
+
+def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -> float:
+    """The gate's ``ci`` check, blocked only by checks still running on the head (none failed), awaited: the head's
+    checks read again (``view``, gh pr view) every ``wait.poll`` seconds until every one is done or ``wait.seconds``
+    have passed; the seconds waited. No wait when ``wait`` is None or 0 s, when a check failed (it refuses at once),
+    or when another check than ``ci`` blocks (``waived``: the blocks the caller answers itself, brain ship's
+    ``fresh``): the gate would refuse anyway. Done green, the check passes; a check failed during the wait, it
+    blocks with it; past the deadline, it blocks naming the checks still running and the wait; a head that changes
+    during the wait blocks (what was checked is no longer the PR: gate it again); a read that fails or answers
+    garbage is retried until the deadline, then named."""
+    c = next((x for x in g.checks if x["check"] == "ci"), None)
+    if not wait or wait.seconds <= 0 or c is None or c["ok"] or c.get(LOCAL):
+        return 0.0
+    if not _running_only(g.rollup) or any(x is not c and x["check"] not in waived for x in g.blocks):
+        return 0.0
+    start = wait.clock()
+    deadline, last, detail = start + wait.seconds, "", c["detail"]
+    while True:
+        waited = wait.clock() - start
+        if wait.clock() >= deadline:
+            c.update(detail=f"{detail}: still running after waiting {int(waited)} s (merge.ci_wait_seconds "
+                            f"{int(wait.seconds)})" + (f"; the last read: {last}" if last else ""))
+            return waited
+        if wait.say:
+            wait.say(f"merge-ready {g.slug}#{g.pr}: {detail}; waiting for it ({int(waited)} s of "
+                     f"{int(wait.seconds)})")
+        wait.sleep(max(0.0, min(wait.poll, deadline - wait.clock())))
+        waited = wait.clock() - start
+        try:
+            data = view(str(g.pr), g.slug, repo)
+        except GateError as exc:
+            last = str(exc)[:200]
+            continue
+        head = str(data.get("headRefOid") or "") if isinstance(data, dict) else ""
+        rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+        if not head or not isinstance(rollup, list) or not all(isinstance(x, dict) for x in rollup):
+            last = f"gh pr view answered what cannot be read: {str(data)[:120]}"
+            continue
+        last = ""
+        if head != g.head:
+            c.update(ok=False, detail=f"the head moved from {g.head[:8]} to {head[:8]} while its CI was awaited "
+                                      f"({int(waited)} s): gate the new head")
+            return waited
+        g.rollup = rollup
+        if _running_only(rollup):
+            detail = ci(rollup)[1]
+            continue
+        ok, why = ci(rollup)
+        c.update(ok=ok, detail=f"{why} (after waiting {int(waited)} s)")
+        return waited
 
 
 def repo_settings(slug: str, cfg: config.Config) -> dict:
@@ -341,8 +437,10 @@ def _fetched(repo: Path, remote: str, g: Gate, branch: str, fetch: bool) -> None
 
 
 def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = True, view=gh_view,
-         cfg: config.Config | None = None) -> Gate:
-    """Every check of the PR ``pr`` of the repo checked out at ``repo`` (``slug``: owner/name, default the remote's)."""
+         cfg: config.Config | None = None, wait: CiWait | None = None) -> Gate:
+    """Every check of the PR ``pr`` of the repo checked out at ``repo`` (``slug``: owner/name, default the remote's);
+    ``wait``: a check still running on the head awaited, bounded, when nothing else blocks (:func:`await_ci`; None:
+    it blocks at once, as brain merge-ready --no-wait)."""
     cfg = cfg or config.load()
     remote = remote or "origin"
     slug = slug or public.repo_slug(git(repo, "remote", "get-url", remote, allow=(0, 2)).strip())
@@ -357,6 +455,7 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
     mb = _fresh(g, repo, f"{remote}/{g.base}")
     _merge_check(g, repo, mb)
     rollup = data.get("statusCheckRollup") or []
+    g.rollup = rollup if isinstance(rollup, list) else []
     if not rollup and not has_ci(slug, cfg):   # no CI declared: the merger's local checks answer it (LOCAL)
         g.add("ci", False, no_ci_detail(slug), local=True)
     else:
@@ -365,6 +464,7 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
             review_exempt(slug, cfg, _names(repo, mb, g.head)))
     _public(g, data, cfg)
     _pins(g, repo, data, remote)
+    await_ci(g, view, repo, wait)
     return g
 
 

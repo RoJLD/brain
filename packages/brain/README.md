@@ -1445,7 +1445,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   its base is told `brain views --reset && git merge BASE`.
 - **`brain merge-ready PR`**: the merge gate, before `gh pr merge`: the PR open and not a draft, main not moved under
   a file it touches since their merge base, `brain merge-check` on a head that merged main, every CI check green on
-  the head (a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
+  the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
+  `merge.ci_wait_seconds` at most, default 600, read again every `merge.ci_poll_seconds`, default 20, then blocks
+  naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
   block only `brain ship`'s local checks answer), the review's stamp for the head with no finding open (none for a PR
   whose every file `merge.repos.<owner/name>.review_exempt` covers: records, docs, views), the public check's stamp
   for a public repo, nothing private in the PR's title and body (a private repo's: no secret, names allowed); exit 0, a
@@ -1459,7 +1461,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   once per repo and number, its place said) and stops; `brain ship --run`, the merger, takes the lock
   `<BRAIN_HOME>/locks/ship.lock` (one merger per machine: exit 1 and the holder when another runs; a lock whose pid is
   gone is broken) and ships the queued PRs in order: the merge gate (`brain merge-ready`'s own checks, `fresh`
-  answered by the catch-up, and a no-CI repo's `ci` by the merger's own local checks; a fork PR, or a branch that is
+  answered by the catch-up, and a no-CI repo's `ci` by the merger's own local checks; a CI check still running on the
+  head awaited as `brain merge-ready` awaits it, `--no-wait` refusing it at once; a fork PR, or a branch that is
   the base, refused), main merged into the PR's head in a
   scratch worktree with the merge driver, the views regenerated once and `brain check`, `brain merge-check`, the
   targeted tests (`--strict`). A caught-up head is a new head, gated like any other: the public check's stamp before

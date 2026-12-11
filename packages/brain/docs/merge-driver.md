@@ -165,8 +165,14 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   behind main on other files only is fresh;
 - **merge-check**: `brain merge-check` (above) on that head against the merge base: nothing main brought up to it is
   lost, a head that merged an older main included; a no-op for a head that merged nothing;
-- **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one still running or
-  failed blocks, and so does a head with no check at all. A repo whose `config.json` says it has no CI
+- **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
+  once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
+  (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
+  (default 20) for `merge.ci_wait_seconds` at most (default 600), each read said on stderr. Done green, the check
+  passes (`after waiting N s`); one failing meanwhile blocks at once; past the wait it blocks naming the checks still
+  running and the wait; a head that changes during the wait blocks (gate the new head); a read that fails or answers
+  garbage is retried until the wait ends, then named. `--no-wait`, or `merge.ci_wait_seconds: 0`, blocks a running
+  check at once, as before. A repo whose `config.json` says it has no CI
   (`merge.repos.<owner/name>.ci: false`, below) and whose head reports no check blocks marked `local`: `brain ship`'s
   merger answers it with its own local checks (step 2 and 3 of the merge queue), `brain merge-ready` alone never;
 - **review**: `brain review stamp` recorded the review of this very head ([review.md](review.md)), with no finding left
@@ -187,9 +193,15 @@ The repo's merge settings are `config.json`'s `merge.repos`, keyed by `owner/nam
 name has a CI and every PR of it needs a review stamp:
 
 ```json
-"merge": {"repos": {"acme/notes": {"ci": false,
+"merge": {"ci_wait_seconds": 600, "ci_poll_seconds": 20,
+          "repos": {"acme/notes": {"ci": false,
                                    "review_exempt": ["notes/**", "records/**", "docs/**", "*.md"]}}}
 ```
+
+`merge.ci_wait_seconds` (0 to 7200, default 600) and `merge.ci_poll_seconds` (1 to 600, default 20) are the running
+check's wait, for every repo: `brain merge-ready`, its `--with`, and `brain ship --run`'s first gate of each PR
+(`--no-wait` there too). Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
+config set`.
 
 The repo is `--slug OWNER/NAME`, else the remote's GitHub URL, else the PR's own URL (gh runs in the checkout). A
 green answer writes `<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json` and names the head it checked: merge
@@ -198,6 +210,7 @@ with `--match-head-commit`, so that a push made since (a new head, unchecked) ma
 ```bash
 brain merge-ready 152                      # from a checkout of the PR's repo: what blocks, or READY and the head
 brain merge-ready 152 --repo-dir ../brain --json    # the checks as JSON, and the stamp's path when ready
+brain merge-ready 152 --no-wait            # a CI check still running blocks at once (default: awaited)
 gh pr merge 152 --merge --match-head-commit <head sha>    # only the head it said READY for
 ```
 

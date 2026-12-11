@@ -2,6 +2,7 @@
  "merge-ready": [
   "--json",
   "--no-fetch",
+  "--no-wait",
   "--project",
   "--python",
   "--remote",
