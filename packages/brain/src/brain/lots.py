@@ -744,9 +744,11 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
 
 
 def _policy(wp: WavePlan, pl: waves.Plan, st: resume.Store, c: Cut, hot: tuple, day: date, project: str) -> None:
-    """The plan's policy parts (brain.lotpolicy): carry-with, the starvation slot (neither of what the other or the
-    quick-win slot proposes), the monolith candidates with their split items."""
+    """The plan's policy parts (brain.lotpolicy): carry-with, then the quick-win slot without the items carried, the
+    starvation slot without either's (no item proposed twice), the monolith candidates with their split items."""
     wp.carried = carry_with(pl, st, wp.wid, wp.lots, wp.units, wp.params.ceiling, *hot, day)
+    if wp.carried:
+        wp.slot = waves.quickwin_slot(pl, wp.wid, exclude=set(wp.carried))
     wp.starvation = starvation_slot(pl, wp.wid, wp.params.starvation, day,
                                     exclude={*wp.carried, *wp.slot.get("candidates", ())})
     wp.monoliths = [{**m, "split": split_command(project, m["file"])} for m in c.monoliths]

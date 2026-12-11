@@ -791,7 +791,7 @@ points and the budget its brief starts under (400k up to 2 points, 600k up to 4,
 propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
 candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
 **Carry-with**: a startable item of size S created over 14 days ago, in no wave or a later one, whose strong code
-entries all lie inside a lot's files is carried with the first lot it fits within the ceiling (« carried with », the
+entries all lie inside what the lot's items say they edit (their strong entries) is carried with the first lot it fits within the ceiling (« carried with », the
 command that moves it into the wave). Beside the quick-win slot, a **starvation slot** keeps `wave_plan.starvation_share`
 of the wave's places (0.1, one place at least; 0 none) for the oldest startable items: the wave's open items created
 over 14 days ago fill it, and while a place is free the plan names the oldest startable items outside the wave (none

@@ -125,18 +125,36 @@ def test_params_over_the_defaults(raw, ceiling, share):
 @pytest.mark.parametrize("raw, error, said", [
     ({"wave_plan": [3]}, "", "wave_plan list: an object"),
     ({"wave_plan": {"max_item": 4}}, "", "wave_plan.max_item: no such key"),
-    ({}, "config.json: not readable JSON (...)", "not read (config.json: not readable JSON (...))"),
+    ({}, "config.json: not readable JSON (...)",
+     "not read cleanly (config.json: not readable JSON (...)): wave_plan at its defaults"),
 ])
 def test_a_wave_plan_that_cannot_be_used_is_said(raw, error, said):
     p = lotpolicy.params(raw, error)
     assert p.ceiling == lotpolicy.Ceiling() and any(e.startswith(said) for e in p.errors)
 
 
+def test_a_config_behind_its_migrations_is_read_as_it_stands_and_said():
+    p = lotpolicy.params({"wave_plan": {"max_items": 2}}, "behind the engine's migrations")
+    assert p.ceiling.items == 2
+    assert p.errors == ("not read cleanly (behind the engine's migrations): wave_plan read as it stands",)
+
+
 def test_an_unreadable_config_json_is_said_in_the_plan(tmp_path, monkeypatch):
     root = _store(tmp_path, [_item("wi-a", "a.py")])
     (root / "config.json").write_text("{not json", encoding="utf-8")
     text = "\n".join(lots.render(_plan(_configured(monkeypatch, root))))
-    assert "config.json not read (config.json: not readable JSON" in text
+    assert "config.json not read cleanly (config.json: not readable JSON" in text
+
+
+def test_an_item_carried_with_a_lot_is_not_also_a_quick_win_candidate(tmp_path):
+    items = [_item("wi-a", "core.py", "M")]   # an M item: the quick-win slot keeps its place free
+    outside = [_item("wi-old", "core.py", created=OLD, value="high", value_reason="the test's"),
+               _item("wi-qw", "elsewhere.py", value="high", value_reason="the test's")]
+    root = _store(tmp_path, items, outside)
+    before = lots.waves.quickwin_slot(lots.waves.load(root / "notes" / "graph", root), "wave-1.1.0")
+    assert "wi-old" in before["candidates"]   # a quick win on its own
+    wp = _plan(root)
+    assert list(wp.carried) == ["wi-old"] and wp.slot["candidates"] == ["wi-qw"]
 
 
 def test_size_points_and_budgets():

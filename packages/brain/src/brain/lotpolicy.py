@@ -83,7 +83,10 @@ def params(data, error: str = "") -> Params:
     """config.json's ``wave_plan`` (``data``: the whole config's data; ``error``: why the file did not read) over the
     defaults: ``max_items`` and ``max_points`` whole numbers of 1 or more, ``starvation_share`` a number from 0 to 0.5
     (0: no slot). Every value left at its default for a fault is said in ``errors``."""
-    errors = [f"not read ({error}): wave_plan at its defaults"] if error else []
+    errors = []
+    if error:   # a file that did not read has no data (the defaults); one behind its migrations is read as it is
+        errors.append(f"not read cleanly ({error}): wave_plan "
+                      + ("read as it stands" if isinstance(data, dict) and "wave_plan" in data else "at its defaults"))
     raw = data.get("wave_plan", {}) if isinstance(data, dict) else {}
     if not isinstance(raw, dict):
         errors.append(f"wave_plan {type(raw).__name__}: an object (its keys {', '.join(KEYS)}); the defaults used")
