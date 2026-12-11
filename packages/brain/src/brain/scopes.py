@@ -486,14 +486,23 @@ def floor(tree: Tree, nid: str) -> tuple[str, str]:
     return best, where
 
 
+# The kinds of node that carry the facets (brain.projects.FACETS): a project, a read-only one and a container; a
+# tenant mount, a notes home and a tombstone (an ended project serves no perimeter) hold none, as brain check says.
+FACET_KINDS = ("project", "read", "container")
+
+
 def facet(tree: Tree, nid: str, key: str) -> tuple[str | None, str | None]:
     """(the value of the facet ``key`` (brain.projects.FACETS: perimeter, distribution) that ``nid`` carries, the node
     that sets it): its own, else the nearest along its chain, a container's default or a parent project's own value;
-    (None, None) when none declares one. A value this engine does not know is kept as written (a later engine's); one
-    that is not a word (brain check refuses it) is passed over."""
+    (None, None) when none declares one, and for a node of a kind that holds none (:data:`FACET_KINDS`), whose own
+    value is passed over along a chain too. A value this engine does not know is kept as written (a later engine's);
+    one that is not a word (brain check refuses it) is passed over."""
+    node = tree.nodes.get(nid)
+    if node is None or node.kind not in FACET_KINDS:
+        return None, None
     for x in [nid, *tree.chain(nid)]:
         node = tree.nodes.get(x)
-        value = node.data.get(key) if node is not None else None
+        value = node.data.get(key) if node is not None and node.kind in FACET_KINDS else None
         if isinstance(value, str) and value.strip():
             return value, x
     return None, None
@@ -506,7 +515,7 @@ def facets(tree: Tree, nid: str) -> dict:
     node = tree.nodes.get(nid)
     out: dict = {}
     for key in projects.FACETS:
-        own = node.data.get(key) if node is not None else None
+        own = node.data.get(key) if node is not None and node.kind in FACET_KINDS else None
         value, source = facet(tree, nid, key)
         out[key] = own if isinstance(own, str) and own.strip() else None
         out[f"{key}_effective"] = value

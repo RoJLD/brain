@@ -83,7 +83,7 @@ def cmd_projects(args, root: Path) -> int:
 def _with_facets(data: list[dict], base: Path, perimeter: str | None) -> list[dict]:
     """Each entry with its facets (brain.scopes.facets: its own perimeter and distribution, else the nearest along the
     scope tree), then only those whose perimeter is ``perimeter`` when given. A value neither of the list nor carried
-    by any entry is refused (a typo never reads as an empty perimeter); one the registry carries but this engine does
+    by any node of the registry's tree (--project narrows ``data`` first) is refused (a typo never reads as an empty perimeter); one the registry carries but this engine does
     not know (a later engine's) is kept."""
     from .. import scopes
     tree = scopes.load(base)
@@ -91,7 +91,8 @@ def _with_facets(data: list[dict], base: Path, perimeter: str | None) -> list[di
         d.update(scopes.facets(tree, d["name"]))
     if perimeter is None:
         return data
-    if perimeter not in projects.PERIMETERS and all(d["perimeter_effective"] != perimeter for d in data):
+    carried = {scopes.facet(tree, n, projects.PERIMETER)[0] for n in tree.nodes}   # the whole registry's, not data's
+    if perimeter not in projects.PERIMETERS and perimeter not in carried:
         raise SystemExit(f"brain: --perimeter {perimeter!r} is not one of {', '.join(projects.PERIMETERS)}, and no "
                          "project carries it")
     return [d for d in data if d["perimeter_effective"] == perimeter]

@@ -141,6 +141,15 @@ def test_every_other_kind_of_entry_refuses_the_keys(brain, monkeypatch):
     assert any(e.startswith("tenant team: a tenant mount is opaque") and "perimeter" in e for e in errors)
     assert any(e.startswith("project old") and "distribution" in e for e in errors)
     assert any(e.startswith("project notes: a notes home holds") and "perimeter" in e for e in errors)
+    # and its readers agree: an entry that holds none carries none, nor hands one down
+    brain("alpha: {root: ., parent: old}\nold: {title: ended, status: archived, parent: pro, perimeter: life}\n"
+          "team: {title: hosted, tenant: {}, parent: pro, perimeter: gov}\n")
+    tree = scopes.load(brain.root)
+    assert scopes.facet(tree, "alpha", "perimeter") == ("career", "pro")   # old's own passed over
+    assert scopes.facets(tree, "old") == dict.fromkeys(FACET_KEYS) == scopes.facets(tree, "team")
+    assert _projects_json(brain.root, "--perimeter", "career") == {"alpha": _projects_json(brain.root)["alpha"]}
+    with pytest.raises(SystemExit, match="no project carries it"):   # an ended project's value is carried by none
+        cli.main(["--root", str(brain.root), "projects", "--perimeter", "galaxy"])
 
 
 def test_a_project_inherits_the_nearest_value_along_its_chain_its_own_winning(brain):
@@ -195,6 +204,19 @@ def test_perimeter_refuses_a_typo_and_keeps_a_value_the_registry_carries(brain, 
         cli.main(["--root", str(brain.root), "projects", "--perimeter", "enterprize"])
     brain(REGISTRY.replace("perimeter: foundation", "perimeter: galaxy"))   # a later engine's value
     assert set(_projects_json(brain.root, "--perimeter", "galaxy")) == {"gamma"}
+    # carried by the registry, not by the one entry --project keeps: no match, never a refusal
+    assert _projects_json(brain.root, "--perimeter", "galaxy", "--project", "beta") == {}
+
+
+def test_project_reads_the_registrys_tree_not_the_projects_folder(brain, monkeypatch, tmp_path):
+    """--project moves the root to the project's folder: the facets still come from the brain's tree, found from
+    --root alone (no BRAIN_CONFIG, BRAIN_PROJECTS), even when that folder holds a config.json of its own."""
+    monkeypatch.delenv("BRAIN_CONFIG")
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    (tmp_path / "beta" / config.FILE).write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}}), encoding="utf-8")
+    beta = _projects_json(brain.root, "--project", "beta")["beta"]
+    assert (beta["perimeter_effective"], beta["perimeter_from"]) == ("enterprise", "acme")
+    assert (beta["distribution_effective"], beta["distribution_from"]) == ("distributed", "beta")
 
 
 def test_brain_scopes_json_carries_each_nodes_facets(brain, capsys):
