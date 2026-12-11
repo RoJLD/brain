@@ -83,6 +83,49 @@ and the names of no wave or item. `Placement.constraints()` gives the
 composer its rules: `pin`, `choice`, `earliest`, `latest`, `before_era`, `after_era`, `after`, `together`, `own_lot`,
 `out`.
 
+## Stale placements: what a reached wave left behind
+
+A wave's milestone counts only the items still linked to it, so a wave can read 100 % and be reached while items
+planned for it fell out of it. `brain.staleplacement` (`wi-brain-wave-stale-placement`) finds each open item (todo,
+doing, blocked) a reached wave left behind, in two kinds:
+
+- **prop**: the item is in no wave (`part_of` none, carried to none) and its placement names a reached wave: its
+  `props.place` (the strict grammar) or its `props.wave_planned`, `props.planned_wave` or `props.wave` (the free-text
+  grammar), as a pin, a choice, or a bound (« s12 or later »; « after s11 » is a bound on s12). It is not flagged
+  when its placement is settled elsewhere. A `props.place` settles it unless the waves it names are all past: one
+  that names a wave still ahead, no wave at all (items it comes after or with, a stage), `out`, `unplaced`, or a newer
+  format settles it, and then the free text is history. Without a `props.place`, « out » to the owner or for later
+  settles it, or a pin, a choice or a bound on a pending wave or on a wave not made yet; a trigger beside the reached
+  wave settles nothing. A free text whose part outside its parentheses holds no placement at all is read again with
+  them opened (« with the format wave (s11) »); a placement outside them (« after wi-x (was s1) », « its own lot
+  (was s1) », « round 2 (was s1) », « beside wi-x ») keeps the parenthesis an aside. A stage (« after 1.0 ») is not
+  a wave: an item placed after a stage is not stale;
+- **part_of**: its wave now is a reached wave: it is `part_of` that wave and not carried, or carried
+  (`props.carried_to`, a wave id or a release) to that wave, which then names the finding (it left the item behind).
+
+An item carried to a pending wave (`part_of` its first wave, `props.carried_to` the wave now) is not stale: that is
+how a carry is written. A dropped wave is not a reached one: an item whose wave is a dropped one is a plan error of
+brain check already, and a wave prop naming a dropped wave is not reported here (`brain wave placements` lists it as a
+stale pin).
+
+`brain check` prints each **prop** finding as a warning, with the item, the reached wave and the fix (the first
+pending wave). A **part_of** finding is not repeated there: brain check's own line on the waves already names the same
+items, once each, with their fix:
+
+```text
+warning: plan: stale placement: wi-x: open, props.wave_planned 's10' names wave-s10, reached, and it is in no pending
+wave: brain item link wi-x part_of wave-s16 (or brain item set wi-x wave_planned=wave-s16; for the backlog, clear
+props.wave_planned)
+warning: plan: wave-s14: reached, and 1 open item(s) still in it: wi-y (carry each to a pending wave, brain item set
+ID props.carried_to=WAVE-ID, or drop it)
+```
+
+It is a warning, never an error: a store's old data never turns its check red. Replayed on the graph that showed the
+gap (waves s10 to s14 read reached with 28 open items planned for them), it flagged 23 items: 17 of the 23 the
+owner's triage found stale, and 6 older ones, of waves s8, s9 and 0.4.1. Of the 6 it missed, 3 are placed « after
+1.0 », which the triage kept, and 3 say « with the format wave (s11), beside wi-x », whose parenthesis stays an aside.
+`brain wave retro` lists both kinds, for the waves up to the one it measures (docs/wave-retro.md).
+
 ## `brain wave placements --json`
 
 `format` 1, keys only added: `format`, `place_v`, `counts` (by status), `items` (each: `id`, `status`, `wave`, `pin`,

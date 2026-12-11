@@ -18,7 +18,7 @@ from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisio
                 gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, notes, ownerwaits, partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
                 render, scopes, settingnodes,
-                sizing, skew, specs,
+                sizing, skew, specs, staleplacement,
                 stacks, techgraph, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
 from ._common import _now, _on_main, _project, _queue_changed, _repos, _scope, _store_label
@@ -155,7 +155,8 @@ def _plan_checks(project: projects.Project, root: Path, store: Path, stale: view
     errors = waves.problems(plan)
     for line in errors:
         print(f"error: plan: {line}")
-    for line in waves.warnings(plan) + placement.warnings(plan):
+    # the open items a reached wave left behind (wi-brain-wave-stale-placement): warnings, never an error
+    for line in waves.warnings(plan) + placement.warnings(plan) + staleplacement.lines(plan):
         print(f"warning: plan: {line}")
     view = _plan_view(project, root, store)
     if waves.stale(root, store, view):

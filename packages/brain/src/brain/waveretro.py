@@ -27,7 +27,9 @@ window (a merge commit ``Merge pull request #N``, or a squash commit ``Title (#N
 - **stale startable items**: the store's startable items created more than :data:`STALE_DAYS` days before the
   window's end, by priority;
 - **decided but not applied**: the DDRs answered more than :data:`DECIDED_DAYS` days before the window's end whose
-  linked items of this store are still todo.
+  linked items of this store are still todo;
+- **stale placements**: the open items a reached wave up to this one left behind (brain.staleplacement), as the graph
+  reads now.
 
 Each threshold crossed (:data:`THRESHOLDS`) names the lessons of the store that watch it (``props.retro_check``, one
 key or several, comma-separated); ``--seen`` marks each one seen again from the wave (brain.lessons.seen), which files
@@ -43,7 +45,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path, PurePosixPath
 
-from . import closemerged, collisions, decisions, lessons, records, resume, waves
+from . import closemerged, collisions, decisions, lessons, records, resume, staleplacement, waves
 from .closemerged import END, SEP, CloseError, _git
 
 FORMAT = "1"
@@ -66,6 +68,7 @@ THRESHOLDS = {   # key (a lesson's props.retro_check) -> what crossing it means
     "surface-precision": f"the predicted surfaces' precision under {PRECISION:.0%} (over {MIN_ITEMS}+ items)",
     "stale-startable": f"a startable item older than {STALE_DAYS} days",
     "decided-not-applied": f"a DDR answered over {DECIDED_DAYS} days ago whose item is still todo",
+    "stale-placement": "an open item a reached wave (this one or one before it) left behind",
 }
 DAY = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
 RENUMBER = re.compile(r"(?i)\brenumber")   # « Renumber: ADR-020 is ADR-023 », « the ADR renumbered 031 »
@@ -154,6 +157,7 @@ class Retro:
     surfaces: list[dict] = field(default_factory=list)          # one per item measured
     stale: dict[str, list[dict]] = field(default_factory=dict)  # priority -> [{id, title, age}]
     decided: list[dict] = field(default_factory=list)           # {ddr, answered, items}
+    placements: list[dict] = field(default_factory=list)        # brain.staleplacement's findings, up to the wave
     before: dict | None = None                                  # the wave before's summary, same measure
     crossed: list[dict] = field(default_factory=list)           # {key, value, means, lessons, seen, already}
     unknown: list[str] = field(default_factory=list)            # "<lesson>: <key>": a retro_check key of no threshold
@@ -175,6 +179,7 @@ class Retro:
                 "hot": self.hot(), "monoliths": monoliths(self.prs), "renumbers": self.renumbers,
                 "changelog_rounds": changelog_rounds(self.prs), "surfaces": self.surfaces,
                 "surface_totals": surface_totals(self.surfaces), "stale": self.stale, "decided": self.decided,
+                "stale_placement": self.placements,
                 "crossed": self.crossed, "unknown_checks": self.unknown}
 
 
@@ -444,6 +449,8 @@ def _crossings(r: Retro) -> list[tuple[str, str]]:
         out.append(("stale-startable", str(sum(len(v) for v in r.stale.values()))))
     if r.decided:
         out.append(("decided-not-applied", str(len(r.decided))))
+    if r.placements:
+        out.append(("stale-placement", str(_left_behind(r))))
     return out
 
 
@@ -499,6 +506,7 @@ def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | Non
     out.surfaces = surfaces(store, out.prs)
     out.stale = stale_items(plan, end)
     out.decided = decided_not_applied(root, plan, end)
+    out.placements = [f.as_dict() for f in staleplacement.up_to(plan, staleplacement.findings(plan), wid)]
     watch, out.unknown = watching(store)
     st = resume.Store.load(store)
     done = {e["from"] for e in st.edges if e.get("to") == wid and e.get("type") == lessons.LEARNED}
@@ -513,6 +521,16 @@ def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | Non
                     done.add(lid)
         out.crossed.append(row)
     return out
+
+
+def _left_behind(r: Retro) -> int:
+    """The items of the retro's stale placements (an item may hold several: each reached wave its props name)."""
+    return len({p["item"] for p in r.placements})
+
+
+def _placed(p: dict) -> str:
+    """How a stale placement names its reached wave: « props.KEY names W » or « part_of W »."""
+    return f"props.{p['key']} names {p['wave']}" if p["kind"] == staleplacement.PROP else f"part_of {p['wave']}"
 
 
 def _pct(n: int, d: int) -> str:
@@ -566,6 +584,11 @@ def render(r: Retro, every: bool = False) -> list[str]:
               for d in (r.decided if every else r.decided[:HOT_SHOWN])]
     if len(r.decided) > HOT_SHOWN and not every:
         lines.append(f"  ... {len(r.decided) - HOT_SHOWN} more (--all)")
+    lines.append("stale placements (open items left behind by a reached wave up to this one, as the graph reads "
+                 f"now): {_left_behind(r)}")
+    lines += [f"  {p['item']}: {_placed(p)}: {p['fix']}" for p in (r.placements if every else r.placements[:HOT_SHOWN])]
+    if len(r.placements) > HOT_SHOWN and not every:
+        lines.append(f"  ... {len(r.placements) - HOT_SHOWN} more (--all)")
     for c in r.crossed:
         if c["seen"] or c["already"]:
             tail = "seen again: " + ", ".join(c["seen"] + [f"{x} (already, from this wave)" for x in c["already"]
