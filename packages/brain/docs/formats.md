@@ -412,7 +412,7 @@ projects) keeps its `v` 1 unwritten, so that brain 0.2.5, which reads every key 
 | `memory-sync/state.json` | `v` 1 | the memory sync refuses before any fetch: `last.json` says « failed » and the alert names brain update |
 | `ship/queue.json` | `v` 1 | `brain ship` refuses to queue a PR or to run the merger (exit 1, the refusal said); `--list` still reads it |
 | `night/queue.json` | `v` 1 (`nightqueue.V`) | `brain night add` and `remove` refuse (exit 2, the refusal said); `brain night run --apply` starts no lot (the digest says blocked); `list` and `plan` still read it |
-| `night/digest-<date>.json` | `v` 1 (written whole by each night run, not through `brain.stateio`; its Markdown beside it) | none: a digest is written once; `brain night digest` reads any `v` and prints the keys it knows |
+| `night/digest-<run id>.json` | `v` 1 (the run id its start in UTC, `2026-12-12T010000Z`; written whole after each lot of the run, not through `brain.stateio`, every string through `brain.secretscan`; its Markdown beside it) | none: a digest is written once; `brain night digest` reads any `v` and prints the keys it knows |
 | `formats/<project>.json` | `v` 1 | `brain formats check` runs and reports as usual, and remembers no result: each check runs again next time |
 | `release/verified.json` | `v` 1 (derived: written whole by each verify, not through `brain.stateio`) | `brain release verify` runs and reports its checks, says it recorded nothing and removes the previous record, so `brain release status` reads no verify on this machine rather than an older pass |
 | `vault/device.json` | `v` 1 | `brain vault device init` (`--rotate` too) and `device forget-previous` refuse before the keystore is touched |

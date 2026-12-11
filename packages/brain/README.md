@@ -1746,20 +1746,26 @@ night never types, reads or stores a key, and refuses to start without a login).
 - **`brain night plan [--json]`**: what a run would do now, nothing started: the CLI found and logged in, the weekly
   quota against `night.quota_stop` (85), merges on or off (`night.merge`, off by default), each lot ready or not and
   its command. Exit 1 when the run is blocked.
-- **`brain night run --apply`**: the owner's gesture or their scheduled task's (refused in a Claude Code session's
-  shell; without `--apply`, the plan). Each ready lot in order: the quota checked first (at the stop, with no
-  reading of the week in force or one older than 12 hours, the night stops), the session told to read its brief and
+- **`brain night run --apply`**: the owner's gesture or their scheduled task's (the guard refuses it to a session,
+  category `arming`, and it refuses itself while any session marker is set; without `--apply`, the plan; SIGTERM,
+  SIGHUP and Ctrl+C stop the running session's tree and write the digest before the lock goes). Each ready lot in
+  order: the quota checked first (the week's reading plus the night's own spend since it, converted by the ledger's
+  calibrated $ per %; at the stop, or unknown: no reading, one older than 12 hours, or one older than 60 minutes
+  without a conversion, the night stops), the session told to read its brief and
   to write its result file (`done`, `continue` or `failed`, its PRs, whether one touches a one-way door); `continue`
   gets another turn while its context stays under `night.restart_at` (0.6) of its budget (an unknown context counts
   as past it); past it a coordinator writes its hand-over note and a fresh successor carries on
-  (`night.max_restarts`), a lot stops checkpointed. Each PR is held for the morning (merges off, a checkpointed lot,
-  a draft, a one-way door: a contract lock, a schema, a licence, a version, tag or pin PR, a `Contract:` line,
-  `night.hold`; another PR open in the ship queue) or queued with `brain ship` and merged by `brain ship --run` under
-  its gate. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
+  (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (its worktree's branch and head commit) is
+  gated; one the lot merged itself is flagged, and a one-way door there stops the night. Each PR is held for the
+  morning (merges off, a repo not in `night.repos`, a checkpointed lot, a draft, a one-way door: a contract lock, a
+  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; another PR open in the ship queue)
+  or queued with `brain ship` and merged by `brain ship --run` under its gate. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
   merger did not do) stops the night; a lot that ran leaves the queue at once, and the digest is written after each
   lot and on a crash.
-- **`brain night digest [--date YYYY-MM-DD] [--json]`**: the morning digest, `<BRAIN_HOME>/night/digest-<date>.json`
-  (`v` 1) and its Markdown: merged, waiting on the owner, failed, each lot's turns, restarts and cost.
+- **`brain night digest [--date YYYY-MM-DD] [--json]`**: the morning digest, `<BRAIN_HOME>/night/digest-<run id>.json`
+  (`v` 1, the run id its start in UTC) and its Markdown, its lines through the secret patterns: merged, merged by a
+  lot itself, waiting on the owner (held PRs, a failed or stopped lot's PRs never gated, checkpointed or stopped
+  lots), failed, each lot's turns, restarts and cost.
 
 v1 is bounded: one machine, one lot at a time; the scheduled task that starts it, and the machine kept awake, are the
 owner's to plan and apply (wi-brain-night-test-phase).

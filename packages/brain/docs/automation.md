@@ -197,6 +197,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `automation-raise` | terminal | manual | manual | raise | |
 | `money` | terminal | manual | manual | money | |
 | `arming` | terminal | manual | manual | arming | |
+| `night-run` | terminal | manual | manual | arming | `brain night run --apply` |
 | `visibility` | terminal | manual | manual | visibility | |
 | `accounts` | terminal | manual | manual | accounts | |
 | `legal` | terminal | manual | manual | legal | |

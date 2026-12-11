@@ -18,13 +18,16 @@ USAGE = """\
                  auth status, never a key), the weekly quota against config.json night.quota_stop (85), merges on or
                  off (night.merge, default off), each lot ready or not and its command; exit 1 when the run is blocked
   brain night run [--apply] [--json]   without --apply, the plan; with it ({owner}'s, or their scheduled task's;
-                 refused in a Claude Code session's shell): each ready lot in order, a headless session (claude -p) in
-                 its worktree, another turn while it reports continue and its context stays under night.restart_at of
-                 its budget (a coordinator past it hands over to a fresh successor, night.max_restarts), its PRs held
-                 (one-way door, merges off, the gate's refusal) or merged by brain ship; it stops at the first failure
-                 or at the quota stop; the digest written; exit 1 when it stopped on a failure or was blocked
-  brain night digest [--date YYYY-MM-DD] [--json]   the morning digest (<BRAIN_HOME>/night/digest-<date>.json and
-                 .md): merged, waiting on {owner}, failed, each lot
+                 the guard refuses it to a session, and it refuses itself while any session marker is set): each ready
+                 lot in order, a headless session (claude -p) in its worktree, another turn while it reports continue
+                 and its context stays under night.restart_at of its budget (a coordinator past it hands over to a
+                 fresh successor, night.max_restarts), the lot's own PRs held (one-way door, merges off, a repo not in
+                 night.repos, the gate's refusal) or merged by brain ship; it stops at the first failure or at the
+                 quota stop (the reading plus the night's own spend; unknown stops it too); the digest written after
+                 each lot; exit 1 when it stopped on a failure or was blocked, 130 on SIGTERM, SIGHUP or Ctrl+C (the
+                 session's tree stopped, the digest written, then the lock released)
+  brain night digest [--date YYYY-MM-DD] [--json]   the morning digest (<BRAIN_HOME>/night/digest-<run id>.json and
+                 .md; --date: that UTC day's newest run): merged, waiting on {owner}, failed, each lot
 """
 
 

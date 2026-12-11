@@ -47,16 +47,22 @@ RESETS_AT`), the queue empty, no lot ready (a brief or a worktree missing, a bud
 
 ## The night: the run
 
-`brain night run --apply` runs it, from the owner's terminal or their scheduled task (never a Claude Code session's
-shell: it refuses there). One run at a time: the lock `<BRAIN_HOME>/locks/night.lock`. For each ready lot, in order:
+`brain night run --apply` runs it, from the owner's terminal or their scheduled task, never a Claude Code session: it
+is an owner gesture the guard refuses to a session's tool call ([guards.md](guards.md), category `arming`), and the
+command refuses itself while any session marker is set, even empty. One run at a time: the lock
+`<BRAIN_HOME>/locks/night.lock`. SIGTERM, SIGHUP and Ctrl+C stop the running session's whole tree, write the digest
+with the stop `crash`, then release the lock (exit 130). Each run has an id, its start in UTC (`2026-12-12T010000Z`),
+which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For each ready lot, in order:
 
-1. **The quota.** The weekly window as the usage governor reads it (the newest reading in force, the last forecast's
-   pace): at `night.quota_stop` % or more (default 85, the standing ADR's stop), with no reading of the week in
-   force, or with a newest reading older than 12 hours, the night stops before the lot (fail closed). It is read
-   again between a lot's turns and before a successor starts. Nobody notes a reading at night, and the governor's
-   pace runs past a reading for an hour at most: note one in the evening, right before the night.
+1. **The quota.** The week's newest reading as the usage governor reads it, plus what the night's own turns cost
+   since that reading (each turn's `total_cost_usd`), converted by the ledger's calibrated dollars per percent: so
+   the percent moves as the night spends. At `night.quota_stop` % or more (default 85, the standing ADR's stop) the
+   night stops. A reading older than 12 hours, or one without a calibrated conversion that is older than the
+   governor's freshness window (60 minutes), or no reading at all, is unknown: the night stops (fail closed). It is
+   read before each lot, between a lot's turns and before a successor starts. Note a reading in the evening, right
+   before the night (`brain usage quota --observe`).
 2. **The session.** `claude -p` in the lot's worktree, told to read its brief, never to merge, force-push or amend,
-   and, when it stops, to write its result file, `<BRAIN_HOME>/night/runs/<date>/<id>.result.json`:
+   and, when it stops, to write its result file, `<BRAIN_HOME>/night/runs/<run id>/<id>.result.json`:
 
    ```json
    {"v": 1, "status": "done", "prs": [{"repo": "OWNER/NAME", "number": 12}], "one_way_door": false, "note": "..."}
@@ -67,11 +73,15 @@ shell: it refuses there). One run at a time: the lock `<BRAIN_HOME>/locks/night.
    (`usage.iterations`), else the turn's whole usage (an overstatement: the threshold comes early); a result with no
    usage at all counts as past the threshold. Past the threshold:
    - a **coordinator** (`--kind coordinator`) gets one more turn to write its hand-over note,
-     `<BRAIN_HOME>/night/runs/<date>/<id>.handover-<n>.md`; then a fresh session, its successor, reads the note and
-     the brief and carries on, at most `night.max_restarts` times (3);
+     `<BRAIN_HOME>/night/runs/<run id>/<id>.handover-<n>.md` (that turn's result file is read too); then a fresh
+     session, its successor, reads the note and the brief and carries on, at most `night.max_restarts` times (3);
    - a **lot** stops checkpointed: the morning decides its expansion (the brief's budget steps).
-3. **The merge gate**, per PR of the result. Held for the morning, whatever `night.merge` says, when its lot stopped
-   checkpointed (unfinished work), when it is a draft or not open, when gh lists 100 files or more (the list may be
+3. **The merge gate**, per PR of the result. Only a PR the lot made is gated: its branch must be the branch of the
+   lot's worktree and its head commit one the worktree holds; any other is held ("not the lot's"). A PR the lot
+   merged itself, against its brief, is flagged in the digest with its one-way-door check, and a door found there
+   stops the night. Held for the morning, whatever `night.merge` says, when its repo is not in `night.repos` (the
+   repos the standing authorization covers without conditions the night cannot check; none by default), when its lot
+   stopped checkpointed (unfinished work), when it is a draft or not open, when gh lists 100 files or more (the list may be
    cut), or when it is a one-way door (the lot says so; it touches a `contracts.lock/`, a `schemas/` or
    `*.schema.json` file, a licence, `pyproject.toml`, `migrations.py`, or a `night.hold` glob; its title or branch
    says release, version, bump, pin or tag, or a version number; its body has a `Contract:` or `One-way door:` line).
@@ -99,10 +109,12 @@ brain night digest              # the newest
 brain night digest --date 2026-12-12 --json
 ```
 
-`<BRAIN_HOME>/night/digest-<date>.json` (`v` 1) and its Markdown beside it (a second run the same day writes over
-them): when it ran and on which machine, the quota at its start and end, why it stopped (`failure`, `quota`, `blocked`,
-`crash`, or none), then **Merged**, **Waiting on the owner** (the PRs held with their reason,
-the lots checkpointed), **Failed**, and each lot's state, turns, restarts and cost. A lot that ran (done or
+`<BRAIN_HOME>/night/digest-<run id>.json` (`v` 1) and its Markdown beside it (`--date` reads the newest run that
+started that UTC day), every line through the secret patterns first: when it ran and on which machine, the quota at
+its start and end, why it stopped (`failure`, `quota`, `blocked`, `crash`, or none), then **Merged**, **Merged by a
+lot itself** (when any), **Waiting on the owner** (the PRs held with their reason, the PRs of a lot that failed,
+stopped or crashed, never gated, the lots checkpointed or stopped), **Failed** (a crashed lot in flight included),
+and each lot's state, turns, restarts and cost. A lot that ran (done or
 checkpointed) left the queue; one that failed or was never reached is still in it: fix it, or `brain night remove`
 it.
 
@@ -122,6 +134,7 @@ config.json `night`, owner-only (`brain config set` refuses it; [formats.md](for
 | `lot_timeout_minutes` | `240` | the bound of one turn, and of the merger's run for a lot's PRs |
 | `permission_mode` | none | the sessions' `--permission-mode` |
 | `hold` | `[]` | more globs that hold a PR as a one-way door |
+| `repos` | `[]` | the repos (`OWNER/NAME`) the night may merge in; any other PR is held |
 
 ## The test phase
 

@@ -22,13 +22,17 @@ the evening coordinator), ``brief`` (the brief file the session reads), ``kind``
 its version, logged in), the weekly quota against its stop, whether merges are on, and each lot ready or not (its
 brief and its worktree exist, its budget in range), with the command it would run. Nothing is started.
 
-**The run** (:func:`run`, ``brain night run --apply``: the owner's gesture or their scheduled task, refused in a Claude
-Code session's shell; one run at a time, the lock ``night``). For each ready lot, in order:
+**The run** (:func:`run`, ``brain night run --apply``: an owner gesture (brain.gestures, the guard refuses it to a
+session) or their scheduled task's, and :func:`refused` while any session marker is set; one run at a time, the
+lock ``night``; :class:`Interrupted` on SIGTERM or SIGHUP, as Ctrl+C, stops the running session's tree and writes the
+digest; each run named by :func:`run_id`). For each ready lot, in order:
 
-1. the quota: the weekly window at ``night.quota_stop`` % or more (default 85, the standing ADR's stop), no reading
-   of it in force, or one older than :data:`QUOTA_MAX_AGE`, stops the run before the lot (fail closed);
+1. the quota (:func:`effective_quota`): the week's reading plus the night's own spend since it, at the ledger's
+   calibrated $ per %, at ``night.quota_stop`` % or more (default 85, the standing ADR's stop), or unknown (no
+   reading, one older than :data:`QUOTA_MAX_AGE`, one older than :data:`QUOTA_FRESH` with no conversion), stops the
+   run before the lot (fail closed);
 2. the lot's session: ``claude -p`` in its worktree, told to read its brief and, when it stops, to write its result
-   file (``<BRAIN_HOME>/night/runs/<date>/<id>.result.json``: ``status`` done, continue or failed, its ``prs``,
+   file (``<BRAIN_HOME>/night/runs/<run id>/<id>.result.json``: ``status`` done, continue or failed, its ``prs``,
    ``one_way_door``). ``continue`` gives it another turn (``--resume``) while its context, read from the turn's last
    API call, stays under ``night.restart_at`` of its budget (default 0.6) and its turns under ``night.max_turns``. At
    the threshold a **coordinator** writes its hand-over note in one more turn and a fresh session, its successor,
@@ -43,8 +47,10 @@ Code session's shell; one run at a time, the lock ``night``). For each ready lot
    standing ADR's: the review stamp with no finding open, every CI check green at the head merged, the public
    check's stamp. A PR the gate refuses is held; one the merger did not merge for any other reason stops the run.
 
-A lot that ran to its end leaves the queue before its PRs are gated (it never runs twice). The digest
-(:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<date>.json`` (``v`` 1) and its Markdown beside it, is written
+Only a PR the lot made is gated (its worktree's branch and head commit), only in ``night.repos``; one the lot merged
+itself is flagged (a one-way door there stops the run). A lot that ran to its end leaves the queue before its PRs are
+gated (it never runs twice). The digest (:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<run id>.json`` (``v``
+1, every string through brain.secretscan) and its Markdown beside it, is written
 after each lot and at the end, a crash included (its stop ``crash``); ``brain night digest`` prints the latest. v1 is bounded: one machine, one lot at a time; the scheduled task that
 starts it is planned and applied apart (wi-brain-night-test-phase), never by this module.
 """
