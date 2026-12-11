@@ -31,8 +31,7 @@ def _brain(tmp_path, monkeypatch):
     assert cli.main(["reference", "--write"]) == 0
     run_git(root, "add", "-A")
     run_git(root, "commit", "-q", "-m", "the fixture")
-    for _ in range(3):   # the views as main holds them before this fix's writer: whatever passes it took
-        cli.main(["sync", "--offline"])
+    assert cli.main(["sync", "--offline"]) == 0
     run_git(root, "add", "-A")
     run_git(root, "commit", "-q", "-m", "lab")
     return root
@@ -46,12 +45,21 @@ def _close_pour(root) -> None:
     run_git(root, "commit", "-q", "-am", "wi-pour done")
 
 
-def test_the_fixture_needs_more_than_one_pass(tmp_path, monkeypatch):
-    """The links graph is written before docs/reference/: one pass leaves it citing K1's old heading."""
+def test_one_pass_is_not_enough_here_and_the_cap_says_what_still_moves(tmp_path, monkeypatch, capsys):
+    """With one pass, as the writer was before: the links graph still cites K1's old heading, the warning names it
+    and the writer's strict check calls it stale."""
+    from brain.commands import _stores
     root = _brain(tmp_path, monkeypatch)
     assert "items-1-done-1-open" in (root / NODES).read_text(encoding="utf-8")
     _close_pour(root)
-    assert "## Items: 1 done, 1 open" in (root / K1).read_text(encoding="utf-8")
+    run_git(root, "checkout", "-q", "-b", "chore/views")
+    monkeypatch.setattr(_stores, "PASSES", 1)
+    capsys.readouterr()
+    assert cli.main(["views", "--write", "--offline"]) == 1
+    out = capsys.readouterr().out
+    assert "warning: derived views: no fixed point after 1 passes: nodes/_generated_links.yaml" in out
+    assert f"error: {NODES} is stale on main" in out
+    assert "items-1-done-1-open" in (root / NODES).read_text(encoding="utf-8")
 
 
 def test_one_views_write_is_a_fixed_point_and_a_second_changes_nothing(tmp_path, monkeypatch, capsys):
