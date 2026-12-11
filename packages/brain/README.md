@@ -2635,6 +2635,17 @@ passes (a test's invented `adr-2026-01-01-x`), as does a file under `public.allo
 in the check's notes, its ids unchecked. The ids are not part of the stamp's key: a new item every few minutes would
 void every stamp, and a line checked before an id existed cannot hold it.
 
+**The changelog fragments against the records' ADRs** (`wi-brain-fragment-adr-title-lint`, brain.fragmenttitles). A
+fragment (`packages/brain/changes/<item>.md`) tends to restate its item's decision, and so its ADR's title; written in
+a records worktree, that ADR reaches the store only once the records PR merges, after the engine PR, and engine main
+then fails the check above. So a fragment's lines are also matched, with the same matcher, against the ADRs of the
+registered projects' decision logs in every worktree of their repos that the store does not hold yet: `brain check
+--public` refuses such a line as `graph` (`... (not in the store yet: written in <worktree>)`), so the push guard
+refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
+fragment line that repeats an ADR of the store or of a worktree, naming the ADR and asking for a rewording. With no
+records store reachable (no `config.json`, no public repo named, the brain package not installed: a stranger's clone,
+CI's `release-check` job) it checks nothing and says so in a note.
+
 **The secret scan, hardened** (`wi-brain-secretscan-hardening`, brain.secretscan), before the first machine snapshot.
 A PEM private key matches as a whole block, from its `BEGIN` line to its `END` line (to the text's end when it has
 none): a ledger's line drop takes the key's body too. The fleet's token formats are known: ntfy (`tk_`), Tailscale

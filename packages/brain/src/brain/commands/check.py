@@ -44,7 +44,8 @@ USAGE = """\
                         from the brain's registries: public.derive, brain.denylist), secret, e-mail or home
                         folder, data or sealed file, nor a domain's patterns (public.patterns, public.refuse), nor the
                         personal graph's decision ids and titles or another project's ids (brain.privateids) in the
-                        tracked files, and with --history in the commits not on the remote yet (gitleaks too when on
+                        tracked files, nor in a changelog fragment an ADR a records worktree holds and the store not
+                        yet (brain.fragmenttitles), and with --history in the commits not on the remote yet (gitleaks too when on
                         the PATH); green with --history, it stamps HEAD for the public guard on git push, keyed by
                         the engine version, the rules' hash and gitleaks (a change of any: rerun it); --engine:
                         the files brain boundary sends to the engine, in this checkout (a dry run)

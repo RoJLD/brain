@@ -10,13 +10,15 @@ and the version PR compiles them into the dated section:
   line, then the entry as it will read (bullets; for Upgrade, the step's text, which the version PR numbers);
 - a ``README.md`` in the folder says this and is not a fragment.
 
-``python changelog.py check`` (run by release_check.py on every PR) refuses a malformed fragment and a CHANGELOG that
-holds a ``## Unreleased`` section again. ``python changelog.py compile X.Y.Z --theme T [--date D] [--write]`` writes
+``python changelog.py check`` (run by release_check.py on every PR) refuses a malformed fragment, a CHANGELOG that
+holds a ``## Unreleased`` section again, and a fragment line that repeats an ADR's title or id of the records
+(brain.fragmenttitles, wi-brain-fragment-adr-title-lint: the public check refuses it once the records merge), the last
+skipped with a note when the brain package or its records store cannot be reached. ``python changelog.py compile X.Y.Z --theme T [--date D] [--write]`` writes
 ``## X.Y.Z — D — T`` in the brain's CHANGELOG and ``## X.Y.Z — D`` in research-graph's (« No change » when it has no
 fragment), its sections in the order Upgrade, Added, Fixes, Changes, then deletes the fragments it compiled. The
 CHANGELOGs keep ``merge=brain`` in ``.gitattributes`` as a net for a merge back from ``release/X.Y``.
 
-Standard library only: CI runs it before anything is installed.
+Standard library only: CI runs it before anything is installed (the ADR check imports brain when it is there).
 """
 
 from __future__ import annotations
@@ -80,9 +82,10 @@ def load(repo: Path, dist: str) -> tuple[list[Fragment], list[str]]:
     return frags, problems
 
 
-def check(repo: Path) -> list[str]:
-    """What is wrong on any PR: a malformed fragment, or a CHANGELOG that holds ``## Unreleased`` again."""
-    problems = []
+def check(repo: Path, notes: list[str] | None = None) -> list[str]:
+    """What is wrong on any PR: a malformed fragment, a CHANGELOG that holds ``## Unreleased`` again, or a fragment
+    line that repeats an ADR of the records (:func:`adr_titles`); ``notes`` gains what was not checked."""
+    problems = adr_titles(repo, notes)
     for dist, (folder, log) in DISTRIBUTIONS.items():
         problems += load(repo, dist)[1]
         f = repo / log
@@ -90,6 +93,24 @@ def check(repo: Path) -> list[str]:
             problems.append(f"{log}: a '## Unreleased' section: write the entry as a fragment, {folder}/<item>.md "
                             f"(installer/changelog.py), so that parallel PRs never collide in the CHANGELOG")
     return problems
+
+
+def adr_titles(repo: Path, notes: list[str] | None = None) -> list[str]:
+    """The fragment lines that repeat an ADR's title or id of the records, private or not merged yet, which
+    ``brain check --public`` refuses in the public repo (brain.fragmenttitles, with brain.privateids' matcher);
+    nothing, and a note in ``notes``, when no records store is reachable (the brain package missing, as in CI, or no
+    config.json: a stranger's clone)."""
+    try:
+        from brain import fragmenttitles
+    except ImportError:
+        if notes is not None:
+            notes.append("the changelog fragments are not checked against the records' ADR titles: the brain package "
+                         "is not installed, so no records store is reachable")
+        return []
+    rep = fragmenttitles.scan(repo)
+    if notes is not None:
+        notes += rep.notes
+    return rep.problems()
 
 
 def pending(repo: Path) -> list[str]:
@@ -160,7 +181,8 @@ def compile_release(repo: Path, version: str, theme: str, day: str = "", write: 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="The engine's changelog fragments (packages/brain/changes, changes).")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check", help="a malformed fragment, or a CHANGELOG with a '## Unreleased' section")
+    sub.add_parser("check", help="a malformed fragment, a CHANGELOG with a '## Unreleased' section, or a fragment "
+                                 "line that repeats an ADR of the records (skipped, with a note, with no store)")
     c = sub.add_parser("compile", help="the version PR: fragments into the dated sections, then deleted")
     c.add_argument("version")
     c.add_argument("--theme", required=True, help="the release's theme (the brain's heading)")
@@ -173,7 +195,10 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8")
     repo = Path(args.repo)
     if args.cmd == "check":
-        problems = check(repo)
+        notes: list[str] = []
+        problems = check(repo, notes)
+        for n in notes:
+            print(f"changelog: note: {n}", file=sys.stderr)
         for p in problems:
             print(f"changelog: FAILED: {p}", file=sys.stderr)
         return 1 if problems else 0

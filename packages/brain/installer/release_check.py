@@ -37,8 +37,10 @@ changelog fragments are checked (below). On a version PR, it fails when:
 - the brain the last tag's engine wrote is not frozen under ``packages/brain/tests/fixtures/stores/<tag>/``
   (``installer/freeze_store.py <tag>``; :func:`old_store`): the release's tests run every store-reading command on it.
 
-On any PR, a version PR or not, it fails on a malformed changelog fragment, a ``## Unreleased`` section, and a standard
-step that the pending Upgrade fragments ask twice (:func:`standard_step_copies`).
+On any PR, a version PR or not, it fails on a malformed changelog fragment, a ``## Unreleased`` section, a standard
+step that the pending Upgrade fragments ask twice (:func:`standard_step_copies`), and a fragment line that repeats an
+ADR's title or id of the records (changelog.py's ``adr_titles``: skipped, with a note, where the brain package or its
+records store is not reachable, as in CI).
 
 ``--preview`` is the release preview (CI's advisory ``release-preview`` job, wi-brain-release-preview): on any PR, the
 version policy applied as if the next release were a patch of the last tag, to the registered schemas that moved since
@@ -749,14 +751,17 @@ def check(repo: Path, tag: str, store: Path | None = None) -> tuple[list[str], l
         if not version:
             return [], [f"{VERSIONS[name]}: no __version__ ({name})"]
     import changelog as frag   # beside this file (sys.path above): wi-brain-changelog-unreleased-collisions
-    # every PR: a malformed fragment, a '## Unreleased' section again, a standard step copied by a second fragment
-    fragments = frag.check(repo) + standard_step_copies(repo, frag.load(repo, "brain")[0])
+    # every PR: a malformed fragment, a '## Unreleased' section again, a standard step copied by a second fragment, a
+    # line repeating a records ADR (notes: what that check could not read, no records store being reachable)
+    notes: list[str] = []
+    fragments = frag.check(repo, notes) + standard_step_copies(repo, frag.load(repo, "brain")[0])
     if all(version == tag.removeprefix("v") for version in versions.values()):
-        return [f"not a version PR: both distributions are at {tag}; the changelog fragments checked"], fragments
+        return [f"not a version PR: both distributions are at {tag}; the changelog fragments checked", *notes], \
+            fragments
     if len(set(versions.values())) > 1:
         return [], [f"the versions differ: {versions}; a tag is both distributions at one version"]
     version = versions["brain"]
-    said = [f"version PR: {tag} -> {version}"]
+    said = [f"version PR: {tag} -> {version}", *notes]
     problems = fragments + coherence(repo, tag, version)
     problems += [f"{p}: a fragment not compiled into ## {version} (python {BRAIN}/installer/changelog.py compile "
                  f"{version} --theme T --write)" for p in frag.pending(repo)]

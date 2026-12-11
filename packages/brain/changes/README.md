@@ -15,6 +15,9 @@ section: Fixes
 - Then a blank line, then the entry as it will read in the CHANGELOG. For `Upgrade`, write the step (its bold title
   first); the version PR numbers the steps.
 - Several entries of one PR in different sections: one file per section (`wi-brain-x-upgrade.md`, `wi-brain-x.md`).
+- Never repeat the title of your item's ADR, nor its id: once the records PR merges, `brain check --public` refuses
+  the line on main. `python packages/brain/installer/changelog.py check` and `brain check --public` refuse it first,
+  the ADR still in a records worktree (`wi-brain-fragment-adr-title-lint`): reword the line they name.
 - A section's fragments follow one another in file-name order: a list after a list continues it, anything else (a
   closing paragraph after the Upgrade steps) gets a blank line before it.
 

@@ -28,7 +28,10 @@ repo. It refuses, one finding per line, exit code 1:
 
 - ``graph``: the personal graph's ids and ADR titles (brain.privateids, wi-brain-public-private-ids): an ADR's or a
   DDR's id, any id of another project than the public repo's own (``wi-``, ``adr-``, ``feat-``, ``ddr-``, ``spec-``,
-  ``les-``, as a store of the registry holds it), an ADR's title on its first 8 words.
+  ``les-``, as a store of the registry holds it), an ADR's title on its first 8 words; in a changelog fragment
+  (``packages/brain/changes/``, ``changes/``), also an ADR's title or id that a worktree of the records repo holds and
+  the store not yet, a records PR still open (brain.fragmenttitles, wi-brain-fragment-adr-title-lint), so that the
+  engine PR is refused before the records merge and main fails this check.
 
 ``public.allow`` (``{glob: reason}``) excepts a file from every check but ``secret`` (a licence keeps its author's
 name). The tracked files are read at HEAD's working tree; ``--history`` adds the lines and the files of every commit
@@ -487,6 +490,11 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     if not config.deny_terms(cfg):
         notes.append("config.json has no public.deny: no private term is looked for")
     found, unread = scan_tree(repo, files, r)
+    if r.graph is not None:   # the changelog fragments against the ADRs the store does not hold yet (a records PR)
+        from . import fragmenttitles
+        drafts = fragmenttitles.scan(repo, [f for f in files if fragmenttitles.is_fragment(f)], cfg, slug=slug,
+                                     store=False)
+        found += [Finding("graph", path, n, what) for path, n, what in drafts.findings]
     commits, leaks, failed = 0, None, False
     if history and not engine and head:
         rev_range = ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
