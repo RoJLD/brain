@@ -36,6 +36,8 @@ NODES = """\
 - {id: wi-blocked, type: WorkItem, status: todo, title: Old but blocked, props: {created: "2029-12-01"}}
 - {id: wi-decided, type: WorkItem, status: todo, title: Decided long ago, props: {created: "2030-01-08"}}
 - {id: wi-recent, type: WorkItem, status: todo, title: Decided lately, props: {created: "2030-01-08"}}
+- {id: wi-fell, type: WorkItem, status: todo, title: Planned in s1, fell out, props: {created: "2030-01-08",
+   wave_planned: "s1 (Ada)"}}
 """
 EDGES = """\
 - {from: wi-hub, to: wave-s2, type: part_of}
@@ -190,13 +192,23 @@ def test_surfaces_stale_items_and_decided_but_not_applied(root, engine):
     assert r.stale == {"P2": [{"id": "wi-old", "title": "An old startable item", "age": 40}]}   # not the blocked one
     # answered 7+ days before the end, still todo, of this store: not the recent one, nor another store's, nor done
     assert [(d["ddr"].rsplit("-", 1)[-1], d["items"]) for d in r.decided] == [("old", ["wi-decided"])]
-
+    # an open item whose wave prop names s1, reached, in no pending wave: s1 is up to s2, the wave measured
+    assert [(p["item"], p["kind"], p["wave"], p["current"]) for p in r.placements] == [
+        ("wi-fell", "prop", "wave-s1", "wave-s3")]
+    assert r.as_dict()["stale_placement"] == r.placements
+    assert ("  wi-fell: props.wave_planned names wave-s1: brain item link wi-fell part_of wave-s3 (or brain item set "
+            "wi-fell wave_planned=wave-s3; for the backlog, clear props.wave_planned)") in waveretro.render(r)
+    assert "stale placements (open items left behind by a reached wave up to this one, as the graph reads now): 1" \
+        in waveretro.render(r)
+    assert waveretro.retro(root / "notes" / "graph", [("engine", engine)], "wave-s1", root, since="2030-01-01",
+                           today="2030-01-20").placements[0]["item"] == "wi-fell"
 
 def test_thresholds_name_their_lessons_and_seen_marks_them_once_per_wave(root, engine):
     r = _retro(root, engine)
     crossed = {c["key"]: c for c in r.crossed}
     assert set(crossed) == {"changelog-rounds", "adr-renumbers", "monolith", "stale-startable",
-                            "decided-not-applied"}
+                            "decided-not-applied", "stale-placement"}
+    assert crossed["stale-placement"]["value"] == "1"
     assert crossed["changelog-rounds"]["lessons"] == ["les-demo-log-race"]   # the archived one is not asked
     assert crossed["monolith"]["lessons"] == [] and crossed["changelog-rounds"]["seen"] == []
     store = root / "notes" / "graph"
