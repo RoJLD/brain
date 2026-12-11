@@ -85,11 +85,17 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    cut), or when it is a one-way door (the lot says so; it touches a `contracts.lock/`, a `schemas/` or
    `*.schema.json` file, a licence, `pyproject.toml`, `migrations.py`, or a `night.hold` glob; its title or branch
    says release, version, bump, pin or tag, or a version number; its body has a `Contract:` or `One-way door:` line).
-   Held too when `night.merge` is off (the default), and when the machine's ship queue holds another open PR:
-   `brain ship --run` takes every queued entry, and the night merges only what it gated itself. Else `brain ship PR
-   --slug OWNER/NAME` queues it and `brain ship --run` merges it under its own gate (the review stamp with no finding
-   left open, every CI check green at the head merged, the public check's stamp, `merge.merger`). A PR the gate
-   refuses, or one a red base keeps waiting, is held with its reason.
+   Held too when `night.merge` is off (the default), and on a machine that is not the merger (`merge.merger`). Else
+   that PR alone is merged, never through `brain ship --run` (it would take the queue's other entries and, on the
+   merger, every repo's ship requests): `brain merge-ready PR --slug OWNER/NAME` gates it (open, fresh, nothing of
+   main lost, every CI check green at the head, the review stamp with no finding left open, the public check's
+   stamp), then `gh pr merge --match-head-commit <head>` merges that head with the repo's allowed method, and the PR
+   is read back. A PR the gate refuses, or whose head moved during the gate, is held with its reason; a merge that
+   did not land is a failure.
+
+   A PR the result lists that is merged already is checked first, whatever branch the worktree is on now: when its
+   head commit is in the lot's worktree, the lot merged it itself; a one-way door there, or a file list of 100 (gh
+   may have cut it), stops the night.
 
 **The stops.** The first failure stops the night, the lots after it left in the queue: a session's error (`is_error`,
 an exit code other than 0, no JSON result), a turn past `night.lot_timeout_minutes` (240: the session's whole process
@@ -126,7 +132,7 @@ config.json `night`, owner-only (`brain config set` refuses it; [formats.md](for
 | Key | Default | What it does |
 |---|---|---|
 | `claude` | `claude` on the PATH | the CLI the night runs |
-| `merge` | `false` | `true`: PRs that are no one-way door go through `brain ship` |
+| `merge` | `false` | `true`: the lot's PRs that are no one-way door are merged one by one after `brain merge-ready` |
 | `quota_stop` | `85` | the weekly percent from which no lot and no turn starts |
 | `restart_at` | `0.6` | the share of a lot's budget past which it gets no further turn |
 | `max_restarts` | `3` | a coordinator's successors in one night |

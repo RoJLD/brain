@@ -22,7 +22,8 @@ USAGE = """\
                  lot in order, a headless session (claude -p) in its worktree, another turn while it reports continue
                  and its context stays under night.restart_at of its budget (a coordinator past it hands over to a
                  fresh successor, night.max_restarts), the lot's own PRs held (one-way door, merges off, a repo not in
-                 night.repos, the gate's refusal) or merged by brain ship; it stops at the first failure or at the
+                 night.repos, the gate's refusal, not the merger) or merged alone (brain merge-ready, then gh pr
+                 merge --match-head-commit); it stops at the first failure or at the
                  quota stop (the reading plus the night's own spend; unknown stops it too); the digest written after
                  each lot; exit 1 when it stopped on a failure or was blocked, 130 on SIGTERM, SIGHUP or Ctrl+C (the
                  session's tree stopped, the digest written, then the lock released)

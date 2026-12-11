@@ -3,8 +3,6 @@ fake quota, a fake failing lot), the coordinator's restart at its threshold, the
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import re
@@ -15,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from brain import cli, config, filelock, gestures, nightgate, ship
+from brain import cli, config, filelock, gestures, nightgate
 from brain import nightqueue as nq
 from brain.commands import night as night_cmd
 
@@ -40,7 +38,8 @@ def fake_claude_path(monkeypatch):
 
 class Fake:
     """The machine as the night sees it: the claude CLI (its version, its login, each headless turn played from a
-    script), gh pr view and brain ship. Every call is recorded."""
+    script), git in the lot's worktree, gh pr view, brain merge-ready, gh repo view and gh pr merge. Every call is
+    recorded."""
 
     def __init__(self, turns=None, logged_in=True, prs=None, ship=None):
         self.turns = list(turns or [])   # per headless turn: a dict (below) or a callable(argv) -> Result
@@ -77,24 +76,31 @@ class Fake:
                     "headRefOid": f"{n:040d}", "body": "", "files": [{"path": "packages/brain/src/brain/x.py"}],
                     "state": "OPEN", "isDraft": False, **self.prs.get(n, {})}
             return nq.Result(0, json.dumps(info))
-        assert argv[2:4] == ["brain", "ship"], f"unexpected call: {argv}"
-        if "--list" in argv:
-            return real_ship_list()
-        if "--run" not in argv:
-            return nq.Result(0, json.dumps({"ok": True}, indent=1))
-        return self._ship_run()
+        if argv[:3] == ["gh", "repo", "view"]:
+            return nq.Result(0, json.dumps({"mergeCommitAllowed": True, "squashMergeAllowed": False}))
+        if argv[:3] == ["gh", "pr", "merge"]:
+            return self._gh_merge(int(argv[3]))
+        assert argv[2:4] == ["brain", "merge-ready"], f"unexpected call: {argv}"
+        return self._merge_ready(int(argv[4]))
 
-    def _ship_run(self):
-        """brain ship --run's report as the command prints it: ship.Report's JSON, indented over several lines."""
-        if "crash" in self.ship.values():
-            return nq.Result(1, "", "Traceback: boom")
-        if "timeout" in self.ship.values():
+    def _merge_ready(self, n):
+        """brain merge-ready PR --json as the command prints it: the gate's JSON, indented, exit 0 when ready.
+        ``self.ship[n]``: merged, failed or timeout (ready), refused (the review stamp blocks), moved (another head)."""
+        outcome = self.ship.get(n, "refused")
+        ready = outcome != "refused"
+        head = f"{n:040d}" if outcome != "moved" else "f" * 40
+        gate = {"pr": str(n), "repo": "acme/lab", "head": head, "base": "main", "ready": ready,
+                "checks": [{"check": "review", "ok": ready}]}
+        return nq.Result(0 if ready else 1, json.dumps(gate, indent=1))
+
+    def _gh_merge(self, n):
+        outcome = self.ship.get(n)
+        if outcome == "timeout":
             return nq.Result(124, "", "", timed_out=True)
-        rep = ship.Report(done=[{"repo": "acme/lab", "pr": n, "status": s, "reason": "" if s == "merged" else
-                                 f"{s} why"} for n, s in self.ship.items() if s != "waiting"],
-                          waiting=[{"repo": "acme/lab", "pr": n, "why": "red"} for n, s in self.ship.items()
-                                   if s == "waiting"])
-        return nq.Result(0 if rep.ok else 1, json.dumps(rep.to_json(), ensure_ascii=False, indent=1))
+        if outcome == "failed":
+            return nq.Result(1, "", "GraphQL: Head branch was modified")
+        self.prs.setdefault(n, {})["state"] = "MERGED"
+        return nq.Result(0)
 
 
     def _turn(self, argv):
@@ -115,12 +121,6 @@ class Fake:
         return nq.Result(step.get("rc", 0), json.dumps(out), timed_out=step.get("timed_out", False))
 
 
-def real_ship_list() -> nq.Result:
-    """brain ship --list --json's real output on the test's BRAIN_HOME (its queue as ship.enqueue left it)."""
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        rc = cli.main(["ship", "--list", "--json"])
-    return nq.Result(rc, buf.getvalue())
 
 
 def done(*prs, one_way=False):
@@ -370,22 +370,23 @@ def test_a_plain_pr_is_no_one_way_door():
                        "files": [{"path": "src/a.py"}]}, False) == []
 
 
-def test_with_merges_on_a_pr_goes_through_brain_ship(lots):
+def test_with_merges_on_a_pr_is_merged_alone_through_merge_ready_and_gh(lots):
     fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "refused"})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     gates = [g for r in d["lots"] for g in r["gate"]]
-    assert [g["state"] for g in gates] == ["merged", "held"] and "refused why" in gates[1]["why"]
-    queues = [c for c in fake.calls if c[2:4] == ["brain", "ship"] and "--run" not in c and "--list" not in c]
-    assert [c[4] for c in queues] == ["11", "12"] and "--slug" in queues[0]
+    assert [g["state"] for g in gates] == ["merged", "held"] and "refused it: review" in gates[1]["why"]
+    merges = [c for c in fake.calls if c[:3] == ["gh", "pr", "merge"]]
+    assert merges == [["gh", "pr", "merge", "11", "--repo", "acme/lab", "--merge", "--match-head-commit", f"{11:040d}"]]
+    assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)   # never ship --run: it takes the whole queue
     md = "\n".join(nq.render_digest(d))
     assert "## Merged (1)" in md and "acme/lab#12: the merge gate refused it" in md
 
 
-def test_with_merges_on_a_one_way_door_never_reaches_brain_ship(lots):
+def test_with_merges_on_a_one_way_door_never_reaches_the_merge(lots):
     fake = Fake(turns=[done(11, one_way=True), done(12)], prs={12: {"title": "Bump to 0.12.0"}})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     assert [g["state"] for r in d["lots"] for g in r["gate"]] == ["held", "held"]
-    assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)
+    assert not any(c[2:4] == ["brain", "merge-ready"] or c[:3] == ["gh", "pr", "merge"] for c in fake.calls)
 
 
 @pytest.mark.parametrize("info, why", [({"isDraft": True}, "draft"), ({"state": "CLOSED"}, "not open"),
@@ -395,7 +396,7 @@ def test_with_merges_on_an_unfinished_or_unreadable_pr_is_held(lots, info, why):
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     g = d["lots"][0]["gate"][0]
     assert g["state"] == "held" and why in g["why"]
-    assert [c[4] for c in fake.calls if c[2:4] == ["brain", "ship"] and c[4].isdigit()] == ["12"]
+    assert [c[3] for c in fake.calls if c[:3] == ["gh", "pr", "merge"]] == ["12"]
 
 
 def test_a_checkpointed_lots_pr_is_held_even_with_merges_on(lots):
@@ -405,27 +406,26 @@ def test_a_checkpointed_lots_pr_is_held_even_with_merges_on(lots):
     assert d["lots"][0]["gate"][0]["state"] == "held" and "unfinished" in d["lots"][0]["gate"][0]["why"]
 
 
-def test_the_night_never_runs_the_merger_over_other_queued_prs(lots):
-    """The ship queue as brain ship writes it (ship.enqueue, then brain ship --list --json's real, indented output):
-    an open entry of another PR holds the night's; a merged one does not."""
-    ship.enqueue("acme/lab", 99, "/x")
-    ship.enqueue("acme/lab", 98, "/x")
-    ship.update("acme/lab", 98, status="merged")
-    assert nightgate.OPEN_SHIP == ship.OPEN_STATES
+def test_off_the_merger_machine_nothing_is_merged(lots, tmp_path, monkeypatch):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"merge": {"merger": "another-box"}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    monkeypatch.setenv("BRAIN_MACHINE", "this-box")
     fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "merged"})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     gates = [g for r in d["lots"] for g in r["gate"]]
-    assert {g["state"] for g in gates} == {"held"} and "acme/lab#99" in gates[0]["why"] and "#98" not in gates[0]["why"]
-    assert not any("--run" in c for c in fake.calls)
-    ship.update("acme/lab", 99, status="merged")
-    nq.add(nq.make_lot("wi-c", lots[0]["cwd"], lots[0]["brief"]))
-    fake = Fake(turns=[done(13)], ship={13: "merged"})
+    assert {g["state"] for g in gates} == {"held"} and "not the merger" in gates[0]["why"]
+    assert not any(c[:3] == ["gh", "pr", "merge"] or c[2:4] == ["brain", "merge-ready"] for c in fake.calls)
+
+
+def test_a_head_that_moved_during_the_gate_is_held(lots):
+    fake = Fake(turns=[done(11), done(12)], ship={11: "moved", 12: "merged"})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
-    assert d["lots"][-1]["gate"][0]["state"] == "merged"   # the real indented report read as merged
+    assert d["lots"][0]["gate"][0]["state"] == "held" and "head moved" in d["lots"][0]["gate"][0]["why"]
 
 
-@pytest.mark.parametrize("outcome, why", [("failed", "the merger failed"), ("crash", "boom"), ("timeout", "bound")])
-def test_a_merge_the_merger_did_not_do_stops_the_night(lots, outcome, why):
+@pytest.mark.parametrize("outcome, why", [("failed", "Head branch was modified"), ("timeout", "past its bound")])
+def test_a_merge_that_did_not_land_stops_the_night(lots, outcome, why):
     fake = Fake(turns=[done(11), done(12)], ship={11: outcome})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     g = d["lots"][0]["gate"][0]
@@ -433,10 +433,38 @@ def test_a_merge_the_merger_did_not_do_stops_the_night(lots, outcome, why):
     assert d["lots"][1]["state"] == "not_run"
 
 
-def test_a_red_base_keeps_the_pr_waiting_without_stopping_the_night(lots):
-    fake = Fake(turns=[done(11), done(12)], ship={11: "waiting"})
-    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
-    assert d["lots"][0]["gate"][0]["state"] == "held" and d["lots"][1]["state"] == "done"
+def test_a_self_merged_pr_is_judged_by_its_head_not_the_current_branch(lots):
+    """The lot merged its own PR, then left that branch: the merged check runs first, by the head commit in the
+    worktree, and its one-way door stops the night."""
+    fake = Fake(turns=[done(11), done(12)], prs={11: {"state": "MERGED", "headRefName": "claude/gone",
+                                                      "files": [{"path": "LICENSE"}]}})
+    fake.branch = "main"
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    g = d["lots"][0]["gate"][0]
+    assert g["lot_merged"] and "LICENSE" in g["why"] and d["stop"]["reason"] == "failure"
+
+
+def test_a_self_merged_pr_with_a_cut_file_list_counts_as_a_door(lots):
+    many = [{"path": f"f{i}.py"} for i in range(100)]
+    fake = Fake(turns=[done(11), done(12)], prs={11: {"state": "MERGED", "files": many}})
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"][0]["doors"] and d["stop"]["reason"] == "failure"
+
+
+def test_a_merged_pr_whose_head_is_not_the_lots_is_not_flagged(lots):
+    fake = Fake(turns=[done(11), done(12)], prs={11: {"state": "MERGED"}})
+    fake.foreign = {f"{11:040d}"}
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    g = d["lots"][0]["gate"][0]
+    assert not g.get("lot_merged") and "not by this lot" in g["why"] and d["stop"]["reason"] == ""
+
+
+def test_a_second_signal_while_the_tree_is_stopped_is_ignored():
+    seen = []
+    with nq._shielded():
+        seen.append(signal.getsignal(signal.SIGTERM))
+        os.kill(os.getpid(), signal.SIGTERM)   # ignored: the kill goes on
+    assert seen == [signal.SIG_IGN] and signal.getsignal(signal.SIGTERM) is not signal.SIG_IGN
 
 
 # --- the review's fail-closed cases ------------------------------------------------------------------------------------

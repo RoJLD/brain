@@ -42,10 +42,10 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
 3. the merge gate (brain.nightgate), per PR of the result: held for the morning when its lot stopped checkpointed,
    when it is a draft or not open, when gh lists 100 files or more, when it touches a one-way door (a
    contract lock, a schema, a licence, a version, tag or pin PR, a ``Contract:`` line, the lot's own word,
-   ``night.hold`` globs), when ``night.merge`` is off (the default), or when the ship queue holds another open PR
-   (the merger takes them all); else queued with ``brain ship`` and merged by ``brain ship --run``, whose gate is the
-   standing ADR's: the review stamp with no finding open, every CI check green at the head merged, the public
-   check's stamp. A PR the gate refuses is held; one the merger did not merge for any other reason stops the run.
+   ``night.hold`` globs), when ``night.merge`` is off (the default), or off the merger machine; else that PR alone is
+   merged: ``brain merge-ready`` (the standing ADR's conditions: the review stamp with no finding open, every CI
+   check green at the head, the public check's stamp), then ``gh pr merge --match-head-commit``, never ``brain ship
+   --run``. A PR the gate refuses is held; a merge that did not land stops the run.
 
 Only a PR the lot made is gated (its worktree's branch and head commit), only in ``night.repos``; one the lot merged
 itself is flagged (a one-way door there stops the run). A lot that ran to its end leaves the queue before its PRs are
@@ -57,12 +57,14 @@ starts it is planned and applied apart (wi-brain-night-test-phase), never by thi
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -117,12 +119,14 @@ def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _kill_tree(p)
-        out, err = _drain(p)
+        with _shielded():
+            _kill_tree(p)
+            out, err = _drain(p)
         return Result(124, out, err, timed_out=True)
     except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
-        _kill_tree(p)
-        _drain(p)
+        with _shielded():
+            _kill_tree(p)
+            _drain(p)
         raise
     return Result(p.returncode, out or "", err or "")
 
@@ -133,6 +137,26 @@ class Interrupted(BaseException):
 
 
 KILL_WAIT = 10   # seconds the pipes are read after a kill: a descendant holding them open never blocks the night
+SHIELDED = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
+
+
+@contextlib.contextmanager
+def _shielded():
+    """A second Ctrl+C or SIGTERM while the session's tree is being stopped is ignored, so the kill always finishes
+    (the main thread only: a signal is the main thread's); the handlers come back after."""
+    old = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in SHIELDED:
+            sig = getattr(signal, name, None)
+            if sig is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    old[sig] = signal.signal(sig, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        for sig, handler in old.items():
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                signal.signal(sig, handler)
 
 
 def _drain(p: subprocess.Popen) -> tuple[str, str]:
@@ -457,7 +481,7 @@ def render_plan(p: dict) -> list[str]:
            f"  launcher  {la.get('path') or '-'} {la.get('version') or ''}".rstrip()
            + ("  logged in" if la.get("logged_in") else "  NOT logged in"),
            f"  quota     {'unknown' if q.get('pct') is None else str(q['pct']) + ' %'} (stop at {p['quota_stop']:g} %)",
-           f"  merges    {'on: under the standing authorization (brain ship)' if p['merge'] else 'off: every PR held for the morning (night.merge)'}",
+           f"  merges    {'on: under the standing authorization (brain merge-ready, one PR at a time)' if p['merge'] else 'off: every PR held for the morning (night.merge)'}",
            f"  restart   at {p['restart_at']:g} of a lot's context budget"]
     for i, r in enumerate(p["lots"], 1):
         out.append(f"  {i}. {r['id']} [{r['kind']}, {r['budget']}] " + ("ready" if r["ready"] else
@@ -577,7 +601,7 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
 
 
 def _json_result(out: str) -> dict:
-    """The JSON object a command printed: the whole output (``brain ship --json`` prints it indented, over several
+    """The JSON object a command printed: the whole output (``brain merge-ready --json`` prints it indented, over several
     lines), else its last line (``claude -p --output-format json`` after any other line); {} when there is none."""
     text = out.strip()
     for chunk in (text, text.splitlines()[-1] if text else ""):

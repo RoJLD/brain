@@ -1,9 +1,10 @@
 """The night queue's merge gate (brain.nightqueue, wi-brain-night-queue-v1), at zero token: for each PR a lot's
-result names, whether it is the lot's own (its worktree's branch and head commit), whether the lot merged it itself
-(flagged, with its one-way-door check), whether the night holds it for the morning (a repo outside ``night.repos``,
-unfinished, a draft or not open, a file list gh may have cut, a one-way door, merges off, another PR open in the ship
-queue), and else ``brain ship`` queues it and ``brain ship --run`` merges it under its own gate (the standing merge
-authorization's conditions). docs/night.md, « The merge gate »."""
+result names, first whether it is merged already (the lot merged it itself when its head commit is in the lot's
+worktree: flagged, with its one-way-door check), then whether it is the lot's own (its worktree's branch and head
+commit), whether the night holds it for the morning (a repo outside ``night.repos``, unfinished, a draft or not open,
+a file list gh may have cut, a one-way door, merges off, not the merger machine), and else that PR alone is merged:
+``brain merge-ready`` (the standing merge authorization's conditions), then ``gh pr merge --match-head-commit``, never
+``brain ship --run`` (which takes the whole queue and the ship requests). docs/night.md, « The merge gate »."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 
-from .nightqueue import LotRun, Result, Runner, _json_result, default_runner
+from .nightqueue import LotRun, Runner, _json_result, default_runner
 
 # A one-way door (the standing ADR's list, as files and words a PR shows): held for the owner's word in the morning
 ONE_WAY_GLOBS = ("*contracts.lock/*", "*schemas/*", "*.schema.json", "LICENSE*", "*/LICENSE*", "NOTICE*", "*/NOTICE*",
@@ -21,7 +22,6 @@ VERSION_TITLE = re.compile(r"^\s*(release|version|bump|pin|tag)\b|\bv?\d+\.\d+\.
 VERSION_BRANCH = re.compile(r"(^|/)(release|version|bump|pin|tag)[-/]", re.I)
 DOOR_BODY = re.compile(r"^\s*(Contract:|One-way door:)", re.I | re.M)
 FILES_CUT = 100   # gh pr view --json files gives 100 files at most: a list that long may hide a one-way door
-OPEN_SHIP = ("queued", "running")   # a ship queue entry's status the merger would take (brain.ship.OPEN_STATES)
 
 def one_way(info: dict, lot_says: bool, extra: list[str] = ()) -> list[str]:
     """Why a PR is a one-way door, held for the owner's word ([] when it is not): the lot's own word, its files (a
@@ -53,22 +53,39 @@ def gate_pr(pr: dict, lot: dict, run: LotRun, st: dict, runner: Runner = default
     out = {"repo": pr["repo"], "number": pr["number"], "state": "held", "why": ""}
     info, why = _pr_info(pr, lot, runner)
     out["head"] = str(info.get("headRefOid") or "")
+    if not why and info.get("state") == "MERGED":   # first, whatever branch the lot's worktree is on now
+        return {**out, **_merged_already(info, lot, run, st, runner)}
     why = why or _not_the_lots(info, lot, runner)
-    if not why and info.get("state") == "MERGED":
-        doors = one_way(info, run.one_way_door, st.get("hold") or [])
-        out.update(state="merged", lot_merged=True, doors=doors,
-                   why="merged by the lot itself, against its brief" + (
-                       ": a one-way door merged without the owner's word: " + "; ".join(doors) if doors else
-                       " (no one-way door found)"))
-        return out
     why = why or _not_mergeable(info, run, st)
     if why:
         out["why"] = why
     elif not st["merge"]:
         out["why"] = "night.merge is off: held for the morning"
     else:
-        out["state"], out["why"] = _ship(pr, lot, st, runner)
+        out["state"], out["why"] = _merge_one(pr, out["head"], lot, st, runner)
     return out
+
+
+def _merged_already(info: dict, lot: dict, run: LotRun, st: dict, runner: Runner) -> dict:
+    """A PR the lot's result names that is merged already: the lot merged it itself, against its brief, when its
+    head commit is in the lot's worktree (its history or its reflog keep it after a switch; a worktree gone counts as
+    the lot's: fail closed). Its one-way-door check runs, and a file list gh may have cut counts as a door (a door
+    stops the night)."""
+    head = str(info.get("headRefOid") or "")
+    cwd = Path(lot["cwd"])
+    c = runner(["git", "-C", str(cwd), "cat-file", "-e", f"{head}^{{commit}}"], cwd, 60) if head and cwd.is_dir() \
+        else None
+    if c is not None and c.rc != 0:
+        return {"state": "merged", "why": f"merged already, not by this lot (its head {head[:8]} is not in the "
+                                          "lot's worktree)"}
+    doors = one_way(info, run.one_way_door, st.get("hold") or [])
+    files = info.get("files") or []
+    if len(files) >= FILES_CUT:
+        doors.append(f"{len(files)} files: gh may have cut the list, a one-way door cannot be ruled out")
+    return {"state": "merged", "lot_merged": True, "doors": doors,
+            "why": "merged by the lot itself, against its brief" + (
+                ": a one-way door merged without the owner's word: " + "; ".join(doors) if doors else
+                " (no one-way door found)")}
 
 
 def _not_the_lots(info: dict, lot: dict, runner: Runner) -> str:
@@ -117,55 +134,36 @@ def _pr_info(pr: dict, lot: dict, runner: Runner) -> tuple[dict, str]:
     return (info, "") if info else ({}, f"gh pr view could not read it: {v.err.strip()[-200:] or 'exit ' + str(v.rc)}")
 
 
-def _ship(pr: dict, lot: dict, st: dict, runner: Runner) -> tuple[str, str]:
-    """The PR queued with brain ship and the merger run: (merged, held or failed, why). The merger takes every open
-    entry of the machine's ship queue, so the night runs it only when that queue holds no other PR: one the night
-    never gated is never merged by it."""
+MERGE_METHODS = (("mergeCommitAllowed", "--merge"), ("squashMergeAllowed", "--squash"),
+                 ("rebaseMergeAllowed", "--rebase"))   # as brain.ship picks the repo's allowed method
+
+
+def _merge_one(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> tuple[str, str]:
+    """This PR alone merged: (merged, held or failed, why). Never ``brain ship --run``, which would also merge the
+    queue's other entries and, on the merger, the ship requests of every repo. On a machine that is not the merger
+    (config.json merge.merger) nothing is merged. ``brain merge-ready`` gates it (open, fresh, merge-check, CI green
+    at the head, the review stamp with no finding open, the public check's stamp), then ``gh pr merge
+    --match-head-commit`` merges that head only, and the PR is read back: merged, or a failure (the night stops)."""
+    from . import merger
+    elsewhere = merger.elsewhere()
+    if elsewhere:
+        return "held", f"not the merger: {elsewhere}"
     cwd = Path(lot["cwd"])
-    others = _ship_others(pr, runner, cwd)
-    if others:
-        return "held", f"the ship queue holds other PRs ({others}): the night merges only its own"
-    q = runner(brain_argv("ship", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"], "--json"), cwd, 300)
-    if q.rc != 0:
-        return "held", f"brain ship could not queue it: {q.err.strip()[-200:] or q.out.strip()[-200:]}"
-    r = runner(brain_argv("ship", "--run", "--json"), cwd, st["lot_timeout_minutes"] * 60.0)
-    if r.timed_out:
-        return "failed", f"brain ship --run passed its bound of {st['lot_timeout_minutes']} min"
-    return _ship_outcome(_json_result(r.out), pr, r)
-
-
-def _ship_others(pr: dict, runner: Runner, cwd: Path) -> str:
-    """The ship queue's open entries other than ``pr``, as text ('' when there are none); its own text when the
-    queue cannot be read (the night then holds the PR)."""
-    r = runner(brain_argv("ship", "--list", "--json"), cwd, 120)
-    rows = _json_result(r.out).get("entries") if r.rc == 0 else None
-    if not isinstance(rows, list):
-        return "brain ship --list could not be read"
-    mine = (pr["repo"], pr["number"])
-    return ", ".join(f"{e.get('repo')}#{e.get('pr')}" for e in rows if isinstance(e, dict)
-                     and e.get("status") in OPEN_SHIP and (e.get("repo"), e.get("pr")) != mine)
-
-
-def _ship_outcome(rep: dict, pr: dict, r: Result) -> tuple[str, str]:
-    """The night's verdict from brain ship --run's report: merged; held only when its gate refused the PR (or a red
-    base keeps it waiting); every other end (failed, culprit, stopped, an error, no report) a failure."""
-    status, reason = _entry(rep.get("done"), pr, "status"), "-"
-    reason = _entry(rep.get("done"), pr, "reason") or reason
-    if _entry(rep.get("waiting"), pr, "pr") and not status:
-        status = "waiting"
-    verdicts = {"merged": ("merged", "merged by brain ship under the standing authorization"),
-                "refused": ("held", f"the merge gate refused it: {reason}"),
-                "waiting": ("held", "its base's last full suite was red: it waits in the ship queue")}
-    if status in verdicts:
-        return verdicts[status]
-    if status:
-        return "failed", f"the merger {status}: {reason}"
-    why = rep.get("stopped") or rep.get("error") or r.err.strip()[-200:] or f"exit {r.rc}, no report"
-    return "failed", f"brain ship --run did not merge it: {why}"
-
-
-def _entry(rows, pr: dict, key: str):
-    """``key`` of the row of ``rows`` (a ship report's done or waiting) that is ``pr``; None when none is."""
-    row = next((x for x in rows or [] if isinstance(x, dict) and x.get("repo") == pr["repo"]
-                and x.get("pr") == pr["number"]), None)
-    return row.get(key) if row else None
+    g = runner(brain_argv("merge-ready", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"],
+                          "--json"), cwd, st["lot_timeout_minutes"] * 60.0)
+    gate = _json_result(g.out)
+    if g.rc != 0 or gate.get("ready") is not True:
+        blocks = [c.get("check") for c in gate.get("checks") or [] if isinstance(c, dict) and not c.get("ok")]
+        return "held", f"the merge gate refused it: {', '.join(map(str, blocks)) or g.err.strip()[-200:] or g.rc}"
+    if gate.get("head") != head:
+        return "held", f"its head moved during the gate ({str(gate.get('head'))[:8]}, not {head[:8]})"
+    v = runner(["gh", "repo", "view", pr["repo"], "--json", ",".join(k for k, _ in MERGE_METHODS)], cwd, 120)
+    allowed = _json_result(v.out)
+    method = next((flag for k, flag in MERGE_METHODS if allowed.get(k) is True), "--merge")
+    m = runner(["gh", "pr", "merge", str(pr["number"]), "--repo", pr["repo"], method, "--match-head-commit", head],
+               cwd, 300)
+    after, _why = _pr_info(pr, lot, runner)
+    if m.rc == 0 and after.get("state") == "MERGED":
+        return "merged", "merged at its gated head under the standing authorization (brain merge-ready, gh pr merge)"
+    detail = "past its bound" if m.timed_out else (m.err.strip()[-200:] or f"exit {m.rc}")
+    return "failed", f"gh pr merge did not merge it ({detail}; it reads {after.get('state') or 'unreadable'})"

@@ -1758,8 +1758,9 @@ night never types, reads or stores a key, and refuses to start without a login).
   (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (its worktree's branch and head commit) is
   gated; one the lot merged itself is flagged, and a one-way door there stops the night. Each PR is held for the
   morning (merges off, a repo not in `night.repos`, a checkpointed lot, a draft, a one-way door: a contract lock, a
-  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; another PR open in the ship queue)
-  or queued with `brain ship` and merged by `brain ship --run` under its gate. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
+  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the merger machine) or merged
+  alone: `brain merge-ready` for that PR, then `gh pr merge --match-head-commit` (never `brain ship --run`, which takes
+  the whole queue). A PR merged already is checked first, by its head commit in the lot's worktree. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
   merger did not do) stops the night; a lot that ran leaves the queue at once, and the digest is written after each
   lot and on a crash.
 - **`brain night digest [--date YYYY-MM-DD] [--json]`**: the morning digest, `<BRAIN_HOME>/night/digest-<run id>.json`
