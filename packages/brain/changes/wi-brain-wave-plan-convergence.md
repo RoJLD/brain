@@ -1,6 +1,6 @@
 section: Changes
 
-- `brain wave plan` converges colliding items under a ceiling (`wi-brain-wave-plan-convergence`, LC-3): items share a
+- `brain wave plan` caps each lot by items and size points (`wi-brain-wave-plan-convergence`, LC-3): items share a
   lot only on a **code** file (a log, graph YAML, a generated file, a registry or a doc counts with the hot files), at
   most 3 items and 4 size points a lot (S 1, M 2, L 4, XL 8; config.json `wave_plan.max_items` and
   `wave_plan.max_points`, read by `brain.lotpolicy`, a bad value said on the plan's head; the old cap of 8 items gone),
