@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/ack.schema.json",
+  "title": "A line of the acks ledger: a message sent to another session, or the acks one carried",
+  "description": "One line of $BRAIN_HOME/ledger/acks-<yyyy-mm>.jsonl (brain.acks; wi-brain-msg-ack-watch), by the month of 'at': kind sent, written by the PostToolUse hook on SendMessage (the ids the message asks acks for, its delivery, never its text); kind ack-in, written by the Stop hook from the turn's messages from other sessions (the ids they ack). Metadata only: no line holds a message's text. A key this schema does not name is allowed and a reader ignores it, so an additive key keeps v; a rename, a removal, a retype or a new value of kind bumps v (a reader skips a line of a higher v). A new value of delivery keeps v: a reader takes one it does not know as delivered. tests/fixtures/formats/ack/v1/ holds an older and a newer line.",
+  "type": "object",
+  "required": ["v", "kind", "at", "ids"],
+  "properties": {
+    "v": {"const": 1, "description": "The line's version (brain.acks.V)."},
+    "kind": {"enum": ["sent", "ack-in"], "description": "sent: a message this machine's session sent; ack-in: a message from another session that acks ids."},
+    "at": {"type": "string", "format": "date-time", "description": "UTC, to the second: when the hook saw the send (sent), when the message arrived (ack-in, the transcript record's time)."},
+    "ids": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 3, "maxLength": 48, "pattern": "^m-[a-z0-9]+([-.][a-z0-9]+)*$"}, "description": "sent: the ids the message asks acks for (id: m-...), maybe none; ack-in: the ids the message acks (ack m-...). Lower case."},
+    "acks": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 3, "maxLength": 48}, "description": "sent: the ids the message acks itself (its reader's side of the convention)."},
+    "session": {"type": "string", "maxLength": 100, "description": "The transcript id of the session that wrote the line (sent: the sender; ack-in: the session that received the ack)."},
+    "host_id": {"type": "string", "maxLength": 100, "description": "sent: the sender's id in the desktop app (its local_ id), when the hook ran under the app."},
+    "cwd": {"type": "string", "maxLength": 500, "description": "sent: the sender's folder; brain queue lists the id under the project that holds it."},
+    "to": {"type": "string", "minLength": 1, "maxLength": 200, "description": "sent: the recipient as SendMessage named it (an app id, a bridge id, a name)."},
+    "from": {"type": "string", "maxLength": 200, "description": "ack-in: the sender of the acking message as the app names it (an app id, a bridge id)."},
+    "delivery": {"type": "string", "minLength": 1, "maxLength": 40, "description": "sent: the app's word: delivered, queued, undelivered; accepted (taken by a Remote Control bridge, delivery not confirmed), failed (refused with no delivery state), unknown (no result). undelivered and failed are listed at once."},
+    "app_msg": {"type": "string", "maxLength": 64, "description": "sent: the app's id of the message (message_id, or a bridge's msg_id)."},
+    "length": {"type": "integer", "minimum": 0, "description": "sent: the message's length in characters."}
+  }
+}

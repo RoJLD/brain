@@ -509,7 +509,10 @@ def render(b: Brief) -> str:
              *([f"- **Streams that fit now:** {b.streams}"] if b.streams else []),
              f"- **Coordinator:** {who(b.coordinator, 'unknown (--coordinator)')}: report to it by SendMessage, "
              "signed with your own `local_` id (`brain sessions self` prints it; or the app's get_session with the id "
-             "self), never the coordinator's nor the notes folder's; give your PR numbers and head shas.",
+             "self), never the coordinator's nor the notes folder's; give your PR numbers and head shas. A message "
+             "that needs an answer carries `id: m-<your short name>-<n>`; one you receive with an `id: m-...` is "
+             "answered `ack m-...` in your next message to its sender, before the work it asks for (brain.acks: the "
+             "ids with no ack surface in brain queue).",
              f"- **Shared notes folder:** {who(b.notes, 'none found (--notes)')}"]
     if b.warnings:
         lines += ["", "**Check:** " + "; ".join(b.warnings) + "."]

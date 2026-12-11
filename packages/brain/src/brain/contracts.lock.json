@@ -1,5 +1,12 @@
 {
  "contracts": {
+  "ack": {
+   "digest": "1ace70a45f5b8a5a",
+   "kind": "format",
+   "schema": "schemas/ack.schema.json",
+   "v": 1,
+   "where": "<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl (brain.acks)"
+  },
   "ar": {
    "digest": "b76f1e0c2b2f2d26",
    "kind": "format",
@@ -406,7 +413,7 @@
    "where": "brain's commands, their positionals and flags"
   },
   "config": {
-   "digest": "278e70ef95d5d21c",
+   "digest": "58d47e661b0091df",
    "kind": "format",
    "schema": "schemas/config.schema.json",
    "v": 1,

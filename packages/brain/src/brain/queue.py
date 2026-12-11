@@ -44,6 +44,11 @@ project is the one its ``project`` header names, else the one its brain's root i
 it names. It is gone once ``brain msg ack ID`` marks it handled (an answer alone leaves it, answered); ``brain queue
 done`` refuses it and names that command. The cockpit's queue panel reads the same entries.
 
+The messages sessions sent each other with no ack back (wi-brain-msg-ack-watch, brain.acks: an id past config.json
+``coordination.ack_minutes``, or not delivered, in the last ``--days``) are listed under their sender's folder's
+project, after the entries (``unacked``, ``ack-<id>``): no entry of the owner's, a line to read, cleared by an ack or
+by ``brain queue done ack-<id>`` (until it is sent again).
+
 Each entry says what it unblocks: the open items it is attached to (a DDR's ``links``, the items whose props name it,
 the items of its specs when it names none; the item a denial's worktree is named after) and every open item or
 pending milestone
@@ -93,7 +98,7 @@ from pathlib import Path
 
 from functools import lru_cache
 
-from . import (actions, config, decisions, forecast, gates, graph, guards, paths, permissions, priorities, projects,
+from . import (acks, actions, config, decisions, forecast, gates, graph, guards, paths, permissions, priorities, projects,
                records, resume, secretscan, timing)
 
 KINDS = decisions.KINDS
@@ -554,7 +559,19 @@ def scan(days: int = DAYS, today: date | None = None, projects_dir: Path | None 
                         "cwds": sorted({str(r["cwd"]) for r in live if r.get("cwd")}), "branches": [],
                         "guard": live[-1]["guard"], "category": req.get("category", ""), "request": req})
     return {"since": since, "denials": denials, "guards": guards, "expired": expired,
-            "asks": session_asks(days, base, stamps)}
+            "asks": session_asks(days, base, stamps), "unacked": unacked(days, stamps)}
+
+
+def unacked(days: int = DAYS, stamps: dict | None = None) -> list[dict]:
+    """The messages sent to other sessions with no ack back (brain.acks, wi-brain-msg-ack-watch): an id past
+    config.json ``coordination.ack_minutes``, or not delivered, within the last ``days``; [] when the ledger cannot be
+    read."""
+    try:
+        return acks.unacked(days=days, done=done_stamps() if stamps is None else stamps)
+    except (OSError, ValueError) as exc:
+        from .capture import _log_error
+        _log_error("queue unacked", exc)
+        return []
 
 
 def ask_id(a: dict) -> str:
@@ -934,6 +951,11 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
         if note:
             notes.append(note)
     guards = expired = 0
+    unacked_rows = []
+    if transcripts:   # the messages with no ack back (wi-brain-msg-ack-watch), under the sender's folder's project
+        scanned = scanned if scanned is not None else scan(days, today)
+        place = placer or Placer([project])
+        unacked_rows = [r for r in scanned.get("unacked") or [] if place(r.get("cwd") or "") == project.name]
     if transcripts and kinds:
         scanned = scanned if scanned is not None else scan(days, today)
         place = placer or Placer([project])
@@ -969,7 +991,7 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
             "counts": {k: sum(1 for e in entries if e["kind"] == k) for k in KINDS}, "bands": bands(entries),
             "guard_refusals": guards, "expired": expired, "proposals": priorities.rows(g.nodes), "gates": held_by_gates(
                 g, today, gates.Resolver(getattr(project, "registry_dir", None), here=(project.name, g.nodes))),
-            "rules": rules(project, owner), "notes": notes}
+            "rules": rules(project, owner), "notes": notes, "unacked": unacked_rows}
 
 
 def held_by_gates(g: Graph, today: date | None = None, resolver: gates.Resolver | None = None) -> list[dict]:
@@ -1031,12 +1053,13 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
     rest = rank([e for e in rest if e["kind"] in kinds], Graph(), {}, today, order_stamps())
     for e in rest:
         e["project"] = OUTSIDE
-    if rest:
+    loose = [r for r in scanned.get("unacked") or [] if not place(r.get("cwd") or "")] if only is None else []
+    if rest or loose:
         out.append({"v": V, "project": OUTSIDE, "root": None, "today": today.isoformat(), "days": days, "owner": owner,
                     "name": config.name_of(), "entries": rest,
                     "counts": {k: sum(1 for e in rest if e["kind"] == k) for k in KINDS}, "bands": bands(rest),
                     "guard_refusals": sum(1 for r in scanned["guards"] if not place(str(r.get("cwd") or ""))),
-                    "rules": {}, "notes": []})
+                    "rules": {}, "notes": [], "unacked": loose})
     return out
 
 
@@ -1044,6 +1067,8 @@ LEGEND = ["  a decision: brain decision answer ID <option>; an action done or a 
           "brain queue done ID; your own order: brain queue order ID N [--band now|week|later]",
           "  a session's question (ask-): answer it in that session; answered elsewhere: brain queue done ID",
           "  a message to you (msg-): brain msg read ID, then brain msg reply ID or brain msg ack ID",
+          "  a message a session sent with no ack back (ack-): its sender asks again; read another way: brain queue "
+          "done ID",
           "  brain queue --explain: each entry's score terms; --json: its how, detail, terms and what it holds up"]
 TERMS = ("priority", "count", "slip", "milestone", "deadline", "effort", "age", "blocking")
 
@@ -1119,8 +1144,24 @@ def render(data: dict, width: int = 118, outside: int = 0, legend: bool = True, 
     line = gates_line(data.get("gates") or [])
     if line:
         lines.append(line)
+    lines += unacked_lines(data.get("unacked") or [], width)
     lines += [f"  note: {n}" for n in data.get("notes", [])]
     return lines
+
+
+UNACKED_ROWS = 8
+
+
+def unacked_lines(rows: list[dict], width: int = 118) -> list[str]:
+    """'  unacked messages (2, no ack within 30 min or not delivered):' then one line each, the oldest first ([]
+    without one)."""
+    if not rows:
+        return []
+    out = [f"  unacked messages ({len(rows)}, no ack within {acks.minutes()} min or not delivered; brain.acks):"]
+    out += [_cut(f"    {acks.DONE_PREFIX}{acks.text(r)}", width) for r in rows[:UNACKED_ROWS]]
+    if len(rows) > UNACKED_ROWS:
+        out.append(f"    and {len(rows) - UNACKED_ROWS} more: brain queue --json")
+    return out
 
 
 # --- add and done ---
@@ -1217,13 +1258,13 @@ def done(root: Path, ref: str, *, at: str, note: str = "", by: str = "") -> str:
     """The owner did an action or granted a permission (``by``: config.json's owner by default). A DDR of kind action
     or permission is answered (the model in charge then checks the effect and acknowledges it); a denial or a guard
     refusal (perm-, guard-) is stamped in the ledger until it is denied again; a session's question (ask-), until it
-    is asked again."""
+    is asked again; a message with no ack back (ack-), until it is sent again."""
     by = by or config.owner_of()
     if ref.startswith(MSG_PREFIX):
         mid = ref[len(MSG_PREFIX):]
         raise QueueError(f"{ref} is a message: brain msg read {mid}, then brain msg reply {mid} or brain msg ack {mid} "
                          "(a status line every machine reads: it leaves the queue everywhere)")
-    if ref.startswith(("perm-", "guard-", "ask-")):
+    if ref.startswith(("perm-", "guard-", "ask-", acks.DONE_PREFIX)):
         d = paths.ledger_dir()
         d.mkdir(parents=True, exist_ok=True)
         row = {"at": at, "event": "queue-done", "id": ref, "by": by}

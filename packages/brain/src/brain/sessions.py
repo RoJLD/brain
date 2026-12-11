@@ -647,10 +647,11 @@ def _waits(wrap: dict, turn_: str, plan_steps: list[dict]) -> tuple[bool, str, s
 
 def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_steps: list[dict] | None = None,
                  ddrs_pending: list[str] | None = None, head: str = "", at: str = "",
-                 brief_items: list[str] | None = None) -> dict:
+                 brief_items: list[str] | None = None, unacked: list[str] | None = None) -> dict:
     """The child's report from what is already on disk (zero token): the last wrap-up, the SR, the session's own
-    ids, its plan, its pending DDRs and the items its brief names (the budget watch's); texts cut to
-    :data:`REPORT_TEXT` characters and secret-scanned."""
+    ids, its plan, its pending DDRs, the items its brief names (the budget watch's) and the messages it sent with no
+    ack back (``unacked``: brain.acks.text of each, wi-brain-msg-ack-watch); texts cut to :data:`REPORT_TEXT`
+    characters and secret-scanned."""
     from . import cockpit
     wrap, final, turn_ = last_wrap_up(last_turn(records)), last_text(records), cockpit.turn(records)
     plan_steps = plan_steps or []
@@ -664,7 +665,8 @@ def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_s
                                         *_ITEM_RE.findall(named)]))[:20],
            "ddrs": list(dict.fromkeys([*(ddrs_pending or []), *_DDR_RE.findall(named)]))[:20],
            "waits_on": _cut(waits), "next": _cut(nxt), "recap": _cut(wrap.get("recap") or ""),
-           "plan": f"{done}/{len(plan_steps)}" if plan_steps else ""}
+           "plan": f"{done}/{len(plan_steps)}" if plan_steps else "",
+           "unacked": [_cut(u, 200) for u in (unacked or [])[:10]]}
     return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked")})[0]
 
 REPORT_V = 1  # sessions/<id>.report.json's v (brain.stateio)
@@ -755,6 +757,9 @@ def report_lines(rep: dict, indent: str = "    ") -> list[str]:
         out.append(f"{indent}waits on: {rep['waits_on']}")
     if rep.get("next"):
         out.append(f"{indent}next: {rep['next']}")
+    if rep.get("unacked"):
+        more = len(rep["unacked"]) - 3
+        out.append(f"{indent}unacked: " + "; ".join(rep["unacked"][:3]) + (f"; and {more} more" if more > 0 else ""))
     if rep.get("recap"):
         out.append(f"{indent}recap ({str(rep.get('at') or '')[:16].replace('T', ' ')} UTC): {rep['recap']}")
     return out
