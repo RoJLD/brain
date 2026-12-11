@@ -182,7 +182,8 @@ Edges, Changed (the last commit's day, `*` for uncommitted changes) and Read by;
 | `missing` | a store not there, or a project not on this machine | dim |
 | `unreadable` | a store or a documentation graph that does not read, or a store read in part (a file left out: its own row beside its layers) | red |
 | `OK`, `STALE`, `NOT INDEXED`, `ERROR` | a code index, as `brain index` says it | green, yellow, yellow, red |
-| `ok` | a documentation graph that reads | green |
+| `ok` | a documentation graph that reads (a pinned copy, or one that names no commit) | green |
+| `current`, `stale` | a project's own documentation graph at its checkout's head, or behind it (read as the atlas does) | green, yellow |
 | `stale` | a row whose freshness carries its own state (the atlas's words) | yellow |
 | any other | as the registry says it | none |
 

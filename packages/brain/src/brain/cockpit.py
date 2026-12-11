@@ -597,7 +597,7 @@ class Cockpit:
         self.here = Path.cwd()  # the checkout the cockpit runs from: its branch's impact (brain.impact)
         self.impact: dict | None = None  # that impact, from the last probe
         self.plugged_tried: set[str] = set()  # the plugins' panels read once since the last scope or probe
-        self.graphs_due = False  # a new scope: the graphs panel read at the next tick, not at the next probe
+        self.graphs_due = False  # a new scope: the graphs panel read at a tick of its own, not at the next probe
         self.lock = threading.Lock()
 
     @property
@@ -790,7 +790,7 @@ class Cockpit:
             finally:
                 self.progress = None
         read |= self._read_plugged(probe, failed)
-        read |= self._read_graphs(probe, failed)
+        read |= self._read_graphs(probe, failed, busy=bool(read - {"sessions"}))
         if read:
             self.read_at = transcript.iso(datetime.now(timezone.utc))
         return read | failed
@@ -808,10 +808,12 @@ class Cockpit:
                 failed |= self._failed((name,), exc)
         return read
 
-    def _read_graphs(self, probe: bool, failed: set) -> set[str]:
+    def _read_graphs(self, probe: bool, failed: set, busy: bool = False) -> set[str]:
         """The graphs panel (the Graphs tab, brain.graphtab) at each probe and after a new scope: the scope's graphs as
-        ``brain graphs --json`` lists them (``--all`` for every project); a failed read keeps its last content."""
-        if not (probe or self.graphs_due):
+        ``brain graphs --json`` lists them (``--all`` for every project); a failed read keeps its last content. After
+        a new scope it waits for a tick that read no other panel (``busy``: this one did), so those are drawn first
+        and the Graphs tab fills a tick later."""
+        if not (probe or self.graphs_due) or (busy and not probe):
             return set()
         self.graphs_due = False
         try:

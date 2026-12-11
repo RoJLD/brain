@@ -13,7 +13,9 @@ come with their pinned documentation graphs):
 - **store**: a store that cannot be read or is not there (its error), which holds no layer to show, or one read in
   part (a file left out, its schema), beside its layers;
 - **code index**: each repo and backend of the project's ``code_index:``, with its state as ``brain index`` says it;
-- **docgraph**: each documentation graph under the project's ``docgraph/`` (a pinned copy under its read project).
+- **docgraph**: each documentation graph under the project's ``docgraph/`` (a pinned copy under its read project);
+  one of the project's own that names the commit it describes is read against its checkout's head (``read``, as the
+  atlas does): ``stale`` behind it.
 
 A row's state, in the atlas's words where the registry gives no state of its own (``STATES``, spec graph atlas
 §3.4): a layer is ``current`` when its files are committed (with ``uncommitted`` changes noted), ``unknown`` when they
@@ -149,10 +151,12 @@ def _code_row(c: dict) -> dict:
 def _docgraph_row(d: dict) -> dict:
     name, path = str(d.get("name") or ""), str(d.get("path") or "")
     ok, ro = bool(d.get("ok")), bool(d.get("read_only"))
+    ref, f = str(d.get("ref") or ""), d.get("freshness")
     state = "ok" if ok else "unreadable"
-    ref = str(d.get("ref") or "")
     why = (f"pinned at {ref[:12]}" if ro and ref else f"describes {ref[:12]}" if ref else "") if ok else one(
         d.get("error") or "")
+    if ok and isinstance(f, dict) and isinstance(f.get("state"), str) and f["state"]:   # against its head (read)
+        state, why = f["state"], one(f.get("reason") or why)
     regen = ([f"brain docgraph pin {name} --from CLONE --ref REF --file PATH"] if ro else
              [f"brain docgraph validate {path}"] if path else [])
     return {"id": f"docgraph:{name or path}", "kind": "docgraph", "graph": name or path, "path": path, "title": "",
@@ -191,7 +195,25 @@ def read(root, projs: list, every: bool) -> dict:
     """The graphs panel of ``projs`` (every registered project, then those the brain only reads, with ``every``), as
     ``brain graphs --json`` lists them (brain.graphs ``registry``: zero token, git read only, nothing written)."""
     from . import graphs
-    return panel(graphs.registry(root, list(projs), every))
+    reg = graphs.registry(root, list(projs), every)
+    for p in _dicts(reg.get("projects")):
+        for d in _dicts(p.get("docgraph")):
+            _docgraph_fresh(d, p.get("root"))
+    return panel(reg)
+
+
+def _docgraph_fresh(d: dict, root) -> None:
+    """A project's own documentation graph that names the commit it describes, against its checkout's head (the
+    atlas's reading, brain.atlas): ``current`` at the head, ``stale`` behind it, ``unknown`` off its history; its
+    ``freshness`` set in place. A pinned copy, one that names no commit or does not read is left as it is."""
+    ref = str(d.get("ref") or "")
+    if not (d.get("ok") and ref and root) or d.get("read_only") or "freshness" in d:
+        return
+    from pathlib import Path
+
+    from . import atlas
+    state, reason = atlas._against_head(Path(root), ref)
+    d["freshness"] = {"state": state, "reason": reason, "commit": ref}
 
 
 # --- the cells and the text -----------------------------------------------------------------------------------------

@@ -578,13 +578,13 @@ def test_the_project_selector_switches_the_scope_and_keeps_each_probe(tmp_path, 
     assert calls == ["demo"] and not cp.needs_probe() and cp.snapshot()["probed_at"]
     cp.select("all")
     assert (cp.scope, cp.every, cp.multi) == ("all", True, True)
-    assert cp.refresh() == {*cockpit.PANELS, "plan", "graphs"}  # everything drawn again for the new scope
+    assert cp.refresh() == {*cockpit.PANELS, "plan"}  # everything drawn again for the new scope, the graphs next
     snap = cp.snapshot()
     assert [g["project"] for g in snap["panels"]["audit"]["projects"]] == ["demo"]  # its last probe, kept
     assert not cp.needs_probe() and calls == ["demo"]  # far is not on this machine: nothing to probe
     assert [g["project"] for g in snap["panels"]["frontier"]["projects"]] == ["demo"]
     cp.select("demo")
-    assert cp.scope == "demo" and cp.refresh() == {*cockpit.PANELS, "plan", "graphs"} and calls == ["demo"]
+    assert cp.scope == "demo" and cp.refresh() == {*cockpit.PANELS, "plan"} and calls == ["demo"]
     with pytest.raises(KeyError):
         cp.select("nowhere")
 

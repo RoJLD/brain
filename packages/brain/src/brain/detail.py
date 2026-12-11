@@ -156,10 +156,12 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
 
 
 def find(panels: dict, ref: str) -> tuple[str, dict] | None:
-    """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key): (panel, row)."""
+    """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key, or ``<project>/<id>``,
+    which names one row when several projects hold the same id: a graph's ``notes/graph#work``): (panel, row)."""
     for name in ("queue", "frontier", "milestones", "alerts", "sessions", "graphs", *cockpit.PLUGGED):
         for r in cockpit.entries(name, panels.get(name)):
-            if ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref)):
+            if (ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref))
+                    or (name != "sessions" and ref == cockpit.row_key(name, r))):
                 return name, r
     return None
 
