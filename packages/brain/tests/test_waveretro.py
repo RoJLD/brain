@@ -319,6 +319,21 @@ def test_the_thresholds_no_fixture_crosses():
     assert waveretro._crossings(r) == []
 
 
+def test_the_stale_placements_shown_count_items_and_all_shows_every_one():
+    r = waveretro.Retro("wave-s2", "1.1.0", "2030-01-02", "2030-01-10", "reached")
+    rows = [{"item": f"wi-{i}", "kind": "prop", "wave": "wave-s1", "key": "wave", "text": "s1", "current": "wave-s3",
+             "carried": False, "fix": "brain item link ..."} for i in range(11)]
+    r.placements = rows + [{**rows[0], "key": "wave_planned"}]   # 12 findings, 11 items: one item twice
+    text = waveretro.render(r)
+    head = next(line for line in text if line.startswith("stale placements"))
+    assert head.endswith(": 11") and dict(waveretro._crossings(r))["stale-placement"] == "11"
+    assert sum(line.startswith("  wi-") and "names wave-s1" in line for line in text) == waveretro.HOT_SHOWN
+    assert "  ... 2 more (--all)" in text
+    every = waveretro.render(r, every=True)
+    assert sum(line.startswith("  wi-") and "names wave-s1" in line for line in every) == 12
+    assert not any("more (--all)" in line and "2 more" in line for line in every)
+
+
 def test_an_unknown_retro_check_is_said_and_seen_refuses_a_window_of_its_own(root, engine):
     store = root / "notes" / "graph"
     f = store / "nodes" / "lessons.yaml"

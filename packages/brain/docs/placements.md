@@ -89,17 +89,21 @@ A wave's milestone counts only the items still linked to it, so a wave can read 
 planned for it fell out of it. `brain check` warns of each open item (todo, doing, blocked) a reached wave left
 behind (`brain.staleplacement`, `wi-brain-wave-stale-placement`), in two kinds:
 
-- **prop**: its `props.wave_planned`, `props.planned_wave` or `props.wave` names a reached wave (a pin, a choice, or
-  a bound: « s12 or later », « after s12 »), read as above, while the item is in no pending wave (neither `part_of`
-  one nor carried to one) and its placement names no pending wave either. A text that names no wave, no stage and no
-  « out » is read again with its parentheses opened (« with the format wave (s11), beside wi-x »). A stage
-  (« after 1.0 ») is not a wave: an item placed after a stage is not stale;
-- **part_of**: it is `part_of` a reached wave and not carried, or carried (`props.carried_to`) to a wave that is not
-  pending.
+- **prop**: the item is in no wave (`part_of` none, carried to none) and its `props.wave_planned`,
+  `props.planned_wave` or `props.wave`, parsed with the free-text grammar above, names a reached wave: a pin, a
+  choice, or a bound (« s12 or later »; « after s11 » is a bound on s12). Even with a `props.place`, those props are
+  read for this check, but the item is then not flagged: its placement is settled elsewhere. It is settled too by
+  « out » to the owner or for later, or by a pin, a choice or a bound on a pending wave or on a wave not made yet; a
+  trigger beside the reached wave settles nothing. A text that reads nothing of a placement (no wave, no stage, no
+  « out », not « unplaced », no trigger) is read again with its parentheses opened (« with the format wave (s11),
+  beside wi-x »). A stage (« after 1.0 ») is not a wave: an item placed after a stage is not stale;
+- **part_of**: its wave now is a reached wave: it is `part_of` that wave and not carried, or carried
+  (`props.carried_to`, a wave id or a release) to that wave, which then names the finding (it left the item behind).
 
 An item carried to a pending wave (`part_of` its first wave, `props.carried_to` the wave now) is not stale: that is
-how a carry is written. A dropped wave is not a reached one (brain check's plan errors cover it). Each line names the
-item, the reached wave and the fix, the first pending wave in it:
+how a carry is written. A dropped wave is not a reached one: an item whose wave is a dropped one is a plan error of
+brain check already, and a wave prop naming a dropped wave is not reported here (`brain wave placements` lists it as a
+stale pin). Each line names the item, the reached wave and the fix, the first pending wave in it:
 
 ```text
 warning: plan: stale placement: wi-x: open, props.wave_planned 's10' names wave-s10, reached, and it is in no pending

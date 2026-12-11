@@ -3,14 +3,18 @@
 A wave's milestone counts only the items still linked to it, so a wave can read 100 % and be reached while items
 planned for it fell out of it. Two finding kinds, each naming the item, the reached wave and the fix:
 
-- ``prop``: an open item whose wave prop (``props.wave``, ``props.wave_planned``, ``props.planned_wave``, read as
-  brain.placement reads them: a wave ``sN``, its id or its release) names a reached wave, while the item is in no
-  pending wave now (part_of one, or carried to one) and its placement names no pending wave either;
-- ``part_of``: an open item ``part_of`` a reached wave and not carried, or carried to a wave that is not pending (no
-  ``props.carried_to`` naming a current wave).
+- ``prop``: an open item in no wave (``part_of`` none, carried to none) whose wave prop (``props.wave_planned``,
+  ``props.planned_wave``, ``props.wave``, parsed with brain.placement's free-text grammar: a wave ``sN``, its id or
+  its release, as a pin, a choice or a bound) names a reached wave, unless its placement is settled elsewhere: a
+  ``props.place`` (authoritative, its free text history), « out » to the owner or for later, or a pin, a choice or a
+  bound on a pending wave or on a wave not made yet (a trigger beside the reached wave settles nothing);
+- ``part_of``: an open item whose wave now is a reached wave: ``part_of`` it and not carried (the wave named is that
+  one), or carried (``props.carried_to``) to it (the wave named is the one it was carried to, which left it behind).
 
 An item carried to a pending wave (``part_of`` its first wave, ``props.carried_to`` the wave now) is not stale: that is
-how brain.waves represents a carry. A dropped wave is not a reached one: brain check's plan errors cover it.
+how brain.waves represents a carry. A dropped wave is not a reached one: an item whose wave is a dropped one is a plan
+error of brain check already; a wave prop naming a dropped wave is not reported here (``brain wave placements`` lists
+it as a stale pin).
 
 ``brain check`` prints each finding as a warning (exit 0: the old data of a store never turns its check red), and
 ``brain wave retro`` lists the ones of the waves up to the wave it measures (threshold ``stale-placement``).
@@ -37,7 +41,7 @@ class Finding:
     key: str
     text: str
     current: str
-    carried: bool = False   # it has a props.carried_to (naming a wave that is not pending)
+    carried: bool = False   # its props.carried_to names ``wave``, a reached wave
 
     def fix(self) -> str:
         if not self.current:
@@ -53,14 +57,14 @@ class Finding:
         if self.kind == PROP:
             what = f"props.{self.key} {self.text!r} names {self.wave}, reached, and it is in no pending wave"
         elif self.carried:
-            what = f"part_of {self.wave}, reached, and carried to no pending wave"
+            what = f"carried to {self.wave}, reached, and carried no further"
         else:
             what = f"part_of {self.wave}, reached, and not carried"
         return f"{self.item}: open, {what}: {self.fix()}"
 
     def as_dict(self) -> dict:
         return {"item": self.item, "kind": self.kind, "wave": self.wave, "key": self.key, "text": self.text,
-                "current": self.current, "fix": self.fix()}
+                "current": self.current, "carried": self.carried, "fix": self.fix()}
 
 
 def _current(plan: waves.Plan) -> str:
@@ -68,30 +72,45 @@ def _current(plan: waves.Plan) -> str:
     return pend[0] if pend else ""
 
 
-def _in_pending(plan: waves.Plan, nid: str) -> bool:
-    now = plan.wave_of(nid)
-    return bool(now) and plan.status(now) == "pending"
-
-
 def _refs(rd: placement.Reading) -> list[placement.Ref]:
-    """The waves a reading names: its pins, its choices, its earliest and latest bounds (« s12 or later », « after
-    s12 »: a bound on a reached wave is past too)."""
+    """The waves a reading names: its pins, its choices, its earliest and latest bounds (« s12 or later »; « after
+    s11 » is an earliest bound on s12): a bound on a reached wave is past too."""
     return list(rd.pins) + [r for c in rd.choices for r in c] + list(rd.earliest) + list(rd.latest)
 
 
 def _reading(text: str, ctx: placement._Ctx, nid: str) -> placement.Reading:
-    """The text read as brain.placement reads it; when that names no wave, no stage and no « out », read again with
-    its parentheses opened (« with the format wave (s11), beside wi-x »: brain.placement takes a parenthesis for an
-    aside)."""
+    """The text read as brain.placement reads it; when that reads nothing of a placement (no wave, no stage, no « out »,
+    not « unplaced », no trigger), read again with its parentheses opened (« with the format wave (s11), beside wi-x »:
+    brain.placement takes a parenthesis for an aside)."""
     rd = placement.read_text(text, ctx.items, "text", nid)
-    if _refs(rd) or rd.before or rd.after_stage or rd.out or "(" not in text:
+    if (_refs(rd) or rd.before or rd.after_stage or rd.out or rd.free or rd.triggers) or "(" not in text:
         return rd
     return placement.read_text(text.replace("(", " ").replace(")", " "), ctx.items, "text", nid)
 
 
+def _live(plan: waves.Plan, ctx: placement._Ctx, n: int | None) -> bool:
+    """A wave place still ahead: a pending wave's, or one past every wave there is (a wave not made yet)."""
+    if n is None:
+        return False
+    w = ctx.by_pos.get(n)
+    return plan.status(w) == "pending" if w else n > max(ctx.by_pos, default=0)
+
+
+def _settled(plan: waves.Plan, ctx: placement._Ctx, nid: str) -> bool:
+    """The item's placement is told by something other than its wave props: a props.place, an « out », or a pin, a
+    choice or a bound on a wave still ahead (a prop naming a reached wave beside it is history)."""
+    if str(waves._props(plan.nodes.get(nid) or {}).get(placement.KEY) or "").strip():
+        return True
+    pl = placement.place_of(plan, nid, ctx)
+    # a trigger is no settlement here: brain.placement reads « s10, after the schema » as one once the pin on s10,
+    # reached, is left out; the text named a wave, which is what fell behind
+    return pl.out in ("owner", "later") or any(_live(plan, ctx, n) for n in (pl.pin, *pl.choice, pl.earliest,
+                                                                              pl.latest))
+
+
 def _prop_waves(plan: waves.Plan, ctx: placement._Ctx, nid: str) -> list[tuple[str, str, str]]:
     """(key, text, reached wave id) of each wave prop that names a reached wave, in the order read; nothing when the
-    item's placement names a pending wave (its pin or choice): a prop naming a reached wave beside it is history."""
+    item's placement is settled elsewhere (:func:`_settled`)."""
     props = waves._props(plan.nodes.get(nid) or {})
     out = []
     for key in KEYS:
@@ -103,28 +122,27 @@ def _prop_waves(plan: waves.Plan, ctx: placement._Ctx, nid: str) -> list[tuple[s
             w = ctx.by_pos.get(n) if n is not None else None
             if w and plan.status(w) == "reached" and (key, text, w) not in out:
                 out.append((key, text, w))
-    if not out:
-        return []
-    pl = placement.place_of(plan, nid, ctx)
-    named = ([pl.pin] if pl.pin is not None else []) + list(pl.choice)
-    if any(plan.status(ctx.by_pos.get(n, "")) == "pending" for n in named):
-        return []
-    return out
+    return [] if not out or _settled(plan, ctx, nid) else out
+
+
+def _left_in(plan: waves.Plan, nid: str) -> Finding | None:
+    """The part_of finding of an item whose wave now is a reached one, else None."""
+    now = plan.wave_of(nid)
+    if not now or plan.status(now) != "reached":
+        return None
+    carried = bool(waves._props(plan.nodes[nid]).get("carried_to"))
+    return Finding(nid, PART_OF, now, PART_OF, "", _current(plan), carried)
 
 
 def findings(plan: waves.Plan) -> list[Finding]:
-    """The stale placements of the plan's open items, by item then kind."""
+    """The stale placements of the plan's open items, by item."""
     ctx = placement._Ctx.of(plan)
     cur = _current(plan)
     out: list[Finding] = []
     for nid in sorted(k for k in plan.nodes if plan.is_item(k) and plan.status(k) in waves.OPEN):
-        if _in_pending(plan, nid):
-            continue
-        carried = bool(waves._props(plan.nodes[nid]).get("carried_to"))
-        for w in plan.planned(nid):
-            if plan.status(w) == "reached":
-                out.append(Finding(nid, PART_OF, w, PART_OF, "", cur, carried))
-        if plan.planned(nid):   # its wave is told by its edge; a prop beside it is history
+        if plan.wave_of(nid) or waves._props(plan.nodes[nid]).get("carried_to"):
+            left = _left_in(plan, nid)   # its wave is told by its edge or its carry; a prop beside it is history
+            out += [left] if left else []
             continue
         out += [Finding(nid, PROP, w, key, text, cur) for key, text, w in _prop_waves(plan, ctx, nid)]
     return out

@@ -31,6 +31,15 @@ NODES = """\
 - {id: wi-dropped-wave, type: WorkItem, status: todo, title: Dw, props: {wave_planned: "s4"}}
 - {id: wi-done, type: WorkItem, status: done, title: D, props: {wave_planned: "s1"}}
 - {id: wi-plain, type: WorkItem, status: todo, title: Pl}
+- {id: wi-place, type: WorkItem, status: todo, title: Pc, props: {place: "earliest s3", wave_planned: "s1"}}
+- {id: wi-owner, type: WorkItem, status: todo, title: Ow, props: {track: owner, wave: "s1"}}
+- {id: wi-future, type: WorkItem, status: todo, title: Fu, props: {wave_planned: "s1, moved to s9"}}
+- {id: wi-unplaced, type: WorkItem, status: todo, title: Un, props: {wave_planned: "unplaced (was s1)"}}
+- {id: wi-trigger, type: WorkItem, status: todo, title: Tr, props: {wave_planned: "once the schema lands (planned s1)"}}
+- {id: wi-carried-label, type: WorkItem, status: todo, title: Cl, props: {carried_to: "1.1.0"}}
+- {id: wi-carried-ahead, type: WorkItem, status: todo, title: Ch, props: {carried_to: "1.1.1"}}
+- {id: wi-carried-noedge, type: WorkItem, status: todo, title: Cn, props: {carried_to: wave-s2, wave_planned: "s1"}}
+- {id: wi-pin-trigger, type: WorkItem, status: todo, title: Pt, props: {wave_planned: "s1, after the schema"}}
 """
 EDGES = """\
 - {from: wave-s1, to: ms-core, type: part_of}
@@ -41,7 +50,11 @@ EDGES = """\
 - {from: wi-carried, to: wave-s1, type: part_of}
 - {from: wi-left, to: wave-s2, type: part_of}
 - {from: wi-carried-closed, to: wave-s1, type: part_of}
+- {from: wi-carried-label, to: wave-s1, type: part_of}
+- {from: wi-carried-ahead, to: wave-s1, type: part_of}
 """
+STALE = {"wi-prop", "wi-release", "wi-wave-id", "wi-bound", "wi-paren", "wi-left", "wi-carried-closed",
+         "wi-carried-label", "wi-carried-noedge", "wi-pin-trigger"}
 
 
 @pytest.fixture
@@ -57,7 +70,7 @@ def test_a_wave_prop_that_names_a_reached_wave_is_stale_in_each_form(plan):
     got = _by_item(staleplacement.findings(plan))
     assert {k for k in got if k[1] == staleplacement.PROP} == {
         ("wi-prop", "prop"), ("wi-release", "prop"), ("wi-wave-id", "prop"), ("wi-bound", "prop"),
-        ("wi-paren", "prop")}
+        ("wi-paren", "prop"), ("wi-pin-trigger", "prop")}
     assert got[("wi-prop", "prop")].wave == "wave-s1" and got[("wi-prop", "prop")].key == "wave_planned"
     assert got[("wi-release", "prop")].wave == "wave-s2"   # the wave after 1.0.0: s2
     assert got[("wi-release", "prop")].key == "wave"
@@ -74,15 +87,34 @@ def test_what_is_not_stale(plan):
                         "wi-plain"}
 
 
-def test_an_item_part_of_a_reached_wave_and_not_carried_on(plan):
+def test_a_placement_settled_elsewhere_makes_the_prop_history(plan):
+    items = {f.item for f in staleplacement.findings(plan)}
+    # props.place is authoritative; an « out » (track owner); a pin on a wave not made yet (s9); « unplaced » and a
+    # trigger are placements, so their parenthesis is an aside, not re-read
+    assert not items & {"wi-place", "wi-owner", "wi-future", "wi-unplaced", "wi-trigger"}
+    # but a trigger beside the reached wave settles nothing (brain.placement reads it once the stale pin is left out)
+    assert "wi-pin-trigger" in items
+    assert items == STALE
+
+
+def test_an_item_whose_wave_now_is_a_reached_one(plan):
     got = _by_item(staleplacement.findings(plan))
     left, closed = got[("wi-left", "part_of")], got[("wi-carried-closed", "part_of")]
     assert (left.wave, left.carried) == ("wave-s2", False)
-    assert (closed.wave, closed.carried) == ("wave-s1", True)   # carried, but to a reached wave
+    # carried out of s1 to s2, reached: s2 left it behind, not s1
+    assert (closed.wave, closed.carried) == ("wave-s2", True)
     assert left.line() == ("wi-left: open, part_of wave-s2, reached, and not carried: brain item set wi-left "
                            "props.carried_to=wave-s3 (or drop it)")
-    assert closed.line() == ("wi-carried-closed: open, part_of wave-s1, reached, and carried to no pending wave: "
+    assert closed.line() == ("wi-carried-closed: open, carried to wave-s2, reached, and carried no further: "
                              "brain item set wi-carried-closed props.carried_to=wave-s3")
+    # carried_to as a release: 1.1.0 is reached s2's; 1.1.1 is pending s3's computed label
+    assert (got[("wi-carried-label", "part_of")].wave, got[("wi-carried-label", "part_of")].carried) == ("wave-s2",
+                                                                                                         True)
+    assert not any(f.item == "wi-carried-ahead" for f in got.values())
+    # carried with no part_of edge: its carry is its wave, the fix moves the carry (a link would not take it out)
+    noedge = got[("wi-carried-noedge", "part_of")]
+    assert (noedge.wave, noedge.fix()) == ("wave-s2", "brain item set wi-carried-noedge props.carried_to=wave-s3")
+    assert ("wi-carried-noedge", "prop") not in got
 
 
 def test_each_line_names_the_item_the_wave_and_the_fix(plan):
@@ -90,9 +122,10 @@ def test_each_line_names_the_item_the_wave_and_the_fix(plan):
     assert ("stale placement: wi-prop: open, props.wave_planned 's1 (Ada, 2030-01-02)' names wave-s1, reached, and "
             "it is in no pending wave: brain item link wi-prop part_of wave-s3 (or brain item set wi-prop "
             "wave_planned=wave-s3; for the backlog, clear props.wave_planned)") in lines
-    assert len(lines) == 7
+    assert len(lines) == 10
     row = _by_item(staleplacement.findings(plan))[("wi-prop", "prop")].as_dict()
-    assert set(row) == {"item", "kind", "wave", "key", "text", "current", "fix"} and row["current"] == "wave-s3"
+    assert set(row) == {"item", "kind", "wave", "key", "text", "current", "carried", "fix"}
+    assert row["current"] == "wave-s3"
 
 
 def test_with_no_pending_wave_the_fix_says_so(tmp_path):
@@ -104,7 +137,8 @@ def test_with_no_pending_wave_the_fix_says_so(tmp_path):
 
 def test_up_to_keeps_the_waves_up_to_the_one_measured(plan):
     found = staleplacement.findings(plan)
-    assert {f.wave for f in staleplacement.up_to(plan, found, "wave-s1")} == {"wave-s1"}
+    assert {f.item for f in staleplacement.up_to(plan, found, "wave-s1")} == {"wi-prop", "wi-paren",
+                                                                                     "wi-pin-trigger"}
     assert {f.wave for f in staleplacement.up_to(plan, found, "wave-s3")} == {"wave-s1", "wave-s2"}
     assert staleplacement.up_to(plan, found, "wave-nope") == []
 
@@ -118,11 +152,10 @@ def test_brain_check_warns_and_never_fails_on_it(tmp_path, capsys):
     assert "warning: plan: stale placement: wi-left: open, part_of wave-s2, reached, and not carried" in out
     assert "error: plan: stale placement" not in out
     lean = tmp_path / "lean"   # the same store without the stale items: the same exit code
-    stale = {"wi-prop", "wi-release", "wi-wave-id", "wi-bound", "wi-paren", "wi-left", "wi-carried-closed"}
     _write(lean / "notes" / "graph", "".join(line + "\n" for line in NODES.splitlines()
-                                             if not any(f"id: {i}," in line for i in stale)
+                                             if not any(f"id: {i}," in line for i in STALE)
                                              and not line.startswith("   props: {wave_planned: \"with")),
-           "".join(line + "\n" for line in EDGES.splitlines() if not any(f"from: {i}," in line for i in stale)))
+           "".join(line + "\n" for line in EDGES.splitlines() if not any(f"from: {i}," in line for i in STALE)))
     (lean / "notes" / "decisions.md").write_text("# Decisions\n", encoding="utf-8")
     assert cli.main(["--root", str(lean), "check"]) == rc
     assert "stale placement" not in capsys.readouterr().out

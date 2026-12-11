@@ -524,7 +524,7 @@ def retro(store: Path, repos: list[tuple[str, Path]], ref: str, root: Path | Non
 
 
 def _left_behind(r: Retro) -> int:
-    """The items of the retro's stale placements (an item may hold two: two reached waves its prop names)."""
+    """The items of the retro's stale placements (an item may hold several: each reached wave its props name)."""
     return len({p["item"] for p in r.placements})
 
 
