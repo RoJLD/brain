@@ -671,6 +671,19 @@ cockpit's frontier takes the same order by default, sorts by score on demand, an
 the value and the score. Every number is a written setting of `brain.ranking` (`SCORE`, `VALUE`, `HIGH`), which
 `brain forecast` shares for its tie-breaks.
 
+**Ageing** (`brain.ageing`): in `brain next`, an open P2 or P3 item (its priority confirmed or proposed) climbs a
+quarter of a priority band for each full week of age beyond 14 days, one band at most (`GRACE_DAYS`, `PER_WEEK`,
+`CAP`). A P3 at the cap ranks among the P2s by its score; a P2 at the cap reaches the P1s' band and ranks after every
+P1, so no aged item passes a fresh P1. A P0 or a P1 never ages, nor an item without a priority. An item's age runs
+from its `props.created` (`brain item add` stamps it), else from the day of the first commit that added its node to
+the store (one `git log` over the store's folder, cached in `<BRAIN_HOME>/cache/ageing/` for every worktree of the
+repository and extended from the last head read); an item with neither is not aged. A store git cannot read, a
+shallow clone (its oldest commit, a graft, would date every node that day) or a `git log` that fails or outlasts its
+bound (`LOG_TIMEOUT`, 300 s) dates nothing from git and caches nothing new, said on a line of `--explain` and in
+`--json`'s `ageing.skipped`. Days are local calendar days: today is the machine's date, a commit's day its author's. `--explain` adds the climb to the score's line:
+`score 0.25 = value 1 (base 1) / 4 h (XL); aged 71 d (created 2026-10-01): P3 -> band 2`. The planner's lots
+(`brain wave plan`) and the cockpit keep the unaged rank: the oldest items reach a wave through its own levers.
+
 **Priorities proposed, then validated** (`wi-brain-priority-proposal`). `brain item add` without `--priority` (and
 without a `priority_proposed` prop) proposes the new work item's priority at zero token, never applied: it writes
 `props.priority_proposed`, its `priority_proposed_reason` and `priority_proposed_by: score`, the mark of a proposal
