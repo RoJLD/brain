@@ -202,16 +202,9 @@ def _problems(item: str, node: dict, pr: PR) -> list[str]:
     return out
 
 
-def _feature_model(store: Path) -> features.Model:
-    try:
-        return features.load_store(store)
-    except features.FeatureError:   # a store with no Feature type: no feature to set
-        return features.Model()
-
-
 def _features(p: Plan, index: dict, store: Path) -> None:
     feats = {nid: n for nid, (_, n) in index.items() if n.get("type") == features.TYPE}
-    m = _feature_model(store) if feats else features.Model()
+    delivers = features.delivering(store, feats) if feats else {}
     alias = {str((n.get("props") or {}).get(features.PUBLIC_ID) or ""): nid for nid, n in feats.items()}
     alias.pop("", None)
     seen = set()
@@ -221,13 +214,13 @@ def _features(p: Plan, index: dict, store: Path) -> None:
             p.features_unknown.append(named)
         elif fid not in seen:
             seen.add(fid)
-            _feature(p, m, fid, feats[fid], status)
+            _feature(p, delivers[fid], fid, feats[fid], status)
 
 
-def _feature(p: Plan, m: features.Model, fid: str, node: dict, status: str) -> None:
+def _feature(p: Plan, repos: set[str], fid: str, node: dict, status: str) -> None:
     """The feature named by the PR with ``status``: already applied, left (brain.features.refusal: another repo's PR,
     a lower status) or to set."""
-    repos, current = features.delivered_by(m, fid), str(node.get("status") or "")
+    current = str(node.get("status") or "")
     if features.applied(repos, node, p.pr.merged_at):
         p.features_done.append(fid)
     elif why := features.refusal(repos, current, p.pr.repo, status):

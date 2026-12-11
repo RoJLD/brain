@@ -151,14 +151,15 @@ def has_type(schema: dict) -> bool:
     return TYPE in ((schema or {}).get("node_types") or [])
 
 
-def load_store(store: Path, default_repo: str = "") -> Model:
-    """The model of a store on disk (a worktree's)."""
+def load_store(store: Path, default_repo: str = "", coverage: bool = True) -> Model:
+    """The model of a store on disk (a worktree's); ``coverage=False`` skips the coverage summaries (git and files)
+    for a reader that needs only the nodes and edges."""
     if not has_type(graph.load_schema(store)):
         raise FeatureError(f"{store / 'schema.yaml'} has no {TYPE} node type")
     nodes = [graph.load_yaml_list(f) for f in sorted((store / "nodes").glob("*.yaml"))]
     edges = [graph.load_yaml_list(f) for f in [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]]
     m = build(nodes, edges, default_repo)
-    m.coverage = _store_coverage(store)
+    m.coverage = _store_coverage(store) if coverage else {}
     return m
 
 
@@ -603,17 +604,39 @@ def named(text: str) -> list[tuple[str, str]]:
     return PR_STATUS.findall(text or "")
 
 
-def delivered_by(m: Model, fid: str) -> set[str]:
-    """The repos that deliver the feature: those of the CodeRefs it is ``implemented_by`` (lowercased), else its
-    ``repo`` prop (the repo whose FEATURES.md lists it, which can be the planning repo for an engine feature); empty
-    when it has neither."""
+def _code_repos(cids: list[str]) -> set[str]:
     repos = set()
-    for cid in m.code(fid, active=False):
+    for cid in cids:
         try:
             repos.add(parse_code_ref(cid)[0].lower())
         except ValueError:
             continue
+    return repos
+
+
+def delivered_by(m: Model, fid: str) -> set[str]:
+    """The repos that deliver the feature: those of the active CodeRefs it is ``implemented_by`` (lowercased; its
+    retired ones when it has no active one), else its ``repo`` prop (the repo whose FEATURES.md lists it, which can be
+    the planning repo for an engine feature); empty when it has neither."""
+    repos = _code_repos(m.code(fid)) or _code_repos(m.code(fid, active=False))
     return repos or ({m.repo[fid]} if m.repo.get(fid) else set())
+
+
+def delivering(store: Path, feats: dict[str, dict]) -> dict[str, set[str]]:
+    """:func:`delivered_by` for each feature of ``feats`` (id -> node); a feature the store's model does not hold (a
+    store whose schema has no Feature type, a node of a generated file) falls back to its node's ``repo`` prop."""
+    try:
+        m = load_store(store, coverage=False)
+    except FeatureError:
+        m = Model()
+    out = {}
+    for fid, node in feats.items():
+        if fid in m.features:
+            out[fid] = delivered_by(m, fid)
+        else:
+            own = str((node.get("props") or {}).get("repo") or "").strip().lower()
+            out[fid] = {own} if own else set()
+    return out
 
 
 def refusal(repos: set[str], current: str, repo: str, status: str) -> str:
@@ -687,8 +710,7 @@ def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=No
     feats = {nid: n for nid, (_, n) in index.items() if n.get("type") == TYPE}
     if not feats:
         return 0
-    m = load_store(store)
-    delivers = {fid: delivered_by(m, fid) for fid in feats}
+    delivers = delivering(store, feats)
     plan: dict[str, tuple] = {}
     level = {fid: str(n.get("status") or "") for fid, n in feats.items()}   # the status as the PRs move it
     for merged, name, num, fid, status in _pr_events(repos, fetch, out):

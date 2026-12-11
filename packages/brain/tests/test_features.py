@@ -202,6 +202,24 @@ def test_delivered_by_reads_the_coderefs_first_then_the_repo_prop(fstore):
     assert features.refusal({"eng"}, "have", "eng", "partial") == "partial is below its status have"
     assert features.refusal({"eng"}, "partial", "ENG", "have") == ""
     assert features.refusal(set(), "planned", "any", "have") == ""   # no repo known: any PR, as before
+    # a feature moved to eng whose old CodeRef in plan was retired: only eng delivers it
+    feat = {"id": "feat-moved", "type": "Feature", "status": "have", "props": {"repo": "plan"}}
+    old = {"id": "code:plan:old/frag.py", "type": "CodeRef", "status": "retired"}
+    new = {"id": "code:eng:src/frag.py", "type": "CodeRef", "status": "active"}
+    edges = [{"from": "feat-moved", "to": c["id"], "type": "implemented_by"} for c in (old, new)]
+    assert features.delivered_by(features.build([[feat, old, new]], [edges]), "feat-moved") == {"eng"}
+    new["status"] = "retired"   # only retired ones: all of them
+    assert features.delivered_by(features.build([[feat, old, new]], [edges]), "feat-moved") == {"eng", "plan"}
+    assert features.load_store(fstore, coverage=False).coverage == {}
+    # foreign evidence: another repo's "repo #N", any case; no " #" is no evidence of a repo
+    assert features.foreign_evidence({"eng"}, {"props": {"status_pr": "Plan #3"}})
+    assert not features.foreign_evidence({"eng"}, {"props": {"status_pr": "ENG #3"}})
+    assert not features.foreign_evidence({"eng"}, {"props": {"status_pr": "by hand"}})
+    assert not features.foreign_evidence(set(), {"props": {"status_pr": "plan #3"}})
+    # a store whose schema has no Feature type: each feature falls back to its repo prop
+    (fstore / "schema.yaml").write_text(SCHEMA.replace("Feature, ", ""), encoding="utf-8")
+    assert features.delivering(fstore, {"feat-x": {"props": {"repo": "Eng"}}, "feat-y": {}}) == {
+        "feat-x": {"eng"}, "feat-y": set()}
 
 
 def test_sync_prs_takes_only_the_delivering_repos_prs_never_a_records_pr(fstore, capsys):
