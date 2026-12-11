@@ -124,20 +124,27 @@ def settings(cfg: config.Config | None = None) -> dict:
     cfg = cfg or config.load()
     raw = cfg.data.get("night") if isinstance(cfg.data.get("night"), dict) else {}
     out = dict(DEFAULTS)
-    for k, (lo, hi) in BOUNDS.items():
-        v = raw.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi:
-            out[k] = type(DEFAULTS[k])(v)
-    if isinstance(raw.get("merge"), bool):
-        out["merge"] = raw["merge"]
-    if isinstance(raw.get("claude"), str) and raw["claude"].strip():
-        p = Path(raw["claude"].strip()).expanduser()
-        out["claude"] = str(p if p.is_absolute() else cfg.root / p)
-    if raw.get("permission_mode") in PERMISSION_MODES:
-        out["permission_mode"] = raw["permission_mode"]
-    if isinstance(raw.get("hold"), list):
-        out["hold"] = [g for g in raw["hold"] if isinstance(g, str) and g.strip()]
+    out.update({k: _bounded(raw.get(k), lo, hi, DEFAULTS[k]) for k, (lo, hi) in BOUNDS.items()})
+    out["merge"] = raw.get("merge") if isinstance(raw.get("merge"), bool) else DEFAULTS["merge"]
+    out["claude"] = _claude_of(raw.get("claude"), cfg.root)
+    out["permission_mode"] = raw.get("permission_mode") if raw.get("permission_mode") in PERMISSION_MODES else ""
+    hold = raw.get("hold") if isinstance(raw.get("hold"), list) else []
+    out["hold"] = [g for g in hold if isinstance(g, str) and g.strip()]
     return out
+
+
+def _bounded(v, lo: float, hi: float, default):
+    """``v`` as the default's type when it is a number within [lo, hi], else the default."""
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+    return type(default)(v) if ok else default
+
+
+def _claude_of(v, root: Path) -> str:
+    """config.json ``night.claude`` as a path: absolute, ~, or relative to config.json's folder; '' when unset."""
+    if not isinstance(v, str) or not v.strip():
+        return ""
+    p = Path(v.strip()).expanduser()
+    return str(p if p.is_absolute() else root / p)
 
 
 # --- the queue ------------------------------------------------------------------------------------------------------
@@ -432,80 +439,121 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
     if r.timed_out:
         run.state, run.why = "failed", f"the turn passed its bound of {timeout / 60:g} min"
         return None
-    try:
-        res = json.loads(r.out.strip().splitlines()[-1]) if r.out.strip() else None
-    except (ValueError, IndexError):
-        res = None
-    if isinstance(res, dict):
-        cost = res.get("total_cost_usd")
-        run.cost_usd += float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0.0
-        sid = str(res.get("session_id") or "")
-        if sid and sid not in run.sessions:
-            run.sessions.append(sid)
-    if r.rc != 0 or not isinstance(res, dict) or res.get("is_error"):
-        detail = str((res or {}).get("result") or (res or {}).get("api_error") or r.err.strip()[-300:] or "")[:300]
+    res = _json_result(r.out)
+    _count(res, run)
+    if r.rc != 0 or not res or res.get("is_error"):
+        detail = str(res.get("result") or res.get("api_error") or r.err.strip()[-300:] or "")[:300]
         run.state, run.why = "failed", f"the session failed (exit {r.rc}): {detail or 'no JSON result'}"
         return None
     run.context = context_tokens(res)
     return res
 
 
+def _json_result(out: str) -> dict:
+    """The JSON result ``claude -p --output-format json`` printed last; {} when there is none."""
+    lines = out.strip().splitlines()
+    try:
+        res = json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        return {}
+    return res if isinstance(res, dict) else {}
+
+
+def _count(res: dict, run: LotRun) -> None:
+    """A turn's cost and session id added to the lot's run."""
+    cost = res.get("total_cost_usd")
+    run.cost_usd += float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0.0
+    sid = str(res.get("session_id") or "")
+    if sid and sid not in run.sessions:
+        run.sessions.append(sid)
+
+
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
             quota: Callable[[], dict] = quota_now, say: Callable[[str], None] = lambda _l: None) -> LotRun:
     """Run one lot to its end (:data:`LotRun` states); the coordinator's restart at its threshold included."""
-    run = LotRun(id=lot["id"], kind=lot.get("kind", "lot"))
-    cwd = Path(lot["cwd"])
-    timeout = st["lot_timeout_minutes"] * 60.0
-    result_file = out_dir / f"{lot['id']}.result.json"
-    threshold = st["restart_at"] * lot["budget"]
-    sid = str(uuid.uuid4())
-    argv = base_argv(st, lot, path) + ["--session-id", sid, lot_prompt(lot, result_file)]
-    while True:
-        if _turn(argv, cwd, timeout, runner, result_file, run) is None:
-            return run
-        res = read_result(result_file)
+    s = _Session(lot, st, path, out_dir, runner, say)
+    argv = s.argv("--session-id", lot_prompt(lot, s.result))
+    while argv:
+        if _turn(argv, s.cwd, s.timeout, runner, s.result, s.run) is None:
+            return s.run
+        if not s.absorb():
+            return s.run
+        argv = s.next_turn(quota)
+    return s.run
+
+
+class _Session:
+    """A lot's sessions in one night: the current session id, its result file, the turns' outcome."""
+
+    def __init__(self, lot: dict, st: dict, path: str, out_dir: Path, runner: Runner, say):
+        self.lot, self.st, self.path, self.out_dir, self.runner, self.say = lot, st, path, out_dir, runner, say
+        self.run = LotRun(id=lot["id"], kind=lot.get("kind", "lot"))
+        self.cwd = Path(lot["cwd"])
+        self.timeout = st["lot_timeout_minutes"] * 60.0
+        self.result = out_dir / f"{lot['id']}.result.json"
+        self.sid = str(uuid.uuid4())
+
+    def argv(self, how: str, prompt: str) -> list[str]:
+        """A turn's command: ``--session-id`` for a new session (this one's id), ``--resume`` for another turn."""
+        return base_argv(self.st, self.lot, self.path) + [how, self.sid, prompt]
+
+    def absorb(self) -> bool:
+        """The turn's result file read into the run: True when the lot continues, False once it is done or failed."""
+        res, run = read_result(self.result), self.run
         run.prs += [p for p in prs_of(res) if p not in run.prs]
         run.one_way_door = run.one_way_door or res.get("one_way_door") is True
         run.note = str(res.get("note") or run.note)[:300]
         status = res.get("status")
-        if status == "done":
-            run.state = "done"
-            return run
-        if status != "continue":
-            run.state = "failed"
+        if status == "continue":
+            return True
+        run.state = "done" if status == "done" else "failed"
+        if status != "done":
             run.why = "the session reported failed" if status == "failed" else \
-                f"the session wrote no result at {result_file}"
-            return run
-        stop = quota_stop(st, quota())
+                f"the session wrote no result at {self.result}"
+        return False
+
+    def bound(self, quota: Callable[[], dict]) -> tuple[str, str]:
+        """(state, why) when the lot gets no further turn for the quota or its turns; ('', '') when it may."""
+        stop = quota_stop(self.st, quota())
         if stop:
-            run.state, run.why = "stopped", stop
-            return run
-        if run.turns >= st["max_turns"]:
-            run.state, run.why = "checkpoint", f"{run.turns} turns, the bound (night.max_turns)"
-            return run
-        over = run.context is not None and run.context >= threshold
-        if not over:
-            say(f"  {lot['id']}: another turn (context {run.context or '?'})")
-            argv = base_argv(st, lot, path) + ["--resume", sid, continue_prompt(lot, result_file)]
-            continue
-        pct = 100.0 * run.context / lot["budget"]
-        if run.kind != "coordinator":
-            run.state, run.why = "checkpoint", f"its context reached {pct:.0f} % of its budget: the morning expands it"
-            return run
-        if run.restarts >= st["max_restarts"]:
-            run.state, run.why = "checkpoint", f"{run.restarts} restarts, the bound (night.max_restarts)"
-            return run
-        note = out_dir / f"{lot['id']}.handover-{run.restarts + 1}.md"
-        say(f"  {lot['id']}: context at {pct:.0f} %, hand-over to successor {run.restarts + 1}")
-        hand = base_argv(st, lot, path) + ["--resume", sid, handover_prompt(lot, result_file, note, pct)]
-        if _turn(hand, cwd, timeout, runner, result_file, run) is None:
-            return run
+            return "stopped", stop
+        if self.run.turns >= self.st["max_turns"]:
+            return "checkpoint", f"{self.run.turns} turns, the bound (night.max_turns)"
+        return "", ""
+
+    def next_turn(self, quota: Callable[[], dict]) -> list[str]:
+        """The next turn's command after a ``continue``: the same session under the threshold, a successor for a
+        coordinator past it; [] (the run's state set) when the lot stops."""
+        run, lot = self.run, self.lot
+        state, why = self.bound(quota)
+        if run.context is not None and run.context >= self.st["restart_at"] * lot["budget"] and not state:
+            pct = 100.0 * run.context / lot["budget"]
+            if run.kind != "coordinator":
+                state, why = "checkpoint", f"its context reached {pct:.0f} % of its budget: the morning expands it"
+            elif run.restarts >= self.st["max_restarts"]:
+                state, why = "checkpoint", f"{run.restarts} restarts, the bound (night.max_restarts)"
+            else:
+                return self.hand_over(pct)
+        if state:
+            run.state, run.why = state, why
+            return []
+        self.say(f"  {lot['id']}: another turn (context {run.context or '?'})")
+        return self.argv("--resume", continue_prompt(lot, self.result))
+
+    def hand_over(self, pct: float) -> list[str]:
+        """The coordinator's hand-over turn, then its successor's first command; [] when the note is missing."""
+        run, lot = self.run, self.lot
+        note = self.out_dir / f"{lot['id']}.handover-{run.restarts + 1}.md"
+        self.say(f"  {lot['id']}: context at {pct:.0f} %, hand-over to successor {run.restarts + 1}")
+        hand = self.argv("--resume", handover_prompt(lot, self.result, note, pct))
+        if _turn(hand, self.cwd, self.timeout, self.runner, self.result, run) is None:
+            return []
         if not note.is_file():
             run.state, run.why = "failed", f"the hand-over note was not written at {note}"
-            return run
+            return []
         run.restarts += 1
-        sid = str(uuid.uuid4())
-        argv = base_argv(st, lot, path) + ["--session-id", sid, successor_prompt(lot, result_file, note, run.restarts)]
+        self.sid = str(uuid.uuid4())
+        return self.argv("--session-id", successor_prompt(lot, self.result, note, run.restarts))
 
 
 # --- the merge gate -------------------------------------------------------------------------------------------------
@@ -514,17 +562,19 @@ def one_way(info: dict, lot_says: bool, extra: list[str] = ()) -> list[str]:
     """Why a PR is a one-way door, held for the owner's word ([] when it is not): the lot's own word, its files (a
     contract lock, a schema, a licence, pyproject, migrations; ``night.hold``), a version, tag or pin PR (its title
     or branch), a ``Contract:`` or ``One-way door:`` line in its body."""
-    why = ["the lot says it touches a one-way door"] if lot_says else []
+    hit = _door_files(info, (*ONE_WAY_GLOBS, *extra))
+    version = VERSION_TITLE.search(str(info.get("title") or "")) or \
+        VERSION_BRANCH.search(str(info.get("headRefName") or ""))
+    why = [("the lot says it touches a one-way door", lot_says),
+           ("it touches " + ", ".join(hit[:5]) + (f" and {len(hit) - 5} more" if len(hit) > 5 else ""), bool(hit)),
+           ("a version, tag or pin PR (its title or branch)", bool(version)),
+           ("its body declares a contract or a one-way door", bool(DOOR_BODY.search(str(info.get("body") or ""))))]
+    return [text for text, holds in why if holds]
+
+
+def _door_files(info: dict, globs: tuple) -> list[str]:
     files = [str(f.get("path") or "") for f in info.get("files") or [] if isinstance(f, dict)]
-    globs = (*ONE_WAY_GLOBS, *extra)
-    hit = sorted({f for f in files if any(fnmatch.fnmatch(f, g) for g in globs)})
-    if hit:
-        why.append("it touches " + ", ".join(hit[:5]) + (f" and {len(hit) - 5} more" if len(hit) > 5 else ""))
-    if VERSION_TITLE.search(str(info.get("title") or "")) or VERSION_BRANCH.search(str(info.get("headRefName") or "")):
-        why.append("a version, tag or pin PR (its title or branch)")
-    if DOOR_BODY.search(str(info.get("body") or "")):
-        why.append("its body declares a contract or a one-way door")
-    return why
+    return sorted({f for f in files if any(fnmatch.fnmatch(f, g) for g in globs)})
 
 
 def brain_argv(*args: str) -> list[str]:
@@ -534,49 +584,57 @@ def brain_argv(*args: str) -> list[str]:
 def gate_pr(pr: dict, lot: dict, run: LotRun, st: dict, runner: Runner = default_runner) -> dict:
     """The night's merge gate for one PR: {repo, number, state (merged, held, failed), why}."""
     out = {"repo": pr["repo"], "number": pr["number"], "state": "held", "why": ""}
+    info, why = _pr_info(pr, lot, runner)
+    out["head"] = str(info.get("headRefOid") or "")
+    doors = one_way(info, run.one_way_door, st.get("hold") or []) if info else []
+    if why:
+        out["why"] = why
+    elif info.get("state") == "MERGED":
+        out.update(state="merged", why="already merged")
+    elif doors:
+        out["why"] = "a one-way door, the owner's word: " + "; ".join(doors)
+    elif not st["merge"]:
+        out["why"] = "night.merge is off: held for the morning"
+    else:
+        out["state"], out["why"] = _ship(pr, lot, st, runner)
+    return out
+
+
+def _pr_info(pr: dict, lot: dict, runner: Runner) -> tuple[dict, str]:
+    """(gh pr view's JSON, '') or ({}, why it could not be read)."""
     v = runner(["gh", "pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json",
                 "number,title,headRefName,headRefOid,body,files,state,isDraft"], Path(lot["cwd"]), 120)
-    try:
-        info = json.loads(v.out) if v.rc == 0 else None
-    except ValueError:
-        info = None
-    if not isinstance(info, dict):
-        out["why"] = f"gh pr view could not read it: {v.err.strip()[-200:] or 'exit ' + str(v.rc)}"
-        return out
-    out["head"] = str(info.get("headRefOid") or "")
-    if info.get("state") == "MERGED":
-        out.update(state="merged", why="already merged")
-        return out
-    doors = one_way(info, run.one_way_door, st.get("hold") or [])
-    if doors:
-        out["why"] = "a one-way door, the owner's word: " + "; ".join(doors)
-        return out
-    if not st["merge"]:
-        out["why"] = "night.merge is off: held for the morning"
-        return out
+    info = _json_result(v.out) if v.rc == 0 else {}
+    return (info, "") if info else ({}, f"gh pr view could not read it: {v.err.strip()[-200:] or 'exit ' + str(v.rc)}")
+
+
+def _ship(pr: dict, lot: dict, st: dict, runner: Runner) -> tuple[str, str]:
+    """The PR queued with brain ship and the merger run: (merged, held or failed, why)."""
     q = runner(brain_argv("ship", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"], "--json"),
                Path(lot["cwd"]), 300)
     if q.rc != 0:
-        out["why"] = f"brain ship could not queue it: {q.err.strip()[-200:] or q.out.strip()[-200:]}"
-        return out
+        return "held", f"brain ship could not queue it: {q.err.strip()[-200:] or q.out.strip()[-200:]}"
     r = runner(brain_argv("ship", "--run", "--json"), Path(lot["cwd"]), st["lot_timeout_minutes"] * 60.0)
     try:
         rep = json.loads(r.out) if r.out.strip() else {}
     except ValueError:
         rep = {}
+    return _ship_outcome(rep if isinstance(rep, dict) else {}, pr, r.err)
+
+
+def _ship_outcome(rep: dict, pr: dict, err: str) -> tuple[str, str]:
     done = next((d for d in rep.get("done") or [] if isinstance(d, dict) and d.get("repo") == pr["repo"]
-                 and d.get("pr") == pr["number"]), None) if isinstance(rep, dict) else None
-    if done and done.get("status") == "merged":
-        out.update(state="merged", why="merged by brain ship under the standing authorization")
-    elif done and done.get("status") == "refused":
-        out["why"] = f"the merge gate refused it: {done.get('reason') or '-'}"
-    elif done:
-        out.update(state="failed", why=f"the merger {done.get('status')}: {done.get('reason') or '-'}")
-    elif isinstance(rep, dict) and rep.get("stopped"):
-        out.update(state="failed", why=f"the merger stopped: {rep['stopped']}")
-    else:
-        out["why"] = "brain ship --run did not take it: " + (r.err.strip()[-200:] or "left queued")
-    return out
+                 and d.get("pr") == pr["number"]), {})
+    status, reason = done.get("status"), done.get("reason") or "-"
+    if status == "merged":
+        return "merged", "merged by brain ship under the standing authorization"
+    if status == "refused":
+        return "held", f"the merge gate refused it: {reason}"
+    if status:
+        return "failed", f"the merger {status}: {reason}"
+    if rep.get("stopped"):
+        return "failed", f"the merger stopped: {rep['stopped']}"
+    return "held", "brain ship --run did not take it: " + (err.strip()[-200:] or "left queued")
 
 
 # --- the run, the digest --------------------------------------------------------------------------------------------
@@ -599,98 +657,125 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
     d = {"v": V, "started": iso(start), "ended": "", "host": _host(), "launcher": launch.get("version") or "",
          "merge": st["merge"], "quota_start": quota(), "quota_end": None, "stop": {"reason": "", "detail": ""},
          "lots": []}
-    pre = plan(st, lots, launch, d["quota_start"], start)
-    if not state.writable:
-        d["stop"] = {"reason": "blocked", "detail": f"{state.path} is not writable here ({state.status}): brain "
-                                                    "update, or set it aside"}
-    elif not pre["ok"]:
-        first = quota_stop(st, d["quota_start"]) if not launch.get("why") else ""
-        d["stop"] = {"reason": "quota" if first else "blocked", "detail": "; ".join(pre["blocks"])}
+    d["stop"] = _blocked(st, state, plan(st, lots, launch, d["quota_start"], start), launch, d["quota_start"])
     ran: set[str] = set()
     for lot in lots:
-        row = {"id": lot.get("id"), "kind": lot.get("kind", "lot")}
-        if d["stop"]["reason"]:
-            d["lots"].append({**row, "state": "not_run", "why": d["stop"]["reason"]})
-            continue
-        why = lot_problems(lot)
-        if why:
-            d["lots"].append({**row, "state": "skipped", "why": "; ".join(why)})
-            continue
-        stop = quota_stop(st, quota())
-        if stop:
-            d["stop"] = {"reason": "quota", "detail": stop}
-            d["lots"].append({**row, "state": "not_run", "why": "quota"})
-            continue
-        say(f"night: {lot['id']} starts")
-        lr = run_lot(lot, st, launch["path"], out_dir, runner, quota, say)
-        rec = lr.to_json()
-        rec["gate"] = [gate_pr(p, lot, lr, st, runner) for p in lr.prs] if lr.state in ("done", "checkpoint") else []
+        rec = _lot_row(lot, d, st, quota)
+        if rec is None:
+            say(f"night: {lot['id']} starts")
+            lr = run_lot(lot, st, launch["path"], out_dir, runner, quota, say)
+            rec = lr.to_json()
+            rec["gate"] = [gate_pr(p, lot, lr, st, runner) for p in lr.prs] if lr.state in ("done", "checkpoint") \
+                else []
+            ran.add(lot["id"])
+            d["stop"] = _stop_after(lot, lr, rec["gate"]) or d["stop"]
         d["lots"].append(rec)
-        ran.add(lot["id"])
-        if lr.state == "failed":
-            d["stop"] = {"reason": "failure", "detail": f"{lot['id']}: {lr.why}"}
-        elif lr.state == "stopped":
-            d["stop"] = {"reason": "quota", "detail": lr.why}
-        elif any(g["state"] == "failed" for g in rec["gate"]):
-            d["stop"] = {"reason": "failure", "detail": f"{lot['id']}: a merge failed"}
     d["quota_end"] = quota()
     d["ended"] = iso(now())
-    finished = {r["id"] for r in d["lots"] if r["id"] in ran and r.get("state") in ("done", "checkpoint")}
-    if finished:
-        fresh = load_queue()
-        try:
-            _save(fresh, [x for x in lots_of(fresh) if x.get("id") not in finished])
-        except (NightError, stateio.StateError, OSError) as exc:
-            d["queue_note"] = f"the finished lots were left in the queue: {exc}"
+    _dequeue(d, {r["id"] for r in d["lots"] if r["id"] in ran and r.get("state") in ("done", "checkpoint")})
     write_digest(d, day)
     return d
 
 
-def _host() -> str:
+def _blocked(st: dict, state: stateio.State, pre: dict, launch: dict, q: dict) -> dict:
+    """The night's stop before any lot: the queue not writable, or the plan's blocks (the quota's named so)."""
+    if not state.writable:
+        return {"reason": "blocked", "detail": f"{state.path} is not writable here ({state.status}): brain update, "
+                                               "or set it aside"}
+    if pre["ok"]:
+        return {"reason": "", "detail": ""}
+    quota_first = not launch.get("why") and quota_stop(st, q)
+    return {"reason": "quota" if quota_first else "blocked", "detail": "; ".join(pre["blocks"])}
+
+
+def _lot_row(lot: dict, d: dict, st: dict, quota: Callable[[], dict]) -> dict | None:
+    """The digest's row of a lot that does not run (the night stopped, the lot not ready, the quota now at its
+    stop: the night's stop set); None when it runs."""
+    row = {"id": lot.get("id"), "kind": lot.get("kind", "lot")}
+    if d["stop"]["reason"]:
+        return {**row, "state": "not_run", "why": d["stop"]["reason"]}
+    why = lot_problems(lot)
+    if why:
+        return {**row, "state": "skipped", "why": "; ".join(why)}
+    stop = quota_stop(st, quota())
+    if stop:
+        d["stop"] = {"reason": "quota", "detail": stop}
+        return {**row, "state": "not_run", "why": "quota"}
+    return None
+
+
+def _stop_after(lot: dict, lr: LotRun, gates: list[dict]) -> dict | None:
+    """The night's stop after a lot ran: its failure, the quota between its turns, a merge the merger failed."""
+    if lr.state == "failed":
+        return {"reason": "failure", "detail": f"{lot['id']}: {lr.why}"}
+    if lr.state == "stopped":
+        return {"reason": "quota", "detail": lr.why}
+    if any(g["state"] == "failed" for g in gates):
+        return {"reason": "failure", "detail": f"{lot['id']}: a merge failed"}
+    return None
+
+
+def _dequeue(d: dict, finished: set[str]) -> None:
+    """The lots that ran to their end taken out of the queue; a queue that cannot be written is said in the digest."""
+    if not finished:
+        return
+    fresh = load_queue()
     try:
-        from . import machine
-        return machine.name()
-    except Exception:   # noqa: BLE001 - the digest names the host when it can
-        return ""
+        _save(fresh, [x for x in lots_of(fresh) if x.get("id") not in finished])
+    except (NightError, stateio.StateError, OSError) as exc:
+        d["queue_note"] = f"the finished lots were left in the queue: {exc}"
+
+
+def _host() -> str:
+    from . import machine
+    return machine.name()
+
+
+def _states(rows: list[dict], *states: str) -> list[dict]:
+    return [r for r in rows if r.get("state") in states]
 
 
 def summary(d: dict) -> dict:
-    gates = [g for r in d.get("lots") or [] for g in r.get("gate") or []]
-    return {"merged": [g for g in gates if g.get("state") == "merged"],
-            "held": [g for g in gates if g.get("state") == "held"],
-            "failed": [r for r in d.get("lots") or [] if r.get("state") == "failed"]
-            + [g for g in gates if g.get("state") == "failed"],
-            "checkpoint": [r for r in d.get("lots") or [] if r.get("state") == "checkpoint"],
-            "not_run": [r for r in d.get("lots") or [] if r.get("state") in ("not_run", "skipped")]}
+    lots = d.get("lots") or []
+    gates = [g for r in lots for g in r.get("gate") or []]
+    return {"merged": _states(gates, "merged"), "held": _states(gates, "held"),
+            "failed": _states(lots, "failed") + _states(gates, "failed"), "checkpoint": _states(lots, "checkpoint"),
+            "not_run": _states(lots, "not_run", "skipped")}
+
+
+def _digest_head(d: dict) -> list[str]:
+    qs, qe = d.get("quota_start") or {}, d.get("quota_end") or {}
+    stop = d.get("stop") or {}
+    end = f"stopped: {stop.get('reason')}: {stop.get('detail')}" if stop.get("reason") else "ran to its end"
+    return [f"# Night digest {str(d.get('started'))[:10]}", "",
+            f"{d.get('started')} to {d.get('ended')} on {d.get('host') or '-'}; merges "
+            f"{'on' if d.get('merge') else 'off'}; quota {qs.get('pct', '?')} % to {qe.get('pct', '?')} %; {end}", ""]
+
+
+def _pr_name(x: dict) -> str:
+    return x.get("id") or f"{x.get('repo')}#{x.get('number')}"
+
+
+def _lot_line(r: dict) -> str:
+    bits = [r.get("state", "")]
+    if r.get("turns"):
+        bits.append(f"{r['turns']} turns, {r.get('restarts', 0)} restarts, ${r.get('cost_usd', 0):.2f}")
+    if r.get("why"):
+        bits.append(str(r["why"]))
+    return f"- {r.get('id')} [{r.get('kind')}]: " + "; ".join(bits)
 
 
 def render_digest(d: dict) -> list[str]:
     s = summary(d)
-    qs, qe = d.get("quota_start") or {}, d.get("quota_end") or {}
-    stop = d.get("stop") or {}
-    out = [f"# Night digest {str(d.get('started'))[:10]}", "",
-           f"{d.get('started')} to {d.get('ended')} on {d.get('host') or '-'}; merges "
-           f"{'on' if d.get('merge') else 'off'}; quota {qs.get('pct', '?')} % to {qe.get('pct', '?')} %; "
-           + (f"stopped: {stop.get('reason')}: {stop.get('detail')}" if stop.get("reason") else "ran to its end"), ""]
-    out.append(f"## Merged ({len(s['merged'])})")
-    out += [f"- {g['repo']}#{g['number']} {g.get('head', '')[:8]}".rstrip() for g in s["merged"]] or ["- none"]
-    out += ["", f"## Waiting on the owner ({len(s['held']) + len(s['checkpoint'])})"]
-    out += [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["held"]]
-    out += [f"- {r['id']} checkpointed: {r.get('why')}" for r in s["checkpoint"]]
-    if not s["held"] and not s["checkpoint"]:
-        out.append("- none")
-    out += ["", f"## Failed ({len(s['failed'])})"]
-    out += [f"- {x.get('id') or str(x.get('repo')) + '#' + str(x.get('number'))}: {x.get('why')}"
-            for x in s["failed"]] or ["- none"]
-    out += ["", "## Lots"]
-    for r in d.get("lots") or []:
-        bits = [r.get("state", "")]
-        if r.get("turns"):
-            bits.append(f"{r['turns']} turns, {r.get('restarts', 0)} restarts, ${r.get('cost_usd', 0):.2f}")
-        if r.get("why"):
-            bits.append(str(r["why"]))
-        out.append(f"- {r.get('id')} [{r.get('kind')}]: " + "; ".join(bits))
-    return out
+    waiting = [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["held"]] + \
+        [f"- {r['id']} checkpointed: {r.get('why')}" for r in s["checkpoint"]]
+    return [*_digest_head(d),
+            f"## Merged ({len(s['merged'])})",
+            *([f"- {g['repo']}#{g['number']} {g.get('head', '')[:8]}".rstrip() for g in s["merged"]] or ["- none"]),
+            "", f"## Waiting on the owner ({len(waiting)})", *(waiting or ["- none"]),
+            "", f"## Failed ({len(s['failed'])})",
+            *([f"- {_pr_name(x)}: {x.get('why')}" for x in s["failed"]] or ["- none"]),
+            "", "## Lots", *[_lot_line(r) for r in d.get("lots") or []]]
 
 
 def write_digest(d: dict, day: str) -> Path:

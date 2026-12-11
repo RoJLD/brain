@@ -43,13 +43,18 @@ class Fake:
     def __call__(self, argv, cwd, timeout):
         argv = [str(a) for a in argv]
         self.calls.append(argv)
-        if argv[0] == CLAUDE and argv[1:] == ["--version"]:
+        return self._claude(argv) if argv[0] == CLAUDE else self._other(argv)
+
+    def _claude(self, argv):
+        if argv[1:] == ["--version"]:
             return nq.Result(0, "2.1.345 (Claude Code)\n")
-        if argv[0] == CLAUDE and argv[1:3] == ["auth", "status"]:
+        if argv[1:3] == ["auth", "status"]:
             return nq.Result(0, json.dumps({"loggedIn": self.logged_in, "authMethod": "claude.ai"
                                             if self.logged_in else "none"}))
-        if argv[0] == CLAUDE and "-p" in argv:
-            return self._turn(argv)
+        assert "-p" in argv, argv
+        return self._turn(argv)
+
+    def _other(self, argv):
         if argv[:3] == ["gh", "pr", "view"]:
             n = int(argv[3])
             info = {"number": n, "title": f"Lot change {n}", "headRefName": f"claude/lot-{n}",
