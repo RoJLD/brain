@@ -12,8 +12,9 @@ A file's class is the strictest of (as brain.jsonld's ``store_class`` reads a st
 
 A file no store classes is private, as in brain.jsonld (and every file, on a machine with no config.json at all). It
 fails closed: when a config.json is named or found but cannot be read, when its classes are malformed, or when the
-registry or the scope tree cannot be read, no file goes to disk; a project whose floor cannot be read makes its repo's files stay in memory;
-a file whose class cannot be read stays in memory. Memory holds every file whatever its class (the per-process memo).
+registry or the scope tree cannot be read, no file goes to disk; a project whose floor cannot be read keeps its
+repo's files in memory; a file whose class cannot be read stays in memory. Memory holds every file whatever its class
+(the per-process memo).
 """
 
 from __future__ import annotations
