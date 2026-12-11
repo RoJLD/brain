@@ -1,0 +1,8 @@
+{
+ "update": [
+  "--check",
+  "--json",
+  "--project",
+  "--yes"
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "kind": "interface",
+ "schema": "",
+ "surface": "#brain.budget-mark/v1",
+ "v": 1,
+ "where": "<BRAIN_HOME>/budget/<session>.mark"
+}

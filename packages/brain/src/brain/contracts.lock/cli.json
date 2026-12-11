@@ -1,0 +1,7 @@
+{
+ "kind": "interface",
+ "schema": "",
+ "split": true,
+ "v": null,
+ "where": "brain's commands, their positionals and flags"
+}

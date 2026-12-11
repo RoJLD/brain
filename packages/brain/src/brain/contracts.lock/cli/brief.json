@@ -1,0 +1,12 @@
+{
+ "brief": [
+  "--budget",
+  "--class",
+  "--coordinator",
+  "--json",
+  "--notes",
+  "--project",
+  "--write",
+  "<item>"
+ ]
+}

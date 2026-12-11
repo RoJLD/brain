@@ -81,7 +81,7 @@ A reader treats an unknown code by its status.
 ### The contract
 
 `brain-api/v1` is a public contract of the engine (`schemas/brain-api.schema.json`, the contract `brain-api` in
-`contracts.lock.json`; [formats.md](formats.md), « Out: the read API »):
+`contracts.lock/`; [formats.md](formats.md), « Out: the read API »):
 
 - A reader ignores a key it does not know.
 - A path, a parameter or a key added is additive and stays v1.

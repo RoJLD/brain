@@ -1,0 +1,1 @@
+| heartbeat (`brain.beat/v1`) | a line of `streams/beat/<writer>.jsonl` on the same branch ([messages.md](messages.md#the-stream); wi-brain-seat-stream) | `v` 1, on each line | kept | skipped and counted |

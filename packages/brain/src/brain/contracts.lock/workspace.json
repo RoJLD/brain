@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/workspace.schema.json",
+ "v": 1,
+ "where": "<BRAIN_HOME>/cache/workspace/<project>[--<item>].json and brain workspace explain --json"
+}

@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/modules.schema.json",
+ "v": null,
+ "where": "modules.yaml"
+}

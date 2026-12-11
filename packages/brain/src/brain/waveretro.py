@@ -73,7 +73,7 @@ ADR_NUMBER = re.compile(r"(?i)\bADR[- ]?\d+\b")
 RACE = re.compile(r"(?i)\b(?:took|taken|claims?|holds?|becomes)\s+(?:ADR[- ]?)?\d+\b|"   # « #12 took ADR-043 »
                   r",\s*not\s+(?:ADR[- ]?)?\d+\b")   # « the widget log is ADR-031, not ADR-029 »
 LOG_NAMES = re.compile(r"(?i)^(changelog|decisions|journal|history)([._-].*)?\.(md|txt|ya?ml)$")
-GENERATED = re.compile(r"(?i)(^|/)(_generated_[^/]*|[^/]*\.lock(\.json)?|[^/]*-lock\.(json|ya?ml)|features\.md|"
+GENERATED = re.compile(r"(?i)(^|/)(_generated_[^/]*|[^/]*\.lock(\.json)?|[^/]*\.lock/.+|[^/]*-lock\.(json|ya?ml)|features\.md|"
                        r"agents\.md|[^/]*_graph\.md|decision_queue\.md)$")
 REGISTRY = re.compile(r"(?i)(^|/)(version|run-tests\.(ps1|sh))$")
 

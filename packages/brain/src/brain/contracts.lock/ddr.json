@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/ddr.schema.json",
+ "v": 1,
+ "where": "records/ddr/<id>.yaml"
+}

@@ -1,0 +1,10 @@
+{
+ "status": [
+  "--all",
+  "--json",
+  "--machines",
+  "--project",
+  "--quick",
+  "--scope"
+ ]
+}

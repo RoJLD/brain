@@ -1,0 +1,27 @@
+{
+ "mod": [],
+ "mod disable": [
+  "--apply",
+  "--cascade",
+  "--project",
+  "<id>"
+ ],
+ "mod enable": [
+  "--apply",
+  "--project",
+  "<id>"
+ ],
+ "mod explain": [
+  "--project",
+  "<id>"
+ ],
+ "mod list": [
+  "--json",
+  "--project"
+ ],
+ "mod show": [
+  "--json",
+  "--project",
+  "<id>"
+ ]
+}

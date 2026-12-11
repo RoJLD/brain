@@ -1,0 +1,24 @@
+{
+ "leftovers": [],
+ "leftovers check": [
+  "--archive",
+  "--draft",
+  "--json",
+  "--project",
+  "--session",
+  "--store",
+  "<paths>"
+ ],
+ "leftovers line": [
+  "--project",
+  "--store",
+  "<note>"
+ ],
+ "leftovers sweep": [
+  "--coordinator",
+  "--draft",
+  "--json",
+  "--project",
+  "--store"
+ ]
+}

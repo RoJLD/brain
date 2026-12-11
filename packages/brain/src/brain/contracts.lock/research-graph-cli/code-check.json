@@ -1,0 +1,6 @@
+{
+ "code-check": [
+  "--json",
+  "--platform-root"
+ ]
+}

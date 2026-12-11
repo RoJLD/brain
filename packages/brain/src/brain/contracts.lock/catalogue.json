@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/catalogue.schema.json",
+ "v": 1,
+ "where": "a module catalogue (catalogue/v<N>)"
+}

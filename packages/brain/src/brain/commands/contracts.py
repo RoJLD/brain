@@ -19,24 +19,28 @@ USAGE = """\
   brain contracts [--json] [--write]   the public contracts (brain.contracts): each persisted format, each --json
                  output a program reads (brain queue, brain doctor), the CLI's commands and flags, the hook files;
                  its kind, its version (its schema's v, its id's /v<N>, its format line; none: its surface is its
-                 version) and whether the lock (contracts.lock.json) still matches the code; --write rewrites the lock
+                 version) and whether the lock (the folder contracts.lock/, one file per contract) still matches
+                 the code; --write rewrites the lock (and removes the old single contracts.lock.json)
   brain contracts check --against REF [--repo-dir D] [--pr-body FILE|-] [--json]   each contract the change since
-                 REF adds, changes or removes (the engine repo's lock at REF against the working tree's), and the
+                 REF adds, changes or removes (the engine repo's lock at REF, the folder or before it the single
+                 file, against the working tree's), and the
                  Contract: line that resolves it, in --pr-body or a commit message since REF: 'Contract: <id> v<N>
                  adr-<id>' (the version it carries after the change), 'Contract: <id> adr-<id>' for one without a
                  version. Exit 1 on an unresolved change, a version that went down or a lock the running engine's
                  code no longer matches, 2 when REF or the repo cannot be
-                 read; a REF with no lock passes (docs/formats.md, « The contract registry »)
+                 read or a lock cannot be judged (a newer layout, an entry that is not JSON); a REF with no lock
+                 passes (docs/formats.md, « The contract registry »)
 """
 
 
 def _list(args) -> int:
     if args.write:
-        contracts.LOCK.write_text(contracts.lock_text(), encoding="utf-8", newline="\n")
-        print(f"brain contracts: {contracts.LOCK.name} written, {len(contracts.registry())} contracts")
+        changed = contracts.write()
+        print(f"brain contracts: {contracts.LOCK.name}/ written, {len(contracts.registry())} contracts, "
+              f"{len(changed)} file(s) changed" + (f": {', '.join(changed)}" if changed else ""))
         return 0
     rows = contracts.lock()["contracts"]
-    stale = contracts.stale() if contracts.LOCK.is_file() else None
+    stale = contracts.stale() if contracts.LOCK.is_dir() or contracts.LEGACY.is_file() else None
     if args.json:
         print(json.dumps({"v": contracts.LOCK_V, "contracts": rows, "stale": stale}, ensure_ascii=False, indent=1,
                          sort_keys=True))
@@ -52,24 +56,49 @@ def _list(args) -> int:
     return 0
 
 
+def _at_ref(top: Path, base: str) -> dict | None:
+    """The engine repo's lock at a commit: the folder (lock v2), else the single file before it (lock v1, the
+    migration's reader), else None (before the registry)."""
+    names = [n for n in git(top, "ls-tree", "-r", "--name-only", base, "--", f"{contracts.LOCK_PATH}/").splitlines()
+             if n.startswith(f"{contracts.LOCK_PATH}/")]
+    if not names:
+        return contracts.read_lock(git(top, "show", f"{base}:{contracts.LEGACY_PATH}", allow=(0, 128)))
+
+    def get(name: str) -> str | None:
+        return git(top, "show", f"{base}:{contracts.LOCK_PATH}/{name}", allow=(0, 128))
+
+    def schema_text(schema: str) -> str | None:
+        return git(top, "show", f"{base}:{contracts.PKG_PATH}/{schema}", allow=(0, 128)) or None
+
+    return contracts.read_tree([n[len(contracts.LOCK_PATH) + 1:] for n in names], get, schema_text)
+
+
+def _in_tree(top: Path) -> tuple[dict | None, Path | None]:
+    """The working tree's lock, and its folder when it has one (lock v2), else its single file (lock v1)."""
+    folder = top / contracts.LOCK_PATH
+    if folder.is_dir():
+        return contracts.read_folder(folder), folder
+    legacy = top / contracts.LEGACY_PATH
+    return (contracts.read_lock(legacy.read_text(encoding="utf-8")) if legacy.is_file() else None), None
+
+
 def _check(args) -> int:
     try:
         d = Path(args.repo_dir).resolve() if args.repo_dir else Path.cwd()
         top = Path(git(d, "rev-parse", "--show-toplevel").strip()).resolve()
         base = git(top, "rev-parse", "--verify", f"{args.against}^{{commit}}").strip()
-        before = contracts.read_lock(git(top, "show", f"{base}:{contracts.LOCK_PATH}", allow=(0, 128)))
+        before = _at_ref(top, base)
         body = structure.body_of(top, base, "", scout._pr_body(args.pr_body or ""))
-    except AuditError as exc:
+        after, folder = _in_tree(top)
+    except (AuditError, contracts.LockError) as exc:
         print(f"brain contracts check: {exc}", file=sys.stderr)
         return 2
-    path = top / contracts.LOCK_PATH
-    after = contracts.read_lock(path.read_text(encoding="utf-8")) if path.is_file() else None
     if before is not None and after is None:
         print(f"brain contracts check: no lock at {contracts.LOCK_PATH} in the working tree", file=sys.stderr)
         return 2
     # the engine running is this tree's (CI's editable install): its code must match the tree's lock, or a contract
     # changed without its lock moving would pass unseen
-    stale = contracts.stale(path) if path.is_file() and path.resolve() == contracts.LOCK else []
+    stale = contracts.stale(folder) if folder is not None and folder.resolve() == contracts.LOCK else []
     found = contracts.check(before, after, body)
     bad = [c for c in found if not c.resolved]
     if args.json:
@@ -104,7 +133,8 @@ def register(sub, ctx) -> None:
     sc = sub.add_parser("contracts", help="the public contracts and their versions, the lock, and the check of a "
                                           "change to one (brain.contracts)")
     sc.add_argument("--json", action="store_true", help="stable keys")
-    sc.add_argument("--write", action="store_true", help="rewrite contracts.lock.json beside the engine from its code")
+    sc.add_argument("--write", action="store_true", help="rewrite the lock folder (contracts.lock/) beside the engine "
+                                                         "from its code")
     ss = sc.add_subparsers(dest="contracts_cmd")
     ch = ss.add_parser("check", help="each contract changed since --against, and the Contract: line naming its "
                                      "version and its ADR")

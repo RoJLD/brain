@@ -1,0 +1,9 @@
+{
+ "export-gitnexus": [
+  "--layers",
+  "--mode",
+  "--name",
+  "--out",
+  "--push"
+ ]
+}

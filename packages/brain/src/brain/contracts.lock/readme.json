@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/readme.schema.json",
+ "v": 1,
+ "where": "readme.yaml"
+}

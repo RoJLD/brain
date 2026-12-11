@@ -28,9 +28,14 @@ project named `lab`).
      wrote, and the last release reads back what your change writes (an unknown key tolerated, never an error; the
      `compat-prev` job below runs exactly that). Say in the pull request how your change keeps it, and add a
      `Compat:` line when a schema narrows ([`packages/brain/docs/formats.md`](packages/brain/docs/formats.md),
-     « The schema diff »). Each public contract is declared in `brain.contracts`: a change to one rewrites
-     `contracts.lock.json` (`brain contracts --write`) and its pull request carries a `Contract: <id> v<N> adr-<id>`
-     line, the version it carries and the owner's decision (« The contract registry »).
+     « The schema diff »). Each public contract is declared in `brain.contracts`: a change to one rewrites its
+     file in the lock folder `contracts.lock/` (`brain contracts --write`) and its pull request carries a
+     `Contract: <id> v<N> adr-<id>` line, the version it carries and the owner's decision (« The contract
+     registry »);
+   - a list of a document kept as fragments (the README's read commands, the formats' table) is edited in its
+     folder, one file per entry named after its subject, never between the document's `<!-- fragments: ... -->`
+     lines: `brain doc-fragments --write` assembles them, and the `brain` job's suite fails on a region left stale
+     ([`packages/brain/docs/formats.md`](packages/brain/docs/formats.md), « Doc fragments »).
 4. **Run the checks locally** (below), then open the pull request against `main`. Its description says what changes,
    why, and how it was tested.
 
@@ -56,7 +61,7 @@ fail the run green.
 |---|---|---|
 | `test` | `ruff check src tests` and `pytest` for `research-graph`, on Linux, Python 3.10 to 3.12 | yes |
 | `brain` | the `brain` command's suite on Windows, Python 3.10 and 3.12 (`pytest tests -n auto -m "not docker"` in `packages/brain`, then the docker tests) | yes |
-| `contracts` | each public contract whose entry in `contracts.lock.json` this pull request moves, and the `Contract:` line naming its version and its ADR | yes |
+| `contracts` | each public contract whose file in `contracts.lock/` this pull request moves (or whose schema file), and the `Contract:` line naming its version and its ADR | yes |
 | `release-check` | the changelog fragments (one malformed, a standard step asked twice); on a version pull request, the version policy | yes |
 | `compat-prev` | the upgrade test: the last tag writes every registered format, this checkout is installed over it and reads it, then the tag reads back what this checkout wrote | yes |
 | `harness-controls` | the upgrade test's negative controls, only when the harness, its fixtures or the workflows change | yes |
