@@ -11,7 +11,8 @@ being its other views; a card opens its tab already filtered, by a filter never 
 
 Keys (the footer shows those of the focused panel, ? lists them all):
   0-9, ,   go to a tab: 0 overview, 1 queue, 2 sessions, 3 frontier, 4 milestones, 8 health (the number in a panel's
-           title), the comma settings; 5 ideas, 6 lessons and 7 features wait for their items; 9 opens the resources'
+           title), the comma settings, G graphs (every graph layer and external graph, brain.graphtab: a stale one in
+           yellow, Enter its counts, freshness, writers and readers); 5 ideas, 6 lessons and 7 features wait for their items; 9 opens the resources'
            detail (brain resources: the machine, the projects, the sessions' processes, the containers, the stores)
            until its tab comes
   The band at the top right (wi-brain-resources-view, RES-1): CPU, committed memory, the fullest Brain drive, the
@@ -119,7 +120,7 @@ PANEL_ACTIONS = ("tab", "next_tab", "prev_tab", "next_view", "set_view", "back",
                  "columns", "plan_axis", "plan_urgent")  # the panels' keys, off while a dialog or a detail is on top
 # every panel and frame, as the grid places them (open alerts: a whole row, L11); the plugged projects' panels after them
 EVERY_FRAME = ("sessions", "alerts", "queue", "milestones", "frontier", "audit", "health", "digest", "exec", "impact",
-               "plan", "traj", "path", "settings")
+               "plan", "traj", "path", "graphs", "settings")
 CARD_COLUMNS = 3
 STATUS_COLUMNS = 100  # narrower, the global bar keeps its width for the search: the subtitle has the times
 

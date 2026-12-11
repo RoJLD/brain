@@ -169,7 +169,7 @@ def test_probe_fills_audit_health_and_digest(tmp_path, monkeypatch, store, brain
     written = brain_home / "digest" / "demo" / "2026-10-26_2026-11-02.md"
     written.parent.mkdir(parents=True)
     written.write_text("# Digest of demo\n\n## Items closed\n- wi-four\n", encoding="utf-8")
-    assert cp.refresh(probe=True) == {*cockpit.PANELS, "plan"}
+    assert cp.refresh(probe=True) == {*cockpit.PANELS, "plan", "graphs"}
     snap = cp.snapshot()
     assert seen["m"]["audit"]["counts"]["P0"] == 1 and seen["m"]["stacks"] == []  # what the probe measured, once
     assert cockpit.table("alerts", snap["panels"]["alerts"]) == [("error", "demo", "task:cycle:missed",
@@ -530,7 +530,7 @@ def test_the_probe_says_its_progress_and_a_stack_its_last_ok_measure(tmp_path, m
     def fails(p, detail=0):
         raise OSError("audit gone")
     monkeypatch.setattr(status, "audit_of", fails)
-    assert cp.refresh(probe=True) == set(cockpit.PROBE_PANELS)  # a failed probe: never raised
+    assert cp.refresh(probe=True) == {*cockpit.PROBE_PANELS, "graphs"}  # never raised; the graphs read apart
     snap = cp.snapshot()
     assert {n: e["error"] for n, e in snap["errors"].items()} == dict.fromkeys(cockpit.PROBE_PANELS,
                                                                                "OSError: audit gone")
@@ -578,13 +578,13 @@ def test_the_project_selector_switches_the_scope_and_keeps_each_probe(tmp_path, 
     assert calls == ["demo"] and not cp.needs_probe() and cp.snapshot()["probed_at"]
     cp.select("all")
     assert (cp.scope, cp.every, cp.multi) == ("all", True, True)
-    assert cp.refresh() == {*cockpit.PANELS, "plan"}  # everything drawn again for the new scope
+    assert cp.refresh() == {*cockpit.PANELS, "plan", "graphs"}  # everything drawn again for the new scope
     snap = cp.snapshot()
     assert [g["project"] for g in snap["panels"]["audit"]["projects"]] == ["demo"]  # its last probe, kept
     assert not cp.needs_probe() and calls == ["demo"]  # far is not on this machine: nothing to probe
     assert [g["project"] for g in snap["panels"]["frontier"]["projects"]] == ["demo"]
     cp.select("demo")
-    assert cp.scope == "demo" and cp.refresh() == {*cockpit.PANELS, "plan"} and calls == ["demo"]
+    assert cp.scope == "demo" and cp.refresh() == {*cockpit.PANELS, "plan", "graphs"} and calls == ["demo"]
     with pytest.raises(KeyError):
         cp.select("nowhere")
 
@@ -635,7 +635,7 @@ def test_times_follow_the_timezone_and_every_panel_has_its_help(monkeypatch):
         2026, 10, 31, tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
     head = cockpit.render({"scope": "x", "read_at": "2026-11-02T18:29:04Z", "panels": {}}, tz="utc")[0]
     assert head == f"brain {brain.__version__} cockpit: x; files read 2026-11-02 18:29:04 (utc), probes not run"
-    assert set(cockpit.HELP) == {*cockpit.PANELS, *cockpit.FRAMES, *cockpit.MODES, "overview", "settings"}
+    assert set(cockpit.HELP) == {*cockpit.PANELS, *cockpit.FRAMES, *cockpit.MODES, "overview", "settings", "graphs"}
     assert "the arrows" in cockpit.help_lines("overview")[-1] and "m full view" not in cockpit.help_lines("overview")[-1]
     assert cockpit.heading("overview", None) == "Overview"
     for name in cockpit.HELP:
@@ -661,16 +661,19 @@ def test_the_settings_are_remembered(tmp_path, monkeypatch, store, capsys):
 
 # --- the tabs (wi-brain-tui-layout, UX-18) ---
 
-def test_the_tabs_are_the_eleven_of_ux18_with_their_keys():
+def test_the_tabs_are_the_eleven_of_ux18_and_graphs_with_their_keys():
+    """UX-18's eleven, and Graphs after Features (PREM-6, its key G: the digits are taken)."""
     assert [(n, t["key"]) for n, t in cockpit.TABS.items()] == [
         ("overview", "0"), ("queue", "1"), ("sessions", "2"), ("frontier", "3"), ("milestones", "4"), ("ideas", "5"),
-        ("lessons", "6"), ("features", "7"), ("health", "8"), ("resources", "9"), ("settings", ",")]
-    assert cockpit.built_tabs() == ("overview", "queue", "sessions", "frontier", "milestones", "health", "settings")
+        ("lessons", "6"), ("features", "7"), ("graphs", "G"), ("health", "8"), ("resources", "9"), ("settings", ",")]
+    assert cockpit.built_tabs() == ("overview", "queue", "sessions", "frontier", "milestones", "graphs", "health",
+                                    "settings")
     for name, t in cockpit.TABS.items():
         assert set(t["label"]) == set(cockpit.LANGS) and set(t["question"]) == set(cockpit.LANGS)
         assert t["views"] or t["arrives"], name  # a tab not built says what brings it
     # every panel and frame has a tab, and each view its words
-    assert {p for t in cockpit.built_tabs() for p in cockpit.tab_panels(t)} == {*cockpit.PANELS, *cockpit.FRAMES, *cockpit.MODES, "settings"}
+    assert {p for t in cockpit.built_tabs() for p in cockpit.tab_panels(t)} == {*cockpit.PANELS, *cockpit.FRAMES,
+                                                                                *cockpit.MODES, "settings", "graphs"}
     assert {v for t in cockpit.TABS.values() for v in t["views"]} <= set(cockpit.VIEW_LABELS)
     assert [cockpit.panel_tab(p) for p in ("queue", "alerts", "exec", "digest")] == ["queue", "health", "health",
                                                                                       "overview"]
@@ -697,12 +700,13 @@ def test_the_bar_is_reduced_to_its_numbers_when_narrow_or_when_it_does_not_fit(m
     wide = cockpit.tab_labels(snap, "queue", 160, 48)
     assert wide["sessions"] == "2 Sessions 1!" and list(wide) == list(cockpit.built_tabs())
     assert cockpit.tab_labels(snap, "sessions", 100, 48) == {"overview": "0", "queue": "1", "sessions": "2 Sessions 1!",
-                                                             "frontier": "3", "milestones": "4", "health": "8", "settings": ","}
+                                                             "frontier": "3", "milestones": "4", "graphs": "G",
+                                                             "health": "8", "settings": ","}
     assert cockpit.tab_labels(snap, "queue", 160, 29)["sessions"] == "2"  # short too
-    # the eleven, once built: more than 120 columns with their counts, so their numbers there, and it fits
+    # the twelve, once built: more than 120 columns with their counts, so their numbers there, and it fits
     every = {n: {**t, "views": t["views"] or {"list": ()}} for n, t in cockpit.TABS.items()}
     monkeypatch.setattr(cockpit, "TABS", every)
-    assert len(cockpit.built_tabs()) == 11
+    assert len(cockpit.built_tabs()) == 12
     at_120 = cockpit.tab_labels(snap, "queue", 120, 40)
     assert at_120["frontier"] == "3" and at_120["settings"] == ","
     assert sum(len(x) + cockpit.TAB_PADDING for x in at_120.values()) <= 120

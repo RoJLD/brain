@@ -1,0 +1,318 @@
+"""The cockpit's Graphs tab (wi-brain-tui-graphs-tab; its name and place by PREM-6, ADR of 2026-11-22: « brain graphs
+and a Graphs tab after Features »): one row per graph layer or external graph that ``brain graphs --json`` lists, a
+row's detail with its counts, freshness, the commands that write and regenerate it and what reads it. The standard
+library only: brain.cockpit reads the registry and keeps the rows, brain.tui draws them, brain.detail shows a row.
+
+The rows come from the registry's JSON (``brain graphs --json``, v 1, docs/graphs.md; brain.graphs ``registry``), read
+as a reader of a public contract: a key it does not know is kept, a kind, mode or state it does not know is shown as
+it is. Per project in scope (``--all`` when the cockpit's scope is every project, so the projects the brain only reads
+come with their pinned documentation graphs):
+
+- **layer**: each layer of each store and overlay (``<store> · <layer>``), its nodes, edges, mode, the last commit of
+  its files and its readers;
+- **store**: a store that cannot be read or is not there (its error), which holds no layer to show;
+- **code index**: each repo and backend of the project's ``code_index:``, with its state as ``brain index`` says it;
+- **docgraph**: each documentation graph under the project's ``docgraph/`` (a pinned copy under its read project).
+
+A row's state, in the atlas's words where the registry gives no state of its own (``STATES``, spec graph atlas
+§3.4): a layer is ``current`` when its files are committed (with ``uncommitted`` changes noted), ``unknown`` when they
+are not in git or never committed; a store that cannot be read is ``unreadable``, one not there ``missing``; a code
+index keeps ``brain index``'s word (OK, STALE, NOT INDEXED, ERROR); a documentation graph is ``ok`` when it reads,
+``unreadable`` when not. A ``state`` the JSON gives itself (a ``freshness.state``, as the atlas writes it) wins and is
+shown as it is. ``level`` maps a state to the cockpit's colours: a stale one in the warning colour, an error in the
+critical one, a state this module does not know in the neutral one (no colour).
+
+Searching inside the graphs (their nodes' ids, titles and text) is the tab's query line, PREM-8 (spec decision
+premises §8.4): ``brain graphs search``, wi-brain-graphs-search, not built yet. ``query_line`` is its extension point:
+it says what runs the query, None until that command ships; the tab's ``/`` filters the rows meanwhile.
+"""
+
+from __future__ import annotations
+
+V = 1   # the registry's JSON this module reads (brain graphs --json v 1); a later v is read as far as its keys go
+KINDS = ("layer", "store", "code index", "docgraph")
+# the states a row may show, in the order the state sort puts them: what needs a look first (the atlas's STATES, then
+# brain index's words, then a documentation graph's)
+STATES = ("unreadable", "ERROR", "stale", "STALE", "NOT INDEXED", "missing", "unknown", "current", "OK", "ok")
+LEVELS = {"unreadable": "critical", "ERROR": "critical", "stale": "warn", "STALE": "warn", "NOT INDEXED": "warn",
+          "missing": "unknown", "unknown": "unknown", "current": "ok", "OK": "ok", "ok": "ok"}
+NOT_A_STORE = "no schema.yaml or no nodes/"   # the start of brain.graphs' error for a store that is not there
+QUERY_LINE = {"command": None, "item": "wi-brain-graphs-search",
+              "arrives": "brain graphs search WORDS [--layer L] [--project P | --all] (wi-brain-graphs-search, PREM-8)"}
+SEP = " · "
+
+
+def _list(value) -> list:
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _int(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def one(text) -> str:
+    """A value on one line: its newlines and runs of spaces made one space."""
+    return " ".join(str(text if text is not None else "").split())
+
+
+def level(state: str) -> str:
+    """The colour class of a state: ``ok``, ``warn`` (stale), ``critical`` (an error), ``unknown``; '' for a state this
+    module does not know (shown as it is, in the neutral colour)."""
+    return LEVELS.get(state, "")
+
+
+def attention(state: str) -> bool:
+    """A state that wants a look: stale or an error."""
+    return level(state) in ("warn", "critical")
+
+
+# --- the rows ---------------------------------------------------------------------------------------------------------
+
+def layer_state(la: dict) -> tuple[str, str]:
+    """A layer's state and why, from its freshness (``{commit, day, uncommitted}``; a ``state`` of its own wins)."""
+    f = la.get("freshness")
+    if isinstance(f, dict) and isinstance(f.get("state"), str) and f["state"]:
+        return f["state"], one(f.get("reason") or "")
+    if not isinstance(f, dict):
+        return "unknown", "not in a git checkout"
+    note = "; uncommitted changes" if f.get("uncommitted") else ""
+    if not f.get("commit"):
+        return "unknown", "never committed" + note
+    said = {"generated": "last regenerated", "mixed": "last written or regenerated"}.get(str(la.get("mode")),
+                                                                                        "last written")
+    return "current", f"{said} {f.get('day') or '?'} ({f['commit']}){note}"
+
+
+def store_state(s: dict, found: bool) -> tuple[str, str]:
+    """A store that holds no layer to show: missing (no root, not a store) or unreadable (its error)."""
+    error = one(s.get("error") or "")
+    if not found:
+        return "missing", "the project's root is not on this machine"
+    if error.startswith(NOT_A_STORE):
+        return "missing", error
+    if error:
+        return "unreadable", error
+    return "unknown", "holds no node or edge file"
+
+
+def _changed(f) -> tuple[str, str, bool]:
+    if not isinstance(f, dict):
+        return "", "", False
+    return str(f.get("day") or ""), str(f.get("commit") or ""), bool(f.get("uncommitted"))
+
+
+def _layer_row(p: dict, s: dict, la: dict, sources: list) -> dict:
+    store, name = str(s.get("path") or ""), la.get("name")
+    state, why = layer_state(la)
+    day, commit, dirty = _changed(la.get("freshness"))
+    gen = one(la.get("generator") or "")
+    return {"id": f"{store}#{name or '-'}", "kind": "layer", "graph": f"{store}{SEP}{name or '(no layer)'}",
+            "store": store, "layer": name, "title": one(la.get("title") or ""), "state": state, "why": why,
+            "nodes": _int(la.get("nodes")), "edges": _int(la.get("edge_count")), "mode": str(la.get("mode") or ""),
+            "day": day, "commit": commit, "uncommitted": dirty, "read_only": bool(s.get("read_only")),
+            "version": la.get("version"), "catalogue_version": la.get("catalogue_version"),
+            "catalogue": bool(la.get("catalogue")), "types": dict(la.get("types") or {}),
+            "edge_types": dict(la.get("edges") or {}) if isinstance(la.get("edges"), dict) else {},
+            "files": len(_list(la.get("files"))), "writes": _list(la.get("query")),
+            "regenerate": [gen] if gen else [], "impact": _list(la.get("impact")), "read_by": _list(la.get("read_by")),
+            "planned": [x for x in _list(s.get("planned")) if isinstance(x, dict)], "sources": sources}
+
+
+def _store_row(p: dict, s: dict) -> dict:
+    store = str(s.get("path") or "")
+    state, why = store_state(s, bool(p.get("found")))
+    return {"id": f"{store}#", "kind": "store", "graph": store, "store": store, "layer": None, "title": "",
+            "state": state, "why": why, "nodes": _int(s.get("nodes")), "edges": _int(s.get("edges")), "mode": "",
+            "day": "", "commit": "", "uncommitted": False, "read_only": bool(s.get("read_only")), "writes": [],
+            "regenerate": [], "impact": [], "read_by": [], "planned": [], "sources": []}
+
+
+def _code_row(c: dict) -> dict:
+    repo, backend = str(c.get("repo") or ""), str(c.get("backend") or "")
+    flag = f" --backend {backend}" if backend and backend != "gitnexus" else ""
+    return {"id": f"code:{repo or '-'}@{backend or '-'}", "kind": "code index",
+            "graph": f"{repo or '(declarations)'}{SEP}{backend or '-'}", "repo": repo, "backend": backend,
+            "title": "", "state": str(c.get("state") or "unknown"), "why": one(c.get("why") or ""), "nodes": None,
+            "edges": None, "mode": str(c.get("kind") or "federated"), "day": "", "commit": "", "uncommitted": False,
+            "read_only": False, "writes": [], "regenerate": [f"brain index {repo}{flag}"] if repo else [],
+            "impact": _list(c.get("impact")), "query": _list(c.get("query")), "read_by": _list(c.get("read_by")),
+            "planned": [], "sources": []}
+
+
+def _docgraph_row(d: dict) -> dict:
+    name, path = str(d.get("name") or ""), str(d.get("path") or "")
+    ok, ro = bool(d.get("ok")), bool(d.get("read_only"))
+    state = "ok" if ok else "unreadable"
+    ref = str(d.get("ref") or "")
+    why = (f"pinned at {ref[:12]}" if ro and ref else f"describes {ref[:12]}" if ref else "") if ok else one(
+        d.get("error") or "")
+    regen = ([f"brain docgraph pin {name} --from CLONE --ref REF --file PATH"] if ro else
+             [f"brain docgraph validate {path}"] if path else [])
+    return {"id": f"docgraph:{name or path}", "kind": "docgraph", "graph": name or path, "path": path, "title": "",
+            "state": state, "why": why, "nodes": _int(d.get("nodes")), "edges": _int(d.get("edges")),
+            "mode": str(d.get("kind") or "federated"), "day": "", "commit": ref[:12], "uncommitted": False,
+            "read_only": ro, "writes": [], "regenerate": regen, "impact": [], "read_by": _list(d.get("read_by")),
+            "planned": [], "sources": []}
+
+
+def project_rows(p: dict) -> list[dict]:
+    """One project's rows, in the registry's order: its stores' layers (a store with none: the store), its code index,
+    its documentation graphs."""
+    sources = [x for x in _list(p.get("sources")) if isinstance(x, dict)]
+    out = []
+    for s in (x for x in _list(p.get("stores")) if isinstance(x, dict)):
+        layers = [la for la in _list(s.get("layers")) if isinstance(la, dict)]
+        out += [_layer_row(p, s, la, sources) for la in layers] if layers else [_store_row(p, s)]
+    out += [_code_row(c) for c in _list(p.get("code_index")) if isinstance(c, dict)]
+    out += [_docgraph_row(d) for d in _list(p.get("docgraph")) if isinstance(d, dict)]
+    access = str(p.get("access") or "write")
+    return [{**r, "access": access} for r in out]
+
+
+def panel(reg: dict) -> dict:
+    """The cockpit's graphs panel from the registry's JSON: ``{v, scope, projects: [{project, title, access, found,
+    rows}]}``, every project in it, those with no row too (the heading counts them)."""
+    groups = [p for p in _list(reg.get("projects")) if isinstance(p, dict)]
+    return {"v": reg.get("v"), "scope": reg.get("scope"),
+            "projects": [{"project": str(p.get("name") or ""), "title": one(p.get("title") or ""),
+                          "access": str(p.get("access") or "write"), "found": bool(p.get("found")),
+                          "rows": project_rows(p)} for p in groups]}
+
+
+def read(root, projs: list, every: bool) -> dict:
+    """The graphs panel of ``projs`` (every registered project, then those the brain only reads, with ``every``), as
+    ``brain graphs --json`` lists them (brain.graphs ``registry``: zero token, git read only, nothing written)."""
+    from . import graphs
+    return panel(graphs.registry(root, list(projs), every))
+
+
+# --- the cells and the text -----------------------------------------------------------------------------------------
+
+COLUMNS = ("State", "Project", "Kind", "Graph", "Nodes", "Edges", "Changed", "Read by")
+EXTRA_COLUMNS = ("Mode", "Version", "Why")
+SORTS = ("project", "state", "kind", "nodes", "changed")
+FILTERS = {"kind": ("all", *KINDS), "state": ("all", "attention")}
+SORT_COLUMNS = {"State": "state", "Project": "project", "Kind": "kind", "Nodes": "nodes", "Changed": "changed"}
+
+
+def _rank(seq: tuple, value: str) -> int:
+    return seq.index(value) if value in seq else len(seq)
+
+
+SORT_KEYS = {
+    "project": lambda r: (r["project"], _rank(KINDS, r["kind"])),   # the registry's order within a project
+    "state": lambda r: (_rank(STATES, r["state"]), r["project"]),
+    "kind": lambda r: (_rank(KINDS, r["kind"]), r["project"]),
+    "nodes": lambda r: (r.get("nodes") is None, -(r.get("nodes") or 0)),
+    "changed": lambda r: (not r.get("day"), r.get("day") or "", r["project"]),   # the oldest first, no day last
+}
+
+
+def keep(r: dict, view: dict) -> bool:
+    """The view's filters: the row's kind; ``attention``: stale or an error."""
+    return (view.get("kind", "all") in ("all", r["kind"])
+            and (view.get("state", "all") == "all" or attention(r["state"])))
+
+
+def haystack(r: dict) -> str:
+    """What the cockpit's search looks in: the row's project, kind, graph, title, state, why and readers."""
+    return " ".join([r["project"], r["kind"], r["graph"], r.get("title") or "", r["state"], r.get("why") or "",
+                     *map(str, r.get("read_by") or ())]).lower()
+
+
+def _count(n) -> str:
+    return f"{n:,}".replace(",", " ") if isinstance(n, int) else "-"
+
+
+def changed_text(r: dict) -> str:
+    """The last commit's day (a documentation graph: the commit it describes), ``*`` for uncommitted changes."""
+    text = r.get("day") or (r.get("commit") if r["kind"] == "docgraph" else "") or "-"
+    return text + (" *" if r.get("uncommitted") else "")
+
+
+def readers_text(r: dict, most: int = 2) -> str:
+    rb = [str(x) for x in r.get("read_by") or ()]
+    return ", ".join(rb[:most]) + (f" +{len(rb) - most}" if len(rb) > most else "") if rb else "-"
+
+
+def _version_text(r: dict) -> str:
+    if r["kind"] != "layer":
+        return "-"
+    if r.get("version") is not None:
+        return f"v{r['version']}"
+    return f"(catalogue v{r['catalogue_version']})" if r.get("catalogue_version") is not None else "-"
+
+
+def cells(r: dict) -> tuple[str, ...]:
+    """A row's cells, ``COLUMNS`` then ``EXTRA_COLUMNS``."""
+    graph = r["graph"] + (" (read only)" if r.get("read_only") else "")
+    return (r["state"], r["project"], r["kind"], graph, _count(r.get("nodes")), _count(r.get("edges")),
+            changed_text(r), readers_text(r), r.get("mode") or "-", _version_text(r), r.get("why") or "")
+
+
+def heading(panel_: dict | None, title: str = "Graphs") -> str:
+    """The panel's title: rows, projects, and how many want a look."""
+    if panel_ is None:
+        return f"{title}: not probed yet"
+    groups = panel_.get("projects") or []
+    rows = [r for g in groups for r in g.get("rows") or []]
+    look = sum(1 for r in rows if attention(r["state"]))
+    scope = " (--all)" if panel_.get("scope") == "all" else ""
+    return (f"{title}: {len(rows)} graph(s) in {len(groups)} project(s){scope}"
+            + (f", {look} to look at" if look else ""))
+
+
+# --- a row's detail ---------------------------------------------------------------------------------------------------
+
+def _types(d: dict, most: int = 12) -> str:
+    items = sorted(((str(k), v) for k, v in d.items() if isinstance(v, int)), key=lambda kv: (-kv[1], kv[0]))
+    text = ", ".join(f"{k} {_count(v)}" for k, v in items[:most])
+    return text + (f", +{len(items) - most} more" if len(items) > most else "")
+
+
+def detail(r: dict) -> tuple[str, list[tuple[str, list[str]]]]:
+    """A row's detail: its title and sections (heading, lines), as brain.detail shows them."""
+    head = f"{r['project']}{SEP}{r['graph']}"
+    secs: list[tuple[str, list[str]]] = []
+    what = [f"{r['kind']} of {r['project']}" + (" (read only)" if r.get("read_only") else "")
+            + (f": {r['title']}" if r.get("title") else "")]
+    if r["kind"] == "layer":
+        what.append(f"mode {r.get('mode') or '-'}, version {_version_text(r)}"
+                    + (", a catalogue layer" if r.get("catalogue") else ", the store's own"))
+    secs.append(("What", what))
+    counts = [f"{_count(r.get('nodes'))} node(s), {_count(r.get('edges'))} edge(s)"]
+    counts += [f"node types: {_types(r['types'])}"] if r.get("types") else []
+    counts += [f"edge types: {_types(r['edge_types'])}"] if r.get("edge_types") else []
+    counts += [f"{r['files']} file(s)"] if r.get("files") else []
+    secs.append(("Counts", counts))
+    fresh = [f"{r['state']}" + (f": {r['why']}" if r.get("why") else "")]
+    if r.get("uncommitted"):
+        fresh.append("uncommitted changes in its files")
+    secs.append(("Freshness", fresh))
+    secs.append(("Written by", list(r.get("writes") or []) or ["-"]))
+    secs.append(("Regenerated by", list(r.get("regenerate") or []) or ["- (written by commands only)"]))
+    if r.get("query"):
+        secs.append(("Queried by", list(r["query"])))
+    if r.get("impact"):
+        secs.append(("Impact", list(r["impact"])))
+    secs.append(("Read by", list(r.get("read_by") or []) or ["- (no engine command reads it yet)"]))
+    if r.get("planned"):
+        add = str(r["planned"][0].get("add") or "")
+        secs.append(("In the catalogue, not in this store",
+                     [", ".join(str(x.get("name")) for x in r["planned"])]
+                     + ([f"added by {add.rsplit(' ', 1)[0]} NAME"] if add else [])))
+    if r.get("sources") and r.get("mode") in ("generated", "mixed"):
+        secs.append(("The project's sources beside the graph",
+                     [f"{s.get('name')}: {', '.join(map(str, s.get('paths') or [])) or 'inline'}"
+                      + ("" if s.get("exists") else " (missing)") for s in r["sources"]]))
+    secs.append(("From", [f"brain --project {r['project']} graphs --json (docs/graphs.md)"]))
+    return head, secs
+
+
+def query_line(words: str) -> list[str] | None:
+    """The tab's query line (PREM-8): the command that searches inside every graph for ``words``; None until
+    ``brain graphs search`` ships (``QUERY_LINE``, wi-brain-graphs-search), the tab's ``/`` filtering its rows
+    meanwhile."""
+    command = QUERY_LINE["command"]
+    return [*command.split(), *words.split()] if command and words.strip() else None
+

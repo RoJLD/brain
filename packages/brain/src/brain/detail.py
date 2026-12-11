@@ -11,7 +11,9 @@
               its ADRs (decided_by), its PR, its code and tests, what it waits on and what waits on it;
   milestones  a milestone's trigger and its items by status;
   sessions    a session's plan step by step, folder, branch, model, context and budget, cost, transcript;
-  alerts      an alert's level, source, subject, since and full message, and the command for more.
+  alerts      an alert's level, source, subject, since and full message, and the command for more;
+  graphs      a graph layer's or an external graph's counts, freshness, the commands that write and regenerate it,
+              and what reads it (brain.graphtab).
 
 Each detail has ``links``: a file at a line (a spec section, an ADR, a DDR, a folder) that ``open_link`` opens in
 the editor ($EDITOR, else VS Code's ``code -g``, else the system's opener), a pull request it opens in the browser, or
@@ -51,8 +53,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (cockpit, config, decisions, graph, paths, plan, queue, resume, secretscan, status, timing, transcript,
-               update)
+from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, resume, secretscan, status, timing,
+               transcript, update)
 
 LOG = "cockpit"  # <BRAIN_HOME>/ledger/cockpit-<month>.jsonl
 OUTPUT_MAX = 4000  # the end of a command's output kept in the log
@@ -145,6 +147,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
         d = alert(r)
     elif name in cockpit.PLUGGED:
         d = plugged(name, r)
+    elif name == "graphs":
+        d = graph_row(r)
     else:
         raise KeyError(name)
     d["refused"] = refused()
@@ -153,7 +157,7 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
 
 def find(panels: dict, ref: str) -> tuple[str, dict] | None:
     """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key): (panel, row)."""
-    for name in ("queue", "frontier", "milestones", "alerts", "sessions", *cockpit.PLUGGED):
+    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "graphs", *cockpit.PLUGGED):
         for r in cockpit.entries(name, panels.get(name)):
             if ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref)):
                 return name, r
@@ -579,6 +583,15 @@ def plugged(name: str, r: dict) -> dict:
     d = _detail(name, r.get("id", ""), cockpit.title(name))
     _section(d, r.get("id", ""), [f"{k}: {_flat(v)}" for k, v in r.items() if k not in ("id", "project")])
     _section(d, "From", [cockpit.HELP[name]["from"], f"brain {p.project} --help: the plugin's own commands"])
+    return d
+
+
+def graph_row(r: dict) -> dict:
+    """A row of the Graphs tab (brain.graphtab): its counts, freshness, writers, regenerators and readers."""
+    title, sections = graphtab.detail(r)
+    d = _detail("graphs", r.get("id", ""), title)
+    for heading, body in sections:
+        _section(d, heading, body)
     return d
 
 

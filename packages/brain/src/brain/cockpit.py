@@ -93,6 +93,11 @@ start (``plug``): each panel ``<project>-<panel>`` gets its columns, sorts, filt
 ``COCKPIT`` declaration, and each of its tabs is placed after Resources, with no number; its rows are read when it is
 first shown and at each probe (``PLUGGED``, ``refresh``).
 
+The Graphs tab (wi-brain-tui-graphs-tab, PREM-6: after Features, its key G) is the ``graphs`` panel: one row per graph
+layer or external graph of the scope, as ``brain graphs --json`` lists them (``--all`` when the scope is every
+project), read at each probe and after a new scope (``GRAPHS_READ``), its rows, states, cells and a row's detail in
+brain.graphtab; a stale layer or index in the warning colour (brain.tui_palette).
+
 Read-only: nothing here writes a record or a ledger, and nothing calls a model. The one file written is the screen's
 own state, ``<BRAIN_HOME>/tui.json`` (the scope, each panel's view, the last tab and each tab's view, and the settings:
 theme, timezone, each table's columns; ``save_state``), by the interactive views. Its settings also hold ``lang`` (en,
@@ -119,8 +124,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import (__version__, alerts, audit, config, decisions, defaults, digest, forecast, paths, perf, plan,
-               planbands, planpath, planviews, plugin_panels, projects, queue, quiet, ranking, resume, review, sessions,
-               stateio, status, transcript, usage)
+               graphtab, planbands, planpath, planviews, plugin_panels, projects, queue, quiet, ranking, resume, review,
+               sessions, stateio, status, transcript, usage)
 
 PANELS = ("sessions", "queue", "alerts", "milestones", "frontier", "audit", "health", "digest")
 # a frame drawn from another panel's data, not a read of its own: the health tab's fourth (exec) and its Impact view
@@ -131,6 +136,7 @@ FILE_PANELS = {"graph": ("queue", "milestones", "frontier", "plan"), "forecast":
 # (brain.planviews); a new axis is a new entry (priority, project, person), a saved unknown one falls back to the default
 MODES = {"plan": {"modes": ("tree",), "axes": planviews.AXES, "default": "milestones", "key": "g"}}
 PROBE_PANELS = ("alerts", "audit", "health", "digest")
+GRAPHS_READ = ("graphs",)  # read at each probe for the whole scope, apart from the per-project probes (brain.graphtab)
 HOURS = 24.0
 STALE_S = 15 * 60
 END_SLACK_S = 120  # a transcript written later than this after its session's end: resumed, not ended
@@ -591,6 +597,7 @@ class Cockpit:
         self.here = Path.cwd()  # the checkout the cockpit runs from: its branch's impact (brain.impact)
         self.impact: dict | None = None  # that impact, from the last probe
         self.plugged_tried: set[str] = set()  # the plugins' panels read once since the last scope or probe
+        self.graphs_due = False  # a new scope: the graphs panel read at the next tick, not at the next probe
         self.lock = threading.Lock()
 
     @property
@@ -625,6 +632,7 @@ class Cockpit:
         self._probed_panels()
         self.dirty = set(PANELS)
         self.plugged_tried = set()  # the plugins' panels of the new scope: read at the next tick
+        self.graphs_due = True  # the same for the graphs panel
 
     def needs_probe(self) -> bool:
         """A project in scope that no probe measured yet."""
@@ -782,6 +790,7 @@ class Cockpit:
             finally:
                 self.progress = None
         read |= self._read_plugged(probe, failed)
+        read |= self._read_graphs(probe, failed)
         if read:
             self.read_at = transcript.iso(datetime.now(timezone.utc))
         return read | failed
@@ -798,6 +807,19 @@ class Cockpit:
             except Exception as exc:  # its last content kept, its error shown
                 failed |= self._failed((name,), exc)
         return read
+
+    def _read_graphs(self, probe: bool, failed: set) -> set[str]:
+        """The graphs panel (the Graphs tab, brain.graphtab) at each probe and after a new scope: the scope's graphs as
+        ``brain graphs --json`` lists them (``--all`` for every project); a failed read keeps its last content."""
+        if not (probe or self.graphs_due):
+            return set()
+        self.graphs_due = False
+        try:
+            self._set(graphs=graphtab.read(self.root, self.projs, self.every))
+            return self._read_ok(set(GRAPHS_READ))
+        except Exception as exc:  # its last content kept, its error shown; read again at the next probe
+            failed |= self._failed(GRAPHS_READ, exc)
+            return set()
 
     def _plugged(self, name: str) -> dict:
         """A plugged panel's rows for the projects of the scope its plugin belongs to (brain.plugin_panels.rows)."""
@@ -839,10 +861,12 @@ class Cockpit:
 
 SORTS = {"sessions": ("state", "age", "project", "context", "cost", "ctx", "role"),
          "queue": ("band", "score", "unblocks", "age", "kind", "project"),
-         "frontier": ("priority", "score", "unblocks", "milestone", "age", "project")}
+         "frontier": ("priority", "score", "unblocks", "milestone", "age", "project"),
+         "graphs": graphtab.SORTS}
 FILTERS = {"sessions": {"state": ("open", ALL, *STATES)},  # open: not ended
            "queue": {"kind": (ALL, *queue.KINDS), "band": (ALL, *queue.BANDS)},
-           "frontier": {"priority": (ALL, "P0-P1", "P0-P2", "none"), "milestone": (ALL, "none")}}
+           "frontier": {"priority": (ALL, "P0-P1", "P0-P2", "none"), "milestone": (ALL, "none")},
+           "graphs": graphtab.FILTERS}
 OPEN_VALUES = {("frontier", "milestone")}  # any milestone id too: the panel's own (choices)
 SORT_COLUMNS = {"sessions": {"State": "state", "Last": "age", "Project": "project", "Context": "context", "Ctx": "ctx",
                              "Role": "role", "Cost": "cost"},
@@ -850,7 +874,8 @@ SORT_COLUMNS = {"sessions": {"State": "state", "Last": "age", "Project": "projec
                           "Project": "project"},
                 "frontier": {"P": "priority", "Score": "score", "Unblocks": "unblocks", "Milestone": "milestone",
                              "Age": "age",
-                             "Project": "project"}}
+                             "Project": "project"},
+                "graphs": graphtab.SORT_COLUMNS}
 
 
 def _age_first(days) -> int:
@@ -881,6 +906,7 @@ SORT_KEYS = {
                                          *_rank(i["priority"])),
                  "age": lambda i: (_age_first(i.get("age_days")), *_rank(i["priority"])),
                  "project": lambda i: (i["project"], *_rank(i["priority"]))},
+    "graphs": graphtab.SORT_KEYS,
 }
 
 
@@ -903,7 +929,7 @@ def entries(name: str, panel: dict | None) -> list[dict]:
     panel = panel or {}
     if name == "sessions":
         return list(panel.get("rows") or [])
-    key = "rows" if name in PLUGGED else {"queue": "entries", "frontier": "items", "milestones": "pending",
+    key = "rows" if name in PLUGGED or name == "graphs" else {"queue": "entries", "frontier": "items", "milestones": "pending",
                                           "alerts": "alerts"}[name]
     return [{**r, "project": g["project"]} for g in panel.get("projects") or [] for r in g.get(key) or []]
 
@@ -914,6 +940,8 @@ def _keep_plugged(name: str, r: dict, v: dict) -> bool:
 
 
 def _keep(name: str, r: dict, v: dict) -> bool:
+    if name == "graphs":
+        return graphtab.keep(r, v)
     if name == "sessions":
         return v["state"] == ALL or (r["state"] != "ended" if v["state"] == "open" else r["state"] == v["state"])
     if name == "queue":
@@ -929,6 +957,8 @@ def haystack(name: str, r: dict) -> str:
     if name in PLUGGED:
         return " ".join([r["project"], r["id"], *(plugin_panels.cell(r.get(k)) for k, _ in PLUGGED[name].columns)]
                         ).lower()
+    if name == "graphs":
+        return graphtab.haystack(r)
     keys = {"sessions": ("session_id", "host_id", "name", "role", "parent_name", "project", "state", "step", "title",
                          "branch", "model"),
             "queue": ("id", "kind", "category", "band", "project", "title", "recommended", "detail"),
@@ -987,8 +1017,10 @@ NOTHING = {"sessions": "No session wrote its transcript in the last {hours:g} h"
            "queue": "Nothing waits on {owner} in {scope}",
            "alerts": "No open alert in {scope}",
            "milestones": "No pending milestone in {scope}",
-           "frontier": "No startable item in {scope}"}
-EMPTY_COLUMN = {"sessions": "Title", "queue": "What", "alerts": "Message", "milestones": "Title", "frontier": "Title"}
+           "frontier": "No startable item in {scope}",
+           "graphs": "No graph in {scope} (brain graphs lists none)"}
+EMPTY_COLUMN = {"sessions": "Title", "queue": "What", "alerts": "Message", "milestones": "Title", "frontier": "Title",
+                "graphs": "Graph"}
 
 
 def span(seconds: float) -> str:
@@ -1035,7 +1067,7 @@ def _why_no_panel(name: str, snap: dict, wait: str) -> str:
     error = (snap.get("errors") or {}).get(name)
     if error:
         return f"read failed: {error['error']}"
-    return (wait or "not probed yet") if name in PROBE_PANELS else "not read yet"
+    return (wait or "not probed yet") if name in PROBE_PANELS + GRAPHS_READ else "not read yet"
 
 
 def _why_hidden(name: str, total: int, view: dict | None, search: str) -> str:
@@ -1228,6 +1260,21 @@ HELP = {
              "from": "brain.perf, as brain perf",
              "read": "at each probe",
              "detail": "brain perf"},
+    "graphs": {"what": "Every graph of the scope, one row per graph layer or external graph: each store's layers "
+                       "(<store> · <layer>), a store that cannot be read or is not there, each code index repo and "
+                       "backend, each documentation graph (a pinned copy under the project the brain only reads). "
+                       "State: a layer current when its files are committed (* in Changed: uncommitted changes), "
+                       "unknown outside git; a code index as brain index says it (OK, STALE, NOT INDEXED, ERROR); "
+                       "stale in yellow, an error in red, a state this cockpit does not know as it is, uncoloured. "
+                       "Read by: the engine's commands that read it (brain context and the code-question packet "
+                       "join them when they ship). Enter: its counts, freshness, the commands that write and "
+                       "regenerate it, and every reader. / filters the rows; searching inside the graphs' nodes "
+                       "arrives with brain graphs search (wi-brain-graphs-search, PREM-8).",
+               "from": "brain.graphs, as brain graphs --json (--all when the scope is every project, the projects "
+                       "the brain only reads included): the stores' files, the registry, the code index's records "
+                       "and git, read only; zero token",
+               "read": "at each probe (--probe, 5 min, and r) and after the project changes",
+               "detail": "brain graphs [--project P | --all] [--json] (docs/graphs.md)"},
     "settings": {"what": "Each setting, its value, the file or variable it comes from and how it changes, page by page "
                          "(the pages on the left): Cockpit, the screen's own settings in tui.json (theme, timezone, "
                          "language, refresh and probe intervals, each panel's free title), edited here with Enter; "
@@ -1373,7 +1420,8 @@ def axis_of(panel: str, saved: str | None = None) -> str:
 LANGS = ("en", "fr")
 TITLES = {"sessions": "Sessions", "alerts": "Alerts", "milestones": "Milestones", "frontier": "Frontier",
           "audit": "Audit debt", "health": "Stacks and index", "digest": "Digest", "exec": "Exec times",
-          "impact": "This branch's impact", "plan": "Milestones", "traj": "Milestones", "path": "Milestones"}
+          "impact": "This branch's impact", "plan": "Milestones", "traj": "Milestones", "path": "Milestones",
+          "graphs": "Graphs"}
 QUEUE_TITLES = {"en": ("{name}'s queue", "My queue"), "fr": ("File de {name}", "Ma file")}  # (named, unnamed)
 _VOWELS = "aeiouyàâäéèêëîïôöûùü"
 _settings_cache: dict = {}
@@ -1741,9 +1789,11 @@ COLUMNS = {
     "alerts": ("Level", "Project", "Key", "Since", "Message"),
     "milestones": ("Project", "Done", "Progress", "Milestone", "Title"),
     "frontier": ("P", "Project", "Unblocks", "Milestone", "Age", "Id", "Title"),
+    "graphs": graphtab.COLUMNS,
 }
 # offered by the column chooser, hidden by default
-EXTRA_COLUMNS = {"sessions": ("Cost", "App id", "Id", "Branch"), "frontier": ("Size", "Value", "Score")}
+EXTRA_COLUMNS = {"sessions": ("Cost", "App id", "Id", "Branch"), "frontier": ("Size", "Value", "Score"),
+                 "graphs": graphtab.EXTRA_COLUMNS}
 TITLE_WIDTHS = (0, 40, 60, 80, 100)  # the longest a table's title may be, the rest in the detail; 0: no limit
 
 
@@ -1767,6 +1817,8 @@ def cells(name: str, r: dict, project: bool = True, tz: str | None = None, chose
 
 
 def _extra_cells(name: str, r: dict) -> tuple[str, ...]:
+    if name == "graphs":
+        return graphtab.cells(r)[len(graphtab.COLUMNS):]
     if name == "sessions":
         return (usage.usd(r.get("cost_usd")), sessions.short(r.get("host_id") or "") or "-", r["session_id"][:8],
                 r.get("branch") or "-")
@@ -1779,6 +1831,8 @@ def _extra_cells(name: str, r: dict) -> tuple[str, ...]:
 def _cells(name: str, r: dict, tz: str | None = None) -> tuple[str, ...]:
     if name in PLUGGED:
         return (r["project"], *(plugin_panels.cell(r.get(k)) for k, _ in PLUGGED[name].columns or (("id", "Id"),)))
+    if name == "graphs":
+        return graphtab.cells(r)[:len(graphtab.COLUMNS)]
     if name == "sessions":
         return (r["state"], session_text(r), r.get("role") or "solo", r.get("parent_name") or "-", kids_text(r),
                 r["project"], r["step"] or "-", model_text(r), str(r.get("effort") or "-"), ctx_text(r),
@@ -1833,6 +1887,8 @@ def heading(name: str, panel: dict | None) -> str:
         return title("digest") if panel else f"{title('digest')}: not probed yet"
     if name in PLUGGED:
         return f"{title(name)} ({len(entries(name, panel))})" if panel else f"{title(name)}: not read yet"
+    if name == "graphs":
+        return graphtab.heading(panel, title(name))
     if name in TABS and name not in lines:  # a tab's own help (the overview's cards)
         return tab_title(name)
     return lines[name](panel if name in PROBE_PANELS else panel or {})[0]
@@ -1986,6 +2042,10 @@ TABS = {
                  "question": {"en": "What can the brain do, where are the gaps?",
                               "fr": "Que sait faire le Brain, où sont les trous ?"},
                  "views": {}, "arrives": "the capability graph"},
+    "graphs": {"key": "G", "label": {"en": "Graphs", "fr": "Graphs"},   # its name and place: PREM-6, after Features
+               "question": {"en": "Which graphs hold what, and how fresh?",
+                            "fr": "Quels graphes tiennent quoi, et à quelle fraîcheur ?"},
+               "views": {"list": ("graphs",)}},
     "health": {"key": "8", "label": {"en": "Health", "fr": "Santé"},
                "question": {"en": "What is breaking or getting worse?", "fr": "Qu'est-ce qui casse ou se dégrade ?"},
                "views": {"frames": ("alerts", "audit", "health", "exec"), "impact": ("impact",)}, "count": _alerts_open,
@@ -2164,7 +2224,8 @@ def render(snap: dict, width: int = WIDTH, views: dict[str, dict] | None = None,
                                                  working=planviews.sessions_of(p.get("sessions")))),
                         ("traj", planbands.zoom_lines(p.get("plan"), zoom, width) if zoom else
                          planbands.lines(p.get("plan"), width)),
-                        ("path", planpath.lines(p.get("plan"), width))):
+                        ("path", planpath.lines(p.get("plan"), width)),
+                        ("graphs", plugged_lines("graphs", p.get("graphs"), width, v("graphs"), search))):
         if name in _printed(tab, view):
             out += ["", *lines, *(_line("  ", s, width) for s in states(name, snap, v(name), search, tz))]
     return out + _plugged_text(snap, width, views, search, tz, tab)
@@ -2196,7 +2257,8 @@ def _plugged_text(snap: dict, width: int, views: dict | None, search: str, tz: s
 
 def plugged_lines(name: str, panel: dict | None, width: int = WIDTH, view: dict | None = None,
                   search: str = "") -> list[str]:
-    """A plugin's panel in the text view: its heading, then its columns' titles and its rows, as its table shows them."""
+    """A plugin's panel (or the graphs panel) in the text view: its heading, then its columns' titles and its rows, as
+    its table shows them."""
     cols = columns(name)
     rows = [cells(name, r) for r in shown(name, panel, view, search)]
     widths = [max([len(c), *(len(r[i]) for r in rows)]) for i, c in enumerate(cols)]
