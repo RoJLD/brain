@@ -26,8 +26,8 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
 One refusal is new and needs nothing beforehand: the push guard's `merges:stale` no longer lets a branch that merged
 the default branch through when it could not refresh the base (no time left, a failed or timed-out fetch); it says
 « git fetch origin main, then push again within 60 s », and reads the checkout's own fetch when it is that recent.
-The optional keys and
-commands of this release are each off until you turn them on (### Changes). Nothing to run for the rest.
+The optional keys and commands of this release are each off until you turn them on (### Changes). Nothing to run for
+the rest.
 
 ### Added
 
