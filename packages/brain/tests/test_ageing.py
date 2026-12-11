@@ -152,6 +152,60 @@ def test_a_node_a_merge_resolution_wrote_is_born_in_the_merge(make_repo):
                                                               "wi-main": "2026-10-04", "wi-resolved": "2026-10-06"}
 
 
+def _cache_files():
+    return list((ageing.paths.brain_home() / "cache" / ageing.CACHE).glob("*.json"))
+
+
+def test_a_shallow_clone_dates_nothing_from_git_and_caches_nothing(make_repo, tmp_path):
+    repo = make_repo("r", {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n"}, date="2026-09-01T12:00:00Z")
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n- {id: wi-b}\n"},
+                     date="2026-11-01T12:00:00Z")
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "-q", "--depth", "1", repo.as_uri(), str(shallow))
+    seen, why = ageing.first_seen(shallow / "notes" / "graph")
+    assert seen == {} and "shallow clone" in why and _cache_files() == []   # never wi-a at the graft's day
+    _git(shallow, "fetch", "-q", "--unshallow")
+    assert ageing.first_seen(shallow / "notes" / "graph") == ({"wi-a": "2026-09-01", "wi-b": "2026-11-01"}, "")
+
+
+def test_a_cache_of_a_wrong_shape_or_version_is_read_again(make_repo):
+    repo = make_repo("r", {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n"}, date="2026-10-01T12:00:00Z")
+    store = repo / "notes" / "graph"
+    assert ageing.first_seen(store)[0] == {"wi-a": "2026-10-01"}
+    f = _cache_files()[0]
+    good = json.loads(f.read_text(encoding="utf-8"))
+    for bad in ({**good, "seen": {"wi-a": 3}}, {**good, "seen": {"wi-a": "soon"}}, {**good, "seen": []},
+                {**good, "head": None}, {**good, "head": "HEAD"}, {**good, "v": 1}, [good]):
+        f.write_text(json.dumps(bad), encoding="utf-8")
+        assert ageing.first_seen(store) == ({"wi-a": "2026-10-01"}, ""), bad
+        assert json.loads(f.read_text(encoding="utf-8")) == good
+
+
+def test_a_git_log_that_times_out_is_said_and_caches_nothing(make_repo, monkeypatch):
+    repo = make_repo("r", {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n"}, date="2026-10-01T12:00:00Z")
+    real = ageing.subprocess.run
+
+    def slow(argv, **kw):
+        if "log" in argv:
+            raise ageing.subprocess.TimeoutExpired(argv, kw.get("timeout"))
+        return real(argv, **kw)
+    monkeypatch.setattr(ageing.subprocess, "run", slow)
+    seen, why = ageing.first_seen(repo / "notes" / "graph")
+    assert seen == {} and why == f"git log on the store's history timed out after {ageing.LOG_TIMEOUT} s"
+    assert _cache_files() == []
+
+
+def test_explain_says_when_git_gave_no_birth_day(store, capsys, monkeypatch):
+    monkeypatch.setattr(ageing, "today", lambda: TODAY)
+    (store / "nodes" / "plan.yaml").write_text(STORE, encoding="utf-8")
+    (store / "edges" / "plan.yaml").write_text(EDGES_YAML, encoding="utf-8")
+    assert cli.main(["--root", str(store.parents[1]), "next", "--explain"]) == 0
+    assert ("ageing: no birth day from git (the store is not in a git checkout git can read); the items without "
+            "props.created do not age") in capsys.readouterr().out
+    assert cli.main(["--root", str(store.parents[1]), "next"]) == 0
+    assert "ageing:" not in capsys.readouterr().out
+
+
 def test_the_proposals_lane_is_never_aged(store, monkeypatch):
     """brain next's lane of the priorities proposed keeps the unaged rank whether or not an item was counted done."""
     from brain.commands import next as nxt

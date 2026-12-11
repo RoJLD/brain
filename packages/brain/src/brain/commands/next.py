@@ -95,8 +95,10 @@ def cmd_next(args, root: Path) -> int:
                         + _merged_line(merged[0]) + view.lines(lots.open_of(counted, rep["current"]["id"]))]
         at = next((k for k, line in enumerate(out) if line.startswith("Next:")), len(out))
         line = priorities.lane_line(lane, rep["owner"])
+        skipped = [f"ageing: no birth day from git ({ages.skipped}); the items without props.created do not age"] \
+            if args.explain and ages.skipped else []
         print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])
-                        + asks_lines(asked, rep["owner"])))
+                        + skipped + asks_lines(asked, rep["owner"])))
     return 0
 
 

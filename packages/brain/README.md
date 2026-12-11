@@ -675,8 +675,10 @@ quarter of a priority band for each full week of age beyond 14 days, one band at
 P1, so no aged item passes a fresh P1. A P0 or a P1 never ages, nor an item without a priority. An item's age runs
 from its `props.created` (`brain item add` stamps it), else from the day of the first commit that added its node to
 the store (one `git log` over the store's folder, cached in `<BRAIN_HOME>/cache/ageing/` for every worktree of the
-repository and extended from the last head read); an item with neither is not aged, and a store git cannot read is
-said in `--json`'s `ageing.skipped`. `--explain` adds the climb to the score's line:
+repository and extended from the last head read); an item with neither is not aged. A store git cannot read, a
+shallow clone (its oldest commit, a graft, would date every node that day) or a `git log` that fails or outlasts its
+bound (`LOG_TIMEOUT`, 300 s) dates nothing from git and caches nothing new, said on a line of `--explain` and in
+`--json`'s `ageing.skipped`. Days are local calendar days: today is the machine's date, a commit's day its author's. `--explain` adds the climb to the score's line:
 `score 0.25 = value 1 (base 1) / 4 h (XL); aged 71 d (created 2026-10-01): P3 -> band 2`. The planner's lots
 (`brain wave plan`) and the cockpit keep the unaged rank: the oldest items reach a wave through its own levers.
 

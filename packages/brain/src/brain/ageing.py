@@ -9,9 +9,11 @@ reach a P0's band, which is only inherited), nor an item with no priority. ``bra
 **An item's age** runs from its birth day: its ``props.created`` (``brain item add`` stamps it), else the day of the
 first commit that added its node to the store (``git log`` over the store's folder, one pass, cached under
 ``<BRAIN_HOME>/cache/ageing/`` for the repository's worktrees and extended from the head it read), else none: an
-item whose birth cannot be
-read is not aged. A store git cannot read gives no birth from git, said by :attr:`Ages.skipped` (``brain next
---json``: ``ageing``, with the settings and the count of the births read from git).
+item whose birth cannot be read is not aged. A store git cannot read, a shallow clone (its oldest commit, a graft,
+would show every node as added that day) or a ``git log`` that fails or outlasts ``LOG_TIMEOUT`` gives no birth from
+git and caches nothing, said by :attr:`Ages.skipped` (``brain next --explain``: a line; ``--json``: ``ageing``, with
+the settings and the count of the births read from git). Days are local calendar days: ``today`` is the machine's
+date, a commit's day its author's (``%as``, in the author's offset), a day off at most around midnight.
 
 Every number here is a written setting, like ``brain.ranking``'s (spec-brain-psychohistory 4.3).
 """
@@ -36,8 +38,9 @@ CAP = 1.0               # at most one band
 LEVELS = ("P2", "P3")   # the priorities that age (P0 and P1 never do)
 FLOOR = 1               # an aged item's band never goes below P1's, where it ranks after every P1
 CACHE = "ageing"        # <BRAIN_HOME>/cache/ageing/<store>.json
-CACHE_V = 1
-GIT_TIMEOUT = 120
+CACHE_V = 2             # 2: never written from a shallow clone (a v1 may hold a graft's days: read again)
+GIT_TIMEOUT = 60        # a rev-parse, a cat-file
+LOG_TIMEOUT = 300       # the first read of a store's whole history (10 to 60 s on 3 000 commits)
 END = "\x1e"            # a commit's first line in the log: END + its author day
 # a node added, `- id: x` or `- {id: x, ...}`, after a commit's `+` or a merge's combined columns (`++`, ` +`, `+ `)
 ID_LINE = re.compile(r"""^[+ ]*\+[+ ]*-\s*\{?\s*id:\s*["']?([^\s,}"']+)""")
@@ -57,7 +60,7 @@ class Ages:
     """The day the rank is taken on and each item's birth: {id: (day, source)}, source ``created`` or ``git``."""
     today: date
     born: dict = field(default_factory=dict)
-    skipped: str = ""   # why git gave no birth day (a store outside git, git failing), "" when it was read
+    skipped: str = ""   # why git gave no birth day (outside git, a shallow clone, git failing), "" when it was read
 
     def of(self, nid: str, props: dict) -> tuple[date | None, str]:
         """An item's birth day and its source: its ``props.created``, else git's first commit, else (None, "")."""
@@ -107,10 +110,11 @@ def first_seen(store: Path) -> tuple[dict[str, str], str]:
         return dict(doc["seen"]), ""
     known = bool(doc) and _git(store, "cat-file", "-e", f"{doc['head']}^{{commit}}") is not None
     seen: dict[str, str] = dict(doc["seen"]) if known else {}   # its head gone (a rewrite, a gc): read it all
-    log = _git(Path(top), "log", "--reverse", "--no-renames", "--no-color", "-U0", "-p", "--cc",
-               f"--format={END}%as", f"{doc['head']}..{head}" if known else head, "--", rel or ".")
+    log, why = _run(Path(top), "log", "--reverse", "--no-renames", "--no-color", "-U0", "-p", "--cc",
+                    f"--format={END}%as", f"{doc['head']}..{head}" if known else head, "--", rel or ".",
+                    timeout=LOG_TIMEOUT)
     if log is None:
-        return seen, "git log failed on the store's history"
+        return seen, f"git log on the store's history {why}"   # the cache's days kept, nothing new cached
     _born_in(log, seen)
     _write_cache(f, {"v": CACHE_V, "store": where, "head": head, "seen": seen})
     return seen, ""
@@ -124,6 +128,8 @@ def _checkout(store: Path) -> tuple[str, str, str, str] | str:
     common = _git(store, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if top is None or head is None or common is None:
         return "the store is not in a git checkout git can read"
+    if (_git(store, "rev-parse", "--is-shallow-repository") or "").strip() == "true":
+        return "the store's checkout is a shallow clone (its oldest commit is a graft): no first commit to date by"
     try:
         rel = Path(store).resolve().relative_to(Path(top.strip()).resolve()).as_posix()
     except ValueError:
@@ -156,24 +162,36 @@ def _write_cache(f: Path, doc: dict) -> None:
 
 
 def _read_cache(f: Path, where: str) -> dict | None:
-    """The cache of ``where`` (its key), None when missing, unreadable, of another version or another key."""
+    """The cache of ``where`` (its key), None when missing, unreadable, of another version or another key, or of a
+    wrong shape (a head that is not a sha, a day that is not a date): it is then read again from git."""
     try:
         doc = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    ok = isinstance(doc, dict) and doc.get("v") == CACHE_V and doc.get("store") == where \
-        and isinstance(doc.get("head"), str) and isinstance(doc.get("seen"), dict)
+    if not (isinstance(doc, dict) and doc.get("v") == CACHE_V and doc.get("store") == where):
+        return None
+    head, seen = doc.get("head"), doc.get("seen")
+    ok = isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head) is not None \
+        and isinstance(seen, dict) and all(isinstance(k, str) and isinstance(v, str) and _day(v) is not None
+                                           for k, v in seen.items())
     return doc if ok else None
 
 
 def _git(cwd: Path, *args: str) -> str | None:
     """git's output, None when it fails (not a checkout, no git, a timeout, a non-zero exit)."""
+    return _run(cwd, *args)[0]
+
+
+def _run(cwd: Path, *args: str, timeout: int = GIT_TIMEOUT) -> tuple[str | None, str]:
+    """(git's output, "") or (None, how it failed)."""
     try:
         r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout if r.returncode == 0 else None
+                           errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        return None, f"could not run ({exc.strerror or exc})"
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {timeout} s"
+    return (r.stdout, "") if r.returncode == 0 else (None, f"failed (exit {r.returncode})")
 
 
 def _day(raw) -> date | None:
