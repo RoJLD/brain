@@ -74,8 +74,8 @@ class GraphSearchScreen(ModalScreen):
             doc, error = None, str(exc) or type(exc).__name__
         try:
             self.app.call_from_thread(self.show, doc, error, seq)
-        except Exception:  # the app closing under the thread: nothing left to draw on
-            pass
+        except RuntimeError:  # call_from_thread once the app has stopped (closed under the thread): nothing to draw on
+            return
 
     def show(self, doc: dict | None, error: str = "", seq: int | None = None) -> None:
         """The hits in the table, the first selected; an error or the scan's notice on the line under it. An answer to
