@@ -221,12 +221,20 @@ brain graphs search zebra --project lab --json
   its props and its links both ways). With `--all` or several stores, each hit names its project and store.
 - **One local index**, `<BRAIN_HOME>/cache/graphs-search/index-fts5.sqlite` (derived: deleting it costs one rebuild).
   A store's rows are replaced, in one transaction, only when its `schema.yaml` or a node file changed (their names,
-  sizes and modification times), when its class changed or when the index's own version did; a call on unchanged
-  stores reads the index as it is. A store gone from the disk loses its rows; an index that does not open is made
-  again (an empty file written aside, then renamed).
+  sizes and modification times: a node file deleted or added too), when its class changed, or when the index's own
+  version, the engine's version or the layer catalogue did (a type moved to another layer); a call on unchanged
+  stores reads the index as it is. A store gone from the disk (moved: its new path is indexed) loses its rows; an
+  index that does not open is made again (an empty file written aside, then renamed).
+- **One search at a time** reads and writes the index: its lock (`<BRAIN_HOME>/locks/graphs-search-<engine>.lock`,
+  `brain.filelock`) is held from the index's opening to the last hit, across processes and the cockpit's threads, so
+  the file is never replaced under a reader; it is written in WAL mode. A search that waits more than two minutes
+  for another one stops and says so (exit 1).
 - **The store classes** (SB-6): the index never leaves the machine. A `sealed` store (or stricter) is never indexed
-  and its rows are dropped when it becomes so, even while outside the scope searched; a store two projects share takes
-  the strictest of their classes; a `confidential` one is indexed but searched only with
+  and its rows are dropped when it becomes so, even while outside the scope searched, then scrubbed from the file
+  (`secure_delete`, FTS5's `optimize`, VACUUM: none of its words is left in the file's bytes); a store is classed for
+  the project that reads it and for each project that owns it (an overlay takes its own project's class), and two
+  projects that share a store give it the strictest of their classes; a `confidential` one is indexed but searched
+  only with
   `--confidential`, as `brain notes find`; a store whose class cannot be read is left out (fail closed). Each store
   left out is named, with why.
 - **Without FTS5** (an interpreter whose SQLite was built without it): the index is a plain table in its own file
@@ -243,7 +251,7 @@ added):
 |---|---|
 | the document | `v`, `query` (its words), `scope` (`project` or `all`), `engine` (`fts5` or `scan`), `notice` (`""` under FTS5), `hits`, `stores`, `skipped` |
 | a hit | `id`, `type`, `layer` (null: no layer holds its type), `store` (its path from its project's root), `project`, `title`, `snippet`, `score` (larger is better: the negated bm25 under FTS5), `open` |
-| a store searched | `project`, `store`, `class`, `nodes`, `rebuilt` (its rows were rebuilt by this call) |
+| a store searched | `project`, `store`, `class`, `nodes`, `rebuilt` (its rows were rebuilt by this call); only the stores searched: a confidential one without `--confidential` is under `skipped` |
 | a store left out | `project`, `store`, `class` (null: no store there), `why` |
 
 A reader keeps a key it does not know, and shows an engine it does not know as it is.

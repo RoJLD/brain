@@ -6,14 +6,16 @@ The index is one SQLite file under ``<BRAIN_HOME>/cache/graphs-search/`` (derive
 will): one row per node of each store and overlay of the projects in scope, with its id, type, layer (the store's own
 ``schema.yaml`` ``layers:``, else the catalogue's, as brain.graphs counts them), title and the text of its props. A
 store's rows are replaced, in one transaction, only when its files changed (``schema.yaml`` and ``nodes/*.yaml``: their
-names, sizes and modification times, with the store's class and the index's own version, make its stamp); a call on
-unchanged stores reads the index as it is. A store gone from the disk loses its rows at the next call.
+names, sizes and modification times, with the store's class, the index's own version, the engine's version and the
+layer catalogue, make its stamp); a call on unchanged stores reads the index as it is. A store gone from the disk loses
+its rows at the next call. One search at a time opens the index, under its lock (brain.filelock), in WAL mode.
 
 **Store classes** (spec §8.4, SB-6): the index is local and never leaves the machine; a store whose class
-(brain.jsonld ``store_class``: config.json ``classes.stores`` and the project's floor) is ``sealed`` or stricter is
-never indexed, and its rows are dropped when it becomes so; a ``confidential`` (or tenant) store is indexed but
-searched only with ``--confidential``, as ``brain notes find`` does; a store whose class cannot be read is left out
-(fail closed). Each one left out is named in ``skipped`` with why.
+(brain.jsonld ``store_class``: config.json ``classes.stores`` and the project's floor, read for the project that reads
+the store and for each project that owns it, the strictest kept) is ``sealed`` or stricter is never indexed, and its
+rows are dropped when it becomes so, then scrubbed from the file (:func:`scrub`); a ``confidential`` (or tenant) store
+is indexed but searched only with ``--confidential``, as ``brain notes find`` does; a store whose class cannot be read
+is left out (fail closed). Each one left out is named in ``skipped`` with why; ``stores`` lists the ones searched.
 
 **Ranking**: SQLite FTS5 with ``bm25`` (the id weighs most, then the title, the type and the props' text), every word
 of the query as a prefix. Where the interpreter's SQLite lacks FTS5 the index is a plain table in its own file and the
@@ -28,18 +30,20 @@ class, why``. ``engine`` is ``fts5`` or ``scan``; ``score`` is larger for a bett
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shlex
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 from research_graph import layers as rg_layers
 
-from . import classes, graphs, paths, projects
+from . import __version__, classes, filelock, graphs, paths, projects
 
 V = 1
 INDEX_V = 1   # the index's own shape: a change of it rebuilds every store's rows
@@ -48,6 +52,8 @@ ENGINES = ("fts5", "scan")
 LIMIT = 20
 NEVER = "sealed"   # this class and the stricter ones are never indexed
 WEIGHTS = {"id": 4.0, "type": 1.0, "title": 3.0, "body": 1.0}   # bm25's column weights
+LOCK_TTL = 600.0   # the index's lock: a holder on this host keeps it while it runs (brain.filelock)
+LOCK_WAIT = 120.0   # seconds a search waits for another one to finish with the index
 SNIPPET_TOKENS = 12
 SCAN_CONTEXT = 40   # the scan's snippet: characters each side of the first word found
 NO_LAYER = ("-", "(no layer)", "none")   # what --layer takes for the nodes no layer holds
@@ -118,19 +124,48 @@ def _sound(path: Path, engine: str) -> bool:
 
 def connect(engine: str) -> sqlite3.Connection:
     """The index of ``engine``, made first when it is missing, of another shape or unreadable: an empty one written to
-    a temporary file of this process, then renamed over it (never a half-made file another call opens)."""
+    a temporary file of this process and thread, then renamed over it (never a half-made file another call opens).
+    Called under the index's lock (:func:`opened`): no other connection is open on it, so the file and its WAL are
+    replaced under no reader. The connection writes in WAL mode and overwrites what it deletes (``secure_delete``)."""
     path = index_path(engine)
     if not _sound(path, engine):
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
         tmp.unlink(missing_ok=True)
         con = sqlite3.connect(tmp)
         try:
             _create(con, engine)
         finally:
             con.close()
+        for side in ("-wal", "-shm", "-journal"):   # the old file's own: never read with the new one
+            path.with_name(path.name + side).unlink(missing_ok=True)
         os.replace(tmp, path)
-    return sqlite3.connect(path, timeout=30)
+    con = sqlite3.connect(path, timeout=30)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA secure_delete=ON")
+    return con
+
+
+@contextlib.contextmanager
+def opened(engine: str):
+    """The index of ``engine`` open under its lock (brain.filelock, ``<BRAIN_HOME>/locks/graphs-search-<engine>.lock``):
+    one search at a time reads and writes it, across processes and threads (a cockpit's worker beside a command)."""
+    lock = filelock.Lock(f"graphs-search-{engine}", ttl=LOCK_TTL, what="brain graphs search's index")
+    try:
+        lock.acquire(wait=LOCK_WAIT)
+    except filelock.Held as exc:
+        raise SearchError(f"brain graphs search: its index is busy ({filelock.describe(exc.holder)}): "
+                          "try again") from None
+    except filelock.LockError as exc:
+        raise SearchError(f"brain graphs search: {exc}") from None
+    try:
+        con = connect(engine)
+        try:
+            yield con
+        finally:
+            con.close()
+    finally:
+        lock.release()
 
 
 # --- the stores in scope ----------------------------------------------------------------------------------------------
@@ -161,16 +196,41 @@ def _rank(cls: str) -> int:
     return classes.RANK["confidential"] if cls.startswith(classes.TENANT) else classes.RANK.get(cls, len(classes.RANK))
 
 
-def classifier(root: Path):
-    """``(store, project) -> (class, why)`` from config.json at ``root``; every store ``sealed`` when it cannot be read
-    (no store is indexed then)."""
+def owners(root: Path | None) -> dict[str, list[str]]:
+    """Each registered store (its resolved path) -> the projects that list it as their own (an overlay is another
+    project's store: its owner's floor applies to it). Empty when the registry cannot be read."""
+    try:
+        reg = projects.load(root)
+    except Exception:   # no registry, whatever it raises: a store is classed by the projects that read it
+        return {}
+    out: dict[str, list[str]] = {}
+    for q in reg.values():
+        for s in projects.stores_of(q):
+            out.setdefault(str(Path(s).resolve()), []).append(q.name)
+    return out
+
+
+def classifier(root: Path | None):
+    """``(store, project) -> (class, why)`` from config.json at ``root``: the strictest of the store's class read for
+    ``project`` (the one that reads it) and for each project that owns it (an overlay's own project, by the registry);
+    every store ``sealed`` when config.json cannot be read (no store is indexed then)."""
     from . import config
     try:
         cfg = config.load(root)
     except Exception as exc:   # no config, whatever it raises: every store's class is unknown, so none is indexed
         failed = graphs._one(exc)
         return lambda store, project: (NEVER, f"config.json cannot be read, {failed}: the index fails closed")
-    return lambda store, project: _class(cfg, store, project)
+    own = owners(root)
+
+    def classify(store: Path, project: str) -> tuple[str, str]:
+        names = [project, *(n for n in own.get(str(Path(store).resolve()), []) if n != project)]
+        best = ("", "")
+        for name in names:
+            cls, why = _class(cfg, store, name)
+            if not best[0] or _rank(cls) > _rank(best[0]):
+                best = (cls, why if name == project else f"{why}; its own project {name}'s class")
+        return best
+    return classify
 
 
 def scope_stores(root: Path, scope: list[projects.Project], classify=None) -> list[Store]:
@@ -198,9 +258,16 @@ def _node_files(store: Path) -> list[Path]:
     return sorted((store / "nodes").glob("*.yaml"))
 
 
-def stamp(store: Store) -> str:
-    """What says a store changed: the index's version, the store's class, and the name, size and modification time of
-    its schema.yaml and node files."""
+def engine_key() -> str:
+    """What the rows' layers depend on beside a store's own files: the engine's version and the layer catalogue (each
+    layer's name, version and node types), so an engine update that moves a type to another layer rebuilds them."""
+    cat = [[la.name, la.version, sorted(la.node_types)] for la in rg_layers.catalogue().values()]
+    return hashlib.sha256(json.dumps([__version__, sorted(cat)], default=str).encode("utf-8")).hexdigest()
+
+
+def stamp(store: Store, engine: str = "") -> str:
+    """What says a store changed: the index's version, ``engine`` (:func:`engine_key`), the store's class, and the
+    name, size and modification time of its schema.yaml and node files."""
     files = [store.path / "schema.yaml", *_node_files(store.path)]
     seen = []
     for f in files:
@@ -209,7 +276,7 @@ def stamp(store: Store) -> str:
         except OSError:
             continue
         seen.append([f.name, st.st_size, st.st_mtime_ns])
-    return hashlib.sha256(json.dumps([INDEX_V, store.cls, seen]).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps([INDEX_V, engine, store.cls, seen]).encode("utf-8")).hexdigest()
 
 
 def text(value) -> str:
@@ -250,15 +317,19 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict
     """The index brought up to the stores: each indexable store whose stamp changed has its rows replaced in one
     transaction; a store of ``NEVER`` or stricter, or no store at all, loses its rows. A store the index holds
     outside the scope loses them too when it is gone from the disk or, read again by ``classify`` (``(store,
-    project) -> (class, why)``), has become ``NEVER`` or stricter. Returns {key: rebuilt} for the indexable stores."""
+    project) -> (class, why)``), has become ``NEVER`` or stricter. Rows dropped are scrubbed from the file
+    (:func:`scrub`). Returns {key: rebuilt} for the indexable stores."""
     known = dict(con.execute("SELECT key, stamp FROM stores").fetchall())
+    salt = engine_key()
     rebuilt: dict[str, bool] = {}
+    dropped = False
     for s in stores:
         if s.error or _rank(s.cls) >= classes.RANK[NEVER]:
             if s.key in known:
                 _drop(con, s.key)
+                dropped = True
             continue
-        now = stamp(s)
+        now = stamp(s, salt)
         if known.get(s.key) == now:
             rebuilt[s.key] = False
             continue
@@ -271,11 +342,14 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict
                         (s.key, s.project, s.label, s.cls, now, len(got)))
         rebuilt[s.key] = True
     outside = set(known) - {s.key for s in stores}
-    owners = dict(con.execute("SELECT key, project FROM stores").fetchall()) if outside else {}
+    readers = dict(con.execute("SELECT key, project FROM stores").fetchall()) if outside else {}
     for key in sorted(outside):
-        if not Path(key).is_dir() or (classify and _rank(classify(Path(key), owners.get(key) or "")[0])
+        if not Path(key).is_dir() or (classify and _rank(classify(Path(key), readers.get(key) or "")[0])
                                       >= classes.RANK[NEVER]):
             _drop(con, key)
+            dropped = True
+    if dropped:
+        scrub(con)
     return rebuilt
 
 
@@ -283,6 +357,18 @@ def _drop(con: sqlite3.Connection, key: str) -> None:
     with con:
         con.execute("DELETE FROM nodes WHERE store = ?", (key,))
         con.execute("DELETE FROM stores WHERE key = ?", (key,))
+
+
+def scrub(con: sqlite3.Connection) -> None:
+    """The deleted rows' text out of the file, not only out of the tables: FTS5's segments merged (``optimize``: the
+    old ones freed, overwritten under ``secure_delete``), the file rewritten without its free pages (VACUUM), the WAL
+    written back and emptied. Run after a store's rows are dropped (it turned sealed, or it is gone)."""
+    engine = (con.execute("SELECT value FROM meta WHERE key = 'engine'").fetchone() or ("",))[0]
+    with con:
+        if engine == "fts5":
+            con.execute("INSERT INTO nodes(nodes) VALUES ('optimize')")
+    con.execute("VACUUM")
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 # --- the query --------------------------------------------------------------------------------------------------------
@@ -386,19 +472,16 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
     classify = classifier(root)
     stores = scope_stores(root, scope, classify)
     by_key = {s.key: s for s in stores}
-    con = connect(engine)
-    try:
+    with opened(engine) as con:
         rebuilt = refresh(con, stores, classify)
         counts = dict(con.execute("SELECT key, nodes FROM stores").fetchall())
         searched = [k for k in rebuilt if left_out(by_key[k], confidential) is None]
         found = _query(con, engine, searched, ts, _layer_value(layer), limit)
-    finally:
-        con.close()
     doc = {"v": V, "query": " ".join(ts), "scope": "all" if every else "project", "engine": engine,
            "notice": NOTICE if engine == "scan" else ""}
-    return {**doc, "hits": [_hit(by_key[row[0]], row) for row in found],
+    return {**doc, "hits": [_hit(by_key[row[0]], row) for row in found],   # the stores searched only (skipped: why)
             "stores": [{"project": by_key[k].project, "store": by_key[k].label, "class": by_key[k].cls,
-                        "nodes": counts.get(k, 0), "rebuilt": rebuilt[k]} for k in rebuilt],
+                        "nodes": counts.get(k, 0), "rebuilt": rebuilt[k]} for k in searched],
             "skipped": [x for x in (left_out(s, confidential) for s in stores) if x]}
 
 

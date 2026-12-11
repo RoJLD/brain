@@ -212,6 +212,112 @@ def test_a_store_two_projects_share_takes_the_strictest_of_their_classes(two, tm
     assert [(s.project, s.cls, s.why) for s in got] == [("a", "sealed", "b's floor")]   # named by the first
 
 
+def _registry(tmp_path: Path, text: str, monkeypatch) -> None:
+    reg = tmp_path / "reg" / "projects.yaml"
+    reg.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+
+
+def _index_bytes() -> bytes:
+    """The index as it lies on the disk: its file and its WAL, if one is left."""
+    path = graphsearch.index_path("fts5")
+    return b"".join(p.read_bytes() for p in (path, path.with_name(path.name + "-wal")) if p.is_file())
+
+
+def test_an_overlay_is_classed_by_its_own_project_too(two, tmp_path, capsys, monkeypatch):
+    """A store sealed in its own project, read by another project as an overlay, is never indexed nor returned."""
+    lab, other = two
+    _registry(tmp_path, f"lab: {{root: {lab.as_posix()}}}\n"
+                        f"other: {{root: {other.as_posix()}, overlays: [{(lab / 'notes' / 'graph').as_posix()}]}}\n",
+              monkeypatch)
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: (
+        ("sealed", "lab's floor") if project == "lab" else ("private", "x")))
+    for argv in (["--project", "other"], ["--all"], ["--project", "other", "--confidential"]):
+        doc = _search(capsys, "atlas", *argv)
+        assert {h["project"] for h in doc["hits"]} <= {"other"} and "wi-graph-atlas" not in {h["id"] for h in doc["hits"]}
+        lab_rows = [s for s in doc["skipped"] if s["class"] == "sealed"]
+        assert lab_rows and "its own project lab's class" in lab_rows[0]["why"] or argv == ["--all"]
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert con.execute("SELECT count(*) FROM nodes WHERE id = 'wi-graph-atlas'").fetchone() == (0,)
+    con.close()
+    assert b"cockpit's band" not in _index_bytes()
+
+
+def test_a_store_turned_sealed_leaves_no_word_in_the_index_file(two, capsys, monkeypatch):
+    lab, other = two
+    (other / "notes" / "graph" / "nodes" / "secret.yaml").write_text(
+        "- {id: les-secret, type: Lesson, status: open, title: Xylophonistic quarrel}\n", encoding="utf-8")
+    classes = {"lab": ("private", "x"), "other": ("private", "x")}
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: classes[project])
+    assert [h["id"] for h in _search(capsys, "xylophonistic", "--all")["hits"]] == ["les-secret"]
+    assert b"Xylophonistic" in _index_bytes()   # its title, in FTS5's content table
+    classes["other"] = ("sealed", "raised")
+    _search(capsys, "atlas", "--project", "lab")   # outside the scope searched: dropped all the same
+    raw = _index_bytes()
+    assert b"Xylophonistic" not in raw and b"xylophonistic" not in raw and b"Atlas lessons" not in raw
+
+
+def test_only_the_stores_searched_are_listed_in_stores(two, capsys, monkeypatch):
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: (
+        ("confidential", "x") if project == "other" else ("private", "x")))
+    doc = _search(capsys, "atlas", "--all")
+    assert [s["project"] for s in doc["stores"]] == ["lab"] and doc["skipped"][0]["project"] == "other"
+    assert {s["project"] for s in _search(capsys, "atlas", "--all", "--confidential")["stores"]} == {"lab", "other"}
+    capsys.readouterr()
+    assert cli.main(["graphs", "search", "atlas", "--all"]) == 0
+    assert "in 1 store(s)" in capsys.readouterr().out.splitlines()[0]
+
+
+def test_an_engine_update_a_deleted_node_file_or_a_moved_store_rebuild_their_rows(two, tmp_path, capsys,
+                                                                                    monkeypatch):
+    lab, other = two
+    _search(capsys, "atlas", "--all")
+    monkeypatch.setattr(graphsearch, "__version__", "99.0.0")   # another engine: its layers may differ
+    assert all(s["rebuilt"] for s in _search(capsys, "atlas", "--all")["stores"])
+    (lab / "notes" / "graph" / "nodes" / "local.yaml").unlink()
+    after = _search(capsys, "atlas", "--all")
+    assert "gadget-1" not in {h["id"] for h in after["hits"]}
+    assert {s["project"]: s["rebuilt"] for s in after["stores"]} == {"lab": True, "other": False}
+    (other / "notes" / "graph").rename(other / "notes" / "moved")
+    _registry(tmp_path, f"lab: {{root: {lab.as_posix()}}}\nother: {{root: {other.as_posix()}, "
+                        "stores: [notes/moved]}\n", monkeypatch)
+    moved = _search(capsys, "atlas", "--all")
+    assert {(s["project"], s["store"]) for s in moved["stores"]} == {("lab", "notes/graph"), ("other", "notes/moved")}
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert con.execute("SELECT count(*) FROM stores").fetchone() == (2,)   # the old path's rows dropped
+    assert con.execute("SELECT count(*) FROM nodes WHERE id = 'les-maps'").fetchone() == (1,)
+    con.close()
+
+
+def test_four_processes_and_two_threads_share_one_index_without_a_broken_write(two, tmp_path):
+    import subprocess
+    import sys
+    import threading
+    argv = [sys.executable, "-m", "brain", "graphs", "search", "atlas", "--all", "--json"]
+    procs = [subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+    outs = [p.communicate(timeout=300) for p in procs]
+    assert [p.returncode for p in procs] == [0] * 4, [err for _, err in outs]
+    ids = [sorted(h["id"] for h in json.loads(out)["hits"]) for out, _ in outs]
+    assert all(i == ids[0] for i in ids) and "les-maps" in ids[0]
+    for side in ("", "-wal", "-shm"):   # a fresh index for the threads
+        path = graphsearch.index_path("fts5")
+        path.with_name(path.name + side).unlink(missing_ok=True)
+    scope, got, errors = _scope(two[0]), [], []
+
+    def one():
+        try:
+            got.append(sorted(h["id"] for h in graphsearch.search(tmp_path, scope, "atlas", every=True)["hits"]))
+        except Exception as exc:   # collected: the assertion below says it
+            errors.append(exc)
+    threads = [threading.Thread(target=one) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(120)
+    assert errors == [] and got == [ids[0], ids[0]]
+    assert not list(graphsearch.index_path("fts5").parent.glob("*.tmp"))
+
+
 # --- the command line -----------------------------------------------------------------------------------------------
 
 def test_the_command_line_takes_the_parents_flags_either_side_and_refuses_no_word(two, capsys):
