@@ -99,6 +99,8 @@ def test_layers_by_the_stores_own_mapping_then_the_catalogue(two, capsys):
     assert work["version"] is None and work["catalogue_version"] == 1    # not recorded by templates:
     assert "research_graph items" in work["query"] and work["impact"] == ["research_graph impact <id>"]
     assert "brain next" in work["read_by"]
+    # brain graphs search reads every node of every layer, the store's own and no layer included (graphsearch)
+    assert all("brain graphs search" in la["read_by"] for la in (work, dec, none))
 
 
 def test_the_schema_names_the_layer_and_its_recorded_version(tmp_path, monkeypatch, capsys):

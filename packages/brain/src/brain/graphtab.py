@@ -25,9 +25,11 @@ index keeps ``brain index``'s word (OK, STALE, NOT INDEXED, ERROR); a documentat
 shown as it is. ``level`` maps a state to the cockpit's colours: a stale one in the warning colour, an error in the
 critical one, a state this module does not know in the neutral one (no colour).
 
-Searching inside the graphs (their nodes' ids, titles and text) is the tab's query line, PREM-8 (spec decision
-premises §8.4): ``brain graphs search``, wi-brain-graphs-search, not built yet. ``query_line`` is its extension point:
-it says what runs the query, None until that command ships; the tab's ``/`` filters the rows meanwhile.
+Searching inside the graphs (their nodes' ids, types, titles and props' text) is the tab's query line, PREM-8 (spec
+decision premises §8.4): ``brain graphs search`` (wi-brain-graphs-search, brain.graphsearch). ``query_line`` says the
+command a query runs; ``hits`` runs it in this process for the cockpit's scope (its v 1 document, as ``--json``
+prints it), ``HIT_COLUMNS``, ``hit_cells`` and ``hits_heading`` draw its hits as a table (brain.tui_graphsearch, the
+tab's ``n`` or Enter in the bar's search); the tab's ``/`` still filters the rows.
 """
 
 from __future__ import annotations
@@ -40,8 +42,9 @@ STATES = ("unreadable", "ERROR", "stale", "STALE", "NOT INDEXED", "missing", "un
 LEVELS = {"unreadable": "critical", "ERROR": "critical", "stale": "warn", "STALE": "warn", "NOT INDEXED": "warn",
           "missing": "unknown", "unknown": "unknown", "current": "ok", "OK": "ok", "ok": "ok"}
 NOT_A_STORE = "no schema.yaml or no nodes/"   # the start of brain.graphs' error for a store that is not there
-QUERY_LINE = {"command": None, "item": "wi-brain-graphs-search",
-              "arrives": "brain graphs search WORDS [--layer L] [--project P | --all] (wi-brain-graphs-search, PREM-8)"}
+QUERY_LINE = {"command": "brain graphs search", "item": "wi-brain-graphs-search",
+              "usage": "brain graphs search WORDS [--layer L] [--project P | --all] [--json] (PREM-8)"}
+HIT_COLUMNS = ("Score", "Project", "Layer", "Type", "Id", "Title")
 SEP = " · "
 
 
@@ -370,10 +373,49 @@ def _source_command(r: dict) -> str:
     return f"brain graphs {scope} --json (docs/graphs.md)"
 
 
-def query_line(words: str) -> list[str] | None:
-    """The tab's query line (PREM-8): the command that searches inside every graph for ``words``; None until
-    ``brain graphs search`` ships (``QUERY_LINE``, wi-brain-graphs-search), the tab's ``/`` filtering its rows
-    meanwhile."""
+def query_line(words: str, every: bool = False, project: str = "") -> list[str] | None:
+    """The tab's query line (PREM-8): the command that searches inside every graph of the scope for ``words``
+    (``QUERY_LINE``: ``brain graphs search``, wi-brain-graphs-search), ``--all`` or ``--project`` as the scope says;
+    None for a line with no word."""
     command = QUERY_LINE["command"]
-    return [*command.split(), *words.split()] if command and words.strip() else None
+    if not (command and words.strip()):
+        return None
+    scope = ["--all"] if every else ["--project", project] if project else []
+    return [*command.split(), *words.split(), *scope]
+
+
+def hits(root, projs: list, every: bool, words: str, limit: int | None = None) -> dict:
+    """The query line's hits for ``words`` in the stores of ``projs`` (``every``: the scope is every project), as
+    ``brain graphs search --json`` prints them (brain.graphsearch, v 1: zero token, its local index refreshed for the
+    stores that changed). Raises ValueError for a line with no word."""
+    from . import graphsearch
+    return graphsearch.search(root, list(projs), words, every=every,
+                              limit=limit if limit is not None else graphsearch.LIMIT)
+
+
+def hit_cells(h: dict) -> tuple[str, ...]:
+    """A hit's cells, ``HIT_COLUMNS``; a key the v 1 document lacks is shown as -."""
+    score = h.get("score")
+    return (f"{score:.2f}" if isinstance(score, (int, float)) and not isinstance(score, bool) else "-",
+            one(h.get("project") or "-"), one(h.get("layer") or "(no layer)"), one(h.get("type") or "-"),
+            one(h.get("id") or "-"), one(h.get("title") or ""))
+
+
+def hits_heading(doc: dict | None) -> str:
+    """The hits table's title: how many, for what, how ranked, and the notice when the search is a plain scan."""
+    if doc is None:
+        return "Search inside the graphs: type words, Enter"
+    stores = len(_dicts(doc.get("stores")))
+    rank = "bm25" if doc.get("engine") == "fts5" else "plain scan"
+    head = f"{len(_dicts(doc.get('hits')))} hit(s) for « {one(doc.get('query'))} » in {stores} store(s) ({rank})"
+    left = len(_dicts(doc.get("skipped")))
+    return head + (f", {left} store(s) left out" if left else "")
+
+
+def hit_detail(h: dict) -> list[str]:
+    """What the line under the hits says of the one selected: its store, snippet and the command that opens it."""
+    out = [f"{one(h.get('project'))} {one(h.get('store'))} · {one(h.get('layer') or '(no layer)')}"]
+    if h.get("snippet"):
+        out.append(one(h["snippet"]))
+    return out + ([one(h["open"])] if h.get("open") else [])
 

@@ -5,7 +5,8 @@ code, docs and tests, lessons, and layers of its own), the overlays it reads fro
 repos, the documentation graphs it reads from other projects, and the files some layers are generated from. Each had
 its own command (`research_graph layers`, `brain projects`, `brain index`, `brain docgraph join`) and none listed them
 all. `brain graphs` puts them in one list, per project or for every project, at zero token. It writes nothing: no
-store, no record, no cache. `brain.graphs`, `wi-brain-graph-registry`.
+store, no record, no cache. `brain.graphs`, `wi-brain-graph-registry`. `brain graphs search` searches inside them,
+through one local index (« Searching the graphs »).
 
 ```bash
 brain graphs                      # the project at the current folder
@@ -191,13 +192,65 @@ Edges, Changed (the last commit's day, `*` for uncommitted changes) and Read by;
 kind, nodes or last change. Enter opens a row's detail: its counts by node and edge type, its freshness, the commands
 that write it (the layer file's own), the command that regenerates it (`brain sync`, `brain index REPO`, `brain
 docgraph pin`), its query and impact entries, every reader, the catalogue's layers the store lacks and, for a
-generated layer, the project's sources beside the graph. The tab reads no layer's content: it is in no `read_by`.
+generated layer, the project's sources beside the graph. The list reads no layer's content; its query line does
+(below), so `brain tui (Graphs, n)` is in every layer's `read_by`.
+
+The tab's query line (PREM-8; `brain.tui_graphsearch`, its extension point `brain.graphtab.query_line`): `n` on the
+Graphs tab, or Enter in the bar's search there, opens one input over a table of hits. Its words run `brain graphs
+search` for the cockpit's scope (below), off the screen's thread; the hits fill a table in the cockpit's style (Score,
+Project, Layer, Type, Id, Title), and the line under it says the selected hit's store, snippet and the command that
+opens it. Escape closes it; `/` still filters the tab's rows.
+
+## Searching the graphs
+
+`brain graphs search` searches inside every graph layer of the scope's stores: each node's id, type, title and the
+text of its props (their strings, those of their lists and mappings; never a number or a flag). `brain.graphsearch`,
+`wi-brain-graphs-search`; spec decision premises §8.4 (PREM-8, option A).
+
+```bash
+brain graphs search graph atlas                  # the project at the current folder
+brain graphs search atlas --all --layer decisions
+brain graphs search zebra --project lab --json
+```
+
+- **Every word must match**, each as a prefix (`atl` finds `atlas`); the hits are ranked by `bm25` (SQLite FTS5), the
+  id weighing most, then the title, then the type and the props. `--layer L` keeps one layer (`-` for the nodes no
+  layer holds), `--limit N` the first N (20).
+- **The text** groups the hits by layer, in the order of each group's best hit; each hit says its id, type, title,
+  its snippet (the words found in brackets) and the command that opens it (`research_graph --store STORE item ID`:
+  its props and its links both ways). With `--all` or several stores, each hit names its project and store.
+- **One local index**, `<BRAIN_HOME>/cache/graphs-search/index-fts5.sqlite` (derived: deleting it costs one rebuild).
+  A store's rows are replaced, in one transaction, only when its `schema.yaml` or a node file changed (their names,
+  sizes and modification times), when its class changed or when the index's own version did; a call on unchanged
+  stores reads the index as it is. A store gone from the disk loses its rows; an index that does not open is made
+  again (an empty file written aside, then renamed).
+- **The store classes** (SB-6): the index never leaves the machine. A `sealed` store (or stricter) is never indexed
+  and its rows are dropped when it becomes so; a `confidential` one is indexed but searched only with
+  `--confidential`, as `brain notes find`; a store whose class cannot be read is left out (fail closed). Each store
+  left out is named, with why.
+- **Without FTS5** (an interpreter whose SQLite was built without it): the index is a plain table in its own file
+  (`index-scan.sqlite`) and the search a plain scan, each word a substring, a simple score (the id, then the title,
+  the type, the rest). It is said once per call, on stderr and in the JSON's `notice`.
+
+Its `--json` keys are a public contract, the output contract `graphs-search` of `brain contracts` (`v` 1, keys only
+added):
+
+| Object | Keys |
+|---|---|
+| the document | `v`, `query` (its words), `scope` (`project` or `all`), `engine` (`fts5` or `scan`), `notice` (`""` under FTS5), `hits`, `stores`, `skipped` |
+| a hit | `id`, `type`, `layer` (null: no layer holds its type), `store` (its path from its project's root), `project`, `title`, `snippet`, `score` (larger is better: the negated bm25 under FTS5), `open` |
+| a store searched | `project`, `store`, `class`, `nodes`, `rebuilt` (its rows were rebuilt by this call) |
+| a store left out | `project`, `store`, `class` (null: no store there), `why` |
+
+A reader keeps a key it does not know, and shows an engine it does not know as it is.
 
 ## What it does not do yet
 
-- Search across the layers (`brain graphs search`, `wi-brain-graphs-search`: the Graphs tab's query line, PREM-8,
-  whose extension point is `brain.graphtab.query_line`) and the graph RAG (`brain context`) are not built. Each one
-  that ships adds itself to the `read_by` of the layers it reads, and the Graphs tab's Read by column shows it.
+- The code half of the search (the code authority's own query, GitNexus's `query` or codebase-memory-mcp's
+  `search_graph`, federated and never copied), the documentation graphs under `docgraph/`, the projects the brain only
+  reads (searched through their own index once they publish one), the MCP twin of `brain graphs search` and the graph
+  RAG (`brain context`, behind the same query line) are not built. Each one that ships adds itself to the `read_by` of
+  the layers it reads, and the Graphs tab's Read by column shows it.
 - A layer planned but not in the catalogue yet (a layer the owner's backlog plans) is not listed: the list says what
   the engine can add now.
 - The atlas lists the graphs of the registry. The graph adapters' imports and exports (`$BRAIN_HOME/adapters/<id>/`,

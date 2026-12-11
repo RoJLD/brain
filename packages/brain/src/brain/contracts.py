@@ -275,6 +275,18 @@ def _atlas_surface() -> dict:
             "specialities": list(layers.SPECIALITIES)}
 
 
+def _graphs_search_v() -> int:
+    from . import graphsearch
+    return graphsearch.V
+
+
+def _graphs_search_surface() -> dict:
+    """What a reader of brain graphs search --json keeps reading (brain.graphsearch): its keys by object and its
+    engines; the hits themselves are the stores' data."""
+    from . import graphsearch
+    return {**{k: list(v) for k, v in graphsearch.KEYS.items()}, "engines": list(graphsearch.ENGINES)}
+
+
 def _lens_v() -> int:
     from . import lensgraph
     return lensgraph.V
@@ -372,6 +384,8 @@ def _registry() -> tuple[Contract, ...]:
                  "matter's format)", _log_fragment_v, _log_fragment_surface),
         Contract("graphs-atlas", "output", "brain graphs --atlas --json: the atlas's keys beside brain graphs --json "
                  "v 1's (its atlas key)", _atlas_v, _atlas_surface),
+        Contract("graphs-search", "output", "brain graphs search --json: the hits, the stores searched and those left "
+                 "out (its v)", _graphs_search_v, _graphs_search_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

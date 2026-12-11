@@ -148,8 +148,12 @@ def test_a_row_opens_its_counts_freshness_writers_regenerators_and_readers():
 
 
 def test_the_query_line_is_a_named_extension_point(monkeypatch):
-    """PREM-8: the tab's query line is brain graphs search (wi-brain-graphs-search), not built yet."""
-    assert graphtab.query_line("adr revisit") is None and graphtab.QUERY_LINE["item"] == "wi-brain-graphs-search"
+    """PREM-8: the tab's query line is brain graphs search (wi-brain-graphs-search), with the cockpit's scope; its
+    hits are drawn by test_graphsearch's tests."""
+    assert graphtab.QUERY_LINE["item"] == "wi-brain-graphs-search"
+    assert graphtab.query_line("adr revisit") == ["brain", "graphs", "search", "adr", "revisit"]
+    assert graphtab.query_line("adr", every=True)[-1] == "--all"
+    assert graphtab.query_line("adr", project="alpha")[-2:] == ["--project", "alpha"]
     monkeypatch.setitem(graphtab.QUERY_LINE, "command", "brain graphs search --json")
     assert graphtab.query_line("adr revisit") == ["brain", "graphs", "search", "--json", "adr", "revisit"]
     assert graphtab.query_line("  ") is None

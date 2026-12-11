@@ -1,0 +1,286 @@
+"""wi-brain-graphs-search: ``brain graphs search`` searches inside every graph layer of the scope's stores, through one
+local SQLite FTS5 index rebuilt only when a store changed, a plain scan where FTS5 is missing, the store classes kept
+(brain.graphsearch; spec decision premises §8.4, PREM-8; docs/graphs.md « Searching the graphs »), and the Graphs tab's
+query line runs it (brain.graphtab, brain.tui_graphsearch)."""
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from brain import cli, contracts, graphsearch, graphtab, jsonld, projects
+
+SCHEMA = ("node_types: [ADR, WorkItem, Milestone, Spec, Lesson, Gadget]\n"
+          "edge_types: [decided_by, part_of, depends_on]\nstatuses: [active, todo, done, pending, open]\n")
+LAB = {
+    "work.yaml": "- {id: wi-graph-atlas, type: WorkItem, status: todo, title: The graph atlas registry}\n"
+                 "- id: wi-cockpit-band\n  type: WorkItem\n  status: todo\n  title: The cockpit's band\n"
+                 "  props: {why: 'the band shows quotas; an atlas of graphs is another item', size: S}\n"
+                 "- {id: ms-ship, type: Milestone, status: pending, title: Ship it}\n",
+    "decisions.yaml": "- id: adr-2026-01-01-zebra\n  type: ADR\n  status: active\n  title: Zebra stripes in tables\n"
+                      "  props: {context: [rows read better, 'quokka'], weight: 3, flag: true}\n",
+    "local.yaml": "- {id: gadget-1, type: Gadget, status: active, title: A gadget about atlas lines}\n",
+}
+OTHER = {"lessons.yaml": "- {id: les-maps, type: Lesson, status: open, title: Atlas lessons learned}\n"
+                         "- {id: les-other, type: Lesson, status: open, title: Something else}\n"}
+
+
+def _store(root: Path, nodes: dict) -> Path:
+    s = root / "notes" / "graph"
+    (s / "nodes").mkdir(parents=True)
+    (s / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    for name, text in nodes.items():
+        (s / "nodes" / name).write_text(text, encoding="utf-8")
+    return s
+
+
+@pytest.fixture
+def two(tmp_path, monkeypatch):
+    """Two projects, each with its store, and a project the brain only reads (no store: nothing to search)."""
+    lab, other = tmp_path / "lab", tmp_path / "other"
+    _store(lab, LAB)
+    _store(other, OTHER)
+    reg = tmp_path / "reg" / "projects.yaml"
+    reg.parent.mkdir()
+    reg.write_text(f"lab: {{root: {lab.as_posix()}}}\nother: {{root: {other.as_posix()}}}\n"
+                   "upstream: {title: read only, access: read}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    return lab, other
+
+
+def _search(capsys, *argv) -> dict:
+    capsys.readouterr()
+    assert cli.main(["graphs", "search", *argv, "--json"]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def _scope(root: Path) -> list:
+    return list(projects.load(root).values())
+
+
+# --- the index ------------------------------------------------------------------------------------------------------
+
+def test_one_index_over_two_stores_each_hit_with_its_store_project_layer_and_open_command(two, capsys):
+    lab, other = two
+    doc = _search(capsys, "atlas", "--all")
+    assert doc["v"] == 1 and doc["scope"] == "all" and doc["engine"] == "fts5" and doc["notice"] == ""
+    assert {(s["project"], s["store"], s["nodes"], s["rebuilt"]) for s in doc["stores"]} == {
+        ("lab", "notes/graph", 5, True), ("other", "notes/graph", 2, True)}
+    found = {h["id"]: h for h in doc["hits"]}
+    assert set(found) == {"wi-graph-atlas", "wi-cockpit-band", "gadget-1", "les-maps"}
+    assert found["les-maps"]["project"] == "other" and found["les-maps"]["layer"] == "lessons"
+    assert found["wi-graph-atlas"]["layer"] == "work" and found["gadget-1"]["layer"] is None   # no layer holds Gadget
+    store = (lab / "notes" / "graph").resolve().as_posix()
+    assert found["wi-graph-atlas"]["open"] == f"research_graph --store {store} item wi-graph-atlas"
+    assert graphsearch.index_path("fts5").is_file()
+    assert graphsearch.index_path("fts5").is_relative_to(Path(os.environ["BRAIN_HOME"]) / "cache")
+    one = _search(capsys, "atlas", "--project", "other")   # a project's own stores only
+    assert [h["id"] for h in one["hits"]] == ["les-maps"] and one["scope"] == "project"
+
+
+def test_a_query_is_ranked_by_bm25_the_id_and_title_before_a_props_mention(two, capsys):
+    hits = _search(capsys, "atlas", "--project", "lab")["hits"]
+    ids = [h["id"] for h in hits]
+    assert ids[0] == "wi-graph-atlas"   # in its id and its title
+    assert ids.index("gadget-1") < ids.index("wi-cockpit-band")   # its title, before a word in a prop
+    assert all(a["score"] >= b["score"] for a, b in zip(hits, hits[1:], strict=False))
+    band = next(h for h in hits if h["id"] == "wi-cockpit-band")
+    assert "[atlas]" in band["snippet"]
+    # every word must match, each a prefix; a prop's list and a nested string are searched, never a number or a flag
+    assert [h["id"] for h in _search(capsys, "graph", "regis", "--project", "lab")["hits"]] == ["wi-graph-atlas"]
+    assert [h["id"] for h in _search(capsys, "quokka", "--project", "lab")["hits"]] == ["adr-2026-01-01-zebra"]
+    assert _search(capsys, "true", "--project", "lab")["hits"] == []
+    assert [h["id"] for h in _search(capsys, "atlas", "--layer", "work", "--project", "lab")["hits"]] == [
+        "wi-graph-atlas", "wi-cockpit-band"]
+    assert [h["id"] for h in _search(capsys, "atlas", "--layer", "-", "--project", "lab")["hits"]] == ["gadget-1"]
+    assert [h["id"] for h in _search(capsys, "adr", "--project", "lab", "--limit", "1")["hits"]] == [
+        "adr-2026-01-01-zebra"]   # the type is searched too
+
+
+def test_the_index_is_rebuilt_only_for_the_store_that_changed(two, capsys, monkeypatch):
+    lab, other = two
+    _search(capsys, "atlas", "--all")
+    read = []
+    real = graphsearch.rows
+    monkeypatch.setattr(graphsearch, "rows", lambda store: read.append(store) or real(store))
+    again = _search(capsys, "atlas", "--all")
+    assert read == [] and not any(s["rebuilt"] for s in again["stores"])   # nothing changed: nothing read again
+    nodes = other / "notes" / "graph" / "nodes" / "lessons.yaml"
+    nodes.write_text(OTHER["lessons.yaml"] + "- {id: les-new, type: Lesson, status: open, title: Atlas anew}\n",
+                     encoding="utf-8")
+    after = _search(capsys, "atlas", "--all")
+    assert read == [other / "notes" / "graph"]
+    assert {s["project"]: s["rebuilt"] for s in after["stores"]} == {"lab": False, "other": True}
+    assert "les-new" in {h["id"] for h in after["hits"]}
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert con.execute("SELECT count(*) FROM nodes").fetchone() == (8,)   # the changed store's rows replaced
+    con.close()
+
+
+def test_a_store_gone_or_an_unreadable_index_is_handled(two, capsys):
+    lab, other = two
+    _search(capsys, "atlas", "--all")
+    path = graphsearch.index_path("fts5")
+    path.write_bytes(b"not a database at all")   # a broken cache: made again, never trusted
+    assert {h["id"] for h in _search(capsys, "atlas", "--all")["hits"]} >= {"les-maps", "wi-graph-atlas"}
+    import shutil
+    shutil.rmtree(other / "notes" / "graph")
+    doc = _search(capsys, "atlas", "--project", "lab")
+    con = sqlite3.connect(path)
+    assert con.execute("SELECT count(*) FROM stores").fetchone() == (1,)   # the gone store's rows dropped
+    con.close()
+    assert doc["skipped"] == []
+    gone = _search(capsys, "atlas", "--project", "other")
+    assert gone["hits"] == [] and gone["skipped"][0]["why"].startswith("no schema.yaml or no nodes/")
+
+
+def test_without_fts5_a_plain_scan_said_once(two, capsys, monkeypatch):
+    monkeypatch.setattr(graphsearch, "fts5_available", lambda: False)
+    capsys.readouterr()
+    assert cli.main(["graphs", "search", "atlas", "--all", "--json"]) == 0
+    out, err = capsys.readouterr()
+    doc = json.loads(out)
+    assert doc["engine"] == "scan" and doc["notice"] == graphsearch.NOTICE
+    assert err.count("FTS5 is missing") == 1   # once per call, not once per store or hit
+    ids = [h["id"] for h in doc["hits"]]
+    assert set(ids) == {"wi-graph-atlas", "wi-cockpit-band", "gadget-1", "les-maps"}
+    assert ids[0] == "wi-graph-atlas" and ids[-1] == "wi-cockpit-band"   # the id, then the title, then the rest
+    assert "[atlas]" in next(h for h in doc["hits"] if h["id"] == "wi-cockpit-band")["snippet"]
+    assert graphsearch.index_path("scan").is_file()   # its own file: never one an FTS5 build wrote
+    assert not graphsearch.index_path("fts5").exists()
+    assert cli.main(["graphs", "search", "atlas", "--all"]) == 0
+    out, err = capsys.readouterr()
+    assert err.count("FTS5 is missing") == 1 and "(a plain scan)" in out.splitlines()[0]
+    # a word with a LIKE wildcard is a plain character
+    assert _search(capsys, "a_las", "--all")["hits"] == []
+
+
+def test_a_sealed_store_is_never_indexed_and_a_confidential_one_needs_the_flag(two, capsys, monkeypatch):
+    lab, other = two
+    classes = {"lab": ("private", "x"), "other": ("confidential", "its project's floor")}
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: classes[project])
+    doc = _search(capsys, "atlas", "--all")
+    assert {h["project"] for h in doc["hits"]} == {"lab"}
+    assert doc["skipped"] == [{"project": "other", "store": "notes/graph", "class": "confidential",
+                               "why": "confidential: indexed on this machine, searched only with --confidential "
+                                      "(its project's floor)"}]
+    assert "les-maps" in {h["id"] for h in _search(capsys, "atlas", "--all", "--confidential")["hits"]}
+    classes["other"] = ("sealed", "the store vault")
+    sealed = _search(capsys, "atlas", "--all", "--confidential")
+    assert {h["project"] for h in sealed["hits"]} == {"lab"} and sealed["skipped"][0]["class"] == "sealed"
+    con = sqlite3.connect(graphsearch.index_path("fts5"))
+    assert con.execute("SELECT DISTINCT project FROM stores").fetchall() == [("lab",)]   # its rows dropped
+    assert con.execute("SELECT count(*) FROM nodes WHERE id = 'les-maps'").fetchone() == (0,)
+    con.close()
+
+    def broken(cfg, store, project):
+        raise jsonld.Refused("the floor cannot be read")
+    monkeypatch.setattr(jsonld, "store_class", broken)   # fails closed: no store indexed, each one said
+    closed = _search(capsys, "atlas", "--all", "--confidential")
+    assert closed["hits"] == [] and {s["class"] for s in closed["skipped"]} == {"sealed"}
+    assert "cannot be read" in closed["skipped"][0]["why"]
+
+
+# --- the command line -----------------------------------------------------------------------------------------------
+
+def test_the_command_line_takes_the_parents_flags_either_side_and_refuses_no_word(two, capsys):
+    capsys.readouterr()
+    assert cli.main(["--project", "lab", "graphs", "--json", "search", "atlas"]) == 0   # flags before the subcommand
+    assert json.loads(capsys.readouterr().out)["hits"][0]["id"] == "wi-graph-atlas"
+    assert cli.main(["graphs", "--project", "lab", "--json"]) == 0   # the list itself, --project after it
+    assert json.loads(capsys.readouterr().out)["projects"][0]["name"] == "lab"
+    with pytest.raises(SystemExit) as no_word:
+        cli.main(["graphs", "search", "--project", "lab", "--", "%%"])
+    assert "no word to search" in str(no_word.value.code)
+    with pytest.raises(SystemExit) as atlas:
+        cli.main(["graphs", "--atlas", "search", "x", "--project", "lab"])
+    assert "--atlas" in str(atlas.value.code)
+
+
+def test_the_text_groups_hits_by_layer_each_on_its_lines_with_its_open_command(two, capsys, tmp_path):
+    lab, _ = two
+    (lab / "notes" / "graph" / "nodes" / "odd.yaml").write_text(
+        "- id: wi-odd\n  type: WorkItem\n  status: todo\n  title: \"Atlas\\nwith a newline, quotes ' \\\" % $ &amp;\"\n",
+        encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["graphs", "search", "atlas", "--project", "lab"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "4 hit(s) for « atlas » in 1 store(s) (bm25)"
+    assert "work: 3" in out and "(no layer): 1" in out
+    odd = next(line for line in out if "wi-odd" in line and "WorkItem" in line)
+    assert "Atlas with a newline, quotes ' \" % $ &amp;" in odd   # one line, the text as it is
+    assert any(line.strip().startswith("research_graph --store ") for line in out)
+
+
+# --- the contract ---------------------------------------------------------------------------------------------------
+
+def test_the_json_keys_are_the_registered_contract(two, capsys, monkeypatch):
+    doc = _search(capsys, "atlas", "--all")
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: (
+        "confidential" if project == "other" else "private", "x"))
+    skipped = _search(capsys, "atlas", "--all")
+    k = graphsearch.KEYS
+    assert tuple(sorted(doc)) == tuple(sorted(k["document"]))
+    assert all(set(h) == set(k["hit"]) for h in doc["hits"]) and doc["hits"]
+    assert all(set(s) == set(k["store"]) for s in doc["stores"])
+    assert skipped["skipped"] and all(set(s) == set(k["skipped"]) for s in skipped["skipped"])
+    entry = contracts.by_id()["graphs-search"]
+    assert entry.kind == "output" and entry.version() == graphsearch.V == doc["v"] == 1
+    assert entry.surface() == {**{name: list(keys) for name, keys in k.items()}, "engines": list(graphsearch.ENGINES)}
+
+
+# --- the Graphs tab's query line ------------------------------------------------------------------------------------
+
+def test_the_tabs_query_line_reads_the_hits_for_the_cockpits_scope(two, tmp_path):
+    lab, _ = two
+    doc = graphtab.hits(tmp_path, _scope(lab), True, "atlas")
+    assert doc["v"] == 1 and {h["id"] for h in doc["hits"]} >= {"les-maps", "wi-graph-atlas"}
+    top = doc["hits"][0]
+    cells = graphtab.hit_cells(top)
+    assert len(cells) == len(graphtab.HIT_COLUMNS) and cells[4] == top["id"] and cells[2] == top["layer"]
+    assert graphtab.hit_cells({"id": "x"}) == ("-", "-", "(no layer)", "-", "x", "")   # a v 1 key missing: -
+    assert graphtab.hits_heading(doc).startswith(f"{len(doc['hits'])} hit(s) for « atlas » in 2 store(s) (bm25)")
+    assert graphtab.hit_detail(top)[-1] == top["open"]
+    with pytest.raises(ValueError):
+        graphtab.hits(tmp_path, _scope(lab), True, "  ")
+
+
+def test_n_on_the_graphs_tab_opens_the_query_line_and_its_hits_fill_a_table(two, tmp_path):
+    pytest.importorskip("textual")
+    from test_tui import _run
+    from test_tui_side import _rest
+    from textual.widgets import DataTable, Input, Static
+
+    from brain.tui_graphsearch import GraphSearchScreen
+    lab, _ = two
+
+    async def check(app, pilot, fake):
+        fake.root, fake.projs, fake.every = tmp_path, _scope(lab), True
+        await pilot.press("n")   # not on the Graphs tab: nothing
+        await pilot.pause(0.1)
+        assert not isinstance(app.screen, GraphSearchScreen)
+        await pilot.press("G")
+        await _rest(pilot, app)
+        await pilot.press("n")
+        await pilot.pause(0.1)
+        assert isinstance(app.screen, GraphSearchScreen)
+        assert app.screen.focused is app.screen.query_one("#gs-query", Input)
+        await pilot.press(*"atlas", "enter")
+        await _rest(pilot, app)
+        table = app.screen.query_one("#gs-hits", DataTable)
+        assert [str(c.label) for c in table.ordered_columns] == list(graphtab.HIT_COLUMNS)
+        ids = [str(table.get_row_at(i)[4]) for i in range(table.row_count)]
+        assert ids[0] == "wi-graph-atlas" and "les-maps" in ids
+        line = str(app.screen.query_one("#gs-line", Static).render())
+        assert "research_graph --store" in line and "wi-graph-atlas" in line
+        await pilot.press("escape")
+        await pilot.pause(0.1)
+        assert not isinstance(app.screen, GraphSearchScreen) and app.tab == "graphs"
+        await pilot.press("slash", *"lessons", "enter")   # Enter in the bar's search: the words run at once
+        await _rest(pilot, app)
+        assert isinstance(app.screen, GraphSearchScreen)
+        table = app.screen.query_one("#gs-hits", DataTable)
+        assert [str(table.get_row_at(i)[4]) for i in range(table.row_count)] == ["les-maps"]
+    _run(check)
