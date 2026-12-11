@@ -29,12 +29,13 @@ USAGE = """\
                         tree keeps them for the branch's checks), or every view put back at HEAD before git merge of
                         the default branch (then brain sync)
   brain views --write [--commit] [--no-audit] [--offline] [--force]   the one writer, after each merge, in a worktree
-                        at the default branch's tip (never a main checkout): brain sync's writes, the audit view, then
-                        brain check by the default branch's strict rules (whatever views.strict); the files it
-                        changed listed, and with --commit committed alone (pushed and merged the project's way),
-                        never when HEAD lacks origin/<default>'s tip (fetched unless --offline); another engine than
-                        config.json engine.pin writes nothing. What a run whose check failed wrote is still
-                        committed by the next run (kept in the worktree's git folder)
+                        at the default branch's tip (never a main checkout): brain sync's writes (a fixed point: the
+                        links graph and the views derived from it written again while it moves, 3 passes at most),
+                        the audit view, then brain check by the default branch's strict rules (whatever views.strict);
+                        the files it changed listed, and with --commit committed alone (pushed and merged the
+                        project's way), never when HEAD lacks origin/<default>'s tip (fetched unless --offline);
+                        another engine than config.json engine.pin writes nothing. What a run whose check failed
+                        wrote is still committed by the next run (kept in the worktree's git folder)
   brain views --pr [--no-merge] [--no-audit] [--force] [--json]   the merger's step once its merges are done, from
                         any checkout of the repo: a worktree of its own at origin/<default>'s tip, --write --commit
                         there, the commit pushed on chore/views-<date>-<tip>, its PR opened and merged at that head
