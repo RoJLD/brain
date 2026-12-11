@@ -42,15 +42,21 @@ def _ack(i: str, at: datetime) -> dict:
 # --- the convention ---
 
 @pytest.mark.parametrize("text, asked, acked", [
-    ("id: m-s3m-2215 (reply ack m-s3m-2215)", ["m-s3m-2215"], []),        # a request that quotes its own ack
-    ("ack m-s3m-2215, starting", [], ["m-s3m-2215"]),
+    ("id: m-coord-2215 (reply ack m-coord-2215)", ["m-coord-2215"], []),  # a request that quotes its own ack
+    ("ack m-coord-2215, starting", [], ["m-coord-2215"]),
     ("Acks m-a-1, m-b-2 and m-c-3; ACKED: m-d-4", [], ["m-a-1", "m-b-2", "m-c-3", "m-d-4"]),
-    ("msg M-Lot1-0100 then ack m-lot1-0099", ["m-lot1-0100"], ["m-lot1-0099"]),   # lower case, both sides
+    ("msg M-Lot1-0100. Then: ack m-lot1-0099", ["m-lot1-0100"], ["m-lot1-0099"]),   # lower case, both sides
+    ("From lot 2: acks m-a-1.\n- ack m-b-2\n> ack m-c-3", [], ["m-a-1", "m-b-2", "m-c-3"]),   # clause, list, quote
     ("wi-brain-msg-ack-watch, msg-id and m-abc carry no id", [], []),     # no m- token, or one without a digit
-    ("m-s3m-2215 named alone, nothing asked", [], []),                   # an id without its keyword
+    ("m-coord-2215 named alone, nothing asked", [], []),                 # an id without its keyword
     ("ack m-" + "a" * 50 + "1", [], []),                                  # past 48 characters
-    ("id: m-x-1, ack m-x-1", ["m-x-1"], []),                              # asked and acked: asked only
     ("acknowledge m-x-1", [], []),                                        # only ack, acks, acked
+    # a relay, a reminder, a denial: the keyword inside a clause acks nothing (review round 1)
+    ("Coordinator wants it: reply ack m-coord-1", [], []),
+    ("Still waiting: please ack m-coord-5", [], []),
+    ("no ack m-a-1 yet; I have not acked m-a-1, waiting for ack m-a-1", [], []),
+    # a reply that quotes « your id: m-x » next to its ack acks it and asks nothing (review round 1)
+    ("ack m-coord-1 (your id: m-coord-1), starting", [], ["m-coord-1"]),
 ])
 def test_the_convention(text, asked, acked):
     assert acks.requests(text) == asked
@@ -100,7 +106,7 @@ def test_the_post_tool_use_hook_writes_a_sent_line_never_the_text(brain_home, mo
 
 def test_a_send_with_no_id_is_recorded_and_another_tool_or_no_recipient_is_not(brain_home):
     p = _payload("delivered")
-    p["tool_input"]["message"] = "a plain note, ack m-lot2-0001"
+    p["tool_input"]["message"] = "ack m-lot2-0001. A plain note"
     for payload in (p, {**p, "tool_name": "Bash"}, {**p, "tool_input": {"message": "no recipient"}}):
         capture.main(["post-tool-use"], stdin=io.StringIO(json.dumps(payload)))
     [line] = _ledger(brain_home)
@@ -147,6 +153,37 @@ def test_an_id_surfaces_past_the_delay_and_an_ack_clears_it():
     assert acks.text(row) == "m-a-1 to local_x (queued, 31 min): unacked"
     assert acks.unacked(lines + [_ack("m-a-1", T0 + timedelta(minutes=40))], now=T0 + timedelta(hours=2),
                         delay=30, done={}) == []
+
+
+def test_an_ack_counts_from_the_recipient_only_when_both_are_app_ids():
+    """A reminder relayed by a third session (review round 1) clears nothing; over a bridge or to a name nothing can
+    be matched, so any ack counts."""
+    later = T0 + timedelta(hours=1)
+    third = {**_ack("m-a-1", T0 + timedelta(minutes=5)), "from": "local_y"}
+    assert [r["id"] for r in acks.unacked([{**_sent("m-a-1", T0), "to": "local_x"}, third], now=later, delay=30,
+                                          done={})] == ["m-a-1"]
+    for to in ("bridge:session_demo", "coordinator-demo"):
+        assert acks.unacked([{**_sent("m-a-1", T0), "to": to}, third], now=later, delay=30, done={}) == []
+    assert acks.from_recipient("local_x", "local_x") and not acks.from_recipient("local_x", "local_y")
+    assert acks.from_recipient("local_x", "bridge:session_demo") and acks.from_recipient("name", "local_y")
+
+
+def test_an_unreadable_ledger_file_is_logged_not_silent(brain_home):
+    (brain_home / "ledger" / "acks-2026-12.jsonl").mkdir(parents=True)   # a folder where a file should be
+    (brain_home / "ledger" / "queue-2026-12.jsonl").mkdir()
+    assert acks.read() == [] and acks.done_stamps() == {}
+    log = (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
+    assert "acks read" in log and "acks done stamps" in log
+
+
+@pytest.mark.parametrize("rec", [
+    {"type": "user", "message": "a string", "isMeta": True},
+    {"type": "user", "isMeta": True, "message": {"content": [{"type": "text", "text": None}]}},
+    {"type": "user", "origin": {"kind": "peer", "members": "not a list", "body": 3}},
+    {"type": "assistant", "message": {"content": "ack m-a-1"}},
+])
+def test_a_malformed_record_yields_nothing(rec):
+    assert acks.ack_lines(rec) == []
 
 
 def test_a_send_not_delivered_surfaces_at_once():

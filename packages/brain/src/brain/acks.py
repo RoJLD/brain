@@ -2,12 +2,15 @@
 sessions send each other through the app (SendMessage) are confirmed delivered at best, never read; a message that
 needs to be read carries an id and asks for an ack, and the Brain watches the ids that got none.
 
-**The convention.** A message that needs an ack carries ``id: m-<sender>-<n>`` (``m-s3m-2215``: a token that starts
+**The convention.** A message that needs an ack carries ``id: m-<sender>-<n>`` (``m-coord-2215``: a token that starts
 ``m-``, holds a digit, at most 48 characters; ``id``, ``id:``, ``msg`` and ``msg:`` before it mark the request) and
-asks for « ack m-s3m-2215 ». Its reader answers ``ack m-s3m-2215`` (``ack``, ``acks``, ``acked``, ``ack:``; several
-ids after one ``ack``, separated by commas or « and ») in its next message to the sender, before the work it asks for.
-Nothing else is read: an id named without its keyword is neither a request nor an ack, and an id a message both asks
-and acks is its request only (a message that relays « reply ack m-... » acks nothing).
+asks to « reply ack m-coord-2215 ». Its reader opens its next message to the sender with ``ack m-coord-2215`` (``ack``,
+``acks``, ``acked``, ``ack:``; several ids after one ``ack``, separated by commas or « and »), before the work it asks
+for. An ack opens a line or a clause (after ``.``, ``;``, ``:``, ``!`` or ``?``): « reply ack m-x », « please ack
+m-x », « no ack m-x yet » are no acks. An id named without its keyword is neither a request nor an ack; an id a message
+both acks and names after ``id`` is acked, not asked. An ``ack-in`` line clears an id only when it comes from the
+session the id was sent to, where both are the app's ``local_`` ids (a reminder relayed by a third session clears
+nothing); a bridge's or a name's recipient cannot be matched, so any ack counts for it.
 
 **The ledger**, ``<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`` (``schemas/ack.schema.json``, ``v`` 1), metadata only,
 never a message's text:
@@ -55,8 +58,9 @@ _ID = r"m-[a-z0-9]+(?:[-.][a-z0-9]+){0,5}"
 _EDGE_L, _EDGE_R = r"(?<![\w-])", r"(?![\w-])"
 ID_RE = re.compile(_EDGE_L + "(" + _ID + ")" + _EDGE_R, re.I)
 _REQUEST_RE = re.compile(_EDGE_L + r"(?:id|msg)\s*[:=#]?\s*(" + _ID + ")" + _EDGE_R, re.I)
-_ACK_RE = re.compile(_EDGE_L + r"ack(?:s|ed)?\s*:?\s*(" + _ID + r"(?:\s*(?:,|;|&|\band\b)\s*" + _ID + r")*)" + _EDGE_R,
-                     re.I)
+# an ack opens a line or a clause (after . ; : ! ?), a list marker allowed: never « reply ack », « no ack », « for ack »
+_ACK_RE = re.compile(r"(?:^|(?<=[.;:!?]))[ \t]*(?:[-*>][ \t]+)?ack(?:s|ed)?[ \t]*:?[ \t]*(" + _ID
+                     + r"(?:[ \t]*(?:,|&|\band\b)[ \t]*" + _ID + r")*)" + _EDGE_R, re.I | re.M)
 _DELIVERY_RE = re.compile(r"\(delivery:\s*([a-z_]+)\s*;\s*message_id:\s*([0-9A-Za-z-]{1,64})\)")
 PEER_HEAD = "Another Claude session sent a message"   # how the app opens a message from a session (Claude Code 2.1)
 _PEER_RE = re.compile(r'<cross-session-message\b[^>]*?\bfrom="([^"]{1,200})"[^>]*>(.*?)</cross-session-message>', re.S)
@@ -73,18 +77,21 @@ def _uniq(ids) -> list[str]:
     return list(dict.fromkeys(i for i in ids if i))[:MAX_IDS]
 
 
-def requests(text: str) -> list[str]:
-    """The ids ``text`` asks acks for (``id: m-...``), in order, once each."""
-    return _uniq(_valid(m.group(1)) for m in _REQUEST_RE.finditer(text or ""))
-
-
 def acks_in(text: str) -> list[str]:
-    """The ids ``text`` acks (``ack m-..., m-...``), minus those it asks acks for itself."""
-    asked = set(requests(text))
+    """The ids ``text`` acks: ``ack m-..., m-...`` where the keyword opens a line or a clause (after ``.``, ``;``,
+    ``:``, ``!`` or ``?``; a list marker allowed), never in the middle of one: « reply ack m-x », « please ack m-x »,
+    « no ack m-x yet » or « waiting for ack m-x » relay or deny an ack, they are none."""
     out = []
     for m in _ACK_RE.finditer(text or ""):
         out += [_valid(t) for t in ID_RE.findall(m.group(1))]
-    return [i for i in _uniq(out) if i not in asked]
+    return _uniq(out)
+
+
+def requests(text: str) -> list[str]:
+    """The ids ``text`` asks acks for (``id: m-...``), in order, once each, minus those it acks: a reply that quotes
+    « your id: m-x » next to its ack acks m-x and asks nothing."""
+    acked = set(acks_in(text))
+    return [i for i in _uniq(_valid(m.group(1)) for m in _REQUEST_RE.finditer(text or "")) if i not in acked]
 
 
 # --- the hooks' side ---
@@ -147,9 +154,11 @@ def peer_messages(rec: dict) -> list[tuple[str, str]]:
         found = [(frm, b) for b in bodies if isinstance(b, str)]
         if found:
             return found
-    content = (rec.get("message") or {}).get("content")
+    message = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+    content = message.get("content")
     if isinstance(content, list):
-        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        content = "\n".join(b["text"] for b in content
+                            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
     if not isinstance(content, str) or "<cross-session-message" not in content:
         return []
     if not rec.get("isMeta") and not content.lstrip().startswith(PEER_HEAD):
@@ -194,6 +203,11 @@ def write(lines: list[dict]) -> None:
         timing.append_lines(ledger_dir() / f"{LEDGER}-{month}.jsonl", recs)
 
 
+def _log(event: str, exc: BaseException) -> None:
+    from .capture import _log_error   # ledger/errors.log; imported late (capture imports this module)
+    _log_error(event, exc)
+
+
 def _key(r: dict) -> tuple:
     return r.get("kind"), r.get("from"), r.get("at"), tuple(r.get("ids") or ())
 
@@ -206,7 +220,8 @@ def read(months: int = 2, folder: Path | None = None) -> list[dict]:
     for f in sorted(folder.glob(f"{LEDGER}-*.jsonl"))[-months:]:
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:   # its ids are not seen: said in the errors log, never silent
+            _log("acks read", exc)
             continue
         for raw in text.splitlines():
             try:
@@ -247,7 +262,8 @@ def done_stamps(folder: Path | None = None) -> dict[str, str]:
     for f in sorted((folder or ledger_dir()).glob("queue-*.jsonl"))[-2:]:
         try:
             raw_text = f.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            _log("acks done stamps", exc)
             continue
         for raw in raw_text.splitlines():
             if DONE_PREFIX not in raw:
@@ -262,11 +278,19 @@ def done_stamps(folder: Path | None = None) -> dict[str, str]:
     return out
 
 
+def from_recipient(to: str, frm: str) -> bool:
+    """Whether an ack from ``frm`` answers a message sent to ``to``: the same app id when both are the app's
+    (``local_...``); any sender when either is not (a bridge's id, a name: nothing to match them by)."""
+    if to.startswith("local_") and frm.startswith("local_"):
+        return to == frm
+    return True
+
+
 def unacked(lines: list[dict] | None = None, *, now: datetime | None = None, delay: int | None = None,
             days: int = DAYS, done: dict[str, str] | None = None, session: str = "") -> list[dict]:
     """The ids sent and not acked: [{id, to, at, delivery, why (unacked or not delivered), minutes, session, host_id,
     cwd}], the oldest first. An id counts from its last ``sent`` line within ``days``: acked by an ``ack-in`` line
-    at or after it; cleared by a ``brain queue done ack-<id>`` stamp at or after it (``done``: ref -> time, default
+    at or after it from its recipient (:func:`from_recipient`); cleared by a ``brain queue done ack-<id>`` stamp at or after it (``done``: ref -> time, default
     :func:`done_stamps`); ``session``: only the ids that transcript id sent."""
     now = now or datetime.now(timezone.utc)
     delay = minutes() if delay is None else delay
@@ -274,7 +298,7 @@ def unacked(lines: list[dict] | None = None, *, now: datetime | None = None, del
     done = done_stamps() if done is None else done
     since = now - timedelta(days=days)
     last: dict[str, dict] = {}
-    acked: dict[str, str] = {}
+    acked: dict[str, list[tuple[str, str]]] = {}
     for r in lines:
         for i in r.get("ids") or []:
             if not isinstance(i, str):
@@ -282,14 +306,15 @@ def unacked(lines: list[dict] | None = None, *, now: datetime | None = None, del
             if r.get("kind") == "sent":
                 last[i] = r
             elif r.get("kind") == "ack-in":
-                acked[i] = max(acked.get(i, ""), str(r.get("at") or ""))
+                acked.setdefault(i, []).append((str(r.get("at") or ""), str(r.get("from") or "")))
     out = []
     for i, r in last.items():
         at = _ts(r.get("at") or "")
         if at is None or at < since or (session and r.get("session") != session):
             continue
         sent_at = str(r.get("at"))
-        if acked.get(i, "") >= sent_at or done.get(DONE_PREFIX + i, "") >= sent_at:
+        if any(at_ >= sent_at and from_recipient(r.get("to") or "", frm) for at_, frm in acked.get(i, ())) \
+                or done.get(DONE_PREFIX + i, "") >= sent_at:
             continue
         age = int((now - at).total_seconds() // 60)
         state = r.get("delivery") or "unknown"
@@ -305,5 +330,5 @@ def unacked(lines: list[dict] | None = None, *, now: datetime | None = None, del
 
 
 def text(row: dict) -> str:
-    """'m-s3m-2215 to local_x... (queued, 45 min): unacked'."""
+    """'m-coord-2215 to local_x... (queued, 45 min): unacked'."""
     return f"{row['id']} to {row['to']} ({row['delivery']}, {row['minutes']} min): {row['why']}"

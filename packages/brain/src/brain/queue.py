@@ -1271,7 +1271,9 @@ def done(root: Path, ref: str, *, at: str, note: str = "", by: str = "") -> str:
         if note:
             row["note"] = note
         timing.append(d / f"queue-{at[:7]}.jsonl", row)
-        return f"{ref}: done, stamped in {d.as_posix()}/queue-{at[:7]}.jsonl (back in the queue if denied again)"
+        again = "sent again" if ref.startswith(acks.DONE_PREFIX) else "asked again" if ref.startswith("ask-") \
+            else "denied again"
+        return f"{ref}: done, stamped in {d.as_posix()}/queue-{at[:7]}.jsonl (back in the queue if {again})"
     if ":" in ref and not ref.startswith("ddr-"):
         nid, _, prop = ref.partition(":")
         raise QueueError(f"{ref} is the prop {prop} of {nid}: the model in charge clears it by a PR once done "
