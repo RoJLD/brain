@@ -115,6 +115,20 @@ def test_every_brain_line_of_the_docs_parses_alike_through_its_command_alone(ful
     assert parsed >= 300, parsed
 
 
+def test_a_command_runs_with_the_yaml_memo_on_disk_in_its_home(monkeypatch):
+    """wi-brain-perf-budgets: the command's run reads the store files through <BRAIN_HOME>/cache/yaml; the block
+    closed with it."""
+    from research_graph import yamlio
+    if not hasattr(yamlio, "disk_cache"):
+        pytest.skip("a research_graph older than this engine (the pinned one): no disk cache")
+    from brain import paths
+    monkeypatch.delenv(yamlio.CACHE_ENV, raising=False)
+    seen = []
+    monkeypatch.setattr(cli, "_dispatch", lambda args: seen.append(yamlio._disk_folder()) or 0)
+    assert cli.main(["items"]) == 0
+    assert seen == [str(paths.brain_home() / "cache" / "yaml")] and yamlio._disk_folder() is None
+
+
 def test_the_facade_names_resolve_when_reached():
     from brain import features, graph, links
     from brain.commands import _stores

@@ -73,13 +73,14 @@ def load(path: str | os.PathLike):
             return _unpickle(hit[4])
     folder = _disk_folder() if _on() else None
     if folder is not None:
-        entry = _disk_read(folder, p, key, st, text)
-        if entry is not None:
+        found = _disk_read(folder, p, key, st, text)
+        if found is not None:
+            entry, data = found
             if len(_memo) >= MAX_ENTRIES:
                 _memo.pop(next(iter(_memo)))
             _memo[key] = entry
             disk_stats["hits"] += 1
-            return _unpickle(entry[4])
+            return data
     stats["misses"] += 1
     read_at = time.time_ns()
     if text is None:
@@ -148,9 +149,9 @@ def _unpickle(blob: bytes):
 
 
 def _disk_read(folder: str, p: str, key: str, st: os.stat_result, text: str | None):
-    """The memo entry of the file ``p`` (memo key ``key``) from ``folder`` when it was made from this (size,
-    mtime_ns), the racy case checked against the text's digest as in memory; None for any other entry or any
-    error."""
+    """(the memo entry, its data) of the file ``p`` (memo key ``key``) from ``folder`` when it was made from this
+    (size, mtime_ns), the racy case checked against the text's digest as in memory; None for any other entry or any
+    error, a class the unpickler refuses included."""
     try:
         with open(_entry_path(folder, key), "rb") as fh:
             version, path, size, mtime_ns, read_at, digest, blob = _Unpickler(fh).load()
@@ -161,7 +162,7 @@ def _disk_read(folder: str, p: str, key: str, st: os.stat_result, text: str | No
                 text = Path(p).read_text(encoding="utf-8")
             if hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest() != digest:
                 return None
-        return size, mtime_ns, read_at, digest, blob
+        return (size, mtime_ns, read_at, digest, blob), _unpickle(blob)
     except Exception:  # noqa: BLE001 - a missing, old, torn or foreign entry is a miss
         return None
 
