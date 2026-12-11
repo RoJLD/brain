@@ -698,17 +698,45 @@ def _message_place(root: str, h: dict, place) -> str:
     return named or (place(root) if root else "")
 
 
-def _message_entry(h: dict, g: Graph, today: date) -> dict:
+def _message_cfg() -> dict | None:
+    """The config the owner's guard reads the owner's names from (brain.msgguard.speaks_as_owner); config.load
+    reports what it cannot read and never raises: the guard then runs on its own words."""
+    return config.load().data
+
+
+def _message_thread(h: dict) -> str:
+    """The thread a cached message names: the one the cache holds (brain.msg.Board.thread_of), else, in a cache an
+    older engine wrote, its ``thread``, else its ``item``, else its subject's slug."""
+    from . import msg
+    subject = str(h.get("subject") or "")
+    return str(h.get("thread") or h.get("item") or (msg.slug(subject) if subject else ""))
+
+
+def _message_headers(h: dict, cfg_data: dict | None) -> tuple[str, str, list[str]]:
+    """(the subject as a cached message's entry shows it, the item it may attach, the detail's words on its thread,
+    its item and what is held back): its headers screened like a body (brain.msgguard.screen_headers:
+    the secret scan and the owner's guard), one held back said so, never shown."""
+    from . import msgguard
+    raw = str(h.get("subject") or "")   # screened as written, collapsed only to be shown
+    shown, held = msgguard.screen_headers({"subject": raw, "thread": _message_thread(h),
+                                           "item": str(h.get("item") or "")}, cfg_data,
+                                          [str(h["thread_from"])] if h.get("thread_from") else [])
+    subject = " ".join((shown["subject"] or "").split()) or ("(subject held back)" if raw.strip() else "(no subject)")
+    words = [f"thread {shown['thread']}" if shown["thread"] else "", f"item {shown['item']}" if shown["item"] else "",
+             *(held[k] for k in msgguard.SCREENED if k in held)]
+    return subject, shown["item"] or "", words
+
+
+def _message_entry(h: dict, g: Graph, today: date, cfg_data: dict | None = None) -> dict:
     """A message to the owner's entry: a decision to read (an action when its subject falls in an OWNER_ONLY
-    category), what it holds up the item it names; its body never: brain msg read opens it."""
+    category), what it holds up the item it names, the thread it belongs to; its body never: brain msg read opens it.
+    Its subject, thread, item and project are screened (:func:`_message_headers`): one held back is said so."""
     frm = h.get("from") if isinstance(h.get("from"), dict) else {}
-    subject = " ".join(str(h.get("subject") or "").split()) or "(no subject)"
-    category = owner_only(subject)
+    subject, item, words = _message_headers(h, cfg_data)
+    category = owner_only(" ".join(str(h.get("subject") or "").split()))
     signed = h.get("signature") in (None, "verified")
-    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {frm.get('seat') or '?'}",
-                                   f"item {h['item']}" if h.get("item") else "",
+    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {frm.get('seat') or '?'}", *words,
                                    "" if signed else "its signature not verified here: its body is held back") if x)
-    item = str(h.get("item") or "")
     return _entry("action" if category else "decision", "message", MSG_PREFIX + h["id"],
                   f"« {subject} » from {frm.get('seat') or '?'}", since=str(h.get("at") or ""), today=today, g=g,
                   attached=[item] if item in g.nodes else [], detail=detail, category=category,
@@ -975,9 +1003,10 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
                       if place(x["cwds"][0] if x["cwds"] else "") == project.name)
     if kinds:   # the messages to the owner (wi-brain-msg-owner-queue), from the inbox cache
         place = placer or Placer([project])
+        cfg_data = _message_cfg()
         for root, h in owner_messages():
             if _message_place(root, h, place) == project.name:
-                e = _message_entry(h, g, today)
+                e = _message_entry(h, g, today, cfg_data)
                 if e["kind"] in kinds:
                     entries.append(e)
     fc = forecast.load_latest(project.name) if fc is None else fc
@@ -1048,7 +1077,8 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
              if not place(a.get("cwd") or "")]
     if only is None:   # a message no registered project takes: listed outside, never lost
         names = {p.name for p in targets}
-        rest += [_message_entry(h, Graph(), today) for root, h in owner_messages()
+        cfg_data = _message_cfg()
+        rest += [_message_entry(h, Graph(), today, cfg_data) for root, h in owner_messages()
                  if _message_place(root, h, place) not in names]
     rest = rank([e for e in rest if e["kind"] in kinds], Graph(), {}, today, order_stamps())
     for e in rest:

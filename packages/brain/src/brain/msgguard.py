@@ -1,0 +1,120 @@
+"""The owner's guard and the screen of brain.msg (wi-brain-agent-threads, wi-brain-msg-header-screen; threat T30).
+
+**The owner's guard** (:func:`speaks_as_owner`): a text that puts an approval in the owner's mouth (``<owner>
+approved``, ``<owner> a dit go``), claims it (``approved by the owner``, ``validé par <owner>``), speaks on their behalf
+(``on behalf of``, ``au nom de``) or writes a line in their name (``<owner>: ...``). brain.msg refuses such a message
+before its seal (brain.msg.refuse_text) and holds it back at read.
+
+**The screen** (:func:`screen_text`): the secret scan (brain.secretscan) and the owner's guard, run at read on what a
+reader shows as text, since a line may come from a writer other than this engine: the body when it is opened
+(brain.msg.screen), and the headers a reader shows without opening it (:func:`screen_headers`: the subject, the
+thread and the item, in the SessionStart notice, ``brain msg inbox``, ``list``, ``read``, ``thread`` and ``brain
+queue``). A header held back is said so, never printed. Standard library only.
+"""
+
+from __future__ import annotations
+
+import re
+
+from . import secretscan
+
+# the approval verbs a message may not put in the owner's mouth (English and French)
+_APPROVE = (r"(?:approves?|approved|has\s+approved|agrees?|agreed|signed\s+off|said\s+(?:yes|go)|says\s+(?:yes|go)|"
+            r"authori[sz]e[sd]?|validated?|valide|a\s+valid[ée]|approuve|a\s+approuv[ée]|est\s+d'accord|"
+            r"a\s+dit\s+(?:oui|go)|dit\s+(?:oui|go)|autorise|a\s+autoris[ée]|(?:a\s+)?donn[ée]\s+son\s+(?:go|accord))")
+_BY = (r"(?:approved|validated|authori[sz]ed|signed\s+off|approuv[ée]e?s?|valid[ée]e?s?|autoris[ée]e?s?)\s+"
+       r"(?:by|par)")
+_FOR = r"(?:on\s+behalf\s+of|in\s+the\s+name\s+of|au\s+nom\s+de|pour\s+le\s+compte\s+de|de\s+la\s+part\s+de)"
+
+OWNER_WORDS = ("the owner", "owner", "le propriétaire", "la propriétaire")
+
+
+def _person_names(cfg_data: dict | None) -> list[str]:
+    """The owner's own names (config.json identity owner and display_name), two characters at least."""
+    ident = (cfg_data or {}).get("identity") if isinstance(cfg_data, dict) else None
+    out = []
+    if isinstance(ident, dict):
+        for k in ("owner", "display_name"):
+            v = ident.get(k)
+            if isinstance(v, str) and len(v.strip()) >= 2:
+                out.append(v.strip())
+    return out
+
+
+def _owner_names(cfg_data: dict | None) -> list[str]:
+    return [*OWNER_WORDS, *_person_names(cfg_data)]
+
+
+def _alternation(names: list[str]) -> str:
+    return "|".join(re.escape(n) for n in sorted(set(names), key=len, reverse=True))
+
+
+def speaks_as_owner(text: str, cfg_data: dict | None = None) -> str:
+    """Why ``text`` speaks as the owner or claims their approval ('' when it does not). A line that starts with the
+    owner's own name and a colon is their voice; one that starts with the word ``owner:`` is a field (YAML)."""
+    names = _alternation(_owner_names(cfg_data))
+    person = _alternation(_person_names(cfg_data))
+    checks = [(rf"(?<![\w-])(?:{names})\s+{_APPROVE}(?![\w-])", "puts an approval in the owner's mouth"),
+              (rf"(?<![\w-]){_BY}\s+(?:{names})(?![\w-])", "claims the owner's approval"),
+              (rf"(?<![\w-]){_FOR}\s+(?:{names})(?![\w-])", "speaks on the owner's behalf")]
+    if person:
+        checks.append((rf"(?m)^\s*(?:{person})\s*:\s*\S", "speaks as the owner (a line in their name)"))
+    for rx, why in checks:
+        if re.search(rx, text or "", re.IGNORECASE):
+            return why
+    return ""
+
+
+SCREENED = ("subject", "thread", "item", "project")   # the clear headers a reader shows (wi-brain-msg-header-screen)
+SLUG_FIELDS = ("thread", "item", "project")   # slug-shaped: the owner's guard reads their separators as spaces
+
+
+def owner_why(text: str, cfg_data: dict | None = None, slug_form: bool = False) -> str:
+    """:func:`speaks_as_owner` on ``text`` as written and, for a slug-shaped value (``slug_form``: a thread, an item,
+    a project), again with its separators read as spaces (``ada-approved-the-merge`` speaks like ``Ada approved the
+    merge``). Free text (a subject, a body) is read as written only: its ``.`` ends a sentence and joins nothing
+    (``I asked the owner. Agreed on the plan`` claims no approval). The write (brain.msg.build) and the read
+    (:func:`screen_text`) check the same form, so a message the write accepts is never held back at read."""
+    text = str(text or "")
+    for t in (text, re.sub(r"[-_.]+", " ", text)) if slug_form else (text,):
+        why = speaks_as_owner(t, cfg_data)
+        if why:
+            return why
+    return ""
+
+
+def screen_text(text: str, cfg_data: dict | None = None, slug_form: bool = False) -> str:
+    """Why ``text`` (a header or a body, as written: never collapsed first) may not be shown, '' when it may: the
+    guards of the write, the secret scan and the owner's guard (:func:`owner_why`, ``slug_form`` for a slug-shaped
+    value), run again at read, since a line may come from a writer other than this engine."""
+    text = str(text or "")
+    hits = secretscan.scan_lines(text)
+    if hits:
+        return f"matches a secret pattern ({hits[0][1]})"
+    why = owner_why(text, cfg_data, slug_form)
+    return f"{why}, and a message never carries the owner's approval" if why else ""
+
+
+def screen_headers(values: dict, cfg_data: dict | None = None, origins=()) -> tuple[dict, dict[str, str]]:
+    """(``values`` with each header of :data:`SCREENED` that may not be shown set to None, why each is held back):
+    the screen a body gets when it is opened, run on the headers every reader shows without opening it (the
+    SessionStart notice, ``brain msg inbox`` and ``list``, ``read`` and ``thread``, ``brain queue``), each as written,
+    and on the headers a message is sent with (brain.msg.build). A thread that is the slug of a subject, its own or
+    one of ``origins`` (the subjects of the messages its thread is read through: brain.msg.Board.chain), takes that
+    subject's verdict, since a slug joins the subject's sentences: held back with a subject held back, shown with one
+    shown; any other thread, an item or a project is screened as a slug (:data:`SLUG_FIELDS`)."""
+    from .msg import slug
+    out, held = dict(values), {}
+    for k in SCREENED:
+        v = str(values.get(k) or "")
+        if not v:
+            continue
+        subjects = (values.get("subject"), *origins) if k == "thread" else ()
+        sources = [str(s) for s in subjects if s and v == slug(str(s))]
+        if any(screen_text(s, cfg_data) for s in sources):
+            out[k], held[k] = None, "its thread is the slug of a subject held back"
+            continue
+        why = screen_text(v, cfg_data, slug_form=k in SLUG_FIELDS and not sources)
+        if why:
+            out[k], held[k] = None, f"its {k} {why}: held back"
+    return out, held

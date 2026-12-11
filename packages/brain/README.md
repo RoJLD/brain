@@ -1306,8 +1306,9 @@ a session while it waits so (docs/guards.md, « The archive gate »).
 A message addressed to the owner (`brain msg send --to owner`, [docs/messages.md](docs/messages.md)) and not handled
 is an entry too, `msg-<the message's id>`, a decision (an action when its subject falls in an owner-only category),
 read from the inbox cache (`<BRAIN_HOME>/stream/inbox.json`: headers only, no git), in the project its `project`
-header names, else its brain's, else outside, holding up the item it names; the cockpit's queue panel shows it the
-same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
+header names, else its brain's, else outside, holding up the item it names, its thread named; its subject, thread
+and item are screened like a body (the secret scan and the owner's guard): one held back is said so, never shown
+(wi-brain-msg-header-screen); the cockpit's queue panel shows it the same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
 (wi-brain-msg-owner-queue).
 
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
@@ -2265,10 +2266,12 @@ terminal, apart from the vault's device key) and the vault's recovery key; every
 signing key (an SSH signature, namespace `brain-msg`, made in memory by `brain.ed25519`) and verified at read against the key declared for the
 branch's machine, an unsigned or badly signed line refused. Before the seal, the secret scan and the
 owner's guard (a message that speaks as the owner or claims their approval is refused); at read, a line on one
-machine's branch that names another machine's seat is refused, and every message is framed as data, never an
-instruction nor the owner's approval. Threads, states (the latest status line wins) and the inbox are views computed at
+machine's branch that names another machine's seat is refused, the same two guards screen the body when it is
+opened and the subject, thread, item and project wherever they are shown (the SessionStart notice, `brain msg inbox`, `list`,
+`read`, `thread`, `brain queue`), and every message is framed as data, never an instruction nor the owner's
+approval. Threads, states (the latest status line wins) and the inbox are views computed at
 read. The SessionStart hook says in one line what waits for the session (from `<BRAIN_HOME>/stream/inbox.json`, headers
-only) and starts a detached fetch when the last one is older than `coordination.stream.fetch_minutes`: a coordinator on
+only, the lines whose signature is verified) and starts a detached fetch when the last one is older than `coordination.stream.fetch_minutes`: a coordinator on
 another machine or account sees what is addressed to it without a copy and paste.
 
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,

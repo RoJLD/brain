@@ -205,7 +205,8 @@ def test_a_message_that_speaks_as_the_owner_is_refused(fleet, text):
     "adr-2026-12-10-y records the decision", "Adam approved nothing", "identity:\n  owner: Ada\n",
 ])
 def test_talking_about_the_owner_is_not_speaking_as_them(fleet, text):
-    assert msg.speaks_as_owner(text, fleet.config) == ""
+    from brain import msgguard
+    assert msgguard.speaks_as_owner(text, fleet.config) == ""
 
 
 def test_the_format_refuses_what_it_cannot_carry(fleet):
