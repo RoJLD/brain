@@ -1,0 +1,10 @@
+{
+ "boundary": [
+  "--check",
+  "--json",
+  "--project",
+  "--readiness",
+  "--side",
+  "--staged"
+ ]
+}

@@ -1,0 +1,11 @@
+{
+ "": [
+  "--decisions",
+  "--foreign-store",
+  "--no-decisions",
+  "--overlay",
+  "--repo-root",
+  "--store",
+  "--views"
+ ]
+}

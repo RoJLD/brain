@@ -1,0 +1,138 @@
+{
+ "kind": "output",
+ "schema": "",
+ "surface": {
+  "document": [
+   "atlas",
+   "relations"
+  ],
+  "edge_type": [
+   "count",
+   "shape",
+   "bipartite",
+   "acyclic",
+   "depth",
+   "from",
+   "to"
+  ],
+  "entry": [
+   "id",
+   "project",
+   "name",
+   "kind",
+   "typology",
+   "role",
+   "speciality",
+   "family",
+   "criticality",
+   "backend",
+   "tool",
+   "browsable",
+   "viewer_url",
+   "source",
+   "freshness",
+   "writer",
+   "readers",
+   "regenerate",
+   "nodes",
+   "edges",
+   "layers",
+   "topology"
+  ],
+  "freshness": [
+   "state",
+   "reason",
+   "commit",
+   "day"
+  ],
+  "kinds": [
+   "store",
+   "overlay",
+   "code-index",
+   "docgraph"
+  ],
+  "layer": [
+   "id",
+   "name",
+   "catalogue",
+   "typology",
+   "role",
+   "speciality",
+   "mode",
+   "nodes",
+   "edges",
+   "freshness"
+  ],
+  "prefix": "graph:",
+  "project": [
+   "graphs"
+  ],
+  "relation": [
+   "type",
+   "from",
+   "to",
+   "via",
+   "count"
+  ],
+  "relations": [
+   "derives",
+   "imports",
+   "exports",
+   "projects",
+   "joins",
+   "realises"
+  ],
+  "roles": [
+   "source",
+   "generated",
+   "view",
+   "import",
+   "analysis",
+   "export",
+   "other"
+  ],
+  "shapes": [
+   "chain",
+   "forest",
+   "dag",
+   "general",
+   "lattice"
+  ],
+  "specialities": [
+   "development",
+   "decisions",
+   "operations",
+   "research",
+   "knowledge",
+   "other"
+  ],
+  "states": [
+   "current",
+   "stale",
+   "missing",
+   "unreadable",
+   "unknown"
+  ],
+  "topology": [
+   "edge_types",
+   "components",
+   "largest_component",
+   "isolated",
+   "dangling"
+  ],
+  "typologies": [
+   "property-multigraph",
+   "link-graph",
+   "code-property-graph",
+   "graph-of-graphs",
+   "architecture",
+   "bipartite-registry",
+   "neural",
+   "rdf",
+   "simulation",
+   "other"
+  ]
+ },
+ "v": 1,
+ "where": "brain graphs --atlas --json: the atlas's keys beside brain graphs --json v 1's (its atlas key)"
+}

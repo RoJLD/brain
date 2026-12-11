@@ -1,0 +1,13 @@
+{
+ "asof": [
+  "--all",
+  "--json",
+  "--priority",
+  "--prop",
+  "--repo",
+  "--rev",
+  "--status",
+  "--text",
+  "<day>"
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "mcp": [],
+ "mcp serve": [
+  "--host",
+  "--http",
+  "--port"
+ ],
+ "mcp tools": []
+}

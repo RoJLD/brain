@@ -1,0 +1,15 @@
+{
+ "gate": [
+  "--base",
+  "--fail-fast",
+  "--json",
+  "--logs",
+  "--project",
+  "--python",
+  "--repo-dir",
+  "--skip",
+  "--store",
+  "--strict",
+  "-n"
+ ]
+}

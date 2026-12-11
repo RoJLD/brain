@@ -1,0 +1,16 @@
+{
+ "spool": [],
+ "spool push": [
+  "--dry-run",
+  "--json",
+  "--project",
+  "<stores>"
+ ],
+ "spool status": [
+  "--json",
+  "--project"
+ ],
+ "spool verify": [
+  "--project"
+ ]
+}

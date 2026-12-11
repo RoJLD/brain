@@ -1,0 +1,12 @@
+{
+ "forecast": [
+  "--all",
+  "--critical",
+  "--items",
+  "--json",
+  "--no-scan",
+  "--project",
+  "--runs",
+  "--seed"
+ ]
+}

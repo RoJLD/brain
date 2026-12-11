@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/permissions.schema.json",
+ "v": 1,
+ "where": "permissions.yaml"
+}

@@ -1,0 +1,6 @@
+{
+ "kind": "interface",
+ "schema": "schemas/brain-api.schema.json",
+ "v": 1,
+ "where": "brain serve's HTTP read API: its paths, envelope and error (brain-api/v<N>)"
+}

@@ -1,0 +1,25 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "code": "v1 cb4c17b0e1428f22",
+  "concept": "v1 c2c001a53e752091",
+  "data": "v1 9401d2ee76b1c73a",
+  "decisions": "v2 1ce91a8b36ea25e5",
+  "delivery": "v1 d8408d0853e94d9e",
+  "docs_tests": "v1 1b7a9482e7fd068c",
+  "features": "v1 6eaf245264b4bc9b",
+  "fleet": "v1 9d1bc55269bda662",
+  "ideas": "v1 55403148ce6e7a20",
+  "lessons": "v1 ad9f4b1781742d82",
+  "operations": "v1 9eacc926762b76ae",
+  "records": "v1 fd0a8a12280adb56",
+  "research": "v1 433c272f330fe2f7",
+  "rules": "v1 e594000bf9123bad",
+  "settings": "v1 9019e769ced365a9",
+  "tech": "v1 91d6df7cab9159b6",
+  "work": "v1 a8ed8ec8eb3dc82c"
+ },
+ "v": null,
+ "where": "research_graph's layer catalogue (templates/layers/<name>.yaml, each with its version)"
+}

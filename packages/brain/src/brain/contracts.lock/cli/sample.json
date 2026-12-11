@@ -1,0 +1,9 @@
+{
+ "sample": [
+  "--every",
+  "--for",
+  "--json",
+  "--out",
+  "--read"
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "path": "memory-sync/state.json",
+  "reads": []
+ },
+ "v": 1,
+ "where": "$BRAIN_HOME/memory-sync/state.json"
+}

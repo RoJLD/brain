@@ -1,0 +1,14 @@
+{
+ "lot": [],
+ "lot check": [
+  "--branch",
+  "--json",
+  "--keep",
+  "--lot",
+  "--offline",
+  "--project",
+  "--repo-dir",
+  "--scratch",
+  "<session>"
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "spec": [],
+ "spec activate": [
+  "--all",
+  "--json",
+  "--project",
+  "--write"
+ ],
+ "spec show": [
+  "--json",
+  "--project",
+  "--section",
+  "--toc",
+  "<ref>"
+ ]
+}

@@ -1,0 +1,13 @@
+{
+ "session-archive": [],
+ "session-archive run": [
+  "--dry-run",
+  "--json",
+  "--max",
+  "--project"
+ ],
+ "session-archive status": [
+  "--json",
+  "--project"
+ ]
+}

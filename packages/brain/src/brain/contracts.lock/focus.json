@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/focus.schema.json",
+ "v": 1,
+ "where": "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"
+}

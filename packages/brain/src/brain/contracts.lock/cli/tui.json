@@ -1,0 +1,24 @@
+{
+ "tui": [
+  "--all",
+  "--axis",
+  "--detail",
+  "--filter",
+  "--hours",
+  "--json",
+  "--once",
+  "--plain",
+  "--probe",
+  "--project",
+  "--quick",
+  "--refresh",
+  "--reset",
+  "--scope",
+  "--search",
+  "--sort",
+  "--tab",
+  "--tz",
+  "--view",
+  "--zoom"
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "graphs": [
+  "--all",
+  "--atlas",
+  "--json",
+  "--project"
+ ]
+}

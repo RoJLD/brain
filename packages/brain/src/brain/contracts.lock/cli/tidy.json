@@ -1,0 +1,10 @@
+{
+ "tidy": [
+  "--all",
+  "--apply",
+  "--include-ignored",
+  "--json",
+  "--project",
+  "--remote"
+ ]
+}

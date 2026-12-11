@@ -1,0 +1,1 @@
+| a note's front matter | the owner's notes home, a repo of its own (`brain notes`, `brain.knowledge`) | none: a change of `notes.schema.json` moves the format | a warning of `brain notes check` (an editor's own keys, `cssclasses` for instance); the note is never rewritten | - (no `v`) |

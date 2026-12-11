@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/members.schema.json",
+ "v": 1,
+ "where": "members.yaml"
+}
