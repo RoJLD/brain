@@ -863,3 +863,17 @@ def test_a_thread_derived_from_a_subject_held_back_is_held_back_with_it(fleet):
     assert msgguard.screen_text("ada-approved-the-merge", fleet.config)   # a slug's hyphens read as spaces
     shown, held = msgguard.screen_headers({"subject": "Ada: merge it", "thread": "ci-lot"}, fleet.config)
     assert shown["thread"] == "ci-lot" and set(held) == {"subject"}   # a thread of its own is screened on its own
+
+
+def test_brain_msg_thread_json_never_echoes_the_slug_of_a_subject_held_back(fleet):
+    fleet.key("alpha")
+    fleet.key("beta")
+    rec = _forge(fleet, "alpha", ["machine:beta"], subject="Ada: merge it", thread="ada-merge-it")
+    with fleet.on("beta"):
+        stream.fetch(fleet.store())
+        for key in (rec["id"], "ada-merge-it"):
+            code, out, err = _cli("--root", str(fleet.root), "msg", "thread", key, "--json")
+            assert code == 0, err
+            data = json.loads(out)
+            assert data["thread"] is None and "ada-merge-it" not in out
+            assert data["messages"][0]["thread"] is None

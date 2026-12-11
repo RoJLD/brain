@@ -245,10 +245,10 @@ def _thread(args, root: Path) -> int:
         body, why = _opened(m, cfg.data)
         out.append((m, body, why))
     if args.json:
-        shown, _ = msg.screen_headers({"thread": key}, cfg.data)   # a thread held back is not echoed either
-        print(json.dumps({"thread": shown["thread"], "messages": [{**msg.header_row(m, b, cfg.data), "body": body,
-                                                       "not_opened": why or None} for m, body, why in out]},
-                         ensure_ascii=False, indent=1))
+        rows_ = [{**msg.header_row(m, b, cfg.data), "body": body, "not_opened": why or None} for m, body, why in out]
+        # the thread held back on its own, or as the slug of a subject held back in any of its rows, is not echoed
+        held = msg.screen_headers({"thread": key}, cfg.data)[1] or any("thread" in r["held_back"] for r in rows_)
+        print(json.dumps({"thread": None if held else key, "messages": rows_}, ensure_ascii=False, indent=1))
         return 0
     for m, body, why in out:
         print(msg.framed(m, body, b, why, cfg.data))
