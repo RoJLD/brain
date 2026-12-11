@@ -130,14 +130,14 @@ def test_size_points_and_budgets():
 
 def test_only_a_code_file_converges_items(tmp_path):
     """A log, graph YAML, a generated file or a doc that two items name joins nothing: listed with the hot files."""
-    items = [_item("wi-a", "notes/graph/nodes/work.yaml, docs/guide.md, notes/journal.md and _generated_x.yaml"),
-             _item("wi-b", "notes/graph/nodes/work.yaml, docs/guide.md, notes/journal.md and _generated_x.yaml"),
-             _item("wi-c", "docs/guide.md and engine.py"), _item("wi-d", "engine.py")]
+    named = "store/graph/edges/tasks.yml, docs/howto.md, log/journal.md and _generated_view.yaml"
+    items = [_item("wi-a", named), _item("wi-b", named),
+             _item("wi-c", "docs/howto.md and engine.py"), _item("wi-d", "engine.py")]
     wp = _plan(_store(tmp_path, items))
     of = _lot_of(wp)
     assert of["wi-a"] != of["wi-b"] and of["wi-c"] == of["wi-d"]
     assert wp.conflicts == [{"items": ["wi-c", "wi-d"], "files": ["engine.py"]}]
-    assert set(wp.hot) == {"docs/guide.md", "notes/graph/nodes/work.yaml", "notes/journal.md", "_generated_x.yaml"}
+    assert set(wp.hot) == {"docs/howto.md", "store/graph/edges/tasks.yml", "log/journal.md", "_generated_view.yaml"}
     assert lots.is_code("brain:packages/brain/src/brain/lots.py") and not lots.is_code("docs/x.md")
 
 
