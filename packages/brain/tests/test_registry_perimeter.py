@@ -208,13 +208,16 @@ def test_perimeter_refuses_a_typo_and_keeps_a_value_the_registry_carries(brain, 
     assert _projects_json(brain.root, "--perimeter", "galaxy", "--project", "beta") == {}
 
 
-def test_project_reads_the_registrys_tree_not_the_projects_folder(brain, monkeypatch, tmp_path):
-    """--project moves the root to the project's folder: the facets still come from the brain's tree, found from
-    --root alone (no BRAIN_CONFIG, BRAIN_PROJECTS), even when that folder holds a config.json of its own."""
+def test_project_reads_the_registrys_tree_not_the_projects_folder(brain, monkeypatch, tmp_path, capsys):
+    """Run outside any brain (no --root, the registry from BRAIN_PROJECTS), --project moves the root to the project's
+    own folder, which holds a config.json of its own and no scopes.yaml: the facets still come from the brain's tree,
+    beside the registry."""
     monkeypatch.delenv("BRAIN_CONFIG")
-    monkeypatch.delenv("BRAIN_PROJECTS")
+    monkeypatch.chdir(tmp_path)
     (tmp_path / "beta" / config.FILE).write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}}), encoding="utf-8")
-    beta = _projects_json(brain.root, "--project", "beta")["beta"]
+    assert cli.main(["projects", "--project", "beta", "--json"]) == 0
+    beta = json.loads(capsys.readouterr().out)["projects"][0]
+    assert beta["root"] == str((tmp_path / "beta").resolve())   # the case: the root moved to the project's folder
     assert (beta["perimeter_effective"], beta["perimeter_from"]) == ("enterprise", "acme")
     assert (beta["distribution_effective"], beta["distribution_from"]) == ("distributed", "beta")
 
