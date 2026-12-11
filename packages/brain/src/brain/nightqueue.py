@@ -700,20 +700,26 @@ def _ship_others(pr: dict, runner: Runner, cwd: Path) -> str:
 def _ship_outcome(rep: dict, pr: dict, r: Result) -> tuple[str, str]:
     """The night's verdict from brain ship --run's report: merged; held only when its gate refused the PR (or a red
     base keeps it waiting); every other end (failed, culprit, stopped, an error, no report) a failure."""
-    done = next((d for d in rep.get("done") or [] if isinstance(d, dict) and d.get("repo") == pr["repo"]
-                 and d.get("pr") == pr["number"]), {})
-    status, reason = done.get("status"), done.get("reason") or "-"
-    waiting = any(isinstance(w, dict) and w.get("pr") == pr["number"] for w in rep.get("waiting") or [])
-    if status == "merged":
-        return "merged", "merged by brain ship under the standing authorization"
-    if status == "refused":
-        return "held", f"the merge gate refused it: {reason}"
+    status, reason = _entry(rep.get("done"), pr, "status"), "-"
+    reason = _entry(rep.get("done"), pr, "reason") or reason
+    if _entry(rep.get("waiting"), pr, "pr") and not status:
+        status = "waiting"
+    verdicts = {"merged": ("merged", "merged by brain ship under the standing authorization"),
+                "refused": ("held", f"the merge gate refused it: {reason}"),
+                "waiting": ("held", "its base's last full suite was red: it waits in the ship queue")}
+    if status in verdicts:
+        return verdicts[status]
     if status:
         return "failed", f"the merger {status}: {reason}"
-    if waiting:
-        return "held", "its base's last full suite was red: it waits in the ship queue"
     why = rep.get("stopped") or rep.get("error") or r.err.strip()[-200:] or f"exit {r.rc}, no report"
     return "failed", f"brain ship --run did not merge it: {why}"
+
+
+def _entry(rows, pr: dict, key: str):
+    """``key`` of the row of ``rows`` (a ship report's done or waiting) that is ``pr``; None when none is."""
+    row = next((x for x in rows or [] if isinstance(x, dict) and x.get("repo") == pr["repo"]
+                and x.get("pr") == pr["number"]), None)
+    return row.get(key) if row else None
 
 
 # --- the run, the digest --------------------------------------------------------------------------------------------

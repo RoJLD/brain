@@ -4,8 +4,9 @@ fake quota, a fake failing lot), the coordinator's restart at its threshold, the
 from __future__ import annotations
 
 import json
-import os
 import re
+import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -469,13 +470,24 @@ def test_a_crash_still_writes_the_digest_and_a_lot_that_pushed_never_runs_again(
     assert queued() == ["wi-b"]   # wi-a pushed: out of the queue before its PRs were gated
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the POSIX process group")
+def _running(pid: int) -> bool:
+    """Whether ``pid`` still runs: a killed child its new parent has not reaped yet is a zombie, not running."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the process group, read in /proc")
 def test_a_turn_past_its_bound_stops_the_whole_process_tree(tmp_path):
     r = nq.default_runner(["sh", "-c", "sleep 30 & echo $!; wait"], tmp_path, 1)
     assert r.timed_out
     child = int(r.out.split()[0])
-    with pytest.raises(ProcessLookupError):
-        os.kill(child, 0)
+    deadline = time.monotonic() + 5
+    while _running(child) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _running(child)
 
 
 # --- the command ---------------------------------------------------------------------------------------------------------
