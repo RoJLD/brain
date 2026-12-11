@@ -22,8 +22,8 @@ def test_a_tab_is_a_layout_of_the_same_panels():
     not built yet says what brings it."""
     async def check(app, pilot, fake):
         assert app.tab == "overview" and app._view() == "grid" and set(_on_screen(app)) == set(cockpit.PANELS)
-        assert _bar(app) == ["0 Overview", "1 Ada's queue", "2 Sessions 1!", "3 Frontier", "4 Milestones", "8 Health",
-                             ", Settings"]
+        assert _bar(app) == ["0 Overview", "1 Ada's queue", "2 Sessions 1!", "3 Frontier", "4 Milestones", "G Graphs",
+                             "8 Health", ", Settings"]
         assert "What waits on me" in str(app.query_one("#question").render())
         await pilot.press("1")
         assert app.tab == "queue" and _on_screen(app) == ["queue"] and app.focused is app.query_one("#queue")
@@ -96,12 +96,12 @@ def test_a_narrow_terminal_has_the_tabs_alone():
     out again."""
     async def check(app, pilot, fake):
         assert app._view() == "cards" and _on_screen(app) == []
-        assert _bar(app) == ["0 Overview", "1", "2", "3", "4", "8", ","]
+        assert _bar(app) == ["0 Overview", "1", "2", "3", "4", "G", "8", ","]
         assert cockpit.tab_views("overview", app._narrow()) == ("cards", "digest")  # the grid is not offered
         await pilot.press("v", "v")
         assert app._view() == "cards"
         await pilot.press("2")
-        assert _bar(app) == ["0", "1", "2 Sessions 1!", "3", "4", "8", ","]
+        assert _bar(app) == ["0", "1", "2 Sessions 1!", "3", "4", "G", "8", ","]
         await pilot.press("8")
         assert app.query_one("#grid").has_class("stacked")
         await pilot.resize_terminal(160, 48)
@@ -126,7 +126,7 @@ def test_the_bar_counts_what_each_tab_holds(monkeypatch):
 
     async def check(app, pilot, fake):
         assert _bar(app) == ["0 Overview", "1 Ada's queue 1", "2 Sessions 1!", "3 Frontier", "4 Milestones",
-                             "8 Health 2", ", Settings"]
+                             "G Graphs", "8 Health 2", ", Settings"]
         assert "changed " in str(app.query_one("#status").render())  # the global bar: the last change, the next probe
     monkeypatch.setitem(PANELS, "alerts", alerts)
     monkeypatch.setitem(PANELS, "queue", queue)

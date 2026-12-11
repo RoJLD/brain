@@ -27,7 +27,11 @@ USAGE = """\
                  else (--plain) the same text redrawn in place; --once prints it once (--quick: no probe), --json its
                  data (unfiltered). One tab per question, each on its key: 0 overview (its views, v: one card per tab,
                  which Enter or a click opens already filtered, the grid, the digest), 1 {owner}'s queue, 2 sessions,
-                 3 frontier, 4 milestones, 8 health (alerts, audit, stacks and index, exec times), the comma settings
+                 3 frontier, 4 milestones, G graphs (every graph layer and external graph of the scope, as brain
+                 graphs --json lists them, --all for every project, read at each probe: state, nodes, edges, last
+                 commit, readers; a stale one in yellow, an error in red, a state it does not know as it is; Enter its
+                 counts, freshness, the commands that write and regenerate it and every reader), 8 health (alerts,
+                 audit, stacks and index, exec times), the comma settings
                  (its pages: Cockpit, the screen's own settings in tui.json, edited there with Enter: theme,
                  timezone, language, refresh and probe intervals, each panel's free title; Identity, Brain,
                  Permissions, each brain setting with its file and the command that changes it, never edited there;

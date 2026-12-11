@@ -1,0 +1,1257 @@
+{
+ "projects": [
+  {
+   "access": "write",
+   "code_index": [
+    {
+     "backend": "gitnexus",
+     "impact": [
+      "brain impact --diff"
+     ],
+     "kind": "federated",
+     "query": [
+      "brain code-map",
+      "GitNexus's MCP query"
+     ],
+     "read_by": [
+      "brain code-map",
+      "brain impact --diff",
+      "brain health code-index"
+     ],
+     "repo": "alpha-notes",
+     "state": "NOT INDEXED",
+     "why": "main@0f0f0f0"
+    },
+    {
+     "backend": "gitnexus",
+     "impact": [
+      "brain impact --diff"
+     ],
+     "kind": "federated",
+     "query": [
+      "brain code-map",
+      "GitNexus's MCP query"
+     ],
+     "read_by": [
+      "brain code-map",
+      "brain impact --diff",
+      "brain health code-index"
+     ],
+     "repo": "alpha-engine",
+     "state": "NOT INDEXED",
+     "why": "main@0f0f0f0"
+    }
+   ],
+   "docgraph": [
+    {
+     "edges": 105,
+     "error": "",
+     "kind": "federated",
+     "name": "design",
+     "nodes": 64,
+     "ok": true,
+     "path": "docgraph/design.json",
+     "read_by": [
+      "brain docgraph join"
+     ],
+     "read_only": false,
+     "ref": null
+    }
+   ],
+   "found": true,
+   "name": "alpha",
+   "root": "/work/alpha",
+   "sources": [
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2b8091",
+      "day": "2026-12-11",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "decisions",
+     "paths": [
+      "notes/decisions.md"
+     ],
+     "read_by": [
+      "brain sync",
+      "brain adr"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2b3c4d",
+      "day": "2026-12-11",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "journals",
+     "paths": [
+      "notes/journal.md"
+     ],
+     "read_by": [
+      "brain journal",
+      "brain resume"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 0,
+     "freshness": null,
+     "kind": "inline",
+     "name": "stacks",
+     "paths": [],
+     "read_by": [
+      "brain up",
+      "brain down",
+      "brain health"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 0,
+     "freshness": null,
+     "kind": "inline",
+     "name": "schedules",
+     "paths": [],
+     "read_by": [
+      "brain schedule"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 839,
+     "freshness": {
+      "commit": "1a2b91a2",
+      "day": "2026-12-11",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "records",
+     "paths": [
+      "records"
+     ],
+     "read_by": [
+      "brain sync",
+      "brain decision",
+      "brain sessions"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 52,
+     "freshness": {
+      "commit": "1a2ba2b3",
+      "day": "2026-11-30",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "memory",
+     "paths": [
+      "memory"
+     ],
+     "read_by": [
+      "brain memory"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 10,
+     "freshness": {
+      "commit": "1a2bb3c4",
+      "day": "2026-12-09",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "neutral",
+     "paths": [
+      "source"
+     ],
+     "read_by": [
+      "brain render",
+      "brain rules",
+      "brain mcp"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2bc4d5",
+      "day": "2026-12-10",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "config",
+     "paths": [
+      "config.json"
+     ],
+     "read_by": [
+      "brain config",
+      "brain classes"
+     ]
+    }
+   ],
+   "stores": [
+    {
+     "edges": 32210,
+     "error": "",
+     "kind": "intention",
+     "layers": [
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 616,
+       "edges": {
+        "implemented_by": 616
+       },
+       "files": [
+        "nodes/code.yaml",
+        "edges/features.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b3c4d",
+        "day": "2026-12-11",
+        "uncommitted": false
+       },
+       "generator": "",
+       "impact": [
+        "research_graph impact <id>",
+        "brain impact --diff"
+       ],
+       "mode": "written",
+       "name": "code",
+       "nodes": 579,
+       "query": [
+        "research_graph code <id>",
+        "research_graph code-check"
+       ],
+       "read_by": [
+        "brain code-map",
+        "brain impact --diff"
+       ],
+       "title": "The code: the repositories and the files or symbols a node is implemented by",
+       "types": {
+        "CodeRef": 577,
+        "Repo": 2
+       },
+       "version": 1
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 2,
+       "edge_count": 5304,
+       "edges": {
+        "about": 1748,
+        "answered_in": 499,
+        "decided_by": 1835,
+        "produced_by": 519,
+        "rests_on": 12,
+        "revisit_when": 8,
+        "supersedes": 16,
+        "touches": 667
+       },
+       "files": [
+        "nodes/_generated_decisions.yaml",
+        "nodes/_generated_records.yaml",
+        "nodes/assumptions.yaml",
+        "nodes/rules.yaml",
+        "edges/_generated_records.yaml",
+        "edges/decisions.yaml",
+        "edges/delivery.yaml",
+        "edges/features.yaml",
+        "edges/rules.yaml",
+        "edges/tech.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b3c4d",
+        "day": "2026-12-11",
+        "uncommitted": false
+       },
+       "generator": "research_graph sync (the ADR log, notes/decisions.md by default); the premises by brain decision premise",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "mixed",
+       "name": "decisions",
+       "nodes": 2170,
+       "query": [
+        "research_graph sync --write",
+        "research_graph decisions <id>",
+        "brain adr new|show",
+        "brain adr new --rests-on --revisit-when",
+        "brain decision premise add|list|rm",
+        "brain decision premises <id>"
+       ],
+       "read_by": [
+        "brain adr show",
+        "brain adr revisit",
+        "brain mcp (brain_adr_show)"
+       ],
+       "title": "The architecture decisions: one ADR node per dated heading of the decision log, and the premises of any choice",
+       "types": {
+        "ADR": 442,
+        "Action": 877,
+        "Assumption": 1,
+        "DDR": 793,
+        "Rule": 13,
+        "Session": 44
+       },
+       "version": null
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 80,
+       "edges": {
+        "delivers": 19,
+        "depends_on": 7,
+        "part_of": 54
+       },
+       "files": [
+        "nodes/delivery.yaml",
+        "edges/_generated_projects.yaml",
+        "edges/delivery.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b3c4d",
+        "day": "2026-12-11",
+        "uncommitted": false
+       },
+       "generator": "brain sync",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "mixed",
+       "name": "delivery",
+       "nodes": 31,
+       "query": [
+        "brain render --target claude"
+       ],
+       "read_by": [],
+       "title": "The agents' tooling a brain delivers: plugins, their skills, hooks and MCP servers",
+       "types": {
+        "Hook": 17,
+        "McpServer": 4,
+        "Plugin": 4,
+        "Skill": 6
+       },
+       "version": 1
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 22370,
+       "edges": {
+        "documented_in": 14960,
+        "part_of": 2904,
+        "runs": 1024,
+        "tested_by": 3482
+       },
+       "files": [
+        "nodes/_generated_links.yaml",
+        "edges/_generated_links.yaml",
+        "edges/features.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b3c4d",
+        "day": "2026-12-11",
+        "uncommitted": false
+       },
+       "generator": "brain sync (brain.links: nodes/_generated_links.yaml), only when the schema has Doc, Test or Workflow",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "mixed",
+       "name": "docs_tests",
+       "nodes": 3748,
+       "query": [
+        "brain sync",
+        "brain audit"
+       ],
+       "read_by": [
+        "brain audit",
+        "brain docgraph emit",
+        "brain impact --diff"
+       ],
+       "title": "The docs, tests and CI jobs a node is documented in, tested by and run by, generated from the repos' trees",
+       "types": {
+        "Doc": 3358,
+        "Test": 377,
+        "Workflow": 13
+       },
+       "version": 1
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 403,
+       "edges": {
+        "delivers": 307,
+        "part_of": 96
+       },
+       "files": [
+        "nodes/features.yaml",
+        "edges/features.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b3c4d",
+        "day": "2026-12-11",
+        "uncommitted": false
+       },
+       "generator": "",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "written",
+       "name": "features",
+       "nodes": 244,
+       "query": [
+        "brain features add|set|link|list|search|show|render|sync"
+       ],
+       "read_by": [
+        "brain features list|search|show",
+        "brain impact --diff"
+       ],
+       "title": "The features: the product's capabilities, their status set from merged PRs, and the items that deliver them",
+       "types": {
+        "Feature": 244
+       },
+       "version": 1
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 331,
+       "edges": {
+        "enforced_by": 21,
+        "learned_from": 247,
+        "led_to": 63
+       },
+       "files": [
+        "nodes/lessons.yaml",
+        "edges/lessons.yaml",
+        "edges/rules.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b4d5e",
+        "day": "2026-12-11",
+        "uncommitted": false
+       },
+       "generator": "",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "written",
+       "name": "lessons",
+       "nodes": 97,
+       "query": [
+        "brain lesson add|seen|list",
+        "brain retro"
+       ],
+       "read_by": [
+        "brain lesson",
+        "brain retro"
+       ],
+       "title": "The lessons: what a finished item, PR or incident taught, and what checks it happens no more",
+       "types": {
+        "Lesson": 97
+       },
+       "version": 1
+      },
+      {
+       "catalogue": false,
+       "catalogue_version": null,
+       "edge_count": 2,
+       "edges": {
+        "spans": 2
+       },
+       "files": [
+        "nodes/_generated_projects.yaml",
+        "edges/_generated_projects.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b5e6f",
+        "day": "2026-12-09",
+        "uncommitted": false
+       },
+       "generator": "brain sync",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "generated",
+       "name": "projects",
+       "nodes": 30,
+       "query": [],
+       "read_by": [],
+       "title": "",
+       "types": {
+        "Project": 30
+       },
+       "version": null
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 14,
+       "edges": {
+        "alternative_to": 5,
+        "benchmarked_by": 1,
+        "blocked_by": 1,
+        "depends_on": 2,
+        "limited_by": 1,
+        "used_by": 4
+       },
+       "files": [
+        "nodes/tech.yaml",
+        "edges/tech.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b6f80",
+        "day": "2026-12-08",
+        "uncommitted": false
+       },
+       "generator": "",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "written",
+       "name": "tech",
+       "nodes": 13,
+       "query": [
+        "brain tech add|limit",
+        "brain tech why|alternatives|deps|dependents <tech>",
+        "brain tech rings [--module M] [--expertise E] [--write]",
+        "brain item add --type ResearchQuestion|WatchSignal",
+        "brain item link ALT alternative_to TECH --prop why_not_now=... --prop trigger=..."
+       ],
+       "read_by": [],
+       "title": "The technologies: the choices the bricks rest on, their rings, limits, alternatives, research questions and watch",
+       "types": {
+        "Technology": 13
+       },
+       "version": 1
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 3090,
+       "edges": {
+        "depends_on": 1092,
+        "part_of": 814,
+        "raised_by": 3,
+        "specified_by": 1180,
+        "touches": 1
+       },
+       "files": [
+        "nodes/work.yaml",
+        "edges/features.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2b3c4d",
+        "day": "2026-12-11",
+        "uncommitted": false
+       },
+       "generator": "",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "written",
+       "name": "work",
+       "nodes": 1600,
+       "query": [
+        "research_graph items",
+        "research_graph work-frontier",
+        "research_graph blocked",
+        "research_graph milestone <id>",
+        "brain item add|set|close|link"
+       ],
+       "read_by": [
+        "brain next",
+        "brain forecast",
+        "brain tui (plan, frontier, milestones)",
+        "brain mcp (brain_items)"
+       ],
+       "title": "The backlog: work items, the milestones they move and the specs they follow",
+       "types": {
+        "Milestone": 33,
+        "Spec": 108,
+        "WorkItem": 1459
+       },
+       "version": 1
+      }
+     ],
+     "nodes": 8512,
+     "path": "notes/graph",
+     "planned": [
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add concept",
+       "catalogue_version": 1,
+       "name": "concept",
+       "title": "The concepts: the ideas a system embodies, the mechanisms that realise them and the analogies between mechanisms, with their strength, mapping and limits"
+      },
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add data",
+       "catalogue_version": 1,
+       "name": "data",
+       "title": "The data: the datasets, where they come from, the code that pulls them and the steps that derive them"
+      },
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add fleet",
+       "catalogue_version": 1,
+       "name": "fleet",
+       "title": "The fleet: the machines a project runs on and their profiles"
+      },
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add ideas",
+       "catalogue_version": 1,
+       "name": "ideas",
+       "title": "The ideas: what is not yet a work item or an experiment, upstream of the backlog"
+      },
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add operations",
+       "catalogue_version": 1,
+       "name": "operations",
+       "title": "The operations: deployments through their stages and gates, what runs them, their accounts, limits, runbooks"
+      },
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add records",
+       "catalogue_version": 1,
+       "name": "records",
+       "title": "The records: the questions put to the owner, the agent sessions and what they did"
+      },
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add research",
+       "catalogue_version": 1,
+       "name": "research",
+       "title": "The research: hypotheses at three levels, the experiments that test them, their runs and verdicts"
+      },
+      {
+       "add": "research_graph --store /work/alpha/notes/graph layers add rules",
+       "catalogue_version": 1,
+       "name": "rules",
+       "title": "The rules in force: a section of a rules file, the decision behind it and what checks it"
+      }
+     ],
+     "read_only": false
+    }
+   ],
+   "title": "A demo brain"
+  },
+  {
+   "access": "write",
+   "code_index": [],
+   "docgraph": [],
+   "found": false,
+   "name": "beta",
+   "root": "/work/beta",
+   "sources": [
+    {
+     "exists": false,
+     "files": 0,
+     "freshness": null,
+     "kind": "files",
+     "name": "decisions",
+     "paths": [
+      "notes/decisions.md"
+     ],
+     "read_by": [
+      "brain sync",
+      "brain adr"
+     ]
+    },
+    {
+     "exists": false,
+     "files": 0,
+     "freshness": null,
+     "kind": "files",
+     "name": "journals",
+     "paths": [
+      "notes/journal.md"
+     ],
+     "read_by": [
+      "brain journal",
+      "brain resume"
+     ]
+    },
+    {
+     "exists": false,
+     "files": 0,
+     "freshness": null,
+     "kind": "files",
+     "name": "stacks",
+     "paths": [
+      "stacks.yaml"
+     ],
+     "read_by": [
+      "brain up",
+      "brain down",
+      "brain health"
+     ]
+    }
+   ],
+   "stores": [
+    {
+     "edges": 0,
+     "error": "no schema.yaml or no nodes/ (not a graph store)",
+     "kind": "intention",
+     "layers": [],
+     "nodes": 0,
+     "path": "notes/graph",
+     "planned": [],
+     "read_only": false
+    }
+   ],
+   "title": "A project not on this machine"
+  },
+  {
+   "access": "write",
+   "code_index": [
+    {
+     "backend": "gitnexus",
+     "impact": [
+      "brain impact --diff"
+     ],
+     "kind": "federated",
+     "query": [
+      "brain code-map",
+      "GitNexus's MCP query"
+     ],
+     "read_by": [
+      "brain code-map",
+      "brain impact --diff",
+      "brain health code-index"
+     ],
+     "repo": "gamma-lab",
+     "state": "ERROR",
+     "why": "GitNexus's registry cannot be read"
+    },
+    {
+     "backend": "gitnexus",
+     "impact": [
+      "brain impact --diff"
+     ],
+     "kind": "federated",
+     "query": [
+      "brain code-map",
+      "GitNexus's MCP query"
+     ],
+     "read_by": [
+      "brain code-map",
+      "brain impact --diff",
+      "brain health code-index"
+     ],
+     "repo": "gamma-data",
+     "state": "ERROR",
+     "why": "GitNexus's registry cannot be read"
+    },
+    {
+     "backend": "gitnexus",
+     "impact": [
+      "brain impact --diff"
+     ],
+     "kind": "federated",
+     "query": [
+      "brain code-map",
+      "GitNexus's MCP query"
+     ],
+     "read_by": [
+      "brain code-map",
+      "brain impact --diff",
+      "brain health code-index"
+     ],
+     "repo": "gamma-backtest",
+     "state": "ERROR",
+     "why": "GitNexus's registry cannot be read"
+    },
+    {
+     "backend": "gitnexus",
+     "impact": [
+      "brain impact --diff"
+     ],
+     "kind": "federated",
+     "query": [
+      "brain code-map",
+      "GitNexus's MCP query"
+     ],
+     "read_by": [
+      "brain code-map",
+      "brain impact --diff",
+      "brain health code-index"
+     ],
+     "repo": "gamma-infer",
+     "state": "ERROR",
+     "why": "GitNexus's registry cannot be read"
+    },
+    {
+     "backend": "gitnexus",
+     "impact": [
+      "brain impact --diff"
+     ],
+     "kind": "federated",
+     "query": [
+      "brain code-map",
+      "GitNexus's MCP query"
+     ],
+     "read_by": [
+      "brain code-map",
+      "brain impact --diff",
+      "brain health code-index"
+     ],
+     "repo": "gamma-fund",
+     "state": "ERROR",
+     "why": "GitNexus's registry cannot be read"
+    }
+   ],
+   "docgraph": [],
+   "found": false,
+   "name": "gamma",
+   "root": "/work/gamma",
+   "sources": [
+    {
+     "exists": false,
+     "files": 0,
+     "freshness": null,
+     "kind": "files",
+     "name": "decisions",
+     "paths": [
+      "notes/decisions.md",
+      "notes/scientific_decisions.md"
+     ],
+     "read_by": [
+      "brain sync",
+      "brain adr"
+     ]
+    },
+    {
+     "exists": false,
+     "files": 0,
+     "freshness": null,
+     "kind": "files",
+     "name": "journals",
+     "paths": [
+      "notes/journal.md",
+      "notes/cahier_laboratoire.md"
+     ],
+     "read_by": [
+      "brain journal",
+      "brain resume"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 0,
+     "freshness": null,
+     "kind": "inline",
+     "name": "stacks",
+     "paths": [],
+     "read_by": [
+      "brain up",
+      "brain down",
+      "brain health"
+     ]
+    }
+   ],
+   "stores": [
+    {
+     "edges": 0,
+     "error": "no schema.yaml or no nodes/ (not a graph store)",
+     "kind": "intention",
+     "layers": [],
+     "nodes": 0,
+     "path": "notes/graph",
+     "planned": [],
+     "read_only": false
+    },
+    {
+     "edges": 0,
+     "error": "no schema.yaml or no nodes/ (not a graph store)",
+     "kind": "intention",
+     "layers": [],
+     "nodes": 0,
+     "path": "../ops/graph",
+     "planned": [],
+     "read_only": true
+    }
+   ],
+   "title": "A project with code repos"
+  },
+  {
+   "access": "write",
+   "code_index": [],
+   "docgraph": [],
+   "found": true,
+   "name": "delta",
+   "root": "/work/delta",
+   "sources": [
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2c091",
+      "day": "2026-12-08",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "decisions",
+     "paths": [
+      "notes/decisions.md"
+     ],
+     "read_by": [
+      "brain sync",
+      "brain adr"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2bf80",
+      "day": "2026-12-09",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "journals",
+     "paths": [
+      "notes/journal.md"
+     ],
+     "read_by": [
+      "brain journal",
+      "brain resume"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 2,
+     "freshness": {
+      "commit": "1a2be6f",
+      "day": "2026-12-08",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "records",
+     "paths": [
+      "records"
+     ],
+     "read_by": [
+      "brain sync",
+      "brain decision",
+      "brain sessions"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2c091",
+      "day": "2026-12-08",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "memory",
+     "paths": [
+      "memory"
+     ],
+     "read_by": [
+      "brain memory"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2c091",
+      "day": "2026-12-08",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "neutral",
+     "paths": [
+      "source"
+     ],
+     "read_by": [
+      "brain render",
+      "brain rules",
+      "brain mcp"
+     ]
+    },
+    {
+     "exists": true,
+     "files": 1,
+     "freshness": {
+      "commit": "1a2c091",
+      "day": "2026-12-08",
+      "uncommitted": false
+     },
+     "kind": "files",
+     "name": "config",
+     "paths": [
+      "config.json"
+     ],
+     "read_by": [
+      "brain config",
+      "brain classes"
+     ]
+    }
+   ],
+   "stores": [
+    {
+     "edges": 47,
+     "error": "",
+     "kind": "intention",
+     "layers": [
+      {
+       "catalogue": true,
+       "catalogue_version": 2,
+       "edge_count": 3,
+       "edges": {
+        "decided_by": 3
+       },
+       "files": [
+        "nodes/_generated_decisions.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2bd5e",
+        "day": "2026-12-09",
+        "uncommitted": false
+       },
+       "generator": "research_graph sync (the ADR log, notes/decisions.md by default); the premises by brain decision premise",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "mixed",
+       "name": "decisions",
+       "nodes": 1,
+       "query": [
+        "research_graph sync --write",
+        "research_graph decisions <id>",
+        "brain adr new|show",
+        "brain adr new --rests-on --revisit-when",
+        "brain decision premise add|list|rm",
+        "brain decision premises <id>"
+       ],
+       "read_by": [
+        "brain adr show",
+        "brain adr revisit",
+        "brain mcp (brain_adr_show)"
+       ],
+       "title": "The architecture decisions: one ADR node per dated heading of the decision log, and the premises of any choice",
+       "types": {
+        "ADR": 1
+       },
+       "version": 2
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 16,
+       "edges": {
+        "documented_in": 1,
+        "part_of": 15
+       },
+       "files": [
+        "nodes/_generated_links.yaml",
+        "edges/_generated_links.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2bd5e",
+        "day": "2026-12-09",
+        "uncommitted": false
+       },
+       "generator": "brain sync (brain.links: nodes/_generated_links.yaml), only when the schema has Doc, Test or Workflow",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "generated",
+       "name": "docs_tests",
+       "nodes": 38,
+       "query": [
+        "brain sync",
+        "brain audit"
+       ],
+       "read_by": [
+        "brain audit",
+        "brain docgraph emit",
+        "brain impact --diff"
+       ],
+       "title": "The docs, tests and CI jobs a node is documented in, tested by and run by, generated from the repos' trees",
+       "types": {
+        "Doc": 20,
+        "Test": 16,
+        "Workflow": 2
+       },
+       "version": 1
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 9,
+       "edges": {
+        "about": 9
+       },
+       "files": [
+        "nodes/_generated_records.yaml",
+        "edges/_generated_records.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2be6f",
+        "day": "2026-12-08",
+        "uncommitted": false
+       },
+       "generator": "brain sync (records/: ddr/, sr/, ar/), only when the schema has the DDR type",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "generated",
+       "name": "records",
+       "nodes": 1,
+       "query": [
+        "brain decision ask|pending|answer",
+        "brain sessions",
+        "brain sync"
+       ],
+       "read_by": [
+        "brain decision pending",
+        "brain sessions",
+        "brain tui (sessions, queue)"
+       ],
+       "title": "The records: the questions put to the owner, the agent sessions and what they did",
+       "types": {
+        "DDR": 1
+       },
+       "version": 1
+      },
+      {
+       "catalogue": true,
+       "catalogue_version": 1,
+       "edge_count": 19,
+       "edges": {
+        "depends_on": 11,
+        "part_of": 8
+       },
+       "files": [
+        "nodes/work.yaml",
+        "edges/work.yaml"
+       ],
+       "freshness": {
+        "commit": "1a2bf80",
+        "day": "2026-12-09",
+        "uncommitted": false
+       },
+       "generator": "",
+       "impact": [
+        "research_graph impact <id>"
+       ],
+       "mode": "written",
+       "name": "work",
+       "nodes": 11,
+       "query": [
+        "research_graph items",
+        "research_graph work-frontier",
+        "research_graph blocked",
+        "research_graph milestone <id>",
+        "brain item add|set|close|link"
+       ],
+       "read_by": [
+        "brain next",
+        "brain forecast",
+        "brain tui (plan, frontier, milestones)",
+        "brain mcp (brain_items)"
+       ],
+       "title": "The backlog: work items, the milestones they move and the specs they follow",
+       "types": {
+        "Milestone": 1,
+        "WorkItem": 10
+       },
+       "version": 1
+      }
+     ],
+     "nodes": 51,
+     "path": "notes/graph",
+     "planned": [
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add concept",
+       "catalogue_version": 1,
+       "name": "concept",
+       "title": "The concepts: the ideas a system embodies, the mechanisms that realise them and the analogies between mechanisms, with their strength, mapping and limits"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add data",
+       "catalogue_version": 1,
+       "name": "data",
+       "title": "The data: the datasets, where they come from, the code that pulls them and the steps that derive them"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add delivery",
+       "catalogue_version": 1,
+       "name": "delivery",
+       "title": "The agents' tooling a brain delivers: plugins, their skills, hooks and MCP servers"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add fleet",
+       "catalogue_version": 1,
+       "name": "fleet",
+       "title": "The fleet: the machines a project runs on and their profiles"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add ideas",
+       "catalogue_version": 1,
+       "name": "ideas",
+       "title": "The ideas: what is not yet a work item or an experiment, upstream of the backlog"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add operations",
+       "catalogue_version": 1,
+       "name": "operations",
+       "title": "The operations: deployments through their stages and gates, what runs them, their accounts, limits, runbooks"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add research",
+       "catalogue_version": 1,
+       "name": "research",
+       "title": "The research: hypotheses at three levels, the experiments that test them, their runs and verdicts"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add rules",
+       "catalogue_version": 1,
+       "name": "rules",
+       "title": "The rules in force: a section of a rules file, the decision behind it and what checks it"
+      },
+      {
+       "add": "research_graph --store /work/delta/notes/graph layers add tech",
+       "catalogue_version": 1,
+       "name": "tech",
+       "title": "The technologies: the choices the bricks rest on, their rings, limits, alternatives, research questions and watch"
+      }
+     ],
+     "read_only": false
+    }
+   ],
+   "title": "A small project"
+  },
+  {
+   "access": "read",
+   "code_index": [],
+   "docgraph": [],
+   "found": false,
+   "name": "epsilon",
+   "root": null,
+   "sources": [],
+   "stores": [],
+   "title": "A project read only"
+  }
+ ],
+ "scope": "all",
+ "v": 1
+}

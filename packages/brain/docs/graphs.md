@@ -159,10 +159,45 @@ shape, state or relation it does not know as it is, and never refuses it; each v
  relations: [{type: joins|derives|imports|exports|projects|realises, from, to, via, count}]}
 ```
 
+## In the cockpit: the Graphs tab
+
+`brain tui`'s Graphs tab (key `G`, after Features: PREM-6; `brain.graphtab`, `wi-brain-tui-graphs-tab`) shows this list
+for the cockpit's scope: one project, or every project with `--all` (the projects the brain only reads come with their
+pinned documentation graphs). It reads `brain graphs --json` (v 1) at each probe and after the project changes, as a
+reader of this contract: a key it does not know is kept, a kind, mode or state it does not know is shown as it is.
+
+```bash
+brain tui --tab graphs              # the app, on the Graphs tab
+brain tui --once --tab graphs --all # its text, once
+```
+
+One row per graph: each store's layer (`<store> · <layer>`), a store that cannot be read or is not there (its
+error), each code index repo and backend, each documentation graph. Its columns: State, Project, Kind, Graph, Nodes,
+Edges, Changed (the last commit's day, `*` for uncommitted changes) and Read by; Mode, Version and Why on `C`.
+
+| State | Of | Colour |
+|---|---|---|
+| `current` | a layer whose files are committed | green |
+| `unknown` | a layer outside git or never committed | dim |
+| `missing` | a store not there, or a project not on this machine | dim |
+| `unreadable` | a store or a documentation graph that does not read, or a store read in part (a file left out: its own row beside its layers) | red |
+| `OK`, `STALE`, `NOT INDEXED`, `ERROR` | a code index, as `brain index` says it | green, yellow, yellow, red |
+| `ok` | a documentation graph that reads (a pinned copy, or one that names no commit) | green |
+| `current`, `stale` | a project's own documentation graph at its checkout's head, or behind it (read as the atlas does) | green, yellow |
+| `stale` | a row whose freshness carries its own state (the atlas's words) | yellow |
+| any other | as the registry says it | none |
+
+`f` filters by kind and keeps the rows to look at (`state attention`: stale or an error); `s` sorts by project, state,
+kind, nodes or last change. Enter opens a row's detail: its counts by node and edge type, its freshness, the commands
+that write it (the layer file's own), the command that regenerates it (`brain sync`, `brain index REPO`, `brain
+docgraph pin`), its query and impact entries, every reader, the catalogue's layers the store lacks and, for a
+generated layer, the project's sources beside the graph. The tab reads no layer's content: it is in no `read_by`.
+
 ## What it does not do yet
 
-- Search across the layers (`brain graphs search`), the cockpit's Graphs tab and the graph RAG (`brain context`) read
-  this list; they are not built. Each one that ships adds itself to `read_by`.
+- Search across the layers (`brain graphs search`, `wi-brain-graphs-search`: the Graphs tab's query line, PREM-8,
+  whose extension point is `brain.graphtab.query_line`) and the graph RAG (`brain context`) are not built. Each one
+  that ships adds itself to the `read_by` of the layers it reads, and the Graphs tab's Read by column shows it.
 - A layer planned but not in the catalogue yet (a layer the owner's backlog plans) is not listed: the list says what
   the engine can add now.
 - The atlas lists the graphs of the registry. The graph adapters' imports and exports (`$BRAIN_HOME/adapters/<id>/`,
