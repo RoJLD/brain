@@ -14,7 +14,7 @@ import pytest
 import yaml
 from conftest import GIT_ENV, git_init, run_git
 
-from brain import cli, closemerged, governor, lots, quota
+from brain import cli, closemerged, governor, lotpolicy, lots, quota
 
 SCHEMA = (
     "node_types: [WorkItem, Milestone, Feature]\n"
@@ -103,7 +103,7 @@ def test_the_ceiling_is_read_from_config_json_and_a_bad_value_is_said(tmp_path, 
     bad = _store(tmp_path / "bad", items, config={"wave_plan": {"max_items": 0, "max_points": "4",
                                                                 "starvation_share": 0.9}})
     wp = _plan(_configured(monkeypatch, bad))
-    assert wp.params.ceiling == lots.Ceiling(3, 4) and wp.params.starvation == lots.STARVATION_SHARE
+    assert wp.params.ceiling == lotpolicy.Ceiling(3, 4) and wp.params.starvation == lotpolicy.STARVATION_SHARE
     assert len(wp.params.errors) == 3 and len(wp.lots) == 4
     text = "\n".join(lots.render(wp))
     assert "config.json wave_plan.max_items 0: a whole number of 1 or more (default 3)" in text
@@ -118,13 +118,30 @@ def test_the_ceiling_is_read_from_config_json_and_a_bad_value_is_said(tmp_path, 
     ({"wave_plan": {"starvation_share": -0.1}}, (3, 4), 0.1),
 ])
 def test_params_over_the_defaults(raw, ceiling, share):
-    p = lots.params(raw)
+    p = lotpolicy.params(raw)
     assert (p.ceiling.items, p.ceiling.points) == ceiling and p.starvation == share
 
 
+@pytest.mark.parametrize("raw, error, said", [
+    ({"wave_plan": [3]}, "", "wave_plan list: an object"),
+    ({"wave_plan": {"max_item": 4}}, "", "wave_plan.max_item: no such key"),
+    ({}, "config.json: not readable JSON (...)", "not read (config.json: not readable JSON (...))"),
+])
+def test_a_wave_plan_that_cannot_be_used_is_said(raw, error, said):
+    p = lotpolicy.params(raw, error)
+    assert p.ceiling == lotpolicy.Ceiling() and any(e.startswith(said) for e in p.errors)
+
+
+def test_an_unreadable_config_json_is_said_in_the_plan(tmp_path, monkeypatch):
+    root = _store(tmp_path, [_item("wi-a", "a.py")])
+    (root / "config.json").write_text("{not json", encoding="utf-8")
+    text = "\n".join(lots.render(_plan(_configured(monkeypatch, root))))
+    assert "config.json not read (config.json: not readable JSON" in text
+
+
 def test_size_points_and_budgets():
-    assert [lots.points_of(s) for s in ("S", "M", "L", "XL", "", "huge")] == [1, 2, 4, 8, 2, 2]
-    assert [lots.budget_of(p) for p in (1, 2, 3, 4, 5, 8, 9)] == ["400k", "400k", "600k", "600k", "800k", "800k",
+    assert [lotpolicy.points_of(s) for s in ("S", "M", "L", "XL", "", "huge")] == [1, 2, 4, 8, 2, 2]
+    assert [lotpolicy.budget_of(p) for p in (1, 2, 3, 4, 5, 8, 9)] == ["400k", "400k", "600k", "600k", "800k", "800k",
                                                                   "1M"]
 
 
@@ -138,7 +155,7 @@ def test_only_a_code_file_converges_items(tmp_path):
     assert of["wi-a"] != of["wi-b"] and of["wi-c"] == of["wi-d"]
     assert wp.conflicts == [{"items": ["wi-c", "wi-d"], "files": ["engine.py"]}]
     assert set(wp.hot) == {"docs/howto.md", "store/graph/edges/tasks.yml", "log/journal.md", "_generated_view.yaml"}
-    assert lots.is_code("brain:packages/brain/src/brain/lots.py") and not lots.is_code("docs/x.md")
+    assert lotpolicy.is_code("brain:packages/brain/src/brain/lots.py") and not lotpolicy.is_code("docs/x.md")
 
 
 def test_a_lot_line_says_its_points_and_budget(tmp_path):
@@ -164,15 +181,25 @@ def test_a_code_file_four_items_collide_on_is_a_monolith_candidate(tmp_path):
                              "split": 'brain item add wi-demo-split-hub --title "Split hub.py along its features" '
                                       '--size M --size-reason "a monolith candidate of brain wave plan"'}]
     text = "\n".join(lots.render(wp))
-    assert "Monolith candidates (1), a code file 4+ items collide on" in text
+    assert "Monolith candidates (1), a code file 4+ items say they edit" in text
     assert "    propose: brain item add wi-demo-split-hub" in text
     three = _plan(_store(tmp_path / "three", items[:3]))
     assert three.monoliths == [] and len(three.lots) == 1
 
 
+def test_a_monolith_counts_what_items_say_they_edit_not_what_stands_near_them(tmp_path):
+    """Three items edit hub.py; two more only name it in a context prop (weak): no monolith candidate."""
+    items = [_item(f"wi-{k}", "hub.py") for k in range(3)] + [
+        _item(f"wi-near{k}", f"own{k}.py", context="see hub.py") for k in range(2)]
+    wp = _plan(_store(tmp_path, items))
+    assert wp.monoliths == []
+
+
 def test_a_split_command_without_a_project_and_with_a_coderef():
-    assert lots.split_command("", "engine:src/My Module.py").startswith(
-        'brain item add wi-split-my-module --title "Split My Module.py along its features"')
+    assert lotpolicy.split_command("", "engine:src/My Module.py").startswith(
+        'brain item add wi-split-src-my-module --title "Split src/My Module.py along its features"')
+    a, b = lotpolicy.split_command("p", "a/__init__.py"), lotpolicy.split_command("p", "b/__init__.py")
+    assert a.split()[3] != b.split()[3]   # two files of one name in two folders: two ids
 
 
 # --- carry-with -----------------------------------------------------------------------------------------------------
@@ -241,7 +268,7 @@ def test_the_starvation_slot_holds_a_tenth_of_the_places_for_the_oldest_items(tm
     s = wp.starvation
     assert (s["places"], s["slot"], s["filled"], s["free"]) == (10, 1, [], 1)
     assert s["candidates"] == ["wi-oldest"] and s["ages"]["wi-oldest"] == 90
-    line = lots.starvation_line(s)
+    line = lotpolicy.starvation_line(s)
     assert line == ("Starvation slot: 1 of 10 place(s) (10%, the oldest startable items, over 14 days); filled by "
                     "none; 1 free: candidate(s) wi-oldest (90 d) (brain item link wi-oldest part_of wave-1.1.0)")
     assert line in lots.render(wp)
@@ -252,7 +279,7 @@ def test_a_stale_item_of_the_wave_fills_the_slot(tmp_path):
     wp = _plan(_store(tmp_path, items, [_item("wi-old", "o.py", created=OLD)]))
     assert wp.starvation["filled"] == ["wi-stale"] and wp.starvation["free"] == 0
     assert wp.starvation["candidates"] == []
-    assert lots.starvation_line(wp.starvation).endswith("filled by wi-stale (29 d)")
+    assert lotpolicy.starvation_line(wp.starvation).endswith("filled by wi-stale (29 d)")
 
 
 def test_the_starvation_share_comes_from_config_json(tmp_path, monkeypatch):
@@ -263,12 +290,12 @@ def test_the_starvation_share_comes_from_config_json(tmp_path, monkeypatch):
     assert wp.starvation["slot"] == 2 and wp.starvation["candidates"] == ["wi-o2", "wi-o1"]
     off = _store(tmp_path / "off", items, outside, config={"wave_plan": {"starvation_share": 0}})
     off = _plan(_configured(monkeypatch, off))
-    assert off.starvation["slot"] == 0 and lots.starvation_line(off.starvation) == ""
+    assert off.starvation["slot"] == 0 and lotpolicy.starvation_line(off.starvation) == ""
 
 
 def test_a_closed_wave_has_no_free_starvation_place(tmp_path):
     items = [_item("wi-a", "a.py", created=YOUNG)]
-    wp = lots.starvation_slot(lots.waves.load(_store(tmp_path, items, [_item("wi-old", "o.py", created=OLD)],
+    wp = lotpolicy.starvation_slot(lots.waves.load(_store(tmp_path, items, [_item("wi-old", "o.py", created=OLD)],
                                                        status="reached") / "notes" / "graph"),
                               "wave-1.1.0", 0.1, TODAY)
     assert wp["slot"] == 1 and wp["free"] == 0 and wp["candidates"] == []
@@ -321,13 +348,16 @@ def _done(nid: str, module: str) -> dict:
 def test_a_surface_no_strong_entry_gives_comes_from_its_modules_last_prs(tmp_path, engine):
     done = [_done(f"wi-done-{k}", "D1") for k in range(6)] + [_done("wi-done-d2", "D2"), _done("wi-done-m", "D3")]
     items = [_item("wi-new", "Something of D1", module="D1"), _item("wi-strong", "d1_5.py"),
-             _item("wi-d2", "x.py", module="D2")]
+             _item("wi-d2", "x.py", module="D2"), _item("wi-doc", "docs/d1-guide.md", module="D1")]
     root = _store(tmp_path, items, done)
     wp = _plan(root, repos=[("engine", engine)], read_merged=False)
     new = wp.units["wi-new"]
     assert new.history == [f"src/d1_{k}.py" for k in range(1, 6)]   # the last 5 PRs: not early.py, no graph or README
     assert wp.units["wi-d2"].history == []   # a strong entry already: nothing added
-    assert _lot_of(wp)["wi-new"] == _lot_of(wp)["wi-strong"]   # its weak d1_5.py meets the strong one
+    assert wp.units["wi-doc"].history == []   # a strong entry, even a doc: its own surface, no guess
+    # a guess from the module's history meets the strong d1_5.py: a possible conflict, never a lot
+    assert _lot_of(wp)["wi-new"] != _lot_of(wp)["wi-strong"] and wp.conflicts == []
+    assert {"items": ["wi-new", "wi-strong"], "files": ["src/d1_5.py"]} in wp.possible
     mods = wp.modules["modules"]
     assert mods["D1"]["prs"] == ["engine #6", "engine #5", "engine #4", "engine #3", "engine #2"]
     assert mods["D3"] == {"files": ["src/merged.py"], "prs": ["engine #11"]}   # a merge commit's files, its PR's
@@ -348,7 +378,7 @@ def test_a_module_history_that_cannot_be_read_is_said_and_adds_nothing(tmp_path,
         def boom(*a, **kw):
             raise exc
         monkeypatch.setattr(closemerged.subprocess, "run", boom)
-    h = lots.module_history([("engine", path)], {})
+    h = lotpolicy.module_history([("engine", path)], {})
     assert h["modules"] == {} and "engine" in h["skipped"]
     root = _store(tmp_path, [_item("wi-a", "Something", module="D1")])
     wp = _plan(root, repos=[("engine", path)], read_merged=False)
@@ -367,3 +397,11 @@ def test_brain_wave_plan_json_carries_the_new_keys(tmp_path, capsys):
     assert set(data["starvation"]) >= {"share", "places", "slot", "filled", "free", "candidates", "ages", "moves"}
     assert list(data["carried"]) == ["wi-old"] and data["monoliths"] == [] and data["config_errors"] == []
     assert data["rounds"][0][0]["points"] == 3 and data["rounds"][0][0]["budget"] == "600k"
+
+
+def test_brain_wave_propose_lots_carry_their_points_and_budget(tmp_path):
+    from brain import propose, resume, waves
+    root = _store(tmp_path, [_item("wi-a", "core.py", "M"), _item("wi-b", "core.py", "S"), _item("wi-c", "c.py", "L")])
+    store = root / "notes" / "graph"
+    rows, _ = propose._lots(waves.load(store, root), resume.Store.load(store), ["wi-a", "wi-b", "wi-c"], set(), 3)
+    assert sorted((r["points"], r["budget"]) for r in rows) == [(3, "600k"), (4, "600k")]

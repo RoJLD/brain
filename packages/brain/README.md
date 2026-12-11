@@ -773,7 +773,8 @@ module read as `brain/x.py`, that its title, `props.where`, `props.size_reason` 
 a feature it delivers with 6 CodeRefs or fewer; what a surface hook adds), **weak** what only stands near it (a file its
 other props name, a spec document, a broader feature's or its module's CodeRefs; for an item with no strong entry, the
 code files its module's last 5 merged PRs touched, read from the repos' last 100 first-parent commits and mapped to
-items as `close-merged` maps them: `brain.lots.module_history`, « Surface from module history »). The items that meet
+items as `close-merged` maps them, a PR with no code file left out: `brain.lotpolicy.module_history`, « Surface from
+module history »; a guess, so what it meets is a possible conflict, never a lot). The items that meet
 on a **code** file, a strong entry on one side at least, share a lot (one session, one PR), run in the order of their
 `depends_on`; a strong entry that is no code (a log, graph YAML, a generated file, a registry, a doc: the retro's
 classes) counts with the hot files; two weak entries that meet are listed as possible conflicts and join nothing. The
@@ -782,11 +783,13 @@ hot files every PR adds to (the READMEs, CHANGELOGs, `formats.md`,
 (touched by 10 % of the last 100 first-parent commits or more, 5 at least, mostly by additions: one `git log --numstat`
 a repo, `brain.lots.history_hot`; listed « Hot by history »), are counted apart and listed in the lots' order, to merge
 origin/main before the push. A lot over the **convergence ceiling** (config.json `wave_plan.max_items`, 3 items, and
-`wave_plan.max_points`, 4 size points: S 1, M 2, L 4, XL 8, an unsized item as M, so two L items never converge), or
-whose longest `depends_on` chain is over 3, is split: the links through its most shared file are cut first, and each
-cut file is listed as a merge-order note (« Lots split »). Each lot says its points and the budget its brief starts
-under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M). A code file 4 items or more collide on is a
-**monolith candidate**: the plan proposes its split item (`brain item add ... --title "Split X along its features"`).
+`wave_plan.max_points`, 4 size points: S 1, M 2, L 4, XL 8, an unsized item as M, so two L items never converge;
+`brain.lotpolicy`; a value it cannot use, a key it does not know or a config.json that does not read is said on the
+plan's head, the default kept), or whose longest `depends_on` chain is over 3, is split: the links through its most
+shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »). Each lot says its
+points and the budget its brief starts under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M); `brain wave
+propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
+candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
 **Carry-with**: a startable item of size S created over 14 days ago, in no wave or a later one, whose strong code
 entries all lie inside a lot's files is carried with the first lot it fits within the ceiling (« carried with », the
 command that moves it into the wave). Beside the quick-win slot, a **starvation slot** keeps `wave_plan.starvation_share`

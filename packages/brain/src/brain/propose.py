@@ -543,8 +543,10 @@ def _row(plan: waves.Plan, nid: str, k: int, why: str = "") -> dict:
                                                                  80), "why": why}
 
 
-def _lots(plan: waves.Plan, st: resume.Store, ids: list[str], own: set[str], at_once: int) -> tuple[list, list]:
-    """A wave's lots and rounds: the lot cutter's, an own-lot item taken out to a lot of its own."""
+def _lots(plan: waves.Plan, st: resume.Store, ids: list[str], own: set[str], at_once: int,
+          ceiling: lots.Ceiling = lots.DEFAULT_CEILING) -> tuple[list, list]:
+    """A wave's lots and rounds: the lot cutter's under the convergence ``ceiling`` (config.json wave_plan), an
+    own-lot item taken out to a lot of its own; each lot with its size points and budget."""
     if not ids:
         return [], []
     code = collisions.coderefs(st)
@@ -552,7 +554,9 @@ def _lots(plan: waves.Plan, st: resume.Store, ids: list[str], own: set[str], at_
     for i, u in units.items():
         u.after = sorted(lots._inside(plan, i, set(units)))
     _acyclic(units)
-    found = _grouped(plan, _alone(lots.cut(units, lots.params_of(None).ceiling).lots, units, own), units, own)
+    found = _grouped(plan, _alone(lots.cut(units, ceiling).lots, units, own), units, own)
+    for lot in found:
+        lot.weigh(units)
     return _numbered(lots.rounds_of(found, units, at_once))
 
 
@@ -738,8 +742,9 @@ def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", 
     standing, every = _open(plan)
     fill.run(fill.exclude([i for i in every if pls[i].status != "composed"], every))
     caps = lots.caps_in_force(root, project, at_once)
+    ceiling = lots.params_of(root).ceiling   # brain wave plan's (its errors said there)
     st = resume.Store.load(store)
-    drafted = _waves(plan, st, pls, fill, wid, standing, caps["at_once"], cap)
+    drafted = _waves(plan, st, pls, fill, wid, standing, caps["at_once"], cap, ceiling)
     out = _out(plan, fill)
     questions = _questions(pls, fill)
     return Proposal(plan.label(wid) or wid, cap, drafted, out, questions, _checks(plan, fill, pls), merged,
@@ -761,7 +766,8 @@ def _here(plan: waves.Plan, by_pos: dict[int, str], k: int) -> tuple[str, str]:
     return w, plan.labels.get(w, ("", ""))[0]
 
 
-def _waves(plan, st, pls, fill: _Fill, wid: str, standing: list[str], at_once: int, cap: dict) -> list[Wave]:
+def _waves(plan, st, pls, fill: _Fill, wid: str, standing: list[str], at_once: int, cap: dict,
+           ceiling: lots.Ceiling = lots.DEFAULT_CEILING) -> list[Wave]:
     out = []
     label = plan.label(wid)
     by_pos = placement._Ctx.of(plan).by_pos
@@ -770,7 +776,7 @@ def _waves(plan, st, pls, fill: _Fill, wid: str, standing: list[str], at_once: i
         doors = [i for i in ids if _door(plan, i)]
         here, own = _here(plan, by_pos, k)   # a wave the plan has there: its own id and label
         label, kind = _release(label, own, bool(doors))
-        lot_rows, rounds = _lots(plan, st, ids, {i for i in ids if pls[i].own_lot}, at_once)
+        lot_rows, rounds = _lots(plan, st, ids, {i for i in ids if pls[i].own_lot}, at_once, ceiling)
         pts = sum(points(plan, i) for i in ids)
         w = Wave(k, here or f"wave-s{k}", label, kind,
                  [_row(plan, i, k, "composed" if pls[i].status == "composed" else "") for i in ids], list(standing),
