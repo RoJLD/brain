@@ -148,17 +148,29 @@ def _code_row(c: dict) -> dict:
             "planned": [], "sources": []}
 
 
+def docgraph_state(d: dict) -> tuple[str, str]:
+    """A documentation graph's state and why: ``unreadable`` with its error; its ``freshness.state`` when it has one
+    (``read`` sets it against its head); else ``ok``, pinned or describing its commit."""
+    if not d.get("ok"):
+        return "unreadable", one(d.get("error") or "")
+    ref, f = str(d.get("ref") or ""), d.get("freshness")
+    why = f"pinned at {ref[:12]}" if d.get("read_only") and ref else f"describes {ref[:12]}" if ref else ""
+    if isinstance(f, dict) and isinstance(f.get("state"), str) and f["state"]:
+        return f["state"], one(f.get("reason") or why)
+    return "ok", why
+
+
+def _docgraph_regen(name: str, path: str, pinned: bool) -> list[str]:
+    if pinned:
+        return [f"brain docgraph pin {name} --from CLONE --ref REF --file PATH"]
+    return [f"brain docgraph validate {path}"] if path else []
+
+
 def _docgraph_row(d: dict) -> dict:
     name, path = str(d.get("name") or ""), str(d.get("path") or "")
-    ok, ro = bool(d.get("ok")), bool(d.get("read_only"))
-    ref, f = str(d.get("ref") or ""), d.get("freshness")
-    state = "ok" if ok else "unreadable"
-    why = (f"pinned at {ref[:12]}" if ro and ref else f"describes {ref[:12]}" if ref else "") if ok else one(
-        d.get("error") or "")
-    if ok and isinstance(f, dict) and isinstance(f.get("state"), str) and f["state"]:   # against its head (read)
-        state, why = f["state"], one(f.get("reason") or why)
-    regen = ([f"brain docgraph pin {name} --from CLONE --ref REF --file PATH"] if ro else
-             [f"brain docgraph validate {path}"] if path else [])
+    ro, ref = bool(d.get("read_only")), str(d.get("ref") or "")
+    state, why = docgraph_state(d)
+    regen = _docgraph_regen(name, path, ro)
     return {"id": f"docgraph:{name or path}", "kind": "docgraph", "graph": name or path, "path": path, "title": "",
             "state": state, "why": why, "nodes": _int(d.get("nodes")), "edges": _int(d.get("edges")),
             "mode": str(d.get("kind") or "federated"), "day": "", "commit": ref[:12], "uncommitted": False,
