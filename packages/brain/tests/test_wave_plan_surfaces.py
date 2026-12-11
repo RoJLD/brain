@@ -1,7 +1,8 @@
 """wi-brain-wave-plan-surfaces: brain wave plan cuts lots by weighted surfaces (brain.collisions.weighted: strong what
 an item says it edits, weak what only stands near it; a weak-weak meeting is listed, never a lot), files hot by the
-repos' history (brain.lots.history_hot), broad items alone and last, and a lot cap that splits a lot over 8 items or a
-chain over 3 by cutting its most shared file. Fixtures only: a store and a repo built here, the tests' Ada."""
+repos' history (brain.lots.history_hot), broad items alone and last, and a lot cap that splits a lot over the
+convergence ceiling (3 items, 4 size points: tests/test_wave_plan_convergence.py) or a chain over 3 by cutting its
+most shared file. Fixtures only: a store and a repo built here, the tests' Ada."""
 
 import os
 import shutil
@@ -12,7 +13,7 @@ import pytest
 import yaml
 from conftest import GIT_ENV, git_init, run_git
 
-from brain import cli, closemerged, collisions, governor, lots, quota, resume
+from brain import cli, closemerged, collisions, governor, lotpolicy, lots, quota, resume
 from brain.commands import next as next_cmd
 
 SCHEMA = (
@@ -109,22 +110,23 @@ def test_a_strong_entry_meets_a_weak_one_and_joins(tmp_path):
 def test_a_lot_over_the_cap_is_split_at_its_most_shared_file(tmp_path):
     items = [{"id": f"wi-{k:02d}", "title": f"hub.py and own{k // 2}.py"} for k in range(10)]
     wp = _plan(_store(tmp_path, items))
-    assert max(len(lot.items) for lot in wp.lots) <= lots.LOT_CAP
+    assert max(len(lot.items) for lot in wp.lots) <= lotpolicy.MAX_ITEMS
     assert [c["file"] for c in wp.cuts] == ["hub.py"] and len(wp.cuts[0]["items"]) == 10
-    assert len(wp.lots) == 5   # the pairs that share their own file stay together
+    assert len(wp.lots) == 5   # the pairs that share their own file stay together (two M items: 4 points)
     text = "\n".join(lots.render(wp))
-    assert "Lots split (1 file(s) cut, over 8 items or a chain over 3)" in text
+    assert "Lots split (1 file(s) cut, over the ceiling of 3 item(s) and 4 point(s) or a chain over 3)" in text
     assert "  hub.py: wi-00 (lot " in text
 
 
 def test_a_chain_over_three_is_split(tmp_path):
     items = [{"id": f"wi-c{k}", "title": "chain.py"} for k in range(4)]
     edges = [{"from": f"wi-c{k + 1}", "to": f"wi-c{k}", "type": "depends_on"} for k in range(3)]
-    wp = _plan(_store(tmp_path, items, edges))
+    wide = lotpolicy.Params(lotpolicy.Ceiling(8, 32))   # a ceiling the chain fits: the chain cap alone splits it
+    wp = _plan(_store(tmp_path, items, edges), settings=wide)
     assert len(wp.lots) == 4 and len(wp.rounds) == 4   # one item a lot, in the chain's order
     assert [wp.lots[r[0] - 1].items for r in wp.rounds] == [["wi-c0"], ["wi-c1"], ["wi-c2"], ["wi-c3"]]
     assert wp.cuts == [{"file": "chain.py", "items": ["wi-c0", "wi-c1", "wi-c2", "wi-c3"]}]
-    three = _plan(_store(tmp_path / "three", items[:3], edges[:2]))
+    three = _plan(_store(tmp_path / "three", items[:3], edges[:2]), settings=wide)
     assert len(three.lots) == 1 and three.cuts == []   # a chain of three fits
 
 

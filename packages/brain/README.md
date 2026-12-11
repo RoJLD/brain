@@ -786,14 +786,34 @@ gesture awaited (`props.external_blocker`), another wave's apart (« kept open o
 `--no-merged` reads no PR. Then each open item's predicted surface, weighted (`brain.collisions.weighted`): **strong** what says what it edits (a file, or a `brain.x`
 module read as `brain/x.py`, that its title, `props.where`, `props.size_reason` or `props.files` name; the CodeRefs of
 a feature it delivers with 6 CodeRefs or fewer; what a surface hook adds), **weak** what only stands near it (a file its
-other props name, a spec document, a broader feature's or its module's CodeRefs). The items that meet on a file, a
-strong entry on one side at least, share a lot, run in the order of their `depends_on`; two weak entries that meet are
-listed as possible conflicts and join nothing. The hot files every PR adds to (the READMEs, CHANGELOGs, `formats.md`,
+other props name, a spec document, a broader feature's or its module's CodeRefs; for an item with no strong entry, the
+code files its module's last 5 merged PRs touched, read from the repos' last 100 first-parent commits and mapped to
+items as `close-merged` maps them, a PR with no code file left out: `brain.lotpolicy.module_history`, « Surface from
+module history »; a guess, so what it meets is a possible conflict, never a lot). The items that meet
+on a **code** file, a strong entry on one side at least, share a lot (one session, one PR), run in the order of their
+`depends_on`; a strong entry that is no code (a log, graph YAML, a generated file, a registry, a doc: the retro's
+classes) counts with the hot files; two weak entries that meet are listed as possible conflicts and join nothing. The
+hot files every PR adds to (the READMEs, CHANGELOGs, `formats.md`,
 `FEATURES.md`, `config.schema.json`, the `changes/` fragments; `--hot` adds one), and those the repos' history shows so
 (touched by 10 % of the last 100 first-parent commits or more, 5 at least, mostly by additions: one `git log --numstat`
 a repo, `brain.lots.history_hot`; listed « Hot by history »), are counted apart and listed in the lots' order, to merge
-origin/main before the push. A lot over 8 items, or whose longest `depends_on` chain is over 3, is split: the links
-through its most shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »). A broad
+origin/main before the push. A lot over the **convergence ceiling** (config.json `wave_plan.max_items`, 3 items, and
+`wave_plan.max_points`, 4 size points: S 1, M 2, L 4, XL 8, an unsized item as M, so two L items never converge;
+`brain.lotpolicy`; a value it cannot use, a key it does not know or a config.json that does not read is said on the
+plan's head, the default kept), or whose longest `depends_on` chain is over 3, is split: the links through its most
+shared file are cut first, and each cut file is listed as a merge-order note (« Lots split »): the lots it
+parted still share that code file and may run in one round, an accepted and visible collision merged in the
+lots' order (an ordering edge would turn a cluster of 20 items into 20 rounds; its cure is the monolith
+candidate's split item). Each lot says its
+points and the budget its brief starts under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M); `brain wave
+propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
+candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
+**Carry-with**: a startable item of size S created over 14 days ago, in no wave or a later one, whose strong code
+entries all lie inside what the lot's items say they edit (their strong entries) is carried with the first lot it fits within the ceiling (« carried with », the
+command that moves it into the wave). Beside the quick-win slot, a **starvation slot** keeps `wave_plan.starvation_share`
+of the wave's places (0.1, one place at least; 0 none) for the oldest startable items: the wave's open items created
+over 14 days ago fill it, and while a place is free the plan names the oldest startable items outside the wave (none
+carried, none a quick-win candidate), with their age and the command that moves them. A broad
 item (more than 30 strong entries, or a repo's standing debt item: `props.audit_repo` or `props.standing`) is a lot of
 its own, in the last round when nothing waits on it. A lot that holds another's prerequisite comes a round earlier, the lots that unblock the most first. A round holds
 at most: the smaller of the desktop app's working sessions (`usage.guard.app_working`, 5: the engine cannot read the
