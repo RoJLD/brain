@@ -219,19 +219,21 @@ def _features(p: Plan, index: dict, store: Path) -> None:
         fid = named if named in feats else alias.get(named, "")
         if not fid:
             p.features_unknown.append(named)
-            continue
-        if fid in seen:
-            continue
-        seen.add(fid)
-        props, repos = feats[fid].get("props") or {}, features.delivered_by(m, fid)
-        current = str(feats[fid].get("status") or "")
-        if (p.pr.merged_at and p.pr.merged_at <= str(props.get("status_merged") or "")
-                and not features.foreign_evidence(repos, feats[fid])):
-            p.features_done.append(fid)
-        elif why := features.refusal(repos, current, p.pr.repo, status):
-            p.features_left.append((fid, why))
-        else:
-            p.features.append((fid, current, status))
+        elif fid not in seen:
+            seen.add(fid)
+            _feature(p, m, fid, feats[fid], status)
+
+
+def _feature(p: Plan, m: features.Model, fid: str, node: dict, status: str) -> None:
+    """The feature named by the PR with ``status``: already applied, left (brain.features.refusal: another repo's PR,
+    a lower status) or to set."""
+    repos, current = features.delivered_by(m, fid), str(node.get("status") or "")
+    if features.applied(repos, node, p.pr.merged_at):
+        p.features_done.append(fid)
+    elif why := features.refusal(repos, current, p.pr.repo, status):
+        p.features_left.append((fid, why))
+    else:
+        p.features.append((fid, current, status))
 
 
 def _fragments(p: Plan) -> None:

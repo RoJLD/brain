@@ -637,6 +637,13 @@ def foreign_evidence(repos: set[str], node: dict) -> bool:
     return bool(repos and name and name not in repos)
 
 
+def applied(repos: set[str], node: dict, merged: str) -> bool:
+    """A PR merged at ``merged`` is already applied to the feature: its merge is not after ``status_merged``, unless
+    the feature's evidence is a PR of another repo (:func:`foreign_evidence`), which its own repo's PRs replace."""
+    done = str((node.get("props") or {}).get("status_merged") or "")
+    return bool(merged and merged <= done and not foreign_evidence(repos, node))
+
+
 def fetch_prs(repo_dir: Path, limit: int = PR_LIMIT) -> list[dict] | None:
     """The repo's last merged PRs (gh pr list), None when gh cannot answer."""
     cmd = ["gh", "pr", "list", "--state", "merged", "--limit", str(limit), "--json", "number,title,body,mergedAt"]
@@ -654,6 +661,20 @@ def fetch_prs(repo_dir: Path, limit: int = PR_LIMIT) -> list[dict] | None:
     return got if isinstance(got, list) else None
 
 
+def _pr_events(repos: list[tuple[str, Path]], fetch, out) -> list[tuple]:
+    """(merged, repo, number, feature, status) for each declaration of the repos' merged PRs, in merge order."""
+    events = []
+    for name, folder in repos:
+        prs = fetch(folder)
+        if prs is None:
+            print(f"features: the merged PRs of {name} were not read (gh); statuses unchanged", file=out)
+            continue
+        for pr in prs:
+            for fid, status in named(f"{pr.get('title', '')}\n{pr.get('body', '')}"):
+                events.append((str(pr.get("mergedAt") or ""), name, int(pr.get("number") or 0), fid, status))
+    return sorted(set(events))
+
+
 def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=None, write: bool = True) -> int:
     """Set each feature's status from the merged PRs that declare one for it, in merge order, after its
     ``status_merged`` (so a PR applies once and a later hand change stands); only a PR of the feature's own repo, and
@@ -668,29 +689,14 @@ def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=No
         return 0
     m = load_store(store)
     delivers = {fid: delivered_by(m, fid) for fid in feats}
-    events = []
-    for name, folder in repos:
-        prs = fetch(folder)
-        if prs is None:
-            print(f"features: the merged PRs of {name} were not read (gh); statuses unchanged", file=out)
-            continue
-        for pr in prs:
-            for fid, status in named(f"{pr.get('title', '')}\n{pr.get('body', '')}"):
-                events.append((str(pr.get("mergedAt") or ""), name, int(pr.get("number") or 0), fid, status))
     plan: dict[str, tuple] = {}
     level = {fid: str(n.get("status") or "") for fid, n in feats.items()}   # the status as the PRs move it
-    for merged, name, num, fid, status in sorted(set(events)):
+    for merged, name, num, fid, status in _pr_events(repos, fetch, out):
         if fid not in feats:
             print(f"features: {name} #{num} names {fid}, which is not a feature", file=out)
-            continue
-        node = feats[fid]
-        done = str((node.get("props") or {}).get("status_merged") or "")
-        if not foreign_evidence(delivers[fid], node) and merged and merged <= done:
-            continue
-        if refusal(delivers[fid], level[fid], name, status):
-            continue
-        plan[fid] = (merged, name, num, status)
-        level[fid] = status
+        elif not applied(delivers[fid], feats[fid], merged) and not refusal(delivers[fid], level[fid], name, status):
+            plan[fid] = (merged, name, num, status)
+            level[fid] = status
     for fid, (merged, name, num, status) in sorted(plan.items()):
         node = feats[fid]
         old, props = node.get("status"), node.get("props") or {}
