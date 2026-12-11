@@ -1,6 +1,8 @@
 """The registry's functions (brain.commands): the command modules loaded in ORDER, their parsers added, the module of
 a command, the usage lines and the NO_PROJECT names, for build_parser and the dispatch (brain.cli); the check that
-each module's declarations (PHASE, ALIASES, NO_PROJECT) match what it does."""
+each module's declarations (PHASE, ALIASES, NO_PROJECT) match what it does. A command line loads its command's module
+alone (:func:`module_of`, wi-brain-cli-lazy-imports): the other modules, and the domain modules they import, are not
+read."""
 
 from __future__ import annotations
 
@@ -32,10 +34,21 @@ def load() -> tuple[ModuleType, ...]:
     return tuple(sorted(mods, key=lambda m: (getattr(m, "ORDER", LAST), m.__name__)))
 
 
-def register_all(sub: argparse._SubParsersAction, ctx: Context) -> dict[str, ModuleType]:
-    """Each command module's parser added to ``sub``, in ORDER: {command or alias: its module}."""
+def module_of(word: str) -> ModuleType | None:
+    """The command module of the file ``word`` names (``-`` read as ``_``), imported alone; None when no module has
+    that name: an alias, a project's plugin or a typo, which only every module's parsers tell apart."""
+    name = word.replace("-", "_")
+    if name.startswith("_") or name not in _names():
+        return None
+    return importlib.import_module(f"{__package__}.{name}")
+
+
+def register_all(sub: argparse._SubParsersAction, ctx: Context,
+                 mods: tuple[ModuleType, ...] | None = None) -> dict[str, ModuleType]:
+    """Each command module's parser added to ``sub``, in ORDER (``mods``, default every one): {command or alias: its
+    module}."""
     owners: dict[str, ModuleType] = {}
-    for mod in load():
+    for mod in load() if mods is None else mods:
         before = set(sub.choices)
         mod.register(sub, ctx)
         owners.update({name: mod for name in sub.choices if name not in before})
@@ -50,16 +63,18 @@ def owner(name: str) -> ModuleType:
     return _OWNERS[name]
 
 
-def usage() -> list[str]:
-    """brain --help's usage lines: each command module's USAGE, in USAGE_ORDER (then by name)."""
-    mods = sorted((m for m in load() if getattr(m, "USAGE", "")),
+def usage(mods: tuple[ModuleType, ...] | None = None) -> list[str]:
+    """brain --help's usage lines: each command module's USAGE (``mods``, default every one), in USAGE_ORDER (then by
+    name)."""
+    mods = sorted((m for m in (load() if mods is None else mods) if getattr(m, "USAGE", "")),
                   key=lambda m: (getattr(m, "USAGE_ORDER", LAST), m.__name__))
     return [line for m in mods for line in m.USAGE.removesuffix("\n").split("\n")]
 
 
-def no_project() -> set[str]:
-    """The parsers no --project is added after (brain.cli): every command module's NO_PROJECT."""
-    return {name for m in load() for name in getattr(m, "NO_PROJECT", ())}
+def no_project(mods: tuple[ModuleType, ...] | None = None) -> set[str]:
+    """The parsers no --project is added after (brain.cli): each command module's NO_PROJECT (``mods``, default every
+    one)."""
+    return {name for m in (load() if mods is None else mods) for name in getattr(m, "NO_PROJECT", ())}
 
 
 PHASES = ("run", "early", "both")   # a command module's PHASE: run (the default), early or both

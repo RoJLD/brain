@@ -59,7 +59,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import config, detail, guards, net, paths, projects
+from . import config, guards, net, paths, projects
 
 RECENT_HOURS = 24
 CURRENT = "the current folder"   # why a worktree the shell stands in stays
@@ -649,6 +649,7 @@ def queue_command(rp: RepoPlan) -> list[str]:
 
 
 def apply_remote(rp: RepoPlan, env: dict | None = None) -> list[str]:
+    from . import detail   # here: detail imports the cockpit, which brain next and queue never need (tidy's importers)
     why = detail.refused(env)
     if why:
         return [f"remote: {len(rp.remote or [])} merged branch(es) left: {why}; put it to "

@@ -74,7 +74,7 @@ def test_install_is_idempotent(seen):
 def test_the_command_installs_it_first(monkeypatch):
     calls = []
     monkeypatch.setattr(nowindow, "install", lambda: calls.append("install"))
-    monkeypatch.setattr(cli, "build_parser", lambda: calls.append("parser") or (_ for _ in ()).throw(SystemExit(0)))
+    monkeypatch.setattr(cli, "build_parser", lambda *a: calls.append("parser") or (_ for _ in ()).throw(SystemExit(0)))
     with pytest.raises(SystemExit):
         cli.main(["--version"])
     assert calls == ["install", "parser"]
