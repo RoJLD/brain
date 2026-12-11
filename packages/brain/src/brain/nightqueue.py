@@ -25,8 +25,8 @@ brief and its worktree exist, its budget in range), with the command it would ru
 **The run** (:func:`run`, ``brain night run --apply``: the owner's gesture or their scheduled task, refused in a Claude
 Code session's shell; one run at a time, the lock ``night``). For each ready lot, in order:
 
-1. the quota: the weekly window at ``night.quota_stop`` % or more (default 85, the standing ADR's stop), or no
-   reading of it in force, stops the run before the lot (fail closed);
+1. the quota: the weekly window at ``night.quota_stop`` % or more (default 85, the standing ADR's stop), no reading
+   of it in force, or one older than :data:`QUOTA_MAX_AGE`, stops the run before the lot (fail closed);
 2. the lot's session: ``claude -p`` in its worktree, told to read its brief and, when it stops, to write its result
    file (``<BRAIN_HOME>/night/runs/<date>/<id>.result.json``: ``status`` done, continue or failed, its ``prs``,
    ``one_way_door``). ``continue`` gives it another turn (``--resume``) while its context, read from the turn's last
@@ -35,14 +35,17 @@ Code session's shell; one run at a time, the lock ``night``). For each ready lot
    carries on from the note (at most ``night.max_restarts`` times); a **lot** stops there, checkpointed, for the
    morning to expand. An error, a timeout, an exit code other than 0, a turn with no result file or ``failed`` is a
    failure: the run stops;
-3. the merge gate, per PR of the result: held for the morning when ``night.merge`` is off (the default), when the
-   PR touches a one-way door (:func:`one_way`: a contract lock, a schema, a licence, a version, tag or pin PR, a
-   ``Contract:`` line, the lot's own word, ``night.hold`` globs), else queued with ``brain ship`` and merged by ``brain
-   ship --run``, whose gate is the standing ADR's: the review stamp with no finding open, every CI check green at the
-   head merged, the public check's stamp. A PR the gate refuses is held; one the merger fails stops the run.
+3. the merge gate, per PR of the result: held for the morning when its lot stopped checkpointed, when it is a draft
+   or not open, when gh lists :data:`FILES_CUT` files or more, when it touches a one-way door (:func:`one_way`: a
+   contract lock, a schema, a licence, a version, tag or pin PR, a ``Contract:`` line, the lot's own word,
+   ``night.hold`` globs), when ``night.merge`` is off (the default), or when the ship queue holds another open PR
+   (the merger takes them all); else queued with ``brain ship`` and merged by ``brain ship --run``, whose gate is the
+   standing ADR's: the review stamp with no finding open, every CI check green at the head merged, the public
+   check's stamp. A PR the gate refuses is held; one the merger did not merge for any other reason stops the run.
 
-Then the digest (:func:`write_digest`): ``<BRAIN_HOME>/night/digest-<date>.json`` (``v`` 1) and its Markdown beside
-it; ``brain night digest`` prints the latest. v1 is bounded: one machine, one lot at a time; the scheduled task that
+A lot that ran to its end leaves the queue before its PRs are gated (it never runs twice). The digest
+(:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<date>.json`` (``v`` 1) and its Markdown beside it, is written
+after each lot and at the end, a crash included (its stop ``crash``); ``brain night digest`` prints the latest. v1 is bounded: one machine, one lot at a time; the scheduled task that
 starts it is planned and applied apart (wi-brain-night-test-phase), never by this module.
 """
 
@@ -53,11 +56,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -73,12 +77,17 @@ PERMISSION_MODES = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontA
 BUDGET_MIN, BUDGET_MAX = 50_000, 1_000_000
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 PROBE_TIMEOUT = 30
+# A weekly reading older than this is no reading: nobody notes one at night, and the governor's pace runs past a
+# reading for an hour at most, so an evening's reading covers the night and a week-old one stops it (fail closed)
+QUOTA_MAX_AGE = timedelta(hours=12)
 # A one-way door (the standing ADR's list, as files and words a PR shows): held for the owner's word in the morning
 ONE_WAY_GLOBS = ("*contracts.lock/*", "*schemas/*", "*.schema.json", "LICENSE*", "*/LICENSE*", "NOTICE*", "*/NOTICE*",
                  "*pyproject.toml", "*migrations.py")
 VERSION_TITLE = re.compile(r"^\s*(release|version|bump|pin|tag)\b|\bv?\d+\.\d+\.\d+\b", re.I)
 VERSION_BRANCH = re.compile(r"(^|/)(release|version|bump|pin|tag)[-/]", re.I)
 DOOR_BODY = re.compile(r"^\s*(Contract:|One-way door:)", re.I | re.M)
+FILES_CUT = 100   # gh pr view --json files gives 100 files at most: a list that long may hide a one-way door
+OPEN_SHIP = ("queued", "running")   # a ship queue entry the merger would take
 
 
 class NightError(RuntimeError):
@@ -97,15 +106,32 @@ Runner = Callable[[list, "Path | None", float], Result]
 
 
 def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
-    """Run ``argv`` with no shell and no stdin, bounded by ``timeout`` seconds."""
+    """Run ``argv`` with no shell and no stdin, bounded by ``timeout`` seconds; past it the whole process tree is
+    stopped (its own process group on POSIX, ``taskkill /T`` on Windows), so a session's tools do not run on."""
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     try:
-        p = subprocess.run([str(a) for a in argv], cwd=str(cwd) if cwd else None, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired as exc:
-        return Result(124, str(exc.stdout or ""), str(exc.stderr or ""), timed_out=True)
+        p = subprocess.Popen([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
+                             errors="replace", **group)
     except OSError as exc:
         return Result(127, "", str(exc))
-    return Result(p.returncode, p.stdout or "", p.stderr or "")
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(p)
+        out, err = p.communicate()
+        return Result(124, out or "", err or "", timed_out=True)
+    return Result(p.returncode, out or "", err or "")
+
+
+def _kill_tree(p: subprocess.Popen) -> None:
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=30)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        p.kill()
 
 
 def _now() -> datetime:
@@ -264,12 +290,18 @@ def quota_now(now: datetime | None = None) -> dict:
     now = now or _now()
     q = governor.quota_now(now, dict(governor.DEFAULTS))
     week = q["windows"].get("week")
-    return {"pct": week["pct"], "how": week["how"], "resets": week.get("resets")} if week else \
-        {"pct": None, "how": "no reading of the weekly window in force (brain usage quota --observe)"}
+    if not week:
+        return {"pct": None, "how": "no reading of the weekly window in force (brain usage quota --observe)"}
+    at = governor._dt(week.get("at"))
+    if at is None or now - at > QUOTA_MAX_AGE:
+        return {"pct": None, "how": f"the newest weekly reading ({week.get('at')}) is older than "
+                                    f"{QUOTA_MAX_AGE.total_seconds() / 3600:g} h: note a fresh one before the night"}
+    return {"pct": week["pct"], "how": week["how"], "resets": week.get("resets"), "at": week.get("at")}
 
 
 def quota_stop(st: dict, q: dict) -> str:
-    """Why the quota stops the night ('' when it does not): at or over the stop, or unknown (fail closed)."""
+    """Why the quota stops the night ('' when it does not): at or over the stop, or unknown or too old (fail
+    closed)."""
     if q.get("pct") is None:
         return f"the weekly quota is unknown: {q.get('how')}"
     if q["pct"] >= st["quota_stop"]:
@@ -364,8 +396,9 @@ def continue_prompt(lot: dict, result: Path) -> str:
         RESULT_SPEC.format(result=result) + "."
 
 
-def handover_prompt(lot: dict, result: Path, note: Path, pct: float) -> str:
-    return (f"Your context reached {pct:.0f} % of your budget. Write your hand-over note to {note} (what is done, "
+def handover_prompt(lot: dict, result: Path, note: Path, pct: float | None) -> str:
+    where = f"reached {pct:.0f} % of your budget" if pct is not None else "cannot be measured"
+    return (f"Your context {where}. Write your hand-over note to {note} (what is done, "
             f"what is left, how to resume), then " + RESULT_SPEC.format(result=result) + " with status continue, "
             "and stop.")
 
@@ -379,14 +412,14 @@ def successor_prompt(lot: dict, result: Path, note: Path, n: int) -> str:
 
 def context_tokens(result: dict) -> int | None:
     """The session's context at the end of the turn: the last API call's input (fresh, cache read and cache
-    written) plus its output; None when the result gives no per-call usage."""
-    its = (result.get("usage") or {}).get("iterations") if isinstance(result.get("usage"), dict) else None
-    if not isinstance(its, list) or not its or not isinstance(its[-1], dict):
-        return None
-    last = its[-1]
+    written) plus its output; without per-call usage, the turn's whole usage (every call's sum: an overstatement,
+    so the threshold comes early, never late); None when the result gives no usage at all."""
+    usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    its = usage.get("iterations")
+    last = its[-1] if isinstance(its, list) and its and isinstance(its[-1], dict) else usage
     keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
-    vals = [last.get(k) for k in keys]
-    return sum(int(v) for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool))
+    vals = [last.get(k) for k in keys if isinstance(last.get(k), (int, float)) and not isinstance(last.get(k), bool)]
+    return sum(int(v) for v in vals) if vals else None
 
 
 def read_result(f: Path) -> dict:
@@ -442,7 +475,7 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
     res = _json_result(r.out)
     _count(res, run)
     if r.rc != 0 or not res or res.get("is_error"):
-        detail = str(res.get("result") or res.get("api_error") or r.err.strip()[-300:] or "")[:300]
+        detail = _clean(str(res.get("result") or res.get("api_error") or r.err.strip()[-300:] or "")[:300])
         run.state, run.why = "failed", f"the session failed (exit {r.rc}): {detail or 'no JSON result'}"
         return None
     run.context = context_tokens(res)
@@ -523,33 +556,45 @@ class _Session:
 
     def next_turn(self, quota: Callable[[], dict]) -> list[str]:
         """The next turn's command after a ``continue``: the same session under the threshold, a successor for a
-        coordinator past it; [] (the run's state set) when the lot stops."""
+        coordinator past it (an unknown context counts as past it: fail closed); [] (the run's state set) when the
+        lot stops."""
         run, lot = self.run, self.lot
         state, why = self.bound(quota)
-        if run.context is not None and run.context >= self.st["restart_at"] * lot["budget"] and not state:
-            pct = 100.0 * run.context / lot["budget"]
+        if (run.context is None or run.context >= self.st["restart_at"] * lot["budget"]) and not state:
+            pct = 100.0 * run.context / lot["budget"] if run.context is not None else None
+            where = f"its context reached {pct:.0f} % of its budget" if pct is not None else "its context is unknown"
             if run.kind != "coordinator":
-                state, why = "checkpoint", f"its context reached {pct:.0f} % of its budget: the morning expands it"
+                state, why = "checkpoint", f"{where}: the morning expands it"
             elif run.restarts >= self.st["max_restarts"]:
                 state, why = "checkpoint", f"{run.restarts} restarts, the bound (night.max_restarts)"
             else:
-                return self.hand_over(pct)
+                return self.hand_over(pct, quota)
         if state:
             run.state, run.why = state, why
             return []
-        self.say(f"  {lot['id']}: another turn (context {run.context or '?'})")
+        self.say(f"  {lot['id']}: another turn (context {run.context})")
         return self.argv("--resume", continue_prompt(lot, self.result))
 
-    def hand_over(self, pct: float) -> list[str]:
-        """The coordinator's hand-over turn, then its successor's first command; [] when the note is missing."""
+    def hand_over(self, pct: float | None, quota: Callable[[], dict]) -> list[str]:
+        """The coordinator's hand-over turn, then its successor's first command once the quota and the turns still
+        allow it; [] when the note is missing or the lot stops."""
         run, lot = self.run, self.lot
         note = self.out_dir / f"{lot['id']}.handover-{run.restarts + 1}.md"
-        self.say(f"  {lot['id']}: context at {pct:.0f} %, hand-over to successor {run.restarts + 1}")
+        try:
+            note.unlink()   # a note left by an earlier run of the same day never stands for this one
+        except OSError:
+            pass
+        self.say(f"  {lot['id']}: context at {pct if pct is None else round(pct)} %, hand-over to successor "
+                 f"{run.restarts + 1}")
         hand = self.argv("--resume", handover_prompt(lot, self.result, note, pct))
         if _turn(hand, self.cwd, self.timeout, self.runner, self.result, run) is None:
             return []
         if not note.is_file():
             run.state, run.why = "failed", f"the hand-over note was not written at {note}"
+            return []
+        state, why = self.bound(quota)
+        if state:
+            run.state, run.why = state, why
             return []
         run.restarts += 1
         self.sid = str(uuid.uuid4())
@@ -586,18 +631,33 @@ def gate_pr(pr: dict, lot: dict, run: LotRun, st: dict, runner: Runner = default
     out = {"repo": pr["repo"], "number": pr["number"], "state": "held", "why": ""}
     info, why = _pr_info(pr, lot, runner)
     out["head"] = str(info.get("headRefOid") or "")
-    doors = one_way(info, run.one_way_door, st.get("hold") or []) if info else []
+    if info.get("state") == "MERGED":
+        out.update(state="merged", why="already merged")
+        return out
+    why = why or _not_mergeable(info, run, st)
     if why:
         out["why"] = why
-    elif info.get("state") == "MERGED":
-        out.update(state="merged", why="already merged")
-    elif doors:
-        out["why"] = "a one-way door, the owner's word: " + "; ".join(doors)
     elif not st["merge"]:
         out["why"] = "night.merge is off: held for the morning"
     else:
         out["state"], out["why"] = _ship(pr, lot, st, runner)
     return out
+
+
+def _not_mergeable(info: dict, run: LotRun, st: dict) -> str:
+    """Why the night holds a PR whatever night.merge says ('' when it does not): unfinished (a checkpointed lot,
+    a draft, not open), a file list gh may have cut, a one-way door."""
+    doors = one_way(info, run.one_way_door, st.get("hold") or [])
+    files = info.get("files") or []
+    for why, holds in (("its lot stopped checkpointed: unfinished work", run.state == "checkpoint"),
+                       ("a draft", info.get("isDraft") is True),
+                       (f"not open ({info.get('state')})", info.get("state") != "OPEN"),
+                       (f"{len(files)} files: gh may have cut the list, the one-way door check cannot be trusted",
+                        len(files) >= FILES_CUT),
+                       ("a one-way door, the owner's word: " + "; ".join(doors), bool(doors))):
+        if holds:
+            return why
+    return ""
 
 
 def _pr_info(pr: dict, lot: dict, runner: Runner) -> tuple[dict, str]:
@@ -609,32 +669,51 @@ def _pr_info(pr: dict, lot: dict, runner: Runner) -> tuple[dict, str]:
 
 
 def _ship(pr: dict, lot: dict, st: dict, runner: Runner) -> tuple[str, str]:
-    """The PR queued with brain ship and the merger run: (merged, held or failed, why)."""
-    q = runner(brain_argv("ship", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"], "--json"),
-               Path(lot["cwd"]), 300)
+    """The PR queued with brain ship and the merger run: (merged, held or failed, why). The merger takes every open
+    entry of the machine's ship queue, so the night runs it only when that queue holds no other PR: one the night
+    never gated is never merged by it."""
+    cwd = Path(lot["cwd"])
+    others = _ship_others(pr, runner, cwd)
+    if others:
+        return "held", f"the ship queue holds other PRs ({others}): the night merges only its own"
+    q = runner(brain_argv("ship", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"], "--json"), cwd, 300)
     if q.rc != 0:
         return "held", f"brain ship could not queue it: {q.err.strip()[-200:] or q.out.strip()[-200:]}"
-    r = runner(brain_argv("ship", "--run", "--json"), Path(lot["cwd"]), st["lot_timeout_minutes"] * 60.0)
-    try:
-        rep = json.loads(r.out) if r.out.strip() else {}
-    except ValueError:
-        rep = {}
-    return _ship_outcome(rep if isinstance(rep, dict) else {}, pr, r.err)
+    r = runner(brain_argv("ship", "--run", "--json"), cwd, st["lot_timeout_minutes"] * 60.0)
+    if r.timed_out:
+        return "failed", f"brain ship --run passed its bound of {st['lot_timeout_minutes']} min"
+    return _ship_outcome(_json_result(r.out), pr, r)
 
 
-def _ship_outcome(rep: dict, pr: dict, err: str) -> tuple[str, str]:
+def _ship_others(pr: dict, runner: Runner, cwd: Path) -> str:
+    """The ship queue's open entries other than ``pr``, as text ('' when there are none); its own text when the
+    queue cannot be read (the night then holds the PR)."""
+    r = runner(brain_argv("ship", "--list", "--json"), cwd, 120)
+    rows = _json_result(r.out).get("entries") if r.rc == 0 else None
+    if not isinstance(rows, list):
+        return "brain ship --list could not be read"
+    mine = (pr["repo"], pr["number"])
+    return ", ".join(f"{e.get('repo')}#{e.get('pr')}" for e in rows if isinstance(e, dict)
+                     and e.get("state") in OPEN_SHIP and (e.get("repo"), e.get("pr")) != mine)
+
+
+def _ship_outcome(rep: dict, pr: dict, r: Result) -> tuple[str, str]:
+    """The night's verdict from brain ship --run's report: merged; held only when its gate refused the PR (or a red
+    base keeps it waiting); every other end (failed, culprit, stopped, an error, no report) a failure."""
     done = next((d for d in rep.get("done") or [] if isinstance(d, dict) and d.get("repo") == pr["repo"]
                  and d.get("pr") == pr["number"]), {})
     status, reason = done.get("status"), done.get("reason") or "-"
+    waiting = any(isinstance(w, dict) and w.get("pr") == pr["number"] for w in rep.get("waiting") or [])
     if status == "merged":
         return "merged", "merged by brain ship under the standing authorization"
     if status == "refused":
         return "held", f"the merge gate refused it: {reason}"
     if status:
         return "failed", f"the merger {status}: {reason}"
-    if rep.get("stopped"):
-        return "failed", f"the merger stopped: {rep['stopped']}"
-    return "held", "brain ship --run did not take it: " + (err.strip()[-200:] or "left queued")
+    if waiting:
+        return "held", "its base's last full suite was red: it waits in the ship queue"
+    why = rep.get("stopped") or rep.get("error") or r.err.strip()[-200:] or f"exit {r.rc}, no report"
+    return "failed", f"brain ship --run did not merge it: {why}"
 
 
 # --- the run, the digest --------------------------------------------------------------------------------------------
@@ -646,35 +725,68 @@ def digest_file(day: str) -> Path:
 def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] = quota_now,
         now: Callable[[], datetime] = _now, say: Callable[[str], None] = lambda _l: None) -> dict:
     """The night: each ready lot of the queue in order, its PRs through the gate, stopped at the first failure or at
-    the quota; the queue left with what did not run; the digest written and returned."""
+    the quota; a lot that ran to its end taken out of the queue at once; the digest written after each lot and once
+    more at the end, whatever ends the run (an exception or a signal: its stop ``crash``, then raised again)."""
     start = now()
     day = start.strftime("%Y-%m-%d")
     out_dir = night_dir() / "runs" / day
     out_dir.mkdir(parents=True, exist_ok=True)
+    q = _safe(quota)
     launch = launcher(st, runner)
     state = load_queue()
     lots = lots_of(state)
     d = {"v": V, "started": iso(start), "ended": "", "host": _host(), "launcher": launch.get("version") or "",
-         "merge": st["merge"], "quota_start": quota(), "quota_end": None, "stop": {"reason": "", "detail": ""},
+         "merge": st["merge"], "quota_start": q(), "quota_end": None, "stop": {"reason": "", "detail": ""},
          "lots": []}
     d["stop"] = _blocked(st, state, plan(st, lots, launch, d["quota_start"], start), launch, d["quota_start"])
-    ran: set[str] = set()
-    for lot in lots:
-        rec = _lot_row(lot, d, st, quota)
-        if rec is None:
-            say(f"night: {lot['id']} starts")
-            lr = run_lot(lot, st, launch["path"], out_dir, runner, quota, say)
-            rec = lr.to_json()
-            rec["gate"] = [gate_pr(p, lot, lr, st, runner) for p in lr.prs] if lr.state in ("done", "checkpoint") \
-                else []
-            ran.add(lot["id"])
-            d["stop"] = _stop_after(lot, lr, rec["gate"]) or d["stop"]
-        d["lots"].append(rec)
-    d["quota_end"] = quota()
-    d["ended"] = iso(now())
-    _dequeue(d, {r["id"] for r in d["lots"] if r["id"] in ran and r.get("state") in ("done", "checkpoint")})
-    write_digest(d, day)
+    try:
+        for lot in lots:
+            d["lots"].append(_one_lot(lot, d, st, launch["path"], out_dir, runner, q, say))
+            write_digest(d, day)
+    except BaseException as exc:
+        d["stop"] = {"reason": "crash", "detail": _clean(f"{type(exc).__name__}: {exc}")}
+        raise
+    finally:
+        d["quota_end"] = q()
+        d["ended"] = iso(now())
+        write_digest(d, day)
     return d
+
+
+def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
+    """The quota read so that a failing read is an unknown quota (the night stops), never a crash."""
+    def read() -> dict:
+        try:
+            got = quota()
+        except (OSError, ValueError, KeyError, TypeError) as exc:   # a file or a record the governor cannot read
+            return {"pct": None, "how": f"the quota could not be read: {type(exc).__name__}"}
+        return got if isinstance(got, dict) else {"pct": None, "how": "the quota read gave no record"}
+    return read
+
+
+def _one_lot(lot: dict, d: dict, st: dict, path: str, out_dir: Path, runner: Runner, quota: Callable[[], dict],
+             say: Callable[[str], None]) -> dict:
+    """One lot's row of the digest: run when it may (the night's stop updated), out of the queue once it ran to its
+    end, before its PRs are gated (a lot that pushed is never run again)."""
+    rec = _lot_row(lot, d, st, quota)
+    if rec is not None:
+        return rec
+    say(f"night: {lot['id']} starts")
+    lr = run_lot(lot, st, path, out_dir, runner, quota, say)
+    rec = lr.to_json()
+    if lr.state in ("done", "checkpoint"):
+        _dequeue(d, {lot["id"]})
+        rec["gate"] = [gate_pr(p, lot, lr, st, runner) for p in lr.prs]
+    else:
+        rec["gate"] = []
+    d["stop"] = _stop_after(lot, lr, rec["gate"]) or d["stop"]
+    return rec
+
+
+def _clean(text: str) -> str:
+    """A line for the digest with any line a secret pattern matches dropped (brain.secretscan)."""
+    from . import secretscan
+    return secretscan.clean_text(text)[0]
 
 
 def _blocked(st: dict, state: stateio.State, pre: dict, launch: dict, q: dict) -> dict:

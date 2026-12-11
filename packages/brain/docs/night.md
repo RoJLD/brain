@@ -51,8 +51,10 @@ RESETS_AT`), the queue empty, no lot ready (a brief or a worktree missing, a bud
 shell: it refuses there). One run at a time: the lock `<BRAIN_HOME>/locks/night.lock`. For each ready lot, in order:
 
 1. **The quota.** The weekly window as the usage governor reads it (the newest reading in force, the last forecast's
-   pace): at `night.quota_stop` % or more (default 85, the standing ADR's stop), or with no reading of the week in
-   force, the night stops before the lot. It is read again between a lot's turns.
+   pace): at `night.quota_stop` % or more (default 85, the standing ADR's stop), with no reading of the week in
+   force, or with a newest reading older than 12 hours, the night stops before the lot (fail closed). It is read
+   again between a lot's turns and before a successor starts. Nobody notes a reading at night, and the governor's
+   pace runs past a reading for an hour at most: note one in the evening, right before the night.
 2. **The session.** `claude -p` in the lot's worktree, told to read its brief, never to merge, force-push or amend,
    and, when it stops, to write its result file, `<BRAIN_HOME>/night/runs/<date>/<id>.result.json`:
 
@@ -61,23 +63,34 @@ shell: it refuses there). One run at a time: the lock `<BRAIN_HOME>/locks/night.
    ```
 
    `continue` gets another turn of the same session (`--resume`) while the context stays under `night.restart_at` of
-   the lot's budget (0.6) and the turns under `night.max_turns` (20). Past the threshold:
+   the lot's budget (0.6) and the turns under `night.max_turns` (20). The context is the last API call's tokens
+   (`usage.iterations`), else the turn's whole usage (an overstatement: the threshold comes early); a result with no
+   usage at all counts as past the threshold. Past the threshold:
    - a **coordinator** (`--kind coordinator`) gets one more turn to write its hand-over note,
      `<BRAIN_HOME>/night/runs/<date>/<id>.handover-<n>.md`; then a fresh session, its successor, reads the note and
      the brief and carries on, at most `night.max_restarts` times (3);
    - a **lot** stops checkpointed: the morning decides its expansion (the brief's budget steps).
-3. **The merge gate**, per PR of the result: held for the morning when `night.merge` is off (the default), when it is
-   a one-way door (the lot says so; it touches a `contracts.lock/`, a `schemas/` or `*.schema.json` file, a licence,
-   `pyproject.toml`, `migrations.py`, or a `night.hold` glob; its title or branch says release, version, bump, pin or
-   tag, or a version number; its body has a `Contract:` or `One-way door:` line); else `brain ship PR --slug
-   OWNER/NAME` queues it and `brain ship --run` merges it under its own gate (the review stamp with no finding left
-   open, every CI check green at the head merged, the public check's stamp, `merge.merger`). A PR the gate refuses is
-   held, with its reason.
+3. **The merge gate**, per PR of the result. Held for the morning, whatever `night.merge` says, when its lot stopped
+   checkpointed (unfinished work), when it is a draft or not open, when gh lists 100 files or more (the list may be
+   cut), or when it is a one-way door (the lot says so; it touches a `contracts.lock/`, a `schemas/` or
+   `*.schema.json` file, a licence, `pyproject.toml`, `migrations.py`, or a `night.hold` glob; its title or branch
+   says release, version, bump, pin or tag, or a version number; its body has a `Contract:` or `One-way door:` line).
+   Held too when `night.merge` is off (the default), and when the machine's ship queue holds another open PR:
+   `brain ship --run` takes every queued entry, and the night merges only what it gated itself. Else `brain ship PR
+   --slug OWNER/NAME` queues it and `brain ship --run` merges it under its own gate (the review stamp with no finding
+   left open, every CI check green at the head merged, the public check's stamp, `merge.merger`). A PR the gate
+   refuses, or one a red base keeps waiting, is held with its reason.
 
 **The stops.** The first failure stops the night, the lots after it left in the queue: a session's error (`is_error`,
-an exit code other than 0, no JSON result), a turn past `night.lot_timeout_minutes` (240), a turn that wrote no result
-file or `failed`, a coordinator's hand-over note not written, a merge the merger failed. The quota stops it too,
-before a lot or between turns. A checkpoint is no failure: the night goes on with the next lot.
+an exit code other than 0, no JSON result), a turn past `night.lot_timeout_minutes` (240: the session's whole process
+tree is stopped, its tools included), a turn that wrote no result file or `failed`, a coordinator's hand-over note not
+written in that turn (a note left by an earlier run is removed first), a merge the merger did not do (failed, culprit,
+stopped, crashed, past its bound, no report). The quota stops it too, before a lot, between turns, before a successor.
+A checkpoint is no failure: the night goes on with the next lot.
+
+**What survives a crash.** A lot that ran to its end (done or checkpointed) leaves the queue at once, before its PRs
+are gated, so a lot that pushed never runs twice. The digest is written after each lot and once more at the end,
+whatever ends the run: an exception or a signal writes it with the stop `crash`, then the error goes on.
 
 ## The morning: the digest
 
@@ -86,8 +99,9 @@ brain night digest              # the newest
 brain night digest --date 2026-12-12 --json
 ```
 
-`<BRAIN_HOME>/night/digest-<date>.json` (`v` 1) and its Markdown beside it: when it ran and on which machine, the
-quota at its start and end, why it stopped, then **Merged**, **Waiting on the owner** (the PRs held with their reason,
+`<BRAIN_HOME>/night/digest-<date>.json` (`v` 1) and its Markdown beside it (a second run the same day writes over
+them): when it ran and on which machine, the quota at its start and end, why it stopped (`failure`, `quota`, `blocked`,
+`crash`, or none), then **Merged**, **Waiting on the owner** (the PRs held with their reason,
 the lots checkpointed), **Failed**, and each lot's state, turns, restarts and cost. A lot that ran (done or
 checkpointed) left the queue; one that failed or was never reached is still in it: fix it, or `brain night remove`
 it.

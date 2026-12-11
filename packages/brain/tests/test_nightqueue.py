@@ -4,6 +4,7 @@ fake quota, a fake failing lot), the coordinator's restart at its threshold, the
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,7 +38,9 @@ class Fake:
         self.turns = list(turns or [])   # per headless turn: a dict (below) or a callable(argv) -> Result
         self.logged_in = logged_in
         self.prs = prs or {}             # number -> gh pr view's JSON
-        self.ship = ship or {}           # number -> brain ship --run's status for it (merged, refused, failed)
+        self.ship = ship or {}           # number -> brain ship --run's status for it (merged, refused, failed,
+        # waiting: a red base; crash or timeout: the merger's whole run)
+        self.ship_queue: list[dict] = []   # brain ship --list's entries before the night queues its PR
         self.calls: list[list[str]] = []
 
     def __call__(self, argv, cwd, timeout):
@@ -61,13 +64,22 @@ class Fake:
                     "headRefOid": f"{n:040d}", "body": "", "files": [{"path": "packages/brain/src/brain/x.py"}],
                     "state": "OPEN", "isDraft": False, **self.prs.get(n, {})}
             return nq.Result(0, json.dumps(info))
-        if argv[2:4] == ["brain", "ship"] and "--run" not in argv:
+        assert argv[2:4] == ["brain", "ship"], f"unexpected call: {argv}"
+        if "--list" in argv:
+            return nq.Result(0, json.dumps({"entries": self.ship_queue}))
+        if "--run" not in argv:
             return nq.Result(0, json.dumps({"ok": True}))
-        if argv[2:4] == ["brain", "ship"] and "--run" in argv:
-            done = [{"repo": "acme/lab", "pr": n, "status": s, "reason": "" if s == "merged" else f"{s} why"}
-                    for n, s in self.ship.items()]
-            return nq.Result(0, json.dumps({"ok": True, "done": done, "stopped": ""}))
-        raise AssertionError(f"unexpected call: {argv}")
+        return self._ship_run()
+
+    def _ship_run(self):
+        if "crash" in self.ship.values():
+            return nq.Result(1, "", "Traceback: boom")
+        if "timeout" in self.ship.values():
+            return nq.Result(124, "", "", timed_out=True)
+        done = [{"repo": "acme/lab", "pr": n, "status": s, "reason": "" if s == "merged" else f"{s} why"}
+                for n, s in self.ship.items() if s != "waiting"]
+        waiting = [{"repo": "acme/lab", "pr": n, "why": "red"} for n, s in self.ship.items() if s == "waiting"]
+        return nq.Result(0, json.dumps({"ok": True, "done": done, "waiting": waiting, "stopped": ""}))
 
     def _turn(self, argv):
         step = self.turns.pop(0)
@@ -334,7 +346,7 @@ def test_with_merges_on_a_pr_goes_through_brain_ship(lots):
     d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
     gates = [g for r in d["lots"] for g in r["gate"]]
     assert [g["state"] for g in gates] == ["merged", "held"] and "refused why" in gates[1]["why"]
-    queues = [c for c in fake.calls if c[2:4] == ["brain", "ship"] and "--run" not in c]
+    queues = [c for c in fake.calls if c[2:4] == ["brain", "ship"] and "--run" not in c and "--list" not in c]
     assert [c[4] for c in queues] == ["11", "12"] and "--slug" in queues[0]
     md = "\n".join(nq.render_digest(d))
     assert "## Merged (1)" in md and "acme/lab#12: the merge gate refused it" in md
@@ -347,11 +359,123 @@ def test_with_merges_on_a_one_way_door_never_reaches_brain_ship(lots):
     assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)
 
 
-def test_a_failed_merge_stops_the_night(lots):
-    fake = Fake(turns=[done(11), done(12)], ship={11: "failed"})
+@pytest.mark.parametrize("info, why", [({"isDraft": True}, "draft"), ({"state": "CLOSED"}, "not open"),
+                                       ({"files": [{"path": f"f{i}.py"} for i in range(100)]}, "cut the list")])
+def test_with_merges_on_an_unfinished_or_unreadable_pr_is_held(lots, info, why):
+    fake = Fake(turns=[done(11), done(12)], prs={11: info}, ship={11: "merged", 12: "merged"})
     d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
-    assert d["lots"][0]["gate"][0]["state"] == "failed" and d["stop"]["reason"] == "failure"
+    g = d["lots"][0]["gate"][0]
+    assert g["state"] == "held" and why in g["why"]
+    assert [c[4] for c in fake.calls if c[2:4] == ["brain", "ship"] and c[4].isdigit()] == ["12"]
+
+
+def test_a_checkpointed_lots_pr_is_held_even_with_merges_on(lots):
+    step = {"result": {"status": "continue", "prs": [{"repo": "acme/lab", "number": 31}]}, "context": 250_000}
+    fake = Fake(turns=[step, done(12)], ship={12: "merged"})
+    d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"][0]["state"] == "held" and "unfinished" in d["lots"][0]["gate"][0]["why"]
+
+
+def test_the_night_never_runs_the_merger_over_other_queued_prs(lots):
+    fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "merged"})
+    fake.ship_queue = [{"repo": "acme/lab", "pr": 99, "state": "queued"}, {"repo": "acme/lab", "pr": 98,
+                                                                          "state": "merged"}]
+    d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    gates = [g for r in d["lots"] for g in r["gate"]]
+    assert {g["state"] for g in gates} == {"held"} and "acme/lab#99" in gates[0]["why"] and "#98" not in gates[0]["why"]
+    assert not any("--run" in c for c in fake.calls)
+
+
+@pytest.mark.parametrize("outcome, why", [("failed", "the merger failed"), ("crash", "boom"), ("timeout", "bound")])
+def test_a_merge_the_merger_did_not_do_stops_the_night(lots, outcome, why):
+    fake = Fake(turns=[done(11), done(12)], ship={11: outcome})
+    d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    g = d["lots"][0]["gate"][0]
+    assert g["state"] == "failed" and why in g["why"] and d["stop"]["reason"] == "failure"
     assert d["lots"][1]["state"] == "not_run"
+
+
+def test_a_red_base_keeps_the_pr_waiting_without_stopping_the_night(lots):
+    fake = Fake(turns=[done(11), done(12)], ship={11: "waiting"})
+    d = nq.run(settings(merge=True), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"][0]["state"] == "held" and d["lots"][1]["state"] == "done"
+
+
+# --- the review's fail-closed cases ------------------------------------------------------------------------------------
+
+def test_a_stale_hand_over_note_never_stands_for_a_missing_one(lots):
+    nq.add(nq.make_lot("wi-a", lots[0]["cwd"], lots[0]["brief"], kind="coordinator", budget=400_000))
+    stale = nq.night_dir() / "runs" / "2026-12-12" / "wi-a.handover-1.md"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text("an earlier run's note\n", encoding="utf-8")
+    fake = Fake(turns=[{**cont(), "context": 300_000}, {**cont(), "note": False}])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "failed" and "hand-over note" in d["stop"]["detail"]
+
+
+def test_an_unknown_context_counts_as_past_the_threshold(lots):
+    fake = Fake(turns=[lambda argv: _no_usage(fake, argv, cont()), done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "checkpoint" and "unknown" in d["lots"][0]["why"]
+    nq.add(nq.make_lot("wi-c", lots[0]["cwd"], lots[0]["brief"], kind="coordinator"))
+    fake = Fake(turns=[lambda argv: _no_usage(fake, argv, cont()), cont(), done(13)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    rec = next(r for r in d["lots"] if r["id"] == "wi-c")
+    assert rec["state"] == "done" and rec["restarts"] == 1 and "cannot be measured" in headless(fake)[1][-1]
+
+
+def _no_usage(fake: Fake, argv, step):
+    Path(RESULT_RE.search(argv[-1]).group(1)).write_text(json.dumps(step["result"]), encoding="utf-8")
+    return nq.Result(0, json.dumps({"type": "result", "is_error": False, "session_id": "s", "total_cost_usd": 0}))
+
+
+def test_the_context_falls_back_to_the_turns_whole_usage():
+    assert nq.context_tokens({"usage": {"input_tokens": 5, "cache_read_input_tokens": 50}}) == 55
+    assert nq.context_tokens({}) is None
+
+
+def test_a_quota_reading_older_than_12_hours_is_no_reading():
+    from brain import paths
+    f = paths.brain_home() / "usage" / "quota.jsonl"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    row = {"window": "week", "pct": 40.0, "resets": "2026-12-17T22:00:00Z"}
+    f.write_text(json.dumps({**row, "at": "2026-12-11T12:00:00Z"}) + "\n", encoding="utf-8")
+    assert nq.quota_now(NOW)["pct"] is None and "older than 12 h" in nq.quota_now(NOW)["how"]
+    f.write_text(json.dumps({**row, "at": "2026-12-11T22:00:00Z"}) + "\n", encoding="utf-8")
+    assert nq.quota_now(NOW)["pct"] == 40.0
+
+
+def test_a_quota_that_cannot_be_read_stops_the_night(lots):
+    def broken():
+        raise OSError("no file")
+    fake = Fake(turns=[])
+    d = nq.run(settings(), runner=fake, quota=broken, now=lambda: NOW)
+    assert d["stop"]["reason"] == "quota" and "could not be read" in d["stop"]["detail"] and not headless(fake)
+
+
+def test_a_crash_still_writes_the_digest_and_a_lot_that_pushed_never_runs_again(lots):
+    fake = Fake(turns=[done(11), done(12)])
+    real = fake._other
+
+    def boom(argv):
+        if argv[:3] == ["gh", "pr", "view"]:
+            raise RuntimeError("gh exploded")
+        return real(argv)
+    fake._other = boom
+    with pytest.raises(RuntimeError):
+        nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    d = json.loads(nq.digest_file("2026-12-12").read_text(encoding="utf-8"))
+    assert d["stop"]["reason"] == "crash" and "gh exploded" in d["stop"]["detail"] and d["ended"]
+    assert queued() == ["wi-b"]   # wi-a pushed: out of the queue before its PRs were gated
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX process group")
+def test_a_turn_past_its_bound_stops_the_whole_process_tree(tmp_path):
+    r = nq.default_runner(["sh", "-c", "sleep 30 & echo $!; wait"], tmp_path, 1)
+    assert r.timed_out
+    child = int(r.out.split()[0])
+    with pytest.raises(ProcessLookupError):
+        os.kill(child, 0)
 
 
 # --- the command ---------------------------------------------------------------------------------------------------------
