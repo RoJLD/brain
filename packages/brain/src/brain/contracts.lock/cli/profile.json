@@ -1,0 +1,28 @@
+{
+ "profile": [
+  "--json",
+  "--quick"
+ ],
+ "profile list": [
+  "--json",
+  "--project"
+ ],
+ "profile render": [
+  "--project",
+  "--with",
+  "--without",
+  "<base>"
+ ],
+ "profile set": [
+  "--apply",
+  "--project",
+  "--with",
+  "--without",
+  "<base>"
+ ],
+ "profile show": [
+  "--json",
+  "--project",
+  "<name>"
+ ]
+}

@@ -111,6 +111,53 @@ def stamp(env=None, session: str = "") -> dict:
     return {"host_id": h, "machine": host()}
 
 
+CHILD_ENV = "CLAUDE_CODE_CHILD_SESSION"   # set by the desktop app in a session another session started
+SPAWN_SLACK = 120.0   # seconds before this session's start that its parent's transcript is read from (its clock)
+
+
+def parent_of(env=None, now: float | None = None) -> dict:
+    """The live session that started this one, the one its reports go to (wi-brain-brief-self-coordinator):
+    ``{id, source, task, child, kids, why}``: the parent's app id, '' unless a source links them and the parent is
+    live; where the link was read (``app``, ``ledger`` or ``briefs``); the item this session's task is about
+    (:func:`brain.usage.task_item` of its first prompt); whether the app says another session started it
+    (``CLAUDE_CODE_CHILD_SESSION``); how many sessions this one started (a coordinator's children, :class:`Tree`); and
+    why the id is '' (detached, no source, the parent ended).
+
+    The tree's sources, the first that knows wins: the app's file of this session, its SessionStart event, then the
+    brief hash, with the transcripts written since this session started scanned again in memory (the token ledger is
+    as ``brain usage`` last left it, often before this session started; a Linux host the desktop app drives remotely
+    has no app file and knows the parent only from there); nothing is saved. Never a dead or detached link: a session
+    the app detached to the top level has none (a hand-over's successor), and neither has one whose parent the app
+    archived or whose SessionEnd the ledger holds (:func:`alive`). Where detaching is not seen (no app file), a
+    hand-over's successor gets its predecessor while that one lives: it did start the successor, but it is not its
+    coordinator, so brain.brief.default_coordinator never names it (a hand-over's task names no item of its own)."""
+    env = os.environ if env is None else env
+    me = here(env)
+    from . import usage
+    starts, ends = ledger_events(now)
+    dt = transcript.parse_ts(str(starts.get(me["session"], {}).get("started") or ""))
+    since = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp() - SPAWN_SLACK if dt else 0.0
+    rows = usage.fresh_rows(since)
+    tree = Tree(app_index(), starts, usage.link_families(list(rows.values())), ends)
+    key = tree.key_of(host_for(env=env)) or tree.key_of(me["session"])
+    node = tree.nodes.get(key) or {}
+    f = paths.find_transcript(me["session"]) if me["session"] else None
+    out = {"id": "", "source": "", "task": usage.task_item(usage.first_prompt(f)) if f else "",
+           "child": str(env.get(CHILD_ENV) or "").strip() not in ("", "0"),
+           "kids": len(tree.children.get(key, [])) if key else 0, "why": ""}
+    parent = tree.nodes.get(node.get("parent_key") or "") or {}
+    pid = str(parent.get("host_id") or "")
+    if node.get("detached_from"):
+        out["why"] = "the app detached this session to the top level"
+    elif not HOST_RE.match(pid):
+        out["why"] = "no source names its parent here (the app's file, the SessionStart event, the brief hash)"
+    elif not alive(parent, ends):
+        out["why"] = f"its parent {pid} is archived or ended, as a hand-over's predecessor"
+    else:
+        out.update(id=pid, source=node.get("parent_source") or "")
+    return out
+
+
 # --- the app's metadata, a closed list of keys ---
 
 def app_dirs() -> list[Path]:

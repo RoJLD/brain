@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/notes.schema.json",
+ "v": null,
+ "where": "a note's front matter"
+}

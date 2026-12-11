@@ -1,0 +1,12 @@
+{
+ "items": [
+  "--all",
+  "--json",
+  "--priority",
+  "--prop",
+  "--repo",
+  "--since",
+  "--status",
+  "--text"
+ ]
+}

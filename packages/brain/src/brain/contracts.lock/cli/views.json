@@ -1,0 +1,15 @@
+{
+ "views": [
+  "--commit",
+  "--force",
+  "--json",
+  "--no-audit",
+  "--no-merge",
+  "--offline",
+  "--pr",
+  "--project",
+  "--reset",
+  "--unstage",
+  "--write"
+ ]
+}

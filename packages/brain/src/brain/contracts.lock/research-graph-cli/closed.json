@@ -1,0 +1,7 @@
+{
+ "closed": [
+  "--json",
+  "--no-git",
+  "--since"
+ ]
+}

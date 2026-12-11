@@ -1,0 +1,8 @@
+{
+ "resources": [
+  "--by",
+  "--json",
+  "--project",
+  "--quick"
+ ]
+}

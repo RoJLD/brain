@@ -1,0 +1,12 @@
+{
+ "catalogue": [],
+ "catalogue emit": [
+  "--out",
+  "--project"
+ ],
+ "catalogue validate": [
+  "--json",
+  "--project",
+  "<files>"
+ ]
+}

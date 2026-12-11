@@ -1,0 +1,27 @@
+{
+ "sessions": [
+  "--all",
+  "--hours",
+  "--json",
+  "--no-briefs"
+ ],
+ "sessions self": [
+  "--json",
+  "--parent"
+ ],
+ "sessions show": [
+  "--all",
+  "--hours",
+  "--json",
+  "--no-briefs",
+  "--report",
+  "<ref>"
+ ],
+ "sessions tree": [
+  "--all",
+  "--hours",
+  "--json",
+  "--no-briefs",
+  "<ref>"
+ ]
+}

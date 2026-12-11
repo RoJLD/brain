@@ -1,0 +1,43 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "aliases": "aliases",
+  "edge_iris": {
+   "broader": "skos:broader",
+   "produced_by": "prov:wasGeneratedBy"
+  },
+  "fields": {
+   "anchor": "brain:anchor",
+   "level": "brain:level",
+   "repo": "brain:repo",
+   "status": "brain:status",
+   "title": "schema:name"
+  },
+  "format": "brain-graph-jsonld",
+  "header": "brain:GraphExport",
+  "prefixes": {
+   "brain": "urn:brain:",
+   "node": "urn:brain:node:",
+   "prop": "urn:brain:prop:",
+   "prov": "http://www.w3.org/ns/prov#",
+   "schema": "https://schema.org/",
+   "skos": "http://www.w3.org/2004/02/skos/core#"
+  },
+  "type_classes": {
+   "ADR": "prov:Entity",
+   "Action": "prov:Activity",
+   "DDR": "prov:Entity",
+   "Doc": "schema:CreativeWork",
+   "Paper": "schema:CreativeWork",
+   "Run": "prov:Activity",
+   "Runbook": "schema:CreativeWork",
+   "SDR": "prov:Entity",
+   "Session": "prov:Activity",
+   "Spec": "schema:CreativeWork",
+   "Verdict": "prov:Entity"
+  }
+ },
+ "v": 1,
+ "where": "brain graph export --format jsonld's document (brain-graph-jsonld, its header's brain:v)"
+}

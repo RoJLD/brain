@@ -16,10 +16,12 @@ The brief holds, in this order:
 - while config.json ``usage.guard.wave_quota`` is set (wi-brain-wave-quota-gate), how many streams fit now: the
   coordinator's live streams under ``max_streams``, and the streams at this item's estimate that keep the week's
   forecast at its reset under ``ask_over_pct`` (brain.wavegate.room, what the governor checks at the start);
-- the coordinator's app session id (``--coordinator``, else ``$CLAUDE_CODE_HOST_SESSION_ID``: the session that runs
-  ``brain brief``), with the line that tells the sub-session to sign with its own id, read by ``brain sessions
-  self`` (wi-brain-brief-own-id), and the shared notes folder (``--notes``, else the desktop app's folder for that
-  session when it exists);
+- the coordinator's app session id (``--coordinator``, else :func:`default_coordinator`: the live parent of a lot
+  that briefs its own task and started no session itself, as when it refreshes its brief; otherwise
+  ``$CLAUDE_CODE_HOST_SESSION_ID``, the session that runs ``brain brief`` and so coordinates the new lot;
+  wi-brain-brief-self-coordinator), with the line that tells the sub-session to sign with its own id, read by
+  ``brain sessions self`` (wi-brain-brief-own-id), and the shared notes folder (``--notes``, else the desktop app's
+  folder for that session when it exists);
 - the item's subgraph: every edge in and out with the other node's type, status and title (a spec's anchor);
 - its files and collisions (brain collisions' line for the item);
 - how to start: the repo, a worktree from the default branch (a card cannot carry a source branch, so the brief says
@@ -249,6 +251,40 @@ def _find(p: projects.Project, nid: str) -> tuple[resume.Store, dict, Path]:
 
 # --- the session ---------------------------------------------------------------------------------------------
 
+def default_coordinator(nid: str, env=None) -> tuple[str, str]:
+    """The coordinator a brief names without ``--coordinator`` (wi-brain-brief-self-coordinator): (its app id, a
+    warning or ''). A lot that briefs its own task (``nid`` is the item its task is about, brain.usage.task_item, as
+    when it refreshes its brief) and started no session itself reports to its live parent (brain.sessions.parent_of):
+    the parent's id. Every other case names the session that runs ``brain brief`` (``$CLAUDE_CODE_HOST_SESSION_ID``),
+    as it coordinates the new lot: a coordinator, a relay that started sessions or briefs an item that is not its own
+    task (before any start_session too), a hand-over's successor (its task names no item, so its live predecessor,
+    which parent_of may give where detaching is not seen, is never named), a brief of another item. Never a silent
+    fallback: a session another one started, that started none itself, gets a warning with its own id when it briefs
+    its own task and no live parent is known here, or when its task names no item (a lot whose prompt the task
+    reader cannot place); the warning says why and asks for ``--coordinator``."""
+    env = os.environ if env is None else env
+    own = str(env.get("CLAUDE_CODE_HOST_SESSION_ID") or "")
+    from . import sessions
+    try:
+        parent = sessions.parent_of(env)
+    except Exception as exc:  # noqa: BLE001 - an unreadable ledger leaves the parent unknown, never stops a brief
+        return own, (f"the coordinator is this session's own id: its parent could not be read "
+                     f"({type(exc).__name__}: {_short(exc, 80)}); a lot refreshing its brief passes --coordinator")
+    own_task = not parent["kids"] and nid == parent["task"]
+    if own_task and parent["id"]:
+        return parent["id"], ""
+    if own_task and parent["child"]:
+        return own, (f"the coordinator is this session's own id: it was started by another one and no live parent "
+                     f"is known here ({parent['why']}); a lot refreshing its brief passes --coordinator (the local_ "
+                     "id its task names)")
+    if parent["child"] and not parent["kids"] and not parent["task"]:
+        return own, ("the coordinator is this session's own id: it was started by another one and its task's first "
+                     "paragraph names no item, so a lot's own task cannot be told (expected for a coordinator's "
+                     "hand-over, which coordinates its lots); a lot refreshing its brief passes --coordinator (the "
+                     "local_ id its task names)")
+    return own, ""
+
+
 def notes_folder(coordinator: str) -> str:
     """The desktop app's shared notes folder for the coordinator's session, when it exists."""
     base = os.environ.get("LOCALAPPDATA")
@@ -375,7 +411,10 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
     cls = classes[task_class]
     budget = budget or cls.get("budget") or CEILING
     warnings += budget_warnings(budget, opts)
-    coordinator = coordinator or os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")
+    if not coordinator:
+        coordinator, why = default_coordinator(nid)
+        if why:
+            warnings.append(why)
     if not coordinator:
         warnings.append("no coordinator id: pass --coordinator (the app's local_ id of the session that reviews)")
     notes = notes or notes_folder(coordinator)

@@ -1,0 +1,25 @@
+{
+ "lint": [],
+ "lint formats": [
+  "--backend",
+  "--compare",
+  "--json",
+  "--project",
+  "--repo-dir"
+ ],
+ "lint lessons": [
+  "--json",
+  "--project",
+  "--propose"
+ ],
+ "lint rules": [
+  "--all",
+  "--at",
+  "--dry-run",
+  "--json",
+  "--max",
+  "--project",
+  "--propose",
+  "--session"
+ ]
+}

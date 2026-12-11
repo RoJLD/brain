@@ -116,6 +116,56 @@ def brief_key(text: str) -> str:
     return hashlib.sha1(_norm(t)[:200].encode("utf-8")).hexdigest()[:16]
 
 
+# One preamble segment at the start of a task: the ultracode keyword, or a task class or budget up to its punctuation
+_PREAMBLE_RE = re.compile(r"^\s*(?:ultracode\b|(?:task class|context budget|master budget|budget)\b[^.,;:\n]*"
+                          r"(?::[^.,;\n]*)?)[ \t]*[.,;:]?\s*", re.IGNORECASE)
+
+
+def task_item(text: str) -> str:
+    """The item a session's task is about: the first ``wi-``/``ms-``/``spec-`` id of the first paragraph of the task
+    proper, as a lot's « You are the lot for wi-x »; '' when that paragraph names none, as a hand-over's « you are the
+    successor coordinator, taking over from … ». The task starts after ``Task:`` in a sub-session's prompt (the
+    background is skipped); only the preamble's words are taken off its start (``ultracode``, « Task class … »,
+    « Context budget … », « budget 400k », each up to its punctuation), never a whole line, and a paragraph made of
+    nothing else is skipped. Only the first paragraph left is read: never an id of a later paragraph (the subgraph's
+    neighbours, the items in flight), nor a glob (``wi-x-*``); wi-brain-brief-self-coordinator."""
+    t = str(text or "")
+    if _SIDE in t and "\nTask:" in t:
+        t = t.split("\nTask:", 1)[1]
+    for para in re.split(r"\n[ \t]*\n", t):
+        while (m := _PREAMBLE_RE.match(para)) and m.end():
+            para = para[m.end():]
+        if para.strip():
+            return next((m.group(0) for m in _ID_RE.finditer(para) if not para[m.end():].startswith(("*", "-*"))),
+                        "")
+    return ""
+
+
+def first_prompt(path: str | Path) -> str:
+    """The first prompt of a main transcript, read as :class:`Scan` reads one (a user record's text, neither a tool
+    result nor an injected record) and only up to it; '' without one or when the file cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict) or rec.get("type") != "user" or rec.get("isMeta"):
+                    continue
+                content = (rec.get("message") or {}).get("content")
+                blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+                if any(b.get("type") == "tool_result" for b in blocks):
+                    continue
+                text = content if isinstance(content, str) else "\n".join(
+                    str(b.get("text") or "") for b in blocks if b.get("type") == "text")
+                if text.strip():
+                    return text
+    except OSError:
+        return ""
+    return ""
+
+
 def kind_of(*texts: str) -> str:
     """The kind of work a session's title, branch and brief say: spec, review, fix or build."""
     t = " ".join(texts).lower()
@@ -813,8 +863,22 @@ def update(prices: dict | None = None, rescan: bool = False) -> tuple[dict, int]
     transcript is gone is kept. A ledger a newer brain wrote is read, brought up to date in memory, never saved."""
     st = ledger(write=True)
     rows = st.data.get("rows") or {}
+    scanned = _rescan(rows, main_transcripts(), prices, rescan)
+    if scanned and st.writable:
+        try:
+            save(rows, st)
+        except (stateio.StateError, OSError) as exc:   # a newer brain wrote it meanwhile: the rows stay in memory
+            print(f"brain usage: {exc}", file=sys.stderr)
+    elif scanned:
+        print(f"brain usage: {st.refusal()}", file=sys.stderr)
+    return rows, scanned
+
+
+def _rescan(rows: dict, files: list[Path], prices: dict | None, rescan: bool = False) -> int:
+    """``rows`` brought up to date in place with ``files``: each transcript whose signature changed scanned again;
+    the number scanned."""
     scanned = 0
-    for f in main_transcripts():
+    for f in files:
         key = paths.relative_transcript(f)
         try:
             sig = sig_list(sig_of(f))
@@ -829,14 +893,17 @@ def update(prices: dict | None = None, rescan: bool = False) -> tuple[dict, int]
         except OSError:
             continue
         scanned += 1
-    if scanned and st.writable:
-        try:
-            save(rows, st)
-        except (stateio.StateError, OSError) as exc:   # a newer brain wrote it meanwhile: the rows stay in memory
-            print(f"brain usage: {exc}", file=sys.stderr)
-    elif scanned:
-        print(f"brain usage: {st.refusal()}", file=sys.stderr)
-    return rows, scanned
+    return scanned
+
+
+def fresh_rows(since: float = 0.0) -> dict:
+    """The ledger's rows with the transcripts written since ``since`` (seconds since the epoch; 0: every one) scanned
+    again when they changed, in memory and never saved: the brief hash of a session started after the last ``brain
+    usage``, and of the parent that started it (brain.sessions.parent_of, wi-brain-brief-self-coordinator)."""
+    rows = dict(load())
+    files = [f for f in main_transcripts() if (s := _stat(f)) is not None and s.st_mtime >= since]
+    _rescan(rows, files, None)
+    return rows
 
 
 def link_families(rows: list[dict]) -> dict[str, str]:

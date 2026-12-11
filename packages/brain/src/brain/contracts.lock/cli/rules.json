@@ -1,0 +1,24 @@
+{
+ "rules": [],
+ "rules compile": [
+  "--clear",
+  "--json",
+  "--no-fetch",
+  "--project"
+ ],
+ "rules diff": [
+  "--global",
+  "--json",
+  "--machine-rules",
+  "--notes",
+  "--project",
+  "--project-rules",
+  "--restricted-notes",
+  "--subjects"
+ ],
+ "rules explain": [
+  "--check",
+  "--json",
+  "--project"
+ ]
+}

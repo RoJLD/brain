@@ -1,0 +1,7 @@
+{
+ "kind": "interface",
+ "schema": "",
+ "surface": "#brain.node-clis/v1",
+ "v": 1,
+ "where": "<BRAIN_HOME>/cache/node-clis.txt"
+}

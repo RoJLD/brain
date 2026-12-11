@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/event.schema.json",
+ "v": 1,
+ "where": "the ledger's event lines"
+}

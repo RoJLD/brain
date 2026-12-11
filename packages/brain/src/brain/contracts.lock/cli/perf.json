@@ -1,0 +1,15 @@
+{
+ "perf": [
+  "--categories",
+  "--engine",
+  "--from",
+  "--json",
+  "--kills",
+  "--project",
+  "--propose",
+  "--since",
+  "--task",
+  "--top",
+  "--usage"
+ ]
+}

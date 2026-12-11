@@ -1,0 +1,9 @@
+{
+ "collisions": [
+  "--all",
+  "--frontier",
+  "--json",
+  "--project",
+  "--stale"
+ ]
+}

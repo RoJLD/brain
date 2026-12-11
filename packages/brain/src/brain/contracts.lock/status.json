@@ -1,0 +1,6 @@
+{
+ "kind": "output",
+ "schema": "schemas/status.schema.json",
+ "v": 1,
+ "where": "brain doctor --json (brain.status/v<N>)"
+}

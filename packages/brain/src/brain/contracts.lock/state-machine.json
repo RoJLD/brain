@@ -1,0 +1,10 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "path": "machine.json",
+  "reads": []
+ },
+ "v": 1,
+ "where": "$BRAIN_HOME/machine.json"
+}
