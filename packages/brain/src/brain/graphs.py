@@ -59,7 +59,7 @@ STORE_IMPACT = ("research_graph impact <id>",)
 CODE_IMPACT = ("brain impact --diff",)
 
 # The engine's commands that read a catalogue layer, beside its own commands (the layer file's ``commands``). A
-# consumer that is not built yet (brain context, the code-question packet, the cockpit's Graphs tab) is added here
+# consumer that is not built yet (brain context, the code-question packet, brain graphs search) is added here
 # the day it ships: the list says what reads a layer now.
 READ_BY = {
     "work": ("brain next", "brain forecast", "brain tui (plan, frontier, milestones)", "brain mcp (brain_items)"),

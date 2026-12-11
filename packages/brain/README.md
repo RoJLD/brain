@@ -157,8 +157,12 @@ install, the commits pip recorded are checked against the one the signed tag nam
 
 The cockpit (`brain tui`) runs once per machine (`<BRAIN_HOME>/locks/cockpit.lock`: a second interactive cockpit is
 refused, `--once`, `--json` and `--detail` read beside it). It has one tab per question, each on its key: `0` the overview, `1` the queue, `2` the sessions,
-`3` the frontier, `4` the milestones, `8` health (alerts on top; audit debt, stacks and index, and the exec times), the
-comma the settings.
+`3` the frontier, `4` the milestones, `G` the graphs, `8` health (alerts on top; audit debt, stacks and index, and the
+exec times), the comma the settings. The Graphs tab (`brain.graphtab`) lists every graph layer and external graph of
+the scope as `brain graphs --json` does (`--all` when the scope is every project), read at each probe: one row per
+store layer, code index repo and backend, documentation graph, and store that cannot be read, with its state, nodes,
+edges, last commit and readers; a stale one in yellow, an error in red, a state it does not know as it is. Enter opens
+its counts, freshness, the commands that write and regenerate it and every reader (docs/graphs.md, « In the cockpit »).
 The overview shows one card per tab, what counts in it in a few lines: the band now, the sessions asking, the nearest
 milestones, what can start, the open alerts. Enter or a click opens its tab, already filtered as the card says, whatever your
 filters and search (a filter that is not saved and goes when you leave the tab); the arrows move between the cards.
