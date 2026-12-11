@@ -71,6 +71,12 @@ USAGE = """\
                  (asm-<project>-<slug>, made once, frozen); K: item, people, measure, outcome, dependency,
                  technology, decision, config, calendar, doctrine; written to edges/decisions.yaml, then brain check
   brain decision premise list [NODE] [--json] | rm NODE ID [--type T]   every premise (or a node's), or one removed
+  brain decision premise list --propose [NODE] [--live] [--json]   the premises the prose names by id and the store
+                 lacks, proposed at zero token, nothing written (the backfill; docs/premises.md): a revisit_when per
+                 node, wave or config Setting an ADR's Revisit if names, a rests_on per node a reason prop names
+                 (priority_reason, decided_*, a milestone's trigger); each with its state (open, met, known: closed
+                 by the ADR's day, judgement), live or not, and its line; a met or known one has none: recorded,
+                 the next sync files it at once as a revisit DDR (files_at_once); --live: with --propose only
   brain decision premise eval [NODE] [--write] [--offline] [--today D] [--json]   the checkable Assumptions' checks
                  (v1: node, config through its Setting node, measure, date, visibility) and the premise triggers,
                  evaluated at zero token; --write records the status changes (dated, props.history) and files each met
@@ -100,9 +106,7 @@ def cmd_premise(args, root: Path) -> int:
             _print_json(doc) if args.json else print("\n".join(premises.render(doc)))
             return 0
         if args.premise_cmd == "list":
-            doc = premises.listing(store, args.node or "")
-            _print_json(doc) if args.json else print("\n".join(premises.render_list(doc)))
-            return 0
+            return _premise_list(args, root, store, premises)
         if args.premise_cmd == "eval":
             return _premise_eval(args, root, store)
         if args.premise_cmd == "rm":
@@ -116,6 +120,34 @@ def cmd_premise(args, root: Path) -> int:
     except OSError as exc:
         print(f"brain: {exc.filename or store}: {exc.strerror or exc}", file=sys.stderr)
         return 1
+
+
+def _premise_list(args, root: Path, store: Path, premises) -> int:
+    """``brain decision premise list``: the premises recorded, or (--propose, --live) the ones proposed."""
+    if args.propose or args.live:
+        return _premise_propose(args, root, store)
+    doc = premises.listing(store, args.node or "")
+    _print_json(doc) if args.json else print("\n".join(premises.render_list(doc)))
+    return 0
+
+
+def _premise_propose(args, root: Path, store: Path) -> int:
+    """``brain decision premise list --propose``: the premises the prose names, proposed (brain.premisepropose);
+    nothing written."""
+    from .. import premisepropose
+    if not args.propose:
+        print("brain: --live filters the proposals: with --propose only", file=sys.stderr)
+        return 1
+    project = _project(args, root)
+    logs = [p for p in (project.decision_logs or [project.decisions]) if p]
+    doc = premisepropose.propose(store, logs, project.root, project.name, args.node or "",
+                                 flag_project=getattr(args, "project", None) or "")
+    if args.live:
+        doc["proposals"] = [p for p in doc["proposals"] if p["live"]]
+        doc["counts"] = premisepropose._counts(   # what was left out counts every source (docs/premises.md)
+            doc["proposals"], {k: doc["counts"][k] for k in ("recorded", "decided", "no_node")})
+    _print_json(doc) if args.json else print("\n".join(premisepropose.render(doc)))
+    return 0
 
 
 def _premise_eval(args, root: Path, store: Path) -> int:
@@ -786,7 +818,17 @@ def _register_premises(de) -> None:
     pa.add_argument("--date", help="YYYY-MM-DD: the day of the edge's note (default: today)")
     pl = pm.add_parser("list", help="every premise of the store, or those of NODE (either end)")
     pl.add_argument("node", nargs="?")
-    pl.add_argument("--json", action="store_true", help="stable keys (v 1): v, node, premises, counts")
+    pl.add_argument("--json", action="store_true", help="stable keys (v 1): v, node, premises, counts (--propose: "
+                                                        "v, node, proposals, counts)")
+    pl.add_argument("--propose", action="store_true",
+                    help="the premises the prose names by id and the store lacks, proposed, nothing written: a "
+                         "revisit_when per node an ADR's Revisit if names, a rests_on per node a reason prop names "
+                         "(priority_reason, decided_*, a milestone's trigger); each with its state, its source and "
+                         "the brain decision premise add line that records it (none for a met or known one: the "
+                         "next sync would file it at once as a revisit DDR)")
+    pl.add_argument("--live", action="store_true", help="with --propose only (refused without): the proposals from a "
+                                                        "live source (an ADR that still decides a node not closed, a "
+                                                        "node not closed)")
     pe = pm.add_parser("eval", help="the checkable Assumptions and the premise triggers evaluated now, at zero token "
                                     "(a plan; --write records the statuses and files the met triggers as revisit DDRs)")
     pe.add_argument("node", nargs="?", help="only the premises of NODE (an Assumption: its check too)")

@@ -279,7 +279,47 @@ The `--json` keys are a public contract (`v` 1, keys only added): `v, entry, cha
 title, effect, edge, via, why, depth, store, critical`, and `holds`, `when`, `then`, `recorded` when its edge says
 them; `changed`: `id, how` (asked, added, changed, removed), `before, after, source`.
 
-## What comes next
+## The backfill
 
-The premises of the past ADRs, proposed from their « Revisit if » (`wi-brain-premises-backfill`, `brain adr revisit`
-is its parser).
+Before the decisions layer v2, a decision's premises were prose. `brain decision premise list --propose` reads that
+prose at zero token and proposes the premise edges it names by id; it writes nothing (`brain.premisepropose`,
+`wi-brain-premises-backfill`):
+
+```bash
+brain decision premise list --propose [NODE] [--live] [--json]
+```
+
+- **From the « Revisit if » of each ADR in force** (the reader of `brain adr revisit`; a superseded ADR and a field
+  left TODO are skipped): one `revisit_when` per node it names by id, per wave it names (`wave s9`, `(s9)`, the
+  release it shipped as) and per dotted config key that has a Setting node. The `when` follows the target:
+  `wave-closed` for a wave, `changed` for a Setting, `done` for a WorkItem, Milestone, DDR or Feature, else
+  `judgement` (a spec, an ADR, a rule, a lesson: none of their statuses says done).
+- **From the reason props of each node**: `priority_reason`, every `decided_*` and a milestone's `trigger` give one
+  `rests_on` per node they name: the choice the prop explains rests on it.
+- The `kind` follows the target: `item` (WorkItem, Milestone, Spec, Feature, a wave), `decision` (ADR, DDR),
+  `doctrine` (Rule, Lesson), `config` (Setting).
+- **The state** says what recording it would do now: `open` (not met: the evaluator files it when its target
+  closes), `met` (met already, after the ADR's day: `brain adr revisit` already lists it), `known` (the target
+  closed on or before the ADR's own day: the ADR was written knowing it), `judgement` (never evaluated), `-` for a
+  `rests_on` to a node (the evaluator reads only an Assumption's or a Setting's).
+- **`met` and `known` file at once.** The evaluator compares no day: either one, once recorded, is filed as a revisit
+  DDR by the next `brain sync`. Such a proposal says `files_at_once: true` (the text view: « files a revisit DDR at
+  once ») and carries no add line (`command` empty): record it by hand only to put that question in the queue.
+- **Live**: an ADR that still decides a node not closed (a `decided_by` from a node not done, reached, have, retired,
+  answered, integrated, archived, dropped or superseded), or a node not closed. `--live` keeps only those (with
+  `--propose` only: refused without it).
+- **Left out and counted**, each once and over every source (`--live` or not): a premise already recorded
+  (`recorded`), a reason prop's target the node is already `decided_by` (`decided`), an ADR of the log the store has
+  no node for yet (`no_node`: `brain sync` writes it). Left out: a node naming itself, an id the store does not hold.
+
+A proposal is not a premise. The parser cannot tell a trigger from a consequence (« then wi-x »), a citation or an
+item's history (« filed by wi-x »), nor a `done` from « wi-x shows no gain » (a judgement): a session reads each
+proposal's `said` (the clause that names it) against its ADR or prop, keeps the ones that hold (changing the `when`
+where the text asks for another) and records them with the proposal's `command`. The ADR's text is never edited.
+
+The `--json` keys are a public contract (`v` 1, keys only added): `v, node, proposals, counts`; each proposal `from,
+to, type, props, source` (`revisit`, `priority_reason`, `decided_*`, `trigger`), `said` (the clause
+that names it, a window centred on the id past 240 characters), `state, files_at_once, live, day, end` (`id, type,
+status, title`), `linked` (the other edge types already between the two nodes) and `command` (empty when
+`files_at_once`); `counts`:
+`proposals, revisit_when, rests_on, live, open, met, known, judgement, recorded, decided, no_node, by_source`.
