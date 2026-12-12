@@ -1,0 +1,77 @@
+# The shape of a read project's lens registry (an over-layer of its graph registry), its keys and YAML forms as the
+# real one writes them (inline lists and mappings, folded meanings, comments), its values invented.
+lenses:
+  - name: graph_of_graphs
+    freshness:
+      source: none
+      unmeasurable_reason: >-
+        Regenerated at each start of its pod in a read-only volume: no persistent
+        path carries its date.
+      cadence: boot
+      ttl_basis: sans_objet
+    adapter: scripts.lens.projection:graphs_to_graph
+    source_path: data/governance/graph_of_graphs.kuzu
+    backend: kuzu
+    schema_type: meta
+    graph_type: meta
+    family: "B. Health & Watch"
+    privacy_class: OPEN
+    capabilities: [2d-force, clusters, search]
+    owner_sigil: OWNER-candidate-GATEWAY
+    transform: kuzu_graph_of_graphs
+    # coloured by the degree in the meta-graph: a continuous, ordered value.
+    color: { by: degreeAmongGraphs, scale: heat }
+    insight:
+      rank: "top 3 by degreeAmongGraphs"
+    meaning: >-
+      The graph of graphs: each node a registered graph, coloured by its degree
+      of connection to the others, from blue (peripheral) to red (central).
+  - name: layers
+    freshness:
+      source: content
+      source_key: "generated_at"
+      cadence: curated
+      ttl_basis: sans_objet
+    adapter: scripts.lens.projection:layers_to_graph
+    source_path: data/governance/layers_graph.json
+    backend: json
+    schema_type: domain
+    graph_type: doctrine
+    family: "C. Maps & Layers"
+    privacy_class: OPEN
+    capabilities: [2d-force, clusters, search]
+    owner_sigil: OWNER-900
+    transform: json_layers
+    color: { by: kindOfDomain, scale: categorical }
+    meaning: >-
+      The layers, coloured by their domain kind. A legend never hard-codes a count.
+  - name: health::layers
+    freshness:
+      source: content
+      source_key: "checked_at"
+      cadence: on_demand
+      ttl_basis: derive_source
+    title: Health of the layers map
+    source_path: data/governance/layers_graph.json
+    backend: json
+    schema_type: domain
+    graph_type: lattice
+    family: "B. Health & Watch"
+    privacy_class: OPEN
+    capabilities: [2d-force]
+    owner_sigil: OWNER-900
+    transform: json_health
+    meaning: >-
+      The health checks of the layers map; it does not colour what it does not measure.
+  - name: code_central_files
+    freshness:
+      source: derived
+      cadence: on_demand
+      ttl_basis: derive_source
+    title: Central files of the code
+    graph_type: code
+    family: "D. Code"
+    source: code_index
+    color: { by: rank, scale: heat }
+    meaning: >-
+      The code's files coloured by their rank.

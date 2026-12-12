@@ -9,3 +9,7 @@ brain graphs search WORDS [--layer L] [--project P | --all] [--json]
                                                # every word in the nodes of every graph layer (ids, types, titles,
                                                # props), ranked by bm25 from one local FTS5 index rebuilt when a
                                                # store changes (docs/graphs.md « Searching the graphs »)
+brain graphs pin PROJECT --from CLONE --ref REF [--graphs PATH] [--lenses PATH]
+                                               # a read project's graph and lens registries pinned at a commit
+                                               # (git show only) to $BRAIN_HOME/atlas/; the atlas reads them
+                                               # (docs/graphs.md « A read project's registries »)

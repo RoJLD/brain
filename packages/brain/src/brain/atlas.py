@@ -49,13 +49,14 @@ KEYS = {
     "project": ("graphs",),
     "entry": ("id", "project", "name", "kind", "typology", "role", "speciality", "family", "criticality", "backend",
               "tool", "browsable", "viewer_url", "source", "freshness", "writer", "readers", "regenerate", "nodes",
-              "edges", "layers", "topology"),
+              "edges", "layers", "topology", "lens"),
     "layer": ("id", "name", "catalogue", "typology", "role", "speciality", "mode", "nodes", "edges", "freshness"),
     "freshness": ("state", "reason", "commit", "day"),
     "topology": ("edge_types", "components", "largest_component", "isolated", "dangling"),
     "edge_type": ("count", "shape", "bipartite", "acyclic", "depth", "from", "to"),
     "relation": ("type", "from", "to", "via", "count"),
-    "kinds": ("store", "overlay", "code-index", "docgraph"),
+    "lens": ("meaning", "colour_by", "scale"),
+    "kinds": ("store", "overlay", "code-index", "docgraph", "registry", "lens"),
     "shapes": SHAPES, "states": STATES, "relations": RELATIONS,
 }
 
@@ -236,12 +237,13 @@ def _git_line(folder: Path | None, *args: str) -> str:
 def _entry(project: str, local: str, kind: str, **fields) -> dict:
     """An atlas entry: a peer graph atlas's entry fields (id, name, family, backend, browsable, viewer_url, freshness
     with its reason, criticality, role, source), so that two atlases meet entry by entry, and the atlas's own.
-    ``family`` and ``criticality`` stay ``None`` until their vocabularies are mapped (a peer's entries carry theirs)."""
+    ``family`` and ``criticality`` stay ``None`` until their vocabularies are mapped (a peer's entries carry theirs:
+    brain.atlaspin); ``lens`` is a lens's meaning and colour dimension, ``None`` for a graph."""
     out = {"id": graph_id(project, local), "project": project, "name": local, "kind": kind,
            "typology": "other", "role": "other", "speciality": [], "family": None, "criticality": None,
            "backend": "", "tool": "", "browsable": False, "viewer_url": None, "source": "",
            "freshness": _fresh("unknown", ""), "writer": [], "readers": [], "regenerate": None,
-           "nodes": None, "edges": None, "layers": [], "topology": None}
+           "nodes": None, "edges": None, "layers": [], "topology": None, "lens": None}
     out.update(fields)
     return out
 
@@ -390,11 +392,14 @@ def _cross(entry: dict, edges: list[tuple[str, str, str]], own: set[str], owners
 # --- the atlas ------------------------------------------------------------------------------------------------------
 
 def build(root: Path, scope: list[projects.Project], every: bool) -> dict:
-    """The atlas of ``scope``'s graphs (``every``: --all): brain.graphs' registry with the additive keys."""
+    """The atlas of ``scope``'s graphs (``every``: --all): brain.graphs' registry with the additive keys; a read
+    project's pinned graph and lens registries add its entries and their relations (brain.atlaspin)."""
+    from . import atlaspin
     reg = graphs.registry(root, scope, every, measure=True)
     cat = rg_layers.catalogue()
     owners: dict[str, str] = {}   # each node id the atlas read: the store that holds it (the first, when two do)
     known: dict[str, str] = {}    # and its type there, for every store's from/to (topology)
+    pin_relations: list[dict] = []
     for p in reg["projects"]:
         for s, local in zip(p["stores"], store_locals(p["stores"]), strict=True):
             for nid, ntype in (s.get("_graph") or {}).get("types", {}).items():
@@ -412,9 +417,13 @@ def build(root: Path, scope: list[projects.Project], every: bool) -> dict:
         entries += [code_graph(p["name"], c) for c in p["code_index"]]
         folder = base if base is not None else root
         entries += [docgraph_graph(p["name"], d, folder) for d in p["docgraph"]]
+        if p["access"] == "read":
+            pinned, rels = atlaspin.entries(p["name"])
+            entries += pinned
+            pin_relations += rels
         p["graphs"] = entries
     reg["atlas"] = ATLAS
-    reg["relations"] = relations(reg["projects"])
+    reg["relations"] = relations(reg["projects"]) + pin_relations
     return reg
 
 
@@ -426,6 +435,12 @@ def _graph_lines(g: dict) -> list[str]:
     f = g["freshness"]
     out = [f"  {g['id']}  {g['kind']}, {g['typology']}, {g['role']}, {spec}, {g['backend'] or '-'}; "
            f"{f['state']}: {graphs._one(f['reason']) or '-'}{count}"]
+    said = [f"family {graphs._one(g['family'])}" if g["family"] else "",
+            f"criticality {graphs._one(g['criticality'])}" if g["criticality"] else "",
+            f"colours by {graphs._one((g.get('lens') or {}).get('colour_by') or '')}"
+            if (g.get("lens") or {}).get("colour_by") else ""]
+    if any(said):
+        out.append("    " + "; ".join(s for s in said if s))
     for la in g["layers"]:
         out.append(f"    #{la['name'] or NO_LAYER}  {la['role']}, {la['speciality'] or '-'}, {la['mode']}: "
                    f"{la['nodes']} node(s), {la['edges']} edge(s)")

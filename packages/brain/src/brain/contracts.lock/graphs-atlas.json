@@ -37,7 +37,8 @@
    "nodes",
    "edges",
    "layers",
-   "topology"
+   "topology",
+   "lens"
   ],
   "freshness": [
    "state",
@@ -49,7 +50,9 @@
    "store",
    "overlay",
    "code-index",
-   "docgraph"
+   "docgraph",
+   "registry",
+   "lens"
   ],
   "layer": [
    "id",
@@ -62,6 +65,11 @@
    "nodes",
    "edges",
    "freshness"
+  ],
+  "lens": [
+   "meaning",
+   "colour_by",
+   "scale"
   ],
   "prefix": "graph:",
   "project": [

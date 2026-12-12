@@ -1,7 +1,7 @@
 """``brain graphs``: every graph layer and external graph of a project, or of every project, in one list, assembled at
 zero token from what the stores, the registry and the code index's records already hold (brain.graphs;
 docs/graphs.md); ``--atlas`` says what each graph is (brain.atlas); ``brain graphs search`` searches inside them
-(brain.graphsearch)."""
+(brain.graphsearch); ``brain graphs pin`` pins a read project's graph and lens registries (brain.atlaspin)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import atlas, graphs, graphsearch
+from .. import atlas, atlaspin, graphs, graphsearch, projectids
 from ._common import _scope, _whole
 
 ORDER = 193   # its place in brain --help's list of commands (brain.commands), after brain projects
@@ -36,12 +36,20 @@ USAGE = """\
                  --confidential; the hits grouped by layer, each with the command that opens it; --layer L: one
                  layer (- for the nodes no layer holds); --json: stable keys, v 1 (docs/graphs.md, « Searching
                  the graphs »)
+  brain graphs pin PROJECT --from CLONE --ref REF [--graphs PATH] [--lenses PATH]   an access: read project's graph
+                 registry (a graphs list) and lens registry (a lenses list) read from a local clone at a commit with
+                 git show only, their shape checked, pinned to $BRAIN_HOME/atlas/PROJECT.json (atomic; nothing
+                 written on an error); brain graphs --atlas --all reads them as the project's entries, kinds
+                 registry and lens, with the relations projects and derives (docs/graphs.md, « A read project's
+                 registries »)
 """
 
 
 def cmd_graphs(args, root: Path) -> int:
     if getattr(args, "graphs_cmd", None) == "search":
         return cmd_search(args, root)
+    if getattr(args, "graphs_cmd", None) == "pin":
+        return cmd_pin(args, root)
     scope = _scope(args, root)
     if getattr(args, "atlas", False):
         reg = atlas.build(root, scope, bool(args.all))
@@ -53,6 +61,24 @@ def cmd_graphs(args, root: Path) -> int:
         print(json.dumps(reg, ensure_ascii=False, indent=1, sort_keys=True))
         return 0
     print("\n".join(text(reg)))
+    return 0
+
+
+def cmd_pin(args, root: Path) -> int:
+    """``brain graphs pin``: the read project's registries pinned at a commit (brain.atlaspin); exit 1 on a refusal."""
+    if getattr(args, "atlas", False):
+        raise SystemExit("brain graphs pin: --atlas lists the graphs; a pin takes no --atlas")
+    project = projectids.canonical(args.project_name, root, what="brain graphs pin")
+    out, errors = atlaspin.pin(root, project, Path(args.source).resolve(), args.ref, args.graphs, args.lenses)
+    for e in errors:
+        print(f"error: {e}", file=sys.stderr)
+    if out is None:
+        return 1
+    doc, _ = atlaspin.load(project)
+    found, _ = atlaspin.entries(project)
+    kinds = {k: sum(1 for g in found if g["kind"] == k) for k in atlaspin.KINDS}
+    print(f"$BRAIN_HOME/{atlaspin.DIR}/{out.name}: pinned at {doc['pinned']['ref'][:12]}, {kinds['registry']} "
+          f"graph(s), {kinds['lens']} lens(es); brain graphs --atlas --all reads them")
     return 0
 
 
@@ -86,7 +112,8 @@ def register(sub, ctx) -> None:
                                                         "docs/graphs.md)")
     # its search subcommand makes graphs a parent: --project after it is declared here (brain.cli adds it to leaves)
     gr.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
-    gs = gr.add_subparsers(dest="graphs_cmd", required=False, metavar="{search}").add_parser(
+    gsub = gr.add_subparsers(dest="graphs_cmd", required=False, metavar="{search,pin}")
+    gs = gsub.add_parser(
         "search", help="search inside every graph layer of the scope's stores: node ids, types, titles and props' "
                        "text, ranked by bm25 (one local SQLite FTS5 index, rebuilt when a store changes)")
     gs.add_argument("words", nargs="+", help="the words (each a prefix; every one must match)")
@@ -98,6 +125,13 @@ def register(sub, ctx) -> None:
     # SUPPRESS: given before the subcommand (brain graphs --json search x), the parent's value stays
     gs.add_argument("--all", action="store_true", default=argparse.SUPPRESS, help="every registered project's stores")
     gs.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys (v 1; docs/graphs.md)")
+    gp = gsub.add_parser("pin", help="pin an access: read project's graph and lens registries from a local clone at a "
+                                     "commit (git show only) to $BRAIN_HOME/atlas/<project>.json (brain.atlaspin)")
+    gp.add_argument("project_name", metavar="PROJECT", help="an access: read project of the registry")
+    gp.add_argument("--from", dest="source", required=True, help="a local clone of it (read with git show only)")
+    gp.add_argument("--ref", required=True, help="the commit or tag to read the registries at")
+    gp.add_argument("--graphs", default="", help="the graph registry's path in that repository (a graphs list)")
+    gp.add_argument("--lenses", default="", help="the lens registry's path in that repository (a lenses list)")
 
 
 run = cmd_graphs
