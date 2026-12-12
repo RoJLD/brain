@@ -127,6 +127,16 @@ def test_a_recorded_older_version_moves_on_upgrade(tmp_path, capsys):
     assert layers.store_layers(data)["versions"]["decisions"] == 2
 
 
+def test_a_version_recorded_as_text_is_a_problem_never_a_traceback(tmp_path):
+    args = _old_store(tmp_path, "research_graph")
+    path = Path(args[1]) / "schema.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "templates:\n  - {layer: decisions, version: \"1\"}\n",
+                    encoding="utf-8")
+    assert layers.store_layers(_schema(args))["versions"]["decisions"] == 1     # the types say it
+    plan = layers.upgrade_plan(Path(args[1]), ["decisions"])
+    assert plan.problems and "edit schema.yaml by hand" in plan.problems[0]
+
+
 def test_a_layer_without_its_first_version_s_types_is_still_a_stranger(tmp_path):
     """A store's decisions that lacks ADR is not the catalogue's at any version: refused as before."""
     args = _old_store(tmp_path, "research_graph")

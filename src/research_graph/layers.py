@@ -806,7 +806,7 @@ def _upgrade_one(data: dict, la: Layer, plan: Plan) -> dict | None:
     if not mine and recorded is None:
         plan.problems.append(f"layer {la.name}: not in the store: research_graph layers add {la.name}")
         return None
-    if recorded is not None and recorded > la.version:
+    if _whole(recorded) and recorded > la.version:   # a version as text ("2"): never compared, said by the edit
         plan.problems.append(f"layer {la.name}: v{recorded} in the store, written by a later engine (this one knows "
                              f"v{la.version}): upgrade the engine")
         return None
