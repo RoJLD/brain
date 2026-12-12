@@ -157,6 +157,10 @@ def cmd_adr(args, root: Path) -> int:
         for target in args.decides or []:
             if target not in graph.node_index(store):
                 raise graph.GraphError(f"{target}: unknown node (--decides)")
+        new_adr = premises.PENDING_ADR   # the endpoints, before the log is written
+        graph.check_edges(store, [{"from": t, "to": new_adr, "type": "decided_by"} for t in args.decides or []]
+                          + [{"from": new_adr, "to": r, "type": "supersedes"} for r in [args.reverses] if r],
+                          {new_adr: "ADR"})
         if args.decides or args.reverses:   # the edges' file, checked before the log is written
             graph.layer_file(store, args.edges_file)
         planned = [(premises.REST, t, p) for t, p in rests] + [(premises.REVISIT, t, p) for t, p in revisits]

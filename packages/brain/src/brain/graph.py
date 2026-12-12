@@ -329,13 +329,55 @@ def check_edge_props(store: Path, edges: list[dict]) -> None:
         raise GraphError("; ".join(said) + " (schema.yaml edge_props)")
 
 
-def append_edges(store: Path, edges: list[dict], file: str = WORK_EDGES, note: str = "") -> None:
+def _ends_text(allowed) -> str:
+    return "any type" if allowed is None else "|".join(sorted(allowed))
+
+
+def endpoint_problems(store: Path, edges: list[dict], types: dict[str, str] | None = None) -> list[str]:
+    """The edges whose source or target type is outside every (from, to) pair the store's schema ``endpoints`` allow
+    their type: what research_graph check refuses (validate.endpoint_errors), said before the write. ``types``: the
+    type of an end the store does not hold yet (an ADR just appended to its log, a feature or CodeRef about to be
+    written), over the store's own. An edge type without endpoints, or an end of unknown type (another store's
+    node), is not checked; a schema without endpoints checks nothing."""
+    schema = load_schema(store)
+    if not schema.get("endpoints") or not edges:
+        return []
+    from research_graph.schema import parse_endpoints
+    try:
+        rules = parse_endpoints(schema["endpoints"], frozenset(schema.get("edge_types") or []))
+    except ValueError as exc:
+        raise GraphError(f"{store / 'schema.yaml'}: {exc}") from exc
+    index = node_index(store) if any(e.get("type") in rules for e in edges) else {}
+    known = {nid: n.get("type") for nid, (_, n) in index.items()} | dict(types or {})
+    out = []
+    for e in edges:
+        pairs, st, dt = rules.get(e.get("type")), known.get(e.get("from")), known.get(e.get("to"))
+        if pairs and st and dt and not any((f is None or st in f) and (t is None or dt in t) for f, t in pairs):
+            allowed = ", ".join(f"{_ends_text(f)} -> {_ends_text(t)}" for f, t in pairs)
+            out.append(f"{e.get('from')} -> {e.get('to')}: {e.get('type')} from {st} to {dt} is outside its "
+                       f"endpoints ({allowed}; schema.yaml endpoints)")
+    return out
+
+
+def check_edges(store: Path, edges: list[dict], types: dict[str, str] | None = None) -> None:
+    """GraphError when an edge breaks its type's prop rules (:func:`check_edge_props`) or falls outside its type's
+    endpoints (:func:`endpoint_problems`): the writers' one door, run by :func:`append_edges` and, before anything
+    is written, by a writer that writes a node or a log ahead of its edges."""
+    check_edge_props(store, edges)
+    said = endpoint_problems(store, edges, types)
+    if said:
+        raise GraphError("; ".join(said))
+
+
+def append_edges(store: Path, edges: list[dict], file: str = WORK_EDGES, note: str = "",
+                 types: dict[str, str] | None = None) -> None:
     """Append ``edges`` at the end of ``file``, under a ``# <note>`` line, refused whole (nothing written) when one
-    breaks its type's prop rules (:func:`check_edge_props`). Edges given to the work layer's file (:data:`WORK_EDGES`)
-    whose source lives in its own node file go to that source's own edges file instead."""
+    breaks its type's prop rules or endpoints (:func:`check_edges`; ``types``: ends the store does not hold yet).
+    Edges given to the work layer's file (:data:`WORK_EDGES`) whose source lives in its own node file go to that
+    source's own edges file instead."""
     if not edges:
         return
-    check_edge_props(store, edges)
+    check_edges(store, edges, types)
     groups: dict[str, list[dict]] = {}
     for e in edges:
         groups.setdefault((_own_edges_file(store, e.get("from")) if file == WORK_EDGES else "") or file, []).append(e)
@@ -396,7 +438,7 @@ def add_item(store: Path, nid: str, title: str, *, node_type: str = "WorkItem", 
     _check_size(node)
     edges = _new_edges(store, nid, [(spec, "specified_by")] + [(a, "depends_on") for a in after or []]
                        + [(milestone, "part_of"), (adr, "decided_by")], index, foreign)
-    check_edge_props(store, edges)   # before the node, so a refused edge leaves no node behind
+    check_edges(store, edges, {nid: node_type})   # before the node, so a refused edge leaves no node behind
     f = _layer_ready(f)
     text, nl = _read(f)
     f, text = _own_node_file(store, file, node_type, nid, index) or (f, text)   # a new own file: the shared nl
@@ -442,7 +484,8 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
          props: dict | None = None, foreign: dict | frozenset = frozenset()) -> dict:
     """Append one edge between two existing nodes, unless the pair is already linked (one edge per pair; a premise
     edge, :data:`PREMISE_EDGES`, neither takes the pair nor is refused by another type on it: brain.premises).
-    ``pending``: ids the next sync generates (an ADR just appended to its log), accepted as endpoints. ``props``: the
+    ``pending``: ids the next sync generates (an ADR just appended to its log), accepted as endpoints and typed ADR
+    for the schema's endpoints (:func:`check_edges`, refused there like brain check refuses it). ``props``: the
     edge's props (an enforced_by edge's scope). ``foreign``: other stores' ids (brain.crossstore.registry_ids),
     accepted as one end, the other being the store's own."""
     if etype in PREMISE_EDGES and via == "brain item link":   # the strict writer is brain.premises'
@@ -460,7 +503,8 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
     edge = {"from": src, "to": dst, "type": etype}
     if props:
         edge["props"] = dict(props)
-    append_edges(store, [edge], edges_file, f"{today or date.today().isoformat()}: {src} ({via})")
+    append_edges(store, [edge], edges_file, f"{today or date.today().isoformat()}: {src} ({via})",
+                 types=dict.fromkeys(pending, "ADR"))
     return edge
 
 

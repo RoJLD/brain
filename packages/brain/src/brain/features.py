@@ -515,6 +515,10 @@ def _plan(store: Path, index: dict, fid: str, repo: str, code=(), tests=(), docs
         if (e["from"], e["to"]) not in have:
             have.add((e["from"], e["to"]))
             new.append(e)
+    try:   # the endpoints' door (graph.check_edges), before the feature or a CodeRef is written
+        graph.check_edges(store, new, {fid: TYPE, **dict.fromkeys(make, "CodeRef")})
+    except graph.GraphError as exc:
+        raise FeatureError(str(exc)) from exc
     return list(dict.fromkeys(make)), new
 
 
