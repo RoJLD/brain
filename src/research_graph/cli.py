@@ -475,24 +475,35 @@ def _layers(args) -> int:
         return 2
 
 
-def _layers_list(args, have) -> int:
-    rows = [{"layer": la.name, "version": la.version, "mode": la.mode, "requires": list(la.requires),
+def _layer_row(r: dict, have) -> str:
+    """One catalogue layer's line of ``layers``: ``*`` when --store holds it, its version, mode, types, requires."""
+    mark = "" if have is None else ("* " if r["in_store"] else "  ")
+    req = f" (requires {', '.join(r['requires'])})" if r["requires"] else ""
+    return f"{mark}{r['layer']:<11} v{r['version']} {r['mode']:<9} {', '.join(r['types'])}{req}"
+
+
+def _catalogue_rows(have) -> list[dict]:
+    """``layers``' rows: each catalogue layer, what it says of itself for the atlas, and whether --store holds it."""
+    return [{"layer": la.name, "version": la.version, "mode": la.mode, "requires": list(la.requires),
              "types": list(la.node_types), "title": la.title, **la.atlas(),
              **({"in_store": la.name in have["present"]} if have else {})} for la in layers.catalogue().values()]
+
+
+def _by_speciality(groups) -> dict:
+    """``layers --by-speciality --json``'s additive key: ``by_speciality``, a list of ``{speciality, layers}``."""
+    return {"by_speciality": [{"speciality": spec, "layers": [r["layer"] for r in group]} for spec, group in groups]}
+
+
+def _layers_list(args, have) -> int:
+    rows = _catalogue_rows(have)
     groups = layers.speciality_groups((r["speciality"], r) for r in rows) if args.by_speciality else None
     if args.json:
-        extra = {"by_speciality": [{"speciality": spec, "layers": [r["layer"] for r in group]}
-                                   for spec, group in groups]} if groups is not None else {}
-        _print_json({"layers": rows, "store": have, **extra})
+        _print_json({"layers": rows, "store": have, **(_by_speciality(groups) if groups is not None else {})})
         return 0
-    pad = "  " if groups is not None else ""
-    for spec, group in groups if groups is not None else [(None, rows)]:
-        if groups is not None:
-            print(spec or "(no speciality)")
-        for r in group:
-            mark = "" if have is None else ("* " if r["in_store"] else "  ")
-            req = f" (requires {', '.join(r['requires'])})" if r["requires"] else ""
-            print(f"{pad}{mark}{r['layer']:<11} v{r['version']} {r['mode']:<9} {', '.join(r['types'])}{req}")
+    if groups is None:
+        print("\n".join(_layer_row(r, have) for r in rows))
+    for spec, group in groups or []:
+        print("\n".join([spec or "(no speciality)"] + ["  " + _layer_row(r, have) for r in group]))
     if have is not None:
         print(f"* in {args.store}" + (f"; its own layers: {', '.join(have['other'])}" if have["other"] else ""))
     return 0
