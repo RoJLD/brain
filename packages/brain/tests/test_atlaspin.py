@@ -148,6 +148,13 @@ def test_the_registries_are_atlas_entries_of_the_read_project(tmp_path, monkeypa
     assert core["nodes"] is None and core["topology"] is None   # nothing of the graph itself is read
     assert entries["graph:lab/registry/lessons_graph"]["name"] == "lessons_graph"   # an entry with no name
     assert entries["graph:lab/registry/backlog_auto"]["typology"] == "other"
+
+
+def test_the_lenses_are_atlas_entries_with_their_meaning_and_colour(tmp_path, monkeypatch, store, capsys):
+    root = _registry(tmp_path, monkeypatch, store)
+    up, _ = _clone(tmp_path)
+    atlaspin.pin(root, "lab", up, "main", GRAPHS, LENSES)
+    entries = {g["id"]: g for g in _lab(_atlas(capsys, root))}
     lens = entries["graph:lab/lens/graph_of_graphs"]
     assert lens["kind"] == "lens" and lens["role"] == "view" and lens["typology"] == "graph-of-graphs"
     assert lens["family"] == "B. Health & Watch"
@@ -156,9 +163,8 @@ def test_the_registries_are_atlas_entries_of_the_read_project(tmp_path, monkeypa
     assert entries["graph:lab/lens/health::layers"]["name"] == "Health of the layers map"
     assert entries["graph:lab/lens/code_central_files"]["typology"] == "code-property-graph"
     assert entries["graph:lab/lens/health::layers"]["lens"]["colour_by"] is None
-    for g in entries.values():   # every entry holds to the atlas's keys
-        assert set(g) == set(atlas.KEYS["entry"]) and g["kind"] in atlas.KEYS["kinds"]
-        assert set(g["lens"] or atlas.KEYS["lens"]) == set(atlas.KEYS["lens"])
+    assert all(set(g) == set(atlas.KEYS["entry"]) and g["kind"] in atlas.KEYS["kinds"] for g in entries.values())
+    assert {tuple(sorted(g["lens"])) for g in entries.values() if g["lens"]} == {tuple(sorted(atlas.KEYS["lens"]))}
 
 
 def test_lenses_project_graphs_a_derived_graph_derives_and_families_agree(tmp_path, monkeypatch, store, capsys):

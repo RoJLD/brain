@@ -101,12 +101,14 @@ def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess:
 
 def _read(checkout: Path, sha: str, file: str, which: str) -> tuple[dict | None, list[str]]:
     import yaml
+
+    from . import graph
     where = f"{file} at {sha[:12]}"
     shown = _git(checkout, "show", f"{sha}:{file}")
     if shown.returncode:
         return None, [f"{checkout}: no {file} at {sha[:12]}"]
     try:
-        doc = _plain(yaml.safe_load(shown.stdout.decode("utf-8-sig")))
+        doc = _plain(graph.load_yaml(shown.stdout.decode("utf-8-sig")))
     except (yaml.YAMLError, UnicodeDecodeError, RecursionError) as exc:
         return None, [f"{where}: not a YAML document ({str(exc).splitlines()[0] if str(exc) else exc})"]
     errors = _shape(doc, which, where)
@@ -181,6 +183,63 @@ def _fresh(sha: str, day: str | None, declared: dict | None) -> dict:
                                    "read here", sha, day)
 
 
+def _backend(entry: dict) -> str:
+    word = _text(entry.get("backend"))
+    return BACKENDS.get(word, word)
+
+
+def _lens_entry(project: str, la: dict, sha: str, day: str | None) -> dict:
+    colour = la.get("color") if isinstance(la.get("color"), dict) else {}
+    return atlas._entry(
+        project, f"lens/{_text(la['name'])}", "lens", name=_text(la.get("title")) or _text(la["name"]),
+        typology=LENS_TYPOLOGY.get(_text(la.get("graph_type")), "other"), role="view",
+        family=_text(la.get("family")) or None, backend=_backend(la), source=_text(la.get("source_path")),
+        freshness=_fresh(sha, day, la.get("freshness")), writer=[WRITER], readers=[READER],
+        lens={"meaning": _text(la.get("meaning")), "colour_by": _text(colour.get("by")) or None,
+              "scale": _text(colour.get("scale")) or None})
+
+
+def _graph_entry(project: str, g: dict, sha: str, day: str | None, families: set[str]) -> dict:
+    """A registered graph's entry; ``families``: those its lenses name (its own when they agree on one)."""
+    backend = _backend(g)
+    return atlas._entry(
+        project, f"registry/{_text(g['id'])}", "registry", name=_text(g.get("name")) or _text(g["id"]),
+        typology=GRAPH_TYPOLOGY.get(backend, "other"), role="import",
+        family=next(iter(families)) if len(families) == 1 else None,
+        criticality=_text(g.get("criticality")) or None, backend=backend, source=_text(g.get("path")),
+        freshness=_fresh(sha, day, g.get("freshness")), writer=[WRITER], readers=[READER])
+
+
+def _projections(project: str, graphs: list[dict], lenses: list[dict]) -> tuple[list[dict], dict[str, set[str]]]:
+    """Each lens ``projects`` the graph whose ``path`` is its ``source_path``: the relations, and the families the
+    lenses of each graph name (by the graph's id)."""
+    by_path = {_text(g.get("path")): atlas.graph_id(project, f"registry/{_text(g['id'])}")
+               for g in graphs if _text(g.get("path"))}
+    rels, families = [], {}
+    for la in lenses:
+        gid = by_path.get(_text(la.get("source_path")))
+        if not gid:
+            continue
+        rels.append(atlas._relation("projects", gid, atlas.graph_id(project, f"lens/{_text(la['name'])}"),
+                                    "the lens registry's source_path"))
+        families.setdefault(gid, set()).update({_text(la.get("family"))} - {""})
+    return rels, families
+
+
+def _derivations(project: str, graphs: list[dict]) -> list[dict]:
+    """A graph whose freshness names another registered graph as ``derived_from_graph`` is ``derives``-d from it."""
+    ids = {_text(g["id"]) for g in graphs}
+    out = []
+    for g in graphs:
+        fresh = g.get("freshness") if isinstance(g.get("freshness"), dict) else {}
+        parent = _text(fresh.get("derived_from_graph"))
+        if parent in ids and parent != _text(g["id"]):
+            out.append(atlas._relation("derives", atlas.graph_id(project, f"registry/{parent}"),
+                                       atlas.graph_id(project, f"registry/{_text(g['id'])}"),
+                                       "the graph registry's freshness.derived_from_graph"))
+    return out
+
+
 def entries(project: str) -> tuple[list[dict], list[dict]]:
     """The atlas entries and relations the pinned copy of ``project`` gives: ([], []) without a copy; one entry of
     state ``unreadable`` (its reason why) when the copy cannot be read."""
@@ -191,44 +250,9 @@ def entries(project: str) -> tuple[list[dict], list[dict]]:
                 if error else []), []
     sha = str(doc["pinned"]["ref"])
     day = str(doc["pinned"].get("at") or "")[:10] or None
-    lenses = _list(doc, "lenses")
-    graphs = _list(doc, "graphs")
-    by_path = {_text(g.get("path")): atlas.graph_id(project, f"registry/{_text(g['id'])}")
-               for g in graphs if _text(g.get("path"))}
-    out_lenses, rels = [], []
-    families: dict[str, set[str]] = {}
-    for la in lenses:
-        lid = f"lens/{_text(la['name'])}"
-        source = _text(la.get("source_path"))
-        colour = la.get("color") if isinstance(la.get("color"), dict) else {}
-        out_lenses.append(atlas._entry(
-            project, lid, "lens", name=_text(la.get("title")) or _text(la["name"]),
-            typology=LENS_TYPOLOGY.get(_text(la.get("graph_type")), "other"), role="view",
-            family=_text(la.get("family")) or None, backend=BACKENDS.get(_text(la.get("backend")),
-                                                                         _text(la.get("backend"))),
-            source=source, freshness=_fresh(sha, day, la.get("freshness")), writer=[WRITER], readers=[READER],
-            lens={"meaning": _text(la.get("meaning")), "colour_by": _text(colour.get("by")) or None,
-                  "scale": _text(colour.get("scale")) or None}))
-        if source in by_path:
-            rels.append(atlas._relation("projects", by_path[source], atlas.graph_id(project, lid),
-                                        "the lens registry's source_path"))
-            if _text(la.get("family")):
-                families.setdefault(by_path[source], set()).add(_text(la["family"]))
-    out_graphs = []
-    ids = {_text(g["id"]) for g in graphs}
-    for g in graphs:
-        gid = atlas.graph_id(project, f"registry/{_text(g['id'])}")
-        backend = BACKENDS.get(_text(g.get("backend")), _text(g.get("backend")))
-        fam = families.get(gid, set())
-        out_graphs.append(atlas._entry(
-            project, f"registry/{_text(g['id'])}", "registry", name=_text(g.get("name")) or _text(g["id"]),
-            typology=GRAPH_TYPOLOGY.get(backend, "other"), role="import",
-            family=next(iter(fam)) if len(fam) == 1 else None, criticality=_text(g.get("criticality")) or None,
-            backend=backend, source=_text(g.get("path")), freshness=_fresh(sha, day, g.get("freshness")),
-            writer=[WRITER], readers=[READER]))
-        parent = _text((g.get("freshness") or {}).get("derived_from_graph")) if isinstance(g.get("freshness"),
-                                                                                        dict) else ""
-        if parent in ids and parent != _text(g["id"]):
-            rels.append(atlas._relation("derives", atlas.graph_id(project, f"registry/{parent}"), gid,
-                                        "the graph registry's freshness.derived_from_graph"))
-    return out_graphs + out_lenses, rels
+    graphs, lenses = _list(doc, "graphs"), _list(doc, "lenses")
+    projected, families = _projections(project, graphs, lenses)
+    found = [_graph_entry(project, g, sha, day, families.get(atlas.graph_id(project, f"registry/{_text(g['id'])}"),
+                                                             set())) for g in graphs]
+    found += [_lens_entry(project, la, sha, day) for la in lenses]
+    return found, projected + _derivations(project, graphs)

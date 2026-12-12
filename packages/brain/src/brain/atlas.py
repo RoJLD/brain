@@ -429,18 +429,21 @@ def build(root: Path, scope: list[projects.Project], every: bool) -> dict:
 
 # --- the text ---------------------------------------------------------------------------------------------------
 
+def _said_lines(g: dict) -> list[str]:
+    """What a peer's registry says of an entry (its family, criticality, a lens's colour dimension), on one line."""
+    colour = (g.get("lens") or {}).get("colour_by")
+    said = [f"{key} {graphs._one(value)}" for key, value in
+            (("family", g["family"]), ("criticality", g["criticality"]), ("colours by", colour)) if value]
+    return ["    " + "; ".join(said)] if said else []
+
+
 def _graph_lines(g: dict) -> list[str]:
     spec = "+".join(g["speciality"]) or "-"
     count = f"; {g['nodes']} node(s), {g['edges']} edge(s)" if g["nodes"] is not None else ""
     f = g["freshness"]
     out = [f"  {g['id']}  {g['kind']}, {g['typology']}, {g['role']}, {spec}, {g['backend'] or '-'}; "
            f"{f['state']}: {graphs._one(f['reason']) or '-'}{count}"]
-    said = [f"family {graphs._one(g['family'])}" if g["family"] else "",
-            f"criticality {graphs._one(g['criticality'])}" if g["criticality"] else "",
-            f"colours by {graphs._one((g.get('lens') or {}).get('colour_by') or '')}"
-            if (g.get("lens") or {}).get("colour_by") else ""]
-    if any(said):
-        out.append("    " + "; ".join(s for s in said if s))
+    out += _said_lines(g)
     for la in g["layers"]:
         out.append(f"    #{la['name'] or NO_LAYER}  {la['role']}, {la['speciality'] or '-'}, {la['mode']}: "
                    f"{la['nodes']} node(s), {la['edges']} edge(s)")
