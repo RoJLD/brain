@@ -6,5 +6,5 @@ section: Added
   nearest one along its scope chain, its own value winning. `brain check --all` refuses a value that is not a word and
   names an unknown one (a note; strict, CI: an error), which readers keep as written. `brain projects --json` and
   `brain scopes --json` carry each entry's `perimeter`, `perimeter_effective` and `perimeter_from` (and the same for
-  `distribution`); `brain projects --perimeter P` filters by the value, own or inherited. The value lists are in the
-  contracts lock (`wi-brain-registry-perimeter-key`).
+  `distribution`); `brain projects --perimeter P` filters by the value, own or inherited (with `--keys`, `--absent` or
+  `clone`, an error). The value lists are in the contracts lock (`wi-brain-registry-perimeter-key`).

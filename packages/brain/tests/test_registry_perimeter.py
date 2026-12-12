@@ -199,6 +199,18 @@ def test_perimeter_filters_by_the_own_or_inherited_value(brain, capsys):
     assert _projects_json(brain.root, "--perimeter", "foundation", "--project", "beta") == {}
 
 
+@pytest.mark.parametrize("argv, other", [(["--keys"], "--keys"), (["--absent"], "--absent"),
+                                         (["clone"], "projects clone"), (["clone", "--apply"], "projects clone")])
+@pytest.mark.parametrize("value", ["life", "enterprize"])
+def test_perimeter_with_another_mode_is_refused_never_ignored(brain, capsys, argv, other, value):
+    """--keys, --absent and clone list no registry entry: --perimeter there is an error naming both flags (exit
+    non-zero), a known value or a typo alike, before anything runs (clone --apply clones nothing)."""
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--root", str(brain.root), "projects", "--perimeter", value, *argv])
+    assert str(exc.value) == f"brain: --perimeter filters the registry's listing: it does not go with {other}"
+    assert capsys.readouterr().out == ""
+
+
 def test_perimeter_refuses_a_typo_and_keeps_a_value_the_registry_carries(brain, monkeypatch):
     with pytest.raises(SystemExit, match="--perimeter 'enterprize' is not one of life, career"):
         cli.main(["--root", str(brain.root), "projects", "--perimeter", "enterprize"])

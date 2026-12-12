@@ -19,7 +19,8 @@ USAGE = """\
                  lineage: where it went), its perimeter and distribution (its own, else inherited along the scope
                  tree; --json: perimeter, perimeter_effective, perimeter_from and the same for distribution);
                  --perimeter: only the entries whose perimeter, own or inherited, is P (life, career, enterprise,
-                 institution, gov, foundation, or a value the registry carries); --keys: every key an entry may hold
+                 institution, gov, foundation, or a value the registry carries; refused with --keys, --absent and
+                 clone); --keys: every key an entry may hold
   brain projects --absent [--json]   the checkouts a second machine needs and this one lacks: each project whose
                  root and each repo (repos:) whose checkout is not here, relative to the registry's folder (the
                  installer's plan lists them; docs/partial-machine.md)
@@ -35,6 +36,10 @@ USAGE = """\
 
 def cmd_projects(args, root: Path) -> int:
     """The registry resolved: every project, or --project's; --keys: what an entry may hold."""
+    other = ("projects clone" if getattr(args, "projects_cmd", None) == "clone" else "--keys" if args.keys
+             else "--absent" if args.absent else "")
+    if other and getattr(args, "perimeter", None) is not None:   # never ignored in silence: it filters the listing only
+        raise SystemExit(f"brain: --perimeter filters the registry's listing: it does not go with {other}")
     if getattr(args, "projects_cmd", None) == "clone":
         return _clone(args, root)
     if args.keys:

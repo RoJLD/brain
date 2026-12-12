@@ -2624,7 +2624,8 @@ value that is not a word and names one it does not know (a note; strict, CI: an 
 entry or node, `perimeter` (its own, `null` without one), `perimeter_effective` and `perimeter_from` (the value it
 carries and the node that sets it, `null` without one), and the same three keys for `distribution`; `brain projects`
 prints them with where an inherited one comes from. `brain projects --perimeter P` keeps the entries whose perimeter,
-own or inherited, is P (a value of the list, or one the registry carries; a typo is refused).
+own or inherited, is P (a value of the list, or one the registry carries; a typo is refused, and so is `--perimeter`
+with `--keys`, `--absent` or `clone`, which list no entry).
 
 A container's `lifecycle.typologies` (spec-brain-product-lifecycle LC-1; the rest of the key waits on
 `wi-brain-lifecycle-stage`) names ids of the typology catalog: `brain typologies [--lang fr] [--json]` lists its
