@@ -67,7 +67,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import secretscan, stream
-from .msgguard import _owner_names, owner_why, screen_headers, screen_identity, screen_text, shown_seat
+from .msgguard import (
+    _owner_names,
+    owner_why,
+    screen_headers,
+    screen_identity,
+    screen_text,
+    sealed_to,
+    shown_how,
+    shown_seat,
+)
 
 SCHEMA = "brain.msg/v1"
 V = 1
@@ -147,16 +156,6 @@ def recipient_text(r: dict) -> str:
     shown = {k: "(held back)" if r[k] is None else str(r[k]) for k in ("kind", "id") if k in r}
     ident = shown.get("id", "")
     return shown.get("kind", "?") + (f":{ident}" if ident else "")
-
-
-def shown_how(how: str, cfg_data: dict | None = None) -> str:
-    """How a message reaches its reader (:func:`addressed`'s ``kind:id``) as a reader prints it: the id screened
-    like every recipient's (:func:`screen_identity`), ``kind:(held back)`` when it may not be shown."""
-    kind, sep, ident = str(how or "").partition(":")
-    if not sep:
-        return how
-    _, held = screen_identity({"to": [{"kind": kind, "id": ident}]}, cfg_data)
-    return f"{kind}:(held back)" if held else how
 
 
 # --- the owner's guard and the secret scan (brain.msgguard holds the guard and the screen at read) ---
@@ -625,14 +624,6 @@ def utf8_ok(value) -> bool:
 
 
 # --- reading: messages, threads, the inbox ---
-
-def sealed_to(rec: dict) -> list:
-    """The keys a line's body is sealed to, as a list whatever another writer put in ``seal.to`` (a lone value is
-    one key, never split into characters; a seal that is not an object holds none)."""
-    seal = rec.get("seal")
-    to = seal.get("to") if isinstance(seal, dict) else None
-    return list(to) if isinstance(to, list) else [to] if to not in (None, "") else []
-
 
 @dataclass
 class Message:

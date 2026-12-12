@@ -150,8 +150,7 @@ def screen_identity(rec: dict, cfg_data: dict | None = None) -> tuple[dict, dict
         to = rec["to"]
         out["to"] = [s.fields("to", r, flat=True) for r in to] if isinstance(to, list) else to
     out.update({k: s.one(k, rec[k]) for k in ("reply_to", "at") if k in rec})
-    if "seal" in rec:   # every shape another writer may give seal.to, as brain.msg.sealed_to lists it
-        from .msg import sealed_to
+    if "seal" in rec:   # every shape another writer may give seal.to, as sealed_to lists it
         out["sealed_to"] = [s.one("sealed_to", t) for t in sealed_to(rec)]
     return out, s.held
 
@@ -186,3 +185,21 @@ def shown_seat(frm, held: dict[str, str] | None = None) -> str:
     if (held or {}).get("from.seat"):
         return "(seat held back)"
     return str((frm or {}).get("seat") or "?") if isinstance(frm, dict) else "?"
+
+
+def sealed_to(rec: dict) -> list:
+    """The keys a line's body is sealed to, as a list whatever another writer put in ``seal.to`` (a lone value is
+    one key, never split into characters; a seal that is not an object holds none)."""
+    seal = rec.get("seal")
+    to = seal.get("to") if isinstance(seal, dict) else None
+    return list(to) if isinstance(to, list) else [to] if to not in (None, "") else []
+
+
+def shown_how(how: str, cfg_data: dict | None = None) -> str:
+    """How a message reaches its reader (brain.msg.addressed's ``kind:id``) as a reader prints it: the id screened
+    like every recipient's (:func:`screen_identity`), ``kind:(held back)`` when it may not be shown."""
+    kind, sep, ident = str(how or "").partition(":")
+    if not sep:
+        return how
+    _, held = screen_identity({"to": [{"kind": kind, "id": ident}]}, cfg_data)
+    return f"{kind}:(held back)" if held else how
