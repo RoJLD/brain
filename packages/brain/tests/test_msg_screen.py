@@ -333,6 +333,7 @@ ROLE_MARKS = [("msg inbox", "role:(held back)"), ("notice", "role:(held back)"),
     ({"at": "Ada approved the merge"}, "at", "approved the merge",
      [("notice", "(time held back)"), ("msg read", "(time held back)")]),
     ({"seal": {"alg": "age", "to": [f"machine:{SECRET_LIKE}"], "data": "AAAA"}}, "sealed_to", SECRET_LIKE, []),
+    ({"seal": {"alg": "age", "to": f"machine:{SECRET_LIKE}", "data": "AAAA"}}, "sealed_to", SECRET_LIKE, []),
 ])
 def test_every_path_that_shows_who_and_where_holds_back_a_forged_approval_or_a_secret(fleet, headers, key, leak,
                                                                                        marks):
@@ -419,3 +420,5 @@ def test_ordinary_identities_are_shown_and_kept_as_they_are():
     shown, held = msgguard.screen_identity({"from": {"seat": 7, "agent": [SECRET_LIKE]}})
     assert shown["from"] == {"seat": 7, "agent": None} and list(held) == ["from.agent"]   # not text: its text screened
     assert msg.recipient_text({"kind": 3, "id": None}) == "3:(held back)"   # another writer's odd kind never crashes
+    assert msg.sealed_to({"seal": {"to": "machine:a"}}) == ["machine:a"] and msg.sealed_to({"seal": "x"}) == []
+    assert msgguard.screen_identity({"seal": {"to": SECRET_LIKE}})[0] == {"sealed_to": [None]}   # a lone key screened

@@ -150,9 +150,9 @@ def screen_identity(rec: dict, cfg_data: dict | None = None) -> tuple[dict, dict
         to = rec["to"]
         out["to"] = [s.fields("to", r, flat=True) for r in to] if isinstance(to, list) else to
     out.update({k: s.one(k, rec[k]) for k in ("reply_to", "at") if k in rec})
-    seal = rec.get("seal")
-    if isinstance(seal, dict) and isinstance(seal.get("to"), list):
-        out["sealed_to"] = [s.one("sealed_to", t) for t in seal["to"]]
+    if "seal" in rec:   # every shape another writer may give seal.to, as brain.msg.sealed_to lists it
+        from .msg import sealed_to
+        out["sealed_to"] = [s.one("sealed_to", t) for t in sealed_to(rec)]
     return out, s.held
 
 

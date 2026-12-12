@@ -577,11 +577,11 @@ def build(who: Me, *, to: list[dict], kind: str, subject: str = "", body: str = 
             raise MsgError(f"refused: {held[k].removesuffix(': held back')}; nothing written")
     if via:
         rec["via"] = via
-    _, held = screen_identity(rec, cfg_data)   # who and where, as every reader screens them; the value never echoed
-    if held:
-        raise MsgError(f"refused: {next(iter(held.values())).removesuffix(': held back')}; nothing written")
     if body:
         rec["seal"] = seal(body, rec["id"], seal_keys(rec["to"], who.machine, cfg_data), adapter)
+    _, held = screen_identity(rec, cfg_data)   # who, where, when and the keys, as every reader screens them; the value
+    if held:                                   # never echoed
+        raise MsgError(f"refused: {next(iter(held.values())).removesuffix(': held back')}; nothing written")
     if not utf8_ok(rec):   # a recipient, a via or a session id that is not UTF-8 text: never written, never signed
         raise MsgError("refused: a header holds text that is not UTF-8 (a lone surrogate); nothing written")
     rec["sig"] = sign(rec, who.machine)   # last: it covers every other field, the seal included
@@ -626,6 +626,14 @@ def utf8_ok(value) -> bool:
 
 # --- reading: messages, threads, the inbox ---
 
+def sealed_to(rec: dict) -> list:
+    """The keys a line's body is sealed to, as a list whatever another writer put in ``seal.to`` (a lone value is
+    one key, never split into characters; a seal that is not an object holds none)."""
+    seal = rec.get("seal")
+    to = seal.get("to") if isinstance(seal, dict) else None
+    return list(to) if isinstance(to, list) else [to] if to not in (None, "") else []
+
+
 @dataclass
 class Message:
     rec: dict
@@ -653,7 +661,7 @@ class Message:
         h = {k: self.rec[k] for k in FIELDS if k in self.rec and k != "seal"}
         h["state"] = self.state
         h["signature"] = self.sig
-        h["sealed_to"] = list((self.rec.get("seal") or {}).get("to") or [])
+        h["sealed_to"] = sealed_to(self.rec)
         return h
 
 
