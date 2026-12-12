@@ -469,13 +469,19 @@ def store_layers(data: dict) -> dict:
     cat = catalogue()
     layers = {n: set(ts or []) for n, ts in (data.get("layers") or {}).items()}
     recorded = _recorded(data)
-    held = {n: cat[n].version_held(ts) for n, ts in layers.items() if n in cat}
-    present = [n for n, v in held.items() if v is not None]
-    exact = [n for n in present if set(cat[n].types_at(held[n])) == layers[n]]
-    present += [n for n, _ in recorded if n in cat and n not in present]
+    held, exact = _held(cat, layers)
+    present = list(held) + [n for n, _ in recorded if n in cat and n not in held]
     said = {n: v for n, v in recorded if n in cat and _whole(v)}
     return {"recorded": recorded, "present": present, "exact": exact,
             "versions": {n: said.get(n, held.get(n)) for n in present}, "other": [n for n in layers if n not in cat]}
+
+
+def _held(cat: dict[str, Layer], layers: dict[str, set]) -> tuple[dict[str, int], list[str]]:
+    """The catalogue's layers a store's ``layers:`` holds, each with the highest version whose types it has, and
+    those whose types are that version's, no more."""
+    held = {n: cat[n].version_held(ts) for n, ts in layers.items() if n in cat}
+    held = {n: v for n, v in held.items() if v is not None}
+    return held, [n for n, v in held.items() if set(cat[n].types_at(v)) == layers[n]]
 
 
 def _recorded(data: dict) -> list[tuple[str, int]]:
