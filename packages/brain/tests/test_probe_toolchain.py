@@ -4,6 +4,9 @@ status document and its text."""
 
 from __future__ import annotations
 
+import sys
+import time
+
 import pytest
 
 from brain import probe, schema, tiers
@@ -121,7 +124,7 @@ def test_the_toolchain_is_a_slow_probe_and_the_full_document_holds_it(monkeypatc
     monkeypatch.setattr(probe, "probe_disk", lambda roots=None: {"disks": [], "brain_home": None})
     chain = {"claude": {"found": True, "version": "2.1.345", "channel": "desktop", "declared": False},
              "node": {"found": True, "version": "24.22.3"}, "pwsh": {"found": False, "version": None}}
-    monkeypatch.setattr(probe, "probe_toolchain", lambda: chain)
+    monkeypatch.setattr(probe, "probe_toolchain", lambda cfg=None, name=None: chain)
     quick = probe.collect(quick=True)
     assert quick["brain"]["toolchain"] is None
     assert quick["brain"]["probes"]["toolchain"]["error"] == "skipped (--quick)"
@@ -141,3 +144,63 @@ def test_brain_doctors_line_names_each_tool_its_version_and_claudes_channel():
              tiers._toolchain_cell("claude", {"found": False, "channel": "path", "declared": True})]
     assert cells == ["claude 2.1.345 (declared desktop-remote)", "node 24.22.3", "pnpm (no version)", "pwsh absent",
                      "claude absent (declared path: nothing there)"]
+
+
+def test_the_doctor_line_lists_the_tools_in_order_and_is_left_out_when_not_probed():
+    tc = {"pwsh": {"found": False, "version": None}, "node": {"found": True, "version": "24.22.3"}, "later": {}}
+    assert tiers._toolchain_line(tc) == ["toolchain node 24.22.3, pwsh absent"]
+    assert tiers._toolchain_line(None) == []
+
+
+@pytest.mark.parametrize("bad", ["v2.1", "latest", "2.", 2.1])
+def test_a_declared_version_install_ps1_would_not_read_is_ignored_and_the_newest_copy_taken(box, bad):
+    data, _ = box
+    _desktop(data, "2.1.345", "2.10.1")
+    assert probe.probe_claude(_declared(channel="desktop", version=bad), "box") == {
+        "found": True, "version": "2.10.1", "channel": "desktop", "declared": True}
+
+
+def test_the_config_home_and_an_upper_case_build_id_are_read_and_a_copy_this_user_cannot_run_is_not(
+        box, monkeypatch, tmp_path):
+    _, home = box
+    copy = tmp_path / "conf" / "remote" / "ccd-cli" / "2.1.500-0CB6427FC088"
+    copy.mkdir(parents=True)
+    (copy / "claude").write_text("x", encoding="utf-8")
+    _remote(home, "2.1.400")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "conf"))
+    assert probe.probe_claude({}, "box")["version"] == "2.1.500"
+    monkeypatch.setattr(probe, "_system", lambda: "Linux")
+    monkeypatch.setattr(probe.os, "access", lambda path, mode: "2.1.500" not in str(path))
+    assert probe.probe_claude({}, "box")["version"] == "2.1.400"
+
+
+@pytest.mark.parametrize("answer,found,version", [((None, ""), True, None), ((0, "no version here"), True, None),
+                                                  ((0, "v24.22.3\n"), True, "24.22.3"), ((1, "broken"), False, None)])
+def test_a_tool_that_times_out_or_answers_garbage_is_there_without_a_version(monkeypatch, answer, found, version):
+    """A timeout (exit None) or an answer with no x.y[.z] is there, its version unknown, never its text; one that ran
+    and failed is not there."""
+    monkeypatch.setattr(probe, "_which", lambda name: "/n/" + name if name == "node" else None)
+    monkeypatch.setattr(probe, "_run", lambda argv, timeout: answer)
+    assert probe._tool_version("node", 1.0) == {"found": found, "version": version}
+
+
+def test_the_store_stub_alone_is_no_python_and_the_budget_holds_python3_then_python(monkeypatch):
+    monkeypatch.setattr(probe, "_which", lambda name: "/w/python3" if name == "python3" else None)
+    monkeypatch.setattr(probe, "_run", lambda argv, timeout: (9009, ""))
+    assert probe._tool_version("python", 1.0) == {"found": False, "version": None}
+    assert probe.TIMEOUTS["toolchain"] > 2 * (probe.TOOLCHAIN_RUN + probe.KILL_WAIT)   # python3 timing out, then python
+
+
+def test_a_program_that_does_not_answer_is_killed_and_its_run_ends_on_time():
+    t0 = time.monotonic()
+    assert probe._run([sys.executable, "-c", "import time; time.sleep(30)"], 0.5) == (None, "")
+    assert time.monotonic() - t0 < 0.5 + probe.KILL_WAIT + 2.0   # the interpreter's start, on a slow runner
+
+
+def test_brain_doctors_root_config_holds_the_declaration_the_toolchain_reads(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(probe.config, "load", lambda root=None: seen.setdefault("root", root) and
+                        type("C", (), {"data": {"hosts": {}}})())
+    monkeypatch.setattr(probe, "probe_toolchain", lambda cfg=None, name=None: seen.update(cfg=cfg) or {})
+    probe.collect(roots=[tmp_path], timeouts={k: 0.01 for k in probe.TIMEOUTS if k != "toolchain"})
+    assert seen["root"] == tmp_path and seen["cfg"] == {"hosts": {}}

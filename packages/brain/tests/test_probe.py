@@ -124,10 +124,11 @@ def test_the_docker_probe_reports_a_client_without_its_server(monkeypatch):
 STATUS = Path(__file__).parent / "fixtures" / "formats" / "status" / "v1"
 
 
-@pytest.mark.parametrize("which", ["older", "newer"])
+@pytest.mark.parametrize("which", ["older", "current", "newer"])
 def test_the_status_fixtures_read_against_the_published_schema(which):
-    """Both sides test against the same files: the engine's document (older) and another emitter's, with keys this
-    schema does not name and no brain block (newer): read tolerantly, never refused."""
+    """Both sides test against the same files: the engine's document before the toolchain probe (older), with it
+    (current: brain.toolchain, wi-brain-machine-tools-probe) and another emitter's, with keys this schema does not name
+    and no brain block (newer): read tolerantly, never refused."""
     doc = json.loads((STATUS / f"{which}.json").read_text(encoding="utf-8"))
     assert schema.validate("status", doc, schema.STRICT) == ([], [])
 

@@ -619,7 +619,7 @@ def _toolchain_cell(tool: str, t: dict | None) -> str:
 
 
 def _toolchain_line(tc: dict | None) -> list[str]:
-    """brain doctor's toolchain line; none when the probe did not run (--quick)."""
+    """brain doctor's toolchain line; none when the probe did not run (--quick, a timeout or an error)."""
     return ["toolchain " + ", ".join(_toolchain_cell(t, tc.get(t)) for t in probe.TOOLCHAIN if t in tc)] if tc else []
 
 

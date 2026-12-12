@@ -84,7 +84,7 @@
         "brain_home": {"type": ["object", "null"]},
         "encryption": {"type": ["array", "null"]},
         "hardware": {"type": ["object", "null"]},
-        "toolchain": {"type": ["object", "null"], "description": "Each tool's version (wi-brain-machine-tools-probe), null when not probed (--quick): {tool: {found, version (null when it does not say)}}; claude adds channel (path, desktop, desktop-remote, file) and declared (true when config.json hosts.<name>.tools.claude chose it). The tools: claude, node, pnpm, pwsh, powershell, git, python, gh; another emitter may name more.", "additionalProperties": {"type": "object", "required": ["found"], "properties": {"found": {"type": "boolean"}, "version": {"type": ["string", "null"]}, "channel": {"type": ["string", "null"]}, "declared": {"type": "boolean"}}}},
+        "toolchain": {"type": ["object", "null"], "description": "Each tool's version (wi-brain-machine-tools-probe), null when not probed (--quick, a timeout or an error: see probes.toolchain): {tool: {found, version (null when it does not say)}}; claude adds channel (path, desktop, desktop-remote, file) and declared (true when config.json hosts.<name>.tools.claude chose it). The tools: claude, node, pnpm, pwsh, powershell, git, python, gh; another emitter may name more.", "additionalProperties": {"type": "object", "required": ["found"], "properties": {"found": {"type": "boolean"}, "version": {"type": ["string", "null"]}, "channel": {"type": ["string", "null"]}, "declared": {"type": "boolean"}}}},
         "probes": {"type": "object"}
       }
     }

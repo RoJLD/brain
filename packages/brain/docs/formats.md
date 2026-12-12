@@ -684,11 +684,12 @@ id, `brain.status/v1` unless config.json `inventory.schema` names another of the
 brain whose consumers know the contract under another name keeps it without the engine naming it. The schema is
 versioned by that id, not by a top-level `v`; it allows a key it does not name at every level (an emitter may add
 one) and holds the type of each key it names; removing or retyping one is a new id. Its fixtures,
-`tests/fixtures/formats/status/v1/`, are the engine's document (`older`) and another emitter's, with keys of its own
+`tests/fixtures/formats/status/v1/`, are the engine's document (`older`; `current`, with `brain.toolchain`, absent from
+an engine before it) and another emitter's, with keys of its own
 and no `brain` block (`newer`); `tests/test_probe.py` checks the probe's report against the schema and the fixture,
 and a consumer tests against the same two files. `brain.toolchain` (wi-brain-machine-tools-probe, additive inside
-`v1`; null under `--quick`) gives each tool's `found` and `version`, and the Claude CLI's `channel` (`path`, `desktop`,
-`desktop-remote`, `file`) and `declared` (config.json `hosts.<name>.tools.claude` chose it): a hub reads it to record
+`v1`; null when not probed: `--quick`, a timeout or an error, which `brain.probes.toolchain` says) gives each tool's `found` and `version`, and the Claude CLI's `channel` (`path`, `desktop`,
+`desktop-remote`, `file`) and `declared` (config.json `hosts.<name>.tools.claude` chose it): for a hub to record
 what a machine holds.
 
 **Out: the queue document.** `brain queue --json` prints the owner's queue (`brain.queue.build`), a contract for a
