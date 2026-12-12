@@ -1306,9 +1306,10 @@ a session while it waits so (docs/guards.md, « The archive gate »).
 A message addressed to the owner (`brain msg send --to owner`, [docs/messages.md](docs/messages.md)) and not handled
 is an entry too, `msg-<the message's id>`, a decision (an action when its subject falls in an owner-only category),
 read from the inbox cache (`<BRAIN_HOME>/stream/inbox.json`: headers only, no git), in the project its `project`
-header names, else its brain's, else outside, holding up the item it names, its thread named; its subject, thread
-and item are screened like a body (the secret scan and the owner's guard): one held back is said so, never shown
-(wi-brain-msg-header-screen); the cockpit's queue panel shows it the same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
+header names, else its brain's, else outside, holding up the item it names, its thread named; its subject, thread,
+item and sender's seat are screened like a body (the secret scan and the owner's guard): one held back is said so,
+never shown (wi-brain-msg-header-screen, wi-brain-msg-clear-headers-screen); the cockpit's queue panel shows it the
+same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
 (wi-brain-msg-owner-queue).
 
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
