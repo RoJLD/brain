@@ -21,8 +21,9 @@ USAGE = """\
                  vault's recovery key; refused when it holds a secret or speaks as the owner; appended to this
                  machine's stream (machines/<machine>), pushed when coordination.stream syncs
   brain msg reply ID [--kind answer|note] [--body ... ] [--json]   a reply in the message's thread, to its author's
-                 seat (an answer marks it answered)
-  brain msg ack ID [--handled | --answered | --open] [--json]   a status line: the latest wins at read
+                 seat (an answer marks it answered; --to when that seat is held back by the screen)
+  brain msg ack ID [--handled | --answered | --open] [--json]   a status line: the latest wins at read (to its
+                 author's seat, to all when that seat is held back)
   brain msg inbox [--all] [--owner] [--fetch] [--json]   the messages addressed to this session (its seat, machine,
                  account, agent, session, a role, all; --owner: the owner's too), not handled, newest first; headers
                  only (brain msg read opens a body); --all: the handled ones too
@@ -129,15 +130,26 @@ def _carried(m: msg.Message, b: msg.Board, cfg_data: dict | None) -> dict:
             for k in ("thread", "item", "project")}
 
 
+def _author_seat(m: msg.Message, b: msg.Board, cfg_data: dict | None) -> str:
+    """The seat a reply or an ack goes back to: ``m``'s author's, screened like every reader shows it
+    (brain.msgguard.screen_identity); '' when held back: never echoed, never signed again."""
+    shown, held = msg.shown_headers(m, b, cfg_data)
+    frm = shown.get("from") if isinstance(shown.get("from"), dict) else {}
+    return "" if "from.seat" in held else str(frm.get("seat") or "")
+
+
 def _reply(args, root: Path) -> int:
     cfg = _cfg(root)
     who = msg.me()
     st = _store(cfg, root)
     b = msg.board(st, cfg.data)
     parent = _find(b, args.id)
-    to = [{"kind": "seat", "id": parent.seat}] if parent.seat else []
+    seat = _author_seat(parent, b, cfg.data)
+    to = [{"kind": "seat", "id": seat}] if seat else []
     if args.to:
         to = [msg.parse_to(t) for t in args.to]
+    elif not seat and parent.seat:
+        raise msg.MsgError("its author's seat is held back (brain msg read says why): name the recipients with --to")
     rec = msg.build(who, to=to, kind=args.kind, body=_body(args), **_carried(parent, b, cfg.data),
                     origins=b.thread_origins(parent),
                     reply_to=parent.id, cfg_data=cfg.data)
@@ -151,7 +163,8 @@ def _ack(args, root: Path) -> int:
     b = msg.board(st, cfg.data)
     target = _find(b, args.id)
     status = "answered" if args.answered else "open" if args.open else "handled"
-    to = [{"kind": "seat", "id": target.seat}] if target.seat else [{"kind": "all"}]
+    seat = _author_seat(target, b, cfg.data)
+    to = [{"kind": "seat", "id": seat}] if seat else [{"kind": "all"}]   # a seat held back: to all
     rec = msg.build(who, to=to, kind="status", status=status, reply_to=target.id,
                     thread=_carried(target, b, cfg.data)["thread"], origins=b.thread_origins(target),
                     cfg_data=cfg.data)
@@ -164,14 +177,19 @@ def _maybe_fetch(st: stream.Store, args) -> stream.Sync | None:
     return None
 
 
-def _line(m: msg.Message, b: msg.Board, how: str = "", cfg_data: dict | None = None) -> str:
-    """One message's row in ``brain msg inbox`` and ``list``: its subject and thread screened like a body
-    (brain.msgguard.screen_headers), a header held back said so, never printed."""
-    frm = m.rec.get("from") or {}
+def _line(m: msg.Message, b: msg.Board, how: str | None = "", cfg_data: dict | None = None) -> str:
+    """One message's row in ``brain msg inbox`` (``how``: the recipient it reaches its reader by) and ``list``
+    (``how`` None: every recipient): its headers screened like a body (brain.msg.shown_headers: its subject, its
+    thread, its sender's seat, its recipients' ids), a header held back said so, never printed."""
     shown, held = msg.shown_headers(m, b, cfg_data)
+    frm = shown.get("from") if isinstance(shown.get("from"), dict) else {}
+    if how is None:
+        how = ", ".join(msg.recipient_text(r) for r in shown.get("to") or [] if isinstance(r, dict))
+    else:
+        how = msg.shown_how(how, cfg_data)
     thread = shown["thread"] or ("(thread held back)" if "thread" in held else "")
     subj = f"« {shown['subject']} »" if shown["subject"] else ("(subject held back)" if "subject" in held else "")
-    return (f"{m.id}  {m.state:<8} {m.rec.get('kind'):<8} from {frm.get('seat', '?')}"
+    return (f"{m.id}  {m.state:<8} {m.rec.get('kind'):<8} from {msg.shown_seat(frm, held)}"
             + (f" to {how}" if how else "") + (f"  [{thread}]" if thread else "") + (f"  {subj}" if subj else ""))
 
 
@@ -192,7 +210,8 @@ def _inbox(args, root: Path) -> int:
     rows = msg.inbox(b, who, owner=args.owner, include_handled=args.all)
     if args.json:
         print(json.dumps({"seat": who.seat, "session": who.session, "fetch": sync.as_dict() if sync else None,
-                          "messages": [{**msg.header_row(m, b, cfg.data), "reaches_by": how} for m, how in rows],
+                          "messages": [{**msg.header_row(m, b, cfg.data), "reaches_by": msg.shown_how(how, cfg.data)}
+                                       for m, how in rows],
                           "skipped": b.skipped, "refused": b.refused}, ensure_ascii=False, indent=1))
         return 0
     if sync and sync.error:
@@ -293,7 +312,7 @@ def _list(args, root: Path) -> int:
         return 0
     _say_read(b)
     for m in rows:
-        print(_line(m, b, ", ".join(msg.recipient_text(r) for r in m.rec["to"]), cfg.data))
+        print(_line(m, b, None, cfg.data))
     if not rows:
         print("brain msg: no message")
     return 0

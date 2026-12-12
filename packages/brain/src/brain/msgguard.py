@@ -8,8 +8,10 @@ before its seal (brain.msg.refuse_text) and holds it back at read.
 **The screen** (:func:`screen_text`): the secret scan (brain.secretscan) and the owner's guard, run at read on what a
 reader shows as text, since a line may come from a writer other than this engine: the body when it is opened
 (brain.msg.screen), and the headers a reader shows without opening it (:func:`screen_headers`: the subject, the
-thread and the item, in the SessionStart notice, ``brain msg inbox``, ``list``, ``read``, ``thread`` and ``brain
-queue``). A header held back is said so, never printed. Standard library only.
+thread, the item and the project, in the SessionStart notice, ``brain msg inbox``, ``list``, ``read``, ``thread`` and
+``brain queue``; :func:`screen_identity`: who wrote it and where it goes, ``from``'s fields, each recipient's id,
+``via`` and ``reply_to``, wi-brain-msg-clear-headers-screen). A header held back is said so, never printed. Standard
+library only.
 """
 
 from __future__ import annotations
@@ -73,10 +75,11 @@ def owner_why(text: str, cfg_data: dict | None = None, slug_form: bool = False) 
     """:func:`speaks_as_owner` on ``text`` as written and, for a slug-shaped value (``slug_form``: a thread, an item,
     a project), again with its separators read as spaces (``ada-approved-the-merge`` speaks like ``Ada approved the
     merge``). Free text (a subject, a body) is read as written only: its ``.`` ends a sentence and joins nothing
-    (``I asked the owner. Agreed on the plan`` claims no approval). The write (brain.msg.build) and the read
-    (:func:`screen_text`) check the same form, so a message the write accepts is never held back at read."""
+    (``I asked the owner. Agreed on the plan`` claims no approval); a seat's ``/`` is a separator too. The write
+    (brain.msg.build) and the read (:func:`screen_text`) check the same form, so a message the write accepts is never
+    held back at read."""
     text = str(text or "")
-    for t in (text, re.sub(r"[-_.]+", " ", text)) if slug_form else (text,):
+    for t in (text, re.sub(r"[-_./]+", " ", text)) if slug_form else (text,):   # '/': a seat's separator
         why = speaks_as_owner(t, cfg_data)
         if why:
             return why
@@ -118,3 +121,62 @@ def screen_headers(values: dict, cfg_data: dict | None = None, origins=()) -> tu
         if why:
             out[k], held[k] = None, f"its {k} {why}: held back"
     return out, held
+
+
+IDENTITY = ("from", "to", "via", "reply_to", "at", "sealed_to")   # who, where, when (wi-brain-msg-clear-headers-screen)
+
+
+def _identity_label(key: str) -> str:
+    """How a held back identity header is named: ``from.seat`` -> its sender's seat, ``to`` -> a recipient."""
+    head, _, field = key.partition(".")
+    named = {"to": "a recipient", "at": "its time", "sealed_to": "a key it is sealed to", "reply_to": "its reply_to"}
+    return {"from": f"its sender's {field}", "via": f"its via {field}"}.get(head, named.get(key, f"its {key}"))
+
+
+def screen_identity(rec: dict, cfg_data: dict | None = None) -> tuple[dict, dict[str, str]]:
+    """(the headers of :data:`IDENTITY` that ``rec`` holds, each value that may not be shown set to None; why each is
+    held back, keyed ``from.<field>``, ``to``, ``via.<field>``, ``reply_to``, ``at``, ``sealed_to``): the screen
+    :func:`screen_headers` runs on the subject, run on who wrote a message, where it goes and when, which every reader
+    shows without opening it (the sender's seat and agent and the time in the SessionStart notice, ``brain msg inbox``,
+    ``list``, ``read``, ``thread`` and ``brain queue``, each recipient's fields, ``via``, ``reply_to`` and the keys its
+    body is sealed to, ``seal.to`` shown as ``sealed_to``, in their ``--json`` rows), and at send (brain.msg.build).
+    Each value is screened as a slug (:func:`owner_why`, ``slug_form``): an identifier joins words with its
+    separators, never ends a sentence. A value that is not text is screened as its text and kept as it is when
+    shown; a field outside these shapes (``from`` not an object) is left to the reader's own checks
+    (brain.msg.problems)."""
+    out: dict = {}
+    held: dict[str, str] = {}
+
+    def one(key: str, v):
+        if v is None or v == "":
+            return v
+        why = screen_text(v if isinstance(v, str) else repr(v), cfg_data, slug_form=True)
+        if not why:
+            return v
+        held.setdefault(key, f"{_identity_label(key)} {why}: held back")
+        return None
+
+    for k in ("from", "via"):
+        if isinstance(rec.get(k), dict):
+            out[k] = {f: one(f"{k}.{f}", v) for f, v in rec[k].items()}
+        elif k in rec:
+            out[k] = one(k, rec[k]) if k == "via" else rec[k]
+    if isinstance(rec.get("to"), list):
+        out["to"] = [{f: one("to", v) for f, v in r.items()} if isinstance(r, dict) else r for r in rec["to"]]
+    elif "to" in rec:
+        out["to"] = rec["to"]
+    for k in ("reply_to", "at"):
+        if k in rec:
+            out[k] = one(k, rec[k])
+    seal = rec.get("seal")
+    if isinstance(seal, dict) and isinstance(seal.get("to"), list):
+        out["sealed_to"] = [one("sealed_to", t) for t in seal["to"]]
+    return out, held
+
+
+def shown_seat(frm, held: dict[str, str] | None = None) -> str:
+    """The sender's seat as a reader prints it from :func:`screen_identity`'s ``from``: ``(seat held back)`` when
+    held back, ``?`` when none."""
+    if (held or {}).get("from.seat"):
+        return "(seat held back)"
+    return str((frm or {}).get("seat") or "?") if isinstance(frm, dict) else "?"
