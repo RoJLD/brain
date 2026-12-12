@@ -1,0 +1,14 @@
+# loops.yaml with a newer brain's additive keys under the same v: a loop's key (a note in read mode, kept; an error
+# in strict mode).
+v: 1
+loops:
+  - id: tea-digest
+    what: the week's digest
+    scale: macro
+    period: 1w
+    owner: the alerts pass
+    budget: {usd: 0.5}
+    stop: one digest a week
+    may: propose
+    last_run: 2026-01-05T09:00:00Z
+    run_ledger: ledger/loops.jsonl

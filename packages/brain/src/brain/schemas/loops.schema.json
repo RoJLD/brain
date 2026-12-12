@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/loops.schema.json",
+  "title": "loops.yaml, the brain's loops as data",
+  "description": "A brain's loops.yaml (brain.loops, docs/loops.md): every loop the brain runs, at each time scale, as data: what starts it (a trigger or a period), who owns it, its budget, its stop condition, what it may do (propose only, or a gesture the owner decided in advance) and its last run; a loop that optimises adds the measured-loop contract (metric, evaluator, surface, keep, pattern, trial_log). The loop itself stays code (a skill, a scheduled command, a workflow script): runs_in points at it. No loop writes the graph: it proposes, or applies the one gesture an ADR names. Rules a schema cannot say, enforced by brain check: a loop without a stop condition or a budget is an error (a budget names one limit at least), a loop needs a trigger or a period, may: gesture needs gesture and decided_by, ids are unique. A v above 1 is a newer brain's: the file is left unread, with a note. In read mode an unknown key is kept and noted; in strict mode (CI) it is an error.",
+  "type": "object",
+  "required": ["v", "loops"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1, "description": "The format's version."},
+    "loops": {"type": "array", "items": {"$ref": "#/$defs/loop"}, "description": "The loops, one entry each."}
+  },
+  "$defs": {
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "usd": {"type": "number", "minimum": 0, "description": "Dollars at API prices."},
+        "tokens": {"type": "integer", "minimum": 0, "description": "Tokens, input and output."},
+        "minutes": {"type": "number", "minimum": 0, "description": "Wall-clock minutes."},
+        "trials": {"type": "integer", "minimum": 0, "description": "Trials or runs."}
+      }
+    },
+    "loop": {
+      "type": "object",
+      "required": ["id", "what", "scale", "owner", "may"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "description": "The loop's id, unique in the file."},
+        "what": {"type": "string", "minLength": 1, "description": "What the loop does, in a sentence."},
+        "scale": {"enum": ["micro", "meso", "macro", "era", "stage"], "description": "Its time scale: micro (within a session), meso (between items), macro (over the week), era, or stage (a lifecycle stage)."},
+        "trigger": {"type": "string", "minLength": 1, "description": "The event that starts it, in words (a PR merged, a session's start)."},
+        "period": {"type": "string", "pattern": "^[1-9][0-9]*(m|h|d|w)$", "description": "How often it runs: a number and a unit, m, h, d or w (15m, 1d, 1w). A macro loop with a period and a last_run older than two periods raises the alert."},
+        "owner": {"type": "string", "minLength": 1, "description": "Who answers for it: a person, a coordinator role, a scheduled command."},
+        "budget": {"type": "object", "additionalProperties": false, "properties": {"usd": {"type": "number", "minimum": 0}, "tokens": {"type": "integer", "minimum": 0}, "minutes": {"type": "number", "minimum": 0}, "trials": {"type": "integer", "minimum": 0}, "per_trial": {"$ref": "#/$defs/limits"}}, "description": "Its budget in total: one limit at least (usd, tokens, minutes, trials); per_trial, a limit per trial or run."},
+        "stop": {"type": "string", "minLength": 1, "description": "Its stop condition, in words: when it stops by itself."},
+        "may": {"enum": ["propose", "gesture"], "description": "What it may do: propose (a PR, a DDR, a message, never a write of its own) or gesture (apply the one gesture the owner decided in advance)."},
+        "gesture": {"type": "string", "minLength": 1, "description": "may: gesture: the gesture it applies (an automation catalogue id, a command)."},
+        "decided_by": {"type": "string", "minLength": 1, "description": "may: gesture: the ADR by which the owner decided that gesture in advance."},
+        "last_run": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:?[0-9]{2})?)?$", "description": "Its last run: a day (YYYY-MM-DD) or a time (ISO 8601, UTC when no offset)."},
+        "runs_in": {"type": "string", "minLength": 1, "description": "Where its code lives: a skill, a scheduled command, a workflow script, a hook."},
+        "metric": {"type": "object", "required": ["name", "direction"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "direction": {"enum": ["min", "max"]}}, "description": "A loop that optimises: what it measures and which way is better."},
+        "evaluator": {"type": "object", "required": ["what"], "additionalProperties": false, "properties": {"what": {"type": "string", "minLength": 1}, "sha": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}}, "description": "The frozen evaluator, outside the loop's surface, pinned at a SHA."},
+        "surface": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "What the loop may change (files, settings), never the evaluator."},
+        "keep": {"type": "string", "minLength": 1, "description": "The rule that keeps a trial (ties discarded)."},
+        "pattern": {"enum": ["prompt-chaining", "routing", "parallelization", "orchestrator-workers", "evaluator-optimizer"], "description": "Its pattern, one of the five of Building effective agents."},
+        "trial_log": {"type": "string", "minLength": 1, "description": "Where its trial log lives, one row per trial (parent, result, keep|discard|crash, why)."},
+        "note": {"type": "string", "description": "Free text."}
+      }
+    }
+  }
+}

@@ -335,6 +335,7 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("readme", "format", "readme.yaml"),
         _schema_contract("standards", "format", "a standards catalog"),
         _schema_contract("modules", "format", "modules.yaml"),
+        _schema_contract("loops", "format", "loops.yaml (brain.loops)"),
         _schema_contract("permissions", "format", "permissions.yaml"),
         _schema_contract("reference", "format", "docs/reference.yaml"),
         _schema_contract("notes", "format", "a note's front matter"),
