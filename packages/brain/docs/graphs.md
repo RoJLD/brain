@@ -164,7 +164,8 @@ brain graphs --atlas --all              # the read project's block now lists its
   as text with no space, none twice), and one machine-local copy written, `$BRAIN_HOME/atlas/<project>.json`
   (`{v: 1, project, pinned: {ref, at}, graphs: {file, doc} | null, lenses: {file, doc} | null}`), atomically: a
   refused pin (not a read project, no registry given, a ref the clone lacks, a file not there or of the wrong shape)
-  exits 1 and keeps the copy already pinned. Pin again to move it to another commit; delete the file to drop it.
+  exits 1 and keeps the copy already pinned. Pin again to move it to another commit: a pin replaces the whole copy,
+  so a registry not given again is dropped (a note says so); delete the file to drop both.
   The registries stay the read project's: no graph of theirs is opened, only what the registry says of each.
 - **The entries** (`brain graphs --atlas --all`, where the read projects are listed): a graph is
   `graph:<project>/registry/<id>`, kind `registry`, its `name`, `criticality` and `source` (its `path`) the

@@ -122,6 +122,51 @@ def test_pin_refuses_a_registry_of_the_wrong_shape(tmp_path, monkeypatch, store,
     assert out is None and any(said in e for e in errors), errors
 
 
+@pytest.mark.parametrize("text, said", [
+    ("graphs: [{id: a, updated: 2024-13-45}]\n", "not a YAML document"),   # read as a date that is none
+])
+def test_a_scalar_yaml_cannot_build_is_a_refusal_not_a_crash(tmp_path, monkeypatch, store, text, said):
+    root = _registry(tmp_path, monkeypatch, store)
+    up, _ = _clone(tmp_path)
+    (up / GRAPHS).write_text(text, encoding="utf-8")
+    _git(up, "commit", "-q", "-am", "odd")
+    out, errors = atlaspin.pin(root, "lab", up, "main", GRAPHS)
+    assert out is None and said in errors[0], errors
+
+
+def test_a_set_and_binary_value_are_kept_as_json_holds_them(tmp_path, monkeypatch, store):
+    root = _registry(tmp_path, monkeypatch, store)
+    up, _ = _clone(tmp_path)
+    (up / GRAPHS).write_text("graphs: [{id: a, tags: !!set {b, a}, blob: !!binary aGk=}]\n", encoding="utf-8")
+    _git(up, "commit", "-q", "-am", "tags")
+    out, errors = atlaspin.pin(root, "lab", up, "main", GRAPHS)
+    entry = json.loads(out.read_text(encoding="utf-8"))["graphs"]["doc"]["graphs"][0]
+    assert errors == [] and entry["tags"] == ["a", "b"] and isinstance(entry["blob"], str)
+
+
+def test_a_copy_edited_by_hand_gives_each_id_once(tmp_path, monkeypatch, store):
+    _registry(tmp_path, monkeypatch, store)
+    f = atlaspin.pin_file("lab")
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({"v": 1, "pinned": {"ref": "a" * 40}, "lenses": None, "graphs": {"file": "g", "doc": {
+        "graphs": [{"id": "a", "path": "./x/g.kuzu"}, {"id": " a"}, {"id": "b c"}, {"id": "d", "path": "x/g.kuzu"}]}}}),
+        encoding="utf-8")
+    found, _ = atlaspin.entries("lab")
+    assert [g["id"] for g in found] == ["graph:lab/registry/a", "graph:lab/registry/d"]
+
+
+def test_a_lens_finds_its_graph_whatever_the_path_s_spelling(tmp_path, monkeypatch, store):
+    _registry(tmp_path, monkeypatch, store)
+    f = atlaspin.pin_file("lab")
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({"v": 1, "pinned": {"ref": "a" * 40}, "graphs": {"file": "g", "doc": {
+        "graphs": [{"id": "g", "path": "data/g.json"}]}}, "lenses": {"file": "l", "doc": {
+        "lenses": [{"name": "l1", "source_path": "./data/g.json"}, {"name": "l2", "source_path": "data\\g.json"}]}}}),
+        encoding="utf-8")
+    _, rels = atlaspin.entries("lab")
+    assert [r["to"] for r in rels if r["type"] == "projects"] == ["graph:lab/lens/l1", "graph:lab/lens/l2"]
+
+
 def test_a_failed_pin_keeps_the_copy_already_pinned(tmp_path, monkeypatch, store):
     root = _registry(tmp_path, monkeypatch, store)
     up, sha = _clone(tmp_path)
@@ -232,6 +277,8 @@ def test_brain_graphs_pin_then_the_atlas_text(tmp_path, monkeypatch, store, caps
     assert "graph:lab/registry/core_graph  registry, property-multigraph, import, -, kuzu; unknown: pinned at" in text
     assert "criticality critical" in text and "colours by degreeAmongGraphs" in text
     assert "graph:lab/registry/core_graph derives graph:lab/registry/events_lattice" in text
+    assert cli.main([*argv, "--graphs", GRAPHS]) == 0   # a pin replaces the copy: the lenses it drops are said
+    assert "note: the lenses registry pinned before is dropped (give --lenses to keep it)" in capsys.readouterr().out
     assert cli.main([*argv]) == 1
     assert "give --graphs PATH, --lenses PATH or both" in capsys.readouterr().err
     with pytest.raises(SystemExit, match="a pin takes no --atlas"):

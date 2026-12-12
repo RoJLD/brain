@@ -69,11 +69,15 @@ def cmd_pin(args, root: Path) -> int:
     if getattr(args, "atlas", False):
         raise SystemExit("brain graphs pin: --atlas lists the graphs; a pin takes no --atlas")
     project = projectids.canonical(args.project_name, root, what="brain graphs pin")
+    before, _ = atlaspin.load(project)
     out, errors = atlaspin.pin(root, project, Path(args.source).resolve(), args.ref, args.graphs, args.lenses)
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
     if out is None:
         return 1
+    for which, given in (("graphs", args.graphs), ("lenses", args.lenses)):
+        if not given and (before or {}).get(which):   # a pin replaces the whole copy: say what it dropped
+            print(f"note: the {which} registry pinned before is dropped (give --{which} to keep it)")
     doc, _ = atlaspin.load(project)
     found, _ = atlaspin.entries(project)
     kinds = {k: sum(1 for g in found if g["kind"] == k) for k in atlaspin.KINDS}

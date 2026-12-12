@@ -66,14 +66,19 @@ def _refused(root: Path, project: str, checkout: Path, ref: str, files: dict[str
 
 
 def _plain(value):
-    """A parsed YAML value as JSON holds it: a date or a time as its ISO text, a key as text."""
+    """A parsed YAML value as JSON holds it: a date or a time as its ISO text, a key as text, a set as a sorted list,
+    any other value JSON lacks (bytes, a tagged object) as its text."""
     if isinstance(value, dict):
         return {str(k): _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((_plain(v) for v in value), key=str)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
-    return value
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    return str(value)
 
 
 def _shape(doc, which: str, where: str) -> list[str]:
@@ -109,7 +114,8 @@ def _read(checkout: Path, sha: str, file: str, which: str) -> tuple[dict | None,
         return None, [f"{checkout}: no {file} at {sha[:12]}"]
     try:
         doc = _plain(graph.load_yaml(shown.stdout.decode("utf-8-sig")))
-    except (yaml.YAMLError, UnicodeDecodeError, RecursionError) as exc:
+    except (yaml.YAMLError, UnicodeDecodeError, RecursionError, ValueError, TypeError) as exc:
+        # ValueError: a scalar the resolver takes for a date that is none (2024-13-45)
         return None, [f"{where}: not a YAML document ({str(exc).splitlines()[0] if str(exc) else exc})"]
     errors = _shape(doc, which, where)
     return (None if errors else doc), errors
@@ -168,11 +174,26 @@ def _text(value) -> str:
 
 
 def _list(doc: dict, which: str) -> list[dict]:
-    """The entries of one registry of the copy, those that hold to its shape only."""
+    """The entries of one registry of the copy, those that hold to its shape only (a copy edited by hand: an id with
+    a space left out, an id given twice kept once, the first)."""
     part = doc.get(which) if isinstance(doc.get(which), dict) else {}
     reg = part.get("doc") if isinstance(part.get("doc"), dict) else {}
     key, ident = LISTS[which]
-    return [e for e in reg.get(key) or [] if isinstance(e, dict) and _text(e.get(ident))]
+    out, seen = [], set()
+    for e in reg.get(key) if isinstance(reg.get(key), list) else []:
+        name = _text(e.get(ident)) if isinstance(e, dict) else ""
+        if name and len(name.split()) == 1 and name not in seen:
+            seen.add(name)
+            out.append(e)
+    return out
+
+
+def _path(value) -> str:
+    """A path of the read repo as one text: forward slashes, no leading ./ or /."""
+    p = _text(value).replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p.lstrip("/")
 
 
 def _fresh(sha: str, day: str | None, declared: dict | None) -> dict:
@@ -213,11 +234,13 @@ def _graph_entry(project: str, g: dict, sha: str, day: str | None, families: set
 def _projections(project: str, graphs: list[dict], lenses: list[dict]) -> tuple[list[dict], dict[str, set[str]]]:
     """Each lens ``projects`` the graph whose ``path`` is its ``source_path``: the relations, and the families the
     lenses of each graph name (by the graph's id)."""
-    by_path = {_text(g.get("path")): atlas.graph_id(project, f"registry/{_text(g['id'])}")
-               for g in graphs if _text(g.get("path"))}
+    by_path: dict[str, str] = {}   # two graphs at one path: the first registered takes its lenses
+    for g in graphs:
+        if _path(g.get("path")):
+            by_path.setdefault(_path(g.get("path")), atlas.graph_id(project, f"registry/{_text(g['id'])}"))
     rels, families = [], {}
     for la in lenses:
-        gid = by_path.get(_text(la.get("source_path")))
+        gid = by_path.get(_path(la.get("source_path")))
         if not gid:
             continue
         rels.append(atlas._relation("projects", gid, atlas.graph_id(project, f"lens/{_text(la['name'])}"),
