@@ -205,6 +205,7 @@ def add(store: Path, nid: str, title: str, *, ring: str, kind: str, licence: str
     if len(set(pairs)) != len(pairs):
         raise TechError(f"{nid}: two edges to one node (one edge per pair)")
     try:
+        graph.check_edges(store, edges, {nid: TECH})   # the endpoints' door, before the node is written
         node = graph.add_item(store, nid, " ".join(title.split()), node_type=TECH, status="active", props=props,
                               file=NODES_FILE, edges_file=EDGES_FILE, today=today or None)
         graph.append_edges(store, edges, EDGES_FILE, f"{today or date.today().isoformat()}: {nid} (brain tech add)")
@@ -244,6 +245,7 @@ def limit(store: Path, project: str, tech: str, statement: str, *, metric: str, 
     title = statement if len(statement) <= 100 else statement[:99] + "…"
     edge = {"from": tid, "to": nid, "type": "limited_by"}
     try:
+        graph.check_edges(store, [edge], {nid: ASSUMPTION})   # the endpoints' door, before the node is written
         node = graph.add_item(store, nid, title, node_type=ASSUMPTION, status="unknown", props=props,
                               file=premises.NODES_FILE, edges_file=EDGES_FILE, today=today or None)
         graph.append_edges(store, [edge], EDGES_FILE, f"{today or date.today().isoformat()}: {tid} (brain tech limit)")

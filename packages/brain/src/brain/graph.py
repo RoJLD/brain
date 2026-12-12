@@ -333,30 +333,41 @@ def _ends_text(allowed) -> str:
     return "any type" if allowed is None else "|".join(sorted(allowed))
 
 
+def _endpoint_rules(store: Path) -> dict:
+    """The store's schema ``endpoints`` as {edge type: ((from, to), ...)} (research_graph's reading, None for "*"),
+    {} when it declares none."""
+    schema = load_schema(store)
+    if not schema.get("endpoints"):
+        return {}
+    from research_graph.schema import parse_endpoints
+    try:
+        return parse_endpoints(schema["endpoints"], frozenset(schema.get("edge_types") or []))
+    except ValueError as exc:
+        raise GraphError(f"{store / 'schema.yaml'}: {exc}") from exc
+
+
+def _outside(e: dict, pairs, st, dt) -> str:
+    """The edge said outside its endpoints, or "" when an end's type is unknown or a pair allows it."""
+    if not (st and dt) or any((f is None or st in f) and (t is None or dt in t) for f, t in pairs):
+        return ""
+    allowed = ", ".join(f"{_ends_text(f)} -> {_ends_text(t)}" for f, t in pairs)
+    return (f"{e.get('from')} -> {e.get('to')}: {e.get('type')} from {st} to {dt} is outside its endpoints "
+            f"({allowed}; schema.yaml endpoints)")
+
+
 def endpoint_problems(store: Path, edges: list[dict], types: dict[str, str] | None = None) -> list[str]:
     """The edges whose source or target type is outside every (from, to) pair the store's schema ``endpoints`` allow
     their type: what research_graph check refuses (validate.endpoint_errors), said before the write. ``types``: the
     type of an end the store does not hold yet (an ADR just appended to its log, a feature or CodeRef about to be
     written), over the store's own. An edge type without endpoints, or an end of unknown type (another store's
     node), is not checked; a schema without endpoints checks nothing."""
-    schema = load_schema(store)
-    if not schema.get("endpoints") or not edges:
+    rules = _endpoint_rules(store) if edges else {}
+    checked = [(e, rules[e.get("type")]) for e in edges if e.get("type") in rules]
+    if not checked:
         return []
-    from research_graph.schema import parse_endpoints
-    try:
-        rules = parse_endpoints(schema["endpoints"], frozenset(schema.get("edge_types") or []))
-    except ValueError as exc:
-        raise GraphError(f"{store / 'schema.yaml'}: {exc}") from exc
-    index = node_index(store) if any(e.get("type") in rules for e in edges) else {}
-    known = {nid: n.get("type") for nid, (_, n) in index.items()} | dict(types or {})
-    out = []
-    for e in edges:
-        pairs, st, dt = rules.get(e.get("type")), known.get(e.get("from")), known.get(e.get("to"))
-        if pairs and st and dt and not any((f is None or st in f) and (t is None or dt in t) for f, t in pairs):
-            allowed = ", ".join(f"{_ends_text(f)} -> {_ends_text(t)}" for f, t in pairs)
-            out.append(f"{e.get('from')} -> {e.get('to')}: {e.get('type')} from {st} to {dt} is outside its "
-                       f"endpoints ({allowed}; schema.yaml endpoints)")
-    return out
+    known = {nid: n.get("type") for nid, (_, n) in node_index(store).items()} | dict(types or {})
+    said = (_outside(e, pairs, known.get(e.get("from")), known.get(e.get("to"))) for e, pairs in checked)
+    return [s for s in said if s]
 
 
 def check_edges(store: Path, edges: list[dict], types: dict[str, str] | None = None) -> None:

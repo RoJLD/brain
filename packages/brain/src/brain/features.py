@@ -515,11 +515,17 @@ def _plan(store: Path, index: dict, fid: str, repo: str, code=(), tests=(), docs
         if (e["from"], e["to"]) not in have:
             have.add((e["from"], e["to"]))
             new.append(e)
-    try:   # the endpoints' door (graph.check_edges), before the feature or a CodeRef is written
-        graph.check_edges(store, new, {fid: TYPE, **dict.fromkeys(make, "CodeRef")})
+    _check_edges(store, new, {fid: TYPE, **dict.fromkeys(make, "CodeRef")})
+    return list(dict.fromkeys(make)), new
+
+
+def _check_edges(store: Path, edges: list[dict], types: dict[str, str]) -> None:
+    """The writers' door (graph.check_edges: prop rules, endpoints) as a FeatureError, before the feature or a CodeRef
+    is written; ``types``: the ends not written yet."""
+    try:
+        graph.check_edges(store, edges, types)
     except graph.GraphError as exc:
         raise FeatureError(str(exc)) from exc
-    return list(dict.fromkeys(make)), new
 
 
 def _write_links(store: Path, fid: str, make: list[str], new: list[dict], today: str | None) -> None:

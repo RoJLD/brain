@@ -95,3 +95,42 @@ def test_adr_new_decides_refuses_before_the_log_is_written(store, capsys):
     assert "ms-x -> adr-pending: decided_by from Milestone to ADR is outside its endpoints" in capsys.readouterr().err
     assert log.read_text(encoding="utf-8") == LOG and _files(store) == before
     assert _brain(store, *adr, "--decides", "wi-one") == 0
+
+
+def _schema_plus(store, types: str, edges: str, endpoints: str):
+    schema = store / "schema.yaml"
+    text = schema.read_text(encoding="utf-8")
+    text = text.replace("node_types: [", f"node_types: [{types}, ").replace("edge_types: [", f"edge_types: [{edges}, ")
+    schema.write_text(text + "endpoints:\n" + endpoints, encoding="utf-8")
+
+
+def test_lesson_add_refuses_before_the_lesson_is_written(store):
+    from brain import lessons
+    _schema_plus(store, "Lesson", "learned_from, enforced_by, led_to", "  learned_from: {from: Lesson, to: Session}\n")
+    before = _files(store)
+    with pytest.raises(graph.GraphError, match="learned_from from Lesson to WorkItem is outside its endpoints"):
+        lessons.add(store, "les-x", "X", trigger="t", anti_pattern="a", check="c", frm=["wi-one"], propose=False)
+    assert _files(store) == before
+
+
+def test_tech_add_and_limit_refuse_before_the_node_is_written(store):
+    from brain import techgraph
+    _schema_plus(store, "Technology, Assumption", "alternative_to, limited_by, used_by, rests_on, revisit_when, affects",
+                 "  used_by: {from: Technology, to: Spec}\n  limited_by: {from: WorkItem, to: Assumption}\n")
+    before = _files(store)
+    with pytest.raises(techgraph.TechError, match="used_by from Technology to WorkItem is outside its endpoints"):
+        techgraph.add(store, "tech-x", "X", ring="trial", kind="library", used_by=["wi-one"])
+    assert _files(store) == before
+    techgraph.add(store, "tech-x", "X", ring="trial", kind="library", used_by=["spec-x"])
+    before = _files(store)
+    with pytest.raises(techgraph.TechError, match="limited_by from Technology to Assumption is outside"):
+        techgraph.limit(store, "lab", "tech-x", "It holds 10 cups", metric="cups")
+    assert _files(store) == before
+
+
+def test_a_premise_of_a_new_adr_is_refused_outside_its_endpoints(store):
+    from brain import premises
+    _schema_plus(store, "Assumption", "rests_on, revisit_when, affects", "  rests_on: {from: ADR, to: Spec}\n")
+    with pytest.raises(premises.PremiseError, match="rests_on from ADR to WorkItem is outside its endpoints"):
+        premises.check_add(store, premises.PENDING_ADR, "rests_on", "wi-one", {}, pending={premises.PENDING_ADR})
+    assert premises.check_add(store, premises.PENDING_ADR, "rests_on", "spec-x", {}, pending={premises.PENDING_ADR})

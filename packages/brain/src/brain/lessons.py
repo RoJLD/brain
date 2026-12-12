@@ -204,10 +204,11 @@ def add(store: Path, lid: str, title: str, *, trigger: str, anti_pattern: str, c
     extra = {"prs": _pr_list(prs), "rule": rule, "why_not_script": why_not_script, "source": source}
     props.update({k: v for k, v in extra.items() if v})
     status = status or ("enforced" if enforced_by else "open")
-    node = graph.add_item(store, lid, title, node_type=LESSON, status=status, props=props, file=FILE,
-                          edges_file=EDGES, today=today)
     fixes = {led_to, *(enforced_by or [])}  # one edge per node pair: what fixes it wins over learned_from
     edges = _edges(lid, LEARNED, frm, skip=fixes) + _edges(lid, ENFORCED, enforced_by) + _edges(lid, LED, [led_to])
+    graph.check_edges(store, edges, {lid: LESSON})   # the endpoints' door, before the node is written
+    node = graph.add_item(store, lid, title, node_type=LESSON, status=status, props=props, file=FILE,
+                          edges_file=EDGES, today=today)
     graph.append_edges(store, edges, EDGES, f"{today}: {lid} (brain lesson add)")
     return {"node": node, **_proposal(store, lid, today, propose)}
 
@@ -303,9 +304,11 @@ def _maybe_propose(store: Path, lid: str, today: str, force: bool = False,
              "lesson": lid, "idea": f"brain lesson, {today}: {lid} {why}",
              "fix_ladder": "a script first, then a hook, then a template, a rule last (scripts before rules)",
              "check": p.get("check", "")}
+    led = [{"from": lid, "to": nid, "type": LED}]
+    graph.check_edges(store, led, {nid: "WorkItem"})   # the endpoints' door, before the proposal is written
     graph.add_item(store, nid, f"Prevent {node.get('title', lid)}", props=props, file=WORK_FILE,
                    edges_file=EDGES, today=today)
-    graph.append_edges(store, [{"from": lid, "to": nid, "type": LED}], EDGES, f"{today}: {lid} (brain lesson, proposal)")
+    graph.append_edges(store, led, EDGES, f"{today}: {lid} (brain lesson, proposal)")
     return nid, True
 
 
