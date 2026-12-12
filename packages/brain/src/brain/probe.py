@@ -326,24 +326,29 @@ def _remote_claude(version: str | None = None) -> tuple[str, str] | None:
     <CLAUDE_CONFIG_DIR or ~/.claude>/remote/ccd-cli/<version>[-<build>] (the program, or a folder holding claude):
     the newest version by number, then the newest file; on Linux and macOS one this user can run."""
     homes = [os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude"), str(Path.home() / ".claude")]
-    found = []
-    for home in dict.fromkeys(homes):
-        cli = Path(home) / "remote" / "ccd-cli"
-        try:
-            items = list(cli.iterdir())
-        except OSError:
-            continue
-        for item in items:
-            m = CLI_NAME.match(item.name)
-            if not m or not _version_of(item.name, version):
-                continue
-            path = item if item.is_file() else next(
-                (item / n for n in ("claude", "claude.exe") if (item / n).is_file()), None)
-            if path is None or (_os() != "windows" and not os.access(path, os.X_OK)):
-                continue
-            key = tuple(int(g or 0) for g in m.groups())
-            found.append((key, _mtime(path), str(path), ".".join(g for g in m.groups() if g is not None)))
+    found = [hit for home in dict.fromkeys(homes) for item in _entries(Path(home) / "remote" / "ccd-cli")
+             if (hit := _remote_copy(item, version))]
     return max(found)[2:] if found else None
+
+
+def _entries(folder: Path) -> list[Path]:
+    try:
+        return list(folder.iterdir())
+    except OSError:
+        return []
+
+
+def _remote_copy(item: Path, version: str | None) -> tuple | None:
+    """(version key, mtime, path, version) of one ccd-cli entry; None when it is no version (a download in progress),
+    not ``version``, holds no claude, or (Linux, macOS) one this user cannot run."""
+    m = CLI_NAME.match(item.name)
+    if not m or not _version_of(item.name, version):
+        return None
+    path = item if item.is_file() else next((item / n for n in ("claude", "claude.exe") if (item / n).is_file()), None)
+    if path is None or (_os() != "windows" and not os.access(path, os.X_OK)):
+        return None
+    return (tuple(int(g or 0) for g in m.groups()), _mtime(path), str(path),
+            ".".join(g for g in m.groups() if g is not None))
 
 
 def _declared_claude(cfg: dict, name: str) -> dict | None:

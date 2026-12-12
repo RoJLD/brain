@@ -26,14 +26,14 @@ def _desktop(data, *versions):
     for v in versions:
         exe = data / "Claude-Data" / "abc" / "claude-code" / v / "build1" / "claude.exe"
         exe.parent.mkdir(parents=True)
-        exe.write_text("x")
+        exe.write_text("x", encoding="utf-8")
 
 
 def _remote(home, *names):
     cli = home / ".claude" / "remote" / "ccd-cli"
     for n in names:
         (cli / n).mkdir(parents=True)
-        (cli / n / "claude").write_text("x")
+        (cli / n / "claude").write_text("x", encoding="utf-8")
 
 
 def _declared(**claude):
@@ -74,7 +74,7 @@ def test_the_hand_declaration_wins_and_is_looked_for_only_where_it_points(box):
 def test_a_declared_file_wins_over_its_channel_and_a_missing_one_is_reported(box, monkeypatch, tmp_path):
     exe = tmp_path / "tools" / "claude.exe"
     exe.parent.mkdir()
-    exe.write_text("x")
+    exe.write_text("x", encoding="utf-8")
     monkeypatch.setattr(probe, "_run", lambda argv, timeout: (0, "2.1.401 (Claude Code)"))
     assert probe.probe_claude(_declared(path=str(exe), channel="desktop"), "box") == {
         "found": True, "version": "2.1.401", "channel": "file", "declared": True}

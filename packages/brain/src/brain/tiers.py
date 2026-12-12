@@ -618,6 +618,11 @@ def _toolchain_cell(tool: str, t: dict | None) -> str:
     return f"{tool} {t.get('version') or '(no version)'}{where}"
 
 
+def _toolchain_line(tc: dict | None) -> list[str]:
+    """brain doctor's toolchain line; none when the probe did not run (--quick)."""
+    return ["toolchain " + ", ".join(_toolchain_cell(t, tc.get(t)) for t in probe.TOOLCHAIN if t in tc)] if tc else []
+
+
 def render_doctor(doc: dict) -> list[str]:
     """brain doctor's text: the machine, the probes, the active profile, each entry's state, Recommended and the
     drift."""
@@ -655,9 +660,7 @@ def render_doctor(doc: dict) -> list[str]:
     lines.append(f"tools     python {tools.get('python', '?')}"
                  + (f", git {tools['git_version']}" if tools.get("git_version") else "")
                  + "".join(f", {t}" for t in found))
-    tc = b.get("toolchain")
-    if tc:
-        lines.append("toolchain " + ", ".join(_toolchain_cell(t, tc.get(t)) for t in probe.TOOLCHAIN if t in tc))
+    lines += _toolchain_line(b.get("toolchain"))
     c = b.get("container")
     if c is not None:
         if c.get("runtime"):
