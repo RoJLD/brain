@@ -197,6 +197,8 @@ def brain_home(tmp_path, monkeypatch):
     from brain import tagsig  # nor fetches a release tag to verify it: a folder that does not exist instead
 
     monkeypatch.setattr(tagsig, "repo_url", lambda repo: (tmp_path / "no-network" / repo).as_uri())
+    from brain import guards  # nor asks GitHub a PR's state at an archive: no gh unless the test fakes one
+    monkeypatch.setattr(guards, "gh_exe", lambda: None)
     # a test that runs cli.main in a process with no console (a CI runner) lets brain.nowindow wrap Popen: undone after
     monkeypatch.setattr(subprocess.Popen, "__init__", subprocess.Popen.__init__)
     return home

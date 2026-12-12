@@ -2139,6 +2139,12 @@ GIT_S = 3   # each git call in the target's folder, at most (five per folder: co
 GIT_TOTAL_S = 15   # every git call of one archive_session together, at most, whatever the number of folders (cwd and
                    # worktreePath): well inside the hook's 30 s (hooks.json), since a hook Claude Code kills lets the
                    # call through to the owner's allow rule, with no card
+# The app refreshes its file's prs[].state on its own schedule, minutes behind GitHub (wi-brain-archive-waits-stale-pr-
+# state): a PR the file holds open is confirmed with gh before it counts, GitHub's MERGED or CLOSED winning; gh absent,
+# slow, failing or answering anything else leaves the app's state (fail closed).
+GH_S = 4   # each gh pr view of one archive_session, at most
+GH_TOTAL_S = 8   # every gh call of one archive_session together, at most: with GIT_TOTAL_S, inside the hook's 30 s
+GH_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$")   # owner/name as the app writes it, never an option
 ARCHIVE_BOUND = ("a finished session this one started, or its predecessor at a hand-over, with no child blocking, its "
                  "PRs merged or closed and its folder clean")
 GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "submodule.recurse=false",
@@ -2341,11 +2347,45 @@ def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
     work = sessions.app_work(target)
     if work is None:
         return f"{target}'s app file cannot be read again"
-    left = [p for p in work["prs"] if p[2] not in PR_DONE]
+    left = prs_open(work["prs"])
     if left:
         named = ", ".join(f"{r or '?'}#{n or '?'} ({s or 'no state'})" for r, n, s in left[:5])
         return f"{target} has {len(left)} PR(s) neither merged nor closed: {named}"
     return folders_why(work["folders"])
+
+
+def gh_exe() -> str | None:
+    """gh's path, None when it is not on the PATH (the tests' conftest makes it None)."""
+    return shutil.which("gh")
+
+
+def prs_open(prs) -> list[tuple[str, str, str]]:
+    """The PRs of ``prs`` (the app file's (repo, number, state), :func:`brain.sessions.app_work`) still open: each the
+    app holds neither merged nor closed, unless GitHub, asked with one bounded ``gh pr view``, answers MERGED or CLOSED.
+    Every call shares one deadline, GH_TOTAL_S from the first; any failure keeps the app's state."""
+    left = [p for p in prs if p[2] not in PR_DONE]
+    exe = gh_exe() if left else None
+    if not exe:
+        return left
+    deadline = time.monotonic() + GH_TOTAL_S
+    return [p for p in left if gh_pr_state(exe, p[0], p[1], deadline) not in PR_DONE]
+
+
+def gh_pr_state(exe: str, repo: str, number: str, deadline: float) -> str:
+    """The PR's state as GitHub gives it (OPEN, MERGED, CLOSED), '' when the repo or number is not one, the deadline
+    is past, or gh fails, times out (GH_S at most) or answers anything but ``{"state": ...}`` with one of them."""
+    left = min(GH_S, deadline - time.monotonic())
+    if not GH_REPO.match(repo) or not number.isdigit() or left <= 0:
+        return ""
+    env = {**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
+    try:
+        r = subprocess.run([exe, "pr", "view", number, "--repo", repo, "--json", "state"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=left, stdin=subprocess.DEVNULL,
+                           env=env)
+        state = json.loads(r.stdout).get("state") if r.returncode == 0 else None
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return ""
+    return state if state in ("OPEN", "MERGED", "CLOSED") else ""
 
 
 def folders_why(folders) -> str:
@@ -2368,8 +2408,8 @@ def archive_ask(why: str) -> dict:
 
 # The archive gate (wi-brain-archive-gate, opt-in: config.json guards.archive_waits): a session's archive by another
 # session is refused while the target waits on the owner, whoever calls and whatever the case: a question at the end
-# of its transcript with no answer from the owner since (brain.asks), a PR its app file holds neither merged nor closed,
-# a DDR it asked still pending (the registered projects' records/ddr). Off by default: a patch release never newly
+# of its transcript with no answer from the owner since (brain.asks), a PR its app file holds neither merged nor closed
+# and GitHub does not show merged or closed (prs_open), a DDR it asked still pending (the registered projects' records/ddr). Off by default: a patch release never newly
 # refuses.
 WAITS_KEY = "archive_waits"
 WAITS_CHECK = "archive-waits"   # BRAIN_GUARD_ALLOW=owner:archive-waits lifts it, the owner's alone
@@ -2416,8 +2456,9 @@ def _pending_ddr(f, sid: str, host: str) -> str:
 
 def archive_waits(payload: dict) -> str:
     """What the session an archive_session call targets waits on from the owner, '' when nothing (or when the target
-    is no app id: the archive case says why). Read from the desktop app's own file, the session's transcript and the
-    registered projects' DDR records; none of them is a session-written cache."""
+    is no app id: the archive case says why). Read from the desktop app's own file (a PR it holds open confirmed with
+    GitHub, :func:`prs_open`), the session's transcript and the registered projects' DDR records; none of them is a
+    session-written cache."""
     from . import asks, sessions
     target = (payload.get("tool_input") or {}).get("session_id")
     if not isinstance(target, str) or not sessions.HOST_RE.match(target.strip()):
@@ -2433,7 +2474,7 @@ def archive_waits(payload: dict) -> str:
         waits.append(f"{what}, « {asks.cut(ask['text'], 200)} » ({ask['at'][:16].replace('T', ' ')} UTC), has no "
                      f"answer from {owner} since")
     work = sessions.app_work(target) or {"prs": []}
-    open_prs = [f"{r or '?'}#{n or '?'}" for r, n, s in work["prs"] if s not in PR_DONE]
+    open_prs = [f"{r or '?'}#{n or '?'}" for r, n, s in prs_open(work["prs"])]
     if open_prs:
         waits.append(f"its PR(s) {', '.join(open_prs[:5])} neither merged nor closed")
     ddrs = _pending_ddrs_of(sid, target)
