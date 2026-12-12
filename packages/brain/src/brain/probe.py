@@ -7,7 +7,8 @@ The report has the fields of the machines brick's inventory contract:
 vram_bytes, vram_free_bytes, utilization_percent; null when the source does not say), ``inference`` (the backend and
 every one available, in the order cuda, rocm, metal, cpu), ``load`` (load1) and ``platform`` (os, distro, version,
 arch). What that contract does not carry goes to a ``brain`` block: the machine's name, the time, the disks, the
-tools, the container runtime, the Kubernetes context, the disk encryption and each probe's time.
+tools, the toolchain (each tool's version, the Claude CLI's channel: wi-brain-machine-tools-probe), the container
+runtime, the Kubernetes context, the disk encryption and each probe's time.
 
 Each probe runs in its own thread with its own timeout (:data:`TIMEOUTS`): one that does not answer in time is
 reported as timed out and the report goes on without it. A command is run with a timeout too, never through a shell.
@@ -38,8 +39,16 @@ from . import config, paths
 # emits the same document).
 SCHEMA = "brain.status/v1"
 TIMEOUTS = {"cpu": 1.0, "memory": 1.0, "gpus": 4.0, "tools": 2.0, "docker": 3.0, "kube": 2.0, "disk": 1.5,
-            "encryption": 4.0, "hardware": 4.0}
-SLOW = ("docker", "kube", "encryption", "hardware")   # skipped by --quick: each starts a program that may take a second or more
+            "encryption": 4.0, "hardware": 4.0, "toolchain": 9.0}
+# skipped by --quick: each starts a program that may take a second or more
+SLOW = ("docker", "kube", "encryption", "hardware", "toolchain")
+# The toolchain probe's tools (wi-brain-machine-tools-probe): each one's version, claude's channel too; open.
+# powershell is Windows PowerShell 5.1 (Windows only); python is the PATH's, not the engine's own.
+TOOLCHAIN = ("claude", "node", "pnpm", "pwsh", "powershell", "git", "python", "gh")
+TOOLCHAIN_RUN = 3.5        # seconds for one --version; the tools run in parallel, python3 then python in turn
+KILL_WAIT = 0.5            # seconds to read a killed program's pipes; 2 x (3.5 + 0.5) < the toolchain's 9
+# A Claude CLI folder of the desktop app's remote copy: the version, then perhaps the build's hex id (install.ps1's)
+CLI_NAME = re.compile(r"^v?(\d{1,9})(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:-[0-9a-f]{6,64})?$", re.IGNORECASE)
 TOOLS = ("git", "bash", "gh", "docker", "podman", "nerdctl", "kubectl", "wsl", "ollama", "gitleaks", "node",
          "nvidia-smi", "rocm-smi", "age", "gpg")
 MODULES = ("textual",)     # pip extras' modules, importable or not
@@ -59,12 +68,26 @@ WALK_BUDGET = 1.0          # seconds to measure BRAIN_HOME's size
 
 def _run(argv: list[str], timeout: float) -> tuple[int | None, str]:
     """(exit code, stdout and stderr); exit code None when it did not finish within ``timeout`` or could not run."""
+    # Not subprocess.run: past its timeout, on Windows, it reads the pipes again without one, and a grandchild that
+    # holds them (a .cmd shim's program: pnpm.cmd, an npm-installed claude.cmd) would hang brain doctor for good.
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                             errors="replace", stdin=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return None, ""
-    return p.returncode, (p.stdout or "") + (p.stderr or "")
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        try:
+            p.communicate(timeout=KILL_WAIT)
+        except subprocess.TimeoutExpired:
+            pass   # a grandchild keeps the pipes: given up (their readers are daemon threads)
+        return None, ""
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    return p.returncode, (out or "") + (err or "")
 
 
 _which = shutil.which
@@ -284,6 +307,149 @@ def probe_tools() -> dict:
     for m in MODULES:
         tools[m] = _module(m)
     return tools
+
+
+def _version_of(name: str, want: str | None) -> bool:
+    """``name`` (2.1.345, v2.1.345, 2.1.345-0cb6427fc088) is a version ``want`` names: a prefix on a dot boundary (2.1
+    names 2.1.345, not 2.10); no ``want`` names every one (install.ps1's Test-VersionOf)."""
+    return not want or re.match(r"^v?" + re.escape(want) + r"(?:[.-]|$)", name, re.IGNORECASE) is not None
+
+
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _desktop_claude(version: str | None = None) -> tuple[str, str] | None:
+    """(path, version) of the newest copy the Claude desktop app keeps on Windows,
+    LOCALAPPDATA/Claude-Data/<id>/claude-code/<version>/<build>/claude.exe (of ``version`` when given)."""
+    data = os.environ.get("LOCALAPPDATA")
+    if not data:
+        return None
+    found = []
+    for exe in Path(data).glob("Claude-Data/*/claude-code/*/*/claude.exe"):
+        v = exe.parent.parent.name
+        if re.fullmatch(r"\d{1,9}(?:\.\d{1,9}){1,3}", v) and _version_of(v, version):
+            found.append((tuple(int(x) for x in v.split(".")), str(exe), v))
+    return max(found)[1:] if found else None
+
+
+def _remote_claude(version: str | None = None) -> tuple[str, str] | None:
+    """(path, version) of the newest copy the desktop app keeps on a machine it reaches over SSH,
+    <CLAUDE_CONFIG_DIR or ~/.claude>/remote/ccd-cli/<version>[-<build>] (the program, or a folder holding claude):
+    the newest version by number, then the newest file; on Linux and macOS one this user can run."""
+    homes = [os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude"), str(Path.home() / ".claude")]
+    found = [hit for home in dict.fromkeys(homes) for item in _entries(Path(home) / "remote" / "ccd-cli")
+             if (hit := _remote_copy(item, version))]
+    return max(found)[2:] if found else None
+
+
+def _entries(folder: Path) -> list[Path]:
+    try:
+        return list(folder.iterdir())
+    except OSError:
+        return []
+
+
+def _remote_copy(item: Path, version: str | None) -> tuple | None:
+    """(version key, mtime, path, version) of one ccd-cli entry; None when it is no version (a download in progress),
+    not ``version``, holds no claude, or (Linux, macOS) one this user cannot run."""
+    m = CLI_NAME.match(item.name)
+    if not m or not _version_of(item.name, version):
+        return None
+    path = item if item.is_file() else next((item / n for n in ("claude", "claude.exe") if (item / n).is_file()), None)
+    if path is None or (_os() != "windows" and not os.access(path, os.X_OK)):
+        return None
+    return (tuple(int(g or 0) for g in m.groups()), _mtime(path), str(path),
+            ".".join(g for g in m.groups() if g is not None))
+
+
+def _dig(obj, *keys):
+    """obj[k1][k2]...; None as soon as a level is no mapping or lacks its key."""
+    for k in keys:
+        obj = obj.get(k) if isinstance(obj, dict) else None
+    return obj
+
+
+def _declared_claude(cfg: dict, name: str) -> dict | None:
+    """config.json hosts.<name>.tools.claude, the owner's hand declaration (wi-brain-machine-tools-claude): its
+    channel, path and version as install.ps1 reads them; None when nothing usable is declared."""
+    c = _dig(cfg, "hosts", name, "tools", "claude")
+    if not isinstance(c, dict):
+        return None
+    path = c.get("path")
+    path = path if isinstance(path, str) and re.fullmatch(r"~([/\\].*)?|/.*|[A-Za-z]:[/\\].*", path) else None
+    channel = c.get("channel") if c.get("channel") in ("path", "desktop", "desktop-remote") else None
+    version = c.get("version")
+    # install.ps1 reads x, x.y or x.y.z only, with a desktop channel and no path; another value is a note there, and
+    # the newest copy of the channel is taken: the same here
+    version = version if isinstance(version, str) and re.fullmatch(r"\d+(\.\d+){0,3}", version) and \
+        channel in ("desktop", "desktop-remote") and not path else None
+    return {"path": path, "channel": channel, "version": version} if path or channel else None
+
+
+def _answer(argv: list[str], timeout: float) -> tuple[bool, str | None]:
+    """(there, version) of one --version: not there when it ran and failed (Windows' python3 Store stub exits 9009);
+    there with no version when it timed out, or answered no x.y[.z] (never its text as a version)."""
+    code, out = _run(argv, timeout)
+    m = re.search(r"\d+\.\d+(?:\.\d+)?", out) if code == 0 else None
+    return code in (0, None), m.group(0) if m else None
+
+
+def _claude_on_path(timeout: float) -> tuple[str, str | None] | None:
+    exe = _which("claude")
+    return (exe, _answer([exe, "--version"], timeout)[1]) if exe else None
+
+
+def probe_claude(cfg: dict | None = None, name: str | None = None, timeout: float = TOOLCHAIN_RUN) -> dict:
+    """The Claude Code CLI install.ps1 would run, found as it finds it: config.json's hand declaration first
+    (hosts.<name>.tools.claude: only where it points), else the PATH, the desktop app's copy, its remote copy.
+    {found, version, channel (path, desktop, desktop-remote, file), declared}. A desktop copy's version is its
+    folder's name (nothing started); the PATH's or a declared file's is its --version."""
+    cfg = config.load().data if cfg is None else cfg
+    spec = _declared_claude(cfg, name or machine())
+    looks = {"path": lambda v: _claude_on_path(timeout), "desktop": _desktop_claude, "desktop-remote": _remote_claude}
+    if spec:
+        if spec["path"]:
+            p = Path(os.path.expanduser(spec["path"]))
+            hit = (str(p), _answer([str(p), "--version"], timeout)[1]) if p.is_file() else None
+            channel = "file"
+        else:
+            channel = spec["channel"]
+            hit = looks[channel](spec["version"])
+        return {"found": bool(hit), "version": hit[1] if hit else None, "channel": channel, "declared": True}
+    for channel, look in looks.items():
+        hit = look(None)
+        if hit:
+            return {"found": True, "version": hit[1], "channel": channel, "declared": False}
+    return {"found": False, "version": None, "channel": None, "declared": False}
+
+
+def _tool_version(tool: str, timeout: float) -> dict:
+    """{found, version} of a tool on the PATH; of python3, then python, the first that answers with a version: one
+    that runs and fails (Windows' python3 is often the Store's stub, exit 9009) is not there; one that times out is
+    there with no version."""
+    names = {"python": ("python3", "python"), "powershell": ("powershell",) if _os() == "windows" else ()}
+    shell = ("-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()")
+    seen = False
+    for exe in filter(None, map(_which, names.get(tool, (tool,)))):
+        there, v = _answer([exe, *shell] if tool in ("pwsh", "powershell") else [exe, "--version"], timeout)
+        if v:
+            return {"found": True, "version": v}
+        seen = seen or there
+    return {"found": seen, "version": None}
+
+
+def probe_toolchain(cfg: dict | None = None, name: str | None = None) -> dict:
+    """Each :data:`TOOLCHAIN` tool's {found, version}, claude's with its channel and whether config.json declared it
+    (:func:`probe_claude`); every --version runs at once, each bounded by :data:`TOOLCHAIN_RUN`."""
+    with ThreadPoolExecutor(max_workers=len(TOOLCHAIN), thread_name_prefix="brain-toolchain") as pool:
+        jobs = {t: pool.submit(probe_claude, cfg, name) if t == "claude" else pool.submit(_tool_version, t,
+                                                                                            TOOLCHAIN_RUN)
+                for t in TOOLCHAIN}
+        return {t: f.result() for t, f in jobs.items()}
 
 
 def probe_docker() -> dict:
@@ -508,7 +674,9 @@ def collect(quick: bool = False, roots: list[Path] | None = None, timeouts: dict
     limits = {**TIMEOUTS, **(timeouts or {})}
     jobs = {"cpu": probe_cpu, "memory": probe_memory, "gpus": probe_gpus, "tools": probe_tools,
             "docker": probe_docker, "kube": probe_kube, "disk": lambda: probe_disk(roots),
-            "encryption": probe_encryption, "hardware": probe_hardware}
+            "encryption": probe_encryption, "hardware": probe_hardware,
+            # the config.json brain doctor reads (its root), for hosts.<name>.tools.claude
+            "toolchain": lambda: probe_toolchain(config.load(roots[0]).data if roots else None)}
     if quick:
         jobs = {k: f for k, f in jobs.items() if k not in SLOW}
     results, probes, took = {}, {}, {}
@@ -562,7 +730,7 @@ def report(results: dict, probes: dict) -> dict:
                   "tools": results.get("tools") or {}, "container": results.get("docker"),
                   "kube": results.get("kube"), "disks": disk["disks"], "brain_home": disk["brain_home"],
                   "encryption": results.get("encryption"), "hardware": results.get("hardware"),
-                  "probes": probes},
+                  "toolchain": results.get("toolchain"), "probes": probes},
     }
 
 
