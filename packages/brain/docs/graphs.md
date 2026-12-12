@@ -98,6 +98,8 @@ seconds), and writes nothing. Like the list, it exits 0 and shows a problem on i
 | `store` | `property-multigraph` | `source` (a store whose layers are all generated: `generated`) | `yaml` | the last commit of its files (`current`, its reason « source of truth, last written DAY (COMMIT) », uncommitted changes said); `unknown` outside git; `missing` when it is no store or its project's root is not on this machine; `unreadable` when its `schema.yaml` or a node or edge file does not parse (the file and the error its reason: what was counted is not the whole store) |
 | `overlay` | `property-multigraph` | `import` (another repo's store, read only) | `yaml` | as a store's, « read from another repo » |
 | `code-index` | `code-property-graph` | `analysis` | `kuzu` (GitNexus), `sqlite` (codebase-memory-mcp), else the backend's name | its state against the branch head: `OK` `current`, `STALE` `stale`, `NOT INDEXED` `missing`, `ERROR` `unknown`; the reason is `brain index`'s; a row read from the record of a backend this machine lacks is `unknown` (the index may live elsewhere), its record's state kept in the reason |
+| `registry` | `property-multigraph` for a `kuzu` graph, else `other` | `import` | the read project's word (`kuzudb` read `kuzu`) | `unknown`, as pinned (« A read project's registries » below) |
+| `lens` | `graph-of-graphs` (`graph_type: meta`), `code-property-graph` (`code`), else `other` | `view` | the read project's word | `unknown`, as pinned |
 | `docgraph` | `link-graph` | `generated`, or `import` for a pinned copy | `json` | a document that names the commit it describes (`generated.ref`) against the head of its checkout (`current` only when it is the head; `stale`, with the number of commits behind, when it is an ancestor of the head; `unknown` when it is ahead of the head, on another branch or not in the checkout); a pinned copy as pinned (`unknown`: the read project's head is not read here); `unknown` with why otherwise |
 
 Each entry carries the fields a peer graph atlas's entry holds (`id`, `name`, `family`, `backend`, `browsable`,
@@ -106,7 +108,8 @@ mapped and never renamed; `family` and `criticality` stay `null` until their voc
 entries, read from its pinned registries, bring theirs). Then the atlas's own: `project`, `kind`,
 `typology`, `speciality` (a list: a store's is the union of its layers'), `tool` (what reads or writes it:
 `research_graph`, a code index backend, `docgraph`), `writer`, `readers`, `regenerate` (the command that rewrites
-it, `null` for a source of truth), `nodes`, `edges`, `layers` and `topology`.
+it, `null` for a source of truth), `nodes`, `edges`, `layers`, `topology` and `lens` (a lens's `meaning`,
+`colour_by` and `scale`; `null` for a graph).
 
 **Ids.** The hub's grammar (`<kind>:<namespace>/<local>`, atlas_version 1): `graph:<project>/<local>`, the local a
 store's path relative to its project's root (`graph:lab/notes/graph`), `code-index/<repo>/<backend>`,
@@ -144,10 +147,43 @@ leaves the layer's files as they are, and a comparison would call it stale for g
 
 - `joins` a project's store and its overlay (`via` « overlays: read with the store »);
 - `joins` a store's code layer and each code index `brain code-map` reads (`via` « brain code-map »);
-- `joins` a store and another store whose nodes its edges name (`via` « cross-store edges », `count` the edges).
+- `joins` a store and another store whose nodes its edges name (`via` « cross-store edges », `count` the edges);
+- `projects` a read project's registered graph and each of its lenses (`via` « the lens registry's source_path »);
+- `derives` a read project's registered graph and the one its registry says is derived from it (`via` « the graph
+  registry's freshness.derived_from_graph »).
 
-The vocabulary also holds `derives`, `imports`, `exports`, `projects` and `realises`, produced by the entries that
-ship them (below).
+The vocabulary also holds `imports`, `exports` and `realises`, produced by the entries that ship them (below).
+
+### A read project's registries
+
+A project the brain only reads (`access: read`) may keep its own atlas: a graph registry (a YAML mapping whose
+`graphs` list holds one entry per graph: `id`, `name`, `path`, `backend`, `criticality`, `freshness`, …) and a lens
+registry (a YAML mapping whose `lenses` list holds one entry per lens: `name`, `title`, `family`, `graph_type`,
+`source_path`, `backend`, `color: {by, scale}`, `meaning`, …). `brain graphs pin` reads them at a commit, the
+docgraph pin's pattern (`brain.atlaspin`; spec-brain-graph-atlas, GA-4):
+
+```bash
+brain graphs pin lab --from ~/clones/lab --ref v2.3 --graphs data/graph_registry.yaml --lenses data/lens_registry.yaml
+brain graphs --atlas --all              # the read project's block now lists its graphs and lenses
+```
+
+- **The pin.** Each registry is read from the local clone with `git show <commit>:<path>` (never a checkout, never
+  a write there), its shape checked (a mapping with its list; each entry a mapping with its `id`, or a lens's `name`,
+  as text with no space, none twice; a blob past 4 MiB is refused before it is read, and a registry past 200,000
+  values once its YAML aliases are copied is refused, so an alias bomb never fills the memory), and one machine-local
+  copy written, `$BRAIN_HOME/atlas/<project>.json`
+  (`{v: 1, project, pinned: {ref, at}, graphs: {file, doc} | null, lenses: {file, doc} | null}`), atomically: a
+  refused pin (not a read project, no registry given, a ref the clone lacks, a file not there or of the wrong shape)
+  exits 1 and keeps the copy already pinned. Pin again to move it to another commit: a pin replaces the whole copy,
+  so a registry not given again is dropped (a note says so); delete the file to drop both.
+  The registries stay the read project's: no graph of theirs is opened, only what the registry says of each.
+- **The entries** (`brain graphs --atlas --all`, where the read projects are listed): a graph is
+  `graph:<project>/registry/<id>`, kind `registry`, its `name`, `criticality` and `source` (its `path`) the
+  registry's; a lens is `graph:<project>/lens/<name>`, kind `lens`, its `name` its `title` (else its name), its
+  `family` the registry's, its `lens` key its `meaning` and colour dimension. A graph takes the `family` its lenses
+  agree on (none when they disagree or no lens reads it). Both are `unknown` as pinned (the commit and the cadence
+  the registry declares in the reason; the read project's head is not read here). A copy that cannot be read is one
+  entry, `graph:<project>/registry`, `unreadable` with why.
 
 ### The atlas's keys (`atlas` 1)
 
@@ -158,13 +194,14 @@ shape, state or relation it does not know as it is, and never refuses it; each v
 
 ```text
 {v: 1, atlas: 1, scope, projects: [{...v 1's keys..., graphs: [
-   {id, project, name, kind: store|overlay|code-index|docgraph, typology, role, speciality: [..], family, criticality,
+   {id, project, name, kind: store|overlay|code-index|docgraph|registry|lens, typology, role, speciality: [..], family, criticality,
     backend, tool, browsable, viewer_url, source, freshness: {state: current|stale|missing|unreadable|unknown, reason, commit, day},
     writer: [..], readers: [..], regenerate, nodes, edges,
     layers: [{id, name, catalogue, typology, role, speciality, mode, nodes, edges, freshness}],
     topology: {edge_types: {type: {count, shape: chain|forest|dag|general, bipartite, acyclic, depth,
                                    from: {type: n}, to: {type: n}}},
-               components, largest_component, isolated, dangling} | null}]}],
+               components, largest_component, isolated, dangling} | null,
+    lens: {meaning, colour_by, scale} | null}]}],
  relations: [{type: joins|derives|imports|exports|projects|realises, from, to, via, count}]}
 ```
 
@@ -278,5 +315,6 @@ A reader keeps a key it does not know, and shows an engine it does not know as i
   the engine can add now.
 - The atlas lists the graphs of the registry. The graph adapters' imports and exports (`$BRAIN_HOME/adapters/<id>/`,
   the relations `imports` and `exports`), the engine's derived views (the scope tree, the module map, the plan, the
-  forecast: `derives`), the projections to GitNexus (`projects`), the modules a project realises (`realises`) and
-  a peer's pinned graph and lens registries are entries and relations still to add.
+  forecast: `derives`), the projections to GitNexus (`projects`) and the modules a project realises (`realises`)
+  are entries and relations still to add. A read project's pinned registries are read on the machine that pinned
+  them only (`$BRAIN_HOME`), and their freshness is not measured against the read project's head.

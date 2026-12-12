@@ -1,0 +1,99 @@
+# The shape of a read project's graph registry, its keys and its YAML forms as the real one writes them (folded
+# scalars, comments inside lists, quoted timestamps, nested freshness), its values invented: never one brain wrote.
+version: '1.0'
+generated_at: '2026-05-23T22:00:00Z'
+generator: registry_sentinel.py
+graphs:
+- id: core_graph
+  freshness:
+    source: mtime
+    cadence: append_only
+    ttl_basis: arbitrated
+    ttl_rationale: >-
+      Decided on 2026-08-23: 168 h. The internal timestamps of the base all read
+      1970-01-01, so the file's mtime is truer than its content here.
+      .
+      A second signal is still to write.
+  name: Core graph (the main base)
+  path: data/core/core_graph
+  backend: kuzudb
+  owner_sigil: OWNER-001
+  role: The main cognition base, 15000+ nodes, the single source of truth.
+  expected_min_size_mb: 500
+  expected_max_age_hours: 168
+  smoke_query: MATCH (n) RETURN count(*) AS cnt LIMIT 1
+  smoke_min_result: 10000
+  criticality: critical
+  lattices_hosted:
+  - OWNER-417
+  - OWNER-463  # historical: moved to its own base on 2026-06-01
+  # OWNER-500 removed on 2026-06-01 (see the events entry below)
+  - OWNER-512
+  bridges:
+  - core_bridge
+  - ui_bridge
+  regenerated_by: 'python scripts/snapshot.py --export  # snapshot
+    only; the base itself is append-only'
+- id: events_lattice
+  freshness:
+    source: mtime
+    cadence: cron
+    cadence_period_hours: 1
+    ttl_basis: pending
+    ttl_arbitration: >-
+      No scheduler runs the ingester: the declared 24 h are an intention.
+    derived_from_graph: core_graph
+  name: Events lattice (runtime events)
+  path: data/governance/events.kuzu
+  backend: kuzudb
+  owner_sigil: OWNER-463
+  role: Runtime events, revived from the core base.
+  criticality: high
+  enriched_at: '2026-05-31T01:50:00Z'
+  regeneration_gap: >-
+    The command declared here named a script that does not exist.
+- id: lessons_graph
+  freshness:
+    source: mtime
+    cadence: on_demand
+    ttl_basis: derive_source
+    # Closed on 2026-08-23: the producer exists; the graph was never built.
+    derived_from:
+    - data/governance/lessons_registry.jsonl
+  path: data/governance/lessons.kuzu
+  backend: kuzudb
+  owner_sigil: OWNER-1558
+  criticality: medium
+  lattices_hosted:
+  - OWNER-LESSONS
+  role: "Lesson + Check (CHECKED_BY): a projection\
+    \ of the lessons (step 4)"
+  smoke_query: MATCH (l:Lesson) RETURN count(l)
+  bridge: "deferred to step 5"
+  regenerated_by: python scripts/lesson_projector.py --project
+- id: layers_graph
+  freshness:
+    source: content
+    source_key: "generated_at"
+    cadence: curated
+    ttl_basis: sans_objet
+  name: Layers map
+  path: data/governance/layers_graph.json
+  backend: json
+  owner_sigil: OWNER-900
+  role: The map of the layers.
+  criticality: medium
+  standalone: false
+- id: backlog_auto
+  freshness:
+    source: mtime
+    cadence: on_demand
+    ttl_basis: pending
+    derived_from:
+    - docs/BACKLOG.md
+  name: Auto-detected sqlite graph
+  path: data/governance/backlog.db
+  backend: sqlite
+  owner_sigil: OWNER-AUTO
+  role: auto-detected
+  criticality: low
