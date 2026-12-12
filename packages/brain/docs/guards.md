@@ -747,7 +747,8 @@ default, the guard asks, logged `asked`; at `auto` it allows, logged `allowed`; 
 
 and in both: the target is `idle` or `ended`, not archived; none of its children blocks (each archived or detached:
 the app archives a finished child with its parent and refuses a parent whose child works; `brain handover check`'s
-children line); every PR of its app file (`prs[].state`) is `MERGED` or `CLOSED`; each of its folders (`cwd`, and
+children line); every PR of its app file (`prs[].state`) is `MERGED` or `CLOSED`, by the file or by GitHub (see
+below); each of its folders (`cwd`, and
 `worktreePath` when the file has one: the folder the app removes) is gone, or the top of a checkout (`git rev-parse
 --show-toplevel`: else git would read a parent repo that ignores it) where `git status --porcelain` shows nothing and
 git ignores nothing but caches (what `brain tidy` names before a removal: a `.env`, local data). git runs by its path,
@@ -778,7 +779,7 @@ while its target waits on the owner (`brain.guards.archive_waits`):
 | What waits | Read from |
 |---|---|
 | a question to the owner with no answer from them since: its wrap-up's `ask` (or a wrap-up marked `blocked`), an open question tool, a closing message whose last line is a question | its transcript, found through the app's file (`cliSessionId`), by `brain.asks` |
-| a PR neither merged nor closed | its app file's `prs[].state` |
+| a PR neither merged nor closed | its app file's `prs[].state`, confirmed with GitHub (below) |
 | a DDR it asked still pending | the registered projects' `records/ddr` (`asked.by` or `asked.host_id`, `status: pending`: what `brain queue` lists) |
 
 Only the owner's own message answers a question (`turnOrigin: human`, its text left once the app's
@@ -790,6 +791,16 @@ the PR merged or closed, the DDR answered (`brain queue` lists them); or the own
 never sees that), or lifts the check with `BRAIN_GUARD_ALLOW=owner:archive-waits` (logged `overridden`). An error
 reading them refuses nothing: the archive case still bounds the call. `brain handover check` names a child's
 unanswered question (`waits`) and tells to detach it rather than archive it.
+
+The app refreshes its file's `prs[].state` on its own schedule, minutes behind GitHub, so a PR the file holds neither
+merged nor closed is confirmed before it counts, by the gate and by the archive case alike (`brain.guards.prs_open`,
+wi-brain-archive-waits-stale-pr-state): one `gh pr view N --repo OWNER/NAME --json state` per such PR and per guard
+run (the gate's answers serve the archive case), each at most `GH_S` (3 s) and all together at most `GH_TOTAL_S` (4 s),
+cut to end `GH_MARGIN_S` (1 s) before the archive call's soft deadline (`tool`'s 6 s, out of time the card). GitHub's
+`MERGED` or `CLOSED` wins; gh absent, slow, failing or answering anything but one of GitHub's states keeps the app's
+state (fail closed), and an entry whose repo or number is not one is never asked. gh is taken from the PATH's absolute
+folders only, never the working directory (the session's own folder, which Windows' lookup reads first), as the
+guard's git. No setting: the bounds are module constants.
 
 ### The leftovers gate
 

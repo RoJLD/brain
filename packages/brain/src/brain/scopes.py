@@ -16,7 +16,8 @@ each lives:
 
   ``type`` (required), ``title``, ``parent`` (default: global) and ``status`` (``active``, the default, or
   ``archived``); ``classes: {floor: <class>}`` (brain classes, brain vault read it); ``vault: {recipients}``
-  (brain vault); ``lifecycle`` (spec-brain-product-lifecycle); ``also_under``: shortcuts shown under other nodes,
+  (brain vault); ``lifecycle`` (spec-brain-product-lifecycle); ``perimeter`` and ``distribution``, the default its
+  projects inherit (brain.projects.FACETS, :func:`facets`); ``also_under``: shortcuts shown under other nodes,
   for display only (SCOPE-5: they inherit nothing and count once); ``aliases``: the names it had, resolved by a scope
   reference with a notice (brain.projectids: an id is frozen, a rename changes the title). The settings the inheritance resolver will read
   (:data:`RESERVED`: rules, notify, quiet, capabilities, never, budgets, members, language) are accepted as declared
@@ -52,7 +53,8 @@ STATUSES = ("active", "archived")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 TYPE_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 # a container's keys: its place and its own settings (spec 3.1, 3.5); RESERVED is read by wi-brain-scope-inheritance
-NODE_KEYS = {"type", "title", "parent", "status", "classes", "vault", "lifecycle", "also_under", "aliases"}
+NODE_KEYS = {"type", "title", "parent", "status", "classes", "vault", "lifecycle", "also_under", "aliases",
+             *projects.FACETS}
 RESERVED = {"rules", "notify", "quiet", "capabilities", "never", "budgets", "members", "language"}
 TYPE_KEYS = {"en", "fr", "children"}
 # The default catalogue (spec 3.2): id -> its labels; config.json scope_types renames or adds (SCOPE-4).
@@ -424,7 +426,7 @@ def _container_errors(nid: str, spec, tree: Tree) -> list[str]:
     errors += [f"{where}: {key} is a string" for key in ("title", "parent") if key in spec and not _text(spec[key])]
     if "status" in spec and spec["status"] not in STATUSES:
         errors.append(f"{where}: status is active or archived, not {spec['status']!r}")
-    return errors + _also_errors(where, nid, spec, tree)
+    return errors + projects.facet_errors(where, spec) + _also_errors(where, nid, spec, tree)
 
 
 def _container_type(where: str, t, tree: Tree) -> list[str]:
@@ -482,6 +484,43 @@ def floor(tree: Tree, nid: str) -> tuple[str, str]:
         if cls in CLASSES and (not best or RANK[cls] > RANK[best]):
             best, where = cls, x
     return best, where
+
+
+# The kinds of node that carry the facets (brain.projects.FACETS): a project, a read-only one and a container; a
+# tenant mount, a notes home and a tombstone (an ended project serves no perimeter) hold none, as brain check says.
+FACET_KINDS = ("project", "read", "container")
+
+
+def facet(tree: Tree, nid: str, key: str) -> tuple[str | None, str | None]:
+    """(the value of the facet ``key`` (brain.projects.FACETS: perimeter, distribution) that ``nid`` carries, the node
+    that sets it): its own, else the nearest along its chain, a container's default or a parent project's own value;
+    (None, None) when none declares one, and for a node of a kind that holds none (:data:`FACET_KINDS`), whose own
+    value is passed over along a chain too. A value this engine does not know is kept as written (a later engine's);
+    one that is not a word (brain check refuses it) is passed over."""
+    node = tree.nodes.get(nid)
+    if node is None or node.kind not in FACET_KINDS:
+        return None, None
+    for x in [nid, *tree.chain(nid)]:
+        node = tree.nodes.get(x)
+        value = node.data.get(key) if node is not None and node.kind in FACET_KINDS else None
+        if isinstance(value, str) and value.strip():
+            return value, x
+    return None, None
+
+
+def facets(tree: Tree, nid: str) -> dict:
+    """A node's facets with stable keys, as brain projects --json and brain scopes --json print them: for each of
+    brain.projects.FACETS, ``<key>`` its own value as declared (None without one), ``<key>_effective`` and
+    ``<key>_from`` the value it carries and the node that sets it (:func:`facet`; None without one)."""
+    node = tree.nodes.get(nid)
+    out: dict = {}
+    for key in projects.FACETS:
+        own = node.data.get(key) if node is not None and node.kind in FACET_KINDS else None
+        value, source = facet(tree, nid, key)
+        out[key] = own if isinstance(own, str) and own.strip() else None
+        out[f"{key}_effective"] = value
+        out[f"{key}_from"] = source
+    return out
 
 
 def _floor_errors(tree: Tree) -> list[str]:
@@ -571,7 +610,9 @@ def describe(tree: Tree, lang: str = "en", archived: bool = False, top: str = GL
     """The tree with stable keys, from ``top``: what brain scopes --json prints. Each node carries its class floor
     (wi-brain-scopes-json-floor): ``floor``, its own ``classes.floor`` as declared (None without one), and
     ``floor_effective`` / ``floor_from``, the strictest class floor along its chain, itself included, and the node
-    that sets it (what brain classes resolves; None without one); ``classes`` lists the classes weakest first."""
+    that sets it (what brain classes resolves; None without one); ``classes`` lists the classes weakest first. Each
+    node carries its facets too (:func:`facets`: perimeter, perimeter_effective, perimeter_from, distribution,
+    distribution_effective, distribution_from)."""
     from .classes import CLASSES
 
     def one(nid: str) -> dict:
@@ -583,7 +624,8 @@ def describe(tree: Tree, lang: str = "en", archived: bool = False, top: str = GL
                 "children": tree.children(nid, archived),
                 "projects": len([x for x in tree.projects_under(nid, archived) if x != nid]),
                 "also_under": list(n.data.get("also_under") or []) if n.kind == "container" else [],
-                "floor": _own_floor(own), "floor_effective": effective or None, "floor_from": source or None}
+                "floor": _own_floor(own), "floor_effective": effective or None, "floor_from": source or None,
+                **facets(tree, nid)}
     ids = tree.subtree(top, archived)
     return {"present": tree.present, "file": str(tree.file) if tree.file else None, "classes": list(CLASSES),
             "global": {"children": tree.children(GLOBAL, archived),

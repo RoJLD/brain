@@ -2,6 +2,10 @@
  "kind": "format",
  "schema": "",
  "surface": {
+  "DISTRIBUTIONS": [
+   "distributed",
+   "own"
+  ],
   "KEYS": [
    "access",
    "alerts",
@@ -10,6 +14,7 @@
    "classes",
    "code_index",
    "decisions",
+   "distribution",
    "formats",
    "journal",
    "kind",
@@ -21,6 +26,7 @@
    "notify",
    "overlays",
    "parent",
+   "perimeter",
    "plugin",
    "production",
    "repos",
@@ -36,6 +42,14 @@
    "tenant",
    "title",
    "usage"
+  ],
+  "PERIMETERS": [
+   "career",
+   "enterprise",
+   "foundation",
+   "gov",
+   "institution",
+   "life"
   ],
   "REPO_KEYS": [
    "entry",

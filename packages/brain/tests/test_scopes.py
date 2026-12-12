@@ -172,7 +172,8 @@ def test_brain_scopes_and_status_scope(brain, monkeypatch, capsys):
 # key joins these sets, an old one is never renamed or removed.
 SCOPES_KEYS = {"present", "file", "classes", "global", "nodes", "types", "scope"}
 NODE_KEYS = {"id", "kind", "type", "label", "title", "parent", "path", "depth", "status", "children", "projects",
-             "also_under", "floor", "floor_effective", "floor_from"}
+             "also_under", "floor", "floor_effective", "floor_from", "perimeter", "perimeter_effective", "perimeter_from",
+             "distribution", "distribution_effective", "distribution_from"}
 
 
 def test_brain_scopes_json_exports_each_nodes_class_floor(brain, capsys):

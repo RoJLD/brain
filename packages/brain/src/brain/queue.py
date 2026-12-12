@@ -727,18 +727,28 @@ def _message_headers(h: dict, cfg_data: dict | None) -> tuple[str, str, list[str
     return subject, shown["item"] or "", words
 
 
+def _message_seat(h: dict, cfg_data: dict | None) -> tuple[str, str, list[str]]:
+    """(a cached message's sender's seat as its entry shows it, its time, why either is held back): screened like its
+    subject (brain.msgguard.screen_identity), ``(seat held back)`` and '' when it may not be shown."""
+    from . import msgguard
+    ids, held = msgguard.screen_identity({"from": h.get("from"), "at": str(h.get("at") or "")}, cfg_data)
+    return msgguard.shown_seat(ids.get("from"), held), str(ids.get("at") or ""), list(held.values())
+
+
 def _message_entry(h: dict, g: Graph, today: date, cfg_data: dict | None = None) -> dict:
     """A message to the owner's entry: a decision to read (an action when its subject falls in an OWNER_ONLY
     category), what it holds up the item it names, the thread it belongs to; its body never: brain msg read opens it.
-    Its subject, thread, item and project are screened (:func:`_message_headers`): one held back is said so."""
-    frm = h.get("from") if isinstance(h.get("from"), dict) else {}
+    Its subject, thread, item and sender's seat are screened (:func:`_message_headers`, :func:`_message_seat`): one
+    held back is said so."""
     subject, item, words = _message_headers(h, cfg_data)
+    seat, at, seat_held = _message_seat(h, cfg_data)
+    words += seat_held
     category = owner_only(" ".join(str(h.get("subject") or "").split()))
     signed = h.get("signature") in (None, "verified")
-    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {frm.get('seat') or '?'}", *words,
+    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {seat}", *words,
                                    "" if signed else "its signature not verified here: its body is held back") if x)
     return _entry("action" if category else "decision", "message", MSG_PREFIX + h["id"],
-                  f"« {subject} » from {frm.get('seat') or '?'}", since=str(h.get("at") or ""), today=today, g=g,
+                  f"« {subject} » from {seat}", since=at, today=today, g=g,
                   attached=[item] if item in g.nodes else [], detail=detail, category=category,
                   how=f"brain msg read {h['id']}, then brain msg reply {h['id']} or brain msg ack {h['id']} "
                       "(handled for every machine)")
