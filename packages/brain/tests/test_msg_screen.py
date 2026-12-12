@@ -312,7 +312,8 @@ OWNER_AND_ROLE = [{"kind": "owner"}, {"kind": "role", "id": "coordinator"}]
 SEAT_MARKS = [("notice", "(seat held back)"), ("msg inbox", "from (seat held back)"),
               ("msg list", "from (seat held back)"), ("msg read", "[message {id} from (seat held back)"),
               ("queue", "from (seat held back)"), ("msg ack", '"kind": "all"')]   # an ack to all: never to that seat
-ROLE_MARKS = [("msg inbox", "role:(held back)"), ("notice", "role:(held back)"), ("msg list", "owner, role:(held back)")]
+ROLE_MARKS = [("msg inbox", "role:(held back)"), ("notice", "role:(held back)"),
+              ("msg list", "owner, role:(held back)")]
 
 
 @pytest.mark.parametrize("headers, key, leak, marks", [
