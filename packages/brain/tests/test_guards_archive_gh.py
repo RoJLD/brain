@@ -96,8 +96,59 @@ def test_the_shared_deadline_spent_asks_no_more(gh, monkeypatch):
     assert gh.calls == []
 
 
-def test_the_budget_stays_inside_the_hooks_30_s():
-    assert guards.GH_S <= guards.GH_TOTAL_S and guards.GH_TOTAL_S + guards.GIT_TOTAL_S < 30
+def test_the_budget_stays_inside_the_archive_calls_soft_deadline():
+    assert guards.GH_S <= guards.GH_TOTAL_S
+    assert guards.GH_TOTAL_S + guards.GH_MARGIN_S < guards.deadline("archive")
+
+
+class Clock:
+    """A guard run's clock (guards._Clock's start and limit), started ``ago`` seconds back."""
+
+    def __init__(self, ago, limit=6.0):
+        import time
+        self.start, self._limit = time.perf_counter() - ago, limit
+
+    def limit(self):
+        return self._limit
+
+
+def test_a_guard_run_past_its_soft_deadline_asks_no_more(gh, monkeypatch):
+    monkeypatch.setattr(guards._local, "clock", Clock(ago=5.5), raising=False)
+    assert guards.prs_open([("acme/x", "11", "OPEN")]) == [("acme/x", "11", "OPEN")]
+    assert gh.calls == []
+
+
+def test_a_guard_run_cuts_gh_to_the_time_its_deadline_leaves(gh, monkeypatch):
+    monkeypatch.setattr(guards._local, "clock", Clock(ago=3.0), raising=False)
+    assert guards.prs_open([("acme/x", "11", "OPEN")]) == []
+    [(_, timeout)] = gh.calls
+    assert 0 < timeout <= 6.0 - 3.0 - guards.GH_MARGIN_S
+
+
+def test_one_guard_run_asks_each_pr_once(gh, monkeypatch):
+    """The gate and the archive case read the same PRs: the second pass reuses the first's answers."""
+    monkeypatch.setattr(guards._local, "clock", Clock(ago=0.0), raising=False)
+    prs = [("acme/x", "11", "OPEN"), ("acme/x", "12", "")]
+    assert guards.prs_open(prs) == [] and guards.prs_open(prs) == []
+    assert len(gh.calls) == 2
+
+
+def test_gh_is_never_taken_from_the_working_directory(tmp_path, monkeypatch):
+    """shutil.which looks in the working directory first on Windows: the session's own folder, where it could leave
+    a gh of its own that answers MERGED. Only the PATH's absolute folders count."""
+    import os
+    here, real = tmp_path / "session", tmp_path / "bin"
+    here.mkdir()
+    real.mkdir()
+    name = "gh.exe" if os.name == "nt" else "gh"
+    for d in (here, real):
+        (d / name).write_text("", encoding="utf-8")
+        (d / name).chmod(0o755)
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "session", ""]))
+    assert guards.gh_on_path() is None
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(real)]))
+    assert os.path.normcase(guards.gh_on_path() or "") == os.path.normcase(str(real / name))
 
 
 # --- both paths: the archive case and the archive gate ---
@@ -112,6 +163,7 @@ def test_stale_app_file_merged_on_github_the_gate_passes(lab, gate, gh):
     work(lab, K, prs=["MERGED", "OPEN"])
     transcript(lab, K, wrap())
     assert passed(arc(lab, K))
+    assert len(gh.calls) == 1   # the gate's answer serves the archive case too
 
 
 @pytest.mark.parametrize("mode", ["OPEN", "timeout", "garbage:<html>"])

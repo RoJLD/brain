@@ -794,11 +794,13 @@ unanswered question (`waits`) and tells to detach it rather than archive it.
 
 The app refreshes its file's `prs[].state` on its own schedule, minutes behind GitHub, so a PR the file holds neither
 merged nor closed is confirmed before it counts, by the gate and by the archive case alike (`brain.guards.prs_open`,
-wi-brain-archive-waits-stale-pr-state): one `gh pr view N --repo OWNER/NAME --json state` per such PR, each at most
-`GH_S` (4 s) and all of one call together at most `GH_TOTAL_S` (8 s; with git's 15 s, inside the hook's 30 s). GitHub's
-`MERGED` or `CLOSED` wins; gh absent from the PATH, slow, failing or answering anything but one of GitHub's states
-keeps the app's state (fail closed), and an entry whose repo or number is not one is never asked. No setting: the
-bounds are module constants.
+wi-brain-archive-waits-stale-pr-state): one `gh pr view N --repo OWNER/NAME --json state` per such PR and per guard
+run (the gate's answers serve the archive case), each at most `GH_S` (3 s) and all together at most `GH_TOTAL_S` (4 s),
+cut to end `GH_MARGIN_S` (1 s) before the archive call's soft deadline (`tool`'s 6 s, out of time the card). GitHub's
+`MERGED` or `CLOSED` wins; gh absent, slow, failing or answering anything but one of GitHub's states keeps the app's
+state (fail closed), and an entry whose repo or number is not one is never asked. gh is taken from the PATH's absolute
+folders only, never the working directory (the session's own folder, which Windows' lookup reads first), as the
+guard's git. No setting: the bounds are module constants.
 
 ### The leftovers gate
 

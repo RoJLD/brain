@@ -2142,8 +2142,9 @@ GIT_TOTAL_S = 15   # every git call of one archive_session together, at most, wh
 # The app refreshes its file's prs[].state on its own schedule, minutes behind GitHub (wi-brain-archive-waits-stale-pr-
 # state): a PR the file holds open is confirmed with gh before it counts, GitHub's MERGED or CLOSED winning; gh absent,
 # slow, failing or answering anything else leaves the app's state (fail closed).
-GH_S = 4   # each gh pr view of one archive_session, at most
-GH_TOTAL_S = 8   # every gh call of one archive_session together, at most: with GIT_TOTAL_S, inside the hook's 30 s
+GH_S = 3   # each gh pr view of one archive_session, at most
+GH_TOTAL_S = 4   # every gh call of one archive_session together, at most, gate and archive case together (one pass)
+GH_MARGIN_S = 1.0   # left to the guard before the archive call's soft deadline (DEADLINES: out of time, the card)
 GH_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$")   # owner/name as the app writes it, never an option
 ARCHIVE_BOUND = ("a finished session this one started, or its predecessor at a hand-over, with no child blocking, its "
                  "PRs merged or closed and its folder clean")
@@ -2355,20 +2356,60 @@ def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
 
 
 def gh_exe() -> str | None:
-    """gh's path, None when it is not on the PATH (the tests' conftest makes it None)."""
-    return shutil.which("gh")
+    """The gh the archive's PR check runs, :func:`gh_on_path` (the tests' conftest makes it None)."""
+    return gh_on_path()
+
+
+def gh_on_path() -> str | None:
+    """gh's absolute path from the PATH's absolute folders only, None when none holds it: never the working
+    directory, the session's own folder, where shutil.which looks first on Windows (as brain.floor.git)."""
+    exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e] if os.name == "nt" else [""]
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if folder and os.path.isabs(folder):
+            for ext in exts:
+                p = os.path.join(folder, "gh" + ext)
+                if os.path.isfile(p) and os.access(p, os.X_OK):
+                    return p
+    return None
+
+
+def _gh_run() -> tuple[float, dict]:
+    """This guard run's gh budget: (its deadline on time.monotonic, the states GitHub gave so far), kept on the run's
+    _Clock so that the archive gate and the archive case ask each PR once: GH_TOTAL_S from the first call, cut to
+    GH_MARGIN_S before the call's soft deadline. Outside a guard run (a direct call), a fresh GH_TOTAL_S."""
+    clock = getattr(_local, "clock", None)
+    run = getattr(clock, "gh_run", None)
+    if run is not None:
+        return run
+    total = GH_TOTAL_S
+    if clock is not None:
+        try:
+            total = min(total, clock.start + clock.limit() - time.perf_counter() - GH_MARGIN_S)
+        except Exception:  # noqa: BLE001 - a clock that cannot say leaves gh no time: the app's state stands
+            total = 0.0
+    run = (time.monotonic() + max(0.0, total), {})
+    if clock is not None:
+        clock.gh_run = run
+    return run
 
 
 def prs_open(prs) -> list[tuple[str, str, str]]:
     """The PRs of ``prs`` (the app file's (repo, number, state), :func:`brain.sessions.app_work`) still open: each the
     app holds neither merged nor closed, unless GitHub, asked with one bounded ``gh pr view``, answers MERGED or CLOSED.
-    Every call shares one deadline, GH_TOTAL_S from the first; any failure keeps the app's state."""
+    One guard run asks each PR once, every call within one deadline (:func:`_gh_run`); any failure keeps the app's
+    state."""
     left = [p for p in prs if p[2] not in PR_DONE]
     exe = gh_exe() if left else None
     if not exe:
         return left
-    deadline = time.monotonic() + GH_TOTAL_S
-    return [p for p in left if gh_pr_state(exe, p[0], p[1], deadline) not in PR_DONE]
+    deadline, seen = _gh_run()
+    out = []
+    for p in left:
+        if (p[0], p[1]) not in seen:
+            seen[(p[0], p[1])] = gh_pr_state(exe, p[0], p[1], deadline)
+        if seen[(p[0], p[1])] not in PR_DONE:
+            out.append(p)
+    return out
 
 
 def gh_pr_state(exe: str, repo: str, number: str, deadline: float) -> str:
