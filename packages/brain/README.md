@@ -2612,6 +2612,21 @@ stay. Without `scopes.yaml` and `parent:`, every project sits under Global and n
 reads `parent:` and `scope_types` as unknown keys (a note; refused in strict mode, CI) and refuses `parent:` on a
 read-only entry or a mount: add them once every machine and the brain repo's CI run the release that knows them.
 
+**A project's perimeter and distribution.** A project's entry in `projects.yaml` (a read-only one too) may say whom
+it mainly serves, `perimeter`, among the perimeters of a life and of organisations: `life`, `career`, `enterprise`,
+`institution`, `gov` or `foundation` (what serves every perimeter: the brain itself, a shared brick); and who uses it,
+`distribution`: `own` or `distributed` (a product used by others).
+A container of `scopes.yaml` may carry either as the default of its subtree: a project without its own value carries
+the nearest one along its chain (a container's default, or a parent project's own value), its own value winning;
+visibility stays derived from the licence and the repos, the class floor from the tree. `brain check --all` refuses a
+value that is not a word and names one it does not know (a note; strict, CI: an error), which readers keep as written
+(a later engine's value); a missing one is allowed. `brain projects --json` and `brain scopes --json` carry, for each
+entry or node, `perimeter` (its own, `null` without one), `perimeter_effective` and `perimeter_from` (the value it
+carries and the node that sets it, `null` without one), and the same three keys for `distribution`; `brain projects`
+prints them with where an inherited one comes from. `brain projects --perimeter P` keeps the entries whose perimeter,
+own or inherited, is P (a value of the list, or one the registry carries; a typo is refused, and so is `--perimeter`
+with `--keys`, `--absent` or `clone`, which list no entry).
+
 A container's `lifecycle.typologies` (spec-brain-product-lifecycle LC-1; the rest of the key waits on
 `wi-brain-lifecycle-stage`) names ids of the typology catalog: `brain typologies [--lang fr] [--json]` lists its
 entries (each with its column to the Vision's modules, J1 to K4) and their sub-profiles, the lifecycle's stages and the
