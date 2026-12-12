@@ -381,8 +381,8 @@ function Get-MachineName {
 }
 
 function Get-DeclaredClaude($config, [string]$machine) {
-    # config.json hosts.<machine>.tools.claude (ADR-2026-12-12-machine-tools-claude): where this machine's Claude Code
-    # CLI lives. $null when nothing is declared; else where, channel, path, version, and notes: what is not read. The
+    # config.json hosts.<machine>.tools.claude (wi-brain-machine-tools-claude): where this machine's Claude Code CLI
+    # lives. $null when nothing is declared; else where, channel, path, version, and notes: what is not read. The
     # installer never stops on a value it does not know (a later engine's channel, a wrong type): a note, then its own
     # lookup; brain config --check refuses it.
     $obj = [System.Management.Automation.PSCustomObject]   # a JSON object (-is [pscustomobject] takes any wrapped value)

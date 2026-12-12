@@ -1,7 +1,7 @@
-"""The Claude Code CLI a machine declares in config.json hosts.<name>.tools.claude (wi-brain-machine-tools-claude,
-ADR-2026-12-12-machine-tools-claude): install.ps1 reads it before its own lookup when -Claude is not passed; the schema
-accepts the entry and refuses what it does not know. A remote host, 2026-12-11: the install stopped at « Claude Code CLI not
-found » on a host that has only the desktop app's remote copy."""
+"""The Claude Code CLI a machine declares in config.json hosts.<name>.tools.claude (wi-brain-machine-tools-claude):
+install.ps1 reads it before its own lookup when -Claude is not passed; the schema accepts the entry and refuses what it
+does not know. A remote host, 2026-12-11: the install stopped at « Claude Code CLI not found » on a host that has only
+the desktop app's remote copy."""
 import json
 import os
 import re
