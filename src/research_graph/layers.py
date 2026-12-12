@@ -45,7 +45,7 @@ MODES = ("written", "generated", "projected")
 REQUIRED = ("name", "version", "title", "mode", "node_types", "statuses")
 KEYS = set(REQUIRED) | {"requires", "generator", "edge_types", "status_by_type", "levels", "required_props", "ids",
                         "commands", "views", "checks", "projection", "lifecycle", "examples", "edge_props",
-                        "typology", "role", "speciality"}
+                        "typology", "role", "speciality", "since"}
 # What a layer says of itself for the graph atlas (brain graphs --atlas, docs: README.md « Graph templates »): the kind
 # of graph it is, its role and the speciality it serves (GA-3). Each list is closed with ``other``; a layer file may
 # name a value it does not hold (a newer catalogue's), read and shown as written, never refused.
@@ -85,6 +85,18 @@ class Layer:
     source: str = ""
     # edge -> the rules on its props as written ({required, values, required_if}: schema.EdgeProps), one of its edges
     edge_props: dict[str, dict] = field(default_factory=dict)
+    # node type -> the layer version it joined at, for a type that joined after version 1 (its file's ``since:``)
+    since: dict[str, int] = field(default_factory=dict)
+
+    def types_at(self, version: int) -> list[str]:
+        """Its node types at ``version``: those that joined at that version or before, in its order."""
+        return [t for t in self.node_types if self.since.get(t, 1) <= version]
+
+    def version_held(self, types) -> int | None:
+        """The highest version of the layer whose node types are all in ``types`` (a store's entry of ``layers:``),
+        None when not even version 1's are: a store's layer at an older version is the layer, at that version."""
+        held = set(types)
+        return max((v for v in range(1, self.version + 1) if set(self.types_at(v)) <= held), default=None)
 
     def lifecycle(self) -> dict:
         return self.data.get("lifecycle") or {}
@@ -192,6 +204,23 @@ def _per_type(raw, types, key: str, where: str, allowed=None) -> dict[str, tuple
     return out
 
 
+def _since(raw, types, version: int, where: str) -> dict[str, int]:
+    """``since``: {one of its types: the version it joined at, 1 to the layer's version}; a type it does not name
+    joined at version 1, and one type at least did."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise LayerError(f"{where}: since: a mapping of its types to the version each joined at")
+    for t, v in raw.items():
+        if t not in types:
+            raise LayerError(f"{where}: since: {t!r} is not one of its types")
+        if not _whole(v) or v > version:
+            raise LayerError(f"{where}: since[{t}]: a whole number from 1 to its version ({version})")
+    if all(raw.get(t, 1) > 1 for t in types):
+        raise LayerError(f"{where}: since: no type at version 1: a layer holds one from its first version")
+    return {t: v for t, v in raw.items() if v > 1}
+
+
 def parse_layer(data, source: str = "") -> Layer:
     """A layer from a layer file's data, checked."""
     name = _head(data, source)
@@ -209,7 +238,7 @@ def parse_layer(data, source: str = "") -> Layer:
                  _per_type(data.get("status_by_type"), types, "status_by_type", where, statuses),
                  _strs(data.get("levels"), f"{where}: levels"),
                  _per_type(data.get("required_props"), types, "required_props", where), data, source,
-                 dict(edge_props))
+                 dict(edge_props), _since(data.get("since"), types, data["version"], where))
 
 
 def load_layer_file(path: str | Path) -> Layer:
@@ -432,15 +461,21 @@ def header_for(layers: list[Layer]) -> str:
 
 def store_layers(data: dict) -> dict:
     """What a schema's data holds of the catalogue: ``recorded`` (its ``templates:``), ``present`` (the catalogue's
-    layers whose name and types it has, or recorded), ``exact`` (those whose types are the catalogue's, no more),
-    ``other`` (its layers that are not the catalogue's)."""
+    layers whose name and types it has, or recorded), ``exact`` (those whose types are those of the version they hold,
+    no more), ``other`` (its layers that are not the catalogue's). A layer whose types are those of an older version of the
+    catalogue's (a type joined it later: its ``since:``) is present at that version, never a stranger of that name;
+    ``versions``: each present layer's version, the one recorded, else the highest whose types it holds (None: recorded
+    without a version)."""
     cat = catalogue()
     layers = {n: set(ts or []) for n, ts in (data.get("layers") or {}).items()}
     recorded = _recorded(data)
-    present = [n for n in layers if set(getattr(cat.get(n), "node_types", {None})) <= layers[n]]
-    exact = [n for n in present if set(cat[n].node_types) == layers[n]]
+    held = {n: cat[n].version_held(ts) for n, ts in layers.items() if n in cat}
+    present = [n for n, v in held.items() if v is not None]
+    exact = [n for n in present if set(cat[n].types_at(held[n])) == layers[n]]
     present += [n for n, _ in recorded if n in cat and n not in present]
-    return {"recorded": recorded, "present": present, "exact": exact, "other": [n for n in layers if n not in cat]}
+    said = {n: v for n, v in recorded if n in cat and _whole(v)}
+    return {"recorded": recorded, "present": present, "exact": exact,
+            "versions": {n: said.get(n, held.get(n)) for n in present}, "other": [n for n in layers if n not in cat]}
 
 
 def _recorded(data: dict) -> list[tuple[str, int]]:
@@ -634,6 +669,23 @@ def _clashes(data: dict, new: list[Layer]) -> list[str]:
     return out
 
 
+def _older_ends(data: dict, have: dict, new: list[Layer]) -> list[str]:
+    """A layer to add whose edges name a type the store lacks, one a later version of a layer it holds brings (a
+    store's layer at an older version is present, its later types are not): refused, upgrade that layer first."""
+    known = set(data.get("node_types") or []) | {t for la in new for t in la.node_types}
+    owner = {t: la for la in catalogue().values() for t in la.node_types}
+    out = []
+    for la in new:
+        named = {t for pairs in la.edges.values() for p in pairs for end in (p["from"], p["to"]) if end != ANY
+                 for t in end}
+        for t in sorted(named - known):
+            if t in owner and owner[t].name in have["present"]:
+                of = owner[t]
+                out.append(f"layer {la.name}: its edges name {t}, of layer {of.name} since v{of.since.get(t, 1)}, "
+                           f"which the store's {of.name} lacks: research_graph layers upgrade {of.name} first")
+    return out
+
+
 def _edge_split(data: dict, new: list[Layer]) -> tuple[set[str], list[str]]:
     """The edge types whose endpoints the layers declare (new to the store, or checked there already), and those left
     unchecked (in the store without endpoints)."""
@@ -661,7 +713,8 @@ def _wanted(data: dict, have: dict, new: list[Layer]) -> tuple[dict, list[str]]:
     endpoints or prop rules: a layer never starts checking old edges). An edge type the store checks already gets the
     new pairs: more pairs only allow more, so no edge that passed is refused."""
     (ends_for, left), (props_for, left_props) = _edge_split(data, new), _props_split(data, new)
-    base = data if "templates" in data else {**data, "templates": [catalogue()[n].ref() for n in have["exact"]]}
+    base = data if "templates" in data else \
+        {**data, "templates": [{"layer": n, "version": have["versions"][n]} for n in have["exact"]]}
     return merged(base, new, ends_for, props_for), _left_lines(left, left_props)
 
 
@@ -691,7 +744,7 @@ def _to_add(data: dict, have: dict, names, extra) -> tuple[list[Layer], list[str
     return ([la for la in wanted if la.name not in present | own],
             [f"layer {n}: already in the store" for n in names if n in present],
             [f"layer {la.name}: the store has a layer of that name without the catalogue's types "
-             f"({', '.join(la.node_types)}): rename the store's layer first" for la in wanted
+             f"({', '.join(la.types_at(1))} from its version 1): rename the store's layer first" for la in wanted
              if la.name in own - present])
 
 
@@ -708,7 +761,7 @@ def add_plan(store: str | Path, names, extra: dict[str, Layer] | None = None, fo
     data = yamlio.loads(before) or {}
     have = store_layers(data)
     new, plan.lines, plan.problems = _to_add(data, have, names, extra)
-    plan.problems += _clashes(data, new)
+    plan.problems += _clashes(data, new) + _older_ends(data, have, new)
     if not new or plan.problems:
         return plan
     want, left = _wanted(data, have, new)
@@ -761,7 +814,7 @@ def _upgrade_one(data: dict, la: Layer, plan: Plan) -> dict | None:
             all(et in (data.get("edge_types") or []) for et in la.edges):
         plan.lines.append(f"layer {la.name}: up to date (v{la.version})")
         return None
-    return {"types": mine + new_types, "new": new_types, "from": recorded}
+    return {"types": mine + new_types, "new": new_types, "from": recorded, "held": la.version_held(mine)}
 
 
 def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
@@ -816,7 +869,8 @@ def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
     for la, got in todo:
         said = [f"type {t}" for t in got["new"]] + [f"edge {et}" for et in la.edges
                                                      if et not in (data.get("edge_types") or [])]
-        was = f"v{got['from']}" if got["from"] is not None else "(no version recorded)"
+        was = f"v{got['from']}" if got["from"] is not None else \
+            f"v{got['held']} by its types (no version recorded)" if got["held"] else "(no version recorded)"
         plan.lines.append(f"upgrade layer {la.name} {was} -> v{la.version}: {', '.join(said) or 'statuses'}")
     plan.lines += _left_lines(left, left_props)
     plan.problems += _rehearse(store, plan.after, want, foreign)
