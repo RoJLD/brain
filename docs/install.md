@@ -276,6 +276,21 @@ the program itself or a folder holding `claude`): the installer takes the newest
 no `claude` is on the PATH, and its `cli` line names it (`-Claude <path>` names another). Its login, like `gh auth login` and git's credentials, is yours to do on the machine. The hooks run under bash and find
 the engine in `~/.brain/venv/bin/python`.
 
+To say once where a machine's CLI lives, instead of `-Claude` at each run, declare it in `config.json` under the
+machine's name (`$BRAIN_MACHINE`, else its host name, as `brain doctor` prints it):
+
+```json
+"hosts": {"my-server": {"tools": {"claude": {"channel": "desktop-remote", "version": "2.1.345"}}}}
+```
+
+`channel` is where to look, and only there: `path` (the `claude` on the PATH), `desktop` (the desktop app's copy on
+Windows) or `desktop-remote` (the app's copy on a machine it reaches over SSH); `version`, with a desktop channel,
+takes that version's copy (`2.1` the newest 2.1.x); `path` names the file itself (`~/.local/bin/claude`) and wins over
+`channel`. `-Claude` still wins over the entry, and the `cli` line names the entry it read. Nothing where the entry
+points stops the installer with the reason; a value it does not know is a `note` line, and its own lookup runs.
+Engines before 0.11.1 refuse `hosts.<name>.tools` in `brain config --check` (a note outside CI): write it once
+every machine runs 0.11.1 or later.
+
 ### 5. The schedules: the alerts pass on a machine that stays on
 
 `brain schedule install` (the installer's schedule step) installs what the registry's `schedules:` declare for this
