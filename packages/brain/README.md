@@ -58,7 +58,9 @@ What it does, every command reading files and git, never a model:
 
 ## Install
 
-Python 3.10 or later. The command depends on PyYAML and on `research-graph` at the same tag.
+Python 3.10 or later. The command depends on PyYAML and on `research-graph` at the same tag: the graph engine
+(research_graph), whose catalogue's layers serve five specialities (development, decisions, operations, research,
+knowledge; the repo's root README, « Graph templates: layers »).
 
 ```bash
 pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.11.0#subdirectory=packages/brain"
@@ -945,9 +947,10 @@ brain graph import ADAPTER [--from DIR] [--out DIR] [--dry-run] [--json]
 brain graph split [--write] [--json]           # the work nodes to their own files, nodes/<id>.yaml, and their
                                                # edges to edges/<id>.yaml (docs/formats.md, « A node's own
                                                # files »): a plan, then --write; the writers follow
-brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers (counts, written or
-                                               # generated, last commit), the catalogue's layers it lacks, the code
-                                               # index, docgraph documents, the source files (docs/graphs.md)
+brain graphs [--project P | --all] [--json]    # every graph in one list: each store's layers grouped by speciality
+                                               # (counts, written or generated, last commit), the catalogue's layers
+                                               # it lacks, the code index, docgraph documents, the source files
+                                               # (docs/graphs.md)
 brain graphs --atlas [--project P | --all] [--json]
                                                # the graph atlas: what each graph is (typology, role, specialities,
                                                # backend, freshness and its reason, writer, readers), the shape of

@@ -196,6 +196,10 @@ def main(argv: list[str] | None = None) -> int:
     lys = sub.add_parser("layers", help="Graph templates as layers: the catalogue, the store's layers, a composed "
                                         "schema, adding a layer (a plan, then --write).")
     lys.add_argument("--json", action="store_true")
+    lys.add_argument("--by-speciality", action="store_true",
+                     help="The catalogue grouped by the speciality each layer serves (development, decisions, "
+                          "operations, research, knowledge; a word outside them as written, then the unsaid); "
+                          "--json adds by_speciality.")
     lsub = lys.add_subparsers(dest="lcmd")
     lshow = lsub.add_parser("show", help="One layer: its types, edges and endpoints, mode, commands, examples.")
     lshow.add_argument("name")
@@ -475,13 +479,20 @@ def _layers_list(args, have) -> int:
     rows = [{"layer": la.name, "version": la.version, "mode": la.mode, "requires": list(la.requires),
              "types": list(la.node_types), "title": la.title, **la.atlas(),
              **({"in_store": la.name in have["present"]} if have else {})} for la in layers.catalogue().values()]
+    groups = layers.speciality_groups((r["speciality"], r) for r in rows) if args.by_speciality else None
     if args.json:
-        _print_json({"layers": rows, "store": have})
+        extra = {"by_speciality": [{"speciality": spec, "layers": [r["layer"] for r in group]}
+                                   for spec, group in groups]} if groups is not None else {}
+        _print_json({"layers": rows, "store": have, **extra})
         return 0
-    for r in rows:
-        mark = "" if have is None else ("* " if r["in_store"] else "  ")
-        req = f" (requires {', '.join(r['requires'])})" if r["requires"] else ""
-        print(f"{mark}{r['layer']:<11} v{r['version']} {r['mode']:<9} {', '.join(r['types'])}{req}")
+    pad = "  " if groups is not None else ""
+    for spec, group in groups if groups is not None else [(None, rows)]:
+        if groups is not None:
+            print(spec or "(no speciality)")
+        for r in group:
+            mark = "" if have is None else ("* " if r["in_store"] else "  ")
+            req = f" (requires {', '.join(r['requires'])})" if r["requires"] else ""
+            print(f"{pad}{mark}{r['layer']:<11} v{r['version']} {r['mode']:<9} {', '.join(r['types'])}{req}")
     if have is not None:
         print(f"* in {args.store}" + (f"; its own layers: {', '.join(have['other'])}" if have["other"] else ""))
     return 0

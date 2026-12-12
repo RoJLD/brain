@@ -1,5 +1,6 @@
 {
  "layers": [
+  "--by-speciality",
   "--json"
  ],
  "layers add": [
