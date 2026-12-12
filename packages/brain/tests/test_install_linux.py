@@ -108,7 +108,10 @@ def test_the_installer_looks_for_the_remote_cli_after_the_path_and_the_desktop_a
              text.index("throw 'Claude Code CLI not found"),
              text.index('"cli      $Claude$cli_from"')]                         # the output names the CLI it took
     assert steps == sorted(steps)
-    for step in steps[1:4]:                                              # each only when nothing found it before
+    # each only when nothing found it before; config.json's entry only when -Claude is not passed (no earlier
+    # assignment of $Claude: the parameter alone holds it there)
+    assert "$Claude =" not in text[text.index("$claude_steps = "):steps[0]]
+    for step in steps[0:4]:
         guarded = text[:step].rstrip().splitlines()[-2:]
         assert guarded[-1].strip() == "if (-not $Claude) {" or guarded[0].strip() == "if (-not $Claude) {", guarded
     assert "~/.claude/remote/ccd-cli/" in text.split("#>")[0]           # the script's help says where it looks
