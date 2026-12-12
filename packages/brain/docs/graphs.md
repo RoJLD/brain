@@ -42,6 +42,12 @@ cannot serve is shown on its row and never stops the list. `--project` and `--al
   changes (`uncommitted`); `null` when the store is not in a git checkout.
 - **Entries.** `query`: the catalogue's commands for the layer; `impact`: `research_graph impact <id>`, and `brain
   impact --diff` for the code layer; `read_by`: the engine's commands and cockpit panels that read it now.
+- **Speciality.** `speciality` is what the catalogue's layer file says the layer serves (GA-3): development,
+  decisions, operations, research or knowledge, a word outside them as written (a newer catalogue's: shown, never
+  refused), `null` for a layer of the store's own or no layer. The text groups a store's layers under one heading
+  per speciality, in that order, then the words outside it (sorted), then `(no speciality)`; the planned layers'
+  line groups them the same way (`development: code, delivery; operations: fleet`).
+  `research_graph layers --by-speciality` lists the whole catalogue so.
 - **Planned.** The catalogue's layers the store does not hold (no node, no `templates:` entry, no `layers:` key),
   each with the command that adds it (`research_graph --store <the store's full path> layers add NAME`, a plan
   first). An overlay, another repo's store, gets none.
@@ -51,16 +57,18 @@ cannot serve is shown on its row and never stops the list. `--project` and `--al
 ## The `--json` keys (v 1)
 
 A public contract: keys are only added, never renamed or removed; a change of a key's meaning is `v` 2. A reader keeps
-a key it does not know, and shows a layer, kind, mode, backend or state it does not know as it is.
+a key it does not know, and shows a layer, kind, mode, speciality, backend or state it does not know as it is. A
+layer's and a planned layer's `speciality` were added in 0.11.1 (wi-brain-graph-specialities); an older engine's
+document has none: read it as `null`.
 
 ```text
 {v, scope: project|all, projects: [
   {name, title, root, access: write|read, found,
    stores: [{path, kind: intention, read_only, error, nodes, edges,
-             layers: [{name, catalogue, version, catalogue_version, title, mode: written|generated|mixed, generator,
-                       files, types: {type: n}, nodes, edges: {type: n}, edge_count,
-                       freshness: {commit, day, uncommitted} | null, query, impact, read_by}],
-             planned: [{name, catalogue_version, title, add}]}],
+             layers: [{name, catalogue, version, catalogue_version, title, speciality | null,
+                       mode: written|generated|mixed, generator, files, types: {type: n}, nodes, edges: {type: n},
+                       edge_count, freshness: {commit, day, uncommitted} | null, query, impact, read_by}],
+             planned: [{name, catalogue_version, title, speciality | null, add}]}],
    code_index: [{repo, backend, kind: federated, state, why, query, impact, read_by}],
    docgraph: [{name, path, kind: federated, read_only, ok, error, ref, nodes, edges, read_by}],
    sources: [{name, kind: files|inline, paths, exists, files, freshness, read_by}]}]}

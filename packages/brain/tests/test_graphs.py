@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from brain import cbm, cli, codeindex, docgraph, graphs
+from research_graph import layers as rg_layers
 
 from conftest import run_git
 
@@ -280,12 +281,12 @@ def test_the_json_keys_are_the_contract(two, capsys):
     assert set(p) == {"name", "title", "root", "access", "found", "stores", "code_index", "docgraph", "sources"}
     s = p["stores"][0]
     assert set(s) == {"path", "kind", "read_only", "error", "nodes", "edges", "layers", "planned"}
-    assert set(s["layers"][0]) == {"name", "catalogue", "version", "catalogue_version", "title", "mode",
+    assert set(s["layers"][0]) == {"name", "catalogue", "version", "catalogue_version", "title", "speciality", "mode",
                                    "generator", "files", "types", "nodes", "edges", "edge_count", "freshness",
                                    "query", "impact", "read_by"}
     assert set(s["layers"][0]["freshness"]) == {"commit", "day", "uncommitted"}
     assert set(p["sources"][0]) == {"name", "kind", "paths", "exists", "files", "freshness", "read_by"}
-    assert set(s["planned"][0]) == {"name", "catalogue_version", "title", "add"}
+    assert set(s["planned"][0]) == {"name", "catalogue_version", "title", "speciality", "add"}
 
 
 def test_the_text_and_the_flags(two, capsys):
@@ -293,8 +294,8 @@ def test_the_text_and_the_flags(two, capsys):
     assert cli.main(["--project", "lab", "graphs"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("lab: The lab\n  store notes/graph: 5 node(s), 3 edge(s)\n")
-    assert "    work (catalogue v1, not recorded): written; Milestone 1, WorkItem 2; 1 edge(s); " in out
-    assert "    (no layer) (the store's own): written; Gadget 1; 1 edge(s); " in out
+    assert "    development\n      work (catalogue v1, not recorded): written; Milestone 1, WorkItem 2; 1 edge(s); " in out
+    assert "    (no speciality)\n      (no layer) (the store's own): written; Gadget 1; 1 edge(s); " in out
     assert "  source decisions: notes/decisions.md (1 file(s), " in out
     with pytest.raises(SystemExit, match="--project or --all"):
         cli.main(["--project", "lab", "graphs", "--all"])
@@ -314,3 +315,31 @@ def test_it_writes_nothing(two, capsys):
     before = run_git(lab, "status", "--porcelain", "--untracked-files=all")
     assert cli.main(["--root", str(lab), "graphs", "--all"]) == 0
     assert run_git(lab, "status", "--porcelain", "--untracked-files=all") == before
+
+
+# --- wi-brain-graph-specialities: a store's layers grouped by speciality ------------------------------------------
+
+def test_each_layer_and_planned_layer_carries_its_speciality(two, capsys):
+    s = _json(capsys, ["--project", "lab", "graphs", "--json"])["projects"][0]["stores"][0]
+    said = {la["name"]: la["speciality"] for la in s["layers"]}
+    assert said == {"work": "development", "decisions": "decisions", None: None}   # the store's own: none
+    planned = {p["name"]: p["speciality"] for p in s["planned"]}
+    assert planned["research"] == "research" and planned["fleet"] == "operations" and planned["tech"] == "knowledge"
+
+
+def test_an_unknown_speciality_is_shown_as_written_after_the_known_ones():
+    newer = rg_layers.parse_layer({"name": "trucks", "version": 1, "title": "Trucks", "mode": "written",
+                                   "node_types": {"Truck": "a truck"}, "statuses": ["active"],
+                                   "speciality": "logistics"})
+    assert graphs._speciality(newer) == "logistics" and graphs._speciality(None) is None
+    row = {"version": 1, "catalogue": True, "catalogue_version": 1, "types": {}, "mode": "written", "generator": "",
+           "edge_count": 0, "freshness": None}
+    store = {"path": "g", "read_only": False, "error": "", "nodes": 0, "edges": 0, "layers": [
+        {**row, "name": "trucks", "speciality": "logistics"}, {**row, "name": "work", "speciality": "development"},
+        {**row, "name": None, "catalogue": False, "version": None, "speciality": None}],
+        "planned": [{"name": "fleet", "speciality": "operations", "add": "research_graph --store g layers add fleet"},
+                    {"name": "vans", "speciality": "logistics", "add": "research_graph --store g layers add vans"}]}
+    heads = [line.strip() for line in graphs._store_lines(store) if line.startswith("    ") and line[4] != " "]
+    assert heads[:3] == ["development", "logistics", "(no speciality)"]
+    assert heads[3] == ("in the catalogue, not in this store: operations: fleet; logistics: vans "
+                        "(research_graph --store g layers add NAME)")

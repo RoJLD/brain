@@ -101,7 +101,9 @@
     ~/.claude is $env:CLAUDE_CONFIG_DIR when set. The Claude steps need the Claude Code CLI (on PATH, in the Claude
     desktop app's data folder, on a machine the app reaches over SSH its own copy under ~/.claude/remote/ccd-cli/
     <version> or <version>-<build id> (the newest this user can run; the cli line names the one taken), or given
-    with -Claude) and git access to the personal brain's private repository
+    with -Claude, or declared for this machine in config.json hosts.<name>.tools.claude: channel path, desktop or
+    desktop-remote (looked for there only; version picks a desktop copy), or path, the file itself; <name> is
+    $env:BRAIN_MACHINE, else the host name, as brain names it) and git access to the personal brain's private repository
     without a prompt: gh auth login then gh auth setup-git, a credential Git Credential Manager already stores, or an
     SSH key loaded in ssh-agent.
 
@@ -324,7 +326,13 @@ function Get-LockGroups([string]$spec, [string]$dir) {
 }
 # --- end of the dependency lock ---
 
-function Find-RemoteClaude([string[]]$dirs) {
+function Test-VersionOf([string]$name, [string]$want) {
+    # $name (2.1.345, v2.1.345, 2.1.345-0cb6427fc088) is a version $want names: x, x.y or x.y.z, a prefix on a dot
+    # boundary (2.1 names 2.1.345, not 2.10); no $want names every one.
+    -not $want -or $name -match ('^v?' + [regex]::Escape($want) + '(?:[.-]|$)')
+}
+
+function Find-RemoteClaude([string[]]$dirs, [string]$version) {
     # The Claude desktop app's remote mode (a session it opens over SSH) puts its own CLI on that machine under
     # ~/.claude/remote/ccd-cli/<version>, off the PATH (wi-brain-install-linux-defects, seen on Linux on 2026-12-08):
     # <version> is the program itself or a folder holding claude, its name the version alone (2.1.30) or followed by
@@ -337,6 +345,7 @@ function Find-RemoteClaude([string[]]$dirs) {
             # each part 9 digits at most: [int] holds it (a longer number is no version here, skipped like the rest)
             if ($item.Name -notmatch '^v?(\d{1,9})(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:\.(\d{1,9}))?(?:-[0-9a-f]{6,64})?$') { continue }
             $key = [version]::new([int]$Matches[1], [int]("0$($Matches[2])"), [int]("0$($Matches[3])"), [int]("0$($Matches[4])"))
+            if (-not (Test-VersionOf $item.Name $version)) { continue }   # the version config.json declares
             $path = if (-not $item.PSIsContainer) { $item.FullName } else {
                 @('claude', 'claude.exe') | ForEach-Object { Join-Path $item.FullName $_ } |
                     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
@@ -351,6 +360,84 @@ function Find-RemoteClaude([string[]]$dirs) {
         }
     }
     @($found | Sort-Object key, time -Descending | Select-Object -First 1 -ExpandProperty path)
+}
+
+function Find-DesktopClaude([string]$data, [string]$version) {
+    # The Claude desktop app keeps its own copy of the CLI under $data\Claude-Data\<id>\claude-code\<version>\<build>\
+    # ($data: LOCALAPPDATA): the newest version, or the newest of $version.
+    if (-not $data) { return @() }
+    @(Get-ChildItem (Join-Path $data 'Claude-Data\*\claude-code\*\*\claude.exe') -ErrorAction SilentlyContinue |
+        Where-Object { ($_.Directory.Parent.Name -as [version]) -and (Test-VersionOf $_.Directory.Parent.Name $version) } |
+        Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName)
+}
+
+function Get-MachineName {
+    # This machine's name for the brain, as brain.machine.name gives it: $env:BRAIN_MACHINE, else the host name;
+    # lowercase, [a-z0-9-], 40 characters at most.
+    $raw = if ($env:BRAIN_MACHINE) { $env:BRAIN_MACHINE } else { [System.Net.Dns]::GetHostName() }
+    $name = ("$raw".ToLowerInvariant() -replace '[^a-z0-9-]+', '-').Trim('-')
+    if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
+    if ($name) { $name } else { 'machine' }
+}
+
+function Get-DeclaredClaude($config, [string]$machine) {
+    # config.json hosts.<machine>.tools.claude (wi-brain-machine-tools-claude): where this machine's Claude Code CLI
+    # lives. $null when nothing is declared; else where, channel, path, version, and notes: what is not read. The
+    # installer never stops on a value it does not know (a later engine's channel, a wrong type): a note, then its own
+    # lookup; brain config --check refuses it.
+    $obj = [System.Management.Automation.PSCustomObject]   # a JSON object (-is [pscustomobject] takes any wrapped value)
+    $where = "config.json hosts.$machine.tools"
+    $h = if ($config -is $obj) { $config.PSObject.Properties['hosts'] } else { $null }
+    $entry = if ($h -and $h.Value -is $obj) { $h.Value.PSObject.Properties[$machine] } else { $null }
+    $tools = if ($entry -and $entry.Value -is $obj) { $entry.Value.PSObject.Properties['tools'] } else { $null }
+    if (-not $tools) { return $null }
+    $spec = [pscustomobject]@{ where = "$where.claude"; channel = $null; path = $null; version = $null; notes = @() }
+    if ($tools.Value -isnot $obj) { $spec.notes += "$where is no object: not read"; return $spec }
+    $c = $tools.Value.PSObject.Properties['claude']
+    if (-not $c) { return $null }
+    if ($c.Value -isnot $obj) { $spec.notes += "$($spec.where) is no object: not read"; return $spec }
+    foreach ($p in $c.Value.PSObject.Properties) {
+        $v = $p.Value
+        switch ($p.Name) {
+            'path' {
+                if ($v -is [string] -and $v -match '^(~([/\\].*)?|/.*|[A-Za-z]:[/\\].*)$') { $spec.path = $v }
+                else { $spec.notes += "$($spec.where).path is not an absolute path or ~: not read" }
+            }
+            'channel' {
+                if ($v -is [string] -and $v -in 'path', 'desktop', 'desktop-remote') { $spec.channel = $v }
+                else { $spec.notes += "$($spec.where).channel '$v' is none this installer knows (path, desktop, desktop-remote): not read" }
+            }
+            'version' {
+                if ($v -is [string] -and $v -match '^\d+(\.\d+){0,3}$') { $spec.version = $v }
+                else { $spec.notes += "$($spec.where).version '$v' is not x, x.y or x.y.z: not read" }
+            }
+            default { $spec.notes += "$($spec.where).$($p.Name) is no key this installer knows: not read" }
+        }
+    }
+    if ($spec.version -and ($spec.path -or $spec.channel -notin 'desktop', 'desktop-remote')) {
+        $spec.notes += "$($spec.where).version is read only with channel desktop or desktop-remote and no path: ignored"
+        $spec.version = $null
+    }
+    if ($spec.path -and $spec.channel) { $spec.notes += "$($spec.where).path wins over its channel" }
+    $spec
+}
+
+function Resolve-DeclaredClaude($spec, [string[]]$dirs) {
+    # The CLI the entry points to; $null when it points nowhere (only notes: the installer's own lookup runs); a throw
+    # when nothing is where it points (the owner's declaration is wrong, or the CLI not there yet).
+    if ($spec.path) {
+        $file = $spec.path
+        if ($file -match '^~(?=$|[/\\])') { $file = $HOME + $file.Substring(1) }
+        if (Test-Path -LiteralPath $file -PathType Leaf) { return $file }
+        throw "$($spec.where).path: no file at $file (fix it, or pass -Claude <path to claude>)"
+    }
+    if (-not $spec.channel) { return $null }
+    $found = if ($spec.channel -eq 'path') { (Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+        elseif ($spec.channel -eq 'desktop') { Find-DesktopClaude $env:LOCALAPPDATA $spec.version | Select-Object -First 1 }
+        else { Find-RemoteClaude $dirs $spec.version | Select-Object -First 1 }
+    if ($found) { return $found }
+    $of = if ($spec.version) { " of version $($spec.version)" } else { '' }
+    throw "$($spec.where): no Claude Code CLI$of in channel $($spec.channel) (fix the entry, or pass -Claude <path to claude>)"
 }
 
 # The Claude steps: only for a personal brain whose config.json names its marketplace and rules.
@@ -370,20 +457,29 @@ if ($claude_steps) {
     if ($size -gt $rules_cap) { throw "$rules is $size characters, over the $rules_cap a hook can inject" }
     "rules    $rules ($size characters, cap $rules_cap)"
 
+    $cli_from = ''
+    if (-not $Claude) {
+        # What config.json declares for this machine (hosts.<name>.tools.claude) comes before the installer's lookup.
+        $declared = Get-DeclaredClaude $config (Get-MachineName)
+        if ($declared) {
+            foreach ($n in $declared.notes) { "note     $n" }
+            $Claude = Resolve-DeclaredClaude $declared @($home_claude, (Join-Path $HOME '.claude'))
+            if ($Claude) { $cli_from = " ($($declared.where))" }
+        }
+    }
     if (-not $Claude) {
         $Claude = (Get-Command claude -ErrorAction SilentlyContinue).Source
     }
-    if (-not $Claude -and $env:LOCALAPPDATA) {
+    if (-not $Claude) {
         # The Claude desktop app keeps its own copy of the CLI under claude-code\<version>\<build>\: take the newest.
-        $Claude = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Claude-Data\*\claude-code\*\*\claude.exe') -ErrorAction SilentlyContinue |
-            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+        $Claude = Find-DesktopClaude $env:LOCALAPPDATA | Select-Object -First 1
     }
     if (-not $Claude) {
         # On a machine the desktop app reaches over SSH, its own CLI under ~/.claude/remote/ccd-cli/<version>.
         $Claude = Find-RemoteClaude @($home_claude, (Join-Path $HOME '.claude')) | Select-Object -First 1
     }
     if (-not $Claude) { throw 'Claude Code CLI not found: install it, or pass -Claude <path to claude>' }
-    "cli      $Claude"
+    "cli      $Claude$cli_from"
 }
 
 # The CLI writes progress to stderr: Windows PowerShell must not turn it into terminating errors, the exit code decides.

@@ -65,3 +65,54 @@ def test_layers_shows_the_keys(capsys):
     assert rows["docs_tests"]["typology"] == "link-graph"
     assert main(["layers", "show", "settings"]) == 0
     assert "atlas: typology property-multigraph, role generated, speciality decisions" in capsys.readouterr().out
+
+
+# --- wi-brain-graph-specialities: the catalogue grouped by speciality --------------------------------------------
+
+def test_speciality_groups_put_ga_3_s_order_first_then_an_unknown_word_then_the_unsaid():
+    pairs = [(None, "own"), ("knowledge", "tech"), ("logistics", "trucks"), ("development", "work"),
+             ("", "blank"), ("aviation", "planes"), ("development", "code")]
+    assert layers.speciality_groups(pairs) == [
+        ("development", ["work", "code"]),          # the items keep their given order inside a group
+        ("knowledge", ["tech"]),
+        ("aviation", ["planes"]), ("logistics", ["trucks"]),   # a newer catalogue's word: shown, sorted, never refused
+        (None, ["own", "blank"]),                   # no speciality (an empty word counts as none)
+    ]
+    assert layers.speciality_groups([]) == []
+
+
+def test_layers_by_speciality_prints_each_group_and_its_layers(capsys):
+    assert main(["layers", "--by-speciality"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    heads = [line for line in out if not line.startswith(" ")]
+    assert heads == ["development", "decisions", "operations", "research", "knowledge"]
+    group, got = None, {}
+    for line in out:
+        if line.startswith("  "):
+            got.setdefault(group, set()).add(line.split()[0])
+        else:
+            group = line
+    assert got == SPECIALITIES
+
+
+def test_layers_by_speciality_json_adds_by_speciality_and_keeps_the_rows(capsys):
+    assert main(["layers", "--json"]) == 0
+    plain = json.loads(capsys.readouterr().out)
+    assert "by_speciality" not in plain                      # the plain document is unchanged
+    assert main(["layers", "--by-speciality", "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["layers"] == plain["layers"] and doc["store"] is None
+    assert [g["speciality"] for g in doc["by_speciality"]] == ["development", "decisions", "operations", "research",
+                                                               "knowledge"]
+    assert {g["speciality"]: set(g["layers"]) for g in doc["by_speciality"]} == SPECIALITIES
+
+
+def test_layers_by_speciality_marks_the_stores_layers(tmp_path, capsys):
+    store = tmp_path / "graph"
+    assert main(["--store", str(store), "--repo-root", str(tmp_path), "init", "--owner", "Someone", "--layers",
+                 "work"]) == 0
+    capsys.readouterr()
+    assert main(["--store", str(store), "layers", "--by-speciality"]) == 0
+    out = capsys.readouterr().out
+    assert "development\n" in out and "\n  * work " in out and "\n    code " in out
+    assert out.rstrip().splitlines()[-1].startswith(f"* in {store}")

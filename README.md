@@ -6,10 +6,13 @@ repo of their own; this repo holds only code, templates and examples.
 
 It holds two distributions, released together under one tag series (`vX.Y.Z` is both at version X.Y.Z):
 
-- **`research-graph`** (module `research_graph`, at the repo's root): a typed, layered knowledge graph kept as YAML in
-  a git repo, with a loader that validates it, `sync` that derives nodes from the repo (decision logs, experiments),
-  queries over the work layer (backlog, milestones, decisions waiting for the owner), its history from git, and
-  generated markdown views (a kanban board and a roadmap). A research platform runs it, pinned by tag.
+- **`research-graph`** (module `research_graph`, at the repo's root), the graph engine: a typed, layered knowledge
+  graph kept as YAML in a git repo, with a loader that validates it, `sync` that derives nodes from the repo (decision
+  logs, experiments), queries over the work layer (backlog, milestones, decisions waiting for the owner), its history
+  from git, and generated markdown views (a kanban board and a roadmap). Born as a research graph, it now serves five
+  specialities, each a group of the catalogue's layers: development, decisions, operations, research and knowledge
+  (« Graph templates: layers »). Its package and command keep the name `research_graph`, a public contract; these docs
+  call it the graph engine (research_graph). A research platform runs it, pinned by tag.
 - **`brain`** (`packages/brain`): the `brain` command, one command for a personal brain at zero token: records (DDR,
   SR, AR), backlog, decisions waiting on the owner, journal, ADRs, generated views, `brain init` for a new brain, and
   the Claude Code hooks and guards it renders into its owner's own plugin. It depends on `research-graph` at the same
@@ -92,7 +95,9 @@ with its `generator`, `projected`), `node_types` (each with a line that says wha
 (`typology`, `role` and `speciality`, each optional and one word: `research_graph.layers.TYPOLOGIES`, `ROLES` and
 `SPECIALITIES` hold the vocabularies, each closed with `other`; a word outside them is read as written, never refused;
 the specialities group the layers by what they serve: development, decisions, operations, research, knowledge;
-`brain graphs --atlas` reads them) and `examples`: fictitious nodes and edges, ids
+`research_graph layers --by-speciality` lists the catalogue by them, in that order, then a word outside them as
+written, then the layers that say none; `brain graphs` groups a store's layers by them and `brain graphs --atlas`
+reads them) and `examples`: fictitious nodes and edges, ids
 `example-*` (or a fictitious repo `example` where the engine fixes an id's shape: `repo-example`, `code:example:...`).
 The `lifecycle` ids (`software`, `api-cli`, `research`, ...; `explore`, `build`, `launch`, `deliver`; `*` for any)
 follow the typology catalog of the `brain` command (`brain typologies`, `packages/brain/docs/typologies.md`), shared
@@ -103,6 +108,7 @@ layers open to any typology at any stage.
 
 ```bash
 research_graph layers                                   # the catalogue; * marks the --store's layers
+research_graph layers --by-speciality                   # the catalogue grouped by speciality (--json adds by_speciality)
 research_graph layers show research                     # one layer: types, edges and endpoints, commands, checks
 research_graph layers compose records research --owner "Your name"   # the schema.yaml they make
 research_graph --store notes/graph layers upgrade decisions          # a layer moved to the catalogue's version: a plan

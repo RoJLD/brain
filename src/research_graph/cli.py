@@ -196,6 +196,10 @@ def main(argv: list[str] | None = None) -> int:
     lys = sub.add_parser("layers", help="Graph templates as layers: the catalogue, the store's layers, a composed "
                                         "schema, adding a layer (a plan, then --write).")
     lys.add_argument("--json", action="store_true")
+    lys.add_argument("--by-speciality", action="store_true",
+                     help="The catalogue grouped by the speciality each layer serves (development, decisions, "
+                          "operations, research, knowledge; a word outside them as written, then the unsaid); "
+                          "--json adds by_speciality.")
     lsub = lys.add_subparsers(dest="lcmd")
     lshow = lsub.add_parser("show", help="One layer: its types, edges and endpoints, mode, commands, examples.")
     lshow.add_argument("name")
@@ -471,17 +475,35 @@ def _layers(args) -> int:
         return 2
 
 
-def _layers_list(args, have) -> int:
-    rows = [{"layer": la.name, "version": la.version, "mode": la.mode, "requires": list(la.requires),
+def _layer_row(r: dict, have) -> str:
+    """One catalogue layer's line of ``layers``: ``*`` when --store holds it, its version, mode, types, requires."""
+    mark = "" if have is None else ("* " if r["in_store"] else "  ")
+    req = f" (requires {', '.join(r['requires'])})" if r["requires"] else ""
+    return f"{mark}{r['layer']:<11} v{r['version']} {r['mode']:<9} {', '.join(r['types'])}{req}"
+
+
+def _catalogue_rows(have) -> list[dict]:
+    """``layers``' rows: each catalogue layer, what it says of itself for the atlas, and whether --store holds it."""
+    return [{"layer": la.name, "version": la.version, "mode": la.mode, "requires": list(la.requires),
              "types": list(la.node_types), "title": la.title, **la.atlas(),
              **({"in_store": la.name in have["present"]} if have else {})} for la in layers.catalogue().values()]
+
+
+def _by_speciality(groups) -> dict:
+    """``layers --by-speciality --json``'s additive key: ``by_speciality``, a list of ``{speciality, layers}``."""
+    return {"by_speciality": [{"speciality": spec, "layers": [r["layer"] for r in group]} for spec, group in groups]}
+
+
+def _layers_list(args, have) -> int:
+    rows = _catalogue_rows(have)
+    groups = layers.speciality_groups((r["speciality"], r) for r in rows) if args.by_speciality else None
     if args.json:
-        _print_json({"layers": rows, "store": have})
+        _print_json({"layers": rows, "store": have, **(_by_speciality(groups) if groups is not None else {})})
         return 0
-    for r in rows:
-        mark = "" if have is None else ("* " if r["in_store"] else "  ")
-        req = f" (requires {', '.join(r['requires'])})" if r["requires"] else ""
-        print(f"{mark}{r['layer']:<11} v{r['version']} {r['mode']:<9} {', '.join(r['types'])}{req}")
+    if groups is None:
+        print("\n".join(_layer_row(r, have) for r in rows))
+    for spec, group in groups or []:
+        print("\n".join([spec or "(no speciality)"] + ["  " + _layer_row(r, have) for r in group]))
     if have is not None:
         print(f"* in {args.store}" + (f"; its own layers: {', '.join(have['other'])}" if have["other"] else ""))
     return 0

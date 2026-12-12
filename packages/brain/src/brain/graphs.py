@@ -16,7 +16,9 @@ For each project in scope it lists:
   ``null`` when not recorded), the catalogue's version, whether its nodes are written by commands or generated
   (files named ``_generated_*``, by ``brain sync``) or both, the files that hold them, their freshness (the last
   commit of those files and whether any has uncommitted changes), its query and impact entries and what reads it. The
-  catalogue's layers the store does not hold are ``planned``, each with the command that adds it.
+  catalogue's layers the store does not hold are ``planned``, each with the command that adds it. Each layer and
+  each planned one carries the speciality its layer file says it serves (GA-3; ``null`` for a layer of the store's
+  own or no layer), and the text groups a store's layers by it (research_graph.layers.speciality_groups).
 - **code index** (kind ``federated``): each repo the project declares under ``code_index:``, once per backend this
   machine has or that recorded it (GitNexus, codebase-memory-mcp, xerj), with its state against the branch head
   (OK, STALE, NOT INDEXED, ERROR), as ``brain index`` says it, from the records and git alone: no service is called.
@@ -30,10 +32,11 @@ For each project in scope it lists:
 The ``--json`` keys are a public contract (``v`` 1, keys only added; docs/graphs.md): ``v, scope, projects``; each
 project ``name, title, root, access, found, stores, code_index, docgraph, sources``; each store ``path, kind,
 read_only, error, nodes, edges, layers, planned``; each layer ``name, catalogue, version, catalogue_version, title,
-mode, generator, files, types, nodes, edges, edge_count, freshness, query, impact, read_by``; each code index row
-``repo, backend, kind, state, why, query, impact, read_by``; each docgraph row ``name, path, kind, read_only, ok,
-error, ref, nodes, edges``; each source ``name, kind, paths, exists, files, freshness, read_by``. A reader keeps a key
-it does not know and shows a layer, kind, mode or state it does not know as it is.
+speciality, mode, generator, files, types, nodes, edges, edge_count, freshness, query, impact, read_by``; each planned
+layer ``name, catalogue_version, title, speciality, add``; each code index row ``repo, backend, kind, state, why,
+query, impact, read_by``; each docgraph row ``name, path, kind, read_only, ok, error, ref, nodes, edges``; each source
+``name, kind, paths, exists, files, freshness, read_by``. A reader keeps a key it does not know and shows a layer,
+kind, mode, speciality or state it does not know as it is.
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ from . import cbm, codebackends, codeindex, docjoin, neutral, projects, xerj
 
 V = 1
 GENERATED = "_generated_"   # a node or edge file brain sync regenerates
+NO_SPECIALITY = "(no speciality)"   # the text's heading for the layers that say none (a store's own, no layer)
 GIT_TIMEOUT = 30
 WORKERS = 8   # git calls side by side: each costs a process start, most of the list's time
 UNREADABLE = (OSError, ValueError, yaml.YAMLError)   # a YAML file that cannot be read (UnicodeDecodeError: ValueError)
@@ -208,12 +212,19 @@ def _version(value):
     return str(value)
 
 
+def _speciality(la) -> str | None:
+    """The speciality a catalogue layer's file says it serves (GA-3; a word the engine does not know as written), else
+    None: a layer of the store's own, no layer, a layer file that says none."""
+    spec = la.atlas()["speciality"] if la is not None else None
+    return str(spec) if spec else None
+
+
 def _new_layer(name: str | None, cat: dict, recorded: dict) -> dict:
     la = cat.get(name) if name else None
     data = la.data if la else {}
     return {"name": name, "catalogue": la is not None, "version": _version(recorded.get(name)),
             "catalogue_version": la.version if la else None, "title": la.title if la else "",
-            "mode": "", "generator": "", "files": [], "types": Counter(), "nodes": 0, "edges": Counter(),
+            "speciality": _speciality(la), "mode": "", "generator": "", "files": [], "types": Counter(), "nodes": 0, "edges": Counter(),
             "edge_count": 0, "freshness": None, "query": list(data.get("commands") or []),
             "impact": list(STORE_IMPACT + (CODE_IMPACT if name == "code" else ())),
             "read_by": list(READ_BY.get(name or "", ()) + EVERY_LAYER), "_generated": set(),
@@ -346,8 +357,8 @@ def _entries(path: Path, rel: str, tally: _Tally) -> list:
 
 def _planned(la, store: Path) -> dict:
     """A catalogue layer the store lacks, with the command that adds it (the store's full path: it runs anywhere)."""
-    return {"name": la.name, "catalogue_version": la.version, "title": la.title,
-            "add": f"research_graph --store {store.resolve().as_posix()} layers add {la.name}"}
+    return {"name": la.name, "catalogue_version": la.version, "title": la.title, "speciality": _speciality(la),
+            "add":f"research_graph --store {store.resolve().as_posix()} layers add {la.name}"}
 
 
 def _rel(path: Path, base: Path) -> str:
@@ -514,7 +525,7 @@ def _layer_line(la: dict) -> str:
     version = f" v{la['version']}" if la["version"] is not None else (
         f" (catalogue v{la['catalogue_version']}, not recorded)" if la["catalogue"] else " (the store's own)")
     types = ", ".join(f"{t} {n}" for t, n in la["types"].items()) or "no node"
-    return (f"    {name}{version}: {la['mode']}{', by ' + la['generator'] if la['generator'] else ''}; {types}; "
+    return (f"      {name}{version}: {la['mode']}{', by ' + la['generator'] if la['generator'] else ''}; {types}; "
             f"{la['edge_count']} edge(s); {_fresh(la['freshness'])}")
 
 
@@ -522,10 +533,15 @@ def _store_lines(s: dict) -> list[str]:
     ro = ", read only (an overlay)" if s["read_only"] else ""
     out = [f"  store {s['path']}{ro}: {s['nodes']} node(s), {s['edges']} edge(s)"
            + (f"; {_one(s['error'])}" if s["error"] else "")]
-    out += [_layer_line(la) for la in s["layers"]]
+    for spec, group in rg_layers.speciality_groups((la.get("speciality"), la) for la in s["layers"]):
+        out.append(f"    {spec or NO_SPECIALITY}")
+        out += [_layer_line(la) for la in group]
     if s["planned"]:
         add = s["planned"][0]["add"].rsplit(" ", 1)[0] + " NAME"
-        out.append(f"    in the catalogue, not in this store: {', '.join(p['name'] for p in s['planned'])} ({add})")
+        planned = "; ".join(f"{spec or NO_SPECIALITY}: {', '.join(p['name'] for p in group)}"
+                            for spec, group in rg_layers.speciality_groups((p.get("speciality"), p)
+                                                                           for p in s["planned"]))
+        out.append(f"    in the catalogue, not in this store: {planned} ({add})")
     return out
 
 
