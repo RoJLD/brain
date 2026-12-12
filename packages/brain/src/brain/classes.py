@@ -190,6 +190,8 @@ ENGINE_STORES = {
                         "the code index's bundles; codebase-memory-mcp's binary, store and record (cbm/)"),
     "code-index-record": Known("$BRAIN_HOME/code-index.json", "sealed", "truth-local", "the repos indexed, and when"),
     "code-map": Known("$BRAIN_HOME/code-map", "sealed", "derived", "the code maps, one per project"),
+    "atlas": Known("$BRAIN_HOME/atlas", "sealed", "truth-local",
+                   "the graph and lens registries of the read projects, pinned at a commit (brain graphs pin)"),
     "views": Known("$BRAIN_HOME/views", "sealed", "derived",
                    "the renderings as of a point, never in a repo (brain reference --asof: reference/<project>/<point>)"),
     "public-check": Known("$BRAIN_HOME/public-check", "sealed", "derived",

@@ -5,6 +5,14 @@
   "--json",
   "--project"
  ],
+ "graphs pin": [
+  "--from",
+  "--graphs",
+  "--lenses",
+  "--project",
+  "--ref",
+  "<project_name>"
+ ],
  "graphs search": [
   "--all",
   "--confidential",

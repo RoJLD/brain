@@ -233,13 +233,17 @@ def check_add(store: Path, src: str, etype: str, dst: str, props: dict, *, pendi
         if (e["from"], e["to"], e["type"]) == (src, dst, etype):
             raise PremiseError(f"{src} -{etype}-> {dst}: already written in {e['file']} (brain decision premise rm "
                                "first to change it)")
+    said = graph.endpoint_problems(store, [edge], dict.fromkeys(pending, "ADR"))   # the writers' endpoints door
+    if said:
+        raise PremiseError("; ".join(said))
     return edge
 
 
 def add(store: Path, src: str, etype: str, dst: str, props: dict, *, today: str = "", via: str =
         "brain decision premise add", pending=frozenset(), foreign=frozenset()) -> dict:
     edge = check_add(store, src, etype, dst, props, pending=pending, foreign=foreign)
-    graph.append_edges(store, [edge], FILE, f"{today or date.today().isoformat()}: {src} ({via})")
+    graph.append_edges(store, [edge], FILE, f"{today or date.today().isoformat()}: {src} ({via})",
+                       types=dict.fromkeys(pending, "ADR"))
     return edge
 
 
