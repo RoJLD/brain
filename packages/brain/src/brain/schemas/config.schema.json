@@ -564,9 +564,44 @@
         "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "description": "The GitHub repos (OWNER/NAME) whose PRs the night may merge, those the owner's standing merge authorization covers without conditions the night cannot check (a UI checked in a browser, a suite under another shell): a PR of any other repo is held for the morning. Default none: nothing is merged, night.merge on or off."},
         "hold": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "More file globs (fnmatch, on the PR's paths) that hold a PR for the morning as a one-way door, beside the engine's own (a contract lock, a schema, a licence, pyproject.toml, migrations.py)."}
       }
+    },
+    "run_modes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Run modes as settings (brain modes show; brain.runmodes, wi-brain-run-modes-settings): the owner's standing authorizations of each way the Brain runs (auto: the day's coordinators and lots; night: the night queue; objective: a loop toward an objective), read by the engine instead of rule prose. The values copy what the owner's ADRs grant; no key here grants anything by itself. Owner-only (brain config set refuses it).",
+      "properties": {
+        "current": {"enum": ["auto", "night", "objective"], "description": "The mode in force: its quota stop is brain usage quota's, its hand-over threshold brain brief's. Default auto."},
+        "auto": {"$ref": "#/$defs/run_mode"},
+        "night": {"$ref": "#/$defs/run_mode"},
+        "objective": {"$ref": "#/$defs/run_mode"}
+      }
     }
   },
   "$defs": {
+    "run_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A run mode's standing authorizations, every key optional.",
+      "properties": {
+        "description": {"type": "string", "description": "A line on what the mode is for."},
+        "sessions": {"type": "integer", "minimum": 0, "description": "The coordinators' session cap in this mode; never above usage.guard.sessions, the usage guard's hard cap, which it lowers and never raises (brain check). Default usage.guard.sessions."},
+        "quota_stop": {"type": "number", "minimum": 1, "maximum": 100, "description": "The weekly quota's percent from which no new lot starts (default 85, the standing ADR's stop; night: night.quota_stop; when set, it replaces night.quota_stop for the night queue)."},
+        "handover_at": {"type": "number", "minimum": 0.1, "maximum": 0.95, "description": "The share of a session's context budget at which it checkpoints and hands over (default 0.8, the owner's sub-session rule; night: night.restart_at, else 0.6; when set, it replaces night.restart_at for the night queue)."},
+        "merge": {
+          "type": "object",
+          "description": "{OWNER/NAME: rule}: the merges a coordinator makes in this mode without a per-PR word from the owner. A repo not named: every merge waits on the owner.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "conditions": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "description": "The conditions that must all hold, ids of brain.runmodes.CONDITIONS (review_no_high, ci_green_at_head, public_check, no_one_way_door, suite_green, ui_checked_headless, diff_read, records_check, clean, at_head_read); one this engine does not know is shown as such, never an error."},
+              "hold": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Globs of the paths that leave a PR of this repo to the owner's word."},
+              "adr": {"type": "string", "description": "The ADR that grants this authorization."}
+            }
+          }
+        }
+      }
+    },
     "terms": {"type": "array", "items": {"type": "string", "minLength": 2}},
     "branch_retention": {"type": "object", "additionalProperties": false, "description": "How long an archive is kept, per branch class: a number of days (1 or more) or \"forever\".", "properties": {
       "merged": {"type": ["integer", "string"], "minimum": 1, "pattern": "^forever$", "description": "A branch whose tip the default branch holds; default 30."},
