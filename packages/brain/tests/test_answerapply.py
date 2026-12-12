@@ -100,6 +100,16 @@ def test_write_applies_everything_but_the_prose(root, capsys):
     assert "no answered decision to apply" in capsys.readouterr().err
 
 
+def test_an_item_outside_decided_by_endpoints_refuses_the_write(root, capsys):
+    schema = root / "notes" / "graph" / "schema.yaml"   # the writers' endpoints door (graph.check_edges)
+    schema.write_text(schema.read_text("utf-8") + "endpoints:\n  decided_by: {from: Milestone, to: ADR}\n", "utf-8")
+    assert _apply(root, "--write") == 2   # refused: the plan's problems
+    out = capsys.readouterr().out
+    assert f"refused: wi-one -> {ADR}: decided_by from WorkItem to ADR is outside its endpoints" in out
+    assert (root / "notes" / "decisions.md").read_text("utf-8") == LOG
+    assert all(d["status"] == "answered" for _, d in decisions.load(root))
+
+
 def test_a_decision_not_answered_is_refused(root, capsys):
     pending, _ = decisions.ask(root, title="ZEN-3: later", question="?", options=["A: a", "B: b"], why="a", at=AT)
     assert _apply(root, pending["id"]) == 1

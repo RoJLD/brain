@@ -132,7 +132,10 @@ research_graph --store notes/graph --repo-root . init --owner "Your name" --laye
   command of the catalogue touches.
 - **Endpoints.** `check` refuses an edge whose source or target type is outside every pair its type allows (exit 1).
   An edge type without pairs is not checked, nor an end of unknown type (another store's node); a type the store lacks
-  never matches, and is there for when its layer joins. A schema without `endpoints:` is checked as before.
+  never matches, and is there for when its layer joins. A schema without `endpoints:` is checked as before. The
+  `brain` commands that write edges (`brain item link|add`, `brain features`, `brain adr new`, `brain decision
+  premise add|apply`, `brain tech add|limit`, `brain lesson add`, `brain task done`) refuse the same edges before
+  writing anything.
 - **Edge props.** `edge_props:` gives an edge type rules on its props: `required` (props it carries, non-empty),
   `values` (`{prop: the values it may take}`, names or numbers, compared as text) and `required_if` (`{prop: {value: the props that value requires}}`).
   `check` refuses an edge that breaks one (exit 1), and `brain item link` (every writer of the `brain` command) refuses

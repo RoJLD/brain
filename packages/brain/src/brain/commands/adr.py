@@ -91,6 +91,23 @@ def _explicit_affects(values) -> list[tuple[str, dict]]:
     return out
 
 
+def _check_adr_edges(store: Path, decides: list[str], reverses: str) -> None:
+    """GraphError, before the log is written, when an edge of the new ADR cannot be: its type not in the schema, a
+    --decides node unknown, or an edge outside the schema's endpoints (graph.check_edges, the new ADR typed ADR)."""
+    from .. import premises
+    etypes = graph.load_schema(store).get("edge_types") or []
+    for etype, wanted in (("supersedes", reverses), ("decided_by", decides)):
+        if wanted and etype not in etypes:
+            raise graph.GraphError(f"{etype}: not an edge type of {store / 'schema.yaml'}")
+    index = graph.node_index(store)
+    for target in decides:
+        if target not in index:
+            raise graph.GraphError(f"{target}: unknown node (--decides)")
+    new = premises.PENDING_ADR
+    graph.check_edges(store, [{"from": t, "to": new, "type": "decided_by"} for t in decides]
+                      + [{"from": new, "to": r, "type": "supersedes"} for r in [reverses] if r], {new: "ADR"})
+
+
 def _affect_rows(root: Path, store: Path, supersedes: str, decides: list[str], given: set[str]) -> list[dict]:
     """What brain decision impact finds one level from what the new ADR changes (the ADR it supersedes, as removed;
     the nodes it decides, as changed), read before any edge of the new ADR is written (the store still loads); an id
@@ -122,6 +139,12 @@ def _computed_affects(store: Path, new: str, rows: list[dict], today: str) -> tu
         if r["effect"] not in di.EFFECTS:
             review.append(r["id"])
             continue
+        outside = graph.endpoint_problems(store, [{"from": new, "to": r["id"], "type": premises.AFFECTS}],
+                                          {new: "ADR"})
+        if outside:   # said and left to review, never dropped in silence (the log is written already)
+            print(f"note: {'; '.join(outside)}: the computed affects edge is not written", file=sys.stderr)
+            review.append(r["id"])
+            continue
         try:
             written.append(premises.add(store, new, premises.AFFECTS, r["id"], {"effect": r["effect"], "via": r["via"]},
                                         today=today, via="brain adr new", pending={new}))
@@ -150,13 +173,7 @@ def cmd_adr(args, root: Path) -> int:
     try:
         if not (store / "schema.yaml").is_file():   # checked before anything is written, as every edge is
             raise graph.GraphError(f"{store}: no graph store here (no schema.yaml): brain init, or --store")
-        etypes = graph.load_schema(store).get("edge_types") or []  # before writing: every edge must be possible
-        for etype, wanted in (("supersedes", args.reverses), ("decided_by", args.decides)):
-            if wanted and etype not in etypes:
-                raise graph.GraphError(f"{etype}: not an edge type of {store / 'schema.yaml'}")
-        for target in args.decides or []:
-            if target not in graph.node_index(store):
-                raise graph.GraphError(f"{target}: unknown node (--decides)")
+        _check_adr_edges(store, args.decides or [], args.reverses or "")   # before writing: every edge possible
         if args.decides or args.reverses:   # the edges' file, checked before the log is written
             graph.layer_file(store, args.edges_file)
         planned = [(premises.REST, t, p) for t, p in rests] + [(premises.REVISIT, t, p) for t, p in revisits]

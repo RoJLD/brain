@@ -113,6 +113,9 @@ def _done(args, root: Path, store: Path) -> dict:
              and e.get("type") == "part_of"]
     parents = [t for t in dict.fromkeys(edges) if t in index]
     elsewhere = [t for t in dict.fromkeys(edges) if t not in index]
+    if nxt is not None:   # the next occurrence's part_of edges through the endpoints' door, before the close
+        graph.check_edges(store, [{"from": nxt.id, "to": ms, "type": "part_of"} for ms in parents],
+                          {nxt.id: "WorkItem"})
     closed = graph.close_item(store, node["id"], "", args.outcome or "", evidence=[typologies.OWNER])
     lines = [f"done: {closed['id']}", f"journal line (brain journal add): {graph.close_line(closed)}"]
     out = {"id": closed["id"], "status": closed["status"], "next": None}

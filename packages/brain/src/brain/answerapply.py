@@ -298,6 +298,9 @@ def plan(root: Path, store: Path, decision_log: Path, ddrs: list[dict], *, title
     key = "decided_" + when.replace("-", "_") + (f"_{_prefix(answers)}" if _prefix(answers) else "")
     p = Plan(answers, notes.next_adr_id(decision_log, day, title), title, _fields(answers), key,
              unknown=unknown, problems=_problems(store, old, day, title))
+    items = dict.fromkeys(i for a in answers for i in a.items)   # their decided_by edges' endpoints, before --write
+    p.problems += graph.endpoint_problems(store, [{"from": i, "to": p.adr_id, "type": "decided_by"} for i in items],
+                                          {p.adr_id: "ADR"})
     _item_props(p, curated)
     _tables(p, index, root)
     return p
