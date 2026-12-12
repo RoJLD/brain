@@ -188,66 +188,14 @@ def _titled(st: resume.Store | None, ids) -> list[str]:
 
 def _queue(e: dict, p, st) -> dict:
     d = _detail("queue", e["id"], e.get("title") or e["id"])
-    tag = e["kind"] + (f":{e['category']}" if e.get("category") else "")
-    age = f" ({e['age_days']} d)" if e.get("age_days") is not None else ""
-    head = [f"{tag} in {e['project']}, since {e.get('since') or '-'}{age}"
-            + (", blocking" if e.get("blocking") else "") + (f", due {e['due']}" if e.get("due") else "")]
+    head = _queue_head(e)
     ddr = _ddr(p, e["id"]) if e.get("source") == "ddr" else None
     if ddr:
-        asked = ddr.get("asked") or {}
-        head.append(f"asked {str(asked.get('at') or '')[:16].replace('T', ' ')} by {asked.get('by') or '?'}"
-                    f" via {asked.get('via') or '?'}")
-        d["title"] = _flat(ddr.get("title")) or d["title"]
-        _section(d, e["id"], head)
-        _section(d, "Question" if decisions.kind_of(ddr) == "decision" else "What", [_flat(ddr.get("question"))])
-        _section(d, "Context", [_flat(ddr.get("context"))])
-        _section(d, "Blocks", [_flat(ddr.get("blocks"))])
-        _section(d, "Command", [ddr.get("command", "") + (f" (in {ddr['cwd']})" if ddr.get("cwd") else "")])
-        if decisions.kind_of(ddr) == "decision":
-            rec = (ddr.get("recommendation") or {}).get("option")
-            opts = [f"{i}. {o['label']}" + (" (recommended)" if o["label"] == rec else "")
-                    + (f": {_flat(o['consequences'])}" if o.get("consequences") else "")
-                    for i, o in enumerate(ddr.get("options") or [], 1)]
-            opts.append("Other: free text" + ("; several choices possible" if ddr.get("multi_select") else ""))
-            _section(d, "Options", opts)
-            _section(d, "Why the recommendation", [_flat((ddr.get("recommendation") or {}).get("why"))])
-        ans = ddr.get("answer") or {}
-        if ans:
-            _section(d, f"Answer ({ddr.get('status')})", [
-                f"{decisions._answer_text(ddr)}, by {ans.get('by') or '?'} via {ans.get('via') or '?'} on "
-                f"{str(ans.get('at') or '')[:10]}", f"notes: {_flat(ans['notes'])}" if ans.get("notes") else "",
-                f"applied in {', '.join((ddr.get('applied') or {}).get('in') or [])}" if ddr.get("applied") else ""])
-        links = ddr.get("links") or {}
-        _section(d, "Linked", [f"items: {', '.join(links['items'])}" if links.get("items") else "",
-                               f"specs: {', '.join(links['specs'])}" if links.get("specs") else "",
-                               f"ADRs: {', '.join(links['adrs'])}" if links.get("adrs") else ""])
-        f = p.root / "records" / "ddr" / f"{e['id']}.yaml"
-        if f.is_file():
-            d["links"].append({"label": f"the DDR {f.name}", "kind": "file", "path": str(f), "line": None})
-        for s in links.get("specs") or []:
-            d["links"] += _spec_links(s, p, st)
-        for a in links.get("adrs") or []:
-            d["links"] += _node_links(a, p, st, "ADR")
+        _queue_ddr(d, e, p, st, ddr, head)
     else:
-        _section(d, e["id"], head)
-        src = e.get("source") or ""
-        if src.startswith("prop:"):
-            _section(d, f"The prop {src[5:]} of {e.get('item')}", [_flat(e.get("title"))])
-            _section(d, "The item", _titled(st, [e.get("item")]))
-        elif src == "denial":
-            _section(d, "The call", [e.get("title"), e.get("detail"),
-                                     f"{e.get('count', 1)} time(s), last {e.get('last') or '-'}",
-                                     f"sessions: {', '.join(e.get('sessions') or []) or '-'}",
-                                     f"folders: {', '.join(e.get('folders') or []) or '-'}"])
-        else:
-            _section(d, "Question", [e.get("title"), e.get("detail")])
+        _queue_ask(d, e, st, head)
     if e.get("band"):
-        held = [f"{h['id']} {h.get('priority') or '-'}" + (f" · {h['milestone']} p50 {h.get('p50') or '?'} · "
-                                                            f"+{h['slip']:g} d per day of waiting" if h.get("milestone")
-                                                            else "") for h in e.get("held") or [] if h.get("priority")
-                or h.get("milestone")]
-        _section(d, f"Band: {queue.BAND_NAMES.get(e['band'], e['band'])} ({e.get('band_why')})",
-                 [queue.explain(e), *held])
+        _queue_band(d, e)
     _section(d, f"Unblocks ({e.get('unblocks', 0)})", _titled(st, e.get("unblocked")))
     d["links"] += [{"label": f"the item {nid}", "kind": "item", "id": nid, "project": e["project"]}
                    for nid in (e.get("unblocked") or [])[:12]]
@@ -257,6 +205,93 @@ def _queue(e: dict, p, st) -> dict:
     _section(d, "How", how)
     d["actions"] = queue_actions(e, p, ddr)
     return d
+
+
+def _queue_head(e: dict) -> list[str]:
+    """A queue row's first line: its kind, project, age, whether it blocks and when it is due."""
+    tag = e["kind"] + (f":{e['category']}" if e.get("category") else "")
+    age = f" ({e['age_days']} d)" if e.get("age_days") is not None else ""
+    return [f"{tag} in {e['project']}, since {e.get('since') or '-'}{age}"
+            + (", blocking" if e.get("blocking") else "") + (f", due {e['due']}" if e.get("due") else "")]
+
+
+def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
+    """A DDR's sections (who asked, its question, context, options, answer and links) and its links."""
+    asked = ddr.get("asked") or {}
+    head.append(f"asked {str(asked.get('at') or '')[:16].replace('T', ' ')} by {asked.get('by') or '?'}"
+                f" via {asked.get('via') or '?'}")
+    d["title"] = _flat(ddr.get("title")) or d["title"]
+    _section(d, e["id"], head)
+    _section(d, "Question" if decisions.kind_of(ddr) == "decision" else "What", [_flat(ddr.get("question"))])
+    _section(d, "Context", [_flat(ddr.get("context"))])
+    _section(d, "Blocks", [_flat(ddr.get("blocks"))])
+    _section(d, "Command", [ddr.get("command", "") + (f" (in {ddr['cwd']})" if ddr.get("cwd") else "")])
+    if decisions.kind_of(ddr) == "decision":
+        _queue_ddr_options(d, ddr)
+    _queue_ddr_answer(d, ddr)
+    _queue_ddr_links(d, e, p, st, ddr)
+
+
+def _queue_ddr_options(d: dict, ddr: dict) -> None:
+    """A decision's options, numbered, the recommended one marked, each with its consequences, then why."""
+    rec = (ddr.get("recommendation") or {}).get("option")
+    opts = [f"{i}. {o['label']}" + (" (recommended)" if o["label"] == rec else "")
+            + (f": {_flat(o['consequences'])}" if o.get("consequences") else "")
+            for i, o in enumerate(ddr.get("options") or [], 1)]
+    opts.append("Other: free text" + ("; several choices possible" if ddr.get("multi_select") else ""))
+    _section(d, "Options", opts)
+    _section(d, "Why the recommendation", [_flat((ddr.get("recommendation") or {}).get("why"))])
+
+
+def _queue_ddr_answer(d: dict, ddr: dict) -> None:
+    """A DDR's answer once it has one: what, by whom, via what and when, its notes and where it was applied."""
+    ans = ddr.get("answer") or {}
+    if ans:
+        _section(d, f"Answer ({ddr.get('status')})", [
+            f"{decisions._answer_text(ddr)}, by {ans.get('by') or '?'} via {ans.get('via') or '?'} on "
+            f"{str(ans.get('at') or '')[:10]}", f"notes: {_flat(ans['notes'])}" if ans.get("notes") else "",
+            f"applied in {', '.join((ddr.get('applied') or {}).get('in') or [])}" if ddr.get("applied") else ""])
+
+
+def _queue_ddr_links(d: dict, e: dict, p, st, ddr: dict) -> None:
+    """What a DDR links (items, specs, ADRs) as a section, and as links: its file, its specs' and ADRs' places."""
+    links = ddr.get("links") or {}
+    _section(d, "Linked", [f"items: {', '.join(links['items'])}" if links.get("items") else "",
+                           f"specs: {', '.join(links['specs'])}" if links.get("specs") else "",
+                           f"ADRs: {', '.join(links['adrs'])}" if links.get("adrs") else ""])
+    f = p.root / "records" / "ddr" / f"{e['id']}.yaml"
+    if f.is_file():
+        d["links"].append({"label": f"the DDR {f.name}", "kind": "file", "path": str(f), "line": None})
+    for s in links.get("specs") or []:
+        d["links"] += _spec_links(s, p, st)
+    for a in links.get("adrs") or []:
+        d["links"] += _node_links(a, p, st, "ADR")
+
+
+def _queue_ask(d: dict, e: dict, st, head: list[str]) -> None:
+    """A row that is not a DDR: an item prop's text, a denied call's occurrences, or an ask's question."""
+    _section(d, e["id"], head)
+    src = e.get("source") or ""
+    if src.startswith("prop:"):
+        _section(d, f"The prop {src[5:]} of {e.get('item')}", [_flat(e.get("title"))])
+        _section(d, "The item", _titled(st, [e.get("item")]))
+    elif src == "denial":
+        _section(d, "The call", [e.get("title"), e.get("detail"),
+                                 f"{e.get('count', 1)} time(s), last {e.get('last') or '-'}",
+                                 f"sessions: {', '.join(e.get('sessions') or []) or '-'}",
+                                 f"folders: {', '.join(e.get('folders') or []) or '-'}"])
+    else:
+        _section(d, "Question", [e.get("title"), e.get("detail")])
+
+
+def _queue_band(d: dict, e: dict) -> None:
+    """The row's band and why, and what its waiting holds (each held item's priority, milestone and slip)."""
+    held = [f"{h['id']} {h.get('priority') or '-'}" + (f" · {h['milestone']} p50 {h.get('p50') or '?'} · "
+                                                        f"+{h['slip']:g} d per day of waiting" if h.get("milestone")
+                                                        else "") for h in e.get("held") or [] if h.get("priority")
+            or h.get("milestone")]
+    _section(d, f"Band: {queue.BAND_NAMES.get(e['band'], e['band'])} ({e.get('band_why')})",
+             [queue.explain(e), *held])
 
 
 def ddr(ref: str, p, st=None) -> dict | None:

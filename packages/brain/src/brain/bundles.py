@@ -346,36 +346,79 @@ def plan(reg: dict[str, stacks.Stack], bundle: str, root: Path | None = None) ->
     doc, rendered = render(bundle, comps)
     p = Plan(bundle, target(bundle), rendered)
     p.checks, p.problems = problems(bundle, doc, comps)
+    _plan_compose_check(p, rendered)
+    _plan_files(p, rendered)
+    services = doc.get("services") or {}
+    _plan_folders(p, services)
+    p.volumes = [f"{doc.get('name') or bundle}_{v}" for v in doc.get("volumes") or {}]
+    p.secrets = {str(n): str(s["file"]) for n, s in (doc.get("secrets") or {}).items() if isinstance(s, dict)
+                 and "file" in s}
+    _plan_waiting(p, reg, bundle, comps, services)
+    outside = _plan_rows(p, reg, bundle, comps, services, root)
+    _plan_images(p, comps, services)
+    if outside:
+        p.notes.append(f"outside this machine's profile (brain health says OFF when stopped, no alert): "
+                       f"{', '.join(outside)}; brain profile set " + " ".join(f"--with {n}" for n in outside)
+                       + " --apply keeps them in it")
+    return p
+
+
+def _plan_compose_check(p: Plan, rendered: dict[str, bytes]) -> None:
+    """``docker compose config`` on the rendering: a check passed, a problem, or a note that Docker is not here."""
     passed, bad = _compose_config(rendered)
     p.checks += [passed] if passed else []
     p.problems += [bad] if bad else []
     if not passed and not bad:
         p.notes.append("docker not found: the compose file is not checked")
+
+
+def _plan_files(p: Plan, rendered: dict[str, bytes]) -> None:
+    """Each rendered file: new, changed or unchanged against what the target holds."""
     for rel, data in rendered.items():
         f = p.target / rel
         p.files[rel] = "unchanged" if f.is_file() and f.read_bytes() == data else "changed" if f.exists() else "new"
-    services = doc.get("services") or {}
-    for name, svc in services.items():
+
+
+def _plan_folders(p: Plan, services: dict) -> None:
+    """The ``./data/`` folders the services mount (placement data home) that the target does not hold yet."""
+    for _name, svc in services.items():
         for v in (svc or {}).get("volumes") or []:
             if isinstance(v, str) and v.startswith("./data/"):
                 rel = v.split(":", 1)[0][2:]
                 if not (p.target / rel).is_dir():
                     p.folders.append(rel)
-    p.volumes = [f"{doc.get('name') or bundle}_{v}" for v in doc.get("volumes") or {}]
-    p.secrets = {str(n): str(s["file"]) for n, s in (doc.get("secrets") or {}).items() if isinstance(s, dict)
-                 and "file" in s}
+
+
+def _plan_waiting(p: Plan, reg: dict[str, stacks.Stack], bundle: str, comps: list[stacks.Stack],
+                  services: dict) -> None:
+    """What each component of the bundle waits for, dependencies first: the machine's token, a secret file the owner
+    fills, or a component it depends on that waits."""
     for s in stacks.plan(reg, [c.name for c in comps]):  # dependencies first
         if s.bundle != bundle:
             continue
-        named = [n for n in (services.get(s.name) or {}).get("secrets") or [] if n in p.secrets]
-        missing = [p.secrets[n] for n in named if n != TOKEN_SECRET and not _secret_ok(Path(p.secrets[n]))]
-        waits = [d for d in s.depends_on if d in p.waiting]
-        if TOKEN_SECRET in named and not _token_ok():
-            p.waiting[s.name] = f"the machine's token {p.secrets[TOKEN_SECRET]} (brain ipc token --init)"
-        elif missing:
-            p.waiting[s.name] = f"its secret file {', '.join(missing)} (the owner fills it)"
-        elif waits:
-            p.waiting[s.name] = f"{', '.join(waits)}"
+        why = _waits_for(p, s, services.get(s.name) or {})
+        if why is not None:
+            p.waiting[s.name] = why
+
+
+def _waits_for(p: Plan, s: stacks.Stack, svc: dict) -> str | None:
+    """What the component ``s`` (its rendered service ``svc``) waits for, None for nothing."""
+    named = [n for n in svc.get("secrets") or [] if n in p.secrets]
+    missing = [p.secrets[n] for n in named if n != TOKEN_SECRET and not _secret_ok(Path(p.secrets[n]))]
+    waits = [d for d in s.depends_on if d in p.waiting]
+    if TOKEN_SECRET in named and not _token_ok():
+        return f"the machine's token {p.secrets[TOKEN_SECRET]} (brain ipc token --init)"
+    if missing:
+        return f"its secret file {', '.join(missing)} (the owner fills it)"
+    if waits:
+        return f"{', '.join(waits)}"
+    return None
+
+
+def _plan_rows(p: Plan, reg: dict[str, stacks.Stack], bundle: str, comps: list[stacks.Stack], services: dict,
+               root: Path | None) -> list[str]:
+    """One row per stack the apply touches (the dependencies outside the bundle included), with what the apply does
+    to it; the bundle's components outside this machine's profile, returned."""
     off = stacks.profile_off(reg, root)
     applied_services = _applied_services(p.target)
     outside = []
@@ -389,25 +432,41 @@ def plan(reg: dict[str, stacks.Stack], bundle: str, root: Path | None = None) ->
             why = "not applied"
         if s.name in off:
             outside.append(s.name)
-        if s.name in p.waiting:
-            action = f"waits for {p.waiting[s.name]}"
-        elif st == "OK" and (changed := [r for r in mounted(services.get(s.name) or {}, rendered)
-                                         if p.files.get(r) == "changed"]):
-            action = f"recreated: its mounted configuration changed ({', '.join(changed)})"
-        elif st == "OK" and _label(services.get(s.name)) and _label(services.get(s.name)) != _label(
-                applied_services.get(s.name)):
-            action = f"recreated: its {CONFIG_LABEL} label is new (once, after the engine adds it)"
-        elif st == "OK":
-            action = "up; docker compose up -d recreates it only if its configuration changed"
-        elif st == "STALE":
-            action = "recreated (its containers differ from the compose file)"
-        else:
-            action = "started"
-            busy = [port for port in host_ports(services.get(s.name) or {}) if _listening(port)]
-            if busy:
-                p.notes.append(f"{s.name} is not up but {', '.join(f'{LOOPBACK}:{n}' for n in busy)} answers: another "
-                               "program holds it, or the container is still starting")
+        action = _row_action(p, s.name, st, services.get(s.name), applied_services.get(s.name))
         p.rows.append({"component": s.name, "state": st, "why": why, "action": action})
+    return outside
+
+
+def _row_action(p: Plan, name: str, st: str, svc, applied) -> str:
+    """What the apply does to the component ``name`` in the state ``st``: ``svc`` its rendered service, ``applied``
+    the one an earlier apply rendered."""
+    if name in p.waiting:
+        return f"waits for {p.waiting[name]}"
+    if st == "OK":
+        return _up_action(p, svc, applied)
+    if st == "STALE":
+        return "recreated (its containers differ from the compose file)"
+    busy = [port for port in host_ports(svc or {}) if _listening(port)]
+    if busy:
+        p.notes.append(f"{name} is not up but {', '.join(f'{LOOPBACK}:{n}' for n in busy)} answers: another "
+                       "program holds it, or the container is still starting")
+    return "started"
+
+
+def _up_action(p: Plan, svc, applied) -> str:
+    """What the apply does to a component that is up: recreated when a file it mounts changed or its
+    :data:`CONFIG_LABEL` is new, otherwise left to ``docker compose up -d``."""
+    changed = [r for r in mounted(svc or {}, p.rendered) if p.files.get(r) == "changed"]
+    if changed:
+        return f"recreated: its mounted configuration changed ({', '.join(changed)})"
+    if _label(svc) and _label(svc) != _label(applied):
+        return f"recreated: its {CONFIG_LABEL} label is new (once, after the engine adds it)"
+    return "up; docker compose up -d recreates it only if its configuration changed"
+
+
+def _plan_images(p: Plan, comps: list[stacks.Stack], services: dict) -> None:
+    """Each service's image, present here or not (None while Docker is down), and the services whose image the apply
+    pulls first (none for a component that waits)."""
     docker_up = all(r["state"] == "OK" for r in p.rows if r["component"] not in {c.name for c in comps})
     for name, svc in services.items():
         image = str((svc or {}).get("image") or "")
@@ -415,11 +474,6 @@ def plan(reg: dict[str, stacks.Stack], bundle: str, root: Path | None = None) ->
             p.images[image] = _image_present(image, docker_up)
         if image and p.images[image] is not True and name not in p.waiting:
             p.pull.append(name)
-    if outside:
-        p.notes.append(f"outside this machine's profile (brain health says OFF when stopped, no alert): "
-                       f"{', '.join(outside)}; brain profile set " + " ".join(f"--with {n}" for n in outside)
-                       + " --apply keeps them in it")
-    return p
 
 
 def render_plan(p: Plan, applied: bool = False) -> list[str]:

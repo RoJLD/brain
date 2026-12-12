@@ -56,7 +56,7 @@ from datetime import date
 from pathlib import Path
 
 from . import config, faults, paths, secretscan, stateio
-from .memorykeys import CONFLICT_RX, local_dir, local_notes, recognized_keys, snapshot, watched
+from .memorykeys import CONFLICT_RX, local_dir, local_notes, recognized_keys, snapshot, watched  # noqa: F401 (memory_pass)
 
 DEFAULT_TIMEOUT = 300.0
 DEFAULT_PULL_HOURS = 12.0
@@ -586,15 +586,12 @@ def sync(*, dry_run: bool = False, offline: bool = False, do_import: bool = True
          checkpoint=None) -> Report:
     """One sync, both ways (see the module's docstring). ``state`` is updated in place (saved by the caller;
     ``checkpoint(state)`` saves it as soon as a push landed)."""
+    from . import memory_pass   # the pass over the notes and the export (here: the hooks never load it)
+
     held = "" if dry_run or not do_export else export_held()
     do_export = do_export and not held
     state = load_state() if state is None else state
-    deadline = time.monotonic() + (timeout or _float_env("BRAIN_MEMORY_TIMEOUT", DEFAULT_TIMEOUT))
-    remote = remote_url()
-    if not remote:
-        raise SyncError("no remote: set BRAIN_MEMORY_REMOTE, or install the brain command from a clone "
-                        "(install.ps1 -Apply)")
-    s = Sync(remote, deadline, day, gh)
+    s, remote = _open(day, gh, timeout)
     main, _ = s.fetch(offline)
     left = s.pick_branch(state)
     report = Report(s.machine, s.day, s.branch, dry_run=dry_run, left=left)
@@ -603,118 +600,26 @@ def sync(*, dry_run: bool = False, offline: bool = False, do_import: bool = True
     if not dry_run:
         state["fetched_epoch"], state["fetched_at"] = faults.time(), _now()
         state["remote"] = secretscan.strip_url_credentials(remote)
-    on_main = s.main_notes(main)
-    history = s.history(main)
-    notes = local_notes()
-    main_keys = {k.split("/", 1)[0] for k in on_main}
-    known = recognized_keys({k.split("/", 1)[0] for k in notes} | main_keys, main_keys)
-    snap = snapshot({k: f for k, f in notes.items() if k.split("/", 1)[0] in known})
-    local = {k: normalize(f.read_bytes()) for k, f in notes.items()}
-    entries = state.setdefault("notes", {}) if not dry_run else dict(state.get("notes") or {})
-    keys = sorted(set(local) | {k for k in on_main if local_dir(k.split("/")[0]) is not None})
-
-    def elsewhere(branch: str | None) -> bool:
-        """A flagged conflict's PR this run does not supersede: a branch someone else pushed to, or reviewed."""
-        if not branch or branch == s.branch:
-            return False
-        try:
-            pr = s.open_prs().get(branch)
-        except (SyncError, ValueError):
-            return False
-        return pr is not None and (branch in left or not s.own_head(branch, pr, state))
-
-    exporting = do_export and not dry_run
-    files: dict[str, bytes] = {}
-    changes: list[tuple[str, str]] = []
-    conflicts: list[tuple[str, str]] = []
-    for k in keys:
-        if k.split("/", 1)[0] not in known:   # a key no project claims: kept here, never exported
-            report.actions[k] = "unmapped"
-            continue
-        lb = blob_id(local[k]) if k in local else None
-        mb = on_main.get(k)
-        entry = dict(entries.get(k) or {})
-        action, base = decide(lb, mb, entry, history.get(k, set()), s.conflict_open, s.conflict_merged)
-        report.actions[k] = action
-        if action in ("export", "conflict"):   # the secret scan, note by note: a hit keeps that note here alone
-            hits = secretscan.scan_lines(local[k].decode("utf-8", "replace"))
-            if hits:
-                report.actions[k] = "secret"
-                report.hits += [f"{k}:{line} {pattern}" for line, pattern in hits]
-                continue
-        if action in ("same", "import", "resolved"):
-            if action != "same":
-                if not do_import:
-                    continue
-                if not dry_run:
-                    _import(s, k, mb, notes, state, snap)
-                report.imported.append(k)
-            entries[k] = {"base": mb}
-        elif action == "export":
-            files[f"memory/{k}"] = local[k]
-            changes.append((f"memory/{k}", "new" if mb is None else "edited"))
-            if exporting:   # what was sent: once main holds it, it is the base (decide)
-                entries[k] = {"base": base, "sent": lb} if base else {"sent": lb}
-        elif action == "conflict":
-            flagged = entry.get("conflict") or {}
-            if flagged.get("local") == lb and flagged.get("main") == mb and elsewhere(flagged.get("branch")):
-                report.conflicts.append(k)   # already on a PR someone else is working on: not carried again
-                continue
-            key, name = k.split("/", 1)
-            side = f"memory/{key}/{name[:-3]}.conflict-{s.machine}.md"
-            files[side] = local[k]
-            conflicts.append((k, f"`{s.machine}`'s version is `{side}`"))
-            report.conflicts.append(k)
-            if exporting:   # flagged only once a branch carries it: a held export flags nothing
-                entries[k] = {"base": base, "conflict": {"local": lb, "main": mb, "branch": s.branch}}
-    report.exported = sorted(files)
-
-    if files and exporting:
-        # the branch already holds these files on this main (the last push, from the state): no git at all
-        digest = blob_id(json.dumps(sorted((p, blob_id(d)) for p, d in files.items())).encode("utf-8"))
-        tree = ""
-        lease_lost: tuple[str, ...] = ()
-        while True:
-            branch_head = s.heads.get(f"refs/heads/{s.branch}")
-            pushed = (state.get("pushed") or {}).get(s.branch) or {}
-            same = branch_head is not None and pushed == {"commit": branch_head, "main": main, "files": digest}
-            if same:
-                break
-            tree = tree or s.build(main, files)
-            same = branch_head is not None and s.trees.get(f"refs/heads/{s.branch}") == tree
-            if same:
-                break
-            message = (_title(s.machine, s.day, len(conflicts)) + "\n\n"
-                       + "\n".join(f"{p} ({what})" for p, what in changes + [(f"memory/{n}", "conflict")
-                                                                          for n, _ in conflicts]) + "\n")
-            commit = s.commit(tree, main, message)
-            if s.push(commit, state):
-                s.git("update-ref", f"refs/heads/{s.branch}", commit)
-                state.setdefault("pushed", {})[s.branch] = {"commit": commit, "main": main, "files": digest}
-                report.pushed = True
-                if checkpoint:   # the push is recorded even if the PR step fails: never taken for someone else's
-                    checkpoint(state)
-                break
-            lease_lost += (s.branch,)   # someone pushed between the fetch and the push: nothing overwritten
-            left = report.left = s.pick_branch(state, skip=lease_lost)
-        report.branch = s.branch
-        for k in report.conflicts:   # the branch that carries them, once the lease settled it
-            if (entries.get(k) or {}).get("conflict", {}).get("branch") in lease_lost:
-                entries[k]["conflict"]["branch"] = s.branch
-        if not same or s.branch not in (state.get("prs") or {}):  # or a PR the last run failed to open
-            report.pr = s.open_pr(_title(s.machine, s.day, len(conflicts)), pr_body(report, changes, conflicts),
-                                  state, report)
-        else:
-            report.pr = state["prs"][s.branch]
+    run = memory_pass.notes_pass(s, main, state, report, left, do_import=do_import, dry_run=dry_run,
+                                 exporting=do_export and not dry_run)
+    for k in run.keys:
+        run.note(k)
+    report.exported = sorted(run.files)
+    if run.files and run.exporting:
+        memory_pass.export(run, main, checkpoint)
     if not dry_run:
-        state["unmapped"] = sorted({k.split("/", 1)[0] for k in notes} - known)
-        state["snapshot"] = snap
-        cutoff = _days_ago(14, s.day)   # counted from the run's day, which is today unless a caller names one
-        for k in ("prs", "pushed", "bodies"):  # two weeks of branches
-            state[k] = {b: v for b, v in (state.get(k) or {}).items() if _branch_day(b) >= cutoff}
-        state["imports"] = {n: v for n, v in (state.get("imports") or {}).items()
-                            if str(v.get("at", ""))[:10] >= cutoff}
+        memory_pass.prune(run)
     return report
+
+
+def _open(day: str | None, gh, timeout: float | None) -> tuple[Sync, str]:
+    """(the sync on the remote, under its deadline; the remote's URL): no remote is an error."""
+    deadline = time.monotonic() + (timeout or _float_env("BRAIN_MEMORY_TIMEOUT", DEFAULT_TIMEOUT))
+    remote = remote_url()
+    if not remote:
+        raise SyncError("no remote: set BRAIN_MEMORY_REMOTE, or install the brain command from a clone "
+                        "(install.ps1 -Apply)")
+    return Sync(remote, deadline, day, gh), remote
 
 
 def _branch_day(branch: str) -> str:
