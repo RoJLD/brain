@@ -139,7 +139,7 @@ store once for every filter. A background look every `--watch` seconds remakes t
 project before anyone asks again. A new day drops every answer, since the queue's ranks age. A project keeps its last
 64 answers (the oldest dropped first), so a search box that asks many does not grow the process.
 
-One read computes at a time, because the research_graph engine redirects the process's stdout while it runs. A kept
+One read computes at a time, because the graph engine (research_graph) redirects the process's stdout while it runs. A kept
 answer is served without waiting.
 
 Measured on the owner's machine under load: the first `/v1/items` takes 6 to 10 s (the graph load), then 0.05 to

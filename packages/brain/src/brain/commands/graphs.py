@@ -18,8 +18,10 @@ USAGE_ORDER = 223   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain graphs [--project P | --all] [--json]   every graph of the project (--all: of every project, then those the
                  brain only reads) in one list, at zero token, writing nothing (docs/graphs.md): each store's layers
-                 (version, written or generated, node and edge counts, the last commit of their files, query and
-                 impact entries, what reads them) and the catalogue's layers it lacks; its overlays; its code index
+                 grouped by speciality (development, decisions, operations, research, knowledge; a word outside
+                 them as written, then the layers that say none), each with its version, written or generated,
+                 node and edge counts, the last commit of their files, query and impact entries, what reads them,
+                 and the catalogue's layers it lacks, grouped the same way; its overlays; its code index
                  per backend against the branch head (records and git only); its docgraph documents; the source
                  files beside them (decision logs, journals, records, stacks, schedules, memory, rules and
                  procedures, config.json); --json: stable keys, v 1

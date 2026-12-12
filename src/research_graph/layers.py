@@ -16,6 +16,7 @@ result checked by parsing it back and loading the store with it. Nothing is ever
 renamed or retired is a migration (brain template upgrade, a later item).
 
     research_graph layers [--json]                          the catalogue, and the store's layers
+    research_graph layers --by-speciality [--json]          the catalogue grouped by speciality (GA-3)
     research_graph layers show NAME [--json]                one layer
     research_graph layers compose NAME... [--owner X]       the schema.yaml those layers make
     research_graph layers add NAME... [--write]             add them to --store: the plan, then --write
@@ -96,6 +97,18 @@ class Layer:
     def ref(self) -> dict:
         """Its entry in a schema's ``templates:``."""
         return {"layer": self.name, "version": self.version}
+
+
+def speciality_groups(pairs) -> list[tuple[str | None, list]]:
+    """``(speciality, item)`` pairs grouped by speciality (GA-3), each group's items in their given order: the
+    specialities of ``SPECIALITIES`` in its order first, then any other word as written (a newer catalogue's: shown,
+    never refused), sorted, then ``None`` (an item that says no speciality: a store's own layer, no layer)."""
+    groups: dict[str | None, list] = {}
+    for spec, item in pairs:
+        groups.setdefault(spec or None, []).append(item)
+    words = [s for s in groups if s is not None]
+    order = [s for s in SPECIALITIES if s in groups] + sorted(set(words) - set(SPECIALITIES))
+    return [(s, groups[s]) for s in order] + ([(None, groups[None])] if None in groups else [])
 
 
 # --- reading a layer -----------------------------------------------------------------------------------------------
