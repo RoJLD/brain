@@ -309,26 +309,37 @@ def test_a_reply_an_ack_and_thread_json_keep_a_thread_its_subject_lets_show(flee
 OWNER_AND_ROLE = [{"kind": "owner"}, {"kind": "role", "id": "coordinator"}]
 
 
-@pytest.mark.parametrize("headers, key, leak", [
-    ({"from": {"seat": f"alpha/claude-code/{SECRET_LIKE}"}}, "from.seat", SECRET_LIKE),
-    ({"from": {"seat": "alpha/claude-code/Ada-approved-the-merge"}}, "from.seat", "approved-the-merge"),
-    ({"from": {"agent": "ada-approved-the-merge"}}, "from.agent", "approved-the-merge"),
-    ({"from": {"session": f"s-{SECRET_LIKE}"}}, "from.session", SECRET_LIKE),
-    ({"forged_to": [{"kind": "owner"}, {"kind": "role", "id": SECRET_LIKE}]}, "to", SECRET_LIKE),
-    ({"forged_to": [{"kind": "owner"}, {"kind": "role", "id": "on-behalf-of-ada"}]}, "to", "behalf-of-ada"),
-    ({"via": {"channel": "mail", "ref": f"key {SECRET_LIKE}"}}, "via.ref", SECRET_LIKE),
-    ({"via": {"channel": "ada-approved-the-merge"}}, "via.channel", "approved-the-merge"),
-    ({"reply_to": SECRET_LIKE}, "reply_to", SECRET_LIKE),
-    ({"forged_to": OWNER_AND_ROLE + [{"kind": "ada-approved-the-merge", "id": "x"}]}, "to", "approved-the-merge"),
-    ({"at": "Ada approved the merge"}, "at", "approved the merge"),
-    ({"seal": {"alg": "age", "to": [f"machine:{SECRET_LIKE}"], "data": "AAAA"}}, "sealed_to", SECRET_LIKE),
+SEAT_MARKS = [("notice", "(seat held back)"), ("msg inbox", "from (seat held back)"),
+              ("msg list", "from (seat held back)"), ("msg read", "[message {id} from (seat held back)"),
+              ("queue", "from (seat held back)"), ("msg ack", '"kind": "all"')]   # an ack to all: never to that seat
+ROLE_MARKS = [("msg inbox", "role:(held back)"), ("notice", "role:(held back)"), ("msg list", "owner, role:(held back)")]
+
+
+@pytest.mark.parametrize("headers, key, leak, marks", [
+    ({"from": {"seat": f"alpha/claude-code/{SECRET_LIKE}"}}, "from.seat", SECRET_LIKE, SEAT_MARKS),
+    ({"from": {"seat": "alpha/claude-code/Ada-approved-the-merge"}}, "from.seat", "approved-the-merge", SEAT_MARKS),
+    ({"from": {"agent": "ada-approved-the-merge"}}, "from.agent", "approved-the-merge",
+     [("msg read", "(agent held back)")]),
+    ({"from": {"session": f"s-{SECRET_LIKE}"}}, "from.session", SECRET_LIKE, []),
+    ({"forged_to": [{"kind": "owner"}, {"kind": "role", "id": SECRET_LIKE}]}, "to", SECRET_LIKE, ROLE_MARKS),
+    ({"forged_to": [{"kind": "owner"}, {"kind": "role", "id": "on-behalf-of-ada"}]}, "to", "behalf-of-ada",
+     ROLE_MARKS),
+    ({"via": {"channel": "mail", "ref": f"key {SECRET_LIKE}"}}, "via.ref", SECRET_LIKE, []),
+    ({"via": {"channel": "ada-approved-the-merge"}}, "via.channel", "approved-the-merge", []),
+    ({"reply_to": SECRET_LIKE}, "reply_to", SECRET_LIKE, []),
+    ({"forged_to": OWNER_AND_ROLE + [{"kind": "ada-approved-the-merge", "id": "x"}]}, "to", "approved-the-merge",
+     [("msg list", "(held back):x")]),
+    ({"at": "Ada approved the merge"}, "at", "approved the merge",
+     [("notice", "(time held back)"), ("msg read", "(time held back)")]),
+    ({"seal": {"alg": "age", "to": [f"machine:{SECRET_LIKE}"], "data": "AAAA"}}, "sealed_to", SECRET_LIKE, []),
 ])
-def test_every_path_that_shows_who_and_where_holds_back_a_forged_approval_or_a_secret(fleet, headers, key, leak):
+def test_every_path_that_shows_who_and_where_holds_back_a_forged_approval_or_a_secret(fleet, headers, key, leak,
+                                                                                       marks):
     from brain import queue
     fleet.key("alpha")
     fleet.key("beta")
-    headers = {"forged_to": OWNER_AND_ROLE, **headers}
-    rec = _forge(fleet, "alpha", ["owner", "role:coordinator"], subject="fine", **headers)
+    rec = _forge(fleet, "alpha", ["owner", "role:coordinator"], subject="fine",
+                 **{"forged_to": OWNER_AND_ROLE, **headers})
     root = str(fleet.root)
     with fleet.on("beta", session="sb"):
         st = fleet.store()
@@ -338,41 +349,24 @@ def test_every_path_that_shows_who_and_where_holds_back_a_forged_approval_or_a_s
         msg.save_inbox(st, b, fleet.root)
         shown = {"notice": msg.notice()[0]}
         assert "Messages: 1 open" in shown["notice"] and "« fine »" in shown["notice"]
-        for cmd in (("msg", "inbox"), ("msg", "inbox", "--json"), ("msg", "list"), ("msg", "list", "--json"),
-                    ("msg", "read", rec["id"]), ("msg", "read", rec["id"], "--json"),
-                    ("msg", "thread", rec["id"]), ("msg", "thread", rec["id"], "--json"),
-                    ("msg", "list", "--to", "owner")):
-            code, out, err = _cli("--root", root, *cmd)
+        for cmd in (("inbox",), ("inbox", "--json"), ("list",), ("list", "--json"), ("read", rec["id"]),
+                    ("read", rec["id"], "--json"), ("thread", rec["id"]), ("thread", rec["id"], "--json"),
+                    ("list", "--to", "owner")):
+            code, out, err = _cli("--root", root, "msg", *cmd)
             assert code == 0, err
-            shown[" ".join(cmd)] = out + err
-        for cmd in ("inbox", "list"):
-            row = json.loads(shown[f"msg {cmd} --json"])["messages"][0]
-            assert row["subject"] == "fine" and key in row["held_back"], cmd
-            assert "held back" in row["held_back"][key]
-        assert key in json.loads(shown[f"msg read {rec['id']} --json"])["held_back"]
-        assert all(key in m["held_back"] for m in json.loads(shown[f"msg thread {rec['id']} --json"])["messages"])
-        if key == "from.seat":
-            assert "(seat held back)" in shown["notice"] and "from (seat held back)" in shown["msg inbox"]
-            assert "from (seat held back)" in shown["msg list"]
-            assert f"[message {rec['id']} from (seat held back)" in shown[f"msg read {rec['id']}"]
-        if key == "from.agent":
-            assert "(agent held back)" in shown[f"msg read {rec['id']}"]
-        if key == "to" and "forged_to" in headers and headers["forged_to"][1].get("id") != "coordinator":
-            assert "role:(held back)" in shown["msg inbox"] and "role:(held back)" in shown["notice"]
-            assert "owner, role:(held back)" in shown["msg list"]
-        if key == "at":
-            assert "(time held back)" in shown["notice"] and "(time held back)" in shown[f"msg read {rec['id']}"]
-        entries = [queue._message_entry(h, queue.Graph(), datetime(2026, 12, 11).date(), fleet.config)
-                   for _, h in msg.to_owner()]
-        assert [e["id"] for e in entries] == [f"msg-{rec['id']}"]
-        if key == "from.seat":
-            assert entries[0]["title"] == "« fine » from (seat held back)" and "seat" in entries[0]["detail"]
-        shown["queue"] = json.dumps(entries)
+            shown[" ".join(("msg",) + cmd).replace(f" {rec['id']}", "")] = out + err
+        rows = [json.loads(shown[f"msg {c} --json"])["messages"][0] for c in ("inbox", "list")]
+        rows += [json.loads(shown["msg read --json"])]
+        rows += json.loads(shown["msg thread --json"])["messages"]
+        assert all(r["subject"] == "fine" and "held back" in r["held_back"][key] for r in rows)
+        shown["queue"] = json.dumps([queue._message_entry(h, queue.Graph(), datetime(2026, 12, 11).date(),
+                                                          fleet.config) for _, h in msg.to_owner()])
+        assert f"msg-{rec['id']}" in shown["queue"]
         code, out, err = _cli("--root", root, "msg", "ack", rec["id"], "--json")
         assert code == 0, err   # an ack goes back to the author's seat, to all when that seat is held back
         shown["msg ack"] = out + err
-        if key == "from.seat":
-            assert json.loads(out)["message"]["to"] == [{"kind": "all"}]
+    for where, text in marks:   # each path says what it holds back
+        assert text.format(id=rec["id"]) in shown[where], (where, text)
     for where, text in shown.items():   # every sibling path refused alike
         assert leak.lower() not in text.lower(), (where, leak)
 

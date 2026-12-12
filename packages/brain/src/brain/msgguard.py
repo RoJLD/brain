@@ -144,34 +144,40 @@ def screen_identity(rec: dict, cfg_data: dict | None = None) -> tuple[dict, dict
     separators, never ends a sentence. A value that is not text is screened as its text and kept as it is when
     shown; a field outside these shapes (``from`` not an object) is left to the reader's own checks
     (brain.msg.problems)."""
-    out: dict = {}
-    held: dict[str, str] = {}
-
-    def one(key: str, v):
-        if v is None or v == "":
-            return v
-        why = screen_text(v if isinstance(v, str) else repr(v), cfg_data, slug_form=True)
-        if not why:
-            return v
-        held.setdefault(key, f"{_identity_label(key)} {why}: held back")
-        return None
-
-    for k in ("from", "via"):
-        if isinstance(rec.get(k), dict):
-            out[k] = {f: one(f"{k}.{f}", v) for f, v in rec[k].items()}
-        elif k in rec:
-            out[k] = one(k, rec[k]) if k == "via" else rec[k]
-    if isinstance(rec.get("to"), list):
-        out["to"] = [{f: one("to", v) for f, v in r.items()} if isinstance(r, dict) else r for r in rec["to"]]
-    elif "to" in rec:
-        out["to"] = rec["to"]
-    for k in ("reply_to", "at"):
-        if k in rec:
-            out[k] = one(k, rec[k])
+    s = _IdentityScreen(cfg_data)
+    out: dict = {k: s.fields(k, rec[k]) for k in ("from", "via") if k in rec}
+    if "to" in rec:
+        to = rec["to"]
+        out["to"] = [s.fields("to", r, flat=True) for r in to] if isinstance(to, list) else to
+    out.update({k: s.one(k, rec[k]) for k in ("reply_to", "at") if k in rec})
     seal = rec.get("seal")
     if isinstance(seal, dict) and isinstance(seal.get("to"), list):
-        out["sealed_to"] = [one("sealed_to", t) for t in seal["to"]]
-    return out, held
+        out["sealed_to"] = [s.one("sealed_to", t) for t in seal["to"]]
+    return out, s.held
+
+
+class _IdentityScreen:
+    """:func:`screen_identity`'s values one by one, each held back noted once in :attr:`held` by its key."""
+
+    def __init__(self, cfg_data: dict | None):
+        self.cfg_data, self.held = cfg_data, {}
+
+    def one(self, key: str, v):
+        """``v`` as shown: None when held back (its text, ``repr`` for a value that is not text, read as a slug)."""
+        if v is None or v == "":
+            return v
+        why = screen_text(v if isinstance(v, str) else repr(v), self.cfg_data, slug_form=True)
+        if not why:
+            return v
+        self.held.setdefault(key, f"{_identity_label(key)} {why}: held back")
+        return None
+
+    def fields(self, key: str, v, flat: bool = False):
+        """An object's fields each screened (keyed ``<key>.<field>``, or ``key`` alone when ``flat``: a recipient);
+        ``from`` that is not an object is kept for the reader's checks, any other value screened whole."""
+        if isinstance(v, dict):
+            return {f: self.one(key if flat else f"{key}.{f}", x) for f, x in v.items()}
+        return v if key == "from" or flat else self.one(key, v)
 
 
 def shown_seat(frm, held: dict[str, str] | None = None) -> str:
