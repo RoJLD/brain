@@ -139,6 +139,12 @@ def _computed_affects(store: Path, new: str, rows: list[dict], today: str) -> tu
         if r["effect"] not in di.EFFECTS:
             review.append(r["id"])
             continue
+        outside = graph.endpoint_problems(store, [{"from": new, "to": r["id"], "type": premises.AFFECTS}],
+                                          {new: "ADR"})
+        if outside:   # said and left to review, never dropped in silence (the log is written already)
+            print(f"note: {'; '.join(outside)}: the computed affects edge is not written", file=sys.stderr)
+            review.append(r["id"])
+            continue
         try:
             written.append(premises.add(store, new, premises.AFFECTS, r["id"], {"effect": r["effect"], "via": r["via"]},
                                         today=today, via="brain adr new", pending={new}))

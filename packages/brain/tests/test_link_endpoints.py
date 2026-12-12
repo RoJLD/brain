@@ -113,6 +113,28 @@ def test_lesson_add_refuses_before_the_lesson_is_written(store):
     assert _files(store) == before
 
 
+def test_lesson_seen_refuses_before_its_counters_are_written(store):
+    from brain import lessons
+    _schema_plus(store, "Lesson", "learned_from, enforced_by, led_to", "  learned_from: {from: Lesson, to: WorkItem}\n")
+    lessons.add(store, "les-x", "X", trigger="t", anti_pattern="a", check="c", frm=["wi-one"], propose=False)
+    before = _files(store)
+    with pytest.raises(graph.GraphError, match="learned_from from Lesson to Spec is outside its endpoints"):
+        lessons.seen(store, "les-x", frm=["spec-x"], propose=False)
+    assert _files(store) == before   # seen, last_seen and the status left as they were
+
+
+def test_a_computed_affects_outside_its_endpoints_is_said_and_left_to_review(store, capsys):
+    from brain import premises
+    from brain.commands import adr
+    _schema_plus(store, "Assumption", "rests_on, revisit_when, affects", "  affects: {from: ADR, to: Spec}\n")
+    rows = [{"id": "wi-one", "effect": "weakens", "via": "x"}, {"id": "spec-x", "effect": "weakens", "via": "x"}]
+    written, review = adr._computed_affects(store, "adr-2026-10-30-x", rows, "2026-11-01")
+    assert [e["to"] for e in written] == ["spec-x"] and review == ["wi-one"]
+    assert "note: adr-2026-10-30-x -> wi-one: affects from ADR to WorkItem is outside its endpoints" in \
+        capsys.readouterr().err
+    assert [e["to"] for e in premises.edges(store) if e["type"] == "affects"] == ["spec-x"]
+
+
 def test_tech_add_and_limit_refuse_before_the_node_is_written(store):
     from brain import techgraph
     _schema_plus(store, "Technology, Assumption", "alternative_to, limited_by, used_by, rests_on, revisit_when, affects",

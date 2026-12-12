@@ -241,10 +241,11 @@ def seen(store: Path, lid: str, frm: list[str] | None = None, pr: str = "", toda
     sets = [f"seen={seen_of(node) + 1}", f"last_seen={today}"]
     sets += [f"prs={_pr_list(_props(node).get('prs', ''), pr)}"] if pr else []
     sets += ["status=regressed", f"regressed={today}"] if regressed else []
-    graph.set_item(store, lid, sets)
     linked = {e["to"] for e in reg.edges if e.get("from") == lid}
-    graph.append_edges(store, _edges(lid, LEARNED, frm, skip=linked), EDGES,
-                       f"{today}: {lid} (brain lesson seen)")
+    edges = _edges(lid, LEARNED, frm, skip=linked)
+    graph.check_edges(store, edges)   # the endpoints' door, before the counters are written
+    graph.set_item(store, lid, sets)
+    graph.append_edges(store, edges, EDGES, f"{today}: {lid} (brain lesson seen)")
     out = _proposal(store, lid, today, propose, force=regressed)
     return {"node": Registry.load(store).nodes[lid], **out, "regressed": regressed}
 
