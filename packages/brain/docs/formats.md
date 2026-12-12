@@ -686,7 +686,10 @@ versioned by that id, not by a top-level `v`; it allows a key it does not name a
 one) and holds the type of each key it names; removing or retyping one is a new id. Its fixtures,
 `tests/fixtures/formats/status/v1/`, are the engine's document (`older`) and another emitter's, with keys of its own
 and no `brain` block (`newer`); `tests/test_probe.py` checks the probe's report against the schema and the fixture,
-and a consumer tests against the same two files.
+and a consumer tests against the same two files. `brain.toolchain` (wi-brain-machine-tools-probe, additive inside
+`v1`; null under `--quick`) gives each tool's `found` and `version`, and the Claude CLI's `channel` (`path`, `desktop`,
+`desktop-remote`, `file`) and `declared` (config.json `hosts.<name>.tools.claude` chose it): a hub reads it to record
+what a machine holds.
 
 **Out: the queue document.** `brain queue --json` prints the owner's queue (`brain.queue.build`), a contract for a
 program that reads it (a focus timer's connector; wi-brain-queue-json-contract), published as

@@ -288,6 +288,10 @@ Windows) or `desktop-remote` (the app's copy on a machine it reaches over SSH); 
 takes that version's copy (`2.1` the newest 2.1.x); `path` names the file itself (`~/.local/bin/claude`) and wins over
 `channel`. `-Claude` still wins over the entry, and the `cli` line names the entry it read. Nothing where the entry
 points stops the installer with the reason; a value it does not know is a `note` line, and its own lookup runs.
+`brain doctor` finds the CLI the same way, the entry first, and prints it on its `toolchain` line with each tool's
+version (`claude 2.1.345 (declared desktop-remote)`, `node 24.22.3`, `pwsh absent`); `brain doctor --json` carries it
+as `brain.toolchain`, which a hub records per machine. The entry is the override: write one only where the lookup
+does not find the CLI you want.
 Engines before 0.11.1 refuse `hosts.<name>.tools` in `brain config --check` (a note outside CI): write it once
 every machine runs 0.11.1 or later.
 

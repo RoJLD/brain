@@ -609,6 +609,15 @@ def _fact(v) -> str:
         ",".join(map(str, v)) if isinstance(v, list) else str(v)
 
 
+def _toolchain_cell(tool: str, t: dict | None) -> str:
+    """One tool of brain doctor's toolchain line: node 24.1.0, pnpm (no version), pwsh absent; claude with its
+    channel, « declared » when config.json's hosts.<name>.tools.claude chose it."""
+    if not t or not t.get("found"):
+        return f"{tool} absent" + (f" (declared {t.get('channel')}: nothing there)" if t and t.get("declared") else "")
+    where = f" ({'declared ' if t.get('declared') else ''}{t['channel']})" if t.get("channel") else ""
+    return f"{tool} {t.get('version') or '(no version)'}{where}"
+
+
 def render_doctor(doc: dict) -> list[str]:
     """brain doctor's text: the machine, the probes, the active profile, each entry's state, Recommended and the
     drift."""
@@ -646,6 +655,9 @@ def render_doctor(doc: dict) -> list[str]:
     lines.append(f"tools     python {tools.get('python', '?')}"
                  + (f", git {tools['git_version']}" if tools.get("git_version") else "")
                  + "".join(f", {t}" for t in found))
+    tc = b.get("toolchain")
+    if tc:
+        lines.append("toolchain " + ", ".join(_toolchain_cell(t, tc.get(t)) for t in probe.TOOLCHAIN if t in tc))
     c = b.get("container")
     if c is not None:
         if c.get("runtime"):
