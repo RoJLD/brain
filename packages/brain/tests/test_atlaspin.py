@@ -134,6 +134,36 @@ def test_a_scalar_yaml_cannot_build_is_a_refusal_not_a_crash(tmp_path, monkeypat
     assert out is None and said in errors[0], errors
 
 
+def _bomb(levels: int = 9) -> str:
+    """A registry of a few hundred bytes whose aliases stand for 10**levels values once copied."""
+    rows = ["l0: &l0 [x, x, x, x, x, x, x, x, x, x]"]
+    rows += [f"l{n}: &l{n} [{', '.join([f'*l{n - 1}'] * 10)}]" for n in range(1, levels + 1)]
+    return "\n".join(rows) + f"\ngraphs: [{{id: a, tags: *l{levels}}}]\n"
+
+
+def test_an_alias_bomb_is_refused_and_writes_nothing(tmp_path, monkeypatch, store):
+    root = _registry(tmp_path, monkeypatch, store)
+    up, _ = _clone(tmp_path)
+    (up / GRAPHS).write_text(_bomb(), encoding="utf-8")
+    _git(up, "commit", "-q", "-am", "bomb")
+    assert len((up / GRAPHS).read_bytes()) < 1000
+    out, errors = atlaspin.pin(root, "lab", up, "main", GRAPHS)
+    assert out is None and f"more than {atlaspin.MAX_NODES} values" in errors[0], errors
+    assert not atlaspin.pin_file("lab").exists()
+
+
+def test_a_blob_past_the_size_cap_is_refused_before_it_is_read(tmp_path, monkeypatch, store):
+    root = _registry(tmp_path, monkeypatch, store)
+    up, _ = _clone(tmp_path)
+    monkeypatch.setattr(atlaspin, "MAX_BYTES", 1000)
+    shown = []
+    real = atlaspin._git
+    monkeypatch.setattr(atlaspin, "_git", lambda c, *a: shown.append(a[0]) or real(c, *a))
+    out, errors = atlaspin.pin(root, "lab", up, "main", GRAPHS)   # the fixture: a few KB
+    assert out is None and "past the 1000 a registry may hold" in errors[0], errors
+    assert "show" not in shown and not atlaspin.pin_file("lab").exists()
+
+
 def test_a_set_and_binary_value_are_kept_as_json_holds_them(tmp_path, monkeypatch, store):
     root = _registry(tmp_path, monkeypatch, store)
     up, _ = _clone(tmp_path)

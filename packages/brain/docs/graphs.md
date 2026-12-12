@@ -161,7 +161,9 @@ brain graphs --atlas --all              # the read project's block now lists its
 
 - **The pin.** Each registry is read from the local clone with `git show <commit>:<path>` (never a checkout, never
   a write there), its shape checked (a mapping with its list; each entry a mapping with its `id`, or a lens's `name`,
-  as text with no space, none twice), and one machine-local copy written, `$BRAIN_HOME/atlas/<project>.json`
+  as text with no space, none twice; a blob past 4 MiB is refused before it is read, and a registry past 200,000
+  values once its YAML aliases are copied is refused, so an alias bomb never fills the memory), and one machine-local
+  copy written, `$BRAIN_HOME/atlas/<project>.json`
   (`{v: 1, project, pinned: {ref, at}, graphs: {file, doc} | null, lenses: {file, doc} | null}`), atomically: a
   refused pin (not a read project, no registry given, a ref the clone lacks, a file not there or of the wrong shape)
   exits 1 and keeps the copy already pinned. Pin again to move it to another commit: a pin replaces the whole copy,

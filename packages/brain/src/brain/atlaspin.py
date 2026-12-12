@@ -36,6 +36,8 @@ LISTS = {"graphs": ("graphs", "id"), "lenses": ("lenses", "name")}   # registry:
 BACKENDS = {"kuzudb": "kuzu"}   # a registry's backend word, as the atlas names it (brain.atlas.CODE_STORAGE's word)
 GRAPH_TYPOLOGY = {"kuzu": "property-multigraph"}   # a registry graph's typology by its backend; else other
 LENS_TYPOLOGY = {"meta": "graph-of-graphs", "code": "code-property-graph"}   # a lens's by its graph_type; else other
+MAX_BYTES = 4 * 1024 * 1024   # a registry's blob, refused past it before git show reads it (a real one: ~50 KB)
+MAX_NODES = 200_000           # the values a registry may hold once its aliases are copied (a real one: ~5,000)
 WRITER = "its own repo (read only here)"
 READER = "brain graphs --atlas"
 
@@ -65,15 +67,21 @@ def _refused(root: Path, project: str, checkout: Path, ref: str, files: dict[str
     return ""
 
 
-def _plain(value):
+def _plain(value, budget: list[int] | None = None):
     """A parsed YAML value as JSON holds it: a date or a time as its ISO text, a key as text, a set as a sorted list,
-    any other value JSON lacks (bytes, a tagged object) as its text."""
+    any other value JSON lacks (bytes, a tagged object) as its text. Each alias is copied where it is used, so a few
+    anchors can stand for billions of nodes: past :data:`MAX_NODES` copied, :class:`PinError` (``budget``: the nodes
+    still allowed, shared by the whole walk)."""
+    budget = budget if budget is not None else [MAX_NODES]
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise PinError(f"more than {MAX_NODES} values once its aliases are expanded (an alias bomb, or not a registry)")
     if isinstance(value, dict):
-        return {str(k): _plain(v) for k, v in value.items()}
+        return {str(k): _plain(v, budget) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_plain(v) for v in value]
+        return [_plain(v, budget) for v in value]
     if isinstance(value, (set, frozenset)):
-        return sorted((_plain(v) for v in value), key=str)
+        return sorted((_plain(v, budget) for v in value), key=str)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if value is None or isinstance(value, (str, bool, int, float)):
@@ -109,11 +117,19 @@ def _read(checkout: Path, sha: str, file: str, which: str) -> tuple[dict | None,
 
     from . import graph
     where = f"{file} at {sha[:12]}"
+    size = _git(checkout, "cat-file", "-s", f"{sha}:{file}")   # the blob's size, before its bytes are read
+    if size.returncode:
+        return None, [f"{checkout}: no {file} at {sha[:12]}"]
+    if int(size.stdout.decode("ascii", "replace").strip() or 0) > MAX_BYTES:
+        return None, [f"{where}: {size.stdout.decode('ascii', 'replace').strip()} bytes, past the {MAX_BYTES} a "
+                      "registry may hold (not a registry?)"]
     shown = _git(checkout, "show", f"{sha}:{file}")
     if shown.returncode:
         return None, [f"{checkout}: no {file} at {sha[:12]}"]
     try:
         doc = _plain(graph.load_yaml(shown.stdout.decode("utf-8-sig")))
+    except PinError as exc:
+        return None, [f"{where}: {exc}"]
     except (yaml.YAMLError, UnicodeDecodeError, RecursionError, ValueError, TypeError) as exc:
         # ValueError: a scalar the resolver takes for a date that is none (2024-13-45)
         return None, [f"{where}: not a YAML document ({str(exc).splitlines()[0] if str(exc) else exc})"]
