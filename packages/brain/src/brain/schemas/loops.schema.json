@@ -37,7 +37,7 @@
         "may": {"enum": ["propose", "gesture"], "description": "What it may do: propose (a PR, a DDR, a message, never a write of its own) or gesture (apply the one gesture the owner decided in advance)."},
         "gesture": {"type": "string", "minLength": 1, "description": "may: gesture: the gesture it applies (an automation catalogue id, a command)."},
         "decided_by": {"type": "string", "minLength": 1, "description": "may: gesture: the ADR by which the owner decided that gesture in advance."},
-        "last_run": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:?[0-9]{2})?)?$", "description": "Its last run: a day (YYYY-MM-DD) or a time (ISO 8601, UTC when no offset)."},
+        "last_run": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})?)?$", "description": "Its last run: a day (YYYY-MM-DD) or a time (ISO 8601, UTC when no offset)."},
         "runs_in": {"type": "string", "minLength": 1, "description": "Where its code lives: a skill, a scheduled command, a workflow script, a hook."},
         "metric": {"type": "object", "required": ["name", "direction"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "direction": {"enum": ["min", "max"]}}, "description": "A loop that optimises: what it measures and which way is better."},
         "evaluator": {"type": "object", "required": ["what"], "additionalProperties": false, "properties": {"what": {"type": "string", "minLength": 1}, "sha": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}}, "description": "The frozen evaluator, outside the loop's surface, pinned at a SHA."},

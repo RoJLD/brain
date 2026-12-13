@@ -242,3 +242,41 @@ def test_the_newer_fixture_keeps_its_key_in_read_mode_and_is_refused_in_strict_m
     assert read.errors == [] and read.loops[0]["run_ledger"] == "ledger/loops.jsonl"
     assert "unknown field 'run_ledger'" in read.warnings[0]
     assert any("unknown field 'run_ledger'" in e for e in loops.read(tmp_path, strict=True).errors)
+
+
+# --- review round 1 ---
+
+def test_an_impossible_yaml_date_is_an_error_not_a_crash(tmp_path):
+    (tmp_path / "loops.yaml").write_text(GOOD.replace("last_run: 2026-12-07", "last_run: 2026-02-30"),
+                                         encoding="utf-8")
+    rep = loops.read(tmp_path)
+    assert rep.present and rep.errors[0].startswith("loops.yaml: unreadable YAML:")
+    assert cli.main(["--root", str(tmp_path), "loops", "--check"]) == 1
+
+
+def test_an_id_with_a_newline_keeps_its_table_row_whole(tmp_path):
+    (tmp_path / "loops.yaml").write_text(GOOD.replace("id: weekly-digest", 'id: "weekly\\n"'), encoding="utf-8")
+    row = next(line for line in loops.view(tmp_path).splitlines() if line.startswith("| `weekly"))
+    assert row.startswith("| `weekly` | the week's digest |")
+
+
+def test_json_takes_a_date_key_and_refuses_write(tmp_path, capsys):
+    (tmp_path / "loops.yaml").write_text(GOOD.replace("    runs_in: a scheduled command\n",
+                                                      "    runs_in: a scheduled command\n    2026-01-01: x\n"),
+                                         encoding="utf-8")
+    cli.main(["--root", str(tmp_path), "loops", "--json"])
+    assert json.loads(capsys.readouterr().out)["loops"][0]["2026-01-01"] == "x"
+    assert cli.main(["--root", str(tmp_path), "loops", "--json", "--write"]) == 2
+
+
+def test_a_newer_file_keeps_its_view_untouched_by_sync_and_check(tmp_path):
+    (tmp_path / "loops.yaml").write_text(GOOD.replace("v: 1", "v: 2"), encoding="utf-8")
+    (tmp_path / "notes").mkdir()
+    (tmp_path / loops.VIEW).write_text("a newer brain's view\n", encoding="utf-8")
+    assert loops.sync_lines(tmp_path, "lab") == [] and not loops.view_stale(tmp_path, "lab")
+    assert (tmp_path / loops.VIEW).read_text(encoding="utf-8") == "a newer brain's view\n"
+
+
+def test_a_top_level_error_reads_plainly_and_fractional_seconds_pass():
+    assert loops.judge({"loops": []}).errors == ["loops.yaml: missing 'v'"]
+    assert loops.judge(_doc(_loop(last_run="2026-11-01T10:00:00.5Z"))).errors == []

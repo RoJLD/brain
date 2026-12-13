@@ -137,9 +137,15 @@ def judge(data, strict: bool | None = None) -> Report:
 def _schema_findings(data: dict, strict: bool, rep: Report) -> None:
     """The schema's errors into ``rep``; an unknown key an error when ``strict``, else a note (kept)."""
     errors, unknown = schema.validate("loops", data, schema.READ)
-    rep.errors += [f"{FILE}: {e.removeprefix('loops').lstrip('.')}" for e in errors]
+    rep.errors += [f"{FILE}: {_where(e)}" for e in errors]
     for u in unknown:
-        rep.errors += schema.tolerate(f"{FILE}: {u.removeprefix('loops').lstrip('.')}", strict, rep.warnings)
+        rep.errors += schema.tolerate(f"{FILE}: {_where(u)}", strict, rep.warnings)
+
+
+def _where(message: str) -> str:
+    """A schema message without the schema's own name in front (``loops.loops[0].stop: ...`` -> ``loops[0].stop:
+    ...``; ``loops: missing 'v'`` -> ``missing 'v'``)."""
+    return message.removeprefix("loops").lstrip(".:").lstrip()
 
 
 def _rule_errors(rows: list, loops: list[dict]) -> list[str]:
@@ -166,7 +172,8 @@ def read(root: Path, strict: bool | None = None) -> Report:
         return Report()
     try:
         data = graph.load_yaml_file(f)
-    except (OSError, UnicodeDecodeError, graph._yaml().YAMLError) as exc:   # said, never a crash
+    except (OSError, ValueError, OverflowError, RecursionError, graph._yaml().YAMLError) as exc:   # said, never a
+        # crash: an impossible date (last_run: 2026-02-30) is PyYAML's ValueError, not a YAMLError
         return Report(errors=[f"{FILE}: unreadable YAML: {' '.join(str(exc).split())}"], present=True)
     return judge(data, strict)
 
@@ -205,8 +212,21 @@ def check_store(root: Path, name: str, stale) -> int:
 
 
 def sync_lines(root: Path, name: str) -> list[str]:
-    """``brain sync``'s step: the view written when the file is there and the view differs; the line it prints."""
-    return [f"view: {VIEW} written"] if applies(root) and write_view(root, name) else []
+    """``brain sync``'s step: the view written when the file is there, readable by this engine (:func:`owned`), and
+    the view differs; the line it prints."""
+    return [f"view: {VIEW} written"] if owned(root) and write_view(root, name) else []
+
+
+def owned(root: Path) -> bool:
+    """Whether ``root``'s loops file is there and not a newer brain's (a higher ``v``): that brain's view is left as
+    it wrote it, neither rewritten nor called stale."""
+    if not applies(root):
+        return False
+    try:
+        data = graph.load_yaml_file(root / FILE)
+    except (OSError, ValueError, OverflowError, RecursionError, graph._yaml().YAMLError):
+        return True   # unreadable: brain check says why; the view says it too
+    return not (isinstance(data, dict) and schema.newer(FILE, data.get("v"), FORMAT))
 
 
 def check_lines(root: Path) -> tuple[list[str], int]:
@@ -229,6 +249,11 @@ def _cell(v) -> str:
     text = " ".join(_day(v).split()) if not isinstance(v, (list, tuple)) else ", ".join(" ".join(str(x).split())
                                                                                          for x in v)
     return (text or "-").replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _code(lid: str) -> str:
+    """An id as a code cell, on one line and without a backquote or a bar."""
+    return f"`{' '.join(lid.split()).replace('`', '').replace('|', '/')}`"
 
 
 def _limits(b) -> str:
@@ -255,7 +280,7 @@ def _scale_table(scale: str, rows: list[dict]) -> list[str]:
     out = [f"## {scale.capitalize()} ({len(rows)})", "",
            "| Loop | What | Starts | Owner | Budget | Stop | May | Last run | Runs in |",
            "|---|---|---|---|---|---|---|---|---|"]
-    out += [f"| `{lp['id']}` | {_cell(lp.get('what'))} | {_cell(_start(lp))} | {_cell(lp.get('owner'))} | "
+    out += [f"| {_code(lp['id'])} | {_cell(lp.get('what'))} | {_cell(_start(lp))} | {_cell(lp.get('owner'))} | "
             f"{_cell(_limits(lp.get('budget')))} | {_cell(lp.get('stop'))} | {_cell(_may(lp))} | "
             f"{_cell(lp.get('last_run'))} | {_cell(lp.get('runs_in'))} |" for lp in rows]
     return out + [""]
@@ -266,7 +291,7 @@ def _measured_row(lp: dict) -> str:
     metric = f"{m.get('name', '?')} ({m.get('direction', '?')})" if isinstance(m, dict) else m
     evaluator = ev if not isinstance(ev, dict) else (f"{ev.get('what', '?')} @ {ev['sha']}" if ev.get("sha")
                                                      else ev.get("what"))
-    return (f"| `{lp['id']}` | {_cell(metric)} | {_cell(evaluator)} | {_cell(lp.get('surface'))} | "
+    return (f"| {_code(lp['id'])} | {_cell(metric)} | {_cell(evaluator)} | {_cell(lp.get('surface'))} | "
             f"{_cell(lp.get('keep'))} | {_cell(lp.get('pattern'))} | {_cell(lp.get('trial_log'))} |")
 
 
@@ -305,8 +330,9 @@ def write_view(root: Path, name: str = "") -> bool:
 
 
 def view_stale(root: Path, name: str = "") -> bool:
-    """Whether the view differs from what :func:`write_view` would write (missing included), once the file exists."""
-    if not applies(root):
+    """Whether the view differs from what :func:`write_view` would write (missing included), once the file exists
+    and is not a newer brain's."""
+    if not owned(root):
         return False
     f = root / VIEW
     return not f.is_file() or f.read_text(encoding="utf-8") != view(root, name)
