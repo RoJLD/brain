@@ -18,7 +18,8 @@ USAGE_ORDER = 250   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain profile [--json] [--quick]   (alias brain doctor) this machine's facts at zero token, each probe with its
                  own timeout (CPU, memory, GPUs and their VRAM, the inference backend, disks and BRAIN_HOME's size,
-                 tools, container runtime, Kubernetes context, disk encryption, ECC memory, a battery), the
+                 tools, the toolchain (claude and its channel, node, pnpm, pwsh, git, python... and their versions), container
+                 runtime, Kubernetes context, disk encryption, ECC memory, a battery), the
                  machine's identity (its name and OS install anchor, a doubt said with its question), each fact's
                  source (agent, probed, nodes file, declared, unknown), the active profile and its overrides,
                  each capability's and stack's state (on, to install, fallback, missing, off, unavailable, planned),

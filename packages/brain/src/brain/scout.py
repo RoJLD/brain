@@ -352,21 +352,60 @@ def base_of(top: Path, spec: str) -> tuple[str, str]:
 def main(args, root: Path | None) -> int:
     p, cfgs, c, top, registered = resolve(args, root)
     if registered and not _code_repo(p, top):
-        kinds = ", ".join(str(t) for t in p.lifecycle.get("typologies") or [])
-        print(f"scout: {p.name} is of kinds {kinds}, which meet no software pack: the scout is the software pack's "
-              "(declare it in repos: or production: of its registry entry to audit its code anyway)")
+        _print_not_software(p)
         return 0
-    spec = args.diff or ""
+    base_ref, base_rev, new_rev = _range(top, args.diff or "")
+    base_tree, new_tree = _trees(top, base_rev, new_rev)
+    trees, errors = _other_trees(args, cfgs, c)
+    if not registered:
+        p.stores = []
+    base_dirs = {x.split("/")[0] for x in base_tree.files if "/" in x}   # a folder the change empties still counts
+    new = audit.measure(p, cfgs, {**trees, c.name: new_tree}, extra_dirs={c.name: base_dirs})
+    base = audit.measure(p, cfgs, {**trees, c.name: base_tree})
+    rows = changed(top, base_rev, new_rev)
+    touched = _touched(top, rows, base_tree, new_tree, new_rev, new["facts"][c.name].units)
+    out = _classified(args, c, rows, touched, new, base, root)
+    out = sorted(out + _structure(args, p, c, top, rows, base_tree, new_tree, base_rev, new_rev, root, touched,
+                                  cfgs[0].name if cfgs else c.name)
+                 + _reread(p, cfgs, c, top, rows, base_rev, new_rev), key=_rank)
+    # the format lints, each backend the owner switched on (brain.formatlint): info and DEFER lines, never blocking
+    lint_rows, lint_na = formatlint.signals(c.name, rows, base_tree, new_tree, formatlint.enabled(root))
+    out, errors = sorted(out + lint_rows, key=_rank), {**errors, **lint_na}
+    if args.json:
+        _print_json(p, c, base_ref, base_rev, new_rev, out)
+    else:
+        _print_text(p, c, base_ref, base_rev, new_rev, out, rows, new, registered, errors)
+    n_new, n_left, _, _ = _counts(out)
+    return 1 if n_new + n_left else 0
+
+
+def _print_not_software(p: projects.Project) -> None:
+    kinds = ", ".join(str(t) for t in p.lifecycle.get("typologies") or [])
+    print(f"scout: {p.name} is of kinds {kinds}, which meet no software pack: the scout is the software pack's "
+          "(declare it in repos: or production: of its registry entry to audit its code anyway)")
+
+
+def _trees(top: Path, base_rev: str, new_rev: str) -> tuple[inventory.Tree, inventory.Tree]:
+    """(the base's tree, the new commit's or the working tree's)."""
+    base_tree = inventory.git_tree(top, base_rev)
+    return base_tree, inventory.git_tree(top, new_rev) if new_rev else inventory.work_tree(top)
+
+
+def _range(top: Path, spec: str) -> tuple[str, str, str]:
+    """(the base's name, its commit, the new commit: '' for the working tree) of ``--diff``: ``A..B`` commits only,
+    else from the merge-base of BASE (default: the default branch) to the working tree."""
     if ".." in spec:
         a, b = spec.split("..", 1)
-        base_ref = a
         base_rev = git(top, "rev-parse", "--verify", f"{a}^{{commit}}").strip()
         new_rev = git(top, "rev-parse", "--verify", f"{b or 'HEAD'}^{{commit}}").strip()
-    else:
-        base_ref, base_rev = base_of(top, spec)
-        new_rev = ""
-    base_tree = inventory.git_tree(top, base_rev)
-    new_tree = inventory.git_tree(top, new_rev) if new_rev else inventory.work_tree(top)
+        return a, base_rev, new_rev
+    base_ref, base_rev = base_of(top, spec)
+    return base_ref, base_rev, ""
+
+
+def _other_trees(args, cfgs: list, c) -> tuple[dict, dict]:
+    """(the trees of the project's other repos as they are now, why a repo was not read): --store's worktree in
+    place of the code store's checkout (a cross-repo change)."""
     others = [x for x in cfgs if x.name != c.name]
     trees, _, errors = audit.trees_now(others)
     store_dir = getattr(args, "audit_store", None)
@@ -376,59 +415,60 @@ def main(args, root: Path | None) -> int:
         for x in others:
             if x.path.resolve() in (s_main, s_top):
                 trees[x.name] = inventory.work_tree(s_top)
-    if not registered:
-        p.stores = []
-    base_dirs = {x.split("/")[0] for x in base_tree.files if "/" in x}   # a folder the change empties still counts
-    new = audit.measure(p, cfgs, {**trees, c.name: new_tree}, extra_dirs={c.name: base_dirs})
-    base = audit.measure(p, cfgs, {**trees, c.name: base_tree})
-    rows = changed(top, base_rev, new_rev)
-    deleted = {old for st, old, _ in rows if st[0] in "DR"}
-    added = {path for st, _, path in rows if st[0] in "AC"}
-    renamed = {path: old for st, old, path in rows if st[0] == "R"}
+    return trees, errors
+
+
+def _touched(top: Path, rows: list, base_tree: inventory.Tree, new_tree: inventory.Tree, new_rev: str,
+             units) -> dict[str, bool]:
+    """{a path the change touches, or a changed module's command: whether the touch is light}."""
     touched: dict[str, bool] = {}
     for row in rows:
         if row[2]:
             touched[row[2]] = light_touch(top, row, base_tree, new_tree, new_rev)
-    for u in new["facts"][c.name].units:   # a changed module's commands (a test's edit touches no unit)
+    for u in units:   # a changed module's commands (a test's edit touches no unit)
         if u.kind == "command" and u.path in touched:
             touched.setdefault(u.name, touched[u.path])
+    return touched
+
+
+def _classified(args, c, rows: list, touched: dict[str, bool], new: dict, base: dict, root: Path | None) -> list:
+    """The full audit's findings on the change, tagged NEW, LEFT, DEFER, light or info (:func:`classify`)."""
+    deleted = {old for st, old, _ in rows if st[0] in "DR"}
+    added = {path for st, _, path in rows if st[0] in "AC"}
+    renamed = {path: old for st, old, path in rows if st[0] == "R"}
     ev = base["facts"][c.name].evidence
     script_exts = {Path(u.path).suffix for u in base["facts"][c.name].units
                    if u.kind == "script" and inventory.script_evidence(u, ev)[0]}
     limit = args.limit if args.limit is not None else c.scout_limit
-    out = classify(touched, deleted, added, c.name, new, base, renamed, limit, script_exts,
-                   feature_coverage.strict(root))
-    out = sorted(out + _structure(args, p, c, top, rows, base_tree, new_tree, base_rev, new_rev, root, touched,
-                                  cfgs[0].name if cfgs else c.name)
-                 + _reread(p, cfgs, c, top, rows, base_rev, new_rev), key=_rank)
-    # the format lints, each backend the owner switched on (brain.formatlint): info and DEFER lines, never blocking
-    lint_rows, lint_na = formatlint.signals(c.name, rows, base_tree, new_tree, formatlint.enabled(root))
-    out, errors = sorted(out + lint_rows, key=_rank), {**errors, **lint_na}
-    n_new = sum(1 for f in out if f["tag"] == "NEW")
-    n_left = sum(1 for f in out if f["tag"] == "LEFT")
-    n_defer = sum(1 for f in out if f["tag"] == "DEFER")
-    n_just = _tagged(out, "justified")
+    return classify(touched, deleted, added, c.name, new, base, renamed, limit, script_exts,
+                    feature_coverage.strict(root))
+
+
+def _counts(out: list[dict]) -> tuple[int, int, int, int]:
+    """(NEW, LEFT, DEFER, justified) among the findings."""
+    return (sum(1 for f in out if f["tag"] == "NEW"), sum(1 for f in out if f["tag"] == "LEFT"),
+            sum(1 for f in out if f["tag"] == "DEFER"), _tagged(out, "justified"))
+
+
+def _print_json(p: projects.Project, c, base_ref: str, base_rev: str, new_rev: str, out: list[dict]) -> None:
+    n_new, n_left, n_defer, n_just = _counts(out)
+    print(json.dumps({"scout": 1, "ruleset": audit.RULESET, "project": p.name, "repo": c.name,
+                      "base": base_rev, "base_ref": base_ref, "new": new_rev or "worktree", "findings": out,
+                      "new_findings": n_new, "left": n_left, "deferred": n_defer, "justified": n_just,
+                      "item": audit.item_id(c), "structure": structure.thresholds(p.audit)},
+                     ensure_ascii=False, indent=1, sort_keys=True))
+
+
+def _print_text(p: projects.Project, c, base_ref: str, base_rev: str, new_rev: str, out: list[dict], rows: list,
+                new: dict, registered: bool, errors: dict) -> None:
+    n_new, n_left, n_defer, n_just = _counts(out)
     item = audit.item_id(c)
-    if args.json:
-        print(json.dumps({"scout": 1, "ruleset": audit.RULESET, "project": p.name, "repo": c.name,
-                          "base": base_rev, "base_ref": base_ref, "new": new_rev or "worktree", "findings": out,
-                          "new_findings": n_new, "left": n_left, "deferred": n_defer, "justified": n_just,
-                          "item": item, "structure": structure.thresholds(p.audit)},
-                         ensure_ascii=False, indent=1, sort_keys=True))
-        return 1 if n_new + n_left else 0
     print(f"== scout {p.name}/{c.name}: {base_ref}@{base_rev[:7]}..{new_rev[:7] or 'worktree'}  (rules "
           f"{audit.RULESET}, {len(rows)} file(s) changed)")
     for f in out:
-        cls = f" {f['class']}" if f["class"] else ""
-        sev = "" if f["severity"] == "info" else f" {f['severity']}"
-        print(f"{f['tag']:<6}{sev} {f['check']:<16} {f['unit']}{cls}: {f['why']}"
-              + (f" -> {f['fix']}" if f["fix"] and f["tag"] in ("NEW", "LEFT") else "")
-              + (f" -> {item}" if f["tag"] == "DEFER" else ""))
+        print(_finding_line(f, item))
     if n_defer:
-        store = p.stores[0] if p.stores else None
-        if store is None or not (store / "schema.yaml").is_file() or item not in graph.node_index(store):
-            print(f"DEFER  {item} does not exist: brain --project {p.name} item add {item} --title \"{c.name} up to "
-                  f"the standard (brain audit debt): by batches, production first\" --prop priority_proposed=P2")
+        _print_missing_item(p, c, item)
     r = next((x for x in new["repos"] if x["name"] == c.name), {})
     pend = [x["check"] for x in r.get("not_measured", [])]
     if pend:
@@ -439,4 +479,20 @@ def main(args, root: Path | None) -> int:
         print(f"N/A    {name}: {why}")
     print(f"scout: {n_new + n_left} to fix in this PR ({n_new} NEW, {n_left} LEFT), {n_defer} deferred"
           f"{_justified(n_just)}; then brain audit --diff again")
-    return 1 if n_new + n_left else 0
+
+
+def _finding_line(f: dict, item: str) -> str:
+    """A finding's line: its tag, severity, check, unit and class, why, and its fix (NEW, LEFT) or the debt item."""
+    cls = f" {f['class']}" if f["class"] else ""
+    sev = "" if f["severity"] == "info" else f" {f['severity']}"
+    return (f"{f['tag']:<6}{sev} {f['check']:<16} {f['unit']}{cls}: {f['why']}"
+            + (f" -> {f['fix']}" if f["fix"] and f["tag"] in ("NEW", "LEFT") else "")
+            + (f" -> {item}" if f["tag"] == "DEFER" else ""))
+
+
+def _print_missing_item(p: projects.Project, c, item: str) -> None:
+    """The command that adds the repo's debt item, when the deferred findings point at one the store lacks."""
+    store = p.stores[0] if p.stores else None
+    if store is None or not (store / "schema.yaml").is_file() or item not in graph.node_index(store):
+        print(f"DEFER  {item} does not exist: brain --project {p.name} item add {item} --title \"{c.name} up to "
+              f"the standard (brain audit debt): by batches, production first\" --prop priority_proposed=P2")
