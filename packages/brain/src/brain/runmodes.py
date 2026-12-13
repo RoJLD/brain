@@ -5,10 +5,13 @@ Three modes: ``auto`` (the day's coordinators and their lots), ``night`` (the ni
 ``objective`` (a loop that runs toward an objective). ``run_modes.current`` names the mode in force (default
 ``auto``). Each mode holds, every key optional:
 
-- ``sessions``: the coordinators' session cap in that mode; never above the usage guard's ``usage.guard.sessions``
-  (the hook's hard cap, brain.governor), which it lowers and never raises; absent: the guard's.
+- ``sessions``: the coordinators' session cap in that mode, read by the coordinators (``brain modes show``), not
+  enforced: the usage guard's hook (brain.governor) enforces ``usage.guard.sessions`` (and a project's own lower
+  ``usage:``); a mode's cap is never above the guard's (brain check refuses it); absent: the guard's.
 - ``quota_stop``: the weekly quota's percent from which no new lot starts (default :data:`QUOTA_STOP`, the standing
-  ADR's stop); for ``night``, absent: ``night.quota_stop``.
+  ADR's stop); for ``night``, absent: ``night.quota_stop``, else 85. ``brain usage quota`` opens no new wave once the
+  week's percent now reaches a stop a mode sets; with none set its advice is as before (only P0/P1 waves from 85 % at
+  the reset).
 - ``handover_at``: the share of a session's context budget at which it checkpoints and hands over (default
   :data:`HANDOVER_AT`, the owner's sub-session rule); for ``night``, absent: ``night.restart_at``, else the night
   queue's own default (:data:`NIGHT_HANDOVER_AT`).
@@ -66,7 +69,10 @@ def _raw(cfg: config.Config) -> dict:
 def _guard_sessions(cfg: config.Config) -> int:
     from . import governor  # its limits over its defaults, as the hook reads them
     usage = cfg.data.get("usage") if isinstance(cfg.data.get("usage"), dict) else {}
-    return int(governor.limits_of(usage.get("guard"))[0]["sessions"])
+    try:
+        return int(governor.limits_of(usage.get("guard"))[0]["sessions"])
+    except (OverflowError, ValueError):   # 1e999 reads as inf, which the guard's check lets through
+        return int(governor.DEFAULTS["sessions"])
 
 
 def _bounded(v, key: str):
@@ -122,8 +128,9 @@ def _merge_of(raw) -> dict:
     for repo, rule in (raw.items() if isinstance(raw, dict) else ()):
         if not (isinstance(repo, str) and REPO_RE.match(repo) and isinstance(rule, dict)):
             continue
-        conds = [c for c in rule.get("conditions") or [] if isinstance(c, str) and CONDITION_RE.match(c)]
-        hold = [g for g in rule.get("hold") or [] if isinstance(g, str) and g.strip()]
+        conds, hold = (v if isinstance(v, list) else [] for v in (rule.get("conditions"), rule.get("hold")))
+        conds = [c for c in conds if isinstance(c, str) and CONDITION_RE.match(c)]
+        hold = [g for g in hold if isinstance(g, str) and g.strip()]
         out[repo] = {"conditions": conds, "hold": hold,
                      "adr": rule.get("adr") if isinstance(rule.get("adr"), str) else ""}
     return out

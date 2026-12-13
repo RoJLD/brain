@@ -107,7 +107,7 @@ def test_brain_modes_show(tmp_path, monkeypatch, capsys):
 
 def test_the_quota_advice_reads_the_stop_of_the_mode_in_force(tmp_path, monkeypatch):
     _cfg(tmp_path, monkeypatch, {"run_modes": {"auto": {"quota_stop": 70}}})
-    assert quota.quota_stop() == {"pct": 70.0, "mode": "auto"}
+    assert quota.quota_stop() == {"pct": 70.0, "mode": "auto", "set": True}
     base = {"readings": 1, "conversion": {"pct_per_usd": 0.03}, "pct_now": 40.0, "pace": {"at_reset": 75.0}}
     assert quota.advice({**base, "quota_stop": quota.quota_stop()})[0] == "p0p1"   # 75 at the reset, stop 70
     assert quota.advice({**base, "quota_stop": {"pct": 85.0, "mode": "auto"}})[0] == "room"
@@ -115,7 +115,32 @@ def test_the_quota_advice_reads_the_stop_of_the_mode_in_force(tmp_path, monkeypa
     level, text = quota.advice({**base, "pct_now": 72.0, "quota_stop": quota.quota_stop()})
     assert level == "none" and text.startswith("the quota stop is reached (70 %, run mode auto)")
     fc = quota.forecast([], [], datetime(2026, 1, 5, 12, tzinfo=timezone.utc))
-    assert fc["quota_stop"] == {"pct": 70.0, "mode": "auto"}
+    assert fc["quota_stop"] == {"pct": 70.0, "mode": "auto", "set": True}
+
+
+def test_without_run_modes_the_quota_advice_is_as_before(tmp_path, monkeypatch):
+    _cfg(tmp_path, monkeypatch, {})
+    stop = quota.quota_stop()
+    assert stop == {"pct": 85.0, "mode": "auto", "set": False}
+    base = {"readings": 1, "conversion": {"pct_per_usd": 0.03}, "pct_now": 90.0, "pace": {"at_reset": 93.0}}
+    assert quota.advice({**base, "quota_stop": stop}) == ("p0p1", "open only P0/P1 waves")   # 90 % now: no new stop
+
+
+@pytest.mark.parametrize("odd", [
+    '{"run_modes": {"auto": {"merge": {"a/b": {"conditions": 5, "hold": 3}}}}}',
+    '{"run_modes": {"auto": {"merge": {"a/b": {"conditions": true, "hold": {"x": 1}}}}}}',
+    '{"usage": {"guard": {"sessions": 1e999}}}',
+])
+def test_an_odd_config_never_breaks_the_readers(tmp_path, monkeypatch, odd):
+    f = tmp_path / config.FILE
+    f.write_text('{"v": 1, "identity": {"owner": "Ada"}, ' + odd[1:], encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(f))
+    cfg = config.load()
+    m = runmodes.mode(cfg)
+    assert m["quota_stop"] == 85.0 and m["handover_at"] == 0.8
+    assert all(r == {"conditions": [], "hold": [], "adr": ""} for r in m["merge"].values())
+    assert quota.quota_stop()["pct"] == 85.0 and brief.handover_of(cfg) == "80 %"
+    assert isinstance(config.check_config(cfg), list)   # brain check reports, never raises
 
 
 def test_the_brief_checkpoints_at_the_modes_hand_over_threshold(tmp_path, monkeypatch):

@@ -37,9 +37,9 @@ ledger (brain.usage) has every session's cost at API prices by UTC hour; from th
               fit in the room the live sessions leave.
   advice      under the quota stop at the reset: room for waves (and how many queue items fit); from the stop to
               100 %: open only P0/P1 waves; 100 % before the reset, at the pace or with the live sessions' left, or
-              the week's percent now at the stop or above: open no new wave, finish the live ones. The stop is the
-              run mode in force's (config.json ``run_modes``, brain.runmodes; default ``WARN``, 85, the standing
-              ADR's).
+              the week's percent now at a stop the run mode in force sets: open no new wave, finish the live ones.
+              The stop is the run mode in force's (config.json ``run_modes``, brain.runmodes; default ``WARN``, 85,
+              the standing ADR's, which only moves the P0/P1 line).
 
 ``brain usage quota`` prints it, ``brain status`` gives its line, and each computation writes
 ``<BRAIN_HOME>/usage/quota.json`` (the forecast and its line): the cockpit's to read, as its panels re-read a file
@@ -354,8 +354,8 @@ def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str 
     """The window's percent now, at the reset at the last ``PACE_HOURS`` hours' pace, the live sessions' and the
     queue's share, and the advice (``LEVELS``). Only the readings of the plan in force (``plans``: config.json
     ``usage.plans``) are used; below ``CAL_MIN`` converted ones the conversion is uncalibrated (``uncalibrated``)
-    and a weekly forecast gives the 5-hour window's estimate (``window_5h``) instead. ``stop``: {pct, mode}, the
-    quota stop (default :func:`quota_stop`'s)."""
+    and a weekly forecast gives the 5-hour window's estimate (``window_5h``) instead. ``stop``: {pct, mode, set},
+    the quota stop (default :func:`quota_stop`'s)."""
     plan = usage.plan_of(iso(now)[:10], plans)
     every = readings  # the weekly reset is the account's, whatever the plan: only the conversion is the plan's
     readings = [r for r in readings if not plan or plan_of_reading(r, plans) == plan]
@@ -429,14 +429,15 @@ def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str 
 
 
 def quota_stop(root: Path | None = None) -> dict:
-    """{pct, mode}: the quota stop of the run mode in force (config.json ``run_modes``, brain.runmodes); :data:`WARN`
-    when config.json cannot be read."""
+    """{pct, mode, set}: the quota stop of the run mode in force (config.json ``run_modes``, brain.runmodes; ``set``:
+    a key gave it, not the default); :data:`WARN` when config.json cannot be read."""
     from . import runmodes
     try:
         cfg = config.load(root)
-        return {"pct": runmodes.quota_stop(cfg), "mode": runmodes.current(cfg)}
-    except (OSError, ValueError):
-        return {"pct": WARN, "mode": runmodes.CURRENT}
+        m = runmodes.mode(cfg)
+        return {"pct": m["quota_stop"], "mode": m["name"], "set": m["sources"]["quota_stop"] != "default"}
+    except Exception:   # noqa: BLE001 (an odd config.json never breaks brain usage quota or brain status)
+        return {"pct": WARN, "mode": runmodes.CURRENT, "set": False}
 
 
 def advice(fc: dict) -> tuple[str, str]:
@@ -457,7 +458,7 @@ def advice(fc: dict) -> tuple[str, str]:
     if pace["at_reset"] >= 100 or live_full:
         return "none", "open no new wave, finish the live ones"
     stop = fc.get("quota_stop") or {"pct": WARN, "mode": "auto"}
-    if pct >= stop["pct"]:
+    if stop.get("set") and pct >= stop["pct"]:   # the week now at a stop a mode sets (none set: as before)
         return "none", (f"the quota stop is reached ({stop['pct']:g} %, run mode {stop['mode']}): open no new wave, "
                         "finish the live ones")
     if pace["at_reset"] >= stop["pct"]:

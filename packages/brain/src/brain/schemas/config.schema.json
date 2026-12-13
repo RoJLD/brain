@@ -584,8 +584,8 @@
       "description": "A run mode's standing authorizations, every key optional.",
       "properties": {
         "description": {"type": "string", "description": "A line on what the mode is for."},
-        "sessions": {"type": "integer", "minimum": 0, "description": "The coordinators' session cap in this mode; never above usage.guard.sessions, the usage guard's hard cap, which it lowers and never raises (brain check). Default usage.guard.sessions."},
-        "quota_stop": {"type": "number", "minimum": 1, "maximum": 100, "description": "The weekly quota's percent from which no new lot starts (default 85, the standing ADR's stop; night: night.quota_stop; when set, it replaces night.quota_stop for the night queue)."},
+        "sessions": {"type": "integer", "minimum": 0, "description": "The coordinators' session cap in this mode, read by the coordinators (brain modes show), not enforced: the usage guard's hook enforces usage.guard.sessions, and brain check refuses a mode cap above it. Default usage.guard.sessions."},
+        "quota_stop": {"type": "number", "minimum": 1, "maximum": 100, "description": "The weekly quota's percent from which no new lot starts (default 85, the standing ADR's stop; night: night.quota_stop, else 85; when set, it replaces night.quota_stop for the night queue). Set in the mode in force, brain usage quota opens no new wave once the week's percent now reaches it."},
         "handover_at": {"type": "number", "minimum": 0.1, "maximum": 0.95, "description": "The share of a session's context budget at which it checkpoints and hands over (default 0.8, the owner's sub-session rule; night: night.restart_at, else 0.6; when set, it replaces night.restart_at for the night queue)."},
         "merge": {
           "type": "object",
