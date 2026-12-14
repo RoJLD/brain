@@ -142,6 +142,9 @@ config.json `night`, owner-only (`brain config set` refuses it; [formats.md](for
 | `hold` | `[]` | more globs that hold a PR as a one-way door |
 | `repos` | `[]` | the repos (`OWNER/NAME`) the night may merge in; any other PR is held |
 
+`run_modes.night.quota_stop` and `run_modes.night.handover_at` (README « Run modes »), when set, replace
+`quota_stop` and `restart_at`: `brain modes show night` says which one the night runs on.
+
 ## The test phase
 
 The first nights are a test phase (wi-brain-night-test-phase): the scheduled task that runs `brain night run --apply`

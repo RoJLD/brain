@@ -1,0 +1,8 @@
+{
+ "modes": [],
+ "modes show": [
+  "--json",
+  "--project",
+  "<mode>"
+ ]
+}
