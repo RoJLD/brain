@@ -76,5 +76,37 @@ def test_the_prefilter_starts_python_for_every_refused_shape():
     assert all(_needs_python(["cd / && grep -r x", "cd / && rg x", "ls -R C:\\\\"]))
 
 
+QUOTED = ["grep -r x '/'", "rg x '/'", "ls -R '/'", "fd x --search-path=/", "fd x --base-directory=/",
+          "R=/; grep -r x $R", "rg x /.", "rg x //", "grep -r x /usr/..", "ack -r foo /", "ag -g name /"]
+PS_QUOTED = ["Get-ChildItem 'C:\\' -Recurse -Filter *.log", "Get-ChildItem -Path:C:\\ -Recurse",
+             "Get-ChildItem C:\\ -Re", "tree C:\\ /f"]
+
+
+@pytest.mark.parametrize("command", QUOTED)
+def test_quoted_assigned_and_dotted_roots_are_refused(plat, command):
+    assert bash(plat, command), command
+
+
+@pytest.mark.parametrize("command", PS_QUOTED)
+def test_powershell_quoted_colon_and_abbreviated_shapes_are_refused(plat, command):
+    assert pwsh(plat, command), command
+
+
+def test_powershell_value_parameters_are_no_paths():
+    assert guards._gci_paths(["-Recurse", "-ea", "0"]) == (["."], False)
+    assert guards._gci_paths(["-Recurse", "-ErrorAction", "SilentlyContinue"]) == (["."], False)
+
+
+@pytest.mark.parametrize("command", ['find /v /c "" notes.txt', 'find /i "x" f.txt'])
+def test_windows_find_exe_in_powershell_is_no_search(plat, command):
+    assert guards.check_search(guards.calls(command, str(plat), True), True) is None
+
+
+def test_the_prefilter_starts_python_for_quoted_and_dotted_roots():
+    shapes = QUOTED + [c.replace("\\", "\\\\") for c in PS_QUOTED]
+    started = _needs_python(shapes)
+    assert all(started), [c for c, s in zip(shapes, started, strict=True) if not s]
+
+
 def test_the_prefilter_still_skips_a_bounded_read():
     assert _needs_python(["grep -rn foo src", "rg foo", "ls -la", "grep -n x /etc/hosts"]) == [False] * 4

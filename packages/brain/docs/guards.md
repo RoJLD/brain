@@ -921,13 +921,16 @@ in a Bash, PowerShell or Terminal panel call, through wrappers (`timeout`, `nohu
 - `grep -r`, `-R`, `--recursive`, `-d recurse` (and `egrep`, `fgrep`, `rgrep`), `rg`, `ag`, `ack` whose path is a
   root, or that name none and run in one (`cd / && grep -r x`); the first word is the pattern unless `-e` or `-f`
   gives it (`grep -r / src` searches `src` for a slash);
-- `ls -R` and `tree`, and PowerShell's `Get-ChildItem` (`gci`, `dir`, `ls`) with `-Recurse`, and cmd's `where /r`.
+- `ls -R` and `tree`, and PowerShell's `Get-ChildItem` (`gci`, `dir`, `ls`) with `-Recurse` or an abbreviation
+  (`-r`, `-re`, `-rec`; `-Path:C:\` too), Windows' `tree.com` (`tree C:\ /f`), and cmd's `where /r`. In PowerShell
+  `find` is Windows' `find.exe`, which searches a file's text: never refused.
 
-A root is `/`, `/*`, a drive (`C:\`, `D:/`), Git Bash's `/c` and WSL's `/mnt/c`, or `.` and any relative path that
-resolves to one. A depth bound of 3 or less lets the call through (`find / -maxdepth 2`, `rg --max-depth 2`, `fd -d
+A root is `/`, `/*`, a drive (`C:\`, `D:/`), Git Bash's `/c` and WSL's `/mnt/c`, bare or quoted, or `.`, a variable
+and any path that resolves to one (`/.`, `//`, `/usr/..`, `R=/; grep -r x $R`). A depth bound of 3 or less lets the call through (`find / -maxdepth 2`, `rg --max-depth 2`, `fd -d
 2`, `tree -L 2`, `Get-ChildItem -Depth 2`). The refusal names a bounded path: the call's folder, else the home
-folder. `guard.sh` starts Python for a search program whose command names a root, or whose call runs in one (the
-payload's `cwd`); `find` is one of its writers already. Override, the owner's: `BRAIN_GUARD_ALLOW=search`.
+folder. `guard.sh` starts Python for a search program whose command names a root (after a space, a quote, `=` or
+`:`, so `R=/` too; `/.` and `//` as well), holds a `..` path part, or whose call runs in one (the payload's `cwd`); `find` is one of its writers
+already. Override, the owner's: `BRAIN_GUARD_ALLOW=search`.
 
 The commands a session runs in the background are recorded and stopped when it ends (brain.background; the owner
 decided that the reaper stops a session's own processes without asking, never another's). The capture hook (`capture.sh post-tool-use background`, PostToolUse on every Bash and PowerShell
@@ -938,8 +941,9 @@ group, its start and boot (so a pid reused since is never taken for it), the com
 dropped. At SessionEnd (`capture.sh session-end`, inside its 2 s) each recorded process still alive and still the one
 recorded is stopped, without asking, with its process group (the harness starts each shell as its own session
 leader) and its descendants, and, on Linux, any process still writing a recorded output file (a child that left the
-group); SIGTERM, then SIGKILL 0.3 s later for what remains. Never another session's process, the hook's own, its
-parent or its group. What it stopped is listed on the session's `session_end` event (`ledger/events-<month>.jsonl`,
+group); SIGTERM, then SIGKILL 0.3 s later for what remains. It walks `/proc` twice whatever the number of records
+and plans for 1 s at most, then stops what it found. Never another session's process, the hook's own or any of its
+ancestors (Claude Code included) and their groups. What it stopped is listed on the session's `session_end` event (`ledger/events-<month>.jsonl`,
 `stopped`) and as `stopped` lines in the file, which the performance observatory's sampler reads and the session's
 master may use to stop the same ids. On Windows no pid is recorded (`pid: null`): nothing is stopped there yet.
 

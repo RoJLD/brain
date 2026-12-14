@@ -3481,10 +3481,16 @@ def _grep_paths(args: list[str], always: bool = False) -> tuple[list[str], bool]
     return (_pattern_paths(pos, opts), False) if recursive else None
 
 
-def _rg_paths(args: list[str]) -> tuple[list[str], bool]:
-    pos, opts = _getopt(args, "efgtTmABCjMEdrG", RG_LONGS)
+def _rg_paths(args: list[str], values: str = "efgtTmABCjMEdrG") -> tuple[list[str], bool]:
+    """rg's folders; ag and ack read the same way with their own options that take a value (their -r is recursion,
+    no value; their -g takes the file pattern)."""
+    pos, opts = _getopt(args, values, RG_LONGS)
     bounded = any(o in ("--max-depth", "--depth", "-d") and _depth_ok(v) for o, v in opts)
-    return _pattern_paths(pos, opts, ("-e", "-f", "--regexp", "--file", "--files")), bounded
+    return _pattern_paths(pos, opts, ("-e", "-f", "--regexp", "--file", "--files", "-g")), bounded
+
+
+AG_VALUES = "ABCGgmp"     # ag's short options that take a value
+ACK_VALUES = "ABCgm"      # ack's
 
 
 def _fd_paths(args: list[str]) -> tuple[list[str], bool]:
@@ -3503,35 +3509,50 @@ def _ls_paths(args: list[str]) -> tuple[list[str], bool] | None:
     return (pos or ["."], False) if any(o in ("-R", "--recursive") for o, _ in opts) else None
 
 
-GCI_VALUES = ("path", "literalpath", "lp", "filter", "include", "exclude", "depth", "attributes")
+GCI_VALUES = ("path", "literalpath", "lp", "filter", "include", "exclude", "depth", "attributes", "erroraction",
+              "ea", "errorvariable", "ev", "warningaction", "wa", "warningvariable", "wv", "informationaction",
+              "infa", "informationvariable", "iv", "outvariable", "ov", "outbuffer", "ob", "pipelinevariable", "pv",
+              "stream", "codesigningcert")
 
 
-def _gci_param(word: str) -> str | None:
-    """The Get-ChildItem parameter that takes a value ``word`` names (-Path, -pa, -LiteralPath:, -Depth); None for a
-    switch (-Recurse, -Force) or a positional."""
-    name = word[1:].rstrip(":").lower() if word.startswith("-") else ""
-    if not name or name == "r" or name.startswith("rec"):
-        return None
-    return next((p for p in GCI_VALUES if p.startswith(name)), None)
+def _recurse(word: str) -> bool:
+    """-Recurse or one of its abbreviations (-r, -re, -rec...)."""
+    low = word.lower()
+    return len(low) >= 2 and low.startswith("-") and "-recurse".startswith(low)
+
+
+def _gci_param(word: str) -> tuple[str | None, str | None]:
+    """(the Get-ChildItem parameter that takes a value ``word`` names, the value it holds itself: -Path:C:\\); (None,
+    None) for a switch (-Recurse, -Force) or a positional."""
+    if not word.startswith("-") or _recurse(word):
+        return None, None
+    name, colon, value = word[1:].partition(":")
+    param = next((p for p in GCI_VALUES if p.startswith(name.lower())), None) if name else None
+    return param, (value if colon and value else None)
 
 
 def _gci_paths(args: list[str]) -> tuple[list[str], bool] | None:
-    if not any(a.lower().startswith("-rec") or a.lower() == "-r" for a in args):
+    if not any(_recurse(a) for a in args):
         return None
     paths, i, bounded = [], 0, False
     while i < len(args):
-        param = _gci_param(args[i])
-        value = args[i + 1] if param and i + 1 < len(args) else None
-        if value is not None:
+        param, value = _gci_param(args[i])
+        step = 1
+        if param and value is None and i + 1 < len(args):
+            value, step = args[i + 1], 2
+        if param and value is not None:
             if param in ("path", "literalpath", "lp"):
                 paths.append(value)
-            bounded = bounded or (param == "depth" and len(args[i]) > 2 and _depth_ok(value))
-            i += 2
-            continue
-        if not args[i].startswith("-"):
+            bounded = bounded or (param == "depth" and _depth_ok(value))
+        elif not args[i].startswith("-"):
             paths.append(args[i])
-        i += 1
+        i += step
     return paths or ["."], bounded
+
+
+def _tree_com_paths(args: list[str]) -> tuple[list[str], bool]:
+    """Windows' tree.com (tree C:\\ /f): its folder, its /f and /a switches set aside."""
+    return [a for a in args if not re.fullmatch(r"/[A-Za-z]", a)] or ["."], False
 
 
 def _where_paths(args: list[str]) -> tuple[list[str], bool] | None:
@@ -3539,11 +3560,14 @@ def _where_paths(args: list[str]) -> tuple[list[str], bool] | None:
     return ([args[1]], False) if len(args) > 1 and args[0].lower() == "/r" else None
 
 
-# (program, shell) -> its reader; shell "*" for both. ls, dir and tree are other programs in each shell.
-SEARCH_READERS = {**{(p, "*"): _find_paths for p in FIND_PROGS}, **{(p, "*"): _grep_paths for p in GREP_PROGS},
+# (program, shell) -> its reader; shell "*" for both. ls, dir and tree are other programs in each shell, and
+# PowerShell's find is Windows' find.exe (find /v /c "" f searches a file's text, no folder).
+SEARCH_READERS = {**{(p, "bash"): _find_paths for p in FIND_PROGS}, **{(p, "*"): _grep_paths for p in GREP_PROGS},
                   ("rgrep", "*"): lambda a: _grep_paths(a, always=True),
-                  **{(p, "*"): _rg_paths for p in RG_PROGS}, **{(p, "*"): _fd_paths for p in FD_PROGS},
-                  ("tree", "bash"): _tree_paths, ("ls", "bash"): _ls_paths,
+                  ("rg", "*"): _rg_paths, ("ag", "*"): lambda a: _rg_paths(a, AG_VALUES),
+                  **{(p, "*"): lambda a: _rg_paths(a, ACK_VALUES) for p in ("ack", "ack-grep")},
+                  **{(p, "*"): _fd_paths for p in FD_PROGS},
+                  ("tree", "bash"): _tree_paths, ("tree", "ps"): _tree_com_paths, ("ls", "bash"): _ls_paths,
                   **{(p, "ps"): _gci_paths for p in GCI_PROGS}, ("where", "*"): _where_paths}
 
 

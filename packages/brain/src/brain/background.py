@@ -47,6 +47,8 @@ V = 1                 # each line's v
 COMMAND_MAX = 200     # the command's characters kept on its line
 GRACE_S = 0.3         # SIGTERM, then SIGKILL after this long: the SessionEnd hook has 2 s, Python's start included
 LSOF_S = 2.0          # lsof's own deadline, where /proc is not there (the record hook is async: 10 s)
+PS_S = 0.5            # each ps call's, where /proc is not there (the reaper runs inside SessionEnd's 2 s)
+PLAN_S = 1.0          # the reaper plans this long at most, then stops what it found: the hook has 2 s
 SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")   # a session id as a file name, never a path
 
 
@@ -88,7 +90,7 @@ def _ps_start(pid: int) -> str:
     if not ps:
         return ""
     try:
-        out = subprocess.run([ps, "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=LSOF_S)
+        out = subprocess.run([ps, "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=PS_S)
     except (OSError, subprocess.SubprocessError):
         return ""
     return " ".join(out.stdout.split())
@@ -117,7 +119,7 @@ def ppid_of(pid: int) -> int | None:
     ps = shutil.which("ps")
     try:
         out = subprocess.run([ps, "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=LSOF_S) if ps else None
+                             timeout=PS_S) if ps else None
     except (OSError, subprocess.SubprocessError):
         return None
     word = out.stdout.strip() if out else ""
@@ -138,8 +140,15 @@ def _lsof_writers(want: set[str]) -> list[int]:
     return sorted(pids)
 
 
-def _proc_writers(proc: Path, want: set[str]) -> list[int]:
-    me, found = os.getpid(), []
+def proc_writers(outputs: list[str]) -> dict[str, list[int]]:
+    """{output: the processes whose descriptor 1 or 2 is it}, in one walk of /proc for every file ({} without
+    /proc), each output as given."""
+    proc = _proc()
+    real = {os.path.realpath(o): o for o in outputs if o}
+    found: dict[str, list[int]] = {}
+    if proc is None or not real:
+        return found
+    me = os.getpid()
     for d in proc.iterdir():
         if not d.name.isdigit() or int(d.name) == me:
             continue
@@ -148,10 +157,10 @@ def _proc_writers(proc: Path, want: set[str]) -> list[int]:
                 target = os.readlink(d / "fd" / fd)
             except OSError:
                 continue
-            if target in want:
-                found.append(int(d.name))
+            if target in real:
+                found.setdefault(real[target], []).append(int(d.name))
                 break
-    return sorted(found)
+    return found
 
 
 def writers(outputs: list[str]) -> list[int]:
@@ -159,8 +168,9 @@ def writers(outputs: list[str]) -> list[int]:
     want = {os.path.realpath(o) for o in outputs if o}
     if not want:
         return []
-    proc = _proc()
-    return _lsof_writers(want) if proc is None else _proc_writers(proc, want)
+    if _proc() is None:
+        return _lsof_writers(want)
+    return sorted({p for pids in proc_writers(list(want)).values() for p in pids})
 
 
 def _children() -> dict[int, list[int]]:
@@ -278,14 +288,15 @@ def _protected() -> set[int]:
     return out
 
 
-def _stoppable(rec: dict, boot: str, keep: set[int], kids: dict[int, list[int]]) -> tuple[int | None, list[int]]:
-    """(the group to stop, the pids to stop) of one recorded task: the recorded process when it is still the same,
-    with its group and descendants, and on Linux any process still writing the task's output file (a child that left
-    the group with setsid); (None, []) when nothing of it is left."""
+def _stoppable(rec: dict, boot: str, keep: set[int], kids: dict[int, list[int]],
+               escaped: list[int]) -> tuple[int | None, list[int]]:
+    """(the group to stop, the pids to stop) of one recorded task: the recorded process when it is still the same
+    and none of the reaper's ancestry, with its group and descendants, and ``escaped``, the processes still writing
+    the task's output file (a child that left the group with setsid); (None, []) when nothing of it is left."""
     pid = _still(rec, boot)
-    group = pid if pid is not None and pid not in keep and _pgid(pid) == pid else None
+    pid = None if pid in keep else pid   # a record naming the reaper's ancestry: none of its children either
+    group = pid if pid is not None and _pgid(pid) == pid else None
     these = [p for p in [pid, *descendants(pid, kids)] if p not in keep] if pid is not None else []
-    escaped = writers([rec["output"]]) if _proc() and isinstance(rec.get("output"), str) else []
     these += [p for p in escaped if p not in keep and p not in these]
     return group, these
 
@@ -314,15 +325,21 @@ def _signal(pids: list[int], groups: list[int], sig: int) -> None:
             pass
 
 
-def plan(records: list[dict]) -> tuple[list[dict], list[int], list[int]]:
-    """What a reap would stop: (the recorded tasks still alive, the process groups, the other pids)."""
+def plan(records: list[dict], budget: float = PLAN_S) -> tuple[list[dict], list[int], list[int]]:
+    """What a reap would stop: (the recorded tasks still alive, the process groups, the other pids). Two walks of
+    /proc whatever the number of records (the tree, the output files' writers); past ``budget`` seconds it stops
+    planning and returns what it found, so the hook signals within its timeout."""
+    end = time.monotonic() + budget
     boot, keep = boot_id(), _protected()
     stopped = {r.get("task") for r in records if r.get("event") == "stopped"}
     started = [r for r in records if r.get("event") == "started" and r.get("task") not in stopped]
     kids = _children()
+    owners = proc_writers([r["output"] for r in started if isinstance(r.get("output"), str)])
     tasks, groups, pids = [], [], []
     for rec in started:
-        group, these = _stoppable(rec, boot, keep, kids)
+        if time.monotonic() > end:
+            break
+        group, these = _stoppable(rec, boot, keep, kids, owners.get(rec.get("output"), []))
         if not these:
             continue
         tasks.append(rec)

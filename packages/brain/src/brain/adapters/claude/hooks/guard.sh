@@ -99,11 +99,13 @@ needs_python() {
   [[ $text =~ $envset || $eplain =~ $envset ]] && { shopt -u nocasematch; return 0; }
   [[ $rest =~ $writers || $rest =~ $owner_power || ( -n $plain && $plain =~ $owner_power ) || ( -n $clis && $rest =~ $node_clis ) ]] && found=0 || found=1
   # the search guard's programs (brain/guards.py: check_search; find is a writer already) with a root of the machine
-  # or of a drive named (/, /*, C:\, Git Bash's /c, WSL's /mnt/c), or the call's folder one (a cd / names it too)
+  # or of a drive named (/, /*, C:\, Git Bash's /c, WSL's /mnt/c; bare, quoted, after = or :, so R=/ too), a path the
+  # Python may resolve to one (/., //, ..), or the call's folder one (a cd / names it too)
   local searchers="$before"'(grep|egrep|fgrep|ggrep|rgrep|rg|ag|ack|ack-grep|fd|fdfind|bfs|gfind|tree|ls|get-childitem|gci|childitem|dir|where)([^A-Za-z0-9_-]|$)'
-  local rootword='(^|[[:space:]]|\\")(/|/\*|/(mnt/|cygdrive/)?[a-z]/?\*?|[a-z]:(\\\\|/)*\*?)(\\"|[[:space:]]|\\[nrt]|[;&|)]|$)'
+  local rootword='(^|[^[:alnum:]_.~$-]|\\")(/+\.?|/\*|/(mnt/|cygdrive/)?[a-z]/?\*?|[a-z]:(\\\\|/)*\*?)(\\"|'"'"'|[[:space:]]|\\[nrt]|[;&|)]|$)'
+  local rootish='(^|[/[:space:]'"'"'=:]|\\")\.\.(/|\\"|'"'"'|[[:space:]]|[;&|)]|$)'
   local rootcwd='"cwd"[[:space:]]*:[[:space:]]*"(/|[a-z]:(\\\\|/)*|/[a-z]/?)"'
-  [[ $found = 1 && $rest =~ $searchers && ( $rest =~ $rootword || $2 =~ $rootcwd ) ]] && found=0
+  [[ $found = 1 && $rest =~ $searchers && ( $rest =~ $rootword || $rest =~ $rootish || $2 =~ $rootcwd ) ]] && found=0
   shopt -u nocasematch
   return $found
 }
