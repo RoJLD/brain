@@ -92,31 +92,36 @@ def measure(store: Path, root: Path, project: str, today: str = "", only: str = 
     was_day, write``."""
     ctx = premiseeval.context(store, root, project, today)
     nid = _only(store, ctx.nodes, only)
-    rows = []
-    for e in sorted(_edges(store, "limited_by"), key=lambda e: (str(e["to"]), str(e["from"]))):
-        tech, lid = str(e["from"]), str(e["to"])
-        n = ctx.nodes.get(lid) or {}
-        if n.get("type") != premises.ASSUMPTION or (nid and nid not in (tech, lid)):
-            continue
-        p = _props(n)
-        by = " ".join(str(p.get("measured_by") or "").split())
-        source, _, what = by.partition(":")
-        if source in premiseeval.MEASURES and what:
-            value, said = premiseeval.measure(by, ctx)
-            state = "unknown" if value is None else "measured"
-        else:
-            value, state = None, "by hand"
-            said = (f"measured_by {by!r}: not a measure this engine reads (probe:NAME, ledger:cost.Nd, "
-                    "ledger:sessions.Nd, node:ID/PROP)") if by else "no measured_by"
-        was, was_day = p.get("value"), str(p.get("measured") or "")
-        write = value is not None and (was_day != ctx.today or premiseeval._number(was) != value)
-        rows.append({"id": lid, "tech": tech, "metric": str(p.get("metric") or ""),
-                     "threshold": str(p.get("threshold") or ""), "measured_by": by, "state": state,
-                     "value": value, "evidence": said, "was": was, "was_day": was_day, "write": write})
+    rows = [_limit_row(str(e["from"]), str(e["to"]), ctx)
+            for e in sorted(_edges(store, "limited_by"), key=lambda e: (str(e["to"]), str(e["from"])))
+            if (ctx.nodes.get(str(e["to"])) or {}).get("type") == premises.ASSUMPTION
+            and (not nid or nid in (str(e["from"]), str(e["to"])))]
     counts = {"limits": len(rows), "measured": sum(1 for r in rows if r["state"] == "measured"),
               "by_hand": sum(1 for r in rows if r["state"] == "by hand"),
               "to_write": sum(1 for r in rows if r["write"])}
     return {"v": V, "today": ctx.today, "store": str(store), "limits": rows, "counts": counts}
+
+
+def _read(by: str, ctx: premiseeval.Ctx) -> tuple[object, str, str]:
+    """``measured_by`` read: (value, state, evidence); a text that names no measure is ``by hand``."""
+    source, _, what = by.partition(":")
+    if source not in premiseeval.MEASURES or not what:
+        said = (f"measured_by {by!r}: not a measure this engine reads (probe:NAME, ledger:cost.Nd, "
+                "ledger:sessions.Nd, node:ID/PROP)") if by else "no measured_by"
+        return None, "by hand", said
+    value, said = premiseeval.measure(by, ctx)
+    return value, "unknown" if value is None else "measured", said
+
+
+def _limit_row(tech: str, lid: str, ctx: premiseeval.Ctx) -> dict:
+    p = _props(ctx.nodes.get(lid) or {})
+    by = " ".join(str(p.get("measured_by") or "").split())
+    value, state, said = _read(by, ctx)
+    was, was_day = p.get("value"), str(p.get("measured") or "")
+    write = value is not None and (was_day != ctx.today or premiseeval._number(was) != value)
+    return {"id": lid, "tech": tech, "metric": str(p.get("metric") or ""), "threshold": str(p.get("threshold") or ""),
+            "measured_by": by, "state": state, "value": value, "evidence": said, "was": was, "was_day": was_day,
+            "write": write}
 
 
 def _value(v: float):
