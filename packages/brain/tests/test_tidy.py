@@ -731,6 +731,20 @@ def test_the_apps_own_claude_folder_never_keeps_a_stale_worktree(repo, tmp_path)
     assert tidy.lost_ignored(str(wt))[0] in ([".claude/"], [".claude/worktrees/"])
     assert tidy._app_own(str(wt), ".claude\\settings.local.json")   # git's paths on Windows, read either way
     assert not tidy._app_own(str(wt), ".claude/worktrees/inner/") and not tidy._app_own(str(wt), "sub/.claude/")
+    assert not tidy._app_own(str(wt), ".claude/plans/next.md")   # a hand-placed file there keeps it
+
+
+def test_a_hand_placed_file_in_the_claude_folder_keeps_the_worktree(repo, tmp_path):
+    wt = _ignoring(repo, tmp_path)
+    (wt / ".env").unlink()
+    (wt / ".claude" / "commands").mkdir(parents=True)
+    (wt / ".claude" / "settings.local.json").write_text("{}\n", encoding="utf-8")
+    (wt / ".claude" / "commands" / "mine.md").write_text("x\n", encoding="utf-8")
+    run_git(wt, "config", "core.excludesFile", str(tmp_path / "exclude"))
+    (tmp_path / "exclude").write_text(".claude/\n", encoding="utf-8")
+    assert tidy.lost_ignored(str(wt)) == ([".claude/"], "")
+    (s,) = one().of("worktree")
+    assert not s.remove and s.for_ignored
 
 
 def test_a_live_sessions_app_branch_stays_even_merged(repo, tmp_path):

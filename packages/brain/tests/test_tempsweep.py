@@ -53,6 +53,25 @@ def test_slug_is_claude_codes_folder_name():
 def test_lot_names_strip_the_apps_suffix_and_the_brain_prefix():
     assert tempsweep.lot_names("claude/brain-auto-cleanup") == {"brain-auto-cleanup", "auto-cleanup"}
     assert tempsweep.lot_names("claude/brain-loops-view-50f01e") >= {"loops-view", "brain-loops-view"}
+    assert tempsweep.lot_names("claude/fix-decade") == {"fix-decade"}   # a word, not the app's suffix
+
+
+def test_never_the_tmpdir_variables_own_folder(tmp_path, monkeypatch):
+    """CLAUDE_CODE_TMPDIR=/tmp is common: its other folders are not Claude Code's, only its claude-<uid> is looked at."""
+    shared = tmp_path / "shared-tmp"
+    other = folder(shared / "some-app" / SID, OLD)
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(shared))
+    assert tempsweep.temp_roots() == [] and tempsweep.plan(h=none_held()) == [] and other.is_dir()
+    mine = folder(shared / root(tmp_path).name / "-s" / SID2, OLD)   # its claude-<uid>
+    assert [s.target for s in tempsweep.plan(h=none_held())] == [str(mine)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_a_holder_through_a_linked_folder_is_seen(tmp_path):
+    real = folder(tmp_path / "disk" / "lot", OLD)
+    os.symlink(tmp_path / "disk", tmp_path / "cache")
+    h = tempsweep.Holds(readable=True, paths=[(str(real / "scratchpad"), 5)])   # /proc's links are resolved
+    assert h.holder(tmp_path / "cache" / "lot") == 5
 
 
 def test_an_idle_unheld_session_folder_goes_a_recent_or_held_one_stays(tmp_path):

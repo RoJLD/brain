@@ -28,8 +28,8 @@ USAGE = """\
                         the plan. Without --apply, two commands apply part of it on their own: brain refresh, the
                         merged-and-clean part, while config.json tidy.auto is on (the default; --no-tidy skips it
                         once), and brain close --write, the PR's head branch and its worktrees with no idle rule; both
-                        keep a worktree holding ignored files, with no flag to include them (the app's own .claude/
-                        aside); then the machine's Claude Code session temp folders and ~/.cache/brain-tmp lot copies
+                        keep a worktree holding ignored files, with no flag to include them (the app's
+                        .claude/settings.local.json aside); then the machine's Claude Code session temp folders and ~/.cache/brain-tmp lot copies
                         no process holds and idle 48 h, listed, removed with --apply (brain close: the PR's own)
 """
 

@@ -2091,8 +2091,8 @@ their callers come (the shareboard, the telemetry reports).
 
 ## The temp folders
 
-A finished session leaves space behind outside its worktree: its Claude Code temp folder (`$CLAUDE_CODE_TMPDIR`, else
-`/tmp/claude-<uid>`, then `<slug>/<session id>`: its scratchpad, its tasks' outputs) and its lot's copy under
+A finished session leaves space behind outside its worktree: its Claude Code temp folder (`$CLAUDE_CODE_TMPDIR/claude-<uid>`,
+else `/tmp/claude-<uid>`, then `<slug>/<session id>`: its scratchpad, its tasks' outputs) and its lot's copy under
 `~/.cache/brain-tmp/<lot>` (`$XDG_CACHE_HOME/brain-tmp` when set). On a machine whose `/tmp` is a tmpfs in RAM, a day of
 lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`) after the repos and `--apply` removes
 them, at zero token: a folder goes when no process holds it (its command line names it or its session id, its working
@@ -2102,9 +2102,9 @@ gone (the `cwd` its transcript names: the worktree removed). Never a symbolic li
 named by a session id. `brain close --write` sweeps the PR's own with no idle rule (above). No scheduled pass runs it:
 that is the owner's to decide; the command is ready for one.
 
-`brain tidy` also no longer keeps a stale worktree for the app's own `.claude/` folder at its top
-(`.claude/settings.local.json`): no work is lost with it; any other file git ignores still keeps it, and so does a
-`.claude/worktrees/` that holds worktrees. A merged `claude/<folder>` branch stays while the linked worktree
+`brain tidy` also no longer keeps a stale worktree for the app's own file at its top, `.claude/settings.local.json`
+(or a `.claude/` holding nothing else): no work is lost with it; any other file git ignores still keeps it, a
+hand-placed one under `.claude/` (plans, commands, `.claude/worktrees/`) included. A merged `claude/<folder>` branch stays while the linked worktree
 `<folder>` the app cut on it stays (its session may have switched to a branch of its own), and a worktree a process
 works in stays whatever the app's files say (on Linux the app writes none tidy reads).
 

@@ -3,12 +3,13 @@
 Two kinds of folders, each removed whole when nothing still uses it:
 
 - a Claude Code session's temp folder, ``<temp root>/<slug>/<session id>`` (its scratchpad, its tasks' outputs), the
-  temp root being ``$CLAUDE_CODE_TMPDIR`` (or its ``claude-<uid>``) and ``<tempdir>/claude-<uid>``; only a folder
+  temp root being ``$CLAUDE_CODE_TMPDIR/claude-<uid>``, else ``<tempdir>/claude-<uid>``; only a folder
   named by a session id (a UUID) under a slug folder is ever looked at;
 - a lot's copy under ``~/.cache/brain-tmp/<lot>`` (the TMPDIR a lot's brief gives it).
 
-A folder stays while a process holds it (:func:`holds`: its command line names it or its session id, its working
-folder, an open file or its TMPDIR lies in it), while the desktop app says its session is open, or while it is
+A folder stays while a process holds it (:func:`holds`: its command line names it or its session id, as the app
+starts a session's process with ``--session-id=<id>``, whether idle or not; its working folder, an open file or its
+TMPDIR lies in it), while the desktop app says its session is open, or while it is
 recent: something in it was written in the last IDLE_HOURS, unless its session's folder is gone (the worktree
 removed: the transcript's ``cwd``). Without a process table (no ``/proc``) nothing is swept: who holds a folder
 cannot be told. Never a symbolic link followed, never a folder outside the two roots.
@@ -46,7 +47,8 @@ def temp_roots() -> list[Path]:
     set (Claude Code then writes there, not in the system's temp folder)."""
     uid = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
     env = os.environ.get("CLAUDE_CODE_TMPDIR")
-    cands = [Path(env) / uid, Path(env)] if env else [Path(tempfile.gettempdir()) / uid, Path("/tmp") / uid]
+    # never the variable's folder itself: it is often a shared /tmp, whose other folders are not Claude Code's
+    cands = [Path(env) / uid] if env else [Path(tempfile.gettempdir()) / uid, Path("/tmp") / uid]
     out, seen = [], set()
     for c in cands:
         key = os.path.normcase(os.path.realpath(c))
@@ -72,14 +74,17 @@ class Holds:
 
     def holder(self, folder) -> int:
         """The pid of a process holding ``folder``, 0 when none."""
-        f = os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/")
-        name = os.path.basename(f)
+        forms = {os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/"),
+                 os.path.normcase(os.path.realpath(str(folder))).rstrip("\\/")}   # /proc's links are resolved
+        name = os.path.basename(os.path.abspath(str(folder)))
         for p, pid in self.paths:
             q = os.path.normcase(p)
-            if q == f or q.startswith(f + os.sep):
+            if any(q == f or q.startswith(f + os.sep) for f in forms):
                 return pid
         for text, pid in self.args:
-            if f in os.path.normcase(text) or (SESSION_ID.match(name) and name in text):
+            if pid == os.getpid():   # brain's own command line (a path given to it) holds nothing; its cwd, TMPDIR do
+                continue
+            if any(f in os.path.normcase(text) for f in forms) or (SESSION_ID.match(name) and name in text):
                 return pid
         return 0
 
@@ -239,7 +244,7 @@ def lot_names(branch: str) -> set[str]:
     """The lot copies a PR's head branch may have used: its last part, without the app's -<hex> suffix and without a
     leading ``brain-`` (claude/brain-auto-cleanup -> brain-auto-cleanup, auto-cleanup)."""
     tail = branch.rsplit("/", 1)[-1]
-    names = {tail, re.sub(r"-[0-9a-f]{6}$", "", tail)}
+    names = {tail, re.sub(r"-(?=[0-9a-f]*[0-9])[0-9a-f]{6}$", "", tail)}   # a digit in it: never -decade, -facade
     return {n for x in names for n in (x, x.removeprefix("brain-")) if n}
 
 

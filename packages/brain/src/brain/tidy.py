@@ -77,6 +77,7 @@ REGENERABLE = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_c
                          ".venv", "venv", "node_modules", "htmlcov", ".ipynb_checkpoints", ".DS_Store", "Thumbs.db"})
 REGENERABLE_ENDS = (".pyc", ".pyo", ".egg-info")
 APP_DIR = ".claude"   # the Claude app's own folder in a worktree (its settings.local.json): lost with it, no work
+APP_FILES = frozenset({"settings.local.json"})   # what the app writes there on its own
 APP_BRANCH = "claude/"   # the app cuts a session's worktree <folder> on the branch claude/<folder>
 
 
@@ -182,17 +183,17 @@ def _regenerable(rel: str) -> bool:
 
 
 def _app_own(path: str, rel: str) -> bool:
-    """A path of the Claude app's own folder at the worktree's top (``.claude/settings.local.json``, ``.claude/``):
-    the app writes it, no work is lost with it (wi-brain-auto-cleanup-on-merge); never ``.claude/worktrees``, which
-    may hold worktrees of their own."""
+    """The Claude app's own file at the worktree's top (``.claude/settings.local.json``), or a ``.claude/`` folder
+    holding nothing else: the app writes it, no work is lost with it (wi-brain-auto-cleanup-on-merge). A hand-placed
+    file there (plans, commands, ``.claude/worktrees``) still keeps the worktree."""
     parts = [x for x in rel.replace("\\", "/").split("/") if x]
     if not parts or parts[0] != APP_DIR:
         return False
     if len(parts) > 1:
-        return parts[1] != "worktrees"
-    nested = os.path.join(path, APP_DIR, "worktrees")
+        return len(parts) == 2 and parts[1] in APP_FILES
     try:
-        return not (os.path.isdir(nested) and any(os.scandir(nested)))
+        return all(e.name in APP_FILES and e.is_file(follow_symlinks=False)
+                   for e in os.scandir(os.path.join(path, APP_DIR)))
     except OSError:
         return False
 
@@ -425,6 +426,7 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
     had: the branch counts as merged when that commit holds its tip (a squash or rebase merge leaves no ancestry)."""
     now = time.time() if now is None else now
     cwd = cwd or os.getcwd()
+    state = [] if state is None else state   # the app's state and the process table, read once per plan
     rp = RepoPlan(project, name, str(paths.main_checkout(repo) or repo), production, keep_ignored=keep_ignored)
     rp.default, refs = default_branch(repo)
     if not refs:
