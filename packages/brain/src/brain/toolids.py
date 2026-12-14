@@ -280,6 +280,7 @@ GUARD_WORDS = (
     ("production", re.compile(r"production checkout", re.I)),
     ("third-party", re.compile(r"third-party kit", re.I)),
     ("power", re.compile(r"TOPO-2|the Brain writes to the cluster", re.I)),
+    ("search", re.compile(r"search over the whole machine", re.I)),
     ("merges", re.compile(r"\bstale\b|behind (?:its|the) base|not merged", re.I)),
     ("owner", re.compile(r"'s alone|security-settings|override is|lifts the usage guard|chain root", re.I)),
 )

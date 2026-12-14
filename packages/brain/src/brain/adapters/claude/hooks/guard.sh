@@ -15,7 +15,8 @@
 # needs_python KIND JSON: whether the guards have anything to read. A shell command that names neither gh, nor git
 # but to read (git [-C DIR | --no-pager | -P] SUB, SUB in brain/guards.py's GIT_READS, without --output or a pager
 # option: tests/test_guards.py checks the list against the guards' tables), nor anything that writes a file, nor a
-# program of the owner and power guards, has not: no Python started. Writing is a >
+# program of the owner and power guards, nor a search program with a root of the machine or of a drive in sight (the
+# search guard), has not: no Python started. Writing is a >
 # that is not a descriptor copy (2>&1, >&2) or a discard (>/dev/null, >$null), sed with -i or --in-place, or a name of
 # brain/guards.py's tables (programs and cmdlets that write, interpreters, shells), looked for in the command only (its
 # JSON string, escapes and all), not in the tool name or the description. tests/test_guards.py sources this file to
@@ -97,6 +98,14 @@ needs_python() {
   shopt -s nocasematch
   [[ $text =~ $envset || $eplain =~ $envset ]] && { shopt -u nocasematch; return 0; }
   [[ $rest =~ $writers || $rest =~ $owner_power || ( -n $plain && $plain =~ $owner_power ) || ( -n $clis && $rest =~ $node_clis ) ]] && found=0 || found=1
+  # the search guard's programs (brain/guards.py: check_search; find is a writer already) with a root of the machine
+  # or of a drive named (/, /*, C:\, Git Bash's /c, WSL's /mnt/c; bare, quoted, after = or :, so R=/ too), a path the
+  # Python may resolve to one (/., //, ..), or the call's folder one (a cd / names it too)
+  local searchers="$before"'(grep|egrep|fgrep|ggrep|rgrep|rg|ag|ack|ack-grep|fd|fdfind|bfs|gfind|tree|ls|get-childitem|gci|childitem|dir|where)([^A-Za-z0-9_-]|$)'
+  local rootword='(^|[^[:alnum:]_.~$-]|\\")(/+\.?|/\*|/(mnt/|cygdrive/)?[a-z]/?\*?|[a-z]:(\\\\|/)*\*?)(\\"|'"'"'|[[:space:]]|\\[nrt]|[;&|)]|$)'
+  local rootish='(^|[/[:space:]'"'"'=:]|\\")\.\.(/|\\"|'"'"'|[[:space:]]|[;&|)]|$)'
+  local rootcwd='"cwd"[[:space:]]*:[[:space:]]*"(/|[a-z]:(\\\\|/)*|/[a-z]/?)"'
+  [[ $found = 1 && $rest =~ $searchers && ( $rest =~ $rootword || $rest =~ $rootish || $2 =~ $rootcwd ) ]] && found=0
   shopt -u nocasematch
   return $found
 }

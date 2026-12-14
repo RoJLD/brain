@@ -126,8 +126,9 @@ def test_hooks_json_declares_the_capture_hooks():
     assert set(hooks) == {"SessionStart", "UserPromptSubmit", "SubagentStart", "PreToolUse", "PostToolUse", "Stop",
                           "SessionEnd"}
     ifs = [h.get("if") for m in hooks["PostToolUse"] for h in m["hooks"]]
-    assert ifs == ["Bash(git *)", "Bash(gh *)", "PowerShell(git *)", "PowerShell(gh *)", None, None, None, None]  # the
-    # question tool, the plan tools (test_plan), SendMessage (test_acks), then the budget watch (test_budget)
+    assert ifs == ["Bash(git *)", "Bash(gh *)", "PowerShell(git *)", "PowerShell(gh *)", None, None, None, None,
+                   None]  # the question tool, the plan tools (test_plan), the background calls (test_background),
+    # SendMessage (test_acks), then the budget watch (test_budget)
     for event, matchers in hooks.items():
         for m in matchers:
             for h in m["hooks"]:
