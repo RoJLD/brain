@@ -214,7 +214,8 @@ def write_triggers(store: Path, root: Path, project: str, doc: dict) -> list[str
 
 
 def say(t: dict) -> str:
-    return f"its alternative {t['from']} is reopened by {t['when']}"
+    """After the alternative's id (the evaluator's lines start with the trigger's source)."""
+    return f"(an alternative to {t['to']}) is reopened by {t['when']}"
 
 
 def file(root: Path, t: dict, project: str, today: str, at: str = "", store: Path | None = None) -> str:
