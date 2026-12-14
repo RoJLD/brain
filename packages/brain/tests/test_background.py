@@ -104,6 +104,17 @@ def test_a_secret_across_the_cut_is_scanned_before_the_command_is_cut(brain_home
     assert "sk-ant-" not in line["command"] and "Xy7Q" not in line["command"]
 
 
+def test_a_long_command_is_scanned_up_to_its_bound_only(brain_home, tmp_path, monkeypatch):
+    """The review of brain #467: the scan's cost grows faster than its text; a long unbroken token must not hold the
+    capture hook past its deadline."""
+    seen = []
+    monkeypatch.setattr(background.secretscan, "clean_text", lambda t: (seen.append(len(t)), (t, 0))[1])
+    out = tmp_path / "b7.output"
+    out.write_text("", encoding="utf-8")
+    line = background.started_line(_payload("s-7", out, "b7", "echo " + "y" * 200_000), "t")
+    assert seen == [background.SCAN_MAX] and len(line["command"]) == background.COMMAND_MAX
+
+
 def test_an_id_that_is_a_path_is_refused(brain_home):
     assert background.file_for("../x") is None and background.file_for("a/b") is None
     assert background.read("../../etc/passwd") == []

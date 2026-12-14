@@ -45,6 +45,7 @@ from . import paths, secretscan
 SUFFIX = ".background.jsonl"
 V = 1                 # each line's v
 COMMAND_MAX = 200     # the command's characters kept on its line
+SCAN_MAX = 4096       # the command's characters scanned for secrets before the cut (a secret across it is whole there)
 GRACE_S = 0.3         # SIGTERM, then SIGKILL after this long: the SessionEnd hook has 2 s, Python's start included
 LSOF_S = 2.0          # lsof's own deadline, where /proc is not there (the record hook is async: 10 s)
 PS_S = 0.5            # each ps call's, where /proc is not there (the reaper runs inside SessionEnd's 2 s)
@@ -235,8 +236,9 @@ def started_line(payload: dict, now: str) -> dict | None:
     output = output if isinstance(output, str) else ""
     pid = _top(writers([output])) if output else None
     command = (payload.get("tool_input") or {}).get("command") or ""
-    # scanned whole, then cut: a secret cut at COMMAND_MAX would no longer match its pattern and survive in the record
-    command = secretscan.clean_text(" ".join(str(command).split()))[0][:COMMAND_MAX]
+    # scanned, then cut: a secret cut at COMMAND_MAX would no longer match its pattern and survive in the record; the
+    # scan reads SCAN_MAX characters, far past the cut, not the whole command (its cost grows faster than its length)
+    command = secretscan.clean_text(" ".join(str(command).split())[:SCAN_MAX])[0][:COMMAND_MAX]
     line = {"v": V, "at": now, "event": "started", "session_id": payload.get("session_id"),
             "task": str(resp["backgroundTaskId"]), "tool": payload.get("tool_name"), "output": output or None,
             "pid": pid, "pgid": _pgid(pid) if pid else None, "start": start_of(pid) if pid else None,

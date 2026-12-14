@@ -6,8 +6,8 @@ section: Fixes
   which. The session folders of the worktrees it removed still go with no idle rule. `brain tidy` on Linux sees an
   open but idle session through the `CLAUDE_CODE_SESSION_ID` its processes' environment names (its MCP servers), so
   its temp folder stays after 48 h idle and when its start folder is gone. The search guard's pre-filter now starts
-  the Python for PowerShell's current-drive root (`Get-ChildItem \ -Recurse`, `\*`) and backslash `..` paths, where
+  the Python for PowerShell's current-drive root (`Get-ChildItem \ -Recurse`, `\*`, `\.\`), a root with dot parts (`/./`, `C:\.\`) and backslash `..` paths, where
   the search went through unread; `-Recurse:$true` (or a variable) reads as recursion, `-Recurse:$false` as none; rg's
   `-g` is read as a glob, not the pattern (`rg -g '*.py' / src` passes, `cd / && rg -g '*.py' foo` is refused; ag's
-  and ack's `-g` still give it). The backgrounded call's record scans the whole command for secrets before cutting it
-  to 200 characters (`wi-brain-tidy-guard-review-fixes`).
+  and ack's `-g` still give it). The backgrounded call's record scans the command's first 4096 characters for secrets
+  before cutting it to 200, rather than cutting first (`wi-brain-tidy-guard-review-fixes`).

@@ -930,7 +930,7 @@ A root is `/`, `/*`, a drive (`C:\`, `D:/`), PowerShell's `\` and `\*` (the curr
 and any path that resolves to one (`/.`, `//`, `/usr/..`, `R=/; grep -r x $R`). A depth bound of 3 or less lets the call through (`find / -maxdepth 2`, `rg --max-depth 2`, `fd -d
 2`, `tree -L 2`, `Get-ChildItem -Depth 2`). The refusal names a bounded path: the call's folder, else the home
 folder. `guard.sh` starts Python for a search program whose command names a root (after a space, a quote, `=` or
-`:`, so `R=/` too; `/.`, `//` and PowerShell's `\` as well), holds a `..` path part (`../`, `..\`), or whose call runs in one (the payload's `cwd`); `find` is one of its writers
+`:`, so `R=/` too; `/.`, `//`, `/./`, PowerShell's `\`, `\.\` and `C:\.\` as well), holds a `..` path part (`../`, `..\`), or whose call runs in one (the payload's `cwd`); `find` is one of its writers
 already. Override, the owner's: `BRAIN_GUARD_ALLOW=search`.
 
 The commands a session runs in the background are recorded and stopped when it ends (brain.background; the owner

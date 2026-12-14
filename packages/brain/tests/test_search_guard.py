@@ -116,7 +116,20 @@ def test_the_prefilter_still_skips_a_bounded_read():
 # PowerShell's current-drive root and backslash paths, as the hook's JSON carries them (one backslash: \\ in the JSON)
 PS_BACKSLASH = ["Get-ChildItem \\ -Recurse -Filter foo.exe", "gci -Path \\ -Recurse", "Get-ChildItem -Path:\\ -Recurse",
                 "Get-ChildItem '\\' -Recurse", 'Get-ChildItem "\\" -Recurse', "Get-ChildItem \\* -Recurse",
-                "Get-ChildItem ..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\.. -Recurse", "dir \\ -Recurse"]
+                "Get-ChildItem ..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\.. -Recurse", "dir \\ -Recurse",
+                "Get-ChildItem \\.\\ -Recurse", "Get-ChildItem C:\\.\\ -Recurse", "Get-ChildItem \\.\\* -Recurse",
+                "Get-ChildItem \\.\\.\\ -Recurse"]   # dot parts: the review of brain #467
+
+
+def test_the_prefilter_starts_python_for_dotted_roots_in_bash():
+    shapes = ["grep -r x /./", "ls -R /./", "rg x /./.", "find /c/./ -name x"]
+    assert all(_needs_python(shapes)), [c for c, s in zip(shapes, _needs_python(shapes), strict=True) if not s]
+    assert _needs_python(["grep -r x ./src", "rg x /.config/x"]) == [False, False]
+
+
+@pytest.mark.parametrize("command", ["grep -r x /./", "ls -R /./", "rg x /./."])
+def test_dotted_roots_in_bash_are_refused(plat, command):
+    assert bash(plat, command), command
 
 
 def test_the_prefilter_starts_python_for_powershells_backslash_roots():
