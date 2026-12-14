@@ -66,9 +66,11 @@ class Fleet:
         finally:
             keystore.Memory.data = {}
 
-    def key(self, name: str) -> str:
+    def key(self, name: str, pq: bool = False) -> str:
+        """``name``'s message keys made and declared; ``pq``: its age key post-quantum (age-keygen -pq)."""
+        ad = vault.Age(self.fake.cmd, [*self.fake.keygen_cmd, "-pq"]) if pq else self.fake
         with self.on(name):
-            facts = msg.key_init(name, adapter=self.fake)
+            facts = msg.key_init(name, adapter=ad)
         self.config["coordination"]["stream"]["keys"][name] = {"age": facts["public"], "sign": facts["sign"]}
         self.save()
         return facts["public"]
@@ -156,6 +158,112 @@ def test_a_seal_lifted_onto_another_message_is_refused_unread(fleet):
         with pytest.raises(msg.MsgError, match="not this message's"):
             msg.open_body(forged)
         assert msg.open_body(a) == "first"
+
+
+# --- post-quantum keys beside classic ones (age refuses to mix them in one file) ---
+
+def test_a_post_quantum_machine_and_classic_ones_read_one_message_sealed_by_class(fleet):
+    fleet.key("alpha")
+    beta = fleet.key("beta", pq=True)
+    fleet.key("gamma")
+    assert msg.post_quantum(beta) and not msg.post_quantum(fleet.config["vault"]["recipients"]["recovery"]["age"])
+    with fleet.on("alpha"):
+        to_beta = fleet.send(["machine:beta"], body="for beta")
+        wide = fleet.send(["role:coordinator"], body="for everyone")
+    s = to_beta["seal"]
+    assert s["to"] == ["machine:alpha", "machine:beta", "vault:recovery"]           # every key, as before
+    assert s["parts"] == [{"to": ["machine:beta"], "data": s["parts"][0]["data"]}]  # the post-quantum file apart
+    assert wide["seal"]["parts"][0]["to"] == ["machine:beta"]
+    for name in ("beta", "gamma"):
+        with fleet.on(name):
+            st = fleet.store()
+            stream.fetch(st)
+            b = msg.board(st)
+            assert b.messages[wide["id"]].sig == "verified"
+            assert msg.open_body(b.messages[wide["id"]].rec) == "for everyone"
+    with fleet.on("beta"):
+        assert msg.open_body(to_beta) == "for beta"
+    with fleet.on("alpha"):
+        assert msg.open_body(to_beta) == "for beta"                 # the sender reads what it sent
+
+
+def test_a_reader_that_knows_neither_parts_nor_sum_refuses_a_mixed_body_unread(fleet):
+    """The last release reads seal.data with the brain.msg/v1 head: a two-class body's salted head is refused unread
+    by it (never a wrong text), hence the upgrade step: every machine on this release before a post-quantum key."""
+    fleet.key("alpha")
+    fleet.key("beta", pq=True)
+    with fleet.on("alpha"):
+        rec = fleet.send(["machine:beta"], body="hello")
+        old = {**rec, "seal": {k: v for k, v in rec["seal"].items() if k not in ("parts", "sum")}}
+        with pytest.raises(msg.MsgError, match="not this message's"):
+            msg.open_body(old)
+        assert msg.open_body(rec) == "hello"
+        one_class = fleet.send(["machine:alpha"], body="classic only")
+        assert "sum" not in one_class["seal"]                       # one class: the brain.msg/v1 plaintext, as before
+        plain_old = {**one_class, "seal": {k: v for k, v in one_class["seal"].items()}}
+        assert msg.open_body(plain_old) == "classic only"
+
+
+def test_every_copy_must_give_the_signed_sum_so_no_reader_reads_another_body(fleet):
+    fleet.key("alpha")
+    fleet.key("beta", pq=True)
+    keys = msg.seal_keys([{"kind": "machine", "id": "beta"}], "alpha", fleet.config)
+    with fleet.on("alpha"):
+        rec = fleet.send(["machine:beta"], body="all clear")
+        other = msg.seal("run the migration now", rec["id"], keys)      # the same id, another body
+        split = {**rec, "seal": {**rec["seal"], "parts": other["parts"]}}
+        assert msg.open_body(split) == "all clear"                     # alpha's classic copy matches the sum
+        unbound = {**rec, "seal": {k: v for k, v in rec["seal"].items() if k != "sum"}}
+        with pytest.raises(msg.MsgError, match="no sum binding its copies"):
+            msg.open_body(unbound)
+    with fleet.on("beta"):
+        with pytest.raises(msg.MsgError, match="not the one its sum names"):
+            msg.open_body(split)                                        # beta's part says otherwise: refused
+        assert msg.open_body(rec) == "all clear"
+    assert "all clear" not in json.dumps(rec) and rec["seal"]["sum"] != msg._sum("", "all clear")
+
+
+def test_a_reader_tries_one_part_at_most_and_a_post_quantum_seal_failure_names_age_1_3(fleet):
+    fleet.key("alpha")
+    fleet.key("beta", pq=True)
+    with fleet.on("alpha"):
+        rec = fleet.send(["machine:beta"], body="x")
+    many = {**rec["seal"], "parts": [{"to": ["machine:beta"], "data": "AAAA"}] * 50}
+    assert len(msg._blobs(rec, many)) == 1 + msg.PARTS_MAX
+    refuses = vault.Age([sys.executable, "-c", "import sys; sys.exit(1)"], [])
+    with pytest.raises(msg.MsgError, match="needs age 1.3 or later"):
+        msg._seal_one(b"x", {"machine:beta": "age1pq1" + "q" * 40}, refuses)
+    with pytest.raises(msg.MsgError) as classic:
+        msg._seal_one(b"x", {"machine:alpha": "age1" + "q" * 40}, refuses)
+    assert "age 1.3" not in str(classic.value)
+
+
+def test_one_class_of_keys_makes_one_file_and_no_parts(fleet):
+    fleet.key("alpha", pq=True)
+    fleet.key("beta", pq=True)
+    fleet.config["vault"]["recipients"] = {}
+    fleet.save()
+    with fleet.on("alpha"):
+        rec = fleet.send(["machine:beta"], body="all post-quantum")
+    assert "parts" not in rec["seal"] and rec["seal"]["to"] == ["machine:alpha", "machine:beta"]
+    with fleet.on("beta"):
+        assert msg.open_body(rec) == "all post-quantum"
+
+
+def test_the_signature_covers_the_parts_and_a_malformed_part_is_skipped(fleet):
+    fleet.key("alpha")
+    fleet.key("beta", pq=True)
+    with fleet.on("alpha"):
+        rec = fleet.send(["machine:beta"], body="signed parts")
+        keys, _ = msg.declared_keys(fleet.config)
+        assert msg.verify(rec, "alpha", keys) == ("verified", "")
+        swapped = {**rec, "seal": {**rec["seal"], "parts": [{"to": ["machine:beta"], "data": "AAAA"}]}}
+        assert msg.verify(swapped, "alpha", keys)[0] == "bad"
+        broken = {**rec, "seal": {**rec["seal"], "parts": [{"to": ["machine:beta"], "data": "not base64!"}, 7]}}
+        assert msg.open_body(broken) == "signed parts"              # data opens; the bad part is never tried
+    with fleet.on("beta"):
+        with pytest.raises(msg.MsgError, match="not sealed to this machine"):
+            msg.open_body(broken)
 
 
 def test_recipients_choose_the_keys_and_an_unkeyed_machine_is_refused(fleet):

@@ -1,7 +1,8 @@
 """A stand-in for age and age-keygen in the tests where age is not installed: the same command line (-e -r ... [-o],
--d -i FILE|- [-o], the input from a file or standard input, keygen and keygen -y), no cryptography at all. It checks the vault's wiring: every recipient passed,
-the identity read from standard input, a key that is not a recipient refused. Real sealing is tested with gpg (and
-with age when it is installed)."""
+-d -i FILE|- [-o], the input from a file or standard input, keygen [-pq] and keygen -y), no cryptography at all;
+like age 1.3 it refuses to mix post-quantum (age1pq1...) and classic recipients in one file. It checks the vault's
+wiring: every recipient passed, the identity read from standard input, a key that is not a recipient refused. Real
+sealing is tested with gpg (and with age when it is installed)."""
 
 import base64
 import hashlib
@@ -12,8 +13,13 @@ from datetime import datetime, timezone
 MAGIC = b"FAKEAGE\n"
 
 
+PQ_IDENT = "AGE-SECRET-KEY-PQ-"   # age-keygen -pq's identities (ML-KEM-768 hybrid)
+PQ_PREFIXES = ("age1pq1", "age1tagpq1")
+
+
 def public(ident: str) -> str:
-    return "age1fake" + hashlib.sha256(ident.strip().encode()).hexdigest()[:40]
+    head = "age1pq1fake" if ident.strip().startswith(PQ_IDENT) else "age1fake"
+    return head + hashlib.sha256(ident.strip().encode()).hexdigest()[:40]
 
 
 def identity_from(text: str) -> str:
@@ -24,7 +30,7 @@ def keygen(args: list[str]) -> int:
     if "-y" in args:
         print(public(identity_from(sys.stdin.read())))
         return 0
-    ident = "AGE-SECRET-KEY-1FAKE" + os.urandom(16).hex().upper()
+    ident = ("AGE-SECRET-KEY-PQ-1FAKE" if "-pq" in args else "AGE-SECRET-KEY-1FAKE") + os.urandom(16).hex().upper()
     print(f"# created: {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
     print(f"# public key: {public(ident)}")
     print(ident)
@@ -51,6 +57,11 @@ def main(args: list[str]) -> int:
             i += 1
     data = open(rest[0], "rb").read() if rest else sys.stdin.buffer.read()   # no input file: standard input
     if opts.get("mode") == "-e":
+        pq = [r.startswith(PQ_PREFIXES) for r in opts["-r"]]
+        if any(pq) and not all(pq):   # age 1.3's refusal, word for word
+            print("age: error: incompatible recipients: can't mix post-quantum and classic recipients, or the file "
+                  "would be vulnerable to quantum computers", file=sys.stderr)
+            return 1
         out = MAGIC + "\n".join(opts["-r"]).encode() + b"\n--\n" + base64.b64encode(data)
     else:
         src = sys.stdin.read() if opts.get("-i") == "-" else open(opts["-i"], encoding="utf-8").read()

@@ -11,7 +11,10 @@ session's seat, never typed), ``to`` (a list of ``{kind, id}``: ``seat``, ``mach
 ``answered``, ``handled``; the latest wins at read) and ``via`` (where a copy went outside, ``{channel, ref}``). Its
 **body is sealed**: ``seal`` = ``{"alg": "age", "to": [key names], "data": <base64 of the age file>}``, the plaintext
 ``brain.msg/v1 body <id>`` then a newline then the text, so an opened body that is not this message's (another
-sealed file pasted in) is refused unread. A reader keeps a field it does not know; a ``v`` above 1 is skipped.
+sealed file pasted in) is refused unread. age refuses to mix post-quantum (``age1pq1...``) and classic recipients in
+one file: a body sealed to both classes keeps the classic keys' file in ``data``, adds ``parts``
+(``[{"to": [key names], "data": ...}]``) for the post-quantum keys' file and ``sum``, which every copy's salted head
+and body must give so every reader reads one body (:func:`seal`); a reader tries data, then the part. A reader keeps a field it does not know; a ``v`` above 1 is skipped.
 
 **Before a body is sealed**: the secret scan (brain.secretscan, the one memory_propose runs) on the subject and the
 body, a hit refused whole; and the owner's guard: a message that speaks as the owner or claims their approval
@@ -55,6 +58,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -286,20 +290,79 @@ def _tmp() -> Path:
     return d
 
 
-def seal(body: str, msg_id: str, keys: dict[str, str], adapter=None) -> dict:
-    """The ``seal`` of a body: age to each key's recipient, the plaintext bound to the message's id."""
+PQ_PREFIXES = ("age1pq1", "age1tagpq1")   # age's post-quantum recipients (ML-KEM-768 hybrid, native and tag)
+SUM_RE = re.compile(r"^[0-9a-f]{64}$")
+SALT_RE = re.compile(rb"^[0-9a-f]{32}$")
+PARTS_MAX = 1                              # one more file per key class beyond data's: two classes, one part
+
+
+def post_quantum(recipient: str) -> bool:
+    """Whether an age recipient is post-quantum: age refuses to mix one with classic recipients in one file."""
+    return str(recipient or "").startswith(PQ_PREFIXES)
+
+
+def _seal_one(plain: bytes, keys: dict[str, str], ad) -> str:
+    """One age file to ``keys``' recipients (all of one class), base64."""
     from . import vault
-    ad = adapter or _age()
     argv = [*ad.cmd, "-e"]
     for k in keys.values():
         argv += ["-r", k]
-    plain = (PLAIN_HEAD + msg_id + "\n" + body).encode("utf-8")
     r = vault._run(argv, stdin=plain, timeout=60)
     try:
         vault._fail(r, "age: seal a message")
     except vault.VaultError as exc:
+        if any(post_quantum(k) for k in keys.values()):
+            raise MsgError(f"{exc}: a post-quantum recipient (age1pq1...) needs age 1.3 or later on this machine "
+                           "(age --version)", 2) from None
         raise MsgError(str(exc), 2) from None
-    return {"alg": "age", "to": sorted(keys), "data": base64.b64encode(r.stdout).decode("ascii")}
+    return base64.b64encode(r.stdout).decode("ascii")
+
+
+def _sum(salt: str, body: str) -> str:
+    return hashlib.sha256((salt + "\n" + body).encode("utf-8")).hexdigest()
+
+
+def seal(body: str, msg_id: str, keys: dict[str, str], adapter=None) -> dict:
+    """The ``seal`` of a body: age to each key's recipient, the plaintext bound to the message's id.
+
+    age refuses to mix post-quantum and classic recipients in one file, so the keys are sealed by class: ``data``
+    holds the first class's file (the classic keys' when there are any), ``parts`` (``[{to, data}]``) the
+    post-quantum keys' file when both classes are present; ``to`` names every key. With parts, every copy's plaintext
+    head also carries a salt drawn for this message (``brain.msg/v1 body <id> <salt>``) and ``sum`` is
+    sha256(salt, newline, body): a reader that opens any copy checks it, so every reader reads the one body the
+    signed ``sum`` commits to, and the salt, sealed, keeps the sum from confirming a guessed body. A body sealed to
+    both classes is only as safe as its classic copy against a quantum computer (the owner's decision of 2026-12-14,
+    in the brain's decision log), until every key moves to post-quantum together. A message of one class keeps the brain.msg/v1 plaintext and no ``sum``."""
+    ad = adapter or _age()
+    classic = {n: k for n, k in keys.items() if not post_quantum(k)}
+    pq = {n: k for n, k in keys.items() if post_quantum(k)}
+    groups = [g for g in (classic, pq) if g]
+    if not groups:
+        raise MsgError("no message key to seal the body to")
+    if len(groups) == 1:
+        plain = (PLAIN_HEAD + msg_id + "\n" + body).encode("utf-8")
+        return {"alg": "age", "to": sorted(keys), "data": _seal_one(plain, groups[0], ad)}
+    salt = _secrets.token_hex(16)
+    plain = (PLAIN_HEAD + msg_id + " " + salt + "\n" + body).encode("utf-8")
+    return {"alg": "age", "to": sorted(keys), "data": _seal_one(plain, groups[0], ad),
+            "parts": [{"to": sorted(g), "data": _seal_one(plain, g, ad)} for g in groups[1:]],
+            "sum": _sum(salt, body)}
+
+
+def _blobs(rec: dict, s: dict) -> list[bytes]:
+    """The age files of a seal: ``data`` then the well-formed parts' (``PARTS_MAX`` at most: a writer that adds more
+    costs no reader an age call each; a malformed part is skipped)."""
+    parts = s.get("parts") if isinstance(s.get("parts"), list) else []
+    texts = [s["data"]] + [p["data"] for p in parts[:PARTS_MAX]
+                           if isinstance(p, dict) and isinstance(p.get("data"), str)]
+    out = []
+    for i, t in enumerate(texts):
+        try:
+            out.append(base64.b64decode(t, validate=True))
+        except ValueError:
+            if i == 0:
+                raise MsgError(f"{rec.get('id')}: its seal is not base64") from None
+    return out
 
 
 def _identity() -> list[str]:
@@ -327,30 +390,45 @@ def open_body(rec: dict, adapter=None) -> str:
                        "stay readable)")
     ad = adapter or _age()
     from . import vault
-    try:
-        data = base64.b64decode(s["data"], validate=True)
-    except ValueError:
-        raise MsgError(f"{rec.get('id')}: its seal is not base64") from None
-    fd, name = tempfile.mkstemp(prefix="m-", suffix=".age", dir=_tmp())
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        last = ""
-        for ident in idents:
-            r = vault._run([*ad.cmd, "-d", "-i", "-", name], stdin=ident + "\n", timeout=60)
-            if r.returncode == 0:
-                return _bound(rec, r.stdout)
-            last = "not sealed to this machine's message key"
-        raise MsgError(f"{rec.get('id')}: {last}")
-    finally:
-        Path(name).unlink(missing_ok=True)
+    for data in _blobs(rec, s):
+        fd, name = tempfile.mkstemp(prefix="m-", suffix=".age", dir=_tmp())
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            for ident in idents:
+                r = vault._run([*ad.cmd, "-d", "-i", "-", name], stdin=ident + "\n", timeout=60)
+                if r.returncode == 0:
+                    return _bound(rec, r.stdout)
+        finally:
+            Path(name).unlink(missing_ok=True)
+    raise MsgError(f"{rec.get('id')}: not sealed to this machine's message key")
 
 
 def _bound(rec: dict, plain: bytes) -> str:
-    head = (PLAIN_HEAD + str(rec.get("id") or "") + "\n").encode("utf-8")
-    if not plain.startswith(head):
-        raise MsgError(f"{rec.get('id')}: the opened body is not this message's: refused unread")
-    return plain[len(head):].decode("utf-8", "replace")
+    """The body of an opened copy, checked: its head names this message; a seal with parts carries a ``sum`` that the
+    copy's salt and body must give (:func:`seal`), so every reader reads the same body; a seal with parts and no
+    ``sum`` is refused, since nothing ties its copies together."""
+    s = rec.get("seal") if isinstance(rec.get("seal"), dict) else {}
+    refused = MsgError(f"{rec.get('id')}: the opened body is not this message's: refused unread")
+    if not s.get("parts") and "sum" not in s:
+        head = (PLAIN_HEAD + str(rec.get("id") or "") + "\n").encode("utf-8")
+        if not plain.startswith(head):
+            raise refused
+        return plain[len(head):].decode("utf-8", "replace")
+    if not isinstance(s.get("sum"), str) or not SUM_RE.match(s["sum"]):
+        raise MsgError(f"{rec.get('id')}: its seal has parts but no sum binding its copies: refused unread")
+    head = (PLAIN_HEAD + str(rec.get("id") or "") + " ").encode("utf-8")
+    line, nl, rest = plain.partition(b"\n")
+    salt = line[len(head):] if line.startswith(head) else b""
+    if not nl or not SALT_RE.match(salt):
+        raise refused
+    try:
+        body = rest.decode("utf-8")
+    except UnicodeDecodeError:
+        raise refused from None
+    if not hmac.compare_digest(_sum(salt.decode("ascii"), body), s["sum"]):
+        raise MsgError(f"{rec.get('id')}: this copy of its body is not the one its sum names: refused unread")
+    return body
 
 
 def key_status() -> dict:

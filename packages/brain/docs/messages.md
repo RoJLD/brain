@@ -35,7 +35,7 @@ One JSON object per line of `streams/msg/<writer>.jsonl`:
 | `reply_to` | yes | the `id` a reply, an answer or a status line answers |
 | `status` | yes | on a `status` line: `open`, `answered`, `handled`; the latest wins at read |
 | `via` | yes | where a copy went or came from outside the brain: `{channel, ref}` (the Shareboard, a PR comment) |
-| `seal` | the body sealed | `{"alg": "age", "to": [key names], "data": <base64 of the age file>}` |
+| `seal` | the body sealed | `{"alg": "age", "to": [key names], "data": <base64 of the age file>}`, plus `parts` (`[{to, data}]`) and `sum` when its keys are of two classes ([below](#post-quantum-keys)) |
 | `sig` | yes | `{"alg": "ssh-ed25519", "key": "machine:<machine>", "data": <an SSH signature>}`: the line signed by its machine ([below](#the-signature)) |
 
 The sealed plaintext is `brain.msg/v1 body <id>`, a newline, then the text: an opened body that is not this
@@ -149,6 +149,29 @@ declared key when a recipient names no machine (a role, an account, an agent, th
 machine, so it reads what it sent; and the vault's recovery recipients (`vault.recipients` of kind `recovery`), the
 owner's offline key. A named machine without a declared key refuses the message: nothing is sent that its reader
 could not open. A machine without its key reads the headers only.
+
+### Post-quantum keys
+
+age 1.3 makes post-quantum keys (recipients `age1pq1...`, hybrid ML-KEM-768: `age-keygen -pq`, and the default of
+some age builds) and refuses to mix them with classic recipients in one file (« incompatible recipients »), lest the
+file be only as safe as its classic recipients. `brain msg key init` makes whatever the machine's `age-keygen` makes;
+it has no option of its own for the class. A machine may thus hold a post-quantum message key beside classic ones
+(the vault's recovery key is classic): the body is then sealed by class, the classic keys' file in `data` and the
+post-quantum keys' file in `parts` (one part at most); `to` names every key.
+
+**One body for every reader.** Two age files could hold two texts under one signature. So, with `parts`, every
+copy's plaintext head is `brain.msg/v1 body <id> <salt>` (a salt of 32 hex characters drawn for the message) and
+the seal's `sum` is sha256 of the salt, a newline and the body; a reader that opens a copy checks that its salt and
+body give `sum`, which the line's signature covers, and refuses the body unread otherwise. The salt is sealed: the
+sum in clear never confirms a guessed body. A seal with `parts` and no `sum` is refused.
+
+**What it costs.** Such a body is only as safe against a quantum computer as its classic copy (the recovery key
+reads every body): moving every key to post-quantum together, the recovery key included, is what makes it
+post-quantum. A message whose keys are all of one class keeps the brain.msg/v1 plaintext and no `sum`.
+
+**Before a post-quantum key is declared** (`brain msg key add`), every machine runs an engine that writes and reads
+`parts` (the last release refuses a two-class body unread: its head is salted) and has age 1.3 or later
+(`age --version`; an older age, or rage, fails the post-quantum file and the message is not sent, said so).
 
 ## The stream
 
