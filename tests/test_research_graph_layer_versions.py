@@ -127,14 +127,22 @@ def test_a_recorded_older_version_moves_on_upgrade(tmp_path, capsys):
     assert layers.store_layers(data)["versions"]["decisions"] == 2
 
 
-def test_a_version_recorded_as_text_is_a_problem_never_a_traceback(tmp_path):
+@pytest.mark.parametrize("version", ["v1", "x1", "1.0", "1.5", "2.0", '"2"', "true"])
+def test_a_recorded_version_that_is_not_a_whole_number_is_a_problem_never_rewritten(tmp_path, capsys, version):
+    """Text, a float or a boolean in templates: is never compared nor rewritten to the layer's version: a problem,
+    nothing written (review-pr round 1 on brain#454)."""
     args = _old_store(tmp_path, "research_graph")
     path = Path(args[1]) / "schema.yaml"
-    path.write_text(path.read_text(encoding="utf-8") + "templates:\n  - {layer: decisions, version: \"1\"}\n",
+    path.write_text(path.read_text(encoding="utf-8") + f"templates:\n  - {{layer: decisions, version: {version}}}\n",
                     encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
     assert layers.store_layers(_schema(args))["versions"]["decisions"] == 1     # the types say it
     plan = layers.upgrade_plan(Path(args[1]), ["decisions"])
-    assert plan.problems and "edit schema.yaml by hand" in plan.problems[0]
+    assert plan.added == [] and len(plan.problems) == 1
+    assert "templates: records version" in plan.problems[0] and "not a whole number" in plan.problems[0]
+    assert main(args + ["layers", "upgrade", "decisions", "--write"]) != 0
+    assert "not a whole number" in capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_a_layer_without_its_first_version_s_types_is_still_a_stranger(tmp_path):

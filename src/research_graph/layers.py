@@ -798,6 +798,18 @@ def _store_version(data: dict, name: str) -> int | None:
     return next((v for n, v in _recorded(data) if n == name), None)
 
 
+def _recorded_problem(la: Layer, recorded) -> str | None:
+    """Why the version a store records for ``la`` cannot be upgraded from, or None: a version that is not a whole
+    number (text, a float, a boolean: never compared nor rewritten), or one a later engine wrote."""
+    if recorded is not None and (not isinstance(recorded, int) or isinstance(recorded, bool)):
+        return (f"layer {la.name}: templates: records version {flow(recorded)}, not a whole number: write the version "
+                "the store holds by hand (research_graph layers --json says it under store.versions)")
+    if recorded is not None and recorded > la.version:
+        return (f"layer {la.name}: v{recorded} in the store, written by a later engine (this one knows v{la.version}): "
+                "upgrade the engine")
+    return None
+
+
 def _upgrade_one(data: dict, la: Layer, plan: Plan) -> dict | None:
     """What upgrading the store's layer ``la.name`` to the catalogue's adds, or None (up to date, or refused: said in
     ``plan``). The store's own types in that layer stay; nothing is removed or renamed."""
@@ -806,9 +818,9 @@ def _upgrade_one(data: dict, la: Layer, plan: Plan) -> dict | None:
     if not mine and recorded is None:
         plan.problems.append(f"layer {la.name}: not in the store: research_graph layers add {la.name}")
         return None
-    if _whole(recorded) and recorded > la.version:   # a version as text ("2"): never compared, said by the edit
-        plan.problems.append(f"layer {la.name}: v{recorded} in the store, written by a later engine (this one knows "
-                             f"v{la.version}): upgrade the engine")
+    said = _recorded_problem(la, recorded)
+    if said:
+        plan.problems.append(said)
         return None
     new_types = [t for t in la.node_types if t not in mine]
     clash = [t for t in new_types if t in (data.get("node_types") or [])]
