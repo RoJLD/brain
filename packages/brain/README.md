@@ -1865,6 +1865,12 @@ The technical choices a project's bricks rest on are nodes of its graph once its
   alternatives (why not now, the trigger, the bench, what blocks them), what it needs and what needs it.
 - **`brain tech rings [--module M] [--expertise E]`** (bare `brain tech` too): the technologies by ring. `brain sync`
   writes the view `tech_rings.md` beside the store's board, and `brain check` names it when stale.
+- **`brain tech measure [TECH|LIMIT] [--write]`**: each limit's value read from its `measured_by` (a probe, the
+  token ledger, a bench node's number), recorded with its day (`props.value`, `props.measured`), never typed.
+  **`brain tech triggers [TECH] [--write]`**: each alternative's trigger written as a `v1:` check, read by the
+  premises' evaluator (met when it holds); a met one becomes a revisit question in the decision queue (brain sync
+  files it, the alerts pass shows it), never a switch; a trigger without a metric is a dated review line in the
+  weekly digest.
 
 ## Concepts
 

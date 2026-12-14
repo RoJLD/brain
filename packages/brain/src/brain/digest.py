@@ -488,7 +488,7 @@ def _revisit(rows: list[dict]) -> Part | None:
 def _premises(d: dict | None) -> Part | None:
     """The Assumptions whose status changed in the window, and the judgement ones whose review is due."""
     changes, reviews = (d or {}).get("changes") or [], (d or {}).get("reviews") or []
-    if not changes and not reviews:
+    if not changes and not reviews and not (d or {}).get("triggers"):
         return None
     full, one = [], []
     for c in changes:
@@ -499,6 +499,12 @@ def _premises(d: dict | None) -> Part | None:
         row = resume._row(f"- review by {r['review_by']} {r['id']}", r["statement"])
         one.append(row)
         full.append(row)
+    for t in (d or {}).get("triggers") or []:   # an alternative's trigger without a metric: a dated review line
+        row = resume._row(f"- review on {t.get('day') or '-'} {t['from']} -> {t['to']}",
+                          t["trigger"] or "no trigger written")
+        one.append(row)
+        full.append(row)
+    reviews = reviews + [{"id": t["from"]} for t in (d or {}).get("triggers") or []]
     ids = _ids("Premises", [c["id"] for c in changes] + [r["id"] for r in reviews]) + \
         ["(`brain decision premise eval` has their evidence.)"]
     return Part("premises", f"Premises ({len(changes)} status change(s), {len(reviews)} review(s) due; "

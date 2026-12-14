@@ -227,8 +227,9 @@ type, when, holds, then, state, evidence, filed`; each judgement `id, statement,
 statement, since, matches`.
 
 **Extension points**: a `weakened` status (a measure drifting toward its threshold) and the « expected revisit »
-from the forecast are not read yet; `wi-brain-tech-triggers` writes a limit's `props.value` (`brain tech measure`)
-that `measure node:ID/value` and `above:N` already read.
+from the forecast are not read yet. A limit's `props.value` is written by `brain tech measure` (wi-brain-tech-triggers),
+read by `measure node:ID/value` and `above:N`; an alternative's `trigger` written as a v1 check is a trigger of this
+evaluator, type `alternative_to`, met when its check holds ([tech.md](tech.md#measured-limits-and-triggers)).
 
 ## The impact of a change
 

@@ -97,10 +97,51 @@ head): `brain check` names it when stale, and on a branch it follows the one wri
 decided it, its alternatives and what it is an alternative to; each cell escaped for a Markdown table (`|`, line
 breaks, `&`, `<`, `>`).
 
-## What comes later
+## Measured limits and triggers
 
-- Machine-checkable triggers and measured limits (`brain tech measure`, `brain tech triggers`, a crossed trigger as a
-  question in the decision queue, never a switch): wi-brain-tech-triggers.
+`brain.techtriggers` (wi-brain-tech-triggers; TG-2): no limit value is typed, no trigger switches anything.
+
+```bash
+brain tech limit tech-yaml-git --statement "Few sessions a week" --metric sessions --threshold 40 \
+  --measured-by ledger:sessions.7d
+brain tech measure [TECH|LIMIT] [--json]          # a plan: each limit's value now
+brain tech measure --write                        # records props.value, props.measured, props.measure_evidence
+brain tech add tech-graph-db ... --alternative-to tech-yaml-git --why-not-now "..." \
+  --trigger "v1:measure node:asm-brain-walks-stay-short/value > 250"
+brain tech triggers [TECH] [--json] [--offline]   # a plan: each trigger's state, and the reviews
+brain tech triggers --write                       # files the met ones as revisit DDRs (brain sync does it too)
+```
+
+- **A limit's value**: when its `measured_by` names a measure of the premises' evaluator (`probe:NAME`, the age in
+  seconds of the dependency probe's last run; `ledger:cost.Nd` and `ledger:sessions.Nd`, the token ledger;
+  `node:ID/PROP`, a node's number, such as a bench item's result), `brain tech measure` reads it; `--write` records it
+  on the limit with its day and evidence, once a day (a second run on the same day writes nothing). A `measured_by`
+  in free text is listed `by hand` and never written. The value is what `v1:measure node:<limit>/value` and a
+  `revisit_when` `above:N`/`below:N` read. `brain sync` does not measure (a daily sync would rewrite the file each
+  day): run it when a value matters, before `brain tech triggers`.
+- **A trigger written as a check** (`v1:...`, the premises' grammar) is read by the one evaluator
+  (`brain.premiseeval.evaluate`) and is **met when the check holds**: the trigger states what would reopen the
+  choice. `brain tech add` refuses a check it cannot read. Its row joins the evaluator's triggers (type
+  `alternative_to`, `when` the trigger, `then` the alternative), so `brain sync` files a met one, `brain decision
+  premise eval` lists it and the alerts pass shows it until it is filed. Both ends must be in force (not retired,
+  superseded, dropped, archived, done or reached).
+- **A met trigger** becomes a revisit DDR in the decision queue, `Revisit TECH: ALT's trigger is met`, linked to the
+  ADRs that decided TECH, with three options: review TECH (recommended), trial ALT (it moves to the trial ring and its
+  bench runs; TECH stays until an ADR says otherwise), keep TECH. Nothing else is written: the ring, the edges and
+  the ADRs stay. Each trigger is filed once (the key hashes the edge's ends and its trigger: a new trigger is a new
+  key).
+- **A trigger without a metric** (free text, or none) is a person's review: `brain tech triggers` lists it, and the
+  weekly digest's premises section gives it a dated line (`review on <the week's end> ALT -> TECH: <trigger>`) every
+  week until the edge's `review_by` (YYYY-MM-DD, set with `brain item link ... --prop review_by=...` on a new edge,
+  or in the edge file) is later than the week.
+
+The `--json` keys are a public contract (`v` 1, keys only added). `brain tech measure`: `v, today, store, limits,
+counts`; each limit `id, tech, metric, threshold, measured_by, state` (`measured`, `unknown` or `by hand`), `value,
+evidence, was, was_day, write`; counts `limits, measured, by_hand, to_write`. `brain tech triggers`: `v, today,
+store, triggers, reviews, counts`; each trigger the evaluator's keys (`key, from, to, type, when, holds, then, state,
+evidence, filed`); each review `from, to, trigger, review_by, due`; counts `triggers, met, to_file, reviews, due`.
+
+## What comes later
 - The watch driven by the graph: `brain watch` fetches the WatchSignal nodes (GitHub releases, RSS or Atom) and
   matches them ([watch.md](watch.md)); its other sources and the digest's section: wi-brain-tech-watch's next slices.
 - The Package and Platform nodes under each choice (`implemented_by`), from the locks: wi-brain-dependency-watch.

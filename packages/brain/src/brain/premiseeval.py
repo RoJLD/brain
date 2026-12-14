@@ -38,6 +38,8 @@ A check this engine cannot read (no version, a later version, a malformed body) 
     ``judgement`` and a ``when`` of a later engine are never evaluated;
   - a ``rests_on`` edge's target no longer holds: an Assumption now ``broken``, or a Setting whose value is not the
     edge's ``holds``.
+  - an ``alternative_to`` edge's ``trigger`` written as a v1 check holds (brain.techtriggers: met when the check
+    holds, both ends in force; its DDR's source is the choice in force).
   The source must still be in force (not superseded, retired, dropped, archived, done or reached). Each trigger is
   filed once: its DDR id carries a key of the edge (``ddr-<day>-revisit-<key>-<source>``, :func:`key`), and a DDR
   of that key in any state (answered and archived ones included) keeps it from being filed again. A new edge is a
@@ -471,7 +473,8 @@ def triggers(ctx: Ctx, statuses: dict[str, str], only: str = "") -> list[dict]:
         out.append({"key": k, "from": e["from"], "to": e["to"], "type": e["type"], "when": str(p.get("when") or ""),
                     "holds": str(p.get("holds") or ""), "then": str(p.get("then") or ""), "state": state,
                     "evidence": r.evidence, "filed": filed.get(k, "")})
-    return out
+    from . import techtriggers
+    return out + techtriggers.rows(ctx, filed, only)   # the alternatives' triggers written as a check
 
 
 def filed_keys(root: Path) -> dict[str, str]:
@@ -593,14 +596,21 @@ def record_status(store: Path, a: dict, today: str) -> dict:
 
 
 def _say(t: dict) -> str:
+    if t["type"] == "alternative_to":
+        from . import techtriggers
+        return techtriggers.say(t)
     if t["type"] == premises.REVISIT:
         return f"revisit when {t['to']} {t['when']}"
     return f"rests on {t['to']}" + (f" holding {t['holds']}" if t["holds"] else "")
 
 
-def file(root: Path, t: dict, project: str, today: str, at: str = "") -> str:
-    """A met trigger as a revisit DDR in the decision queue: its id (``ddr-<day asked>-revisit-<key>-<source>``)."""
+def file(root: Path, t: dict, project: str, today: str, at: str = "", store: Path | None = None) -> str:
+    """A met trigger as a revisit DDR in the decision queue: its id (``ddr-<day asked>-revisit-<key>-<source>``; an
+    alternative's trigger: brain.techtriggers.file, its source the choice in force)."""
     from . import actions, decisions
+    if t["type"] == "alternative_to":
+        from . import techtriggers
+        return techtriggers.file(root, t, project, today, at, store)
     src = t["from"]
     options = [f"Review it:: a session reads {src} again and records what it decides: a new ADR, a reversal, or a "
                "line that it stands"]
@@ -629,7 +639,7 @@ def write(store: Path, root: Path, project: str, doc: dict, at: str = "") -> dic
     changed = [record_status(store, a, today)["id"] for a in doc["assumptions"] if a["changed"]]
     filed = []
     for t in to_file(doc):
-        t["filed"] = file(root, t, project, today, at)
+        t["filed"] = file(root, t, project, today, at, store)
         filed.append(t["filed"])
     doc["counts"] = _counts(doc)
     return {"changed": changed, "filed": filed}
@@ -689,16 +699,19 @@ def history_in(store: Path, since: str, until: str) -> list[dict]:
 
 
 def digest_rows(store: Path | None, since: str, until: str) -> dict:
-    """The digest's premises section: the status changes of the window and the judgement reviews due by its end."""
+    """The digest's premises section: the status changes of the window, the judgement reviews due by its end and the
+    alternatives' triggers without a metric due for a review (``triggers``, brain.techtriggers.reviews)."""
     if store is None or not (store / "schema.yaml").is_file() or not premises.supported(store):
-        return {"changes": [], "reviews": []}
+        return {"changes": [], "reviews": [], "triggers": []}
     nodes = {nid: n for nid, (_, n) in graph.node_index(store).items()}
     reviews = [{"id": nid, "statement": str(_props(n).get("statement") or ""),
                 "review_by": str(_props(n).get("review_by"))}
                for nid, n in nodes.items() if n.get("type") == premises.ASSUMPTION
                and _props(n).get("class") == "judgement" and _props(n).get("review_by")
                and str(_props(n)["review_by"]) <= until]
-    return {"changes": history_in(store, since, until), "reviews": sorted(reviews, key=lambda r: r["review_by"])}
+    from . import techtriggers
+    return {"changes": history_in(store, since, until), "reviews": sorted(reviews, key=lambda r: r["review_by"]),
+            "triggers": [{**r, "day": until} for r in techtriggers.reviews(store, until) if r["due"]]}
 
 
 # --- rendering ---------------------------------------------------------------------------------------------------
