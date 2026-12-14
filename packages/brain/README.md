@@ -1687,6 +1687,24 @@ the app does not know, ended; archiving one child of several keeps it, with one 
 is pruned (14 days), by design: those children still spend; the governor reminds a master past 80 % that calls
 `start_session`, and lets the call through: nothing blocks a new session.
 
+**A child stalled mid-lot** (`brain.childwatch`). A coordinator learns of a child from its reports, and
+a child whose process died, hung (a full `/tmp`), or whose turn ended on a usage refusal sends none: lots have stalled
+for a day and more with their commits unpushed, found only the next morning. `brain alerts` and `brain status`
+(source `child`, key `child:<id>`, carried by the brain's own project, probed, never with `--quick`) and the
+coordinator's own `brain resume` (its last section: « Stalled children ») name each child that is not archived, has
+been silent 3 hours or more and at most 7 days, waits on no one (no question pending, no wrap-up marked blocked: the
+owner's queue shows those) and holds unfinished work: modified or untracked files in its folder (the app's worktree,
+else the folder its transcript last ran in, else its SessionStart's), commits on no remote branch (`git rev-list HEAD
+--not --remotes`), or a PR the app (or its last report) saw open. Warn when it stopped mid-turn, on an API error or a
+usage refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here; info
+when its turn ended cleanly (it waits on a message: a merge, an answer); a project's `alerts: levels: {child: ...}`
+sets another level (declare it only once every machine and CI run the release that carries this source: an older engine refuses an
+unknown source).
+On a host whose app runs on another machine (a remote session's host), the app's archive flag is not on disk: a
+child whose `SessionEnd` the ledger holds counts as archived, since the archive stops its process and a crash or a
+hang leaves none (a later SessionStart reopens it). Zero token, no network, read only: it never writes the app's files
+and never resumes a session; the line says to message the child or take its work over.
+
 ### The coordinators' hand-over
 
 A coordinator hands over to the coordinator it starts: a hand-over note, then Remote Control on for the successor and
