@@ -232,6 +232,8 @@ def settings(cfg: config.Config | None = None) -> dict:
     raw = cfg.data.get("night") if isinstance(cfg.data.get("night"), dict) else {}
     out = dict(DEFAULTS)
     out.update({k: _bounded(raw.get(k), lo, hi, DEFAULTS[k]) for k, (lo, hi) in BOUNDS.items()})
+    from . import runmodes
+    out.update(runmodes.night_overrides(cfg))   # run_modes.night's quota_stop and handover_at win over night's
     out["merge"] = raw.get("merge") if isinstance(raw.get("merge"), bool) else DEFAULTS["merge"]
     out["claude"] = _claude_of(raw.get("claude"), cfg.root)
     out["permission_mode"] = raw.get("permission_mode") if raw.get("permission_mode") in PERMISSION_MODES else ""
