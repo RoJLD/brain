@@ -577,10 +577,20 @@ def doctor(root: Path | None, quick: bool = False, doc: dict | None = None) -> d
         "facts": facts,
         "sources": sourced,
         "identity": ident,
-        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root),
+        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root) + _temp_full(),
         "errors": errors,
     }
     return doc
+
+
+def _temp_full() -> list[str]:
+    """A temp filesystem past 70 % of its space or inodes, a full swap (brain.tempsweep.warnings), as doctor's
+    warnings; never raised."""
+    from . import tempsweep
+    try:
+        return tempsweep.warnings()
+    except Exception as exc:   # the doctor reports, it never breaks
+        return [f"temp: the temp filesystem could not be read ({type(exc).__name__})"]
 
 
 def _unguarded(root: Path | None) -> list[str]:

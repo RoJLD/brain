@@ -710,3 +710,85 @@ def test_a_tip_with_commits_its_pr_did_not_merge_is_kept(repo, tmp_path):
     (s,) = rp.of("worktree")
     assert not s.remove and s.why.startswith("feat/more holds commits its PR did not merge (its tip ")
     assert not rp.of("branch") and "feat/more" in branches(repo)
+
+
+# --- wi-brain-auto-cleanup-on-merge ------------------------------------------------------------------------------
+
+def test_the_apps_own_claude_folder_never_keeps_a_stale_worktree(repo, tmp_path):
+    """93 stale worktrees were kept on one machine for the app's .claude/settings.local.json alone: it is the app's,
+    no work is lost with it; any other ignored file still keeps the worktree, and so do nested worktrees."""
+    wt = _ignoring(repo, tmp_path)
+    (wt / ".env").unlink()
+    (wt / ".claude").mkdir()
+    (wt / ".claude" / "settings.local.json").write_text("{}\n", encoding="utf-8")
+    run_git(wt, "config", "core.excludesFile", str(tmp_path / "exclude"))
+    (tmp_path / "exclude").write_text(".claude/\n", encoding="utf-8")
+    assert tidy.lost_ignored(str(wt)) == ([], "")
+    (s,) = one().of("worktree")
+    assert s.remove and not s.for_ignored
+    (wt / ".claude" / "worktrees" / "inner").mkdir(parents=True)
+    (wt / ".claude" / "worktrees" / "inner" / "work.py").write_text("x\n", encoding="utf-8")
+    assert tidy.lost_ignored(str(wt))[0] in ([".claude/"], [".claude/worktrees/"])
+    assert tidy._app_own(str(wt), ".claude\\settings.local.json")   # git's paths on Windows, read either way
+    assert not tidy._app_own(str(wt), ".claude/worktrees/inner/") and not tidy._app_own(str(wt), "sub/.claude/")
+    assert not tidy._app_own(str(wt), ".claude/plans/next.md")   # a hand-placed file there keeps it
+
+
+def test_a_hand_placed_file_in_the_claude_folder_keeps_the_worktree(repo, tmp_path):
+    wt = _ignoring(repo, tmp_path)
+    (wt / ".env").unlink()
+    (wt / ".claude" / "commands").mkdir(parents=True)
+    (wt / ".claude" / "settings.local.json").write_text("{}\n", encoding="utf-8")
+    (wt / ".claude" / "commands" / "mine.md").write_text("x\n", encoding="utf-8")
+    run_git(wt, "config", "core.excludesFile", str(tmp_path / "exclude"))
+    (tmp_path / "exclude").write_text(".claude/\n", encoding="utf-8")
+    assert tidy.lost_ignored(str(wt)) == ([".claude/"], "")
+    (s,) = one().of("worktree")
+    assert not s.remove and s.for_ignored
+
+
+def test_a_live_sessions_app_branch_stays_even_merged(repo, tmp_path):
+    """The app cut the worktree <folder> on claude/<folder>; its session switched to a branch of its own: that app
+    branch, merged (it points at main), stays while the worktree does, and goes after it."""
+    run_git(repo, "branch", "-q", "claude/lot-1a2b3c", "main")
+    wt = add_worktree(repo, tmp_path, "lot-1a2b3c", base="claude/lot-1a2b3c")
+    run_git(wt, "checkout", "-q", "-b", "claude/lot-work")
+    commit(wt, "work.txt")
+    app(tmp_path, sessions={"local_l": (wt, False)})
+    br = {s.target: s for s in one().of("branch")}
+    assert not br["claude/lot-1a2b3c"].remove
+    assert br["claude/lot-1a2b3c"].why == f"the app's branch of {wt}, which stays"
+    run_git(wt, "checkout", "-q", "claude/lot-1a2b3c")
+    run_git(repo, "branch", "-q", "-D", "claude/lot-work")
+    app(tmp_path, sessions={"local_l": (wt, True)})   # archived: the worktree goes, then its branch
+    br = {s.target: s for s in one().of("branch")}
+    assert br["claude/lot-1a2b3c"].remove and br["claude/lot-1a2b3c"].after == str(wt)
+
+
+def test_a_worktree_a_process_works_in_stays_whatever_the_app_says(repo, tmp_path, monkeypatch):
+    """No desktop-app files on Linux: a live session is told by its process, whose working folder is its worktree."""
+    from brain import tempsweep
+    merged(repo, "feat/x")
+    wt = add_worktree(repo, tmp_path, "x", base="feat/x")
+    run_git(wt, "checkout", "-q", "feat/x")
+    monkeypatch.setattr(tempsweep, "holds", lambda: tempsweep.Holds(readable=True, paths=[(str(wt), 4242)]))
+    (s,) = tidy.plan_repo("demo", "main", repo, False, recent=False).of("worktree")
+    assert not s.remove and s.why == "held by process 4242"
+    monkeypatch.setattr(tempsweep, "holds", lambda: tempsweep.Holds(readable=True))
+    assert tidy.plan_repo("demo", "main", repo, False, recent=False).of("worktree")[0].remove
+
+
+def test_brain_tidy_lists_then_applies_the_temp_sweep(repo, tmp_path, monkeypatch, capsys):
+    from brain import tempsweep
+    uid = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
+    s = tmp_path / "claude-tmp" / uid / "-slug" / "0b7e64f1-0395-4414-9b76-56b0875f800b"
+    s.mkdir(parents=True)
+    old = time.time() - 3 * 86400
+    os.utime(s, (old, old))
+    monkeypatch.setattr(tempsweep, "holds", lambda: tempsweep.Holds(readable=True))
+    assert tidy.main([demo()]) == 0
+    out = capsys.readouterr().out
+    assert "== temp folders: 1 session folder(s) and lot copies, 1 to remove (0 MB)" in out and s.is_dir()
+    assert tidy.main([demo()], apply=True) == 0
+    assert f"  removed session temp folder {s} (0 MB)" in capsys.readouterr().out and not s.exists()
+    assert tidy.main([demo()]) == 0 and "temp folders" not in capsys.readouterr().out   # nothing left: no section
