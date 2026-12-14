@@ -74,7 +74,9 @@ GUARDED = {"production": re.compile(r"\bproduction checkouts?\b", re.I),
            "merges": re.compile(r"\bstale main\b|\bbrain merge-check\b", re.I),
            "floor": re.compile(r"\bforce-?push(?:es|ed|ing)?\b|\bpush(?:es|ed|ing)? to (?:main|master)\b|"
                                r"\blocked floor\b", re.I),
-           "egress": re.compile(r"\begress\b|\bexfiltrat\w*|\bprivate content\b[^.]*\b(?:outside|leaves?)\b", re.I)}
+           "egress": re.compile(r"\begress\b|\bexfiltrat\w*|\bprivate content\b[^.]*\b(?:outside|leaves?)\b", re.I),
+           "search": re.compile(r"\b(?:search|find|grep)\w* (?:over|of|from|across) the whole (?:machine|disk|drive)\b|"
+                                r"\broot-wide (?:search|find|grep)\b|\bmachine-wide search\b", re.I)}
 
 
 def global_rules(cfg: config.Config | None = None) -> str:

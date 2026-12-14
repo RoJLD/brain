@@ -23,7 +23,11 @@ Events (hook payload fields checked against the Claude Code hooks reference, 202
   ``sessions/<session_id>.report.json`` (brain.sessions.build_report: PRs, head, items, DDRs, what it waits on, what
   comes next, the recap, the messages it sent with no ack back), which brain sessions tree reads; and the acks the
   turn's messages from other sessions carry, ``ack-in`` lines in ``ledger/acks-<month>.jsonl`` (brain.acks);
-- ``session-end`` (SessionEnd: reason; 1.5 s budget): one event line.
+- ``post-tool-use background`` (PostToolUse on Bash or PowerShell whose ``tool_response`` names a
+  ``backgroundTaskId``; capture.sh skips any other call in bash builtins): the call's process, one ``started`` line in
+  ``sessions/<session_id>.background.jsonl`` (brain.background);
+- ``session-end`` (SessionEnd: reason; 1.5 s budget): the session's own background commands still alive stopped
+  (brain.background.reap), then one event line, with what was stopped (``stopped``).
 
 Each payload is first compared with its event's keys (:data:`PAYLOAD_KEYS`), and the Stop hook's transcript records
 with what brain.transcript reads: what differs is counted in ``ledger/contracts.json``, never refused
@@ -273,8 +277,18 @@ def session_start(payload: dict) -> None:
 
 
 def session_end(payload: dict) -> None:
-    event = {"at": _now(), "event": "session_end", "session_id": payload.get("session_id"),
-             "reason": payload.get("reason")}
+    """Its event, after the reaper stopped the session's own background commands still alive (brain.background):
+    what it stopped goes on the event, ``stopped``."""
+    now = _now()
+    stopped: list[dict] = []
+    try:
+        from . import background
+
+        stopped = background.reap(str(payload.get("session_id") or ""), now)
+    except Exception as exc:  # noqa: BLE001 - the reaper never costs the session its end event
+        _log_error("session-end background", exc)
+    event = {"at": now, "event": "session_end", "session_id": payload.get("session_id"),
+             "reason": payload.get("reason"), "stopped": stopped}
     _append("events", {k: v for k, v in event.items() if v})
 
 
@@ -421,6 +435,11 @@ def post_tool_use(payload: dict, family: str = "") -> None:
         acks.write([line] if (line := acks.sent_line(payload, _now())) else [])
         return
     if tool not in ("Bash", "PowerShell"):
+        return
+    if family == "background":   # a call the harness moved to the background: its process (brain.background)
+        from . import background
+
+        background.record(payload, _now())
         return
     command = (payload.get("tool_input") or {}).get("command") or ""
     ars = actions.from_tool_call(command, payload.get("cwd") or ".", payload.get("tool_response"), _meta(payload),

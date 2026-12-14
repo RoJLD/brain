@@ -8,5 +8,13 @@
 root="${CLAUDE_PLUGIN_ROOT:-${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/..}"
 
 home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
+# post-tool-use background (every Bash and PowerShell call, brain.background): bash builtins read the JSON first, and a
+# call whose response names no backgroundTaskId (one not run in the background) stops here, no process started.
+if [ "${2:-}" = "background" ]; then
+  IFS= read -r -d '' payload
+  [[ $payload =~ \"backgroundTaskId\"[[:space:]]*:[[:space:]]*\"[^\"] ]] || exit 0
+  brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/capture.py" "$@" <<<"$payload" >/dev/null 2>&1
+  exit 0
+fi
 brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/capture.py" "$@" >/dev/null 2>&1
 exit 0

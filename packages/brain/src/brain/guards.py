@@ -209,7 +209,7 @@ from . import automation, config, diffs, floor, gestures, markers, midsession, p
     selftime, timing
 
 GUARDS = ("production", "attribution", "secrets", "markers", "generated", "owner", "power", "third-party", "public",
-          "branches", "merges", "floor", "egress")
+          "branches", "merges", "floor", "egress", "search")
 ALLOW_ENV = "BRAIN_GUARD_ALLOW"
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 SHELL_TOOLS = ("Bash", "PowerShell")
@@ -3417,6 +3417,167 @@ def check_power(cmds, powershell: bool = False, command: str = ""):
     return None
 
 
+# --- a search over the whole machine (wi-brain-orphan-process-watch) ------------------------------------------------
+# A file search or a recursive grep from / or a drive's root reads every disk, can run for hours and outlive the
+# session that started it (an orphan that slowed the guard past its deadline on five pushes): the search guard refuses
+# it and names a bounded path. A depth bound of SEARCH_DEPTH or less lets it through (find / -maxdepth 2).
+
+SEARCH_DEPTH = 3
+FIND_PROGS = {"find", "bfs", "gfind"}
+GREP_PROGS = {"grep", "egrep", "fgrep", "ggrep", "rgrep"}
+RG_PROGS = {"rg", "ag", "ack", "ack-grep"}
+FD_PROGS = {"fd", "fdfind"}
+GCI_PROGS = {"get-childitem", "gci", "childitem", "dir", "ls"}   # PowerShell's names (and bash's ls -R, tree)
+GREP_LONGS = ("regexp", "file", "max-count", "after-context", "before-context", "context", "directories", "devices",
+              "include", "exclude", "exclude-dir", "exclude-from", "label", "color", "colour", "binary-files")
+RG_LONGS = ("regexp", "file", "glob", "iglob", "type", "type-not", "type-add", "type-clear", "max-count",
+            "after-context", "before-context", "context", "threads", "max-columns", "max-depth", "replace", "sort",
+            "sortr", "max-filesize", "path-separator", "encoding", "engine", "pre", "pre-glob", "ignore-file",
+            "color", "colors", "context-separator", "field-match-separator", "dfa-size-limit", "regex-size-limit",
+            "depth", "ignore-dir", "match")
+FD_LONGS = ("extension", "type", "exclude", "max-depth", "min-depth", "exact-depth", "exec", "exec-batch", "size",
+            "color", "threads", "changed-within", "changed-before", "owner", "max-results", "ignore-file",
+            "path-separator", "base-directory", "search-path", "format", "max-buffer-time", "batch-size", "and")
+DRIVE_ROOT = re.compile(r"^(?:[A-Za-z]:[\\/]*|/(?:mnt/|cygdrive/)?[A-Za-z]/*|[\\/]+\.?)$")
+
+
+def _depth_ok(value: str) -> bool:
+    return value.isdigit() and int(value) <= SEARCH_DEPTH
+
+
+def _root(arg: str, cwd: str) -> bool:
+    """Whether ``arg``, from ``cwd``, names the root of the machine or of a drive (/, /*, C:\\, Git Bash's /c, WSL's
+    /mnt/c); a word that only a variable or a substitution could tell is read from ``cwd`` (brain.guards._path)."""
+    word = arg.strip().strip("\"'")
+    word = re.sub(r"(?<=[\\/])\*$", "", word) or word   # /* : the shell expands it to every top folder
+    if DRIVE_ROOT.match(word):
+        return True
+    p = _path(word, cwd)
+    return os.path.dirname(p) == p
+
+
+def _find_paths(args: list[str]) -> tuple[list[str], bool]:
+    i = 0
+    while i < len(args) and (args[i] in ("-H", "-L", "-P", "-D") or args[i].startswith("-O")):
+        i += 2 if args[i] == "-D" else 1
+    paths = []
+    while i < len(args) and not args[i].startswith(("-", "(", "!", ",", "\\(")):
+        paths.append(args[i])
+        i += 1
+    rest = args[i:]
+    bounded = any(a == "-maxdepth" and k + 1 < len(rest) and _depth_ok(rest[k + 1]) for k, a in enumerate(rest))
+    return paths or ["."], bounded
+
+
+def _pattern_paths(pos: list[str], opts: list[tuple[str, str]], given=("-e", "-f", "--regexp", "--file")) -> list[str]:
+    """A grep's folders: its positionals past the pattern, unless an option gives the pattern; none: the folder."""
+    return (pos if any(o in given for o, _ in opts) else pos[1:]) or ["."]
+
+
+def _grep_paths(args: list[str], always: bool = False) -> tuple[list[str], bool] | None:
+    pos, opts = _getopt(args, "efmABCdD", GREP_LONGS)
+    recursive = always or any(o in ("-r", "-R", "--recursive", "--dereference-recursive") or
+                              (o in ("-d", "--directories") and v == "recurse") for o, v in opts)
+    return (_pattern_paths(pos, opts), False) if recursive else None
+
+
+def _rg_paths(args: list[str]) -> tuple[list[str], bool]:
+    pos, opts = _getopt(args, "efgtTmABCjMEdrG", RG_LONGS)
+    bounded = any(o in ("--max-depth", "--depth", "-d") and _depth_ok(v) for o, v in opts)
+    return _pattern_paths(pos, opts, ("-e", "-f", "--regexp", "--file", "--files")), bounded
+
+
+def _fd_paths(args: list[str]) -> tuple[list[str], bool]:
+    pos, opts = _getopt(args, "etEdxXScjo", FD_LONGS)
+    paths = pos[1:] + [v for o, v in opts if o in ("--search-path", "--base-directory")]
+    return paths or ["."], any(o in ("--max-depth", "--exact-depth", "-d") and _depth_ok(v) for o, v in opts)
+
+
+def _tree_paths(args: list[str]) -> tuple[list[str], bool]:
+    pos, opts = _getopt(args, "LPIo", ("filelimit", "timefmt", "charset", "sort", "prune", "level"))
+    return pos or ["."], any(o in ("-L", "--level") and _depth_ok(v) for o, v in opts)
+
+
+def _ls_paths(args: list[str]) -> tuple[list[str], bool] | None:
+    pos, opts = _getopt(args, "IwT", ("ignore", "width", "tabsize", "format", "sort", "time", "color", "block-size"))
+    return (pos or ["."], False) if any(o in ("-R", "--recursive") for o, _ in opts) else None
+
+
+GCI_VALUES = ("path", "literalpath", "lp", "filter", "include", "exclude", "depth", "attributes")
+
+
+def _gci_param(word: str) -> str | None:
+    """The Get-ChildItem parameter that takes a value ``word`` names (-Path, -pa, -LiteralPath:, -Depth); None for a
+    switch (-Recurse, -Force) or a positional."""
+    name = word[1:].rstrip(":").lower() if word.startswith("-") else ""
+    if not name or name == "r" or name.startswith("rec"):
+        return None
+    return next((p for p in GCI_VALUES if p.startswith(name)), None)
+
+
+def _gci_paths(args: list[str]) -> tuple[list[str], bool] | None:
+    if not any(a.lower().startswith("-rec") or a.lower() == "-r" for a in args):
+        return None
+    paths, i, bounded = [], 0, False
+    while i < len(args):
+        param = _gci_param(args[i])
+        value = args[i + 1] if param and i + 1 < len(args) else None
+        if value is not None:
+            if param in ("path", "literalpath", "lp"):
+                paths.append(value)
+            bounded = bounded or (param == "depth" and len(args[i]) > 2 and _depth_ok(value))
+            i += 2
+            continue
+        if not args[i].startswith("-"):
+            paths.append(args[i])
+        i += 1
+    return paths or ["."], bounded
+
+
+def _where_paths(args: list[str]) -> tuple[list[str], bool] | None:
+    """cmd's where /r DIR NAME."""
+    return ([args[1]], False) if len(args) > 1 and args[0].lower() == "/r" else None
+
+
+# (program, shell) -> its reader; shell "*" for both. ls, dir and tree are other programs in each shell.
+SEARCH_READERS = {**{(p, "*"): _find_paths for p in FIND_PROGS}, **{(p, "*"): _grep_paths for p in GREP_PROGS},
+                  ("rgrep", "*"): lambda a: _grep_paths(a, always=True),
+                  **{(p, "*"): _rg_paths for p in RG_PROGS}, **{(p, "*"): _fd_paths for p in FD_PROGS},
+                  ("tree", "bash"): _tree_paths, ("ls", "bash"): _ls_paths,
+                  **{(p, "ps"): _gci_paths for p in GCI_PROGS}, ("where", "*"): _where_paths}
+
+
+def _search_paths(prog: str, args: list[str], shell: str) -> tuple[list[str], bool] | None:
+    """(the folders a search program reads, whether a depth bound of SEARCH_DEPTH or less holds it) for a call that
+    searches recursively; None for any other call (a grep that is not recursive, a listing that is not -R)."""
+    read = SEARCH_READERS.get((prog, shell)) or SEARCH_READERS.get((prog, "*"))
+    return read(args) if read else None
+
+
+def check_search(cmds, powershell: bool = False, command: str = "") -> str | None:
+    """The refusal of a file search or a recursive grep from the root of the machine or of a drive (find, bfs, fd,
+    grep -r, rg, ag, ack, ls -R, tree, Get-ChildItem -Recurse, cmd's where /r; inside bash -c, ssh and the like too),
+    naming a bounded path; None for any other call. A depth bound of SEARCH_DEPTH or less lets it through."""
+    for words, d, sh, _ in actions(cmds, "ps" if powershell else "bash", command=command):
+        if "--help" in words[1:]:
+            continue
+        prog = _prog(words[0])
+        found = _search_paths(prog, words[1:], "ps" if sh == "ps" else "bash")
+        if not found:
+            continue
+        paths, bounded = found
+        roots = [p for p in paths if _root(p, d)]
+        if not roots or bounded:
+            continue
+        here = d if not _root(d, d) else os.path.expanduser("~")
+        word = roots[0].strip("\"'")
+        root = word if DRIVE_ROOT.match(word) or word.startswith(("/", "\\")) else f"{word} in {d}"
+        return (f"{prog} from {root} refused: a search over the whole machine reads every disk, can run for hours and "
+                f"outlive the session that started it; search a bounded path instead, such as {here} or a folder "
+                f"under it, or bound its depth (find -maxdepth {SEARCH_DEPTH}, rg --max-depth {SEARCH_DEPTH})")
+    return None
+
+
 # --- third-party kits (wi-brain-guard-third-party, EXT-6) ----------------------------------------------------------
 
 DOWNLOADERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod", "http", "https", "xh"}
@@ -5229,6 +5390,7 @@ def refusals(payload: dict, strict: bool = False):
                ("owner", None, lambda: check_owner(tool, inp, cmds, cwd, powershell, command)),
                ("owner", tokenguard.CHECK, lambda: tokenguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("power", None, lambda: check_power(cmds, powershell, command)),
+               ("search", "root", lambda: check_search(cmds, powershell, command)),
                ("third-party", None, lambda: check_third_party(cmds, cwd, powershell, command)),
                ("attribution", "attribution", lambda: check_attribution(command, cmds)),
                ("public", "config", lambda: check_config(cmds)),

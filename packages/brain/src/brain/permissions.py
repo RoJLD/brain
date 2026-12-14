@@ -1450,7 +1450,9 @@ GUARD_TEXT = {"production": "no tool edit, git change or shell write in a produc
               "owner": "no command of a never-grantable category (its deny rules, and the shapes the engine knows); "
                        "a refusal goes to the owner's queue with its exact command",
               "power": "no machine power, boot, Wake-on-LAN or node action, no cluster write outside the brain "
-                       "namespace, locally or over ssh"}
+                       "namespace, locally or over ssh",
+              "search": "no file search or recursive grep from the root of the machine or of a drive; the refusal "
+                        "names a bounded path"}
 
 
 def show(model: Model, ctx: Context) -> dict:
