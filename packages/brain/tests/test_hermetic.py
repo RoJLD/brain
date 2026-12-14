@@ -50,7 +50,11 @@ PASSTHROUGH = {
             "plain or set it themselves",
     "PYTHONPATH": "passed to the venv a test builds (brain.detail): the checkout under test",
     "PYTHONDONTWRITEBYTECODE": "dropped from the bench's children (brain.perfbench), never read for a decision",
-    "PYTEST_CURRENT_TEST": "pytest's own: the engine refuses the real ~/.brain and keystore under it",
+    "PYTEST_CURRENT_TEST": "pytest's own: the engine refuses the real ~/.brain and keystore under it, and sweeps no "
+                           "pytest run of the machine's (brain.tempsweep.pytest_roots)",
+    "PYTEST_DEBUG_TEMPROOT": "pytest's temp root: brain test sets it off a shared /tmp unless it is already set "
+                             "(brain.tempsweep.pytest_env); the conftest sets it the same way for the run",
+    "BRAIN_TEST_ROOT": "the brain suite's own temp knob (conftest): brain test then leaves the temp root to it",
     "EPOCHREALTIME": "bash's own clock (the hooks' timings)",
     "BASH_SOURCE": "bash's own",
     "BASH_REMATCH": "bash's own",

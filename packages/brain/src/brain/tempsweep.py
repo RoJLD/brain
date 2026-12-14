@@ -1,20 +1,25 @@
 """The space a finished session leaves in the temp folders, swept at zero token (wi-brain-auto-cleanup-on-merge).
 
-Two kinds of folders, each removed whole when nothing still uses it:
+Three kinds of folders, each removed whole when nothing still uses it:
 
 - a Claude Code session's temp folder, ``<temp root>/<slug>/<session id>`` (its scratchpad, its tasks' outputs), the
   temp root being ``$CLAUDE_CODE_TMPDIR/claude-<uid>``, else ``<tempdir>/claude-<uid>``; only a folder
   named by a session id (a UUID) under a slug folder is ever looked at;
-- a lot's copy under ``~/.cache/brain-tmp/<lot>`` (the TMPDIR a lot's brief gives it).
+- a lot's copy under ``~/.cache/brain-tmp/<lot>`` (the TMPDIR a lot's brief gives it);
+- a pytest run left in the shared temp folder, ``/tmp/pytest-of-<user>/pytest-<n>`` (wi-brain-pytest-basetemp): pytest
+  keeps its last three runs, but a killed run keeps its lock and stays for days; one held ~300 000 files of a RAM
+  tmpfs. A run whose ``.lock`` names a live process stays. :func:`pytest_temproot` keeps new runs out of ``/tmp``:
+  ``brain test`` and the engine suite's conftest point pytest's temp root at ``~/.cache/brain-tmp/pytest``, whose
+  runs are judged one by one the same way (never swept whole as a lot copy).
 
 A folder stays while a process holds it (:func:`holds`: its command line names it or its session id, as the app
 starts a session's process with ``--session-id=<id>``, whether idle or not; its working folder, an open file or its
 TMPDIR lies in it), while the desktop app says its session is open, or while it is
 recent: something in it was written in the last IDLE_HOURS, unless its session's folder is gone (the worktree
 removed: the transcript's ``cwd``). Without a process table (no ``/proc``) nothing is swept: who holds a folder
-cannot be told. Never a symbolic link followed, never a folder outside the two roots.
+cannot be told. Never a symbolic link followed, never a folder outside the three roots.
 
-``brain tidy`` lists both kinds and ``--apply`` removes them; ``brain close --write`` sweeps the PR's own (its
+``brain tidy`` lists the three kinds and ``--apply`` removes them; ``brain close --write`` sweeps the PR's own (its
 removed worktree's session folders and its lot's copy) with no idle rule. No scheduled pass runs it: that is the
 owner's to decide. :func:`warnings` is brain doctor's line on a temp filesystem filling up or a full swap.
 """
@@ -36,6 +41,10 @@ FULL_PCT = 70          # brain doctor warns past this share of a temp filesystem
 SWAP_FULL_PCT = 95     # ... and when this share of the swap is in use
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 PROC = "/proc"
+PYTEST_RUN = re.compile(r"^pytest-[0-9]+$")   # pytest's numbered run folder; never pytest-current, its link
+SHARED_TEMPS = ("/tmp", "/var/tmp")           # the system's shared temp folders (a RAM tmpfs on some machines)
+PYTEST_LOT = "pytest"                         # the lot copy pytest's temp root goes to instead of a shared one
+PYTEST_TEMPS: tuple[str, ...] | None = None   # where pytest-of-<user> is looked for; None: the system's
 
 
 def slug(path) -> str:
@@ -65,6 +74,75 @@ def lot_root() -> Path:
     return (Path(xdg) if xdg else Path.home() / ".cache") / "brain-tmp"
 
 
+def pytest_temproot() -> Path | None:
+    """The temp root pytest's runs should take (``PYTEST_DEBUG_TEMPROOT``: pytest keeps its numbering, its locks and
+    its last three runs there), made: ``<lot root>/pytest`` when pytest would otherwise write in a shared system temp
+    folder (no TMPDIR, or TMPDIR=/tmp); None when its default is already a folder of its own (TMPDIR names a lot's
+    copy, or the platform's per-user temp folder: Windows, macOS). Not ``--basetemp``: pytest empties that folder at
+    each start, and two runs given the same one would delete each other's files."""
+    shared = {os.path.normcase(os.path.realpath(t)) for t in SHARED_TEMPS}
+    if os.path.normcase(os.path.realpath(tempfile.gettempdir())) not in shared:
+        return None
+    d = lot_root() / PYTEST_LOT
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None   # pytest's own default then: a test run is never refused for its temp folder
+    return d
+
+
+def pytest_env(env, args: list[str] | None = None) -> dict:
+    """A copy of ``env`` with ``PYTEST_DEBUG_TEMPROOT`` at :func:`pytest_temproot` for a pytest run (brain test),
+    unless the run chose its own: ``--basetemp`` among ``args``, ``PYTEST_DEBUG_TEMPROOT`` or the brain suite's
+    ``BRAIN_TEST_ROOT`` (its conftest's) set."""
+    out = dict(env)
+    if env.get("PYTEST_DEBUG_TEMPROOT") or env.get("BRAIN_TEST_ROOT", "").strip() \
+            or any(a == "--basetemp" or a.startswith("--basetemp=") for a in args or ()):
+        return out
+    root = pytest_temproot()
+    if root is not None:
+        out["PYTEST_DEBUG_TEMPROOT"] = str(root)
+    return out
+
+
+def pytest_roots() -> list[Path]:
+    """The ``pytest-of-<user>`` folders of the system's temp folders (:data:`PYTEST_TEMPS`) and of
+    ``<lot root>/pytest`` (:func:`pytest_temproot`'s, its runs judged one by one rather than swept as a lot copy),
+    each once; one inside another lot's copy is left to that copy's sweep."""
+    try:
+        import getpass
+        user = re.sub(r"[\\/]", "", getpass.getuser()) or "unknown"   # pytest's own name for the folder
+    except (ImportError, KeyError, OSError):
+        user = "unknown"
+    if PYTEST_TEMPS is not None:
+        temps = PYTEST_TEMPS
+    elif os.environ.get("PYTEST_CURRENT_TEST"):   # a test (or its child brain tidy) never sweeps the machine's runs
+        temps = ()
+    else:
+        temps = (tempfile.gettempdir(), "/tmp")
+    lots = os.path.normcase(os.path.realpath(lot_root()))
+    own = os.path.normcase(os.path.realpath(lot_root() / PYTEST_LOT / f"pytest-of-{user}"))
+    out, seen = [], set()
+    for t in (*temps, str(lot_root() / PYTEST_LOT)):
+        c = Path(t) / f"pytest-of-{user}"
+        key = os.path.normcase(os.path.realpath(c))
+        if key in seen or (key.startswith(lots + os.sep) and key != own) or c.is_symlink() or not c.is_dir():
+            continue
+        seen.add(key)
+        out.append(c)
+    return out
+
+
+def pytest_lock(run: str) -> int:
+    """The pid pytest wrote in a run's ``.lock`` (it removes the file when the run ends), 0 when none or unreadable."""
+    try:
+        with open(os.path.join(run, ".lock"), encoding="utf-8", errors="replace") as f:
+            text = f.read(32).strip()
+    except OSError:
+        return 0
+    return int(text) if text.isdigit() else 0
+
+
 # --- who holds a folder ------------------------------------------------------------------------------------------
 
 @dataclass
@@ -88,6 +166,10 @@ class Holds:
             if any(f in os.path.normcase(text) for f in forms) or (SESSION_ID.match(name) and name in text):
                 return pid
         return 0
+
+    def alive(self, pid: int) -> bool:
+        """Whether a process of that pid is in the table read (0: none)."""
+        return bool(pid) and any(p == pid for _, p in self.args)
 
 
 def holds(proc: str = PROC) -> Holds:
@@ -132,7 +214,7 @@ def _list(d: str) -> list[str]:
 
 @dataclass
 class Sweep:
-    kind: str        # session, lot
+    kind: str        # session, lot, pytest
     target: str
     remove: bool
     why: str
@@ -221,8 +303,9 @@ def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, gone: str = "
 
 def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs: set[str] | None = None,
          lots: set[str] | None = None, idle: bool = True) -> list[Sweep]:
-    """The session temp folders and lot copies, each judged. ``slugs`` and ``lots`` narrow the plan to those names
-    (brain close: the PR's own); ``idle`` False drops the IDLE_HOURS rule (the PR's merge says its work ended)."""
+    """The session temp folders, lot copies and pytest runs, each judged. ``slugs`` and ``lots`` narrow the plan to
+    those names, pytest runs left out (brain close: the PR's own); ``idle`` False drops the IDLE_HOURS rule (the PR's
+    merge says its work ended)."""
     now = time.time() if now is None else now
     h = holds() if h is None else h
     out: list[Sweep] = []
@@ -233,8 +316,27 @@ def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs:
     base = str(lot_root())
     for name in sorted(_list(base)) if lots is None or lots else []:
         path = os.path.join(base, name)
-        if (lots is None or name in lots) and os.path.isdir(path):
+        if (lots is None or name in lots) and name != PYTEST_LOT and os.path.isdir(path):
             out.append(_judge("lot", path, h, now, idle))
+    if slugs is None and lots is None:   # brain tidy's whole plan; a PR's own (brain close) has no pytest run
+        out += pytest_runs(h, now)
+    return out
+
+
+def pytest_runs(h: Holds, now: float) -> list[Sweep]:
+    """The pytest runs left in the shared temp folders, each judged: one whose lock names a live process stays
+    (pytest's own cleanup spares it too), the others as the other kinds are, the idle rule included."""
+    out = []
+    for r in pytest_roots():
+        for name in sorted(_list(str(r))):
+            path = os.path.join(str(r), name)
+            if not PYTEST_RUN.match(name) or os.path.islink(path) or not os.path.isdir(path):
+                continue
+            pid = pytest_lock(path)
+            if h.readable and h.alive(pid):
+                out.append(Sweep("pytest", path, False, f"a live pytest run (process {pid})"))
+            else:
+                out.append(_judge("pytest", path, h, now, True))
     return out
 
 
@@ -270,6 +372,8 @@ def apply(sweeps: list[Sweep], h: Holds | None = None) -> list[str]:
         if not s.remove:
             continue
         pid = h.holder(s.target)
+        if not pid and s.kind == "pytest" and h.alive(pytest_lock(s.target)):
+            pid = pytest_lock(s.target)   # its lock's process alive by now: kept, as the plan would have
         if pid or os.path.islink(s.target):
             lines.append(f"kept {s.target}: " + (f"held by process {pid}" if pid else "a symbolic link"))
             continue
@@ -294,6 +398,8 @@ def _reason(why: str) -> str:
         return f"written in the last {IDLE_HOURS} h"
     if why.startswith("held by process"):
         return "held by a process"
+    if why.startswith("a live pytest run"):
+        return "a live pytest run"
     if why.startswith("session "):
         return "its session is open in the app"
     return why
@@ -302,7 +408,8 @@ def _reason(why: str) -> str:
 def render(sweeps: list[Sweep]) -> list[str]:
     gone = [s for s in sweeps if s.remove]
     mb = sum(s.bytes for s in gone) / 1e6
-    out = [f"== temp folders: {len(sweeps)} session folder(s) and lot copies, {len(gone)} to remove ({mb:.0f} MB)"]
+    out = [f"== temp folders: {len(sweeps)} session folder(s), lot copies and pytest runs, {len(gone)} to remove "
+           f"({mb:.0f} MB)"]
     out += [f"  remove {Path(s.target).as_posix()}: {s.why}" for s in gone]
     kept: dict[str, int] = {}
     for s in sweeps:
@@ -331,7 +438,7 @@ def warnings(roots: list[Path] | None = None, meminfo: str = "/proc/meminfo") ->
                 f"{inodes:.0f} % of its inodes" if inodes > FULL_PCT else ""]
         if any(full):
             out.append(f"temp: {Path(r).as_posix()}'s filesystem uses {' and '.join(x for x in full if x)}: "
-                       f"brain tidy lists the idle session folders and lot copies, --apply removes them")
+                       f"brain tidy lists the idle session folders, lot copies and pytest runs, --apply removes them")
     return out + _swap(meminfo)
 
 

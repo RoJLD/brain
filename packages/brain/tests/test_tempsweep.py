@@ -1,5 +1,6 @@
-"""brain.tempsweep: the session temp folders and lot copies a finished session leaves, swept at zero token
-(wi-brain-auto-cleanup-on-merge); brain doctor's temp-filesystem and swap warnings."""
+"""brain.tempsweep: the session temp folders, lot copies and pytest runs a finished session leaves, swept at zero
+token (wi-brain-auto-cleanup-on-merge, wi-brain-pytest-basetemp); brain doctor's temp-filesystem and swap warnings;
+pytest's temp root kept out of a shared /tmp."""
 
 import json
 import os
@@ -87,7 +88,7 @@ def test_an_idle_unheld_session_folder_goes_a_recent_or_held_one_stays(tmp_path)
     assert not got[SID2].remove and got[SID2].why.startswith("written ")
     assert not got[SID3].remove and got[SID3].why == "held by process 42"
     text = tempsweep.render(list(got.values()))
-    assert text[0] == "== temp folders: 3 session folder(s) and lot copies, 1 to remove (2 MB)"
+    assert text[0] == "== temp folders: 3 session folder(s), lot copies and pytest runs, 1 to remove (2 MB)"
     assert f"  remove {old.as_posix()}: idle 3 days, no process holds it" in text
     assert "  keep   1: held by a process" in text and "  keep   1: written in the last 48 h" in text
     lines = tempsweep.apply(list(got.values()), h)
@@ -219,14 +220,123 @@ def test_doctor_warns_on_a_full_temp_filesystem_and_a_full_swap(tmp_path, monkey
     mem.write_text("MemTotal: 100 kB\nSwapTotal:  4194304 kB\nSwapFree:  100000 kB\n", encoding="utf-8")
     got = tempsweep.warnings([tmp_path], str(mem))
     assert got[0] == (f"temp: {tmp_path.as_posix()}'s filesystem uses 80 % of its space: brain tidy lists the idle "
-                      "session folders and lot copies, --apply removes them")
+                      "session folders, lot copies and pytest runs, --apply removes them")
     assert got[1].startswith("swap: 98 % of 4.0 GiB in use")
     fs.f_bfree, fs.f_ffree = 50, 100   # half full, its inodes 90 % used
     mem.write_text("SwapTotal: 4194304 kB\nSwapFree: 4000000 kB\n", encoding="utf-8")
     assert tempsweep.warnings([tmp_path], str(mem)) == [
-        f"temp: {tmp_path.as_posix()}'s filesystem uses 90 % of its inodes: brain tidy lists the idle session folders "
-        "and lot copies, --apply removes them"]
+        f"temp: {tmp_path.as_posix()}'s filesystem uses 90 % of its inodes: brain tidy lists the idle session folders, "
+        "lot copies and pytest runs, --apply removes them"]
     mem.write_text("SwapTotal: 0 kB\nSwapFree: 0 kB\n", encoding="utf-8")   # no swap: nothing to say
     fs.f_ffree = 900
     assert tempsweep.warnings([tmp_path], str(mem)) == []
     assert tempsweep.warnings([tmp_path / "gone"], str(tmp_path / "no-meminfo")) == []
+
+
+# --- pytest's runs (wi-brain-pytest-basetemp) ----------------------------------------------------------------------
+
+def pytest_run(base: Path, n: int, when: float | None = None, lock: int = 0) -> Path:
+    """``<base>/pytest-of-<user>/pytest-<n>``, dated ``when``, its ``.lock`` naming ``lock`` when given."""
+    import getpass
+    run = folder(base / f"pytest-of-{getpass.getuser()}" / f"pytest-{n}")
+    if lock:
+        (run / ".lock").write_text(str(lock), encoding="utf-8")
+    if when is not None:
+        for p in [*run.rglob("*"), run]:
+            os.utime(p, (when, when))
+    return run
+
+
+def test_pytest_runs_in_the_shared_temp_go_once_idle_unless_their_lock_is_live(tmp_path, monkeypatch):
+    """A run killed keeps its lock and stays for days in /tmp (one held ~300 000 files): an idle run
+    whose lock names no live process goes; a live run, a recent one, pytest's own link and a lot copy's stay."""
+    shared = tmp_path / "shared"
+    dead = pytest_run(shared, 288, OLD, lock=999_999)
+    live = pytest_run(shared, 453, OLD, lock=4242)
+    recent = pytest_run(shared, 455)
+    plain = pytest_run(shared, 454, OLD)
+    if os.name != "nt":   # pytest's own link to its last run: never a run itself
+        (dead.parent / "pytest-current").symlink_to(recent)
+    (dead.parent / "not-a-run").mkdir()
+    in_lot = pytest_run(tmp_path / "xdg-cache" / "brain-tmp" / "lot-a", 7, OLD)   # its lot copy's to sweep
+    monkeypatch.setattr(tempsweep, "PYTEST_TEMPS", (str(shared), str(shared), str(in_lot.parent.parent)))
+    h = tempsweep.Holds(readable=True, args=[("python -m pytest -n 8", 4242)])
+    got = {Path(s.target).name: s for s in tempsweep.plan(h=h) if s.kind == "pytest"}
+    assert set(got) == {"pytest-288", "pytest-453", "pytest-454", "pytest-455"}
+    assert got["pytest-288"].remove and got["pytest-288"].why == "idle 3 days, no process holds it"
+    assert got["pytest-454"].remove
+    assert not got["pytest-453"].remove and got["pytest-453"].why == "a live pytest run (process 4242)"
+    assert not got["pytest-455"].remove and got["pytest-455"].why.startswith("written ")
+    assert "  keep   1: a live pytest run" in tempsweep.render(list(got.values()))
+    lines = tempsweep.apply(list(got.values()), h)
+    assert lines == [f"removed pytest temp folder {dead} (0 MB)", f"removed pytest temp folder {plain} (0 MB)"]
+    assert not dead.exists() and not plain.exists() and live.is_dir() and recent.is_dir() and in_lot.is_dir()
+    # a narrowed plan (brain close: a PR's own) never looks at pytest's runs
+    assert [s for s in tempsweep.plan(h=h, slugs=set(), lots=set()) if s.kind == "pytest"] == []
+
+
+def test_the_lot_roots_pytest_copy_is_judged_run_by_run_never_swept_whole(tmp_path, monkeypatch):
+    """~/.cache/brain-tmp/pytest (pytest_temproot's) holds every lot's runs: an idle one goes, a live one stays, and
+    the folder is never one lot copy removed whole."""
+    monkeypatch.setattr(tempsweep, "PYTEST_TEMPS", ())
+    base = tmp_path / "xdg-cache" / "brain-tmp" / "pytest"
+    old = pytest_run(base, 1, OLD)
+    live = pytest_run(base, 2, OLD, lock=31)
+    h = tempsweep.Holds(readable=True, args=[("python -m pytest", 31)])
+    got = {Path(s.target).name: (s.kind, s.remove) for s in tempsweep.plan(h=h)}
+    assert got == {"pytest-1": ("pytest", True), "pytest-2": ("pytest", False)}
+    tempsweep.apply(tempsweep.plan(h=h), h)
+    assert not old.exists() and live.is_dir()
+
+
+def test_the_apply_keeps_a_run_whose_lock_came_alive(tmp_path, monkeypatch):
+    run = pytest_run(tmp_path / "shared", 9, OLD, lock=77)
+    monkeypatch.setattr(tempsweep, "PYTEST_TEMPS", (str(tmp_path / "shared"),))
+    sweeps = tempsweep.plan(h=none_held())
+    assert [s.remove for s in sweeps] == [True]
+    h = tempsweep.Holds(readable=True, args=[("python -m pytest", 77)])
+    assert tempsweep.apply(sweeps, h) == [f"kept {run}: held by process 77"] and run.is_dir()
+
+
+def test_a_test_never_sweeps_the_machines_pytest_runs(monkeypatch):
+    """Under pytest (PYTEST_CURRENT_TEST, a child brain tidy included) the default roots are none: the machine's
+    /tmp/pytest-of-<user> holds this very run."""
+    monkeypatch.setattr(tempsweep, "PYTEST_TEMPS", None)
+    assert os.environ.get("PYTEST_CURRENT_TEST") and tempsweep.pytest_roots() == []
+
+
+def test_pytests_temp_root_leaves_a_shared_tmp_for_the_lot_root(tmp_path, monkeypatch):
+    """No TMPDIR (or TMPDIR=/tmp): pytest's temp root is ~/.cache/brain-tmp/pytest, made; a TMPDIR of its own (a
+    lot's copy) or the platform's per-user folder: pytest's default, untouched."""
+    import tempfile
+    monkeypatch.setattr(tempsweep, "SHARED_TEMPS", (str(tmp_path / "tmp"),))
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    root = tmp_path / "xdg-cache" / "brain-tmp" / "pytest"
+    assert tempsweep.pytest_temproot() == root and root.is_dir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "lot-copy"))
+    assert tempsweep.pytest_temproot() is None
+
+
+def test_brain_test_gives_pytest_the_temp_root_unless_the_run_chose_one(tmp_path, monkeypatch):
+    import tempfile
+    from brain import targeted
+    monkeypatch.setattr(tempsweep, "SHARED_TEMPS", (str(tmp_path),))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    root = str(tmp_path / "xdg-cache" / "brain-tmp" / "pytest")
+    base = {"PATH": "/bin"}
+    assert tempsweep.pytest_env(base) == {"PATH": "/bin", "PYTEST_DEBUG_TEMPROOT": root} and base == {"PATH": "/bin"}
+    assert tempsweep.pytest_env(base, ["-x", "--basetemp", "d"]) == base
+    assert tempsweep.pytest_env(base, ["--basetemp=d"]) == base
+    assert tempsweep.pytest_env({**base, "PYTEST_DEBUG_TEMPROOT": "/mine"})["PYTEST_DEBUG_TEMPROOT"] == "/mine"
+    assert "PYTEST_DEBUG_TEMPROOT" not in tempsweep.pytest_env({**base, "BRAIN_TEST_ROOT": "/t"})
+    monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
+    monkeypatch.delenv("BRAIN_TEST_ROOT", raising=False)
+    seen = {}
+
+    def fake_run(cmd, cwd=None, env=None, **kwargs):
+        seen["env"] = env
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(targeted.subprocess, "run", fake_run)
+    assert targeted.run(tmp_path, ["tests/test_x.py"], echo=lambda line: None) == 0
+    assert seen["env"]["PYTEST_DEBUG_TEMPROOT"] == root

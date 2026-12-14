@@ -131,11 +131,15 @@ test_root_dir.__test__ = False   # a helper, not a test
 def temp_under_test_root(config) -> None:
     """``BRAIN_TEST_ROOT``: pytest's temporary folders go under ``<root>/tmp`` (wi-brain-test-speed-2), one folder an
     owner can exclude from an on-access antivirus scan, short enough for the venvs some tests build; unset, the
-    system's temp folder as before. pytest keeps its numbering and its last three runs there
+    system's temp folder unless it is the shared /tmp, then ``~/.cache/brain-tmp/pytest`` (brain.tempsweep
+    .pytest_temproot, wi-brain-pytest-basetemp). pytest keeps its numbering and its last three runs there
     (``PYTEST_DEBUG_TEMPROOT``); an explicit ``--basetemp`` or ``PYTEST_DEBUG_TEMPROOT`` wins."""
     if config.getoption("basetemp", None) or os.environ.get("PYTEST_DEBUG_TEMPROOT"):
         return
     tmp = test_root_dir("tmp")
+    if tmp is None:   # never the shared /tmp (wi-brain-pytest-basetemp): ~/.cache/brain-tmp/pytest instead
+        from brain import tempsweep
+        tmp = tempsweep.pytest_temproot()
     if tmp is not None:
         os.environ["PYTEST_DEBUG_TEMPROOT"] = str(tmp)
 

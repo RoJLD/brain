@@ -32,7 +32,9 @@ USAGE = """\
                         -n workers (none: one) from <BRAIN_HOME>/locks/tests before pytest starts, starts with half of
                         them or more when fewer are free (its -n lowered), else waits and says who holds each slot
                         (session, pid, start); a holder whose pid is gone is reclaimed. --slot-wait: the wait at most
-                        (1800 s by default; with --verdict the wait counts in the deadline), then exit 124
+                        (1800 s by default; with --verdict the wait counts in the deadline), then exit 124. pytest's
+                        temp root is ~/.cache/brain-tmp/pytest when it would be the shared /tmp (brain.tempsweep;
+                        --basetemp, PYTEST_DEBUG_TEMPROOT or BRAIN_TEST_ROOT win)
   brain test --slots [--json]
                         the pool and who holds each slot (session, pid, start, workers, what), the stale ones reclaimed
 """
