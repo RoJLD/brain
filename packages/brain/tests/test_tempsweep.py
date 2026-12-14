@@ -95,6 +95,21 @@ def test_an_idle_unheld_session_folder_goes_a_recent_or_held_one_stays(tmp_path)
     assert not old.exists() and new.is_dir() and held.is_dir() and (r / "-a").is_dir()
 
 
+def test_a_file_dated_in_the_future_never_keeps_its_folder(tmp_path):
+    """Seen on a machine: 345 664 files, 1 GB, the newest dated 2030: « written 0 h ago » for ever without this."""
+    s = folder(root(tmp_path) / "-a" / SID, OLD)
+    late = s / "scratchpad" / "unpacked.txt"
+    late.write_text("x\n", encoding="utf-8")
+    year_2030 = 1899999999.0
+    for p in (late, s / "scratchpad", s):
+        os.utime(p, (year_2030 if p == late else OLD,) * 2)
+    (sw,) = tempsweep.plan(h=none_held())
+    assert sw.remove and sw.why == "idle 3 days, no process holds it (1 time(s) dated in the future ignored)"
+    os.utime(late, (time.time() + 600,) * 2)   # within the skew: a clock a little ahead is still trusted
+    (sw,) = tempsweep.plan(h=none_held())
+    assert not sw.remove and sw.why.startswith("written ")
+
+
 def test_a_session_whose_worktree_is_gone_goes_without_waiting(tmp_path):
     r = root(tmp_path)
     s = folder(r / "-wt" / SID)   # written just now

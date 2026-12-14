@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 IDLE_HOURS = 48
+SKEW_S = 3600          # a modification time later than now by more than this is not trusted (a future-dated file)
 FULL_PCT = 70          # brain doctor warns past this share of a temp filesystem's space or inodes
 SWAP_FULL_PCT = 95     # ... and when this share of the swap is in use
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -138,13 +139,22 @@ class Sweep:
     bytes: int = 0
 
 
-def _walk(path: str) -> tuple[float, int]:
-    """(the newest modification time under ``path``, its own included; the bytes of its files), links not followed."""
-    newest, size, stack = 0.0, 0, [path]
+def _walk(path: str, now: float) -> tuple[float, int, int]:
+    """(the newest modification time under ``path``, its own included, a time later than ``now`` + SKEW_S left out;
+    the bytes of its files; how many times were left out), links not followed. A file dated in the future (an archive
+    unpacked with its dates, a clock that jumped) would otherwise keep its folder « written 0 h ago » for ever."""
+    newest, size, future, stack = 0.0, 0, 0, [path]
+
+    def seen(t: float) -> float:
+        nonlocal future
+        if t > now + SKEW_S:
+            future += 1
+            return newest
+        return max(newest, t)
     while stack:
         d = stack.pop()
         try:
-            newest = max(newest, os.lstat(d).st_mtime)
+            newest = seen(os.lstat(d).st_mtime)
             entries = list(os.scandir(d))
         except OSError:
             continue
@@ -153,12 +163,12 @@ def _walk(path: str) -> tuple[float, int]:
                 st = e.stat(follow_symlinks=False)
             except OSError:
                 continue
-            newest = max(newest, st.st_mtime)
+            newest = seen(st.st_mtime)
             if e.is_dir(follow_symlinks=False):
                 stack.append(e.path)
             else:
                 size += st.st_size
-    return newest, size
+    return newest, size, future
 
 
 def session_cwd(slug_name: str, sid: str) -> str:
@@ -199,13 +209,14 @@ def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, gone: str = "
         return Sweep(kind, path, False, f"held by process {pid}")
     if live:
         return Sweep(kind, path, False, f"session {live} is open")
-    newest, size = _walk(path)
+    newest, size, future = _walk(path, now)
+    later = f" ({future} time(s) dated in the future ignored)" if future else ""
     if gone:
-        return Sweep(kind, path, True, f"its session's folder is gone ({gone}), no process holds it", size)
+        return Sweep(kind, path, True, f"its session's folder is gone ({gone}), no process holds it{later}", size)
     if idle and newest and now - newest < IDLE_HOURS * 3600:
-        return Sweep(kind, path, False, f"written {_ago(now - newest)} ago")
+        return Sweep(kind, path, False, f"written {_ago(now - newest)} ago{later}")
     why = f"idle {_ago(now - newest) if newest else 'for long'}" if idle else "its PR merged"
-    return Sweep(kind, path, True, f"{why}, no process holds it", size)
+    return Sweep(kind, path, True, f"{why}, no process holds it{later}", size)
 
 
 def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs: set[str] | None = None,
