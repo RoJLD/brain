@@ -44,6 +44,12 @@ step after an archive, unless ``--include-ignored``, whose plan names them under
 also counts the PR's head branch merged when its tip is on the head commit
 the PR merged (``headRefOid``): a squash or rebase merge leaves no ancestry, and a tip with commits the PR did not
 merge is kept.
+
+What the app owns does not keep a worktree (wi-brain-auto-cleanup-on-merge): its ``.claude/`` folder at the top
+(:func:`_app_own`) is not counted among the ignored files; a worktree a process works in stays (brain.tempsweep.holds:
+the app writes no session files tidy reads on Linux), and a merged ``claude/<folder>`` branch stays while the linked
+worktree ``<folder>`` the app cut on it stays. brain tidy then lists the machine's session temp folders and lot copies
+(brain.tempsweep) and --apply removes those no one uses.
 """
 
 from __future__ import annotations
@@ -70,6 +76,8 @@ JUNCTION = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
 REGENERABLE = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox",
                          ".venv", "venv", "node_modules", "htmlcov", ".ipynb_checkpoints", ".DS_Store", "Thumbs.db"})
 REGENERABLE_ENDS = (".pyc", ".pyo", ".egg-info")
+APP_DIR = ".claude"   # the Claude app's own folder in a worktree (its settings.local.json): lost with it, no work
+APP_BRANCH = "claude/"   # the app cuts a session's worktree <folder> on the branch claude/<folder>
 
 
 def _git(repo, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
@@ -173,6 +181,22 @@ def _regenerable(rel: str) -> bool:
     return any(x in REGENERABLE or x.endswith(REGENERABLE_ENDS) or x.startswith(".coverage") for x in parts)
 
 
+def _app_own(path: str, rel: str) -> bool:
+    """A path of the Claude app's own folder at the worktree's top (``.claude/settings.local.json``, ``.claude/``):
+    the app writes it, no work is lost with it (wi-brain-auto-cleanup-on-merge); never ``.claude/worktrees``, which
+    may hold worktrees of their own."""
+    parts = [x for x in rel.replace("\\", "/").split("/") if x]
+    if not parts or parts[0] != APP_DIR:
+        return False
+    if len(parts) > 1:
+        return parts[1] != "worktrees"
+    nested = os.path.join(path, APP_DIR, "worktrees")
+    try:
+        return not (os.path.isdir(nested) and any(os.scandir(nested)))
+    except OSError:
+        return False
+
+
 def lost_ignored(path: str) -> tuple[list[str], str]:
     """(the paths git ignores in the worktree ``path`` that ``git worktree remove`` would delete with it, caches and
     virtual environments aside (REGENERABLE); why they could not be listed). ``git status --porcelain`` and git's own
@@ -185,7 +209,8 @@ def lost_ignored(path: str) -> tuple[list[str], str]:
     if r.returncode:
         return [], f"git ls-files failed ({r.stderr.strip().splitlines()[-1] if r.stderr.strip() else r.returncode})"
     return sorted(x for x in r.stdout.split("\0")
-                  if x and not _regenerable(x) and not _folder_link(os.path.join(path, x.rstrip("/")))), ""
+                  if x and not _regenerable(x) and not _app_own(path, x)
+                  and not _folder_link(os.path.join(path, x.rstrip("/")))), ""
 
 
 def _folder_link(path: str) -> bool:
@@ -237,6 +262,7 @@ class AppState:
     leases: dict[str, str] = field(default_factory=dict)      # worktree folder -> the session leasing it
     sessions: dict[str, dict] = field(default_factory=dict)   # session id -> {cwd, archived}
     cli: dict[str, str] = field(default_factory=dict)        # Claude Code session id (a transcript's) -> session id
+    holds: object = None   # what this user's processes hold (brain.tempsweep.holds), read once when a worktree asks
 
 
 def app_state() -> AppState:
@@ -418,6 +444,7 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
             beyond[b] = f"{b} holds commits its PR did not merge (its tip {tip[:8]} is not on its head {sha[:8]}{here})"
     staying: dict[str, str] = {}   # branch -> the worktree that keeps it checked out
     leaving: dict[str, str] = {}   # branch -> its stale worktree
+    app_branch: dict[str, str] = {}   # claude/<folder> -> the linked worktree <folder> that stays, cut on it
     for wt in worktrees(repo):
         if wt.main:
             if wt.branch:
@@ -446,19 +473,23 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
                                     if guards.in_production(os.path.realpath(lk), roots)]
             if wt.branch:
                 leaving[wt.branch] = wt.path
-        elif wt.branch:
-            staying[wt.branch] = wt.path
+        else:
+            if wt.branch:
+                staying[wt.branch] = wt.path
+            app_branch[APP_BRANCH + Path(wt.path).name] = wt.path
         rp.steps.append(step)
     for b in sorted(merged):
         if b == rp.default or b in KEEP:
             continue
         if b in staying:
             rp.steps.append(Step("branch", b, False, f"checked out in {staying[b]}"))
+        elif b in app_branch:   # the app's own: its session may still switch back to it or archive it
+            rp.steps.append(Step("branch", b, False, f"the app's branch of {app_branch[b]}, which stays"))
         else:
             rp.steps.append(Step("branch", b, True, "after its worktree" if b in leaving else "merged",
                                  after=leaving.get(b, "")))
     if remote:
-        rp.remote, rp.remote_note = remote_merged(repo, rp.default, staying)
+        rp.remote, rp.remote_note = remote_merged(repo, rp.default, {**app_branch, **staying})
     return rp
 
 
@@ -475,9 +506,16 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
         return "detached on a commit no branch holds", False
     if state is not None and not state:
         state.append(app_state())
-    known, sid = session_state(wt.path, state[0] if state else app_state())
+    st = state[0] if state else app_state()
+    known, sid = session_state(wt.path, st)
     if known == "live":
         return f"session {sid} is open", False
+    if st.holds is None:
+        from . import tempsweep
+        st.holds = tempsweep.holds()
+    pid = st.holds.holder(wt.path)
+    if pid:   # a live session's process works there, whatever the app's files say (none on Linux)
+        return f"held by process {pid}", False
     if known in ("archived", "gone"):
         idle = f"session {sid} {known}"
     elif not recent:
@@ -733,6 +771,7 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
             left.append(rp)
     if not include_ignored:   # the plan brain check's line counts (with --include-ignored, another plan)
         hygiene_after(scope, left, failed_in)
+    failed = _sweep(apply) or failed
     n = counts(plans)
     total = (f"{n['worktrees']} stale worktree(s), {n['branches']} merged branch(es)"
              + (f", {n['pruned']} worktree(s) to prune" if n["pruned"] else "")
@@ -747,6 +786,20 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
         print(f"tidy: {n['for_ignored']} stale worktree(s) kept for the files git ignores in them (named above): "
               "brain tidy --apply --include-ignored removes them with those files")
     return 1 if failed else 0
+
+
+def _sweep(apply: bool) -> bool:
+    """The machine's session temp folders and lot copies no one uses any more (brain.tempsweep), listed, removed with
+    --apply; whether a removal failed."""
+    from . import tempsweep
+    sweeps = tempsweep.plan(state=app_state())
+    if not sweeps:
+        return False
+    print("\n".join(tempsweep.render(sweeps)))
+    lines = tempsweep.apply(sweeps) if apply else []
+    if lines:
+        print("\n".join(f"  {ln}" for ln in lines))
+    return any(ln.startswith("failed") for ln in lines)
 
 
 def auto_on(root: Path | None = None) -> bool:

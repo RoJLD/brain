@@ -28,7 +28,8 @@ FAMILIES = ("BRAIN_", "CLAUDE", "GIT_", "RESEARCH_GRAPH_", "OTEL_")
 CLEARED = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "EDITOR", "VISUAL"})
 RUNNER = frozenset({"BRAIN_TEST_ROOT", "BRAIN_TEST_WORKERS"})   # the suite's own knobs, read by this file alone
 PINNED = frozenset({"BRAIN_HOME", "BRAIN_SELFTIME", "BRAIN_NOTIFY", "BRAIN_STRICT", "BRAIN_PERMISSIONS",
-                    "BRAIN_CONFIG", "CLAUDE_CONFIG_DIR", "LOCALAPPDATA"})   # set before each test by brain_home
+                    "BRAIN_CONFIG", "CLAUDE_CONFIG_DIR", "LOCALAPPDATA", "CLAUDE_CODE_TMPDIR",
+                    "XDG_CACHE_HOME"})   # set before each test by brain_home
 SESSION_PINS = frozenset({"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"})   # set for the run by pytest_configure
 # An owner's opt-in to a test that is skipped otherwise, read by that test through opted_in(): cleared like the rest
 # (BRAIN_TEST_KEYSTORE also lets the engine reach the real keystore under pytest), its value kept aside under
@@ -179,6 +180,9 @@ def brain_home(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_PERMISSIONS", str(tmp_path / "no-permissions.yaml"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))  # no test reads the owner's transcripts
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))  # nor the desktop app's sessions (brain.tidy)
+    # nor sweeps the machine's session temp folders or lot copies (brain.tempsweep), a child process included
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_path / "claude-tmp"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     # no test reads this checkout's config.json unless it says so: the tests' brain is Ada's (fixtures/brain), so a
     # view that still names someone else fails
     monkeypatch.setenv("BRAIN_CONFIG", str(BRAIN))

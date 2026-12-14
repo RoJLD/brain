@@ -320,9 +320,23 @@ def write(store: Path, journal: Path, p: Plan, today: str | None = None, title: 
     if p.project:
         out += claims.release_on_merge(store, p.project, merged_at=p.pr.merged_at, items=[p.item], root=p.root)
     if p.tidy is not None and p.tidy.steps:
-        out += [f"tidy: {x}" for x in tidy.apply_repo(p.tidy)]
-        out += _kept(p.tidy)
+        done = tidy.apply_repo(p.tidy)
+        out += [f"tidy: {x}" for x in done] + _kept(p.tidy) + _sweep(p, done)
     return out
+
+
+def _sweep(p: Plan, done: list[str]) -> list[str]:
+    """The temp folders of the PR's sessions (those of the worktrees tidy's ``done`` lines removed) and its lot's copy,
+    no idle rule: its merge ended the work; a folder a process holds stays (brain.tempsweep). Never raises: the close
+    is written."""
+    from . import tempsweep
+    removed = [x.removeprefix("removed worktree ") for x in done if x.startswith("removed worktree ")]
+    try:
+        sweeps = tempsweep.plan(slugs={tempsweep.slug(w) for w in removed},
+                                lots=tempsweep.lot_names(p.pr.head) if p.pr.head else set(), idle=False)
+        return [f"tidy: {x}" for x in tempsweep.apply(sweeps)]
+    except (OSError, ValueError) as exc:   # an optional step never undoes a written close
+        return [f"tidy: warning: the temp folders were not swept: {exc}"]
 
 
 def _kept(rp: tidy.RepoPlan) -> list[str]:
@@ -352,6 +366,8 @@ def _plan_lines(p: Plan) -> list[str]:
         lines += [f"tidy: remove {s.kind} {s.target} ({s.why})" for s in p.tidy.steps if s.remove]
         lines += [f"tidy: keep branch {s.target} ({s.why})" for s in p.tidy.of("branch", False)]
         lines += _kept(p.tidy)
+        if p.tidy.of("worktree", True):
+            lines.append("tidy: then the temp folders of its sessions and its lot's copy, those no process holds")
     return lines
 
 
