@@ -17,9 +17,18 @@ class _Config:
         return getattr(self.option, name, default)
 
 
-def _dist(dist, numprocesses, xdist=True, maxschedchunk=None):
+def _dist(dist, numprocesses, xdist=True, maxschedchunk=None, keep_temproot=False):
+    """The --dist the hook leaves; the PYTEST_DEBUG_TEMPROOT it may set (a run given --basetemp has none) put back
+    unless ``keep_temproot``: it would point the later tests' pytest children at a deleted folder."""
+    before = os.environ.get("PYTEST_DEBUG_TEMPROOT")
     config = _Config(dist, numprocesses, xdist, maxschedchunk)
-    conftest.pytest_cmdline_main(config)
+    try:
+        conftest.pytest_cmdline_main(config)
+    finally:
+        if not keep_temproot and before is None:
+            os.environ.pop("PYTEST_DEBUG_TEMPROOT", None)
+        elif not keep_temproot:
+            os.environ["PYTEST_DEBUG_TEMPROOT"] = before
     return config.option.dist
 
 
@@ -123,7 +132,7 @@ def test_the_cmdline_hook_moves_the_temp_root(tmp_path, monkeypatch):
     """pytest_cmdline_main itself applies BRAIN_TEST_ROOT (the hook pytest runs before any temp folder exists)."""
     _unset_after(monkeypatch, "BRAIN_TEST_ROOT", "PYTEST_DEBUG_TEMPROOT")
     monkeypatch.setenv("BRAIN_TEST_ROOT", str(tmp_path / "root"))
-    _dist("no", 16)
+    _dist("no", 16, keep_temproot=True)
     assert os.environ.get("PYTEST_DEBUG_TEMPROOT") == str(tmp_path / "root" / "tmp")
 
 
