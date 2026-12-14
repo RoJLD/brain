@@ -121,6 +121,34 @@ class LayeredGraph(ResearchGraph):
                 out.add_edge(d, s, type=t)
         return out
 
+    def _relied_on(self, nid: str) -> set[str]:
+        """``nx.descendants(self._reliance(), nid)``: what ``nid`` relies on, transitively, walked from ``nid`` alone
+        (its reliance edges, never the whole graph's)."""
+        return self._walk(nid, RELIES_ON_TARGET, RELIES_ON_SOURCE)
+
+    def _relying_on(self, nid: str) -> set[str]:
+        """``nx.ancestors(self._reliance(), nid)``: what relies on ``nid``, transitively, walked from ``nid`` alone."""
+        return self._walk(nid, RELIES_ON_SOURCE, RELIES_ON_TARGET)
+
+    def _walk(self, nid: str, forward: frozenset, backward: frozenset) -> set[str]:
+        """The nodes reached from ``nid`` along its out-edges of a ``forward`` type and its in-edges of a ``backward``
+        type, ``nid`` left out (as networkx's descendants)."""
+        g = self.g
+        seen = {nid}
+        todo = [nid]
+        while todo:
+            x = todo.pop()
+            for _, d, t in g.out_edges(x, data="type"):
+                if t in forward and d not in seen:
+                    seen.add(d)
+                    todo.append(d)
+            for s, _, t in g.in_edges(x, data="type"):
+                if t in backward and s not in seen:
+                    seen.add(s)
+                    todo.append(s)
+        seen.discard(nid)
+        return seen
+
     def _satisfied(self, nid: str) -> bool:
         return self._status(nid) in SATISFIED
 
@@ -200,8 +228,7 @@ class LayeredGraph(ResearchGraph):
         """Everything that transitively relies on ``nid``, grouped by layer."""
         if nid not in self.g:
             raise KeyError(nid)
-        reliance = self._reliance()
-        dependents = nx.ancestors(reliance, nid)
+        dependents = self._relying_on(nid)
         out: dict[str, list[str]] = {}
         for n in dependents:   # another store's node: under that store's label, its layer being that store's
             key = f"store {store_of(self.g, n)}" if store_of(self.g, n) else self.g.nodes[n].get("layer") or "research"
@@ -243,8 +270,7 @@ class LayeredGraph(ResearchGraph):
         """
         if nid not in self.g:
             raise KeyError(nid)
-        reliance = self._reliance()
-        upstream = nx.descendants(reliance, nid)
+        upstream = self._relied_on(nid)
 
         def entry(did: str, via: str | None = None) -> dict:
             cur = self.current_decision(did)
@@ -293,7 +319,7 @@ class LayeredGraph(ResearchGraph):
         direct = self.implemented_by(nid)
         seen = set(direct)
         inherited = []
-        for up in sorted(nx.descendants(self._reliance(), nid)):
+        for up in sorted(self._relied_on(nid)):
             for c in self.implemented_by(up):
                 if c not in seen:
                     seen.add(c)

@@ -16,7 +16,7 @@ import contextlib
 import re
 from pathlib import Path
 
-from . import crossstore, decisions, graph, links, notes, records, waves
+from . import crossstore, graph, links, notes, records, waves
 
 OPEN = ("doing", "todo", "blocked")   # research_graph items' default statuses
 DOC_ID = re.compile(r"^doc:[^:]+:(.+?)(?:::(.+))?$")   # a Doc node of brain.links: doc:<repo>:<path>[::<key>]
@@ -100,7 +100,8 @@ def ddrs_naming(root: Path, nid: str) -> list[dict]:
     """The DDRs whose links (items, specs, adrs...) or applied.in name ``nid``: id, status, title, answer."""
     if not (root / records.RECORDS_DIR / "ddr").is_dir():
         return []
-    return sorted((_ddr_row(d) for _, d in decisions.load(root) if nid in _named(d)), key=lambda r: r["id"])
+    return sorted((_ddr_row(d) for _, d in records.ddrs_holding(root, nid) if isinstance(d, dict) and nid in _named(d)),
+                  key=lambda r: r["id"])
 
 
 def item(root: Path, stores: list[Path], nid: str, *, git: bool = True) -> tuple[dict, list | None]:

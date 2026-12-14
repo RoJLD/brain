@@ -87,6 +87,57 @@ until the next process sweeps.
 It needs the research-graph of the same release (the `brain` package pins its tag): with an older one, the command
 runs without it.
 
+The gate's class check is made once per folder for what the folder decides (its resolved path, its repo, the machine
+paths that hold it) and once per file for the rest (its store glob, a machine path that is the file itself): a
+store of a thousand node files is classed in a few milliseconds, where building every parent path of each file cost
+about a second on Windows (`tests/test_read_index.py` checks the answers against the check as it was).
+
+## The read index: snapshots of what a read builds
+
+The YAML cache saves each file's parse, but a read still stats, opens and checks every file of a store, then builds
+its graph again: with a store of one file per item, that is most of a read command's time. A command's run keeps
+the built results too, in `<BRAIN_HOME>/cache/index` (`research_graph.snapshots`, opened by `brain.cli` beside the
+YAML cache, behind the same class gate):
+
+| Snapshot | Built by | Its sources |
+|---|---|---|
+| `store` | `research_graph.loader.load_store` (a store with its own schema) | schema.yaml, edges.yaml, `nodes/*.yaml`, `edges/*.yaml`; the loader's own module files |
+| `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`; the registry's list of stores in its key |
+| `records` | `brain.records.load`, one per kind (`ddr`, `sr`, `ar`) | `records/ddr/*.yaml`, `records/sr/*/*.yaml`, `records/ar/*.jsonl`; the records and schema modules |
+
+- **Valid while unchanged.** A snapshot is read only when its sources' **stamp** is the one it was made from: every
+  matching name of each folder with its size and modification time (one `os.scandir` per folder, no file opened),
+  and the absence of what is not there. A file edited, added, removed or renamed, a folder created or removed, a
+  branch switched (git rewrites the files it changes) all change the stamp: the result is built again and its
+  snapshot rewritten. The key holds the snapshot's kind, the store's path, a digest of what else went in (the
+  foreign nodes given to the loader, the registry's stores), the layout version and the Python, research-graph,
+  networkx and brain versions; a module file of the builder is a source, so an engine edited in place rebuilds.
+- **Racy writes.** A snapshot is written only when every source is older than 2 s: a later write to a source then
+  always moves its time, even on a coarse clock. A result read from younger files is built and used, not written;
+  one whose sources changed while it was built is not written either.
+- **Data, never code.** A snapshot is one pickle (a temporary file, then a rename) read back by the YAML cache's
+  restricted unpickler: builtin containers and scalars and datetime's types, any other class refused. A graph is
+  kept as its plain maps (nodes, successors, predecessors, graph attributes) and rebuilt by networkx's own setters;
+  paths are kept as text. A result that would not read back is never written; a snapshot that cannot be read or
+  written is a miss, never an error.
+- **The class rule** (the owner's answer of 2026-12-15: the index may hold confidential stores in the sealed cache,
+  as `brain graphs search` does). A result is written only when every source file is of class **confidential or
+  below** (`brain.yamlcache.gates`: the YAML cache's gate with `INDEX_CEILING`), and only while the index's folder
+  is itself of class sealed or stricter (its declared machine store; undeclared, the engine stores' floor, sealed);
+  a folder declared looser brings the ceiling back to private. A sealed, resident, secret, tenant or unknown class
+  never goes there, nor anything when the classes cannot be read (fail closed): the result stays in the process and
+  the snapshot it may have left is removed. The YAML cache keeps its ceiling, private: a confidential file's parse
+  never goes to `cache/yaml`, only the built result to `cache/index`. When the DDRs' snapshot is refused, `brain
+  item show` reads their bytes and parses only the ones that hold the item's id (`brain.records.ddrs_holding`: a
+  DDR names an id only where its file holds it). A `foreign` snapshot reads every registered store: one store
+  floored past confidential keeps it in memory.
+- **Bounded and disposable.** The folder is swept as the YAML cache's (30 days, 256 MiB); deleting it costs one
+  build; `RESEARCH_GRAPH_YAML_CACHE=0` turns both off.
+
+The queries `brain item show` runs on the graph walk from the item instead of the whole graph: what it relies on and
+what relies on it (`LayeredGraph._relied_on`, `_relying_on`, networkx's descendants and ancestors of the reliance
+graph without building it), and the nodes that name it are tokenised only when their texts hold its id.
+
 ## The import-graph test
 
 `tests/test_perf_imports.py` runs each hot path in a fresh interpreter and reads the modules loaded at its exit

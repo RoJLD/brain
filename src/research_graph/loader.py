@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -114,8 +115,26 @@ def load_store(store_dir: str | Path, schema: Schema | None = None,
     """Load and validate a store. ``foreign``: the ids of other stores an edge of this one may name, {id: the
     store's label, or {store, type, title, status}} (:func:`read_foreign`); without it an edge to an id the store
     does not hold is refused, as it always was. Another store's node is added with the attribute ``foreign`` (its
-    store's label) and no type of this store, so no listing of the store's own nodes holds it."""
-    store = Path(store_dir)
+    store's label) and no type of this store, so no listing of the store's own nodes holds it.
+
+    Within :func:`research_graph.snapshots.disk_index` (a brain command's run), a store loaded with its own schema is
+    read from its snapshot while none of its files changed (research_graph.snapshots): the same graph, without
+    reading its files."""
+    if schema is None:
+        from . import snapshots
+        if snapshots.active():
+            store = Path(store_dir)
+            key = (f"{os.path.normcase(os.path.abspath(store))}|networkx {nx.__version__}|"
+                   f"{snapshots.digest(sorted((foreign or {}).items()))}")
+            code = [__file__, premises.__file__, sys.modules[Schema.__module__].__file__]
+            return snapshots.cached("store", key, snapshots.store_sources(store),
+                                    lambda: _load_store(store, None, foreign),
+                                    snapshots.graph_data, snapshots.graph_of, code=code)
+    return _load_store(Path(store_dir), schema, foreign)
+
+
+def _load_store(store: Path, schema: Schema | None, foreign: Mapping[str, Mapping | str] | None) -> nx.DiGraph:
+    """:func:`load_store`, always from the store's files."""
 
     structural: list[str] = []
     if schema is None and not (store / "schema.yaml").exists():
