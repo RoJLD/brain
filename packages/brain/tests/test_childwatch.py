@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 
 import pytest
 from brain import alerts, childwatch, sessions
-
 from conftest import GIT_ENV, git_init, run_git
 
 PARENT = "local_aaaaaaaa-0000-4000-8000-000000000001"
@@ -62,28 +61,31 @@ DONE = [_asst({"type": "text", "text": "Done."}, stop="end_turn"),
 ASKING = [_asst({"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": {}})]
 
 
-def _worktree(tmp_path, *, pushed=False, dirty=False):
-    """A child's worktree with one commit of its own: pushed to a remote or not, a file left modified or not."""
-    remote = git_init(tmp_path / "remote.git", bare=True)
-    wt = git_init(tmp_path / "wt")
-    (wt / "a.txt").write_text("a\n", encoding="utf-8")
-    run_git(wt, "add", "-A")
-    run_git(wt, "commit", "-qm", "base")
-    run_git(wt, "remote", "add", "origin", str(remote))
-    run_git(wt, "push", "-q", "origin", "main")
+def _worktree(tmp_path, *, pushed=False, dirty=False, remote=True):
+    """A child's worktree (``wt``, of the main checkout ``main``) with one commit of its own on its branch: pushed to
+    a remote or not, a file left modified or not; ``remote=False``: a repo with no remote at all."""
+    main = git_init(tmp_path / "main")
+    (main / "a.txt").write_text("a\n", encoding="utf-8")
+    run_git(main, "add", "-A")
+    run_git(main, "commit", "-qm", "base")
+    if remote:
+        run_git(main, "remote", "add", "origin", str(git_init(tmp_path / "remote.git", bare=True)))
+        run_git(main, "push", "-q", "origin", "main")
+    wt = tmp_path / "wt"
+    run_git(main, "worktree", "add", "-q", "-b", "claude/lot", str(wt))
     (wt / "b.txt").write_text("b\n", encoding="utf-8")
     run_git(wt, "add", "-A")
     run_git(wt, "commit", "-qm", "the child's work")
     if pushed:
-        run_git(wt, "push", "-q", "origin", "main")
+        run_git(wt, "push", "-q", "origin", "claude/lot")
     if dirty:
         (wt / "a.txt").write_text("changed\n", encoding="utf-8")
     return wt
 
 
-def _ledger_child(tmp_path, brain_home, records, hours_ago, **wt):
+def _ledger_child(tmp_path, brain_home, records, hours_ago, folder=None, **wt):
     """A family the app does not know (a remote host: the ledger alone), the child silent ``hours_ago``."""
-    folder = _worktree(tmp_path, **wt)
+    folder = folder or _worktree(tmp_path, **wt)
     t0 = time.time() - (hours_ago + 1) * HOUR
     _ledger(brain_home, _start(P_CLI, t0 - 60, host_id=PARENT),
             _start(C_CLI, t0, host_id=CHILD, parent=PARENT, name="lot-x", cwd=str(folder)))
@@ -119,9 +121,38 @@ def test_a_clean_end_is_info_and_finished_work_raises_nothing(tmp_path, brain_ho
     assert childwatch.stalled() == []
 
 
+def test_a_refusal_that_does_not_end_the_turn_is_still_an_error(tmp_path, brain_home):
+    """A real ``<synthetic>`` record may stop on ``stop_sequence``: the cockpit reads the turn as active, not stale."""
+    rec = _asst({"type": "text", "text": "API Error"}, stop="stop_sequence", model="<synthetic>")
+    _ledger_child(tmp_path, brain_home, [rec], 4)
+    assert [r["how"] for r in childwatch.stalled()] == ["error"]
+
+
 def test_pushed_work_is_not_unfinished(tmp_path, brain_home):
     _ledger_child(tmp_path, brain_home, MID_TURN, 5, pushed=True)
     assert childwatch.stalled() == []
+
+
+def test_a_main_checkouts_files_are_not_the_childs(tmp_path, brain_home):
+    """A main checkout's files are the checkout alert's (a child works in a worktree)."""
+    _worktree(tmp_path, dirty=True)
+    (tmp_path / "main" / "stray.txt").write_text("x\n", encoding="utf-8")
+    _ledger_child(tmp_path, brain_home, MID_TURN, 5, folder=tmp_path / "main")
+    assert childwatch.stalled() == []
+    assert childwatch.git_work(str(tmp_path / "wt")) == {"dirty": 1, "unpushed": 1}
+
+
+def test_a_repo_without_remote_counts_no_unpushed_commit(tmp_path):
+    wt = _worktree(tmp_path, remote=False)
+    assert childwatch.git_work(str(wt)) == {"dirty": 0, "unpushed": 0}
+
+
+def test_a_failing_probe_never_takes_its_readers_down(tmp_path, brain_home, monkeypatch):
+    def boom(**kwargs):
+        raise ValueError("a path holding a NUL")
+    monkeypatch.setattr(childwatch, "stalled", boom)
+    assert childwatch.safe_stalled("status") == []
+    assert childwatch.resume_line({"host_id": PARENT}) == ""
 
 
 @pytest.mark.parametrize("hours", [1, 24 * 8])

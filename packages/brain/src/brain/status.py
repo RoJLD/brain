@@ -303,7 +303,7 @@ def _children(p: projects.Project) -> list[dict]:
     if not alerts.carries_engine(p):
         return []
     from . import childwatch
-    return childwatch.stalled()
+    return childwatch.safe_stalled("status")
 
 
 def _probes(root: Path | None, quick: bool) -> tuple:

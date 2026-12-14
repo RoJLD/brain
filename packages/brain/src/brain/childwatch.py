@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from datetime import timezone
 from pathlib import Path
 
 from . import paths, sessions
@@ -51,43 +52,35 @@ def _git(folder: Path, *args: str) -> str | None:
         r = subprocess.run(["git", "--no-optional-locks", "-c", "core.quotePath=false", "-C", str(folder), *args],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT,
                            stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):   # ValueError: a path holding a NUL
         return None
     return r.stdout if r.returncode == 0 else None
 
 
+def _count(text: str | None) -> int:
+    try:
+        return int((text or "0").strip() or 0)
+    except ValueError:
+        return 0
+
+
 def git_work(folder: str) -> dict:
-    """{dirty, unpushed} in ``folder`` (counts), {} when it is gone or not a git work tree, {error} when git cannot
-    read it. ``unpushed``: the commits of HEAD on no remote-tracking branch (pushed nowhere)."""
+    """{dirty, unpushed} in ``folder`` (counts), {} when it is gone, not a git work tree or a main checkout (whose
+    files the ``checkout`` alert names: a child works in a worktree), {error} when git cannot read it. ``unpushed``:
+    the commits of HEAD on no remote-tracking branch (pushed nowhere), 0 in a repo with no remote at all."""
     p = Path(folder) if folder else None
     if p is None or not p.is_dir():
         return {}
-    if (_git(p, "rev-parse", "--is-inside-work-tree") or "").strip() != "true":
+    dirs = (_git(p, "rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir") or "").split()
+    if len(dirs) != 3 or dirs[0] != "true" or (p / dirs[1]).resolve() == (p / dirs[2]).resolve():
         return {}
     from . import alerts
     lines, why = alerts._porcelain(p)   # the main checkouts' reading: renames, nested worktrees left out
     if lines is None:
         return {"error": why}
-    ahead = _git(p, "rev-list", "--count", "HEAD", "--not", "--remotes")
-    dirty = len(lines)
-    try:
-        unpushed = int((ahead or "0").strip() or 0)
-    except ValueError:
-        unpushed = 0
-    return {"dirty": dirty, "unpushed": unpushed}
-
-
-def transcripts() -> dict[str, Path]:
-    """{session: its main transcript} under Claude Code's projects folder: one listing for every child."""
-    root = paths.projects_dir()
-    out: dict[str, Path] = {}
-    try:
-        files = sorted(root.glob("*/*.jsonl"), key=lambda f: f.stat().st_mtime)
-    except OSError:
-        return out
-    for f in files:   # the newest copy of a session wins, as paths.find_transcript picks it
-        out[f.stem] = f
-    return out
+    remotes = (_git(p, "remote") or "").split()
+    ahead = _git(p, "rev-list", "--count", "HEAD", "--not", "--remotes") if remotes else None
+    return {"dirty": len(lines), "unpushed": _count(ahead)}
 
 
 def _mtime(f: Path | None) -> float:
@@ -95,6 +88,21 @@ def _mtime(f: Path | None) -> float:
         return f.stat().st_mtime if f else 0.0
     except OSError:
         return 0.0
+
+
+def transcripts() -> dict[str, Path]:
+    """{session: its main transcript} under Claude Code's projects folder: one listing for every child; a file gone
+    between the listing and its stat is skipped, the newest copy of a session wins (as paths.find_transcript)."""
+    try:
+        files = list(paths.projects_dir().glob("*/*.jsonl"))
+    except OSError:
+        return {}
+    out: dict[str, tuple[float, Path]] = {}
+    for f in files:
+        t = _mtime(f)
+        if t and t >= out.get(f.stem, (0.0, f))[0]:
+            out[f.stem] = (t, f)
+    return {sid: f for sid, (_, f) in out.items()}
 
 
 def _synthetic(records: list[dict]) -> bool:
@@ -106,73 +114,110 @@ def _synthetic(records: list[dict]) -> bool:
 
 
 def how_stopped(f: Path | None, records: list[dict]) -> str:
-    """stale, error, unknown, idle or asking (see the module's docstring); ``records``: the tail of ``f``."""
+    """stale, error, unknown, idle or asking (see the module's docstring); ``records``: the tail of ``f``. A
+    ``<synthetic>`` last message is an error whether its stop reason ends the turn or not (``stop_sequence``)."""
     from . import cockpit
     if f is None:
         return "unknown"
     turn = cockpit.turn(records)
     if turn == "asking":
         return "asking"
-    if turn == "active":
-        return "stale"
-    return "error" if _synthetic(records) else "idle"
+    if _synthetic(records):
+        return "error"
+    return "stale" if turn == "active" else "idle"
 
 
 def _silent_since(node: dict, f: Path | None) -> float:
     """When the child was last heard of (seconds): its transcript's last write, the app's last activity, its start."""
-    return max(_mtime(f), float(node.get("active") or 0) / 1000, sessions.last_seen(node) / 1000)
+    from . import transcript
+    active = node.get("active")   # the app's, in milliseconds; a value of another type is not a date
+    active = float(active) / 1000 if isinstance(active, (int, float)) and not isinstance(active, bool) else 0.0
+    started = transcript.parse_ts(str(node.get("started") or "")) if node.get("started") else None
+    if started is not None and started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return max(_mtime(f), active, started.timestamp() if started else 0.0)
+
+
+def _open_prs(prs, key_repo: str, key_num: str) -> list[str]:
+    return [f"{p.get(key_repo) or '?'}#{p.get(key_num)}" for p in prs or []
+            if isinstance(p, dict) and str(p.get("state") or "").upper() == OPEN and p.get(key_num)]
 
 
 def _prs(node: dict, report: dict) -> tuple[list[str], str]:
     """(the PRs seen OPEN as ``repo#n``, the app's worktree or cwd): the app's own file first, else the last report."""
     work = sessions.app_work(node.get("host_id") or "") if node.get("host_id") else None
-    prs: list[str] = []
-    folder = ""
-    if work:
-        prs = [f"{repo}#{num}" for repo, num, state in work["prs"] if state == OPEN and num]
-        folder = next((d for d in reversed(work["folders"]) if d), "")
-    if not prs:
-        prs = [f"{p.get('repo') or '?'}#{p.get('number')}" for p in report.get("prs") or []
-               if isinstance(p, dict) and str(p.get("state") or "").upper() == OPEN and p.get("number")]
-    return prs, folder
+    if not work:
+        return _open_prs(report.get("prs"), "repo", "number"), ""
+    prs = [f"{repo}#{num}" for repo, num, state in work["prs"] if state == OPEN and num]
+    folder = next((d for d in reversed(work["folders"]) if d), "")
+    return prs or _open_prs(report.get("prs"), "repo", "number"), folder
+
+
+def _candidate(node: dict, ends: dict[str, str], parents: set[str] | None) -> bool:
+    """A child (of one of ``parents`` when given), not archived (the app's flag; elsewhere its SessionEnd)."""
+    pk = node.get("parent_key")
+    return bool(pk) and (parents is None or pk in parents) and sessions.alive(node, ends)
+
+
+def _row(tree: sessions.Tree, key: str, f: Path | None, silent: float) -> dict | None:
+    """The stalled child's row, None when it waits on the owner or holds no unfinished work."""
+    from . import cockpit
+    node = tree.nodes[key]
+    sid = node.get("session") or ""
+    records = cockpit.tail(f) if f else []
+    how = how_stopped(f, records)
+    report = sessions.read_report(sid) if sid else {}
+    if how == "asking" or (how == "idle" and report.get("blocked")):
+        return None   # it waits on the owner: brain queue shows it
+    prs, folder = _prs(node, report)
+    folder = folder or str(cockpit.meta(records).get("folder") or node.get("cwd") or "")
+    work = git_work(folder)
+    if not (work.get("dirty") or work.get("unpushed") or prs):
+        return None
+    return {**_who(tree, key), "how": how, "silent_h": round(silent / 3600, 1), "folder": folder,
+            "dirty": work.get("dirty", 0), "unpushed": work.get("unpushed", 0), "prs": prs,
+            **({"error": work["error"]} if work.get("error") else {})}
+
+
+def _who(tree: sessions.Tree, key: str) -> dict:
+    """The child's ids and name, its parent's key, name and whether it is archived."""
+    node = tree.nodes[key]
+    parent = tree.nodes.get(node["parent_key"]) or {}
+    return {"key": key, "host_id": node.get("host_id") or "", "session": node.get("session") or "",
+            "name": str(node.get("name") or node.get("title") or ""), "parent_key": node["parent_key"],
+            "parent": tree.parent_name(key), "parent_state": "archived" if parent.get("archived") else ""}
 
 
 def stalled(tree: sessions.Tree | None = None, now: float | None = None, hours: float = CHILD_HOURS,
-            files: dict[str, Path] | None = None) -> list[dict]:
-    """The stalled children, the longest silent first: [{key, host_id, session, name, parent_key, parent,
-    parent_state, how, silent_h, folder, dirty, unpushed, prs, error?}]. ``tree``: brain.sessions.load(now) when None
-    (the briefs included: on a remote host they alone name a child's parent)."""
-    from . import cockpit
+            files: dict[str, Path] | None = None, parents: set[str] | None = None) -> list[dict]:
+    """The stalled children (of ``parents``, ids of their parents' keys, when given), the longest silent first:
+    [{key, host_id, session, name, parent_key, parent, parent_state, how, silent_h, folder, dirty, unpushed, prs,
+    error?}]. ``tree``: brain.sessions.load(now) when None (the briefs included: on a remote host they alone name a
+    child's parent). The git calls run only for a child past the silence and waiting on no one."""
     now = time.time() if now is None else now
     tree = sessions.load(now) if tree is None else tree
     files = transcripts() if files is None else files
     out = []
     for key, node in tree.nodes.items():
-        if not node.get("parent_key") or not sessions.alive(node, tree.ends):
-            continue   # not a child, or archived (the app's flag; elsewhere its SessionEnd, as the archive leaves it)
-        sid = node.get("session") or ""
-        f = files.get(sid) if sid else None
+        if not _candidate(node, tree.ends, parents):
+            continue
+        f = files.get(node.get("session") or "")
         silent = now - _silent_since(node, f)
-        if not (hours * 3600 <= silent <= CHILD_DAYS * 86400):
-            continue
-        records = cockpit.tail(f) if f else []
-        how = how_stopped(f, records)
-        report = sessions.read_report(sid) if sid else {}
-        if how == "asking" or (how == "idle" and report.get("blocked")):
-            continue   # it waits on the owner: brain queue shows it
-        prs, folder = _prs(node, report)
-        folder = folder or str(cockpit.meta(records).get("folder") or node.get("cwd") or "")
-        work = git_work(folder)
-        if not (work.get("dirty") or work.get("unpushed") or prs):
-            continue
-        parent = tree.nodes.get(node["parent_key"]) or {}
-        out.append({"key": key, "host_id": node.get("host_id") or "", "session": sid,
-                    "name": str(node.get("name") or node.get("title") or ""), "parent_key": node["parent_key"],
-                    "parent": tree.parent_name(key), "parent_state": "archived" if parent.get("archived") else "",
-                    "how": how, "silent_h": round(silent / 3600, 1), "folder": folder,
-                    "dirty": work.get("dirty", 0), "unpushed": work.get("unpushed", 0), "prs": prs,
-                    **({"error": work["error"]} if work.get("error") else {})})
+        if hours * 3600 <= silent <= CHILD_DAYS * 86400:
+            row = _row(tree, key, f, silent)
+            out += [row] if row else []
     return sorted(out, key=lambda r: -r["silent_h"])
+
+
+def safe_stalled(where: str, parents: set[str] | None = None) -> list[dict]:
+    """:func:`stalled`, [] on any failure, logged (brain.capture): a probe never breaks brain status, brain alerts,
+    the cockpit or brain resume."""
+    try:
+        return stalled(parents=parents)
+    except Exception as exc:  # noqa: BLE001 - a read-only probe must not take its readers down
+        from .capture import _log_error
+        _log_error(f"childwatch-{where}", exc)
+        return []
 
 
 HOW = {"stale": "stopped mid-turn (a dead or hung process)", "error": "its turn ended on an API error or a usage "
@@ -200,22 +245,11 @@ def describe(row: dict) -> str:
             f"{work_text(row)}: resume it (a message to {who}) or take its work over; brain sessions show {who}")
 
 
-def of_parent(rows: list[dict], ids: set[str]) -> list[dict]:
-    """The rows whose parent is one of ``ids`` (a session's app id and transcript id)."""
-    return [r for r in rows if r["parent_key"] in ids]
-
-
-def resume_line(me: dict, now: float | None = None) -> str:
-    """The coordinator's line in ``brain resume``: its children that stalled, '' when none or on any failure."""
+def resume_line(me: dict) -> str:
+    """The coordinator's line in ``brain resume``: its own children that stalled (a predecessor's children, after a
+    hand-over, are in ``brain alerts``), '' when none or on any failure."""
     ids = {i for i in (me.get("host_id"), me.get("session")) if i}
-    if not ids:
-        return ""
-    try:
-        mine = of_parent(stalled(now=now), ids)
-    except Exception as exc:  # noqa: BLE001 - the resume pack never fails on a probe
-        from .capture import _log_error
-        _log_error("childwatch-resume", exc)
-        return ""
+    mine = safe_stalled("resume", parents=ids) if ids else []
     if not mine:
         return ""
     return f"Stalled children ({len(mine)}): " + "; ".join(describe(r) for r in mine) + "."
