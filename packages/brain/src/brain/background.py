@@ -235,11 +235,12 @@ def started_line(payload: dict, now: str) -> dict | None:
     output = output if isinstance(output, str) else ""
     pid = _top(writers([output])) if output else None
     command = (payload.get("tool_input") or {}).get("command") or ""
-    command = " ".join(str(command).split())[:COMMAND_MAX]
+    # scanned whole, then cut: a secret cut at COMMAND_MAX would no longer match its pattern and survive in the record
+    command = secretscan.clean_text(" ".join(str(command).split()))[0][:COMMAND_MAX]
     line = {"v": V, "at": now, "event": "started", "session_id": payload.get("session_id"),
             "task": str(resp["backgroundTaskId"]), "tool": payload.get("tool_name"), "output": output or None,
             "pid": pid, "pgid": _pgid(pid) if pid else None, "start": start_of(pid) if pid else None,
-            "boot": boot_id() or None, "command": secretscan.clean_text(command)[0]}
+            "boot": boot_id() or None, "command": command}
     return line
 
 

@@ -184,7 +184,8 @@ def test_brain_close_write_sweeps_the_removed_worktrees_sessions(tmp_path, monke
     wt = tmp_path / "wts" / "brain-x-1a2b3c"
     s = folder(root(tmp_path) / tempsweep.slug(wt) / SID)
     monkeypatch.setattr(tempsweep, "holds", none_held)
-    p = SimpleNamespace(pr=SimpleNamespace(head="claude/brain-x"))
+    step = SimpleNamespace(kind="worktree", target=str(wt), remove=True, why="clean")
+    p = SimpleNamespace(pr=SimpleNamespace(head="claude/brain-x"), tidy=SimpleNamespace(steps=[step]))
     done = [f"removed worktree {wt}", "deleted branch claude/brain-x"]
     assert closing._sweep(p, done) == [f"tidy: removed session temp folder {s} (0 MB)"]
 
@@ -192,6 +193,72 @@ def test_brain_close_write_sweeps_the_removed_worktrees_sessions(tmp_path, monke
         raise OSError("disk gone")
     monkeypatch.setattr(tempsweep, "plan", broken)
     assert closing._sweep(p, done) == ["tidy: warning: the temp folders were not swept: disk gone"]
+
+
+def test_the_close_keeps_its_lot_copy_while_a_worktree_on_its_head_stays(tmp_path, monkeypatch):
+    """The review of RoJLD/brain #460: the lot's copy went by branch name, no idle rule, even when tidy kept the PR's
+    worktree for a live session."""
+    lot = folder(tmp_path / "xdg-cache" / "brain-tmp" / "x", OLD)
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    wt = str(tmp_path / "wts" / "brain-x-1a2b3c")
+    kept = SimpleNamespace(kind="worktree", target=wt, remove=False, why="session local_y is open")
+    p = SimpleNamespace(pr=SimpleNamespace(head="claude/brain-x"), tidy=SimpleNamespace(steps=[kept]))
+    assert closing._sweep(p, []) == [] and lot.is_dir()
+    meant = SimpleNamespace(kind="worktree", target=wt, remove=True, why="clean")   # refused at apply: it stays
+    p.tidy.steps = [meant]
+    assert closing._sweep(p, [f"kept {wt}: dirty"]) == [] and lot.is_dir()
+    assert closing._sweep(p, [f"removed worktree {wt}"]) == [f"tidy: removed lot temp folder {lot} (0 MB)"]
+
+
+def test_the_close_sweeps_its_lot_copy_by_the_idle_rule(tmp_path, monkeypatch):
+    """The lot may still be working in another repo's worktree (its records PR): a copy written in the last
+    IDLE_HOURS stays at the close, as brain tidy keeps it."""
+    lot = folder(tmp_path / "xdg-cache" / "brain-tmp" / "x")   # written just now
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    p = SimpleNamespace(pr=SimpleNamespace(head="claude/brain-x"), tidy=SimpleNamespace(steps=[]))
+    assert closing._sweep(p, ["deleted branch claude/brain-x"]) == [] and lot.is_dir()
+    for x in (lot / "scratchpad" / "out.txt", lot / "scratchpad", lot):
+        os.utime(x, (OLD, OLD))
+    assert closing._sweep(p, ["deleted branch claude/brain-x"]) == [f"tidy: removed lot temp folder {lot} (0 MB)"]
+
+
+def test_the_close_plan_says_what_it_does_with_the_lot_copy():
+    keep = SimpleNamespace(kind="worktree", target="/w/x", remove=False, why="session local_y is open")
+    go = SimpleNamespace(kind="worktree", target="/w/x", remove=True, why="clean")
+
+    def lines(*steps):
+        rp = SimpleNamespace(steps=list(steps), of=lambda k, r=None: [s for s in steps if s.kind == k
+                                                                      and (r is None or s.remove == r)],
+                             path="/w/main")
+        return [x for x in closing._plan_lines(SimpleNamespace(closes=False, owner="", status="done", item="x", features=[],
+                                                                claims=[], tidy=rp)) if "lot's copy" in x]
+    assert lines(keep) == ["tidy: its lot's copy stays while a worktree on its head stays"]
+    (line,) = lines(go)
+    assert "nothing in it was written in the last 48 h" in line
+
+
+def test_holds_reads_the_session_id_an_open_sessions_environment_names(tmp_path):
+    """The review of RoJLD/brain #460: on Linux an open but idle session, started with no --session-id, was seen by
+    no rule (its processes hold no file of its temp folder): its environment names it."""
+    proc = tmp_path / "proc"
+    (proc / "321" / "fd").mkdir(parents=True)
+    (proc / "321" / "cmdline").write_bytes(b"node\0mcp-server.js\0")   # one of the session's MCP servers
+    (proc / "321" / "environ").write_bytes(b"HOME=/h\0CLAUDE_CODE_SESSION_ID=" + SID.encode() + b"\0")
+    h = tempsweep.holds(str(proc))
+    assert h.holder("/tmp/claude-1/-s/" + SID) == 321 and h.holder("/tmp/claude-1/-s/" + SID2) == 0
+    assert h.holder("/tmp/claude-1/-s/not-a-session") == 0
+
+
+def test_an_idle_session_named_by_a_process_environment_keeps_its_folder_even_once_its_worktree_is_gone(tmp_path):
+    r = root(tmp_path)
+    wt = tmp_path / "wts" / "gone-1"
+    s = folder(r / tempsweep.slug(wt) / SID, OLD)
+    transcript(tmp_path, tempsweep.slug(wt), SID, str(wt))   # its worktree removed: the gone rule
+    h = tempsweep.Holds(readable=True, sessions=[(SID, 77)])
+    (sw,) = tempsweep.plan(h=h)
+    assert not sw.remove and sw.why == "held by process 77"
+    tempsweep.apply([sw], h)
+    assert s.is_dir()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")

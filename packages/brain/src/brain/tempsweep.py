@@ -13,14 +13,16 @@ Three kinds of folders, each removed whole when nothing still uses it:
   runs are judged one by one the same way (never swept whole as a lot copy).
 
 A folder stays while a process holds it (:func:`holds`: its command line names it or its session id, as the app
-starts a session's process with ``--session-id=<id>``, whether idle or not; its working folder, an open file or its
-TMPDIR lies in it), while the desktop app says its session is open, or while it is
+starts a session's process with ``--session-id=<id>``, whether idle or not; its environment names its session id
+(``CLAUDE_CODE_SESSION_ID``: an open session's processes, its MCP servers, however long it has been idle); its working
+folder, an open file or its TMPDIR lies in it), while the desktop app says its session is open, or while it is
 recent: something in it was written in the last IDLE_HOURS, unless its session's folder is gone (the worktree
 removed: the transcript's ``cwd``). Without a process table (no ``/proc``) nothing is swept: who holds a folder
 cannot be told. Never a symbolic link followed, never a folder outside the three roots.
 
-``brain tidy`` lists the three kinds and ``--apply`` removes them; ``brain close --write`` sweeps the PR's own (its
-removed worktree's session folders and its lot's copy) with no idle rule. No scheduled pass runs it: that is the
+``brain tidy`` lists the three kinds and ``--apply`` removes them; ``brain close --write`` sweeps the PR's own: the
+session folders of the worktrees it removed with no idle rule, and its lot's copy only once no worktree of the PR's
+head stays and by the idle rule (the lot may still work in another repo's worktree). No scheduled pass runs it: that is the
 owner's to decide. :func:`warnings` is brain doctor's line on a temp filesystem filling up or a full swap.
 """
 
@@ -45,6 +47,7 @@ PYTEST_RUN = re.compile(r"^pytest-[0-9]+$")   # pytest's numbered run folder; ne
 SHARED_TEMPS = ("/tmp", "/var/tmp")           # the system's shared temp folders (a RAM tmpfs on some machines)
 PYTEST_LOT = "pytest"                         # the lot copy pytest's temp root goes to instead of a shared one
 PYTEST_TEMPS: tuple[str, ...] | None = None   # where pytest-of-<user> is looked for; None: the system's
+SESSION_ENV = (b"CLAUDE_CODE_SESSION_ID", b"CLAUDE_SESSION_ID")   # brain.sessions.SESSION_ENV: the transcript's id
 
 
 def slug(path) -> str:
@@ -150,6 +153,7 @@ class Holds:
     readable: bool = False                            # a process table was read
     paths: list[tuple[str, int]] = field(default_factory=list)   # (a folder or file a process uses, its pid)
     args: list[tuple[str, int]] = field(default_factory=list)    # (a process's command line, its pid)
+    sessions: list[tuple[str, int]] = field(default_factory=list)   # (the session id its environment names, its pid)
 
     def holder(self, folder) -> int:
         """The pid of a process holding ``folder``, 0 when none."""
@@ -159,6 +163,10 @@ class Holds:
         for p, pid in self.paths:
             q = os.path.normcase(p)
             if any(q == f or q.startswith(f + os.sep) for f in forms):
+                return pid
+        if SESSION_ID.match(name):   # an open session, idle or not: a process of it names its id in its environment
+            pid = next((pid for sid, pid in self.sessions if sid == name), 0)
+            if pid:
                 return pid
         for text, pid in self.args:
             if pid == os.getpid():   # brain's own command line (a path given to it) holds nothing; its cwd, TMPDIR do
@@ -173,8 +181,10 @@ class Holds:
 
 
 def holds(proc: str = PROC) -> Holds:
-    """What this user's processes hold, read from ``/proc``: each one's command line, working folder, open files and
-    TMPDIR. Empty, ``readable`` False, where there is no such table (Windows, macOS)."""
+    """What this user's processes hold, read from ``/proc``: each one's command line, working folder, open files,
+    TMPDIR and the session id its environment names (SESSION_ENV: Claude Code gives it to the processes it starts, its
+    MCP servers among them, which live as long as the session, idle or not). Empty, ``readable`` False, where there
+    is no such table (Windows, macOS)."""
     h = Holds()
     try:
         pids = [e for e in os.listdir(proc) if e.isdigit()]
@@ -196,8 +206,11 @@ def holds(proc: str = PROC) -> Holds:
         try:
             with open(os.path.join(base, "environ"), "rb") as f:
                 for kv in f.read().split(b"\0"):
-                    if kv.startswith(b"TMPDIR="):
-                        h.paths.append((kv[7:].decode("utf-8", "replace"), pid))
+                    key, _, value = kv.partition(b"=")
+                    if key == b"TMPDIR":
+                        h.paths.append((value.decode("utf-8", "replace"), pid))
+                    elif key in SESSION_ENV and value:
+                        h.sessions.append((value.decode("utf-8", "replace").strip().lower(), pid))
         except OSError:
             pass
     return h

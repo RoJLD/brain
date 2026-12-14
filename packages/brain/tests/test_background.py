@@ -93,6 +93,17 @@ def test_secrets_are_dropped_from_the_recorded_command(brain_home, tmp_path):
     assert key not in (brain_home / "sessions" / "s-9.background.jsonl").read_text(encoding="utf-8")
 
 
+def test_a_secret_across_the_cut_is_scanned_before_the_command_is_cut(brain_home, tmp_path):
+    key = "sk-ant-" + "api03-" + "Xy7Qa9Lm2Pz4" * 3
+    out = tmp_path / "b8.output"
+    out.write_text("", encoding="utf-8")
+    pad = "echo " + "x" * (background.COMMAND_MAX - 42) + " && "
+    assert len(pad + "ANTHROPIC_API_KEY=") == background.COMMAND_MAX - 15   # the key starts 15 characters before the cut
+    line = background.started_line(_payload("s-8", out, "b8", f"{pad}ANTHROPIC_API_KEY={key} sleep 9"), "t")
+    assert len(line["command"]) <= background.COMMAND_MAX
+    assert "sk-ant-" not in line["command"] and "Xy7Q" not in line["command"]
+
+
 def test_an_id_that_is_a_path_is_refused(brain_home):
     assert background.file_for("../x") is None and background.file_for("a/b") is None
     assert background.read("../../etc/passwd") == []

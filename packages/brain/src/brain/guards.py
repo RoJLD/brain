@@ -3481,12 +3481,16 @@ def _grep_paths(args: list[str], always: bool = False) -> tuple[list[str], bool]
     return (_pattern_paths(pos, opts), False) if recursive else None
 
 
-def _rg_paths(args: list[str], values: str = "efgtTmABCjMEdrG") -> tuple[list[str], bool]:
+RG_GIVEN = ("-e", "-f", "--regexp", "--file", "--files")   # rg's options that give the pattern (or need none)
+
+
+def _rg_paths(args: list[str], values: str = "efgtTmABCjMEdrG", given=RG_GIVEN) -> tuple[list[str], bool]:
     """rg's folders; ag and ack read the same way with their own options that take a value (their -r is recursion,
-    no value; their -g takes the file pattern)."""
+    no value) and give the pattern: their -g takes the file pattern, the search's own, where rg's -g is a glob that
+    filters the files (rg -g '*.py' foo /: foo is the pattern, / the folder)."""
     pos, opts = _getopt(args, values, RG_LONGS)
     bounded = any(o in ("--max-depth", "--depth", "-d") and _depth_ok(v) for o, v in opts)
-    return _pattern_paths(pos, opts, ("-e", "-f", "--regexp", "--file", "--files", "-g")), bounded
+    return _pattern_paths(pos, opts, given), bounded
 
 
 AG_VALUES = "ABCGgmp"     # ag's short options that take a value
@@ -3515,10 +3519,16 @@ GCI_VALUES = ("path", "literalpath", "lp", "filter", "include", "exclude", "dept
               "stream", "codesigningcert")
 
 
+SWITCH_OFF = ("$false", "0", "$null")   # a PowerShell switch given one of these values is off: -Recurse:$false
+
+
 def _recurse(word: str) -> bool:
-    """-Recurse or one of its abbreviations (-r, -re, -rec...)."""
-    low = word.lower()
-    return len(low) >= 2 and low.startswith("-") and "-recurse".startswith(low)
+    """-Recurse or one of its abbreviations (-r, -re, -rec...), bare or given a value that is not off (-Recurse:$true,
+    -Recurse:$x: a value only the shell could tell reads as on)."""
+    name, colon, value = word.lower().partition(":")
+    if not (len(name) >= 2 and name.startswith("-") and "-recurse".startswith(name)):
+        return False
+    return not colon or value.strip("\"'") not in SWITCH_OFF
 
 
 def _gci_param(word: str) -> tuple[str | None, str | None]:
@@ -3564,8 +3574,8 @@ def _where_paths(args: list[str]) -> tuple[list[str], bool] | None:
 # PowerShell's find is Windows' find.exe (find /v /c "" f searches a file's text, no folder).
 SEARCH_READERS = {**{(p, "bash"): _find_paths for p in FIND_PROGS}, **{(p, "*"): _grep_paths for p in GREP_PROGS},
                   ("rgrep", "*"): lambda a: _grep_paths(a, always=True),
-                  ("rg", "*"): _rg_paths, ("ag", "*"): lambda a: _rg_paths(a, AG_VALUES),
-                  **{(p, "*"): lambda a: _rg_paths(a, ACK_VALUES) for p in ("ack", "ack-grep")},
+                  ("rg", "*"): _rg_paths, ("ag", "*"): lambda a: _rg_paths(a, AG_VALUES, (*RG_GIVEN, "-g")),
+                  **{(p, "*"): lambda a: _rg_paths(a, ACK_VALUES, (*RG_GIVEN, "-g")) for p in ("ack", "ack-grep")},
                   **{(p, "*"): _fd_paths for p in FD_PROGS},
                   ("tree", "bash"): _tree_paths, ("tree", "ps"): _tree_com_paths, ("ls", "bash"): _ls_paths,
                   **{(p, "ps"): _gci_paths for p in GCI_PROGS}, ("where", "*"): _where_paths}
