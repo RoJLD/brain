@@ -122,13 +122,15 @@ def first_seen(store: Path) -> tuple[dict[str, str], str]:
 
 def _checkout(store: Path) -> tuple[str, str, str, str] | str:
     """(the checkout's folder, its head, the store's folder in it, the cache's key: git's common dir and that folder),
-    or why git cannot say."""
-    top = _git(store, "rev-parse", "--show-toplevel")
-    head = _git(store, "rev-parse", "HEAD")
-    common = _git(store, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if top is None or head is None or common is None:
+    or why git cannot say. One ``git rev-parse`` asks the four (a git run is ~0.1 s on Windows): it fails when one of
+    them does, as the git that knows ``--path-format`` knows ``--is-shallow-repository``."""
+    out = _git(store, "rev-parse", "--show-toplevel", "HEAD", "--path-format=absolute", "--git-common-dir",
+               "--is-shallow-repository")
+    lines = out.split("\n") if out is not None else []
+    if len(lines) < 4:
         return "the store is not in a git checkout git can read"
-    if (_git(store, "rev-parse", "--is-shallow-repository") or "").strip() == "true":
+    top, head, common, shallow = lines[:4]
+    if shallow.strip() == "true":
         return "the store's checkout is a shallow clone (its oldest commit is a graft): no first commit to date by"
     try:
         rel = Path(store).resolve().relative_to(Path(top.strip()).resolve()).as_posix()

@@ -127,7 +127,11 @@ YAML cache, behind the same class gate):
   a folder declared looser brings the ceiling back to private. A sealed, resident, secret, tenant or unknown class
   never goes there, nor anything when the classes cannot be read (fail closed): the result stays in the process and
   the snapshot it may have left is removed. The YAML cache keeps its ceiling, private: a confidential file's parse
-  never goes to `cache/yaml`, only the built result to `cache/index`. When the DDRs' snapshot is refused, `brain
+  never goes to `cache/yaml`, only the built result to `cache/index`. Every source file is classed when a snapshot
+  is written; the snapshot keeps the gate's fingerprint (a digest of the declared classes, the machine paths, the
+  floors, the ceiling and each source folder resolved with its repo), and a read of the same files under the same
+  fingerprint takes that verdict instead of classing each file again; any change of the classes classes them anew,
+  and a refusal removes the snapshot. When the DDRs' snapshot is refused, `brain
   item show` reads their bytes and parses only the ones that hold the item's id (`brain.records.ddrs_holding`: a
   DDR names an id only where its file holds it). A `foreign` snapshot reads every registered store: one store
   floored past confidential keeps it in memory.
