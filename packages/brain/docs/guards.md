@@ -920,16 +920,17 @@ in a Bash, PowerShell or Terminal panel call, through wrappers (`timeout`, `nohu
 - `find`, `bfs`, `fd` (and `fdfind`, `--search-path`, `--base-directory`) whose start is a root;
 - `grep -r`, `-R`, `--recursive`, `-d recurse` (and `egrep`, `fgrep`, `rgrep`), `rg`, `ag`, `ack` whose path is a
   root, or that name none and run in one (`cd / && grep -r x`); the first word is the pattern unless `-e` or `-f`
-  gives it (`grep -r / src` searches `src` for a slash);
+  gives it (`grep -r / src` searches `src` for a slash; ag's and ack's `-g` give it too, rg's `-g` is a glob that
+  filters the files: `rg -g '*.py' / src` searches `src` for a slash);
 - `ls -R` and `tree`, and PowerShell's `Get-ChildItem` (`gci`, `dir`, `ls`) with `-Recurse` or an abbreviation
-  (`-r`, `-re`, `-rec`; `-Path:C:\` too), Windows' `tree.com` (`tree C:\ /f`), and cmd's `where /r`. In PowerShell
+  (`-r`, `-re`, `-rec`; `-Recurse:$true` or a variable too, `-Recurse:$false` and `:0` not; `-Path:C:\` too), Windows' `tree.com` (`tree C:\ /f`), and cmd's `where /r`. In PowerShell
   `find` is Windows' `find.exe`, which searches a file's text: never refused.
 
-A root is `/`, `/*`, a drive (`C:\`, `D:/`), Git Bash's `/c` and WSL's `/mnt/c`, bare or quoted, or `.`, a variable
+A root is `/`, `/*`, a drive (`C:\`, `D:/`), PowerShell's `\` and `\*` (the current drive's), Git Bash's `/c` and WSL's `/mnt/c`, bare or quoted, or `.`, a variable
 and any path that resolves to one (`/.`, `//`, `/usr/..`, `R=/; grep -r x $R`). A depth bound of 3 or less lets the call through (`find / -maxdepth 2`, `rg --max-depth 2`, `fd -d
 2`, `tree -L 2`, `Get-ChildItem -Depth 2`). The refusal names a bounded path: the call's folder, else the home
 folder. `guard.sh` starts Python for a search program whose command names a root (after a space, a quote, `=` or
-`:`, so `R=/` too; `/.` and `//` as well), holds a `..` path part, or whose call runs in one (the payload's `cwd`); `find` is one of its writers
+`:`, so `R=/` too; `/.`, `//` and PowerShell's `\` as well), holds a `..` path part (`../`, `..\`), or whose call runs in one (the payload's `cwd`); `find` is one of its writers
 already. Override, the owner's: `BRAIN_GUARD_ALLOW=search`.
 
 The commands a session runs in the background are recorded and stopped when it ends (brain.background; the owner
