@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import graph, schema
@@ -55,6 +55,9 @@ LIMITS = ("usd", "tokens", "minutes", "trials")
 MISSED = 2   # LC-9: a macro loop alerts once it missed two periods
 PERIOD_RE = re.compile(r"^([1-9][0-9]*)(m|h|d|w)$")
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
+# a last_run as the schema accepts it: a day, then an optional time, seconds, fraction and offset
+WHEN_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?"
+                     r"(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
 
 
 @dataclass
@@ -79,15 +82,23 @@ def period_seconds(text) -> int | None:
 
 
 def last_run(text) -> datetime | None:
-    """The time of a ``last_run`` (a day: its start, UTC; a time without an offset: UTC); None when unreadable."""
+    """The time of a ``last_run`` (a day: its start, UTC; a time without an offset: UTC); None when it is not a real
+    day or time. Parsed here, every form the schema accepts (an offset with or without its colon, a fraction of any
+    length), alike on every Python the engine supports: 3.10's ``datetime.fromisoformat`` refuses some of them."""
     raw = text.isoformat() if isinstance(text, (date, datetime)) else str(text or "").strip()
-    if not raw:
+    m = WHEN_RE.fullmatch(raw)
+    if not m:
         return None
+    y, mo, d, h, mi, s, frac, off = m.groups()
     try:
-        when = datetime.fromisoformat(raw.replace("Z", "+00:00").replace(" ", "T", 1))
-    except ValueError:
+        tz = timezone.utc
+        if off and off != "Z":
+            sign = 1 if off[0] == "+" else -1
+            tz = timezone(sign * timedelta(hours=int(off[1:3]), minutes=int(off[-2:])))
+        return datetime(int(y), int(mo), int(d), int(h or 0), int(mi or 0), int(s or 0),
+                        int((frac or "0")[:6].ljust(6, "0")), tzinfo=tz)
+    except ValueError:   # 2026-02-30, 25:00, an offset of a day or more
         return None
-    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def _label(loop: dict, i: int) -> str:
@@ -108,6 +119,9 @@ def problems(loop: dict, i: int = 0) -> list[str]:
                    "(docs/loops.md)")
     if not loop.get("trigger") and not loop.get("period"):
         out.append(f"{who}: neither a trigger nor a period: say what starts it")
+    if isinstance(loop.get("last_run"), str) and WHEN_RE.fullmatch(loop["last_run"]) and \
+            last_run(loop["last_run"]) is None:   # the schema's form, but no such day or time: the alert would go blind
+        out.append(f"{who}: last_run {loop['last_run']!r} is not a real day or time")
     if loop.get("may") == "gesture":
         for key, what in (("gesture", "the gesture it applies"), ("decided_by", "the ADR that decided it")):
             if not loop.get(key):

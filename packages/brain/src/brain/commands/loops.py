@@ -35,7 +35,7 @@ def register(sub, ctx) -> None:
 
 
 def run(args, root: Path) -> int:
-    from .. import loops, skew
+    from .. import loops
     here = _project(args, root)
     rep = loops.read(root)
     late = loops.missed(rep.loops)
@@ -48,16 +48,27 @@ def run(args, root: Path) -> int:
             [f"warning: {r['message']}" for r in late]:
         print(line)
     if args.write:
-        if skew.refuse_view(root, "loops --write", args.force, f"the committed {loops.VIEW}"):
-            return 1
-        written = loops.write_view(root, here.shares_root_with or here.name)
-        print(f"view: {loops.VIEW} {'written' if written else 'unchanged'}")
-    elif args.check:
+        return _write(args, root, here.shares_root_with or here.name) or (1 if rep.errors else 0)
+    if args.check:
         print(f"{loops.FILE}: {len(rep.loops)} loop(s), {len(rep.errors)} error(s), {len(rep.warnings)} warning(s), "
               f"{len(late)} macro loop(s) past {loops.MISSED} periods")
     else:
         print("\n".join(_line(loops, lp) for lp in sorted(rep.loops, key=lambda x: _rank(loops, x))))
     return 1 if rep.errors else 0
+
+
+def _write(args, root: Path, name: str) -> int:
+    """--write: notes/loops_graph.md, unless the file is a newer brain's (its view is left as that brain wrote it, as
+    brain sync and brain check leave it) or the engine is not the pin under views.strict; 1 when refused."""
+    from .. import loops, skew
+    if not loops.owned(root):
+        print(f"brain loops --write: {loops.FILE} is written by a newer brain: {loops.VIEW} is left as it wrote it "
+              "(brain update)")
+        return 1
+    if skew.refuse_view(root, "loops --write", args.force, f"the committed {loops.VIEW}"):
+        return 1
+    print(f"view: {loops.VIEW} {'written' if loops.write_view(root, name) else 'unchanged'}")
+    return 0
 
 
 def _json(args, loops, rep, late: list[dict]) -> int:

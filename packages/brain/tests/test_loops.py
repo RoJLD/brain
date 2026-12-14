@@ -280,3 +280,34 @@ def test_a_newer_file_keeps_its_view_untouched_by_sync_and_check(tmp_path):
 def test_a_top_level_error_reads_plainly_and_fractional_seconds_pass():
     assert loops.judge({"loops": []}).errors == ["loops.yaml: missing 'v'"]
     assert loops.judge(_doc(_loop(last_run="2026-11-01T10:00:00.5Z"))).errors == []
+
+
+# --- review-pr round 1 ---
+
+def test_brain_loops_write_leaves_a_newer_files_view_alone(tmp_path, capsys):
+    (tmp_path / "loops.yaml").write_text(GOOD.replace("v: 1", "v: 2"), encoding="utf-8")
+    (tmp_path / "notes").mkdir()
+    (tmp_path / loops.VIEW).write_text("a newer brain's view\n", encoding="utf-8")
+    assert cli.main(["--root", str(tmp_path), "loops", "--write"]) == 1
+    assert "written by a newer brain" in capsys.readouterr().out
+    assert (tmp_path / loops.VIEW).read_text(encoding="utf-8") == "a newer brain's view\n"
+
+
+@pytest.mark.parametrize("text", ["2026-02-30", "2026-13-01", "2026-11-01T25:00", "2026-11-01T10:00+2400"])
+def test_a_last_run_in_the_schemas_form_but_no_real_time_is_an_error(text):
+    errors = loops.judge(_doc(_loop(scale="macro", period="1w", last_run=text))).errors
+    assert errors == [f"loops.yaml: loop l: last_run '{text}' is not a real day or time"]
+
+
+@pytest.mark.parametrize("text, when", [
+    ("2026-11-01", datetime(2026, 11, 1, tzinfo=timezone.utc)),
+    ("2026-11-01 10:00", datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
+    ("2026-11-01T10:00:00Z", datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
+    ("2026-11-01T11:00+0100", datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
+    ("2026-11-01T11:00:00+01:00", datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
+    ("2026-11-01T10:00:00.5Z", datetime(2026, 11, 1, 10, 0, 0, 500000, tzinfo=timezone.utc)),
+    ("2026-11-01T10:00:00.1234567-00:00", datetime(2026, 11, 1, 10, 0, 0, 123456, tzinfo=timezone.utc)),
+])
+def test_every_form_the_schema_accepts_parses_alike_on_every_python(text, when):
+    assert loops.last_run(text) == when   # parsed by the engine, not by the running Python's fromisoformat
+    assert loops.judge(_doc(_loop(last_run=text))).errors == []

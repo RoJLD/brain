@@ -40,8 +40,10 @@ gesture the owner decided in advance, which `gesture` names and the ADR `decided
 
 - `brain check` (and `brain loops --check`) refuses, exit 1: a loop without a stop condition, without a budget (one
   limit at least), without a trigger or a period, a `gesture` loop without `gesture` and `decided_by`, an id used
-  twice, a value the schema refuses. An unknown key is kept and noted in read mode, an error in strict mode (CI). A
-  file of a higher `v` is left unread with a warning (`brain update`).
+  twice, a value the schema refuses, a `last_run` in the schema's form that is no real day or time (`2026-02-30`). An
+  unknown key is kept and noted in read mode, an error in strict mode (CI). A file of a higher `v` is left unread with
+  a warning (`brain update`), and its view is left as that brain wrote it: `brain sync` and `brain check` skip it,
+  `brain loops --write` refuses.
 - A macro loop whose `last_run` is two periods old or more is a warning in `brain check` and `brain loops`, and an
   alert of source `loop` in `brain alerts` (warn; `alerts: levels: {loop: ...}` changes it). A loop without a
   period or a readable `last_run` is not watched.
