@@ -523,7 +523,7 @@ def _layer_lines(la) -> list[str]:
     """``layers show``: one layer, said."""
     out = _layer_head(la)
     out += [f"  {t}: {why}" + (f" [{', '.join(la.status_by_type[t])}]" if t in la.status_by_type else "")
-            for t, why in la.node_types.items()]
+            + (f" (since v{la.since[t]})" if t in la.since else "") for t, why in la.node_types.items()]
     out += [f"  -{et}-> " + ("; ".join(f"{layers.flow(p['from'])} -> {layers.flow(p['to'])}" for p in pairs)
                              or "not checked") for et, pairs in la.edges.items()]
     out += [f"  {et} props: {layers.flow(rules)}" for et, rules in la.edge_props.items()]
