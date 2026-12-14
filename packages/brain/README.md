@@ -735,6 +735,12 @@ forecast` draws each one, and reads the owner's pending blocking DDRs and pendin
 they name; `brain check` warns on a trigger that names a duration with no gate, on an `after_external` that does not
 resolve and on a `due` date without its `due_source`; `brain queue` ends with what each gate holds.
 
+The brain's loops are data too, `loops.yaml` at its root ([`docs/loops.md`](docs/loops.md)): each loop's scale
+(micro, meso, macro, era, stage), trigger or period, owner, budget, stop condition, what it may do (propose, or a
+gesture an ADR decided in advance) and last run, with the measured-loop fields for one that optimises. The loops stay
+code; `brain loops` lists them, `brain check` refuses one without a stop condition or a budget, `brain sync` renders
+`notes/loops_graph.md`, and a macro loop two periods past its last run raises an alert (source `loop`).
+
 `brain forecast --critical [<milestone>]` prints the critical chains its futures found: for each group (the backlog,
 each milestone, era and wave), the chain of items whose ends set its finish in the most futures, each item with its
 criticality index (the share of futures in which it lies on that chain, Van Slyke 1963), whether the chain is
@@ -973,6 +979,9 @@ brain item show ID [--history] [--json]        # its organ (its module, by hand 
 brain items [--status S]... [--all] [--priority P]... [--wave X.Y.Z|ID] [--milestone M]... [--prop K[=TEXT]]...
             [--text WORDS] [--type T]... [--repo R] [--limit N] [--json]
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
+brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
+                                               # what it may do, its last run, the macro loops two periods late;
+                                               # --check the rules, --write notes/loops_graph.md (docs/loops.md)
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
 <!-- /fragments -->
