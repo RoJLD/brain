@@ -105,8 +105,8 @@ needs_python() {
   local searchers="$before"'(grep|egrep|fgrep|ggrep|rgrep|rg|ag|ack|ack-grep|fd|fdfind|bfs|gfind|tree|ls|get-childitem|gci|childitem|dir|where)([^A-Za-z0-9_-]|$)'
   # (a root's word: separators, then dot parts and separators in any number, then an optional *: /, //, /./, \.\, \.\*)
   local sep='(/|\\\\)' dots='(\.+(/|\\\\)*)*\*?'
-  local rootword='(^|[^[:alnum:]_.~$-]|\\")('"$sep"'+'"$dots"'|/(mnt/|cygdrive/)?[a-z]'"$sep"'*'"$dots"'|[a-z]:'"$sep"'*'"$dots"')(\\"|'"'"'|[[:space:]]|\\[nrt]|[;&|)]|$)'
-  local rootish='(^|[/[:space:]'"'"'=:]|\\"|\\\\)\.\.(/|\\\\|\\"|'"'"'|[[:space:]]|[;&|)]|$)'
+  local rootword='(^|[^[:alnum:]_.~$-]|\\")('"$sep"'+'"$dots"'|/(mnt/|cygdrive/)?[a-z]'"$sep"'*'"$dots"'|[a-z]:'"$sep"'*'"$dots"')(\\"|'"'"'|[[:space:]]|\\[nrt]|[;&|)<>{]|$)'
+  local rootish='(^|[/[:space:]'"'"'=:]|\\"|\\\\)\.\.(/|\\\\|\\"|'"'"'|[[:space:]]|[;&|)<>{]|$)'
   local rootcwd='"cwd"[[:space:]]*:[[:space:]]*"(/|[a-z]:(\\\\|/)*|/[a-z]/?)"'
   [[ $found = 1 && $rest =~ $searchers && ( $rest =~ $rootword || $rest =~ $rootish || $2 =~ $rootcwd ) ]] && found=0
   shopt -u nocasematch

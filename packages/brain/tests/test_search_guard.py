@@ -122,7 +122,8 @@ PS_BACKSLASH = ["Get-ChildItem \\ -Recurse -Filter foo.exe", "gci -Path \\ -Recu
 
 
 def test_the_prefilter_starts_python_for_dotted_roots_in_bash():
-    shapes = ["grep -r x /./", "ls -R /./", "rg x /./.", "find /c/./ -name x"]
+    shapes = ["grep -r x /./", "ls -R /./", "rg x /./.", "find /c/./ -name x",
+              "rg x />/dev/null", "rg x /./</dev/null", "rg x /./{,}", "grep -r x ..>/dev/null"]   # round 2's
     assert all(_needs_python(shapes)), [c for c, s in zip(shapes, _needs_python(shapes), strict=True) if not s]
     assert _needs_python(["grep -r x ./src", "rg x /.config/x"]) == [False, False]
 
