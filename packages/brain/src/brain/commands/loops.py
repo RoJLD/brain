@@ -9,8 +9,8 @@ from pathlib import Path
 
 from ._common import _project
 
-ORDER = 548   # its place in brain --help's list of commands (brain.commands): after leftovers
-USAGE_ORDER = 548   # its usage lines' place in brain --help's epilog
+ORDER = 549   # its place in brain --help's list of commands (brain.commands): after modes (548)
+USAGE_ORDER = 549   # its usage lines' place in brain --help's epilog, after modes'
 USAGE = """\
   brain loops [--check | --write] [--json] [--force]   the brain's loops as data (the root's loops.yaml,
                         docs/loops.md): each loop's scale (micro, meso, macro, era, stage), trigger or period, owner,
