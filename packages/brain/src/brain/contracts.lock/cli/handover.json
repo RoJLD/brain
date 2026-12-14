@@ -6,6 +6,13 @@
   "--project",
   "--successor"
  ],
+ "handover draft": [
+  "--chain",
+  "--id",
+  "--json",
+  "--project",
+  "--updates"
+ ],
  "handover root": [
   "--clear",
   "--project",

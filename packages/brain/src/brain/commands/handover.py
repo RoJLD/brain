@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import sys
 
-from .. import succession
+from .. import handoverdraft, sessions, succession
 
 ORDER = 545   # its place in brain --help's list of commands (brain.commands): after sessions
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
@@ -17,6 +17,12 @@ USAGE = """\
                  <date> UTC), then the successor's name and the body (FILE, - for stdin); with --successor, the
                  successor's brief beside it (<note>.brief.txt), its first line carrying ultracode (on at every
                  hand-over), to start the successor with
+  brain handover draft [--id ID] [--chain FILE] [--updates N] [--json]   the hand-over note drafted, to complete
+                 and pass to brain handover write --from FILE: the run mode's threshold (else the owner's 60 %
+                 mandate), the context now, the chain log and its last UPDATE lines, the live and stalled children
+                 with both ids, their PRs and what waits on the owner (the session tree: the app's files, else the
+                 ledger and the briefs), then TODO sections; the successor is proposed as a card (an unattended start
+                 is the app's limit)
   brain handover wait --successor ID [--id ID] [--timeout S] [--json]   wait, bounded (default 120 s, at most 600),
                  for the successor's first turn before Remote Control on for it; exit 0 once it is live, 1 when the
                  bound passed with it still starting or when it is no successor of this session (archived, another's,
@@ -27,7 +33,8 @@ USAGE = """\
                  blocking, which it detaches before its archive: only it can); and its predecessor, which the
                  incoming coordinator archives first, once none of the predecessor's children blocks; exit 1 when this
                  session may not hand over (with --successor: or Remote Control on for it would be refused; a
-                 blocking child changes no exit code), 2 when the app's files cannot be read
+                 blocking child changes no exit code), 2 when the app's files cannot be read (where they are on another
+                 machine, its children and its predecessor's are still listed, from the ledger and the briefs)
   brain handover root [ID] [--reason TEXT] [--clear]   {owner}'s, in their own terminal: mark the session they started
                  as a coordinators' chain root (it hands over without a name; the coordinators it starts pass the
                  parent condition), until --clear; no ID: the marked roots
@@ -63,7 +70,17 @@ def _wait(args) -> int:
     return 0 if r["ok"] else 1
 
 
+def _draft(args) -> int:
+    d = handoverdraft.draft(args.id, chain=args.chain, n=args.updates)
+    print(json.dumps(d, indent=1, sort_keys=True) if args.json else handoverdraft.render(d), end="\n" * args.json)
+    return 0
+
+
 def _check(args) -> int:
+    if sessions.app_index() is None:   # the app runs on another machine: its children from the ledger and the briefs
+        r = handoverdraft.remote_check(args.id)
+        print(json.dumps(r, indent=1, sort_keys=True) if args.json else "\n".join(handoverdraft.remote_lines(r)))
+        return 2
     r = succession.check(args.id, successor=args.successor or "")
     print(json.dumps(r, indent=1, sort_keys=True) if args.json else "\n".join(succession.lines(r)))
     return 0 if r["ok"] and (r["on"] or not args.successor) else 1
@@ -90,19 +107,28 @@ def _root(args) -> int:
 def early(args) -> int:
     """Exit 2 on a refusal or what cannot be read: the app's files, an id, the owner's mark from a session."""
     try:
-        return {"write": _write, "check": _check, "wait": _wait, "root": _root}[args.ho_cmd](args)
+        return {"write": _write, "draft": _draft, "check": _check, "wait": _wait, "root": _root}[args.ho_cmd](args)
     except (succession.SuccessionError, OSError) as exc:
         print(f"brain handover {args.ho_cmd}: {exc}", file=sys.stderr)
         return 2
 
 
 def register(sub, ctx) -> None:
-    sp = sub.add_parser("handover", help="the coordinators' hand-over: the note, the guard's conditions, the chain "
+    sp = sub.add_parser("handover", help="the coordinators' hand-over: the note and its draft, the guard's "
+                                         "conditions, the chain "
                                          "root (brain.succession)").add_subparsers(dest="ho_cmd", required=True)
     w = sp.add_parser("write", help="write this coordinator's hand-over note, its own app id first")
     w.add_argument("--from", dest="from_", metavar="FILE", help="the note's body (- for stdin)")
     w.add_argument("--successor", metavar="NAME", help="the successor's name, e.g. coordinator-034")
     w.add_argument("--id", metavar="ID", help="the session's app id (default CLAUDE_CODE_HOST_SESSION_ID)")
+    d = sp.add_parser("draft", help="the hand-over note drafted from the chain log, the children, the PRs and the "
+                                    "waits, to complete")
+    d.add_argument("--id", metavar="ID", help="the session's app id (default CLAUDE_CODE_HOST_SESSION_ID)")
+    d.add_argument("--chain", metavar="FILE", help="the chain log (default: of the notes this session and its "
+                   "ancestors wrote, the last written with UPDATE lines)")
+    d.add_argument("--updates", type=int, default=handoverdraft.UPDATES, metavar="N",
+                   help=f"the chain log's last N UPDATE lines (default {handoverdraft.UPDATES})")
+    d.add_argument("--json", action="store_true", help="stable keys")
     c = sp.add_parser("check", help="the guard's hand-over conditions for this session, and its predecessor")
     c.add_argument("--id", metavar="ID", help="the session's app id (default CLAUDE_CODE_HOST_SESSION_ID)")
     c.add_argument("--successor", metavar="ID", help="the successor to check (default the first one found)")

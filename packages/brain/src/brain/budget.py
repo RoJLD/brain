@@ -37,6 +37,12 @@ detached to the top level (``lineageDetached``) is no longer its child.
         live children with both ids, their items and their state now (their transcript's tail);
   90 %  drain only; compact only once no child is alive.
 
+  the hand-over threshold  a coordinator's (wi-brain-coordinator-auto-handover): the run mode's ``handover_at`` when
+        config.json sets one, else the owner's 60 % mandate (brain.handoverdraft.threshold), read once per master and
+        kept as ``handover_pct``: said once, its own step (or with the step it meets): ``brain handover draft``
+        drafts the note, ``brain handover write --successor`` its brief, and the successor is proposed as a card (the
+        app starts a session only in a turn the owner typed).
+
 Each step also gives the cost of one wake after the prompt cache expired (the context rewritten at the model's
 cache-write price), the reason to hand over before a long wait rather than after. The master's state
 (``master``: pct, step, live children) stays in this file for the cockpit's row and brain alerts; the governor reads
@@ -292,7 +298,11 @@ def is_master(state: dict) -> bool:
 
 
 def steps_of(state: dict, what: str) -> tuple[int, ...]:
-    return MASTER_STEPS if what == "context" and is_master(state) else STEPS
+    """The context steps of a master (its hand-over threshold among them), else :data:`STEPS`."""
+    if what != "context" or not is_master(state):
+        return STEPS
+    at = state.get("handover_pct")
+    return tuple(sorted({*MASTER_STEPS, at})) if isinstance(at, int) and 0 < at < 100 else MASTER_STEPS
 
 
 def children(state: dict) -> list[dict]:
@@ -393,14 +403,28 @@ def notices(state: dict) -> list[str]:
             continue
         given += due
         if what == "context" and is_master(state):
-            out.append(master_text(max(due), m, state))
+            out.append(master_text(max(due), m, state, handover=state.get("handover_pct") in due))
         else:
             out.append(text(what, max(due), m, state))
     return out
 
 
-def master_text(step: int, m: dict, state: dict) -> str:
-    """The master's notice at ``step`` (ST-3, ST-4): what to do, its live children, the room left, a wake's cost."""
+def handover_text(state: dict) -> str:
+    """The coordinator's hand-over notice, said once at its threshold (wi-brain-coordinator-auto-handover)."""
+    src = state.get("handover_src") or "the owner's 60 % mandate"
+    return (f"Hand-over threshold ({state.get('handover_pct')} % of the context, run mode "
+            f"{state.get('handover_mode') or 'auto'}: {src}): hand over now. `brain handover draft > FILE` drafts "
+            "the "
+            "note from the chain log, the live children, their PRs and what waits on the owner; complete its TODO "
+            "sections, then `brain handover write --from FILE --successor NAME` (the note and the successor's brief "
+            "beside it), and propose the successor as a card (start_session, initiation own_initiative, the brief as "
+            "its prompt): the app starts a session only in a turn the owner typed, so the owner starts it from the "
+            "card (wi-brain-unattended-successor-start). Then the coordinator-handover procedure.")
+
+
+def master_text(step: int, m: dict, state: dict, handover: bool = False) -> str:
+    """The master's notice at ``step`` (ST-3, ST-4): what to do, its live children, the room left, a wake's cost;
+    ``handover``: its hand-over threshold is among the steps due (:func:`handover_text` leads)."""
     kids = state.get("_children") or []
     live = [k for k in kids if k["live"]]
     whose = "its brief's context budget" if m.get("brief") else "its budget (the model's window, usage.master_budget)"
@@ -409,7 +433,9 @@ def master_text(step: int, m: dict, state: dict) -> str:
     wake = wake_cost(state)
     tail = (f" One wake after the prompt cache expired costs about {usage.usd(wake)} (the context written again): "
             "hand over before a long wait, not after." if wake else "")
-    if step == 70:
+    if step not in MASTER_STEPS:   # the hand-over threshold alone
+        act = "The live children:\n" + ("\n".join(handover_draft(kids)) or "- no live child") + "\n"
+    elif step == 70:
         k, measured = per_child(state)
         room = max(0, int((0.8 * m["budget"] - m["used"]) / k))
         act = (f"Room before 80 %: about {room} more child(ren) at {ktok(k)} each "
@@ -427,7 +453,8 @@ def master_text(step: int, m: dict, state: dict) -> str:
     else:
         act = ("Past the budget: drain what is live and hand over; a fresh master resumes from the hand-over note. "
                "Last notice for this budget.")
-    return f"{head} {act}{tail} You decide; nothing stops or blocks the session (ST-4)."
+    lead = handover_text(state) + " " if handover else ""
+    return f"{head} {lead}{act}{tail} You decide; nothing stops or blocks the session (ST-4)."
 
 
 def text(what: str, step: int, m: dict, state: dict) -> str:
@@ -500,6 +527,10 @@ def _watch_master(state: dict, data: dict, legacy: bool) -> None:
     state["_children"] = children(state)
     if is_master(state) and not state.get("budget") and not state.get("master_budget"):
         state["master_budget"] = sessions.master_budget(str(data.get("cwd") or "."))
+    if is_master(state) and "handover_pct" not in state:   # read once per master: config.json is not read per call
+        from . import handoverdraft
+        at, src, mode = handoverdraft.threshold()
+        state.update(handover_pct=int(round(at * 100)), handover_src=src, handover_mode=mode)
 
 
 def check(data: dict) -> str:

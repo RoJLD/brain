@@ -1,0 +1,150 @@
+"""wi-brain-coordinator-auto-handover (brain.handoverdraft, brain.budget): a coordinator's hand-over threshold (the run
+mode's handover_at once config.json sets one, else the owner's 60 % mandate), said once by the master's watch;
+``brain handover draft``, the note drafted from the chain log, the children, their PRs and what waits on the owner;
+``brain handover check`` on a host whose app runs on another machine, its children read from the ledger. Invented
+sessions only."""
+
+import json
+import os
+import time
+
+import pytest
+from test_sessions import CHILD, M_CLI, MASTER, _asst, _budget, _family, _prompt, _start, _transcript, app
+
+from brain import budget, cli, config, handoverdraft, runmodes, sessions
+
+app = app   # test_sessions' fixture: invented sessions in the desktop app's files
+
+ROOT = "local_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"     # an old root of the chain
+MID = "local_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"      # the chain re-rooted: its note is the live log
+PRED = "local_cccccccc-cccc-4ccc-8ccc-cccccccccccc"     # the predecessor
+ME = "local_dddddddd-dddd-4ddd-8ddd-dddddddddddd"       # the coordinator handing over
+LOT = "local_eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"      # a live lot, blocked on the owner
+DONE = "local_ffffffff-ffff-4fff-8fff-ffffffffffff"     # a lot ended (its SessionEnd in the ledger)
+
+
+def _tree():
+    """The chain on a host whose app runs elsewhere: the ledger's SessionStart events and one SessionEnd."""
+    starts = {f"s-{h[6:10]}": {"session": f"s-{h[6:10]}", "host_id": h, "started": "2026-12-14T10:00:00Z",
+                               **({"parent": p} if p else {})}
+              for h, p in ((ROOT, ""), (MID, ROOT), (PRED, MID), (ME, PRED), (LOT, ME), (DONE, ME))}
+    return sessions.Tree(None, starts, None, {"s-ffff": "2026-12-14T11:00:00Z"})
+
+
+def _note(home, name, host, body, age_h):
+    d = home / "handover"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / name
+    f.write_text(f"From {host} (x), 2026-12-14 10:00 UTC\n\n{body}", encoding="utf-8")
+    t = time.time() - age_h * 3600
+    os.utime(f, (t, t))
+    return f
+
+
+@pytest.fixture
+def chain(brain_home):
+    old = _note(brain_home, "coordinator-2026-12-08-root-aaaaaaaa.md", ROOT, "- UPDATE 2026-12-08 a: old\n", 100)
+    log = _note(brain_home, "coordinator-2026-12-10-root-bbbbbbbb.md", MID,
+                "".join(f"- UPDATE 2026-12-14 m: line {i}\n" for i in range(12)), 1)
+    pred = _note(brain_home, "coordinator-2026-12-12-c.md", PRED, "## Mandate\n- hand over at 60 %\n", 30)
+    sessions.write_report("s-eeee", {"v": 1, "session": "s-eeee", "turn": "idle", "blocked": True,
+                                     "waits_on": "the owner's word on the ADR", "items": ["wi-x"],
+                                     "prs": [{"repo": "RoJLD/brain", "number": 7}], "branch": "claude/x",
+                                     "head": "0123456789"})
+    return {"old": old, "log": log, "pred": pred, "tree": _tree()}
+
+
+# --- the threshold ---
+
+def test_the_threshold_is_the_owners_mandate_until_the_config_sets_one(tmp_path, brain_home):
+    assert handoverdraft.threshold(config.Config(None, tmp_path, {})) == (0.6, handoverdraft.THRESHOLD_SOURCE, "auto")
+    cfg = config.Config(None, tmp_path, {"run_modes": {"current": "objective", "objective": {"handover_at": 0.7}}})
+    assert handoverdraft.threshold(cfg) == (0.7, "run_modes.objective.handover_at", "objective")
+    night = config.Config(None, tmp_path, {"run_modes": {"current": "night"}, "night": {"restart_at": 0.5}})
+    assert handoverdraft.threshold(night) == (0.5, "night.restart_at", "night")
+    # the run modes' own default (80 %, the sub-session rule) is a lot's, not a coordinator's
+    assert runmodes.handover_at(config.Config(None, tmp_path, {})) == runmodes.HANDOVER_AT
+
+
+# --- the draft ---
+
+def test_the_chain_log_is_the_last_written_ancestor_note_with_updates(chain, brain_home):
+    notes = handoverdraft._first_ids(brain_home / "handover")
+    assert handoverdraft.chain_log(chain["tree"], ME, notes) == chain["log"]   # not the older root above it
+    assert handoverdraft.updates(chain["log"], 3) == [f"- UPDATE 2026-12-14 m: line {i}" for i in (9, 10, 11)]
+    chain["log"].unlink()
+    notes = handoverdraft._first_ids(brain_home / "handover")
+    assert handoverdraft.chain_log(chain["tree"], ME, notes) == chain["old"]
+    assert handoverdraft.chain_log(chain["tree"], ME, {}) is None
+
+
+def test_the_draft_names_the_live_children_their_prs_and_waits(chain, tmp_path):
+    d = handoverdraft.draft(ME, tree=chain["tree"], cfg=config.Config(None, tmp_path, {}), n=2)
+    assert d["chain_log"] == str(chain["log"]) and d["predecessor"] == PRED and d["predecessor_note"] == str(
+        chain["pred"])
+    live = [c["id"] for c in d["children"] if c["live"]]
+    assert live == [LOT] and len(d["children"]) == 2                     # the ended lot is not live
+    assert d["prs"] == ["RoJLD/brain#7"] and d["waits"] == [f"{LOT}: the owner's word on the ADR"]
+    text = handoverdraft.render(d)
+    assert "hand-over at 60 % of the context (the owner's 60 % mandate" in text
+    assert f"- -: app {LOT}, transcript s-eeee; unknown; items wi-x; PR RoJLD/brain#7; branch claude/x at 01234567" \
+        in text and DONE not in text
+    assert "- UPDATE 2026-12-14 m: line 11" in text and "line 9" not in text
+    assert text.count("TODO(coordinator)") == 3 and "wi-brain-unattended-successor-start" in text
+
+
+def test_brain_handover_draft_prints_it_and_its_json(chain, monkeypatch, capsys):
+    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True: chain["tree"])
+    assert cli.main(["handover", "draft", "--id", ME]) == 0
+    assert capsys.readouterr().out.startswith(f"# {ME} hands over (draft: brain handover draft)")
+    assert cli.main(["handover", "draft", "--id", ME, "--json", "--chain", str(chain["old"])]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d["chain_log"] == str(chain["old"]) and d["updates"] == ["- UPDATE 2026-12-08 a: old"]
+    assert cli.main(["handover", "draft", "--id", "local_00000000-0000-4000-8000-000000000000"]) == 2
+    assert "in no session file nor ledger" in capsys.readouterr().err
+
+
+# --- the check on a remote host ---
+
+def test_check_reads_the_children_from_the_ledger_where_the_app_runs_elsewhere(chain, monkeypatch, capsys):
+    monkeypatch.setattr(sessions, "app_index", lambda cached=True: None)
+    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True: chain["tree"])
+    assert cli.main(["handover", "check", "--id", ME]) == 2   # the guard's conditions cannot be read here
+    out = capsys.readouterr().out
+    assert "conditions   unknown here: the desktop app's session files are not on this machine" in out
+    assert "children     1 of 2 blocking" in out and f"- {DONE} (no name): archived" in out
+    assert f"- {LOT} (no name): blocking (unknown): it waits on" in out
+    assert f"predecessor  {PRED}: 1 of its 1 children blocking" in out and f"- {ME} (no name, this session)" in out
+    assert cli.main(["handover", "check", "--id", PRED, "--json"]) == 2
+    r = json.loads(capsys.readouterr().out)
+    assert r["remote"] is True and r["ok"] is False and r["blocking"] == [ME] and r["parent"] == MID
+
+
+# --- the master's watch says it once ---
+
+def test_the_masters_watch_says_the_hand_over_once_at_its_threshold(app, tmp_path, brain_home, monkeypatch):
+    _family(app)
+    monkeypatch.setenv(sessions.HOST_ENV, MASTER)
+    t = _transcript(tmp_path, M_CLI, _prompt("Coordinate the wave."), _asst("m1", 100_000, _start(1)))
+    assert _budget(t) == ""
+    state = json.loads((brain_home / "budget" / f"{M_CLI}.json").read_text(encoding="utf-8"))
+    assert state["handover_pct"] == 60 and state["handover_mode"] == "auto"
+    assert budget.steps_of(state, "context") == (60, 70, 80, 90, 100) and budget.steps_of(state, "cost") == (80, 100)
+    _transcript(tmp_path, M_CLI, _asst("m2", 620_000))
+    text = _budget(t)
+    assert text.startswith("Master's watch (ST-3): this master's context is 620k tokens, 62 %")
+    assert "Hand-over threshold (60 % of the context, run mode auto: the owner's 60 % mandate" in text
+    assert "`brain handover draft > FILE`" in text and f"- f1-tree: app {CHILD}" in text
+    _transcript(tmp_path, M_CLI, _asst("m3", 650_000))
+    assert _budget(t) == ""                                     # once
+    _transcript(tmp_path, M_CLI, _asst("m4", 720_000))
+    text = _budget(t)
+    assert "Room before 80 %" in text and "Hand-over threshold" not in text
+
+
+def test_a_master_past_its_threshold_and_a_step_gets_both_at_once(app, tmp_path, brain_home, monkeypatch):
+    _family(app)
+    monkeypatch.setenv(sessions.HOST_ENV, MASTER)
+    t = _transcript(tmp_path, M_CLI, _prompt("Coordinate."), _asst("m1", 750_000, _start(1)))
+    text = _budget(t)
+    assert "Hand-over threshold (60 %" in text and "Room before 80 %" in text

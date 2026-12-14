@@ -1669,8 +1669,11 @@ the app does not know: the app resumes its own on a message). At 70 % of its bud
 fit before 80 % (the context a child costs, measured on the family, else 22k); at 80 %: start no new child, hand over
 to a fresh master and drain yours (ask the owner nothing new, touch no other master's children), with a draft
 hand-over note listing the live children with both ids, items and their state now (read from their transcripts); at
-90 %: drain only, compact only once no child is alive. Each step gives the cost of one wake after the prompt cache
-expired; a subagent's tool call never uses a step up, the main thread's next call gives it. The master's row in the
+90 %: drain only, compact only once no child is alive. A master also gets its hand-over threshold as a step of its
+own (wi-brain-coordinator-auto-handover): the run mode's `handover_at` once config.json sets one, else the owner's
+60 % mandate (`brain.handoverdraft.threshold`, read once per master); said once, it points to `brain handover draft`
+and to proposing the successor as a card (the app starts a session only in a turn the owner typed). Each step gives
+the cost of one wake after the prompt cache expired; a subagent's tool call never uses a step up, the main thread's next call gives it. The master's row in the
 cockpit turns yellow, orange and red at each step; `brain alerts` (`brain.alerts`) raises a master past 80 % with live
 children, both read from the session tree at each pass (an archived master, or all of its children archived, close the
 alert at once; a session the app does not know, master or child, also ends with its recorded `SessionEnd`, while one
@@ -1718,6 +1721,17 @@ those conditions before the calls, at zero token, from the files the guard reads
   `--successor`, the successor's brief beside it, `<note>.brief.txt` (never read as a note): its first line carries
   the word `ultracode`, so ultracode is on at every hand-over (the keyword in a session's first message turns it on
   there), then the note to read and the predecessor to archive first.
+- **`brain handover draft [--id ID] [--chain FILE] [--updates N] [--json]`** (`brain.handoverdraft`,
+  wi-brain-coordinator-auto-handover): the note's body drafted, never a blank, to complete and pass to `brain handover
+  write --from FILE`: the run mode and the hand-over threshold, the context now (the budget watch's state); the chain
+  log (of the notes the session and its ancestors wrote, the last written holding `- UPDATE` lines; `--chain` names
+  another) and its last N UPDATE lines (default 8), the predecessor's own note; the live children with both ids, their
+  state, items, PRs, branch and what each waits on (their reports), the stalled ones (`brain.childwatch`), the PRs the
+  reports name and what waits on the owner; then `TODO(coordinator)` sections (the mandate carried over, what else
+  waits on the owner, what is left). It reads the session tree (the app's files, else the ledger's SessionStart events
+  and the briefs), so it drafts on a host whose app runs on another machine too. The successor is then proposed as a
+  card (`start_session`, initiation `own_initiative`, the brief `write --successor` leaves as its prompt): an
+  unattended start is the app's limit (wi-brain-unattended-successor-start). Exit 2 when the session is in no file.
 - **`brain handover wait --successor ID [--id ID] [--timeout S] [--json]`**: before Remote Control on for the
   successor, a bounded wait (default 120 s, at most 600) for its first turn, polling the app's files: exit 0 once it
   is live, 1 when the bound passed with it still starting (the guard of 0.4.0 lets `on` through while it starts; on a
@@ -1733,6 +1747,11 @@ those conditions before the calls, at zero token, from the files the guard reads
   the outgoing coordinator detaches them before its archive. The `predecessor` line says to archive it only once none
   of its children blocks, and lists those that do (wi-brain-handover-detach-children). A blocking child changes no
   exit code; `--json` gives `children`, `blocking`, `parent_children`, `parent_blocking` and `parent_archived`.
+  Where the app's files are on another machine (a remote session's host), the guard's conditions cannot be
+  read, so it still exits 2, but it lists the session's children and its predecessor's from the ledger and the
+  briefs: a child whose SessionEnd the ledger holds counts as archived (the archive stops its process), any other
+  blocks, with brain.childwatch's line when it stalled; `--json` gives `remote: true`, `ok: false` and the same
+  children keys.
 - **`brain handover root [ID] [--reason TEXT] [--clear]`**: the owner's, in their own terminal (refused in a Claude
   Code session's shell, and by the guard to every session, like `brain usage allow`): a session the owner started
   (no parent in the app's files) marked a chain root, `<BRAIN_HOME>/handover/roots.json`. A root hands over without a
