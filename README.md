@@ -87,7 +87,9 @@ store of its own linked by `<project>:<id>` references). The catalogue holds the
 | `concept` | Concept, Mechanism (analogies between mechanisms with their strength, mapping and limits) | written (`brain item add\|link`; its edge prop rules checked, `packages/brain/docs/concepts.md`) |
 
 Each layer file carries `name`, `version`, `title`, `requires` (the layers it needs), `mode` (`written`, `generated`
-with its `generator`, `projected`), `node_types` (each with a line that says what it is), `edge_types` (each with the
+with its `generator`, `projected`), `node_types` (each with a line that says what it is), `since` (the version each
+type joined at after version 1, `{Assumption: 2}` in `decisions`: a store whose layer holds an older version's types is
+that layer at that version, present, and a layer that requires it is added beside it), `edge_types` (each with the
 `{from, to}` pairs it allows, `"*"` for any type, or none: not checked), `statuses`, `status_by_type`, `levels`,
 `required_props`, `edge_props` (the rules on its edges' props), `ids`, `commands`, `views`, `checks`, `projection`
 (its GitNexus template and colours), `lifecycle`

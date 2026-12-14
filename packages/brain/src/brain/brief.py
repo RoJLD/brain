@@ -8,7 +8,8 @@ The brief holds, in this order:
 - the task class, its model and effort, and the context budget: config.json ``brief.classes`` (default
   :data:`CLASSES`: a trivial task on a small model at low effort, a strategic one on the strongest at high effort,
   each at 400k); ``--budget`` else the class's; a budget above config.json ``brief.ceiling`` (default :data:`CEILING`,
-  400k) is warned about: it is the expansion step of an unfinished task, not a start;
+  400k) is warned about: it is the expansion step of an unfinished task, not a start; the checkpoint at the run mode
+  in force's hand-over threshold (config.json ``run_modes``, brain.runmodes; default 80 %);
 - the model of each agent role (config.json ``brief.agent_models``, :func:`brain.config.agent_models`: the verifiers
   and skeptics on the smaller model, the others on the session's), the ``model`` an Agent call or a workflow agent
   passes;
@@ -125,6 +126,7 @@ class Brief:
     warnings: list[str] = field(default_factory=list)
     generated: str = ""
     claim: dict = field(default_factory=dict)   # claims on: {read_at, mark} (brain.planclaims); off: {}
+    handover: str = "80 %"   # the run mode in force's hand-over threshold (brain.runmodes)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -433,7 +435,15 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
                  agent_models=config.agent_models(cfg),
                  done=done, never=never,
                  sources=sources, warnings=warnings,
-                 generated=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), claim=claim)
+                 generated=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), claim=claim,
+                 handover=handover_of(cfg))
+
+
+def handover_of(cfg: config.Config) -> str:
+    """The hand-over threshold of the run mode in force (config.json ``run_modes``, brain.runmodes), as the brief's
+    checkpoint line says it: ``80 %`` by default."""
+    from . import runmodes
+    return f"{runmodes.handover_at(cfg) * 100:g} %"
 
 
 def claim_of(view: planclaims.View, nid: str) -> tuple[dict, list[str]]:
@@ -501,7 +511,7 @@ def render(b: Brief) -> str:
              f"- **Item:** `{n['id']}` ({n.get('status')}, {props.get('priority') or 'no priority'}): "
              f"{' '.join(str(n.get('title') or '').split())}",
              f"- **Task class:** {b.task_class}: model {who(b.model, 'the coordinator’s')}, effort "
-             f"{who(b.effort, 'the coordinator’s')}. **Context budget:** {b.budget}; at ~80 %, commit, write a "
+             f"{who(b.effort, 'the coordinator’s')}. **Context budget:** {b.budget}; at ~{b.handover}, commit, write a "
              "hand-over note in the shared notes folder and report.",
              f"- **Cost estimate:** {b.estimate}",
              *claim_line(b),

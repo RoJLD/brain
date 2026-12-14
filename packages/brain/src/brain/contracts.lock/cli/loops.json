@@ -1,0 +1,9 @@
+{
+ "loops": [
+  "--check",
+  "--force",
+  "--json",
+  "--project",
+  "--write"
+ ]
+}

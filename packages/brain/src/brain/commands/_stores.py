@@ -15,7 +15,8 @@ import sys
 from pathlib import Path
 
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
-                gates, graph, links, lint, markers, milestones, modulemap, modules, neutral, notes, ownerwaits, partial,
+                gates, graph, links, lint, loops, markers, milestones, modulemap, modules, neutral, notes, ownerwaits,
+                partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
                 render, scopes, settingnodes,
                 sizing, skew, specs, staleplacement,
@@ -474,6 +475,8 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
     # records' queue, the source's render), so a sync leaves the root's check green
     if scopes.view_applies(root) and scopes.write_view(root):   # a brain's own root, once a tree is declared
         print(f"view: {scopes.VIEW} written")
+    for line in loops.sync_lines(root, project.name):   # the loops as data (wi-brain-loops-view)
+        print(line)
     if ddrs:
         _queue_changed(root, args)
         queued.append(True)
@@ -612,6 +615,7 @@ def _check_store(args, root: Path, store: Path) -> int:
         rc = _views_verdict(project, root, store, where, _judged(root, store, stale, rep), legacy, strict) or rc
         return _graph_check(root, store, layout, [], rep) or rc
     rc = (cmd_record_check(args, root) if (root / records.RECORDS_DIR).is_dir() else 0) or rc
+    rc = loops.check_store(root, project.name, stale) or rc   # the loops as data (wi-brain-loops-view)
     rep = partial.for_check(root, store, bool(getattr(args, "all", False)))   # check --all stays strict
     first = next((s for s in project.stores if (s / "schema.yaml").is_file()), store)
     for line in pins.check_lines(project) if store == first else ():   # the decision pins, once a project
