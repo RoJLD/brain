@@ -17,7 +17,8 @@ cache, an exact prefix, keeps the longest prefix between two sessions started mi
   6. the journal: the last bullets of its last entry;
   7. the hand-over notes that name an open item (the desktop app's session-group notes folders,
      ``<BRAIN_HOME>/handover``, or ``$BRAIN_NOTES``);
-  8. last, what changes every minute: the date and HEAD, the stacks, the session.
+  8. last, what changes every minute: the date and HEAD, the stacks, the session and its children stalled mid-lot
+     (brain.childwatch).
 
 No date, age or counter of time comes before the last section. The pack points to the commands (``brain decision
 pending``, ``research_graph work-frontier``, the kanban) instead of copying them, and copies neither the rules nor
@@ -452,6 +453,10 @@ def _now(project: projects.Project, now: datetime, health: bool) -> Section:
             ([f"app {me['host_id']} (SendMessage, the app's session tools)"] if me["host_id"] else [])
             + ([f"transcript {me['session']} (the ledger, the records, brain sessions)"] if me["session"] else []))
             + ".")
+        from . import childwatch
+        line = childwatch.resume_line(me)   # a coordinator's children stalled mid-lot (wi-brain-child-stalled-alert)
+        if line:
+            s.lines.append(line)
     return s
 
 
