@@ -6,9 +6,9 @@ from __future__ import annotations
 import json
 import sys
 
-ORDER = 548   # its place in brain --help's list of commands (brain.commands): after night
+ORDER = 549   # its place in brain --help's list of commands (brain.commands): after night
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
-USAGE_ORDER = 548   # its usage lines' place in brain --help's epilog, after night's
+USAGE_ORDER = 549   # its usage lines' place in brain --help's epilog, after night's
 USAGE = """\
   brain modes show [MODE] [--json]   the run modes (auto, night, objective) of config.json run_modes, the one in force
                  marked (run_modes.current, default auto): each one's session cap (never above usage.guard.sessions),
