@@ -505,7 +505,7 @@ def test_a_subagents_call_leaves_the_masters_notice_to_the_main_thread(app, tmp_
     """Finding 25: a subagent's PostToolUse (the master's session_id) does not use up the 80 % notice."""
     _family(app)
     monkeypatch.setenv(sessions.HOST_ENV, MASTER)
-    t = _transcript(tmp_path, M_CLI, _prompt("Coordinate the wave."), _asst("m1", 600_000, _start(1)))
+    t = _transcript(tmp_path, M_CLI, _prompt("Coordinate the wave."), _asst("m1", 500_000, _start(1)))
     _budget(t)
     _transcript(tmp_path, M_CLI, _asst("m2", 820_000))
     assert _budget(t, agent_id="agent-1") == ""
