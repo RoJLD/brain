@@ -48,8 +48,8 @@ merge is kept.
 What the app owns does not keep a worktree (wi-brain-auto-cleanup-on-merge): its ``.claude/`` folder at the top
 (:func:`_app_own`) is not counted among the ignored files; a worktree a process works in stays (brain.tempsweep.holds:
 the app writes no session files tidy reads on Linux), and a merged ``claude/<folder>`` branch stays while the linked
-worktree ``<folder>`` the app cut on it stays. brain tidy then lists the machine's session temp folders and lot copies
-(brain.tempsweep) and --apply removes those no one uses.
+worktree ``<folder>`` the app cut on it stays. brain tidy then lists the machine's session temp folders, lot copies
+and pytest runs left in /tmp (brain.tempsweep) and --apply removes those no one uses.
 """
 
 from __future__ import annotations
@@ -791,7 +791,7 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
 
 
 def _sweep(apply: bool) -> bool:
-    """The machine's session temp folders and lot copies no one uses any more (brain.tempsweep), listed, removed with
+    """The machine's session temp folders, lot copies and pytest runs no one uses (brain.tempsweep), listed, removed with
     --apply; whether a removal failed."""
     from . import tempsweep
     sweeps = tempsweep.plan(state=app_state())

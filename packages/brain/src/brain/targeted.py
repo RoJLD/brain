@@ -350,6 +350,13 @@ def _handle(stream):
         return None
 
 
+def _env(extra: list[str] | None) -> dict:
+    """pytest's environment: this one, its temp root out of a shared /tmp (brain.tempsweep.pytest_env,
+    wi-brain-pytest-basetemp) unless the run chose its own."""
+    from .tempsweep import pytest_env
+    return pytest_env(os.environ, extra)
+
+
 def run(top: Path, tests: list[str], python: str = "", workers: str = "", extra: list[str] | None = None,
         echo=print, quiet_stdout: bool = False) -> int:
     """pytest on ``tests``; the worst exit code (5, nothing collected, counts as 0; a signal, 128 + it:
@@ -368,7 +375,7 @@ def run(top: Path, tests: list[str], python: str = "", workers: str = "", extra:
         line = (f"brain test: {posixpath.relpath(cwd.as_posix(), top.as_posix())}: pytest "
                 f"{shown if len(shown) < 300 else shown[:300] + '...'}")
         say(line)
-        rc = subprocess.run(cmd, cwd=cwd, env=dict(os.environ), stdout=_handle(out),
+        rc = subprocess.run(cmd, cwd=cwd, env=_env(extra), stdout=_handle(out),
                             stderr=_handle(sys.stderr)).returncode
         worst = max(worst, exit_code(rc))
     return worst
@@ -394,7 +401,7 @@ def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: 
                 out.write("--- not run: the deadline was reached ---\n")
                 return 124, True
             try:
-                proc = subprocess.Popen(cmd, cwd=cwd, env=dict(os.environ), stdout=out, stderr=subprocess.STDOUT,
+                proc = subprocess.Popen(cmd, cwd=cwd, env=_env(extra), stdout=out, stderr=subprocess.STDOUT,
                                         stdin=subprocess.DEVNULL, **group)
             except (OSError, ValueError) as exc:
                 out.write(f"--- pytest did not start: {exc} ---\n")

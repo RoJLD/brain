@@ -87,7 +87,9 @@ def _unset_after(monkeypatch, *names):
 def test_brain_test_root_holds_pytests_temp_folders(tmp_path, monkeypatch):
     """BRAIN_TEST_ROOT: pytest's temp root is <root>/tmp (made, absolute); unset or blank: the system's, untouched; an
     explicit --basetemp or PYTEST_DEBUG_TEMPROOT wins."""
+    import tempfile
     _unset_after(monkeypatch, "BRAIN_TEST_ROOT", "PYTEST_DEBUG_TEMPROOT")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "own-temp"))   # not a shared /tmp: pytest's default kept
     root = tmp_path / "brain-tests"
     assert _temp(monkeypatch) is None
     assert _temp(monkeypatch, root="  ") is None
@@ -101,6 +103,20 @@ def test_brain_test_root_holds_pytests_temp_folders(tmp_path, monkeypatch):
     assert conftest.test_root_dir("venvs") == (tmp_path / "rel" / "venvs").resolve()
     monkeypatch.delenv("BRAIN_TEST_ROOT")
     assert conftest.test_root_dir("venvs") is None
+
+
+def test_without_brain_test_root_a_shared_tmp_is_left_for_the_lot_root(tmp_path, monkeypatch):
+    """wi-brain-pytest-basetemp: BRAIN_TEST_ROOT unset and pytest's default the shared /tmp (a RAM tmpfs held
+    ~300 000 files of pytest-of-<user>): the temp root is ~/.cache/brain-tmp/pytest; --basetemp still wins."""
+    import tempfile
+
+    from brain import tempsweep
+    _unset_after(monkeypatch, "BRAIN_TEST_ROOT", "PYTEST_DEBUG_TEMPROOT")
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempsweep, "SHARED_TEMPS", (str(tmp_path / "tmp"),))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    assert _temp(monkeypatch) == str(tmp_path / "xdg-cache" / "brain-tmp" / "pytest")
+    assert _temp(monkeypatch, basetemp=str(tmp_path / "bt")) is None
 
 
 def test_the_cmdline_hook_moves_the_temp_root(tmp_path, monkeypatch):

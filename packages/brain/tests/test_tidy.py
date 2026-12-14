@@ -788,7 +788,7 @@ def test_brain_tidy_lists_then_applies_the_temp_sweep(repo, tmp_path, monkeypatc
     monkeypatch.setattr(tempsweep, "holds", lambda: tempsweep.Holds(readable=True))
     assert tidy.main([demo()]) == 0
     out = capsys.readouterr().out
-    assert "== temp folders: 1 session folder(s) and lot copies, 1 to remove (0 MB)" in out and s.is_dir()
+    assert "== temp folders: 1 session folder(s), lot copies and pytest runs, 1 to remove (0 MB)" in out and s.is_dir()
     assert tidy.main([demo()], apply=True) == 0
     assert f"  removed session temp folder {s} (0 MB)" in capsys.readouterr().out and not s.exists()
     assert tidy.main([demo()]) == 0 and "temp folders" not in capsys.readouterr().out   # nothing left: no section

@@ -2152,6 +2152,17 @@ gone (the `cwd` its transcript names: the worktree removed). Never a symbolic li
 named by a session id. `brain close --write` sweeps the PR's own with no idle rule (above). No scheduled pass runs it:
 that is the owner's to decide; the command is ready for one.
 
+pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its last three runs in
+`/tmp/pytest-of-<user>/pytest-<n>`, but a killed run keeps its `.lock` and stays for days: one held some 300 000
+files of a RAM `/tmp`. `brain tidy` lists those runs with the same rules, and `--apply` removes them. A run whose
+`.lock` names a live process stays, and so does pytest's `pytest-current` link. New runs stay out of `/tmp`: when
+pytest would write in a shared system temp folder (no `TMPDIR`, or `TMPDIR=/tmp`), `brain test` and the engine
+suite's conftest set its temp root (`PYTEST_DEBUG_TEMPROOT`) to `~/.cache/brain-tmp/pytest`, whose runs tidy
+judges one by one in the same way. pytest keeps its numbering, its locks and its last three runs there. An explicit `--basetemp`, an
+explicit `PYTEST_DEBUG_TEMPROOT` and the suite's `BRAIN_TEST_ROOT` win. A `TMPDIR` of its own (a lot's copy) or a
+per-user temp folder (Windows, macOS) is left as pytest's default. The root is never a `--basetemp`, because pytest
+empties that folder at each start and two runs given the same one would delete each other's files.
+
 `brain tidy` also no longer keeps a stale worktree for the app's own file at its top, `.claude/settings.local.json`
 (or a `.claude/` holding nothing else): no work is lost with it; any other file git ignores still keeps it, a
 hand-placed one under `.claude/` (plans, commands, `.claude/worktrees/`) included. A merged `claude/<folder>` branch stays while the linked worktree
@@ -3539,7 +3550,8 @@ together timed out a worker's start.
 `BRAIN_TEST_ROOT=<folder>` (made absolute; outside the checkout) moves the bulk of the suite's temporary files under
 one folder: pytest's temporary folders, where the tests write their repos, brains and homes, under `<folder>/tmp`
 (pytest keeps its numbering and its last three runs there; an explicit `--basetemp` wins), and the venvs the harness
-tests build under `<folder>/venvs`. Unset, they go to the system's temp folder as before. The few scratch files the
+tests build under `<folder>/venvs`. Unset, they go to the system's temp folder, or to `~/.cache/brain-tmp/pytest` when
+that folder is the shared `/tmp` (the temp folders, above). The few scratch files the
 engine itself, git and pip make still go to the system's temp folder. A short folder outside the user profile
 (`C:\brain-tests` on Windows, say) keeps pip's paths in those venvs under Windows' length limit, and is one place to
 exclude from an on-access antivirus scan: the tests write and delete tens of thousands of small files, and a scan of
