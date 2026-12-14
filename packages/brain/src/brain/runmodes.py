@@ -104,25 +104,12 @@ def mode(cfg: config.Config | None, name: str | None = None) -> dict:
     night = cfg.data.get("night") if isinstance(cfg.data.get("night"), dict) else {}
     key = f"run_modes.{name}"
     src: dict[str, str] = {}
-    guard = _guard_sessions(cfg)
-    s = raw.get("sessions")
-    if isinstance(s, int) and not isinstance(s, bool) and 0 <= s:
-        sessions, src["sessions"] = min(s, guard), f"{key}.sessions"
-    else:
-        sessions, src["sessions"] = guard, "usage.guard.sessions"
     out = {"name": name, "current": name == current(cfg),
-           "description": raw.get("description") if isinstance(raw.get("description"), str) else "",
-           "sessions": sessions}
+           "description": raw.get("description") if isinstance(raw.get("description"), str) else ""}
+    out["sessions"], src["sessions"] = _sessions(raw.get("sessions"), _guard_sessions(cfg), key)
     handover = NIGHT_HANDOVER_AT if name == "night" else HANDOVER_AT
     for k, default, legacy in (("quota_stop", QUOTA_STOP, "quota_stop"), ("handover_at", handover, "restart_at")):
-        own = _bounded(raw.get(k), k)
-        old = _bounded(night.get(legacy), k) if name == "night" else None
-        if own is not None:
-            out[k], src[k] = own, f"{key}.{k}"
-        elif old is not None:
-            out[k], src[k] = old, f"night.{legacy}"
-        else:
-            out[k], src[k] = default, "default"
+        out[k], src[k] = _threshold(raw, night if name == "night" else {}, key, k, default, legacy)
     if name == "night":   # the night queue merges under night.merge and night.repos: show what it runs on
         out["merge"], src["merge"] = _night_merge(night)
     else:
@@ -130,6 +117,22 @@ def mode(cfg: config.Config | None, name: str | None = None) -> dict:
         src["merge"] = f"{key}.merge" if out["merge"] else "none"
     out["sources"] = src
     return out
+
+
+def _sessions(s, guard: int, key: str) -> tuple[int, str]:
+    """A mode's session cap and its source: its own, at the guard's cap at most; else the guard's."""
+    if isinstance(s, int) and not isinstance(s, bool) and 0 <= s:
+        return min(s, guard), f"{key}.sessions"
+    return guard, "usage.guard.sessions"
+
+
+def _threshold(raw: dict, night: dict, key: str, k: str, default: float, legacy: str) -> tuple[float, str]:
+    """A mode's quota_stop or handover_at and its source: its own, else the night queue's key (``night`` is {} for
+    another mode), else the default."""
+    own, old = _bounded(raw.get(k), k), _bounded(night.get(legacy), k)
+    if own is not None:
+        return own, f"{key}.{k}"
+    return (old, f"night.{legacy}") if old is not None else (default, "default")
 
 
 def _night_merge(night: dict) -> tuple[dict, str]:

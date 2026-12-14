@@ -437,7 +437,7 @@ def quota_stop(root: Path | None = None) -> dict:
         cfg = config.load(root)
         m = runmodes.mode(cfg)
         return {"pct": m["quota_stop"], "mode": m["name"], "set": m["sources"]["quota_stop"] != "default"}
-    except Exception:   # noqa: BLE001 (an odd config.json never breaks brain usage quota or brain status)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):   # an odd config.json never breaks the quota
         return {"pct": WARN, "mode": runmodes.CURRENT, "set": False}
 
 
