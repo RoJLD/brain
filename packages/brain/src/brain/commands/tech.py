@@ -1,5 +1,6 @@
 """``brain tech``: the technology layer of a store (brain.techgraph; packages/brain/docs/tech.md): add a technology or
-a limit, read why it was chosen, its alternatives, what it needs and what needs it, and the rings.
+a limit, read why it was chosen, its alternatives, what it needs and what needs it, and the rings; measure the limits
+and evaluate the alternatives' triggers (brain.techtriggers).
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import graph, techgraph
+from .. import graph, techgraph, techtriggers
 from ._common import _project, _store
 
 ORDER = 412   # its place in brain --help's list of commands (brain.commands): after brain lesson
@@ -27,6 +28,11 @@ USAGE = """\
                  alternatives (why not now, what would reopen them, bench, blockers), what it needs, what needs it
   brain tech rings [--module M] [--expertise E] [--json] [--write]   the technologies by ring; --write: the view
                  (tech_rings.md beside the store's board; brain sync writes it too)
+  brain tech measure [TECH|LIMIT] [--json] [--write] [--today D]   each limit's value from its measured_by (probe:,
+                 ledger:, node:); --write records props.value and props.measured (the day)
+  brain tech triggers [TECH] [--json] [--write] [--offline] [--today D]   each alternative's trigger: a v1 check read
+                 by the premises' evaluator (met when it holds; --write files a revisit DDR, as brain sync does), else
+                 a dated review in the weekly digest
 """
 
 
@@ -40,10 +46,13 @@ def cmd_tech(args, root: Path) -> int:
             return _limit(args, root, store)
         if sub_cmd == "rings":
             return _rings(args, root, store)
+        if sub_cmd in ("measure", "triggers"):
+            techgraph.ready(store)
+            return _watch(args, root, store, sub_cmd)
         techgraph.ready(store)
         doc = {"why": techgraph.why, "alternatives": techgraph.alternatives, "deps": techgraph.deps,
                "dependents": techgraph.dependents}[sub_cmd](store, args.tech)
-    except (techgraph.TechError, graph.GraphError) as exc:
+    except (techgraph.TechError, techtriggers.MeasureError, graph.GraphError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
     render = {"why": techgraph.render_why, "alternatives": techgraph.render_alternatives,
@@ -94,6 +103,22 @@ def _rings(args, root: Path, store: Path) -> int:
     return 0
 
 
+def _watch(args, root: Path, store: Path, sub_cmd: str) -> int:
+    """brain tech measure|triggers (brain.techtriggers): a plan, then --write."""
+    project = _project(args, root).name
+    if sub_cmd == "measure":
+        doc = techtriggers.measure(store, root, project, args.today or "", args.tech or "")
+        wrote = techtriggers.write_measures(store, doc) if args.write else None
+        lines = techtriggers.render_measure(doc, wrote)
+    else:
+        doc = techtriggers.triggers(store, root, project, args.today or "", offline=args.offline,
+                                    only=args.tech or "")
+        wrote = techtriggers.write_triggers(store, root, project, doc) if args.write else None
+        lines = techtriggers.render_triggers(doc, wrote)
+    print(json.dumps(doc, ensure_ascii=False, indent=1) if args.json else "\n".join(lines))
+    return 0
+
+
 def _read(sub, name: str, help_: str) -> None:
     p = sub.add_parser(name, help=help_)
     p.add_argument("tech", help="the technology: its id or an alias")
@@ -139,6 +164,17 @@ def register(sub, ctx) -> None:
     _read(tes, "alternatives", "each alternative: why not now, what would reopen it, bench, blockers")
     _read(tes, "deps", "what it needs: declared technologies (depends_on), then packages")
     _read(tes, "dependents", "what needs it: technologies, then what uses them, and their modules")
+    me = tes.add_parser("measure", help="each limit's value from its measured_by, a plan; --write records it dated")
+    tr = tes.add_parser("triggers", help="each alternative's trigger: a check evaluated (met: a revisit DDR), else a "
+                                         "dated review")
+    for p in (me, tr):
+        p.add_argument("tech", nargs="?", help="one technology (its id or an alias)" + (", or one limit"
+                                                                                       if p is me else ""))
+        p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys (v 1)")
+        p.add_argument("--write", action="store_true",
+                       help="record the values" if p is me else "file the met triggers as revisit DDRs")
+        p.add_argument("--today", help="the day read as today (YYYY-MM-DD)")
+    tr.add_argument("--offline", action="store_true", help="no network: a visibility check reads unknown")
     ra = tes.add_parser("rings", help="the technologies by ring (the same as bare brain tech)")
     for p in (te, ra):
         p.add_argument("--module", default=argparse.SUPPRESS if p is ra else None, help="one module's")

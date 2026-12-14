@@ -7,7 +7,7 @@ props ``ring`` (:data:`RINGS`) and ``kind`` required, ``licence``, ``vendor``, `
 - ``decided_by`` -> the ADR that chose it; ``used_by`` -> a feature, a project, a code ref; ``depends_on`` -> a
   technology it needs (a real constraint: replacing that one reopens this one);
 - ``alternative_to`` from an alternative -> the choice in force, props ``why_not_now`` and ``trigger`` (what would
-  reopen it; a machine-checkable trigger is wi-brain-tech-triggers');
+  reopen it; one written as a v1 check is read by the premises' evaluator, brain.techtriggers);
 - ``limited_by`` -> a ceiling, an **Assumption** of the decisions layer (class ``watchable``, or ``checkable`` with a
   v1 check; props ``metric``, ``threshold``, ``failure_mode``, ``measured_by``): the premises' evaluator reads it;
 - ``blocked_by`` -> a ResearchQuestion or an item, ``benchmarked_by`` -> the bench, ``watched_by`` -> a WatchSignal,
@@ -174,6 +174,9 @@ def add(store: Path, nid: str, title: str, *, ring: str, kind: str, licence: str
         raise TechError("--why-not-now and --trigger describe an alternative: give --alternative-to TECH")
     if alternative_to and not (why_not_now or "").strip():
         raise TechError("--alternative-to: say --why-not-now (why the choice in force stays)")
+    from . import techtriggers
+    if techtriggers.trigger_problem(trigger):
+        raise TechError(f"--trigger: {techtriggers.trigger_problem(trigger)} (a v1 check, or text for a dated review)")
     index = graph.node_index(store)
     if nid in index or graph.answering(index, nid):
         raise TechError(f"{nid}: a node answers to this name already (its id or an alias)")
@@ -291,7 +294,8 @@ def _limit_doc(nodes: dict, nid: str) -> dict:
             "status": str(n.get("status") or ""), "class": str(p.get("class") or ""),
             "metric": str(p.get("metric") or ""), "threshold": str(p.get("threshold") or ""),
             "failure_mode": str(p.get("failure_mode") or ""), "measured_by": str(p.get("measured_by") or ""),
-            "evaluated": str(p.get("evaluated") or "")}
+            "evaluated": str(p.get("evaluated") or ""), "value": p.get("value"),
+            "measured": str(p.get("measured") or "")}
 
 
 def why(store: Path, ref: str) -> dict:
@@ -463,6 +467,7 @@ def render_why(doc: dict) -> list[str]:
                                    "no ADR (brain item link TECH decided_by ADR --edges-file edges/tech.yaml)"))
     for lim in doc["limits"]:
         out.append(f"  limit {lim['id']} [{lim['status'] or '-'}]: {lim['statement']}; metric {lim['metric'] or '-'}"
+                   + (f" = {lim['value']} on {lim['measured']}" if lim["measured"] else "")
                    + (f", threshold {lim['threshold']}" if lim["threshold"] else "")
                    + (f", measured by {lim['measured_by']}" if lim["measured_by"] else "")
                    + (f", fails as {lim['failure_mode']}" if lim["failure_mode"] else ""))

@@ -55,12 +55,27 @@
   "--threshold",
   "<tech>"
  ],
+ "tech measure": [
+  "--json",
+  "--project",
+  "--today",
+  "--write",
+  "<tech>"
+ ],
  "tech rings": [
   "--expertise",
   "--json",
   "--module",
   "--project",
   "--write"
+ ],
+ "tech triggers": [
+  "--json",
+  "--offline",
+  "--project",
+  "--today",
+  "--write",
+  "<tech>"
  ],
  "tech why": [
   "--json",

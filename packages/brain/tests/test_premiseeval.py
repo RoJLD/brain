@@ -438,7 +438,8 @@ def test_the_digest_lists_the_changes_and_the_reviews_due(lab):
     rows = premiseeval.digest_rows(store, "2026-05-28", "2026-06-04")
     assert [(c["id"], c["day"]) for c in rows["changes"]] == [(nid, "2026-06-01")]
     assert [r["id"] for r in rows["reviews"]] == [jid]
-    assert premiseeval.digest_rows(store, "2026-06-02", "2026-06-02") == {"changes": [], "reviews": []}
+    assert premiseeval.digest_rows(store, "2026-06-02", "2026-06-02") == {"changes": [], "reviews": [],
+                                                                            "triggers": []}
     part = digest._premises(rows)
     assert part.key == "premises" and "1 status change(s), 1 review(s) due" in part.title
     assert any(nid in line for line in part.levels[0])
