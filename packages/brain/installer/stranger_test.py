@@ -338,7 +338,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     ``workspace`` is printed by brain workspace explain --json and cached, rebuilt at will: none is stored
     (:data:`NOT_STORED`); ``sample`` is written by brain sample --out to a file of the caller's, not into a brain
     (the scheduled tick's ledger will be). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0);
-    ``ack`` the acks ledger the hooks append to (brain.acks, since the release after 0.10.0)."""
+    ``ack`` the acks ledger the hooks append to (brain.acks, since the release after 0.10.0); ``loops`` the brain's
+    loops.yaml, written by hand (brain.loops, since the release after 0.11.0)."""
     def found(base: Path, pattern: str) -> list[Path]:
         return sorted(base.glob(pattern)) if base.is_dir() else []
     return {"ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
@@ -351,7 +352,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "modules": found(root, "notes/graph/modules.yaml"), "notes": [],
             "personas": found(root, "notes/graph/personas.yaml"),
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
-            "brain-api": [], "msg": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl")}
+            "brain-api": [], "msg": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
+            "loops": found(root, "loops.yaml")}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample",
@@ -641,7 +643,12 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     shutil.copyfile(fixture("ack", "older"), home / ".brain" / "ledger" / "acks-2026-11.jsonl")
     (root / "standards").mkdir(exist_ok=True)   # a local standards catalog (brain.standards): opt-in too
     shutil.copyfile(fixture("standards", "older"), root / "standards" / "local.yaml")
+    # the brain's loops (brain.loops): written by hand; an engine before it never reads it, HEAD's sync renders its
+    # view
+    shutil.copyfile(fixture("loops", "older"), root / "loops.yaml")
     with (root / "boundary.yaml").open("a", encoding="utf-8", newline="\n") as fh:    # the template has no rule
+        fh.write('  - {glob: "loops.yaml", side: personal, why: "the brain\'s loops as data"}\n')
+        fh.write('  - {glob: "notes/loops_graph.md", side: generated, why: "brain sync (brain.loops)"}\n')
         fh.write('  - {glob: "permissions.yaml", side: personal, why: "the permission hierarchy"}\n')
         fh.write('  - {glob: "members.yaml", side: personal, why: "who belongs to the brain"}\n')
         fh.write('  - {glob: "readme.yaml", side: personal, why: "the text of the generated README"}\n')
