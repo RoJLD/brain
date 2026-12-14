@@ -53,6 +53,8 @@ through the notification channels (brain.notify) per level. Every source is read
              filed yet as a revisit DDR (key ``premise:<trigger key>``): info (TG-3: a decision goes to the queue,
              never a wake-up; ``levels: {premise: ...}`` otherwise). Read offline, nothing written; never with
              ``--quick``.
+  loop       a macro loop of the root's loops.yaml whose last run is two periods old or more (brain.loops, LC-9):
+             warn, key ``loop:<id>`` (``levels: {loop: ...}``); read offline, the root's owner only.
 
 A task alerts after MISSED (2) missed passes (the owner, 2026-10-30: a 15-minute task after 30 minutes), its own
 ``missed:`` otherwise: a pass is missed when no run started within the cadence plus a grace (a tenth of it, 1 to 15
@@ -109,7 +111,7 @@ ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS
 MONTHS = 2            # the event files read: this month's and the one before
 SHOWN = 3             # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
-           "checkout", "branch", "premise", "child")
+           "checkout", "branch", "premise", "loop", "child")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
 CHECKOUT_SHOWN = 3        # the files a dirty checkout's alert names
 MASTER_HOURS = 6      # a master the session tree does not know: its watch state written this recently is a live one's
@@ -1109,6 +1111,18 @@ def premise_alerts(cfg: Config, rows) -> list[Alert]:
             for r in rows or [] if isinstance(r, dict) and r.get("key")]
 
 
+def loop_alerts(cfg: Config, p: projects.Project, now: datetime) -> list[Alert]:
+    """The macro loops of ``p``'s root two periods past their last run (brain.loops.missed): warn. The root's owner
+    only, as its records; a loops file that cannot be read is brain check's to say."""
+    if p.shares_root_with:
+        return []
+    from . import loops
+    if not loops.applies(p.root):
+        return []
+    return [Alert(cfg.project, r["key"], cfg.levels.get("loop") or "warn", "loop", r["subject"], r["message"])
+            for r in loops.missed(loops.read(p.root, strict=False).loops, now)]
+
+
 # --- one project ---
 
 def _sorted(alerts: list[Alert]) -> list[Alert]:
@@ -1136,6 +1150,7 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
     out += checkout_alerts(cfg, checkout_rows, last_open=last_open)
     out += branch_alerts(cfg, branch_rows)
     out += premise_alerts(cfg, premise_rows)
+    out += loop_alerts(cfg, p, now)
     if carries_engine(p):
         out += engine_alerts(cfg, now)
         out += hook_timeout_alerts(cfg, now)

@@ -1,0 +1,13 @@
+# loops.yaml with a newer brain's additive key under the same v: the older fixture's first loop with one more key (a
+# note in read mode, kept; an error in strict mode). The upgrade test lays it over the older file entry by entry.
+v: 1
+loops:
+  - id: tea-review
+    what: the tea house's review rounds
+    scale: micro
+    trigger: a PR pushed
+    owner: Ada
+    budget: {trials: 3}
+    stop: no high finding left
+    may: propose
+    run_ledger: ledger/loops.jsonl
