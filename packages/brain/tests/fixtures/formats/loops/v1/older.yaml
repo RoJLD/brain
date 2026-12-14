@@ -1,0 +1,37 @@
+# loops.yaml as the first engine that reads it writes it (v 1): a loop of each kind, the measured-loop fields on one.
+v: 1
+loops:
+  - id: tea-review
+    what: the tea house's review rounds
+    scale: micro
+    trigger: a PR pushed
+    owner: Ada
+    budget: {trials: 3}
+    stop: no high finding left
+    may: propose
+  - id: tea-digest
+    what: the week's digest
+    scale: macro
+    period: 1w
+    owner: the alerts pass
+    budget: {usd: 0.5, minutes: 10}
+    stop: one digest a week
+    may: gesture
+    gesture: digest-send
+    decided_by: adr-2026-01-05-weekly-digest
+    last_run: 2026-01-05
+    runs_in: a scheduled command
+  - id: tea-bench
+    what: the steeping time tuned on the bench
+    scale: stage
+    trigger: a bench run
+    owner: Ada
+    budget: {usd: 3, per_trial: {usd: 0.2}}
+    stop: no gain in 5 trials
+    may: propose
+    metric: {name: taste, direction: max}
+    evaluator: {what: the frozen tasting bench, sha: abc1234}
+    surface: [steeping.yaml]
+    keep: a better taste, ties discarded
+    pattern: evaluator-optimizer
+    trial_log: bench/trials.jsonl

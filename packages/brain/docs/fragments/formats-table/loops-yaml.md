@@ -1,0 +1,1 @@
+| loops.yaml | the brain's root ([loops.md](loops.md), `brain.loops`, since 0.11.1) | `v` (`loops.schema.json`) | kept and noted in read mode; in strict mode (CI) refused by `brain check` and `brain loops --check` | the file is left unread, a warning (`brain update`) |
