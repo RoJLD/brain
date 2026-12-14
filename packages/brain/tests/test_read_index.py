@@ -397,3 +397,32 @@ def test_ddrs_naming_parses_only_the_files_holding_the_id_and_finds_the_same(two
     parsed.clear()
     reads.ddrs_naming(root, "wi-a")
     assert sorted(parsed) == ["ddr-b.yaml", "ddr-c.yaml", "ddr-d.yaml"]   # ddr-d holds "wi-a" as a substring only
+
+
+def test_the_gate_s_fingerprint_follows_the_classes_and_the_folders(tmp_path, monkeypatch):
+    repo, files, index = _classes_world(tmp_path, monkeypatch)
+    folders = [str(files["confidential"].parent)]
+    fp1 = yamlcache.gates(repo, index)[1].fingerprint(folders)
+    assert fp1 and fp1 == yamlcache.gates(repo, index)[1].fingerprint(folders)          # stable
+    assert fp1 != yamlcache.gates(repo, index)[1].fingerprint([str(files["sealed"].parent)])   # another folder
+    cfg = Path(os.environ["BRAIN_CONFIG"])
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    data["classes"]["stores"]["confidential"]["class"] = "sealed"
+    cfg.write_text(json.dumps(data), encoding="utf-8")
+    yamlio.clear()
+    _allow, allow_index = yamlcache.gates(repo, index)
+    assert allow_index.fingerprint(folders) != fp1 and not allow_index(str(files["confidential"]))
+
+
+def test_a_reclassed_store_s_snapshot_is_refused_and_removed_through_a_command(two, capsys):
+    """A confidential floor indexes the store; the floor raised to sealed, the next command refuses it, removes the
+    snapshot and reads the files."""
+    two["with_secret"]("confidential")
+    assert cli.main(["--root", str(two["secret"]), "items"]) == 0
+    assert b"secretword" in _index_bytes()
+    reg = Path(os.environ["BRAIN_PROJECTS"])
+    reg.write_text(reg.read_text(encoding="utf-8").replace("floor: confidential", "floor: sealed"), encoding="utf-8")
+    yamlio.clear()
+    yamlcache._REPOS.clear()
+    assert cli.main(["--root", str(two["secret"]), "items"]) == 0
+    assert "wi-z" in capsys.readouterr().out and b"secretword" not in _index_bytes()

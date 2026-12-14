@@ -253,8 +253,8 @@ def test_a_damaged_or_foreign_snapshot_is_a_miss(tmp_path, damage, monkeypatch):
     elif damage == "identity":
         monkeypatch.setattr(snapshots, "IDENTITY", snapshots.IDENTITY + " another")
     else:   # the file of another key renamed over this one
-        identity, kind, key, stamp, blob = yamlio._unpickle(path.read_bytes())
-        path.write_bytes(pickle.dumps((identity, kind, key + "x", stamp, blob)))
+        identity, kind, key, stamp, fp, blob = yamlio._unpickle(path.read_bytes())
+        path.write_bytes(pickle.dumps((identity, kind, key + "x", stamp, fp, blob)))
     g = _load(store, tmp_path / "index")
     _same(g, load_store(store))
     assert snapshots.stats["hits"] == 0
@@ -386,3 +386,76 @@ def test_a_result_that_cannot_be_encoded_is_used_not_written(tmp_path):
     with snapshots.disk_index(tmp_path / "index", lambda p: True):
         assert snapshots.cached("t", "k", [(str(src), None)], lambda: "built", encode=bad) == "built"
     assert not (tmp_path / "index").exists()
+
+
+class _Gate:
+    """A gate with a fingerprint, as brain.yamlcache's: ``verdict`` per call, ``fp`` the fingerprint."""
+
+    def __init__(self, fp="fp-1", verdict=True):
+        self.fp, self.verdict, self.asked = fp, verdict, []
+
+    def __call__(self, path):
+        self.asked.append(path)
+        return self.verdict
+
+    def fingerprint(self, folders):
+        return self.fp
+
+
+def test_a_read_under_the_same_fingerprint_does_not_ask_about_each_file(tmp_path):
+    store = _store(tmp_path)
+    gate = _Gate()
+    _load(store, tmp_path / "index", gate)
+    assert len(gate.asked) > 30   # every source file, at the write
+    gate.asked.clear()
+    _load(store, tmp_path / "index", gate)
+    assert gate.asked == [] and snapshots.stats["hits"] == 1
+
+
+def test_another_fingerprint_asks_again_and_a_refusal_removes_the_snapshot(tmp_path):
+    store = _store(tmp_path)
+    gate = _Gate()
+    _load(store, tmp_path / "index", gate)
+    gate.fp, gate.verdict = "fp-2", False   # the classes changed: the store is sealed now
+    gate.asked.clear()
+    g = _load(store, tmp_path / "index", gate)
+    _same(g, load_store(store))
+    assert gate.asked and snapshots.stats["refused"] == 1 and os.listdir(tmp_path / "index") == []
+
+
+def test_another_fingerprint_that_still_allows_is_read_and_takes_the_new_one(tmp_path):
+    store = _store(tmp_path)
+    gate = _Gate()
+    _load(store, tmp_path / "index", gate)
+    gate.fp = "fp-2"
+    _load(store, tmp_path / "index", gate)
+    assert snapshots.stats["hits"] == 1
+    gate.asked.clear()
+    _load(store, tmp_path / "index", gate)
+    assert gate.asked == [] and snapshots.stats["hits"] == 2
+
+
+def test_a_gate_without_a_fingerprint_is_asked_each_time(tmp_path):
+    store = _store(tmp_path)
+    asked = []
+    _load(store, tmp_path / "index", lambda p: asked.append(p) or True)
+    n = len(asked)
+    _load(store, tmp_path / "index", lambda p: asked.append(p) or True)
+    assert len(asked) == 2 * n and snapshots.stats["hits"] == 1
+
+
+def test_a_name_turned_into_a_link_changes_the_stamp(tmp_path):
+    a = tmp_path / "d" / "a.yaml"
+    a.parent.mkdir()
+    a.write_text("x\n", encoding="utf-8")
+    target = tmp_path / "t.yaml"
+    target.write_text("x\n", encoding="utf-8")
+    _age(tmp_path)
+    before, _ = snapshots.stamp([(str(a.parent), "*.yaml")])
+    a.unlink()
+    try:
+        os.symlink(target, a)
+    except (OSError, NotImplementedError):
+        pytest.skip("no symbolic links here")
+    after, _ = snapshots.stamp([(str(a.parent), "*.yaml")])
+    assert before != after

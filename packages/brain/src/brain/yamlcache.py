@@ -48,12 +48,15 @@ def gates(root: Path | None, index: Path | None = None) -> tuple[Callable[[str],
     both (at the first call of either, once per process)."""
     state: dict = {}
 
-    def classify(path: str) -> str | None:
+    def built() -> None:
         if "classify" not in state:
             # building it reads config.json, the registry and the scope tree through the same memo: those reads stay
             # in memory, never on disk, while the classes are not known yet
-            state["classify"] = _unknown
-            state["classify"], state["index_ceiling"] = _classifier(root, index)
+            state["classify"], state["fingerprint"] = _unknown, _no_fingerprint
+            state["classify"], state["index_ceiling"], state["fingerprint"] = _classifier(root, index)
+
+    def classify(path: str) -> str | None:
+        built()
         return state["classify"](path)
 
     def allow(path: str) -> bool:
@@ -62,10 +65,24 @@ def gates(root: Path | None, index: Path | None = None) -> tuple[Callable[[str],
     def allow_index(path: str) -> bool:
         cls = classify(path)
         return _fits(cls, state.get("index_ceiling", CEILING))
+
+    def fingerprint(folders) -> str | None:
+        """A digest of everything the verdict on the files of ``folders`` depends on but their names (the classes
+        declared, the machine paths, the projects' floors, the ceiling, each folder resolved and its repo); None when
+        the classes cannot be read. The same files under the same fingerprint get the same verdict
+        (research_graph.snapshots reads a snapshot without asking the gate about each file again)."""
+        built()
+        return state["fingerprint"](folders)
+
+    allow_index.fingerprint = fingerprint
     return allow, allow_index
 
 
 def _unknown(path: str) -> str | None:
+    return None
+
+
+def _no_fingerprint(folders) -> str | None:
     return None
 
 
@@ -78,9 +95,9 @@ def _fits(cls: str | None, ceiling: str) -> bool:
     return _rank(cls) <= _rank(ceiling)
 
 
-def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], str | None], str]:
-    """(a file's class, None when it cannot be read; the read index's ceiling). Classes that cannot be read: every
-    file None (fail closed)."""
+def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], str | None], str, Callable]:
+    """(a file's class, None when it cannot be read; the read index's ceiling; the fingerprint of a verdict, see
+    :func:`gates`). Classes that cannot be read: every file None and no fingerprint (fail closed)."""
     try:
         from . import classes, config
         cfg = config.load(root)
@@ -95,7 +112,7 @@ def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], 
         ceiling = INDEX_CEILING if index is not None and _rank(folder_class(index, machines)) >= _rank(
             INDEX_FOLDER_MIN) else CEILING
     except Exception:  # noqa: BLE001 - classes unknown: nothing on disk (fail closed)
-        return _unknown, CEILING
+        return _unknown, CEILING, _no_fingerprint
     seen: dict[str, str | None] = {}
     memo: dict = {}
 
@@ -106,7 +123,22 @@ def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], 
             except Exception:  # noqa: BLE001 - a class that cannot be read: memory only
                 seen[path] = None
         return seen[path]
-    return classify, ceiling
+
+    import hashlib
+    base = repr(([(d.name, d.cls, list(d.globs), list(d.machine)) for d in declared],
+                 [(str(b), c) for b, c in machines], sorted(floors.items()), str(cfg_root), ceiling, CEILING))
+
+    def fingerprint(folders) -> str | None:
+        try:
+            places = []
+            for f in folders:
+                d = _resolved_dir(Path(f))
+                top, main = repo_of(d)
+                places.append((str(d), str(top), str(main)))
+            return hashlib.blake2b(repr((base, places)).encode("utf-8"), digest_size=16).hexdigest()
+        except Exception:  # noqa: BLE001 - no fingerprint: each file is asked about
+            return None
+    return classify, ceiling, fingerprint
 
 
 def folder_class(folder: Path, machines: list[tuple[Path, str]]) -> str:
@@ -172,10 +204,14 @@ def _resolved(f: Path) -> Path:
     """``f.resolve()``, its folder resolved once per process; a file that is itself a link is resolved whole."""
     if f.is_symlink():
         return f.resolve()
-    key = str(f.parent)
+    return _resolved_dir(f.parent) / f.name
+
+
+def _resolved_dir(d: Path) -> Path:
+    key = str(d)
     if key not in _DIRS:
-        _DIRS[key] = f.parent.resolve()
-    return _DIRS[key] / f.name
+        _DIRS[key] = d.resolve()
+    return _DIRS[key]
 
 
 def _rel(p: Path, base: Path) -> str | None:

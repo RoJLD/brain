@@ -84,8 +84,8 @@ def active() -> bool:
 
 
 def stamp(sources: Iterable[Source]) -> tuple[tuple, list[str]]:
-    """(the stamp of ``sources``, the paths of their files): per source, its matching names with their size and
-    modification time, sorted, or ``None`` for a folder or file that is not there."""
+    """(the stamp of ``sources``, the paths of their files): per source, its matching names with their size,
+    modification time and whether the name is a link, sorted, or ``None`` for a folder or file that is not there."""
     parts: list = []
     paths: list[str] = []
     for where, pattern in sources:
@@ -112,7 +112,7 @@ def stamp(sources: Iterable[Source]) -> tuple[tuple, list[str]]:
                 st = e.stat()
             except OSError:
                 continue
-            found.append((e.name, st.st_size, st.st_mtime_ns))
+            found.append((e.name, st.st_size, st.st_mtime_ns, e.is_symlink()))
             paths.append(e.path)
         parts.append((where, pattern, tuple(sorted(found))))
     return tuple(parts), paths
@@ -127,7 +127,7 @@ def _newest(stamp_: tuple) -> int:
         if pattern is None:
             newest = max(newest, found[1])
         else:
-            newest = max([newest, *(m for _n, _s, m in found)])
+            newest = max([newest, *(m for _n, _s, m, _link in found)])
     return newest
 
 
@@ -136,6 +136,20 @@ def _allowed(allow: Callable[[str], bool], paths: list[str]) -> bool:
         return all(allow(p) for p in paths)
     except Exception:  # noqa: BLE001 - a class that cannot be read is no permission: this process only
         return False
+
+
+def _fingerprint(allow: Callable[[str], bool], sources: list) -> str | None:
+    """``allow.fingerprint`` of the sources' folders, when the gate offers one (brain.yamlcache: a digest of what its
+    verdict depends on but the files' names); None otherwise or on any error, and then each file is asked about."""
+    fp = getattr(allow, "fingerprint", None)
+    if fp is None:
+        return None
+    try:
+        folders = sorted({where if pattern is not None else os.path.dirname(where) for where, pattern in sources})
+        out = fp(folders)
+        return out if isinstance(out, str) else None
+    except Exception:  # noqa: BLE001 - no fingerprint: each file is asked about
+        return None
 
 
 def _path(folder: str, kind: str, key: str) -> str:
@@ -155,7 +169,12 @@ def cached(kind: str, key: str, sources: Iterable[Source], build: Callable[[], T
 
     The stamp reads each folder's listing (``os.scandir``), as the file system keeps it: on Windows a file written in
     place shows its new size and time there once its writer closes it; the engine's writes (a temporary file, then a
-    rename) and git's are closed before they appear."""
+    rename) and git's are closed before they appear.
+
+    The gate is asked about every source file when a snapshot is written; a snapshot keeps the gate's fingerprint
+    (``allow.fingerprint``, when it has one), and a read under the same fingerprint and the same stamp (the same
+    files) takes that verdict instead of asking about each file again; under another one, or none, each file is
+    asked."""
     if not active():
         return build()
     folder, allow = _open[-1]
@@ -164,12 +183,14 @@ def cached(kind: str, key: str, sources: Iterable[Source], build: Callable[[], T
     data_stamp, paths = stamp(data)
     before = (data_stamp, stamp(code_)[0])
     entry = _path(folder, kind, key)
-    if not _allowed(allow, paths):
-        stats["refused"] += 1
-        with contextlib.suppress(OSError):
-            os.unlink(entry)   # a store that became sealed leaves no copy behind
-        return (refused or build)()
-    found = _read(entry, kind, key, before)
+    fp = _fingerprint(allow, data)
+    found, fp_written = _read(entry, kind, key, before)
+    if found is _MISS or fp is None or fp_written != fp:
+        if not _allowed(allow, paths):
+            stats["refused"] += 1
+            with contextlib.suppress(OSError):
+                os.unlink(entry)   # a store that became sealed leaves no copy behind
+            return (refused or build)()
     if found is not _MISS:
         try:
             out = decode(found)
@@ -177,6 +198,8 @@ def cached(kind: str, key: str, sources: Iterable[Source], build: Callable[[], T
             pass
         else:
             stats["hits"] += 1
+            if fp_written != fp:   # the classes changed and still allow it: the next read takes the new verdict
+                _write(folder, entry, kind, key, before, found, fp)
             return out
     stats["misses"] += 1
     result = build()
@@ -186,7 +209,7 @@ def cached(kind: str, key: str, sources: Iterable[Source], build: Callable[[], T
             kept = encode(result)
         except Exception:  # noqa: BLE001 - a result that cannot be kept is used, not written
             return result
-        _write(folder, entry, kind, key, before, kept)
+        _write(folder, entry, kind, key, before, kept, fp)
     return result
 
 
@@ -194,19 +217,20 @@ _MISS = object()
 
 
 def _read(entry: str, kind: str, key: str, stamp_: tuple):
-    """The data of the snapshot file ``entry`` when it was made for this kind, key and stamp by this IDENTITY;
-    _MISS for any other or any error (a class the unpickler refuses included)."""
+    """(the data of the snapshot file ``entry``, the gate's fingerprint it was written under) when it was made for this
+    kind, key and stamp by this IDENTITY; (_MISS, None) for any other or any error (a class the unpickler refuses
+    included)."""
     try:
         with open(entry, "rb") as fh:
-            identity, kind_, key_, stamp_written, blob = yamlio._Unpickler(fh).load()
+            identity, kind_, key_, stamp_written, fp, blob = yamlio._Unpickler(fh).load()
         if (identity, kind_, key_, stamp_written) != (IDENTITY, kind, key, stamp_):
-            return _MISS
-        return yamlio._unpickle(blob)[0]
+            return _MISS, None
+        return yamlio._unpickle(blob)[0], fp
     except Exception:  # noqa: BLE001 - a missing, old, torn or foreign snapshot is a miss
-        return _MISS
+        return _MISS, None
 
 
-def _write(folder: str, entry: str, kind: str, key: str, stamp_: tuple, data) -> None:
+def _write(folder: str, entry: str, kind: str, key: str, stamp_: tuple, data, fp: str | None = None) -> None:
     """The snapshot written whole (a temporary file renamed over the old one), when ``data`` round-trips through the
     restricted unpickler; an error leaves the folder as it was."""
     try:
@@ -217,7 +241,7 @@ def _write(folder: str, entry: str, kind: str, key: str, stamp_: tuple, data) ->
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".snapshot-", suffix=".tmp")
         try:
             with os.fdopen(fd, "wb") as fh:
-                pickle.dump((IDENTITY, kind, key, stamp_, blob), fh, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump((IDENTITY, kind, key, stamp_, fp, blob), fh, protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp, entry)
             stats["writes"] += 1
         except BaseException:
