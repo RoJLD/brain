@@ -15,7 +15,9 @@ Three modes: ``auto`` (the day's coordinators and their lots), ``night`` (the ni
 - ``handover_at``: the share of a session's context budget at which it checkpoints and hands over (default
   :data:`HANDOVER_AT`, the owner's sub-session rule); for ``night``, absent: ``night.restart_at``, else the night
   queue's own default (:data:`NIGHT_HANDOVER_AT`).
-- ``merge``: ``{OWNER/NAME: {conditions, hold, adr}}``, the merges a coordinator makes without a per-PR word from the
+- ``merge`` (not for ``night``, whose merges are the night queue's own ``night.merge`` and ``night.repos``, shown
+  as merge rules under its gate; brain check refuses ``run_modes.night.merge``, which nothing reads):
+  ``{OWNER/NAME: {conditions, hold, adr}}``, the merges a coordinator makes without a per-PR word from the
   owner in that mode: the conditions that must all hold (ids of :data:`CONDITIONS`; one this engine does not know is
   shown as such, never an error, so a newer brain may add one), the globs of the paths that leave a PR to the owner,
   and the ADR that grants it. A repo not named: every merge waits on the owner.
@@ -53,7 +55,10 @@ CONDITIONS = {
     "records_check": "brain check and brain record check green on the head",
     "clean": "GitHub reads it CLEAN",
     "at_head_read": "merged at the head read (gh pr merge --match-head-commit)",
+    "review_stamp": "brain merge-ready's review stamp, with no finding open",
 }
+# What the night queue's gate checks before it merges (brain.nightqueue, brain merge-ready)
+NIGHT_CONDITIONS = ("review_stamp", "ci_green_at_head", "public_check", "no_one_way_door", "at_head_read")
 BOUNDS = {"quota_stop": (1.0, 100.0), "handover_at": (0.1, 0.95)}
 
 
@@ -118,9 +123,27 @@ def mode(cfg: config.Config | None, name: str | None = None) -> dict:
             out[k], src[k] = old, f"night.{legacy}"
         else:
             out[k], src[k] = default, "default"
-    out["merge"] = _merge_of(raw.get("merge"))
+    if name == "night":   # the night queue merges under night.merge and night.repos: show what it runs on
+        out["merge"], src["merge"] = _night_merge(night)
+    else:
+        out["merge"] = _merge_of(raw.get("merge"))
+        src["merge"] = f"{key}.merge" if out["merge"] else "none"
     out["sources"] = src
     return out
+
+
+def _night_merge(night: dict) -> tuple[dict, str]:
+    """The night queue's merges as merge rules, and their source: with ``night.merge`` on, each repo of
+    ``night.repos`` under the night's gate (brain.nightqueue: brain merge-ready, then gh pr merge
+    --match-head-commit; a one-way door or a ``night.hold`` path held for the morning); off: none."""
+    repos = night.get("repos") if isinstance(night.get("repos"), list) else []
+    repos = [r for r in repos if isinstance(r, str) and REPO_RE.match(r)]
+    if night.get("merge") is not True or not repos:
+        return {}, "night.merge off" if night.get("merge") is not True else "night.repos empty"
+    hold = night.get("hold") if isinstance(night.get("hold"), list) else []
+    rule = {"conditions": list(NIGHT_CONDITIONS), "hold": [g for g in hold if isinstance(g, str) and g.strip()],
+            "adr": ""}
+    return {r: dict(rule) for r in repos}, "night.merge, night.repos"
 
 
 def _merge_of(raw) -> dict:
@@ -177,6 +200,9 @@ def check(cfg: config.Config) -> list[str]:
     for name in MODES:
         m = raw.get(name)
         merge = m.get("merge") if isinstance(m, dict) else None
+        if name == "night" and merge is not None:
+            errors.append(f"{config.FILE}: run_modes.night.merge is not read: the night queue merges under "
+                          "night.merge and night.repos (brain modes show night shows them); set them there")
         for repo in merge if isinstance(merge, dict) else ():
             if not REPO_RE.match(str(repo)):
                 errors.append(f"{config.FILE}: run_modes.{name}.merge {repo!r}: a repo is OWNER/NAME")
@@ -207,7 +233,9 @@ def render(ms: list[dict]) -> list[str]:
         out.append(f"  quota stop   {m['quota_stop']:g} % ({src['quota_stop']})")
         out.append(f"  hand-over    at {_pct(m['handover_at'])} of the context budget ({src['handover_at']})")
         if not m["merge"]:
-            out.append("  merges       none without the owner's word")
+            out.append(f"  merges       none without the owner's word ({src['merge']})")
+        elif src["merge"].startswith("night."):
+            out.append(f"  merges       {src['merge']}: the night queue's gate")
         for repo, rule in m["merge"].items():
             out.append(f"  merge        {repo}" + (f" (adr {rule['adr']})" if rule["adr"] else ""))
             for c in rule["conditions"]:

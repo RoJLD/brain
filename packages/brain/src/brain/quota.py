@@ -422,7 +422,8 @@ def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str 
                 q["fit_usd"] += x["usd"]
             q["fit_usd"] = round(q["fit_usd"], 2)
         fc["queue"] = q
-    fc["quota_stop"] = stop or quota_stop()
+    # the mode's stop is a weekly percent: the other windows keep the default line and no stop now
+    fc["quota_stop"] = (stop or quota_stop()) if window == "week" else {"pct": WARN, "mode": "", "set": False}
     fc["level"], fc["advice"] = advice(fc)
     fc["line"] = line(fc)
     return fc

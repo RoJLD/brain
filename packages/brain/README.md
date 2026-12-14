@@ -1789,13 +1789,16 @@ may hold its coordinators' session cap (`sessions`: read by the coordinators, no
 enforces `usage.guard.sessions`, and `brain check` refuses a mode cap above it), its quota stop (`quota_stop`, default
 85 %), its hand-over threshold (`handover_at`, default 0.8 of the context budget; `night` falls back to
 `night.quota_stop` and `night.restart_at`, then 85 and 0.6) and its merges made without a per-PR word (`merge`: per `OWNER/NAME`, the conditions that must
-all hold, the globs that leave a PR to the owner, the ADR that grants it; a repo not named waits on the owner). The
+all hold, the globs that leave a PR to the owner, the ADR that grants it; a repo not named waits on the owner; the
+`night` mode's merges are the night queue's `night.merge` and `night.repos`, shown with that source, and `brain check`
+refuses a `run_modes.night.merge` nothing would read). The
 values copy what the owner's ADRs grant; no key grants anything by itself.
 
 - **`brain modes show [MODE] [--json]`**: each mode resolved, the one in force marked, each value with where it comes
   from (the key, or `default`); a merge condition this engine does not know is shown as such, never an error.
 - `brain usage quota`'s advice reads the quota stop of the mode in force: from the stop at the reset, only P0/P1
-  waves; once the week's percent now reaches a stop the mode sets (not the default), « open no new wave ». `brain brief`'s checkpoint line says the mode's hand-over
+  waves; once the week's percent now reaches a stop the mode sets (not the default), « open no new wave »; the
+  5-hour window keeps the default line and no stop. `brain brief`'s checkpoint line says the mode's hand-over
   threshold. The night queue takes `run_modes.night`'s `quota_stop` and `handover_at` over `night.quota_stop` and
   `night.restart_at` when they are set.
 

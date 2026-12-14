@@ -44,7 +44,7 @@ def test_a_mode_resolves_each_value_and_says_where_from(tmp_path, monkeypatch):
     auto = runmodes.mode(cfg, "auto")
     assert (auto["sessions"], auto["quota_stop"], auto["handover_at"]) == (6, 70.0, 0.6)
     assert auto["sources"] == {"sessions": "run_modes.auto.sessions", "quota_stop": "run_modes.auto.quota_stop",
-                               "handover_at": "run_modes.auto.handover_at"}
+                               "handover_at": "run_modes.auto.handover_at", "merge": "run_modes.auto.merge"}
     assert auto["merge"]["someone/records"]["hold"] == ["config.json", "plugins/**"]
     assert auto["merge"]["someone/engine"]["adr"] == "adr-2026-01-01-standing"
     assert runmodes.unknown_conditions(auto) == ["a_newer_condition"]
@@ -166,3 +166,35 @@ def test_the_night_queue_takes_run_modes_night_over_night(tmp_path, monkeypatch)
     assert runmodes.mode(cfg, "night")["quota_stop"] == st["quota_stop"]   # brain modes show says what the night runs
     cfg = _cfg(tmp_path, monkeypatch, {"run_modes": {"night": {"quota_stop": 0}}})   # out of bounds: not laid over
     assert nightqueue.settings(cfg)["quota_stop"] == 85.0
+
+
+def test_the_mode_stop_applies_to_the_weekly_window_only(tmp_path, monkeypatch):
+    _cfg(tmp_path, monkeypatch, {"run_modes": {"auto": {"quota_stop": 85}}})
+    now = datetime(2026, 1, 5, 12, tzinfo=timezone.utc)
+    assert quota.forecast([], [], now)["quota_stop"]["set"] is True
+    fc5 = quota.forecast([], [], now, window="5h")
+    assert fc5["quota_stop"] == {"pct": quota.WARN, "mode": "", "set": False}
+    base = {"readings": 1, "conversion": {"pct_per_usd": 0.03}, "pct_now": 88.0, "pace": {"at_reset": 90.0},
+            "window": "5h", "quota_stop": fc5["quota_stop"]}
+    assert quota.advice(base) == ("p0p1", "open only P0/P1 waves")   # 88 % of the 5h window: no weekly stop
+
+
+def test_the_night_mode_shows_the_merges_the_night_queue_runs_on(tmp_path, monkeypatch, capsys):
+    cfg = _cfg(tmp_path, monkeypatch, {"night": {"merge": True, "repos": ["someone/engine"], "hold": ["docs/**"]}})
+    night = runmodes.mode(cfg, "night")
+    assert night["sources"]["merge"] == "night.merge, night.repos"
+    assert night["merge"] == {"someone/engine": {"conditions": list(runmodes.NIGHT_CONDITIONS), "hold": ["docs/**"],
+                                                 "adr": ""}}
+    assert not runmodes.unknown_conditions(night)
+    assert cli.main(["modes", "show", "night"]) == 0
+    out = capsys.readouterr().out
+    assert "merges       night.merge, night.repos: the night queue's gate" in out
+    assert "merge        someone/engine" in out and "review stamp, with no finding open" in out
+    for night_cfg, why in (({"merge": False, "repos": ["someone/engine"]}, "night.merge off"),
+                           ({"merge": True}, "night.repos empty"), ({}, "night.merge off")):
+        m = runmodes.mode(_cfg(tmp_path, monkeypatch, {"night": night_cfg}), "night")
+        assert m["merge"] == {} and m["sources"]["merge"] == why
+    assert runmodes.mode(cfg, "auto")["sources"]["merge"] == "none"
+    cfg = _cfg(tmp_path, monkeypatch, {"run_modes": {"night": {"merge": {"someone/engine": {"conditions": []}}}}})
+    assert runmodes.mode(cfg, "night")["merge"] == {}   # never read: the night queue's keys are what it runs on
+    assert any("run_modes.night.merge is not read" in e for e in config.check_config(cfg))
