@@ -39,14 +39,8 @@ def run(args, root: Path) -> int:
     here = _project(args, root)
     rep = loops.read(root)
     late = loops.missed(rep.loops)
-    if args.json and args.write:
-        print("brain loops: --json or --write, not both")
-        return 2
     if args.json:
-        print(json.dumps(_keys({"file": loops.FILE, "present": rep.present, "loops": rep.loops, "missed": late,
-                                "errors": rep.errors, "warnings": rep.warnings}), indent=2, ensure_ascii=False,
-                         default=str))
-        return 1 if rep.errors else 0
+        return _json(args, loops, rep, late)
     if not rep.present:
         print(f"no {loops.FILE} at {root}: no loop declared (docs/loops.md)")
         return 0
@@ -63,6 +57,17 @@ def run(args, root: Path) -> int:
               f"{len(late)} macro loop(s) past {loops.MISSED} periods")
     else:
         print("\n".join(_line(loops, lp) for lp in sorted(rep.loops, key=lambda x: _rank(loops, x))))
+    return 1 if rep.errors else 0
+
+
+def _json(args, loops, rep, late: list[dict]) -> int:
+    """--json: the loops, the missed ones, the errors and warnings; 1 on an error, 2 with --write (one or the other)."""
+    if args.write:
+        print("brain loops: --json or --write, not both")
+        return 2
+    print(json.dumps(_keys({"file": loops.FILE, "present": rep.present, "loops": rep.loops, "missed": late,
+                            "errors": rep.errors, "warnings": rep.warnings}), indent=2, ensure_ascii=False,
+                     default=str))
     return 1 if rep.errors else 0
 
 
