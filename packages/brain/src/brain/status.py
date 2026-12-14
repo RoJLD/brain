@@ -246,7 +246,7 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
                                   audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None,
                                   sched=sched, watched=watched, checkout_rows=rows("checkouts"),
                                   last_open=(last.get(p.name) or {}).get("open"), branch_rows=rows("branches"),
-                                  premise_rows=rows("premises"))
+                                  premise_rows=rows("premises"), child_rows=rows("children"))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))
@@ -294,7 +294,16 @@ def probed(p: projects.Project, stack_reg, index, checkouts: alerts.Checkouts | 
             "code_index": ({"error": str(index)} if isinstance(index, Exception)
                            else code_index_of(p, *index) if index and index[0] else []),
             "checkouts": alerts.checkout_rows(p, checkouts),   # a dirty main checkout (wi-brain-main-checkout-clean)
-            "branches": alerts.branch_rows(p, checkouts)}     # work left hanging (wi-brain-branch-health)
+            "branches": alerts.branch_rows(p, checkouts),     # work left hanging (wi-brain-branch-health)
+            "children": _children(p)}                         # a child stalled mid-lot (brain.childwatch)
+
+
+def _children(p: projects.Project) -> list[dict]:
+    """The stalled children (brain.childwatch), read for the brain's own project only, which carries them."""
+    if not alerts.carries_engine(p):
+        return []
+    from . import childwatch
+    return childwatch.stalled()
 
 
 def _probes(root: Path | None, quick: bool) -> tuple:

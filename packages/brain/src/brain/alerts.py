@@ -26,6 +26,11 @@ through the notification channels (brain.notify) per level. Every source is read
              is the personal brain).
   session    a master past 80 % of its budget that still has live children (the budget watch's master state,
              brain.budget; ST-4): warn, error from 90 %; carried as engine is.
+  child      a child session stalled mid-lot (brain.childwatch, wi-brain-child-stalled-alert): not archived, silent
+             CHILD_HOURS (3) or more, waiting on no one, with work unfinished (files modified, commits pushed nowhere,
+             a PR open): key ``child:<id>``, warn when its process stopped (mid-turn, on an API error or a usage
+             refusal, or no transcript here), info when its turn ended cleanly; carried as engine is; probed, never
+             with ``--quick``.
   probe      this machine's dependency probes (brain.depprobes, config.json ``probes``) that are not OK: key
              ``probe:<name>``, at the probe's level; carried as engine is. The pass (``brain alerts`` without
              ``--quick``) runs them; a view reads their last run.
@@ -104,7 +109,7 @@ ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS
 MONTHS = 2            # the event files read: this month's and the one before
 SHOWN = 3             # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
-           "checkout", "branch", "premise")
+           "checkout", "branch", "premise", "child")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
 CHECKOUT_SHOWN = 3        # the files a dirty checkout's alert names
 MASTER_HOURS = 6      # a master the session tree does not know: its watch state written this recently is a live one's
@@ -839,6 +844,14 @@ def master_alerts(cfg: Config, now: datetime) -> list[Alert]:
     return out
 
 
+def child_alerts(cfg: Config, rows) -> list[Alert]:
+    """A child stalled mid-lot (brain.childwatch.stalled rows; None when not probed): key ``child:<id>``."""
+    from . import childwatch
+    return [Alert(cfg.project, f"child:{r['host_id'] or r['session']}", cfg.levels.get("child") or childwatch.level(r),
+                  "child", r["name"] or r["host_id"] or r["session"], childwatch.describe(r))
+            for r in rows or []]
+
+
 def probe_alerts(cfg: Config, rows) -> list[Alert]:
     """Each dependency probe that is not OK (brain.depprobes's rows): key ``probe:<name>``, at its level (or
     ``levels: {probe: ...}``), since it entered its state."""
@@ -1104,7 +1117,8 @@ def _sorted(alerts: list[Alert]) -> list[Alert]:
 
 def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                watched: set[str] | None = None, now: datetime | None = None, probe_rows=None,
-               checkout_rows=None, last_open: dict | None = None, branch_rows=None, premise_rows=None) -> list[Alert]:
+               checkout_rows=None, last_open: dict | None = None, branch_rows=None, premise_rows=None,
+               child_rows=None) -> list[Alert]:
     """The open alerts of ``p`` from what was measured (brain.status's stacks, code index, audit and main checkout
     rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when not read) and, for the brain's
     own project, the dependency probes' rows (None: their last run, brain.depprobes.last). ``last_open``: the
@@ -1126,6 +1140,7 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
         out += engine_alerts(cfg, now)
         out += hook_timeout_alerts(cfg, now)
         out += master_alerts(cfg, now)
+        out += child_alerts(cfg, child_rows)
         if probe_rows is None:
             from . import depprobes
             probe_rows = depprobes.last()["probes"]
