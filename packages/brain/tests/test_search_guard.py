@@ -128,9 +128,15 @@ def test_the_prefilter_starts_python_for_dotted_roots_in_bash():
     assert _needs_python(["grep -r x ./src", "rg x /.config/x"]) == [False, False]
 
 
-@pytest.mark.parametrize("command", ["grep -r x /./", "ls -R /./", "rg x /./."])
+@pytest.mark.parametrize("command", ["grep -r x /./", "ls -R /./", "rg x /./.", "rg x /mnt/c/./",
+                                     "grep -r x /cygdrive/c/.", "rg x C:/./"])
 def test_dotted_roots_in_bash_are_refused(plat, command):
     assert bash(plat, command), command
+
+
+def test_a_dot_part_is_dropped_before_a_drive_root_is_matched():
+    assert guards._root("C:\\.\\", "/w") and guards._root("/mnt/c/./", "/w") and guards._root("\\.\\", "/w")
+    assert not guards._root("/./etc", "/w") and not guards._root("./src", "/w") and not guards._root("/.git", "/w")
 
 
 def test_the_prefilter_starts_python_for_powershells_backslash_roots():

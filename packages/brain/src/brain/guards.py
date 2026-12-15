@@ -3450,7 +3450,9 @@ def _root(arg: str, cwd: str) -> bool:
     /mnt/c); a word that only a variable or a substitution could tell is read from ``cwd`` (brain.guards._path)."""
     word = arg.strip().strip("\"'")
     word = re.sub(r"(?<=[\\/])\*$", "", word) or word   # /* : the shell expands it to every top folder
-    if DRIVE_ROOT.match(word):
+    # a "." path part names the same folder (C:\.\, /mnt/c/./): read alike on every system, a drive's path is no
+    # relative one where the drive is not (C: on Linux); never after a colon (C:. is the drive's current folder)
+    if DRIVE_ROOT.match(re.sub(r"(?<=[\\/])\.(?=[\\/]|$)", "", word) or word):
         return True
     p = _path(word, cwd)
     return os.path.dirname(p) == p
