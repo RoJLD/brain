@@ -152,7 +152,8 @@ could not open. A machine without its key reads the headers only.
 
 ### Post-quantum keys
 
-age 1.3 makes post-quantum keys (recipients `age1pq1...`, hybrid ML-KEM-768: `age-keygen -pq`) and refuses to mix them with classic recipients in one file (« incompatible recipients »), lest the
+age 1.3 makes post-quantum keys (recipients `age1pq1...`, hybrid ML-KEM-768: `age-keygen -pq`, and plain
+`age-keygen` since age 1.4.0) and refuses to mix them with classic recipients in one file (« incompatible recipients »), lest the
 file be only as safe as its classic recipients. `brain msg key init` makes whatever the machine's `age-keygen` makes;
 it has no option of its own for the class. A machine may thus hold a post-quantum message key beside classic ones
 (the vault's recovery key is classic): the body is then sealed by class, the classic keys' file in `data` and the
