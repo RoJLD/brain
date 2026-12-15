@@ -1,7 +1,10 @@
 {
  "next": [
+  "--all",
   "--explain",
   "--json",
-  "--project"
+  "--project",
+  "--scope",
+  "--top"
  ]
 }

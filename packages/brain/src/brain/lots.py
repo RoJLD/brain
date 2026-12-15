@@ -70,7 +70,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import closemerged, collisions, governor, lotpolicy, planclaims, quota, resume, wavegate, waveretro, waves
+from . import (closemerged, collisions, governor, lotpolicy, planclaims, quota, ready, resume, wavegate, waveretro,
+               waves)
 from .lotpolicy import (CARRY_DAYS, POINTS, Ceiling, Params, budget_of, is_code, module_history, params_of,
                         points_of, split_command, starvation_line, starvation_slot)
 
@@ -724,11 +725,18 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]]) -> tuple[
 
 def as_done(pl: waves.Plan, ids) -> waves.Plan:
     """The plan with ``ids`` counted done: out of the open items, the lots and the quick-win slot's candidates, and
-    satisfied as a prerequisite."""
+    satisfied as a prerequisite. ``ids`` as :func:`merged_of` gives them (item -> its merged PRs): those PRs stand for
+    the ``props.pr`` the items do not hold yet, which the gate of the pinned release reads (brain.releasedeps)."""
+    refs = ids if isinstance(ids, dict) else {}
     ids = set(ids)
     if not ids:
         return pl
-    nodes = {k: ({**n, "status": "done"} if k in ids else n) for k, n in pl.nodes.items()}
+
+    def done(k: str, n: dict) -> dict:
+        p = waves._props(n)
+        pr = ", ".join(x for x in (str(p.get("pr") or ""), *(refs.get(k) or ())) if x)
+        return {**n, "status": "done", "props": {**p, "pr": pr} if pr else p}
+    nodes = {k: (done(k, n) if k in ids else n) for k, n in pl.nodes.items()}
     out = waves.build(nodes, pl.edges, pl.ddrs)
     out.claims, out.foreign, out.gate = pl.claims, pl.foreign, pl.gate   # what was read stays on the plan
     return out
@@ -738,7 +746,7 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
          hot: tuple[str, ...] = (), repos: list[tuple[str, Path]] | None = None,
          include_merged: bool = False, merged: tuple[dict, dict] | None = None,
          read_merged: bool = True, workers: int | None = None, claims=None, today: date | None = None,
-         settings: Params | None = None) -> WavePlan:
+         settings: Params | None = None, gate=None) -> WavePlan:
     """The plan of ``wave`` (its release or id; default the current wave, brain next's) in ``store``. With ``repos``
     ((name, checkout)), the items their merged PRs deliver and not closed yet count as done (:func:`merged_of`; or
     ``merged``, that pair already read; none read when ``read_merged`` is false), unless ``include_merged`` keeps them
@@ -746,9 +754,11 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     strong entry gets the files its module's last merged PRs touched (:func:`module_history`). ``claims``
     (brain.planclaims.View): the items another worker holds are in no lot, listed apart. ``settings``: config.json
     ``wave_plan`` (default read from ``root``, :func:`params_of`): the convergence ceiling and the starvation slot's
-    share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot).
+    share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot). A
+    prerequisite another store holds is read there, and one merged in the engine counts as met only once the pinned
+    release holds it (brain.ready.link; ``gate``, brain.releasedeps.Gate, when already read).
     :class:`ValueError` when the store holds no such wave."""
-    pl = planclaims.mark(waves.load(store, root), claims)
+    pl = ready.link(planclaims.mark(waves.load(store, root), claims), root, store, gate)
     wid = _wave_id(pl, wave, store)
     prm = settings if settings is not None else params_of(root)
     day = today or datetime.now(timezone.utc).date()

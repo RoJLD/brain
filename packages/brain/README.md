@@ -689,6 +689,20 @@ cockpit's frontier takes the same order by default, sorts by score on demand, an
 the value and the score. Every number is a written setting of `brain.ranking` (`SCORE`, `VALUE`, `HIGH`), which
 `brain forecast` shares for its tie-breaks.
 
+**Every project at once** ([docs/next-all.md](docs/next-all.md)): `brain next --all` (or `--scope REF`, a node of the
+scope tree) prints one table of the registry's projects, each with its open wave and its open items startable, doing,
+blocked, waiting on the owner or claimed, then the open items of all of them in one order, in a wave or in none
+(`brain.backlog`): the owner's priority, then what each one frees in every store, directly or through others (5 open
+items or more, 1 to 4, none), then its size, the smaller first. A project whose items live in another store counts
+those and says where; a read-only one is shown and never read; what waits on the owner is marked. `--explain` says each
+part of an item's place, `--json` is `next-all/v1`.
+
+**Prerequisites** are read where they live: in the store that holds them, and, for one merged in the engine, in the
+release the brain pins (`engine.pin`): until a tag that holds the pull request is pinned, the item that uses it stays
+« after » it, an item of the engine itself excepted (`brain.releasedeps`). `brain next` ends with the items, in a wave
+or in none, whose last prerequisite was met in the last 3 days (`brain.ready`); the alerts pass carries them at level
+info (source `ready`).
+
 **Ageing** (`brain.ageing`): in `brain next`, an open P2 or P3 item (its priority confirmed or proposed) climbs a
 quarter of a priority band for each full week of age beyond 14 days, one band at most (`GRACE_DAYS`, `PER_WEEK`,
 `CAP`). A P3 at the cap ranks among the P2s by its score; a P2 at the cap reaches the P1s' band and ranks after every
@@ -982,6 +996,9 @@ brain journal last [N] [--titles] [--json]     # the last N dated entries (defau
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
+brain next --all | --scope REF [--top N] [--explain] [--json]   # every project's wave and items by state, then the
+                                               # whole backlog in one order: priority, what it frees, size
+                                               # (docs/next-all.md)
 brain review-owed [--json]                     # the PRs merged without their review round, still to review
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```

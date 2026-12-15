@@ -57,6 +57,10 @@ through the notification channels (brain.notify) per level. Every source is read
              a quarter of an hour of awake time (brain.schedule.watch_sampler): warn, key ``sampler:silent``, carried
              by the project that declares the schedule; a machine that only declares it is brain schedule list's to
              say. Read from a file, with ``--quick`` too.
+  ready      an item free to start: its last prerequisite was met in the last 3 days, an engine change once the
+             pinned release holds it (brain.ready, wi-brain-dependency-ready-alert): info, key ``ready:<item>``
+             (``levels: {ready: ...}``), in a wave or in none. Read from the stores' files and git, every store of
+             the registry once a run; never with ``--quick``.
   loop       a macro loop of the root's loops.yaml whose last run is two periods old or more (brain.loops, LC-9):
              warn, key ``loop:<id>`` (``levels: {loop: ...}``); read offline, the root's owner only.
 
@@ -115,7 +119,7 @@ ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS
 MONTHS = 2            # the event files read: this month's and the one before
 SHOWN = 3             # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
-           "checkout", "branch", "premise", "loop", "child", "sampler")
+           "checkout", "branch", "premise", "loop", "child", "sampler", "ready")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
 CHECKOUT_SHOWN = 3        # the files a dirty checkout's alert names
 MASTER_HOURS = 6      # a master the session tree does not know: its watch state written this recently is a live one's
@@ -1115,6 +1119,23 @@ def premise_alerts(cfg: Config, rows) -> list[Alert]:
             for r in rows or [] if isinstance(r, dict) and r.get("key")]
 
 
+def ready_rows(root: Path | None, now: datetime) -> dict[str, list[dict]]:
+    """Each project's items free to start since their last prerequisite was met (brain.ready.alert_rows), from every
+    store of the registry read once (an item may wait on another store's)."""
+    from . import backlog, ready
+    if projects.registry_file(root) is None:
+        return {}
+    found = backlog.read(root or Path.cwd(), overlay=False).ready_by_project(now.date())
+    return {name: ready.alert_rows(rows) for name, rows in found.items()}
+
+
+def ready_alerts(cfg: Config, rows) -> list[Alert]:
+    """An item free to start: info (``levels: {ready: ...}``). ``rows``: one project's of :func:`ready_rows`, None
+    when not probed."""
+    return [Alert(cfg.project, r["key"], cfg.levels.get("ready") or "info", "ready", r["subject"], r["message"])
+            for r in rows or [] if isinstance(r, dict) and r.get("key")]
+
+
 def loop_alerts(cfg: Config, p: projects.Project, now: datetime) -> list[Alert]:
     """The macro loops of ``p``'s root two periods past their last run (brain.loops.missed): warn. The root's owner
     only, as its records; a loops file that cannot be read is brain check's to say."""
@@ -1150,7 +1171,7 @@ def _sorted(alerts: list[Alert]) -> list[Alert]:
 def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                watched: set[str] | None = None, now: datetime | None = None, probe_rows=None,
                checkout_rows=None, last_open: dict | None = None, branch_rows=None, premise_rows=None,
-               child_rows=None) -> list[Alert]:
+               child_rows=None, ready_rows=None) -> list[Alert]:
     """The open alerts of ``p`` from what was measured (brain.status's stacks, code index, audit and main checkout
     rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when not read) and, for the brain's
     own project, the dependency probes' rows (None: their last run, brain.depprobes.last). ``last_open``: the
@@ -1168,6 +1189,7 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
     out += checkout_alerts(cfg, checkout_rows, last_open=last_open)
     out += branch_alerts(cfg, branch_rows)
     out += premise_alerts(cfg, premise_rows)
+    out += ready_alerts(cfg, ready_rows)
     out += loop_alerts(cfg, p, now)
     out += sampler_alerts(cfg, p, now)
     if carries_engine(p):
@@ -1209,12 +1231,13 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     sched = {} if quick else read_scheduler(status._alert_configs(projs))
     last = state_load()
     scope = None if quick else checkouts(root)   # each main checkout read once, carried by one project
+    free = {} if quick else ready_rows(root, _now())   # every store of the registry read once
     out = []
     for p in projs:
         d = {"project": p.name, "found": p.root.is_dir()}
         if d["found"]:
             measured = {} if quick else {"audit": status.audit_of(p), **status.probed(p, stack_reg, index, scope),
-                                         "premises": premise_rows(p)}
+                                         "premises": premise_rows(p), "ready": free.get(p.name) or []}
             d.update(status.alerts_of(p, measured, stack_reg, sched, last))
         out.append(d)
     return {"projects": out, "quick": quick}

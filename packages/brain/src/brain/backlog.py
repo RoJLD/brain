@@ -1,0 +1,451 @@
+"""``brain next --all`` and ``--scope REF`` (wi-brain-next-all): every project of the registry in one table, then the
+open items of all of them in one order, at zero token, from the stores' files and git. Read only: nothing is written,
+in any project.
+
+**A project's row**: its open wave (the lowest release not closed) when it has one, its open items by state, and the
+first ones to take (its wave's, else its frontier's). The states are exclusive, the first that holds (:func:`state`):
+``doing``; ``blocked`` (an unmet prerequisite, or the status blocked with nothing waiting on the owner); ``waiting``
+on the owner; ``claimed`` by another worker (brain.planclaims); ``startable``.
+
+- A **hosted** project (no store of its own, or an empty one): its items live in another store, whose items name it
+  by their ``props.repo`` (else ``props.where``): its id, an alias of it or its folder. Its row counts those and says
+  where they live (``hosted``); when no item names it, its counts are unknown (null, « - »), never 0.
+- A **read-only** project or a tenant mount: its row says so, its counts are unknown; nothing is read there.
+- A store that does not parse, or a folder missing here: the row says why, its counts are unknown.
+- The totals count an item once, whatever rows show it.
+
+**The order** (:meth:`Backlog.key`) is over every open item, its wave or none, and unaged (brain.ageing lifts what is
+old; this list is what is worth doing). It reads « small with a large effect, then medium with a large effect », inside
+the owner's priority:
+
+1. the owner's priority (confirmed before proposed, none last), then the owner's ``props.order``;
+2. what it frees, by band (:data:`BANDS`): the open items that wait on it, directly or through others, in every store,
+   each counted once (brain.chain.downstream): ``large`` from 5, ``some`` from 1, ``none``. By band, because the exact
+   count would put an item of size L that frees 16 before one of size S that frees 15;
+3. its size, the smaller first (none counts as M);
+4. inside one size, how many of the freed items are P0 or P1, then the exact count, then the id.
+
+An item that waits on the owner, on another item or on another worker keeps its place and says so; the text lists those
+one can act on (``startable``, ``waiting``), ``--json`` the whole order.
+
+A prerequisite in another store is read there, and one merged in the engine is met only once the pinned release holds
+it (brain.releasedeps). The items merged and not closed yet of a project with an open wave count done, as ``brain
+next`` counts them (brain.lots.merged_of).
+
+``--json`` is ``next-all/v1`` (docs/next-all.md, brain.contracts): a reader ignores a key and a row's ``kind`` it does
+not know (a container of the scope tree that adds up the rows below it may come as one).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import date
+from functools import cached_property
+from pathlib import Path
+
+from . import chain, config, crossstore, lots, planclaims, projects, ranking, ready, releasedeps, scopes, sizing, waves
+
+V = 1
+FORMAT = f"next-all/v{V}"
+BANDS = (("large", 5), ("some", 1), ("none", 0))   # what an item frees, the least of each band (the docstring's 2.)
+HIGH = ("P0", "P1")
+STATES = ("startable", "doing", "blocked", "waiting", "claimed")
+ACT = ("startable", "waiting")   # the states the text lists: the others wait on no one who reads it
+TOP, NEXT = 15, 3                # the items listed, and each row's next ones
+KINDS = {"project": "write", "read": "read", "mount": "mount"}   # a scope tree node shown as a row -> its access
+KEYS = {"document": ("v", "format", "scope", "owner", "projects", "totals", "backlog", "ready", "gate", "errors"),
+        "project": ("project", "kind", "parent", "title", "access", "found", "wave", "open", *STATES, "next", "hosted",
+                    "note"),
+        "wave": ("id", "release", "items", "open", "done"),
+        "hosted": ("project", "store", "items", "by"),
+        "item": ("rank", "id", "project", "for", "title", "state", "status", "priority", "proposed", "order", "effect",
+                 "frees", "frees_high", "size", "wave", "after", "unreleased", "waits_on_owner", "claim", "explain"),
+        "ready": (*ready.KEYS, "project"),
+        "states": STATES, "effects": tuple(b for b, _ in BANDS)}
+
+
+def band(frees: int) -> str:
+    return next(name for name, least in BANDS if frees >= least)
+
+
+def state(plan: waves.Plan, nid: str) -> str:
+    """An open item's one state (the docstring's order)."""
+    status = plan.status(nid)
+    if status == "doing":
+        return "doing"
+    if plan.blockers(nid):
+        return "blocked"
+    if plan.owner_waits(nid):
+        return "waiting"
+    if status == "blocked":
+        return "blocked"
+    return "claimed" if plan.held(nid) else "startable"
+
+
+@dataclass
+class Part:
+    """One loaded project as read: its own plan (its waves), the ids of its work items, what could not be read."""
+    project: projects.Project
+    plan: waves.Plan | None = None
+    stores: list[tuple[str, Path]] = field(default_factory=list)   # (its path from the project's root, the store)
+    note: str = ""
+
+
+@dataclass
+class Backlog:
+    """Every store of the registry read once, and the plan of their nodes and edges together."""
+    root: Path
+    tree: scopes.Tree
+    node: str = scopes.GLOBAL
+    parts: dict[str, Part] = field(default_factory=dict)
+    plan: waves.Plan = field(default_factory=lambda: waves.Plan({}))   # every store's: the prerequisites, the chains
+    home: dict[str, str] = field(default_factory=dict)   # node id -> the project whose store holds it
+    store: dict[str, str] = field(default_factory=dict)  # node id -> that store, from its project's root
+    errors: list[str] = field(default_factory=list)
+
+    # --- what each item is ---
+
+    @cached_property
+    def items(self) -> list[str]:
+        """Every open work item, whatever the scope."""
+        return [i for i in self.plan.nodes if self.open(i)]
+
+    def open(self, nid: str) -> bool:
+        return self.plan.is_item(nid) and self.plan.status(nid) in waves.OPEN
+
+    @cached_property
+    def _down(self) -> dict[str, set[str]]:
+        return chain.dependents(self.plan.edges)
+
+    def frees(self, nid: str) -> tuple[int, int]:
+        """(the open items it frees, those of them P0 or P1)."""
+        if nid not in self._freed:
+            found = chain.downstream([nid], self._down, self.open)
+            self._freed[nid] = len(found), sum(1 for i in found if self.plan.ranker.priority(i)[0] in HIGH)
+        return self._freed[nid]
+
+    @cached_property
+    def _freed(self) -> dict[str, tuple[int, int]]:
+        return {}
+
+    def size(self, nid: str) -> str:
+        """Its size, '' when it has none (or one off the scale)."""
+        s = str(waves._props(self.plan.nodes.get(nid) or {}).get("size") or "")
+        return s if s in sizing.SIZES else ""
+
+    def key(self, nid: str) -> tuple:
+        """Its place in the order (the docstring's 1. to 4.)."""
+        pri, proposed = self.plan.ranker.priority(nid)
+        order = ranking.order_of(self.plan.nodes[nid])
+        n, high = self.frees(nid)
+        effects = [b for b, _ in BANDS]
+        return (ranking.PRIORITY.get(pri, 9), proposed, math.inf if order is None else order, effects.index(band(n)),
+                list(sizing.SIZES).index(self.size(nid) or ranking.DEFAULT_SIZE), -high, -n, nid)
+
+    def wave_of(self, nid: str) -> str:
+        """The wave of its own project it is in now, '' for none (two projects may name their waves alike)."""
+        part = self.parts.get(self.home.get(nid, ""))
+        return (part.plan.wave_of(nid) or "") if part and part.plan else ""
+
+    # --- the projects the items live under ---
+
+    @cached_property
+    def _named(self) -> dict[str, str]:
+        """A name an item's ``props.repo`` may give a project -> its id: its id, an alias, its folder."""
+        out = {a.lower(): nid for a, nid in self.tree.aliases.items() if nid in self.parts}
+        for name, part in self.parts.items():
+            if not part.project.shares_root_with:
+                out.setdefault(projects._repo_folder(part.project.root).lower(), name)
+        out.update({name.lower(): name for name in self.parts})
+        return out
+
+    def named(self, nid: str) -> dict[str, str]:
+        """The projects an item names beside its own store's -> the prop that names them."""
+        p = waves._props(self.plan.nodes[nid])
+        by = "repo" if p.get("repo") else "where"
+        out = {}
+        for part in str(p.get(by) or "").split(","):
+            words = re.split(r"[\s(]", part.strip(), maxsplit=1)[0]
+            project = self._named.get(words.split("/")[-1].lower())
+            if project and project != self.home.get(nid):
+                out[project] = f"props.{by}"
+        return out
+
+    @cached_property
+    def hosted(self) -> dict[str, list[str]]:
+        """project -> the open items other stores hold for it."""
+        out: dict[str, list[str]] = defaultdict(list)
+        for nid in self.items:
+            for project in self.named(nid):
+                out[project].append(nid)
+        return out
+
+    @cached_property
+    def own(self) -> dict[str, list[str]]:
+        """project -> the open items of its own stores."""
+        out: dict[str, list[str]] = defaultdict(list)
+        for nid in self.items:
+            out[self.home[nid]].append(nid)
+        return out
+
+    @cached_property
+    def shown(self) -> list[str]:
+        """The nodes of the scope that get a row, in the registry's order."""
+        under = None if self.node == scopes.GLOBAL else set(self.tree.subtree(self.node))
+        return [k for k, n in self.tree.nodes.items() if n.kind in KINDS and (under is None or k in under)]
+
+    @cached_property
+    def scoped(self) -> list[str]:
+        """The open items of the scope, each once, in their order."""
+        ids = {i for name in self.shown for i in [*self.own.get(name, ()), *self.hosted.get(name, ())]}
+        return sorted(ids, key=self.key)
+
+    # --- the rows ---
+
+    def row(self, name: str) -> dict:
+        """A project's row (KEYS["project"])."""
+        n = self.tree.nodes[name]
+        part = self.parts.get(name)
+        out = {"project": name, "kind": "project", "parent": n.parent,
+               "title": n.title or (part.project.title if part else ""), "access": KINDS[n.kind], "found": None,
+               "wave": None, "open": None, **dict.fromkeys(STATES), "next": [], "hosted": [], "note": ""}
+        if part is None:
+            return out | {"note": self._unloaded(name)}
+        out |= {"found": part.project.root.is_dir(), "note": part.note}
+        own, hosted = self.own.get(name, []), self.hosted.get(name, [])
+        out["hosted"] = self._hosts(name, hosted)
+        bare = part.plan is None or not any(part.plan.is_item(i) for i in part.plan.nodes)
+        if bare and not hosted:
+            here = "no item in its store" if part.plan else "no store here"
+            return out | {"note": part.note or f"{here}, and no item of another store names it"}
+        ids = sorted(hosted if bare else own, key=self.key)
+        held = Counter(state(self.plan, i) for i in ids)
+        out |= {"open": len(ids), **{s: held[s] for s in STATES}}
+        if hosted and not part.note:
+            where = ", ".join(f"{h['items']} in {h['project']}'s store" for h in out["hosted"])
+            out["note"] = f"its items live in another store: {where}" if bare else f"and {where}"
+        wave = self._wave(part)
+        out["wave"] = wave
+        act = [i for i in ids if state(self.plan, i) == "startable"]
+        inside = [i for i in act if wave and self.wave_of(i) == wave["id"]]
+        return out | {"next": (inside or act)[:NEXT]}
+
+    def _unloaded(self, name: str) -> str:
+        if self.tree.nodes[name].kind == "mount":
+            return "a tenant: another brain, never read into"
+        if self.tree.nodes[name].kind == "read":
+            return "read only: its items are not read"
+        return projects.unloaded(name, self.root) or "not loaded"
+
+    def _hosts(self, name: str, ids: list[str]) -> list[dict]:
+        by: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for i in ids:
+            by[self.home[i], self.store.get(i, "")].append(i)
+        return [{"project": p, "store": s, "items": len(found),
+                 "by": ", ".join(sorted({self.named(i)[name] for i in found}))} for (p, s), found in by.items()]
+
+    def _wave(self, part: Part) -> dict | None:
+        pend = waves.pending_waves(part.plan) if part.plan else []
+        if not pend:
+            return None
+        ids = part.plan.items_of(pend[0])
+        status = [part.plan.status(i) for i in ids]
+        return {"id": pend[0], "release": part.plan.label(pend[0]), "items": len(ids),
+                "open": sum(s in waves.OPEN for s in status), "done": status.count("done")}
+
+    def item(self, rank: int, nid: str) -> dict:
+        """An item's row (KEYS["item"])."""
+        pri, proposed = self.plan.ranker.priority(nid)
+        n, high = self.frees(nid)
+        return {"rank": rank, "id": nid, "project": self.home[nid], "for": sorted(self.named(nid)),
+                "title": str(self.plan.nodes[nid].get("title") or ""), "state": state(self.plan, nid),
+                "status": self.plan.status(nid), "priority": pri, "proposed": bool(pri and proposed),
+                "order": ranking.order_of(self.plan.nodes[nid]), "effect": band(n), "frees": n, "frees_high": high,
+                "size": self.size(nid), "wave": self.wave_of(nid), "after": self.plan.blockers(nid),
+                "unreleased": self.plan.unreleased(nid), "waits_on_owner": self.plan.owner_waits(nid),
+                "claim": self.plan.claims.get(nid), "explain": self.explain(nid)}
+
+    def explain(self, nid: str) -> str:
+        """Each part of its place, in the order they are compared."""
+        pri, proposed = self.plan.ranker.priority(nid)
+        order = ranking.order_of(self.plan.nodes[nid])
+        n, high = self.frees(nid)
+        least = dict(BANDS)
+        said = {"large": f"{least['large']} or more", "some": f"1 to {least['large'] - 1}", "none": "nothing"}
+        parts = [f"priority {pri} ({'proposed' if proposed else 'confirmed'})" if pri else "no priority"]
+        parts += [f"the owner's order {order:g}"] if order is not None else []
+        parts.append(f"effect {band(n)} ({said[band(n)]}): frees {n} open item(s), {high} of them P0 or P1")
+        size = self.size(nid)
+        return "; ".join([*parts, f"size {size}" if size else f"no size, read as {ranking.DEFAULT_SIZE}"])
+
+    def ready(self, today: date) -> list[dict]:
+        """brain.ready's rows over the scope, each with its project."""
+        return [{**r, "project": self.home[r["id"]]} for r in ready.rows(self.plan, today, only=self.scoped)]
+
+    def ready_by_project(self, today: date) -> dict[str, list[dict]]:
+        """brain.ready's rows of every store, by the project that holds them (the alerts pass)."""
+        out: dict[str, list[dict]] = defaultdict(list)
+        for r in ready.rows(self.plan, today):
+            out[self.home[r["id"]]].append(r)
+        return out
+
+    def as_dict(self, today: date) -> dict:
+        """``next-all/v1`` (KEYS["document"])."""
+        rows = [self.row(name) for name in self.shown]
+        held = Counter(state(self.plan, i) for i in self.scoped)
+        gate = self.plan.gate if self.plan.gate is not None else releasedeps.Gate()
+        return {"v": V, "format": FORMAT, "scope": self.node, "owner": config.name_of(self.root), "projects": rows,
+                "totals": {"projects": len(rows), "open": len(self.scoped), **{s: held[s] for s in STATES}},
+                "backlog": [self.item(k, i) for k, i in enumerate(self.scoped, 1)], "ready": self.ready(today),
+                "gate": gate.as_dict(), "errors": list(self.errors)}
+
+
+# --- reading ---
+
+def read(root: Path, node: str = scopes.GLOBAL, *, overlay: bool = True) -> Backlog:
+    """Every store of the registry read once. ``overlay``: the claims of other workers and the items merged and not
+    closed are read too (brain next --all; not the alerts pass, which reads no network and no pull request). A store
+    that cannot be read is said (``errors``, its row's note) and the others are read."""
+    b = Backlog(root, scopes.load(root), node)
+    seen: set[str] = set()
+    nodes: dict[str, dict] = {}
+    edges: list[dict] = []
+    ddrs: dict[str, list[str]] = defaultdict(list)
+    claims: dict[str, dict] = {}
+    for name, p in projects.load(root).items():
+        part = b.parts[name] = Part(p)
+        _read_part(b, part, seen)
+        if part.plan is None:
+            continue
+        if overlay:
+            _overlay(b, part, claims)
+        for k, n in part.plan.nodes.items():
+            if k not in nodes:
+                nodes[k], b.home[k] = n, name
+            elif n.get("type") == "WorkItem":
+                b.errors.append(f"{name}: {k} is also in {b.home[k]}'s store, and counted there (brain check --all)")
+        edges += part.plan.edges
+        for k, found in part.plan.ddrs.items():
+            ddrs[k] += [d for d in found if d not in ddrs[k]]
+    b.plan = waves.build(nodes, edges, ddrs)
+    b.plan.claims, b.plan.gate = claims, releasedeps.read(root)
+    b.errors += b.plan.gate.lines()
+    return b
+
+
+def _read_part(b: Backlog, part: Part, seen: set[str]) -> None:
+    """A project's stores not read yet (a store two entries name is the first's) into one plan of its own."""
+    p = part.project
+    if not p.root.is_dir():
+        part.note = "not found on this machine"
+        return
+    nodes: dict[str, dict] = {}
+    edges: list[dict] = []
+    ddrs: dict[str, list[str]] = {}
+    for store in projects.stores_of(p):
+        if not (store / "schema.yaml").is_file() or crossstore._key(store) in seen:
+            continue
+        seen.add(crossstore._key(store))
+        rel = crossstore._rel(store, p.root)
+        try:
+            one = waves.load(store, p.root)
+        except Exception as exc:   # noqa: BLE001 - one store's bad file or record: said, the other stores are read
+            part.note = f"{rel} cannot be read ({type(exc).__name__}): brain --project {p.name} check says why"
+            b.errors.append(f"{p.name}: {part.note}")
+            continue
+        part.stores.append((rel, store))
+        nodes.update(one.nodes)
+        edges += one.edges
+        ddrs.update(one.ddrs)
+        for k in one.nodes:
+            b.store.setdefault(k, rel)
+    if part.stores:
+        part.plan = waves.build(nodes, edges, ddrs)
+
+
+def _overlay(b: Backlog, part: Part, claims: dict[str, dict]) -> None:
+    """The claims on a project's items, and its items merged and not closed counted done (a project with an open
+    wave: brain next reads them from the release before it)."""
+    p, (_, store) = part.project, part.stores[0]
+    view = planclaims.read(b.root, store, p.name)
+    if view.error:
+        b.errors.append(f"{p.name}: {view.lines()[0]}")
+    planclaims.mark(part.plan, view)
+    claims.update(part.plan.claims)
+    pend = waves.pending_waves(part.plan)
+    if not pend:
+        return
+    try:
+        repos = [(r.name, r.path) for r in projects.repos_of(p)]
+        merged = lots.merged_of(part.plan, pend[0], repos)
+    except (projects.RepoError, RuntimeError, OSError) as exc:
+        b.errors.append(f"{p.name}: the merged items could not be read ({' '.join(str(exc).split())[:160]})")
+        return
+    part.plan = lots.as_done(part.plan, merged[1])
+
+
+# --- the text ---
+
+def _cell(v) -> str:
+    return "-" if v is None else str(v)
+
+
+def _table(rows: list[dict]) -> list[str]:
+    """The projects' table, its columns as wide as their longest cell; a row's note under it."""
+    head = ["project", "wave", "open", *STATES, "next"]
+    cells = []
+    for r in rows:
+        w = r["wave"]
+        name = r["project"] + ("" if r["access"] == "write" else f" ({r['access']})")
+        cells.append([name, f"{w['release']} ({w['open']}/{w['items']} open)" if w else "-", _cell(r["open"]),
+                      *(_cell(r[s]) for s in STATES), ", ".join(r["next"]) or "-"])
+    width = [max(len(c[k]) for c in [head, *cells]) for k in range(len(head) - 1)]
+
+    def text(c: list[str]) -> str:
+        left = [c[k].ljust(width[k]) if k < 2 else c[k].rjust(width[k]) for k in range(len(width))]
+        return "  " + "  ".join([*left, c[-1]]).rstrip()
+    out = [text(head)]
+    for r, c in zip(rows, cells):
+        out.append(text(c))
+        if r["note"]:
+            out.append(f"      {r['note']}")
+    return out
+
+
+def _item_lines(r: dict, owner: str, explain: bool, wide: tuple[int, int]) -> list[str]:
+    pri = (r["priority"] + ("?" if r["proposed"] else "")) or "-"
+    effect = f"frees {r['frees']}" + (f" ({r['frees_high']} P0/P1)" if r["frees_high"] else "")
+    out = [f"  {r['rank']:>3}. {pri:<3} {effect:<{wide[0]}} {r['size'] or '-':<2} {r['project']:<{wide[1]}} {r['id']}: "
+           f"{waves._short(r['title'], 90)}"]
+    if r["waits_on_owner"]:
+        out.append(f"       waits on {owner}: {'; '.join(r['waits_on_owner'])}")
+    return out + ([f"       {r['explain']}"] if explain else [])
+
+
+def render(data: dict, top: int = TOP, explain: bool = False) -> list[str]:
+    """The text of :meth:`Backlog.as_dict`."""
+    t, owner = data["totals"], data["owner"]
+    scope = "" if data["scope"] == scopes.GLOBAL else f" under {data['scope']}"
+    out = [f"{t['projects']} project(s){scope}: {t['open']} open item(s), {t['startable']} startable, {t['doing']} doing, "
+           f"{t['blocked']} blocked, {t['waiting']} waiting on {owner}, {t['claimed']} claimed"]
+    out += _table(data["projects"])
+    act = [r for r in data["backlog"] if r["state"] in ACT]
+    listed = act[:top]
+    if listed:
+        last = listed[-1]["rank"]
+        out.append(f"First {len(listed)} of {len(act)} to take, every project ({owner}'s priority, then what it frees: "
+                   f"{BANDS[0][1]} or more, some, none; then its size, the smaller first):")
+        wide = max(len(f"frees {r['frees']}" + (f" ({r['frees_high']} P0/P1)" if r["frees_high"] else ""))
+                   for r in listed), max(len(r["project"]) for r in listed)
+        for r in listed:
+            out += _item_lines(r, owner, explain, wide)
+        between = Counter(r["state"] for r in data["backlog"] if r["state"] not in ACT and r["rank"] < last)
+        if between:
+            said = {"doing": "doing", "blocked": "after another item", "claimed": "claimed"}
+            out.append("  ranked among them, not listed: " + ", ".join(f"{between[s]} {said[s]}" for s in STATES
+                                                                       if between[s]) + " (--json: backlog)")
+    out += ready.lines(data["ready"])
+    return out + [f"not read: {e}" for e in data["errors"]]

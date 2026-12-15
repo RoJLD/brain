@@ -243,7 +243,8 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
                                   audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None,
                                   sched=sched, watched=watched, checkout_rows=rows("checkouts"),
                                   last_open=(last.get(p.name) or {}).get("open"), branch_rows=rows("branches"),
-                                  premise_rows=rows("premises"), child_rows=rows("children"))
+                                  premise_rows=rows("premises"), child_rows=rows("children"),
+                                  ready_rows=rows("ready"))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))

@@ -1,0 +1,107 @@
+# The whole backlog: `brain next --all`
+
+(`wi-brain-next-all`, `wi-brain-dependency-ready-alert`; the code is `brain/backlog.py` (the table and the order),
+`brain/chain.py` (what an item waits on and what it frees), `brain/releasedeps.py` (the gate of the pinned release)
+and `brain/ready.py` (the items that just became free).)
+
+`brain next` answers for one project and its current wave. `brain next --all` answers for every project of the
+registry, and puts the open items of all of them in one order, at zero token. It reads the stores' files and git, and
+writes nothing.
+
+```
+brain next --all                     # the table, then the first 15 items to take
+brain next --all --top 40 --explain  # 40 of them, each with the parts of its place
+brain next --scope acme              # the same for a node of the scope tree and what is under it (brain scopes)
+brain next --all --json              # every item in order, for a program
+```
+
+## The table
+
+One row per project: its open wave (the lowest release not closed), its open items by state, and the first ones to
+take (its wave's when it has one, else its frontier's). An item has one state, the first that holds:
+
+| State | When |
+|---|---|
+| `doing` | its status says so |
+| `blocked` | a prerequisite is not met, or its status is `blocked` with nothing waiting on the owner |
+| `waiting` | it waits on the owner: `props.open`, `props.external_blocker`, a pending decision |
+| `claimed` | another worker holds it (`brain claims`) |
+| `startable` | none of these |
+
+Counts that are not known are shown « - » (`null` in the JSON), never 0:
+
+- **A hosted project** has no store of its own, or an empty one: its items live in another project's store and name it
+  by their `props.repo` (else `props.where`): its id, one of its aliases or its folder. Its row counts them and says
+  where they live. With no item that names it, its counts are unknown.
+- **A read-only project** (`access: read`) and a tenant mount have a row, and nothing is read there.
+- **A store that does not parse**, or a folder missing on this machine: the row says why, the others are read.
+
+The totals count an item once, whatever rows show it. A project with an open wave counts its items merged and not yet
+closed as done, as `brain next` does.
+
+## The order
+
+Every open item, in a wave or in none, is compared on these, in this order:
+
+1. the owner's **priority** (confirmed before proposed, none last), then the owner's explicit `props.order`;
+2. **what it frees**: the open items that wait on it, directly or through others, in every store, each counted once;
+   compared by band: `large` (5 or more), `some` (1 to 4), `none`;
+3. its **size**, the smaller first (none counts as M);
+4. inside one band and one size: how many of the freed items are P0 or P1, then the exact count, then the id.
+
+The bands are what makes the list read « small with a large effect, then medium with a large effect ». With the exact
+count first, an item of size L that frees 16 would come before one of size S that frees 15. The threshold (5) is
+`brain.backlog.BANDS`.
+
+The text lists the items one can act on: the startable ones, and those that wait on the owner, marked. What is in
+progress, blocked or claimed keeps its place in the order: the text counts it, `--json` lists it. The order does not
+age (`brain next`'s rank does, `brain.ageing`).
+
+## A prerequisite is met where it lives
+
+- **In another store**: `brain next`, `brain next --all` and `brain wave plan` read the prerequisite in the store that
+  holds it. A done item of another project no longer reads as unmet.
+- **In the engine**: an engine item closes at its merge, but a brain runs the release its `config.json` pins
+  (`engine.pin`). So a done item whose `props.pr` names a pull request of `engine.repo` that the pinned tag does not
+  hold is not met yet: the row says « after wi-x (merged in brain #470, not in the pinned release) ». It is read from
+  git in the engine's clone, with no network; a pull request numbered above all those the tag holds counts as not
+  released, so a clone that was not fetched does not free an item early.
+- **An engine item that waits on another engine item is free at the merge**: it builds on the default branch. An item
+  says it is the engine's by its `props.repo` (every repo it names), else by its `props.where`. An item that says
+  neither waits for the release.
+
+Without a pin, an `engine.repo` or a clone here the gate is off and a done item is met. When git fails the gate holds
+nothing, and a line says so.
+
+## Ready: what just became free
+
+An item is announced while the last of its prerequisites was met in the last 3 days (`brain.ready.READY_DAYS`), in a
+wave or in none:
+
+- `brain next` and `brain next --all` end with the list (`--json`: `ready`);
+- the alerts pass (`brain alerts`, source `ready`, key `ready:<item>`) carries it at level info: shown, never sent
+  unless the project routes info, or raises it with `alerts: levels: {ready: ...}`. Never with `--quick`.
+
+The day is the latest one a prerequisite was met: its `props.done` or `props.reached`, or the day the brain pinned the
+release that holds it, when that is later. A prerequisite without a day is passed over, and an item none of whose
+prerequisites has one is not announced. Neither is an item created after that day: it was born free.
+
+## The JSON: `next-all/v1`
+
+`brain next --all --json` and `--scope REF --json` print one document:
+
+| Key | What it holds |
+|---|---|
+| `v`, `format` | 1, `next-all/v1` |
+| `scope`, `owner` | the node of the scope tree (`global` for `--all`), the owner's name |
+| `projects` | a row per project, in the registry's order: `project`, `kind` (`project`), `parent`, `title`, `access` (`write`, `read`, `mount`), `found`, `wave` (`id`, `release`, `items`, `open`, `done`, or null), `open`, then the five states, `next` (ids), `hosted` (each `project`, `store`, `items`, `by`), `note` |
+| `totals` | `projects`, `open` and the five states, each item once |
+| `backlog` | every open item of the scope, in order: `rank`, `id`, `project` (whose store holds it), `for` (the projects it is hosted for), `title`, `state`, `status`, `priority`, `proposed`, `order`, `effect`, `frees`, `frees_high`, `size`, `wave`, `after`, `unreleased`, `waits_on_owner`, `claim`, `explain` |
+| `ready` | the items just freed: `id`, `title`, `priority`, `day`, `met`, `project` |
+| `gate` | `state` (`off`, `read`, `unreadable`), `pin`, `repo`, `pending` (the pull requests merged and not released), `error` |
+| `errors` | what could not be read, one line each |
+
+Its keys are declared once (`brain.backlog.KEYS`) and locked as the contract `next-all` ([formats.md](formats.md)). An
+additive key keeps `v` 1; a rename, a removal, a retype or a state that changes meaning is `v` 2. **A reader ignores a
+key it does not know, and skips a row whose `kind` it does not know**: a container of the scope tree may later come as
+a row that adds up those below it, so a reader that adds the rows up reads `totals` instead.

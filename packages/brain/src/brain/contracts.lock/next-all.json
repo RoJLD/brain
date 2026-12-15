@@ -1,0 +1,93 @@
+{
+ "kind": "output",
+ "schema": "",
+ "surface": {
+  "document": [
+   "v",
+   "format",
+   "scope",
+   "owner",
+   "projects",
+   "totals",
+   "backlog",
+   "ready",
+   "gate",
+   "errors"
+  ],
+  "effects": [
+   "large",
+   "some",
+   "none"
+  ],
+  "hosted": [
+   "project",
+   "store",
+   "items",
+   "by"
+  ],
+  "item": [
+   "rank",
+   "id",
+   "project",
+   "for",
+   "title",
+   "state",
+   "status",
+   "priority",
+   "proposed",
+   "order",
+   "effect",
+   "frees",
+   "frees_high",
+   "size",
+   "wave",
+   "after",
+   "unreleased",
+   "waits_on_owner",
+   "claim",
+   "explain"
+  ],
+  "project": [
+   "project",
+   "kind",
+   "parent",
+   "title",
+   "access",
+   "found",
+   "wave",
+   "open",
+   "startable",
+   "doing",
+   "blocked",
+   "waiting",
+   "claimed",
+   "next",
+   "hosted",
+   "note"
+  ],
+  "ready": [
+   "id",
+   "title",
+   "priority",
+   "day",
+   "met",
+   "project"
+  ],
+  "states": [
+   "startable",
+   "doing",
+   "blocked",
+   "waiting",
+   "claimed"
+  ],
+  "wave": [
+   "id",
+   "release",
+   "items",
+   "open",
+   "done"
+  ]
+ },
+ "v": 1,
+ "where": "brain next --all --json and --scope REF --json: every project's row and the open items in one order (next-all/v<N>)"
+}
