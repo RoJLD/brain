@@ -6,6 +6,7 @@ file the merge itself resolved when the base has moved on it since. Real repos: 
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import run_git
@@ -527,3 +528,23 @@ def test_a_push_the_call_runs_through_a_shell_or_a_wrapper_is_checked_too(two, c
     assert reason and "lost 1 line(s) or node(s)" in reason
     remote = "ssh host 'git push origin feat'"   # another machine's checkout: not this one's to judge
     assert guards.check_merge_stale(guards.calls(remote, str(ours), False), command=remote) is None
+
+
+@pytest.mark.parametrize("command, powershell, folder", [
+    ("git push origin feat", False, "w"),
+    ("bash -c 'git push origin feat'", False, "w"),
+    ("env -C sub git push origin feat", False, "w/sub"),
+    ("env --chdir=sub A=1 git push origin feat", False, "w/sub"),
+    ("env A=1 git -C sub push origin feat", False, "w/sub"),
+    ("Start-Process git -ArgumentList 'push','origin','feat' -WorkingDirectory sub", True, "w/sub"),
+    ("ssh host 'git push origin feat'", False, None),
+    ("ssh host \"bash -lc 'git push origin feat'\"", False, None),
+    ("ssh host 'bash -s' <<'E'\ngit push origin feat\nE", False, None),
+    ("ssh host ls; git push origin feat", False, "w"),
+    ("timeout 60 ssh host 'bash -c \"git push origin feat\"'", False, None)])
+def test_a_push_is_read_in_the_folder_and_on_the_machine_that_run_it(tmp_path, command, powershell, folder):
+    """Review of wi-brain-merge-stale-main-3: a push nested in a shell that ssh runs was judged against this checkout,
+    and a wrapper's folder (env -C, Start-Process -WorkingDirectory) was not read."""
+    here = str(tmp_path / "w")
+    got = list(guards._pushes_run(guards.calls(command, here, powershell), powershell, command))
+    assert [Path(d).resolve() for _, d, _ in got] == ([] if folder is None else [(tmp_path / folder).resolve()])

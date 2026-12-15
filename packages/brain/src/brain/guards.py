@@ -1361,18 +1361,38 @@ def _heredocs(command: str) -> list[str]:
     return out
 
 
-def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, depth: int = 0, command: str = ""):
+def _run_folder(words: list[str], d: str) -> str:
+    """The folder a wrapper or Start-Process runs its program in (env -C DIR, sudo --chdir=DIR, Start-Process
+    -WorkingDirectory DIR), else ``d``."""
+    prog = _prog(words[0]) if words else ""
+    ps = prog in ("start-process", "saps", "start")
+    named = {"env": ("-C", "--chdir"), "sudo": ("-D", "--chdir")}.get(prog, ())
+    for i, a in enumerate(words[1:] if ps or named else [], 1):
+        name, sep, value = a.partition(":" if ps else "=")
+        if name in named or (ps and len(name) > 2 and "-workingdirectory".startswith(name.lower())):
+            value = value if sep else "".join(words[i + 1:i + 2])
+            return _path(value, d) if value else d
+        if named and not a.startswith("-") and not ASSIGN.match(a):
+            return d   # the program the wrapper runs: its own options follow
+    return d
+
+
+def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, depth: int = 0, command: str = "",
+            here: bool = False):
     """(words, folder, shell, top) for each simple command of ``cmds`` and each one it runs in turn: past a wrapper
     (sudo, env, nohup, timeout, xargs, gsudo, doas) and a launcher (wsl, chroot, nsenter, uv run, npx, eval, su -c,
     runas, ansible -a), PowerShell's . and &, inside bash -c, pwsh -Command, -EncodedCommand and -File, cmd /c, iex,
     Start-Process, start, ssh's remote command (shell "ssh", read as bash), and, given the call's whole ``command``,
     what it feeds a shell that reads stdin (a heredoc, a here-string, echo's words, a lone PowerShell string piped to
-    iex). ``top`` is the (words, folder) of the outermost command that holds it: what the owner would run."""
+    iex). ``top`` is the (words, folder) of the outermost command that holds it: what the owner would run. ``here``:
+    only what runs on this machine (nothing sent through ssh, whatever shell it nests there), each in the folder its
+    wrapper names (_run_folder)."""
     readers = []
     for words, d in cmds:
         if words[0].startswith(REDIRECT):
             continue
         t = top or (words, d)
+        d = _run_folder(words, d) if here else d
         words = _unwrap(words)
         while words and words[0] in (".", "&"):
             words = words[1:]
@@ -1380,16 +1400,16 @@ def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, de
             continue
         yield words, d, shell, t
         prog, args = _prog(words[0]), words[1:]
-        if depth > 4:
+        if depth > 4 or (here and prog in ("ssh", "plink")):
             continue
         nested = _nested(prog, args, d, "bash" if shell == "ssh" else shell)
         if nested and nested[0]:
             inner, sub, folder = nested
-            yield from actions(calls(inner, folder, sub != "bash"), sub, t, depth + 1)
+            yield from actions(calls(inner, folder, sub != "bash"), sub, t, depth + 1, here=here)
         elif run := _launched(prog, args, shell) or _launcher(prog, args):
-            yield from actions([(run, d)], shell, t, depth + 1)
+            yield from actions([(run, d)], shell, t, depth + 1, here=here)
         elif text := _launched_text(prog, args):
-            yield from actions(calls(text[0], d, text[1] == "ps"), text[1], t, depth + 1)
+            yield from actions(calls(text[0], d, text[1] == "ps"), text[1], t, depth + 1, here=here)
         elif prog in ("ssh", "plink") and (remote := _ssh_remote(args)):
             yield from actions(calls(" ".join(remote), d), "ssh", t, depth + 1)
         if "<<<" in args:   # bash <<< 'cmd': the here-string is stdin, not an argument
@@ -1410,7 +1430,7 @@ def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, de
             fed.append(words[0])
     for sub, d, t in readers:
         for text in fed:
-            yield from actions(calls(text, d, sub == "ps"), sub, t, depth + 1)
+            yield from actions(calls(text, d, sub == "ps"), sub, t, depth + 1, here=here)
 
 
 def _has(args: list[str], *flags: str) -> bool:
@@ -4895,9 +4915,8 @@ def _pushes_run(cmds: list[tuple[list[str], str]], powershell: bool = False, com
     checkout). The cheap test first: a call that never names push holds none."""
     if "push" not in command and not any("push" in w for words, _ in cmds for w in words):
         return
-    run = [(words, d) for words, d, sh, _ in actions(cmds, "ps" if powershell else "bash", command=command)
-           if sh != "ssh"]
-    yield from _pushes(run)
+    run = actions(cmds, "ps" if powershell else "bash", command=command, here=True)
+    yield from _pushes([(words, d) for words, d, *_ in run])
 
 
 def check_merge_stale(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:

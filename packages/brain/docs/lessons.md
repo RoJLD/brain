@@ -36,6 +36,7 @@ it empty.
 | `prs` | the PRs it was seen in (`my-brain #185, #194`) |
 | `rule` | an iron rule of a repo it restates (`Σ-NAME`) |
 | `seen`, `learned`, `last_seen` | how many times, the first and the last day |
+| `caught`, `last_caught` | how many times the net stopped it before any harm (`seen --caught`), the last day |
 | `why_not_script` | for a lesson no script can check: why |
 
 Its edges: `learned_from` the item, ADR, DDR or session it came from; `enforced_by` the hook, test or workflow that

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -42,6 +43,7 @@ def cmd_review_owed(args, root: Path) -> int:
 def register(sub, ctx) -> None:
     ow = sub.add_parser("review-owed", help="the PRs merged without their review round, until one is recorded")
     ow.add_argument("--json", action="store_true", help="the open ones, as JSON")
+    ow.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
     act = ow.add_subparsers(dest="owed_cmd")
     a = act.add_parser("add", help="mark a PR merged without its review round, on the item it delivers")
     a.add_argument("item")

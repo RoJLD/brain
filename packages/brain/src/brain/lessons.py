@@ -233,6 +233,22 @@ def _fixed(reg: Registry, node: dict) -> bool:
                                               for t in reg.out(node["id"], LED))
 
 
+def _seen_again(reg: Registry, lid: str, where: bool) -> dict:
+    """The lesson one more occurrence is counted on; LessonError for another node, or when nothing says where."""
+    node = reg.nodes.get(lid)
+    if not node or node.get("type") != LESSON:
+        raise LessonError(f"{lid}: no such lesson")
+    if not where:
+        raise LessonError(f"{lid}: say where it was seen again (--from <node> or --pr <pr>)")
+    return node
+
+
+def _counted(node: dict, caught: bool, today: str) -> list[str]:
+    """The counter one more occurrence moves: caught by the net, or seen."""
+    return ([f"caught={caught_of(node) + 1}", f"last_caught={today}"] if caught
+            else [f"seen={seen_of(node) + 1}", f"last_seen={today}"])
+
+
 def seen(store: Path, lid: str, frm: list[str] | None = None, pr: str = "", today: str | None = None,
          propose: bool = True, caught: bool = False) -> dict:
     """One more occurrence of a lesson: seen + 1, the PR added, a learned_from edge to each new node; a fixed one
@@ -244,15 +260,10 @@ def seen(store: Path, lid: str, frm: list[str] | None = None, pr: str = "", toda
     Returns {"node", "filed", "linked", "regressed", "caught"}."""
     today = today or date.today().isoformat()
     reg = Registry.load(store)
-    node = reg.nodes.get(lid)
-    if not node or node.get("type") != LESSON:
-        raise LessonError(f"{lid}: no such lesson")
-    if not frm and not pr:
-        raise LessonError(f"{lid}: say where it was seen again (--from <node> or --pr <pr>)")
+    node = _seen_again(reg, lid, bool(frm or pr))
     _known(reg, frm or [])
     regressed = not caught and _fixed(reg, node) and not set(frm or []) & set(reg.out(lid, LED))  # its fix's own work
-    sets = ([f"caught={caught_of(node) + 1}", f"last_caught={today}"] if caught
-            else [f"seen={seen_of(node) + 1}", f"last_seen={today}"])
+    sets = _counted(node, caught, today)
     sets += [f"prs={_pr_list(_props(node).get('prs', ''), pr)}"] if pr else []
     sets += ["status=regressed", f"regressed={today}"] if regressed else []
     linked = {e["to"] for e in reg.edges if e.get("from") == lid}

@@ -1,6 +1,7 @@
 {
  "review-owed": [
-  "--json"
+  "--json",
+  "--project"
  ],
  "review-owed add": [
   "--pr",

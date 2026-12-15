@@ -103,12 +103,13 @@ against the result. What main brought since the merge base must be in the result
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in the branch).
 
-A node or an edge line moved to another file of its store (a store split into one file per node, `nodes/work.yaml`
-to `nodes/<id>.yaml`, by the branch or by main) is followed there (wi-brain-merge-stale-main-3): found in another of
-the store's node files in the result, a node is not lost, and the fields main changed on it are compared with that
-node (`lost ... (moved to <file>)`); a node the branch moved that the result holds nowhere is a lost id; an edge line
-found in another of the store's edge files is not lost. Each side's files are read once, and only when something is
-missing.
+A node or an edge moved to another file of its store (a store split into one file per node, `nodes/work.yaml` to
+`nodes/<id>.yaml`, by the branch or by main) is followed there (wi-brain-merge-stale-main-3). A node is compared as in
+an unsplit store: each side's version is taken from the file that holds it, so a moved node is not lost, a field main
+changed on it must be kept where it went (`lost ... (moved to <file>)`), the branch's own change or removal passes, and
+a node the branch moved that the result holds nowhere is a lost id. An edge is compared whole, against every edge file
+of the store; a blank line is none. The files main changed are read in one batch, a side's whole store only when a node
+or an edge is not where main has it.
 
 A file main has and the resolution dropped is read too. `--worktree` reads a resolution not committed yet (main in
 MERGE_HEAD); `--path` watches one more file; exit 1 when behind or lost, 2 on a git error.
