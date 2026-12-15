@@ -5,12 +5,12 @@
 and `brain/ready.py` (the items that just became free).)
 
 `brain next` answers for one project and its current wave. `brain next --all` answers for every project of the
-registry, and puts the open items of all of them in one order, at zero token. It reads the stores' files and git, and
+registry, and ranks the open items of all of them by size and effect, at zero token. It reads the stores' files and git, and
 writes nothing.
 
 ```
-brain next --all                     # the table, then the first 15 items to take
-brain next --all --top 40 --explain  # 40 of them, each with the parts of its place
+brain next --all                     # the table, then the first 5 items to take of each group
+brain next --all --top 20 --explain  # 20 of each, with the parts of its place
 brain next --scope acme              # the same for a node of the scope tree and what is under it (brain scopes)
 brain next --all --json              # every item in order, for a program
 ```
@@ -41,21 +41,31 @@ closed as done, as `brain next` does.
 
 ## The order
 
-Every open item, in a wave or in none, is compared on these, in this order:
+The open items, in a wave or in none, are cut in four groups, read in this order:
 
-1. the owner's **priority** (confirmed before proposed, none last), then the owner's explicit `props.order`;
-2. **what it frees**: the open items that wait on it, directly or through others, in every store, each counted once;
-   compared by band: `large` (5 or more), `some` (1 to 4), `none`;
-3. its **size**, the smaller first (none counts as M);
-4. inside one band and one size: how many of the freed items are P0 or P1, then the exact count, then the id.
+| Group | What it holds | `group` |
+|---|---|---|
+| Small, large effect | size S and a high effect | `small` |
+| Medium, large effect | size M and a high effect | `medium` |
+| Large, one at a time | size L or XL and a high effect | `large` |
+| Everything else | no high effect, any size | `rest` |
 
-The bands are what makes the list read « small with a large effect, then medium with a large effect ». With the exact
-count first, an item of size L that frees 16 would come before one of size S that frees 15. The threshold (5) is
-`brain.backlog.BANDS`.
+**A high effect** is the owner's P0 or P1, or a P2 that frees 5 open items or more. A P3 never has one, whatever it
+frees: its priority says so. An item without a size counts as M and is marked `unsized`.
 
-The text lists the items one can act on: the startable ones, and those that wait on the owner, marked. What is in
-progress, blocked or claimed keeps its place in the order: the text counts it, `--json` lists it. The order does not
-age (`brain next`'s rank does, `brain.ageing`).
+**What an item frees** is the open items that wait on it, directly or through others, in every store, each counted
+once. It is compared by band first: `large` (5 or more), `some` (1 to 4), `none`.
+
+Inside the first three groups: a confirmed priority before a proposed one, then the priority, then the owner's explicit
+`props.order`, then the band, then the exact count, then the id. Inside the last one: the priority (confirmed before
+proposed, none last), the owner's order, the band, the size (the smaller first), how many of the freed items are P0 or
+P1, the exact count, the id.
+
+The thresholds are in one place, `brain.backlog` (`BANDS`, `HIGH`, `BY_EFFECT`, `GROUPS`), with the reason of each.
+
+The text lists, by group, the first 5 items one can act on (`--top N`): the startable ones, and those that wait on the
+owner, marked. What is in progress, blocked or claimed keeps its place in the order: the text counts it, `--json` lists
+it. The order does not age (`brain next`'s rank does, `brain.ageing`).
 
 ## A prerequisite is met where it lives
 
@@ -96,7 +106,7 @@ prerequisites has one is not announced. Neither is an item created after that da
 | `scope`, `owner` | the node of the scope tree (`global` for `--all`), the owner's name |
 | `projects` | a row per project, in the registry's order: `project`, `kind` (`project`), `parent`, `title`, `access` (`write`, `read`, `mount`), `found`, `wave` (`id`, `release`, `items`, `open`, `done`, or null), `open`, then the five states, `next` (ids), `hosted` (each `project`, `store`, `items`, `by`), `note` |
 | `totals` | `projects`, `open` and the five states, each item once |
-| `backlog` | every open item of the scope, in order: `rank`, `id`, `project` (whose store holds it), `for` (the projects it is hosted for), `title`, `state`, `status`, `priority`, `proposed`, `order`, `effect`, `frees`, `frees_high`, `size`, `wave`, `after`, `unreleased`, `waits_on_owner`, `claim`, `explain` |
+| `backlog` | every open item of the scope, in order: `rank`, `group`, `id`, `project` (whose store holds it), `for` (the projects it is hosted for), `title`, `state`, `status`, `priority`, `proposed`, `order`, `effect`, `frees`, `frees_high`, `size`, `wave`, `after`, `unreleased`, `waits_on_owner`, `claim`, `explain` |
 | `ready` | the items just freed: `id`, `title`, `priority`, `day`, `met`, `project` |
 | `gate` | `state` (`off`, `read`, `unreadable`), `pin`, `repo`, `pending` (the pull requests merged and not released), `error` |
 | `errors` | what could not be read, one line each |

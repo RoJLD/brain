@@ -15,18 +15,24 @@ on the owner; ``claimed`` by another worker (brain.planclaims); ``startable``.
 - The totals count an item once, whatever rows show it.
 
 **The order** (:meth:`Backlog.key`) is over every open item, its wave or none, and unaged (brain.ageing lifts what is
-old; this list is what is worth doing). It reads « small with a large effect, then medium with a large effect », inside
-the owner's priority:
+old; this list is what is worth doing). It is cut in groups (:data:`GROUPS`), since the owner asked for « the largest
+results with the smallest sizes first, then the important ones of medium size »:
 
-1. the owner's priority (confirmed before proposed, none last), then the owner's ``props.order``;
-2. what it frees, by band (:data:`BANDS`): the open items that wait on it, directly or through others, in every store,
-   each counted once (brain.chain.downstream): ``large`` from 5, ``some`` from 1, ``none``. By band, because the exact
-   count would put an item of size L that frees 16 before one of size S that frees 15;
-3. its size, the smaller first (none counts as M);
-4. inside one size, how many of the freed items are P0 or P1, then the exact count, then the id.
+1. ``small``: size S and a high effect; 2. ``medium``: size M and a high effect; 3. ``large``: size L or XL and a high
+effect; 4. ``rest``: every other item.
 
-An item that waits on the owner, on another item or on another worker keeps its place and says so; the text lists those
-one can act on (``startable``, ``waiting``), ``--json`` the whole order.
+A **high effect** (:meth:`Backlog.high`) is a priority P0 or P1, or a P2 that frees 5 open items or more; a P3 never
+has one, whatever it frees: its priority says so. An item without a size counts as M and is marked unsized. What an
+item **frees** is the open items that wait on it, directly or through others, in every store, each counted once
+(brain.chain.downstream), compared by band first (:data:`BANDS`): ``large`` from 5, ``some`` from 1, ``none``.
+
+- Inside the first three groups: a confirmed priority before a proposed one, then the priority, then the owner's
+  ``props.order``, then the band, then the exact count, then the id.
+- Inside the last one: the priority (confirmed before proposed, none last), the owner's order, the band, the size (the
+  smaller first), how many of the freed items are P0 or P1, the exact count, the id.
+
+An item that waits on the owner, on another item or on another worker keeps its place and says so; the text lists, by
+group, those one can act on (``startable``, ``waiting``), ``--json`` the whole order.
 
 A prerequisite in another store is read there, and one merged in the engine is met only once the pinned release holds
 it (brain.releasedeps). The items merged and not closed yet of a project with an open wave count done, as ``brain
@@ -50,21 +56,28 @@ from . import chain, config, crossstore, lots, planclaims, projects, ranking, re
 
 V = 1
 FORMAT = f"next-all/v{V}"
-BANDS = (("large", 5), ("some", 1), ("none", 0))   # what an item frees, the least of each band (the docstring's 2.)
-HIGH = ("P0", "P1")
+# What an item frees, the least of each band. 5: the count from which a P2 is worth a P1's place. Measured on a registry
+# of 1136 open items: 32 of its 488 P2s reach it, beside 62 P0s and P1s, few enough to read (3 would give 62, 8 only 9).
+BANDS = (("large", 5), ("some", 1), ("none", 0))
+HIGH = ("P0", "P1")       # a high effect by the owner's word alone
+BY_EFFECT = ("P2",)       # a high effect only from the band « large »; a P3 never
+GROUPS = {"small": ("S",), "medium": ("M",), "large": ("L", "XL")}   # a high effect's group -> its sizes, in order
+REST = "rest"
+TITLES = {"small": "Small, large effect", "medium": "Medium, large effect", "large": "Large, one at a time",
+          REST: "Everything else"}
 STATES = ("startable", "doing", "blocked", "waiting", "claimed")
 ACT = ("startable", "waiting")   # the states the text lists: the others wait on no one who reads it
-TOP, NEXT = 15, 3                # the items listed, and each row's next ones
+TOP, NEXT = 5, 3                 # the items each group lists, and each row's next ones
 KINDS = {"project": "write", "read": "read", "mount": "mount"}   # a scope tree node shown as a row -> its access
 KEYS = {"document": ("v", "format", "scope", "owner", "projects", "totals", "backlog", "ready", "gate", "errors"),
         "project": ("project", "kind", "parent", "title", "access", "found", "wave", "open", *STATES, "next", "hosted",
                     "note"),
         "wave": ("id", "release", "items", "open", "done"),
         "hosted": ("project", "store", "items", "by"),
-        "item": ("rank", "id", "project", "for", "title", "state", "status", "priority", "proposed", "order", "effect",
-                 "frees", "frees_high", "size", "wave", "after", "unreleased", "waits_on_owner", "claim", "explain"),
+        "item": ("rank", "group", "id", "project", "for", "title", "state", "status", "priority", "proposed", "order",
+                 "effect", "frees", "frees_high", "size", "wave", "after", "unreleased", "waits_on_owner", "claim", "explain"),
         "ready": (*ready.KEYS, "project"),
-        "states": STATES, "effects": tuple(b for b, _ in BANDS)}
+        "states": STATES, "effects": tuple(b for b, _ in BANDS), "groups": (*GROUPS, REST)}
 
 
 def band(frees: int) -> str:
@@ -136,14 +149,27 @@ class Backlog:
         s = str(waves._props(self.plan.nodes.get(nid) or {}).get("size") or "")
         return s if s in sizing.SIZES else ""
 
+    def high(self, nid: str) -> bool:
+        """Whether it has a high effect: the owner's P0 or P1, or a P2 that frees a large band."""
+        pri, _ = self.plan.ranker.priority(nid)
+        return pri in HIGH or (pri in BY_EFFECT and band(self.frees(nid)[0]) == BANDS[0][0])
+
+    def group(self, nid: str) -> str:
+        size = self.size(nid) or ranking.DEFAULT_SIZE
+        return next(g for g, sizes in GROUPS.items() if size in sizes) if self.high(nid) else REST
+
     def key(self, nid: str) -> tuple:
-        """Its place in the order (the docstring's 1. to 4.)."""
+        """Its place in the order: its group's, then its place inside it (the docstring)."""
         pri, proposed = self.plan.ranker.priority(nid)
         order = ranking.order_of(self.plan.nodes[nid])
+        order = math.inf if order is None else order
         n, high = self.frees(nid)
-        effects = [b for b, _ in BANDS]
-        return (ranking.PRIORITY.get(pri, 9), proposed, math.inf if order is None else order, effects.index(band(n)),
-                list(sizing.SIZES).index(self.size(nid) or ranking.DEFAULT_SIZE), -high, -n, nid)
+        level, effect = ranking.PRIORITY.get(pri, 9), [b for b, _ in BANDS].index(band(n))
+        group = self.group(nid)
+        if group != REST:
+            return list(GROUPS).index(group), proposed, level, order, effect, -n, nid
+        size = list(sizing.SIZES).index(self.size(nid) or ranking.DEFAULT_SIZE)
+        return len(GROUPS), level, proposed, order, effect, size, -high, -n, nid
 
     def wave_of(self, nid: str) -> str:
         """The wave of its own project it is in now, '' for none (two projects may name their waves alike)."""
@@ -260,8 +286,8 @@ class Backlog:
         """An item's row (KEYS["item"])."""
         pri, proposed = self.plan.ranker.priority(nid)
         n, high = self.frees(nid)
-        return {"rank": rank, "id": nid, "project": self.home[nid], "for": sorted(self.named(nid)),
-                "title": str(self.plan.nodes[nid].get("title") or ""), "state": state(self.plan, nid),
+        return {"rank": rank, "group": self.group(nid), "id": nid, "project": self.home[nid],
+                "for": sorted(self.named(nid)), "title": str(self.plan.nodes[nid].get("title") or ""), "state": state(self.plan, nid),
                 "status": self.plan.status(nid), "priority": pri, "proposed": bool(pri and proposed),
                 "order": ranking.order_of(self.plan.nodes[nid]), "effect": band(n), "frees": n, "frees_high": high,
                 "size": self.size(nid), "wave": self.wave_of(nid), "after": self.plan.blockers(nid),
@@ -269,13 +295,16 @@ class Backlog:
                 "claim": self.plan.claims.get(nid), "explain": self.explain(nid)}
 
     def explain(self, nid: str) -> str:
-        """Each part of its place, in the order they are compared."""
+        """Each part of its place: its group and why, then what is compared inside it."""
         pri, proposed = self.plan.ranker.priority(nid)
         order = ranking.order_of(self.plan.nodes[nid])
         n, high = self.frees(nid)
         least = dict(BANDS)
         said = {"large": f"{least['large']} or more", "some": f"1 to {least['large'] - 1}", "none": "nothing"}
-        parts = [f"priority {pri} ({'proposed' if proposed else 'confirmed'})" if pri else "no priority"]
+        why = "" if self.group(nid) != REST else \
+            f" (P0 or P1, or P2 that frees {least['large']} or more, is a large effect)"
+        parts = [f"group {TITLES[self.group(nid)].lower()}{why}"]
+        parts.append(f"priority {pri} ({'proposed' if proposed else 'confirmed'})" if pri else "no priority")
         parts += [f"the owner's order {order:g}"] if order is not None else []
         parts.append(f"effect {band(n)} ({said[band(n)]}): frees {n} open item(s), {high} of them P0 or P1")
         size = self.size(nid)
@@ -415,37 +444,46 @@ def _table(rows: list[dict]) -> list[str]:
     return out
 
 
+def _effect(r: dict) -> str:
+    return f"frees {r['frees']}" + (f" ({r['frees_high']} P0/P1)" if r["frees_high"] else "")
+
+
 def _item_lines(r: dict, owner: str, explain: bool, wide: tuple[int, int]) -> list[str]:
     pri = (r["priority"] + ("?" if r["proposed"] else "")) or "-"
-    effect = f"frees {r['frees']}" + (f" ({r['frees_high']} P0/P1)" if r["frees_high"] else "")
-    out = [f"  {r['rank']:>3}. {pri:<3} {effect:<{wide[0]}} {r['size'] or '-':<2} {r['project']:<{wide[1]}} {r['id']}: "
-           f"{waves._short(r['title'], 90)}"]
+    out = [f"  {r['rank']:>4}. {pri:<3} {_effect(r):<{wide[0]}} {r['size'] or 'unsized':<7} {r['project']:<{wide[1]}} "
+           f"{r['id']}: {waves._short(r['title'], 90)}"]
     if r["waits_on_owner"]:
-        out.append(f"       waits on {owner}: {'; '.join(r['waits_on_owner'])}")
-    return out + ([f"       {r['explain']}"] if explain else [])
+        out.append(f"        waits on {owner}: {'; '.join(r['waits_on_owner'])}")
+    return out + ([f"        {r['explain']}"] if explain else [])
+
+
+def _group_lines(rows: list[dict], listed: dict[str, list[dict]], owner: str, explain: bool) -> list[str]:
+    """Each group as a section: its title, how many of its items one can take and how many are held, its first ones."""
+    out: list[str] = []
+    shown = [r for found in listed.values() for r in found]
+    wide = (max((len(_effect(r)) for r in shown), default=0), max((len(r["project"]) for r in shown), default=0))
+    for group, title in TITLES.items():
+        held = Counter(r["state"] for r in rows if r["group"] == group)
+        if not held:
+            continue
+        take = sum(held[s] for s in ACT)
+        names = {"doing": "in progress", "blocked": "after another item or blocked", "claimed": "claimed"}
+        rest = [f"{held[s]} {said}" for s, said in names.items() if held[s]]
+        out.append(f"{title}: {take} to take" + (f" (and {', '.join(rest)})" if rest else ""))
+        for r in listed[group]:
+            out += _item_lines(r, owner, explain, wide)
+    return out
 
 
 def render(data: dict, top: int = TOP, explain: bool = False) -> list[str]:
-    """The text of :meth:`Backlog.as_dict`."""
+    """The text of :meth:`Backlog.as_dict`: the projects, then the first ``top`` items to take of each group."""
     t, owner = data["totals"], data["owner"]
     scope = "" if data["scope"] == scopes.GLOBAL else f" under {data['scope']}"
-    out = [f"{t['projects']} project(s){scope}: {t['open']} open item(s), {t['startable']} startable, {t['doing']} doing, "
-           f"{t['blocked']} blocked, {t['waiting']} waiting on {owner}, {t['claimed']} claimed"]
+    out = [f"{t['projects']} project(s){scope}: {t['open']} open item(s), {t['startable']} startable, "
+           f"{t['doing']} doing, {t['blocked']} blocked, {t['waiting']} waiting on {owner}, {t['claimed']} claimed"]
     out += _table(data["projects"])
-    act = [r for r in data["backlog"] if r["state"] in ACT]
-    listed = act[:top]
-    if listed:
-        last = listed[-1]["rank"]
-        out.append(f"First {len(listed)} of {len(act)} to take, every project ({owner}'s priority, then what it frees: "
-                   f"{BANDS[0][1]} or more, some, none; then its size, the smaller first):")
-        wide = max(len(f"frees {r['frees']}" + (f" ({r['frees_high']} P0/P1)" if r["frees_high"] else ""))
-                   for r in listed), max(len(r["project"]) for r in listed)
-        for r in listed:
-            out += _item_lines(r, owner, explain, wide)
-        between = Counter(r["state"] for r in data["backlog"] if r["state"] not in ACT and r["rank"] < last)
-        if between:
-            said = {"doing": "doing", "blocked": "after another item", "claimed": "claimed"}
-            out.append("  ranked among them, not listed: " + ", ".join(f"{between[s]} {said[s]}" for s in STATES
-                                                                       if between[s]) + " (--json: backlog)")
+    rows = data["backlog"]
+    listed = {g: [r for r in rows if r["group"] == g and r["state"] in ACT][:top] for g in TITLES}
+    out += _group_lines(rows, listed, owner, explain)
     out += ready.lines(data["ready"])
     return out + [f"not read: {e}" for e in data["errors"]]

@@ -19,6 +19,12 @@
    "some",
    "none"
   ],
+  "groups": [
+   "small",
+   "medium",
+   "large",
+   "rest"
+  ],
   "hosted": [
    "project",
    "store",
@@ -27,6 +33,7 @@
   ],
   "item": [
    "rank",
+   "group",
    "id",
    "project",
    "for",

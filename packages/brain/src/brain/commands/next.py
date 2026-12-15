@@ -48,10 +48,11 @@ USAGE = """\
   brain next --all | --scope REF [--top N] [--explain] [--json]   every project of the registry (or of a node's
                  subtree in the scope tree, brain scopes) in one table: its open wave, its open items startable,
                  doing, blocked, waiting on {owner} or claimed, and its next ones; a project whose items live in
-                 another store counts those and says where, a read-only one says so. Then the first N (15) open items
-                 to take of the whole backlog, a wave or none, in one order: {owner}'s priority, then what each one
-                 frees in every store, directly or through others (5 open items or more, 1 to 4, none), then its size,
-                 the smaller first; what waits on {owner} is marked, never hidden. --explain: each part of an item's
+                 another store counts those and says where, a read-only one says so. Then the whole backlog, a wave or
+                 none, in four groups, the first N (5) items to take of each: small with a large effect, medium with a
+                 large effect, large ones (one at a time), everything else. A large effect: P0 or P1, or P2 that frees
+                 5 open items or more in every store, directly or through others; an item without a size counts as M,
+                 marked unsized; what waits on {owner} is marked, never hidden. --explain: each part of an item's
                  place; --json: the whole order (next-all/v1, docs/next-all.md)
 """
 
@@ -169,11 +170,12 @@ def register(sub, ctx) -> None:
     nx = sub.add_parser("next", help=f"the current wave: carried items first, then startable ones, what waits on "
                                      f"{ctx.who}, then the next wave (zero token)")
     nx.add_argument("--all", action="store_true", help="every project of the registry in one table, then the first "
-                                                       "items to take of all of them, in one order")
+                                                       "items to take of all of them, by size and effect")
     nx.add_argument("--scope", help="the same for a node's subtree in the scope tree (brain scopes): an id, a path of "
                                     "ids, global (= --all), . or ..")
-    nx.add_argument("--top", type=_whole, default=15, metavar="N", help="with --all or --scope: how many items the "
-                                                                          "text lists (default 15; --json: all)")
+    nx.add_argument("--top", type=_whole, default=5, metavar="N", help="with --all or --scope: how many items of "
+                                                                         "each group the text lists (default 5; "
+                                                                         "--json: all)")
     nx.add_argument("--json", action="store_true", help="the data, as JSON")
     nx.add_argument("--explain", action="store_true", help="each carried and startable item's score: value (its "
                                                            "parts, or the owner's props.value) over effort (its size), "

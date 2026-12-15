@@ -180,10 +180,35 @@ def test_small_with_a_large_effect_comes_first_then_medium_with_a_large_effect(t
     for nid, n in (("wi-large", 16), ("wi-small", 5), ("wi-medium", 9), ("wi-some", 4)):
         more, links = freeing(nid, n)
         nodes, edges = nodes + more, edges + links
+    nodes += [node("wi-urgent", priority="P1"), node("wi-quick", priority="P1", size="S")]
     b, order = ranked(tmp_path, nodes, edges)
-    assert order[:6] == ["wi-first", "wi-small", "wi-medium", "wi-large", "wi-some", "wi-alone"]
+    assert order[:8] == ["wi-quick", "wi-small", "wi-urgent", "wi-medium", "wi-first", "wi-large", "wi-some", "wi-alone"]
+    assert [b.group(i) for i in order[:8]] == ["small"] * 2 + ["medium"] * 2 + ["large"] * 2 + ["rest"] * 2
     assert b.frees("wi-large") == (16, 0)
     assert "effect large (5 or more): frees 16 open item(s), 0 of them P0 or P1; size L" in b.explain("wi-large")
+    assert b.explain("wi-large").startswith("group large, one at a time; ")
+    assert b.explain("wi-urgent").endswith("no size, read as M")
+
+
+def test_a_p3_never_has_a_large_effect_and_a_p2_needs_the_band(tmp_path):
+    nodes = [node("wi-low", priority="P3", size="S"), node("wi-none", priority="", size="S"), node("wi-two", size="S")]
+    nodes += [node(f"wi-k{k}", priority="P3") for k in range(5)]
+    b, _ = ranked(tmp_path, nodes, [edge(f"wi-k{k}", i) for k in range(5) for i in ("wi-low", "wi-none", "wi-two")])
+    assert [b.group(i) for i in ("wi-low", "wi-none", "wi-two", "wi-k0")] == ["rest", "rest", "small", "rest"]
+    assert backlog.band(5) == "large" and backlog.band(4) == "some" and backlog.band(0) == "none"
+
+
+def test_inside_a_group_confirmed_then_priority_then_order_then_effect(tmp_path):
+    p1 = dict(priority="P1", size="S")
+    nodes = [node("wi-asked", priority="", priority_proposed="P0", size="S"), node("wi-zero", priority="P0", size="S"),
+             node("wi-one", **p1), node("wi-more", **p1), node("wi-put", order=1, **p1), node("wi-x"), node("wi-y")]
+    b, order = ranked(tmp_path, nodes, [edge("wi-x", "wi-more"), edge("wi-y", "wi-more"), edge("wi-y", "wi-one")])
+    assert order[:5] == ["wi-zero", "wi-put", "wi-more", "wi-one", "wi-asked"]
+
+
+def test_every_size_of_the_scale_has_a_group():
+    assert sorted(s for sizes in backlog.GROUPS.values() for s in sizes) == sorted(backlog.sizing.SIZES)
+    assert tuple(backlog.TITLES) == backlog.KEYS["groups"]
 
 
 def test_inside_one_band_and_size_the_urgent_ones_freed_then_the_count_decide(tmp_path):
@@ -191,16 +216,16 @@ def test_inside_one_band_and_size_the_urgent_ones_freed_then_the_count_decide(tm
              node("wi-c1")]
     _, order = ranked(tmp_path, nodes, [edge("wi-a1", "wi-a"), edge("wi-a2", "wi-a"), edge("wi-b1", "wi-b"),
                                         edge("wi-c1", "wi-c")])
-    assert order[:4] == ["wi-b1", "wi-b", "wi-a", "wi-c"]
+    assert order[:4] == ["wi-b1", "wi-b", "wi-a", "wi-c"]   # wi-b1 is a P1; the others are in the last group
 
 
 def test_the_owner_s_priority_and_order_come_before_everything(tmp_path):
     b, order = ranked(tmp_path, [node("wi-none", priority=""), node("wi-two"), node("wi-set", order=2),
                                  node("wi-put", order=1), node("wi-new", priority="", priority_proposed="P1"),
                                  node("wi-one", priority="P1")])
-    assert order == ["wi-one", "wi-new", "wi-put", "wi-set", "wi-two", "wi-none"]
+    assert order == ["wi-one", "wi-new", "wi-put", "wi-set", "wi-two", "wi-none"]   # the first two: medium
     assert "the owner's order 1" in b.explain("wi-put") and "P1 (proposed)" in b.explain("wi-new")
-    assert b.explain("wi-none").startswith("no priority")
+    assert "; no priority; " in b.explain("wi-none")
 
 
 def test_a_cycle_ends_and_neither_item_frees_itself(tmp_path):
@@ -229,12 +254,15 @@ def test_the_states_are_exclusive_and_the_first_that_holds(tmp_path):
 # --- the command ---
 
 def test_the_text_lists_what_one_can_act_on_and_marks_what_waits_on_the_owner(brain, capsys):
-    assert cli.main(["--root", str(brain), "next", "--all", "--top", "3", "--explain"]) == 0
+    assert cli.main(["--root", str(brain), "next", "--all", "--top", "2", "--explain"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("4 project(s): 12 open item(s), 6 startable, 1 doing, 4 blocked, 1 waiting on Ada, 0 claimed")
     assert "lab (read)" in out and "waits on Ada: open: which colour?" in out
     assert out.index("wi-asked: ") < out.index("wi-root: ") and "priority P1 (confirmed); effect none (nothing)" in out
-    assert "First 3 of 7 to take" in out and "ranked among them, not listed: 2 after another item" in out
+    assert "Small, large effect: 1 to take\n" in out and "Large, one at a time" not in out
+    assert "Medium, large effect: 0 to take (and 1 after another item or blocked)" in out
+    assert "Everything else: 6 to take (and 1 in progress, 3 after another item or blocked)" in out
+    assert out.count("\n        group ") == 3   # one of the first group, two of the last
     assert "Ready: 1 item(s)" in out and "wi-beta-three (P2, since 2026-11-09, after wi-beta-two)" in out
 
 
@@ -245,6 +273,7 @@ def test_the_json_is_next_all_v1_with_its_declared_keys_and_the_whole_order(brai
     assert tuple(d) == backlog.KEYS["document"] and len(d["backlog"]) == d["totals"]["open"] == 12
     assert all(tuple(r) == backlog.KEYS["project"] for r in d["projects"])
     assert all(tuple(r) == backlog.KEYS["item"] for r in d["backlog"])
+    assert d["backlog"][0]["id"] == "wi-asked" and d["backlog"][0]["group"] == "small"
     assert [r["rank"] for r in d["backlog"]] == list(range(1, 13))
     assert tuple(d["projects"][0]["wave"]) == backlog.KEYS["wave"]
     assert tuple(by(d["projects"], "project")["kiosk"]["hosted"][0]) == backlog.KEYS["hosted"]

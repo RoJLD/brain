@@ -691,9 +691,10 @@ the value and the score. Every number is a written setting of `brain.ranking` (`
 
 **Every project at once** ([docs/next-all.md](docs/next-all.md)): `brain next --all` (or `--scope REF`, a node of the
 scope tree) prints one table of the registry's projects, each with its open wave and its open items startable, doing,
-blocked, waiting on the owner or claimed, then the open items of all of them in one order, in a wave or in none
-(`brain.backlog`): the owner's priority, then what each one frees in every store, directly or through others (5 open
-items or more, 1 to 4, none), then its size, the smaller first. A project whose items live in another store counts
+blocked, waiting on the owner or claimed, then the open items of all of them, in a wave or in none, in four groups
+(`brain.backlog`): small with a large effect, medium with a large effect, large ones (one at a time), everything else.
+A large effect is a P0 or a P1, or a P2 that frees 5 open items or more in every store, directly or through others; an
+item without a size counts as M. `--top N` lists N of each group (5). A project whose items live in another store counts
 those and says where; a read-only one is shown and never read; what waits on the owner is marked. `--explain` says each
 part of an item's place, `--json` is `next-all/v1`.
 
@@ -997,7 +998,7 @@ brain loops [--check | --write] [--json]       # the brain's loops as data (loop
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
 brain next --all | --scope REF [--top N] [--explain] [--json]   # every project's wave and items by state, then the
-                                               # whole backlog in one order: priority, what it frees, size
+                                               # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
 brain review-owed [--json]                     # the PRs merged without their review round, still to review
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
