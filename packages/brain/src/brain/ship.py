@@ -546,8 +546,9 @@ class Merger:
 
     def _env(self, scratch: Path) -> dict:
         from .mergetogether import _src_path  # the scratch's own sources first: its tests test its code
-        return {**os.environ, "PYTHONPATH": os.pathsep.join(x for x in (_src_path(scratch),
-                                                                         os.environ.get("PYTHONPATH", "")) if x)}
+        from .tempsweep import pytest_env     # and pytest's temp root out of a shared /tmp, as brain test's
+        return {**pytest_env(os.environ), "PYTHONPATH": os.pathsep.join(
+            x for x in (_src_path(scratch), os.environ.get("PYTHONPATH", "")) if x)}
 
     def _token(self) -> str:
         return self.lock.token if self.lock is not None else ""

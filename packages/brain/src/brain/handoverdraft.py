@@ -22,8 +22,9 @@ around it.
 
 :func:`remote_check` is ``brain handover check`` where the app's files are not on this machine (a host the app drives
 from another one): the guard's conditions cannot be read there, but the session's children and its
-predecessor's are, from the same tree and brain.childwatch: a child whose SessionEnd the ledger holds counts as
-archived (the archive stops its process), any other live one blocks.
+predecessor's are, from the same tree and brain.childwatch: only the app's archive flag counts as archived, so
+every child blocks there, one whose SessionEnd the ledger holds included (the app resumes an ended session on a
+message: whether it is archived is read where the app runs).
 """
 
 from __future__ import annotations
@@ -252,15 +253,26 @@ def render(d: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+ENDED_ADVICE = ("its SessionEnd is in the ledger, but the app resumes a session on a message: whether it is archived "
+                "is read only where the app runs; there, archive it once its work is merged and verified, else "
+                "detach it")
+
+
 def _remote_kids(tree: sessions.Tree, key: str, stalled: dict[str, str], now: float, me: str = "") -> list[dict]:
-    """:func:`child_rows` as brain.succession.children's verdicts: archived (the app's flag, or a SessionEnd in the
-    ledger), else blocking, with the advice and the stalled line when childwatch has one."""
+    """:func:`child_rows` as brain.succession.children's verdicts: archived (the app's flag) only, else blocking,
+    with the advice and the stalled line when childwatch has one. A SessionEnd in the ledger is no archive: the
+    process ended (the app quit, or stopped an idle session), and the app resumes it on a message (brain.sessions.
+    alive); what cannot be read here is never a guess (review of #466: an ended child read archived let the check
+    advise archiving a predecessor whose child was still open)."""
     from .succession import _child_advice
     out = []
     for c in child_rows(tree, key, now):
-        verdict = "archived" if not c["live"] or c["state"] in ("archived", "ended") else "blocking"
-        row = {"id": c["id"] or c["session"], "name": c["name"], "state": c["state"], "verdict": verdict,
-               "advice": _child_advice(c["state"], c["waits"]) if verdict == "blocking" else ""}
+        verdict = "archived" if c["state"] == "archived" else "blocking"   # brain.sessions.state_of: the flag
+        ended = verdict == "blocking" and (c["state"] == "ended" or not c["live"])
+        advice = "" if verdict == "archived" else (
+            _child_advice(c["state"], c["waits"]) if c["waits"] or not ended else ENDED_ADVICE)
+        row = {"id": c["id"] or c["session"], "name": c["name"], "state": "ended" if ended else c["state"],
+               "verdict": verdict, "advice": advice}
         if c["waits"]:
             row["waits"] = c["waits"]
         if stalled.get(c["id"] or c["session"]):

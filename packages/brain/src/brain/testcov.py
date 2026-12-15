@@ -277,6 +277,7 @@ def run(root: Path, repo: str, tests: list[str], sources: list[str], python: str
         extra: list[str] | None = None, echo=print) -> tuple[dict, int]:
     """Run each pytest suite of the repo under pytest-cov with test contexts; (the summary, pytest's worst exit
     code). ``sources``: the package roots measured, relative to the root."""
+    from .tempsweep import pytest_env
     python = python or sys.executable
     reports: list[tuple[dict, dict, Path]] = []
     worst, tool = 0, ""
@@ -286,10 +287,11 @@ def run(root: Path, repo: str, tests: list[str], sources: list[str], python: str
             where = root / cwd if cwd else root
             data = Path(tmp) / f".coverage.{i}"
             # the checkout's own code first, before what the Python has installed (an editable install elsewhere)
-            env = dict(os.environ, COVERAGE_FILE=str(data), PYTHONPATH=os.pathsep.join(
-                [str((root / s).resolve()) for s in sources] + [os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep))
             cmd = [python, "-m", "pytest", *folders, *covs, "--cov-context=test", "--cov-report=", "--cov-fail-under=0",
                    *(["-n", workers] if workers else []), *(extra or [])]
+            # pytest's temp root out of a shared /tmp, as brain test's (brain.tempsweep.pytest_env; review of #465)
+            env = dict(pytest_env(os.environ, cmd), COVERAGE_FILE=str(data), PYTHONPATH=os.pathsep.join(
+                [str((root / s).resolve()) for s in sources] + [os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep))
             echo(f"brain coverage: {cwd or '.'}: {' '.join(cmd[1:])}")
             rc = subprocess.run(cmd, cwd=where, env=env).returncode
             if rc not in (0, 1):   # 1: some test failed, the coverage is still read
