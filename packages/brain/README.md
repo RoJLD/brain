@@ -982,6 +982,7 @@ brain journal last [N] [--titles] [--json]     # the last N dated entries (defau
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
+brain review-owed [--json]                     # the PRs merged without their review round, still to review
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
 <!-- /fragments -->
@@ -1506,8 +1507,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   of its own at the tip, the writer, its PR opened and merged at its head, again from a moved tip; `brain ship --run`
   and the answers lane run it after their merges, and their own commits carry no view.
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
-  merge base lost: the lines main added to the journals, decision logs, edge files and CHANGELOGs (as content, in any
-  order), the fields main changed on the graph's nodes, the nodes main has (a removal by the branch passes); exit 1
+  merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and
+  CHANGELOGs (as content, in any order), the fields main changed on the graph's nodes, the nodes main has (a removal
+  by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1
   when the branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge
   of main is not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that
   has moved on it since (docs/merge-driver.md).
@@ -1611,6 +1613,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   round, its high findings from `--high` or the note) and
   says when they do not converge: the high findings not halved over the last three rounds, the next step a
   structural decision put to the owner rather than another round (it says, never refuses).
+- **`brain review-owed [add ITEM --pr P --why W | settle ITEM --pr P --evidence E]`**: the PRs merged without their
+  review round, marked on their item and shown by `brain next` until a review run after the merge is recorded
+  ([`docs/review.md`](docs/review.md), « Merged without its review »).
 
 ### The session tree
 
@@ -1713,17 +1718,18 @@ and never resumes a session; the line says to message the child or take its work
 
 ### The coordinators' hand-over
 
-A coordinator hands over to the coordinator it starts: a hand-over note, then Remote Control on for the successor and
-off on itself, two calls the guard lets through only when its conditions hold ([`docs/guards.md`](docs/guards.md),
-Remote Control's three exceptions). `brain handover` (`brain.succession`, machine-wide) scripts the note and checks
+A coordinator hands over to the coordinator it starts (or to the run of a scheduled task it fires, below): a
+hand-over note, then Remote Control on for the successor and off on itself, two calls the guard lets through only when
+its conditions hold ([`docs/guards.md`](docs/guards.md), Remote Control's three exceptions). `brain handover` (`brain.succession`, machine-wide) scripts the note and checks
 those conditions before the calls, at zero token, from the files the guard reads:
 
-- **`brain handover write [--from FILE|-] [--successor NAME] [--id ID]`**: the note,
+- **`brain handover write [--from FILE|-] [--successor NAME] [--successor-task ID] [--id ID]`**: the note,
   `<BRAIN_HOME>/handover/coordinator-<date>-<name>.md`, whose first line is `From <app id> (<name>), <date> UTC` (the
   guard reads the first app id of its opening as whose note it is), then the successor's name and the body. With
   `--successor`, the successor's brief beside it, `<note>.brief.txt` (never read as a note): its first line carries
   the word `ultracode`, so ultracode is on at every hand-over (the keyword in a session's first message turns it on
-  there), then the note to read and the predecessor to archive first.
+  there), then the note to read and the predecessor to archive first. With `--successor-task`, the note is offered to
+  that scheduled task's run (« A successor started by a scheduled task », below).
 - **`brain handover draft [--id ID] [--chain FILE] [--updates N] [--json]`** (`brain.handoverdraft`,
   wi-brain-coordinator-auto-handover): the note's body drafted, never a blank, to complete and pass to `brain handover
   write --from FILE`: the run mode and the hand-over threshold, the context now (the budget watch's state); the chain
@@ -1734,7 +1740,8 @@ those conditions before the calls, at zero token, from the files the guard reads
   waits on the owner, what is left). It reads the session tree (the app's files, else the ledger's SessionStart events
   and the briefs), so it drafts on a host whose app runs on another machine too. The successor is then proposed as a
   card (`start_session`, initiation `own_initiative`, the brief `write --successor` leaves as its prompt): an
-  unattended start is the app's limit (wi-brain-unattended-successor-start). Exit 2 when the session is in no file.
+  unattended start is the app's limit; the other way is the owner's scheduled task (« A successor started by a
+  scheduled task », below). Exit 2 when the session is in no file.
 - **`brain handover wait --successor ID [--id ID] [--timeout S] [--json]`**: before Remote Control on for the
   successor, a bounded wait (default 120 s, at most 600) for its first turn, polling the app's files: exit 0 once it
   is live, 1 when the bound passed with it still starting (the guard of 0.4.0 lets `on` through while it starts; on a
@@ -1767,6 +1774,49 @@ those conditions before the calls, at zero token, from the files the guard reads
   session's own transcript and the app's count of completed turns, so a later prompt, a session another session
   started, or a prompt that names none marks nothing, and the guard refuses a session that runs the hook's entry by
   hand. `brain handover root` stays the fallback, `--clear` the undo.
+
+#### A successor started by a scheduled task
+
+The desktop app starts a session only in a turn its owner typed, so a coordinator at its threshold can only propose
+its successor as a card, and the chain stops while the owner is away. A scheduled task with a **Manual** schedule is
+another way in (wi-brain-unattended-successor-start): the owner creates it once, the coordinator fires it
+(`run_scheduled_task`, the same as Run now), and its run is a session of the app the owner can open and steer. The
+engine creates no task and fires none; `brain.handoverclaim` is the hand-off between the two sessions, since the run
+gets a fixed prompt and is told nothing else:
+
+1. The owner creates the task in the app (Manual, the brain's checkout as its folder, the worktree on), with the
+   prompt `brain handover task-prompt` prints. The prompt never changes with the engine: what may change is in the
+   claim's output. The guard refuses the creation or a change of a task to a session.
+2. At its threshold the coordinator runs **`brain handover write --from FILE --successor NAME --successor-task ID`**,
+   which records the note as offered to that task (its id: `list_scheduled_tasks`), then fires the task once.
+3. The run's first command is **`brain handover claim [--note FILE] [--id ID] [--json]`**: it gives the newest note
+   offered in the last 6 hours to this session, and to no other one:
+
+   | Exit | What happened |
+   |---|---|
+   | 0 | the note is this session's: its path and the next steps (the same note when the session asks again) |
+   | 3 | no note waits: never offered, offered too long ago, already taken, or the session's own (each is named); the run stops there, at next to no cost |
+   | 1 | the note `--note` names is another session's |
+   | 2 | the record cannot be read or is a newer brain's, another claim holds the lock for 30 s, or `--note` names no hand-over note |
+
+4. The coordinator reads `brain handover claim --list` (each note offered or taken, by whom) until a session took its
+   note. A run the app refuses, or one that never claims, falls back to the card: the successor's brief then starts
+   with `brain handover claim --note <the note>`, so a run fired later finds nothing.
+
+One successor per coordinator: once its note is taken, `write --successor-task` is refused, the next day's note too. A
+note written again without a task withdraws the offer; when it was taken already, or the record cannot be read, the note
+is still written (its successor may need the addition), the command says so and exits 2. The record is
+`<BRAIN_HOME>/handover/successions.json` ([`docs/formats.md`](docs/formats.md)), changed under a lease lock that a
+holder's death releases. A damaged record stops every claim, the card's too: once `handover/` shows no note offered and
+not taken, the owner moves the file aside, and the next offer starts a fresh one.
+
+**Not checked yet**, and so not assumed: whether the app lets a session fire a task outside a turn the owner typed and
+in auto mode; whether it runs a task that was *changed* to Manual (`run_scheduled_task` refuses a task the app lists as
+not enabled; `list_scheduled_tasks` shows it without running anything); whether the run may start sessions of its own
+(where it may not, it proposes cards). The app records no parent for the run, so the guard does not read it as the
+predecessor's successor: the predecessor's archive and Remote Control stay the owner's. The prompt asks for a
+coordinator, so the UserPromptSubmit hook may mark the run a chain root, as any first prompt that does in a session no
+other one started: it may then hand over in its turn.
 
 ### A lot's leftovers
 
@@ -1868,7 +1918,8 @@ What each finished item teaches is a node of the graph, so it can be found, coun
 - **`brain lesson add|seen`**: a Lesson node (`nodes/lessons.yaml`) with its trigger, anti-pattern and check, learned
   from an item or a PR; a lesson close to a known one is refused, to be marked `seen` instead. A lesson seen twice
   (once if severe) with nothing fixing it, or recurring after its fix, files an item proposal, its fix a script
-  first, a rule last.
+  first, a rule last. `seen --caught` records a catch (a guard's refusal, a failing check stopped it first): counted
+  apart, never a regression nor a proposal.
 - **`brain lessons --follow`**: each lesson and what it led to (the item, its PR, whether it recurred since), and the
   friction per item by week. **`brain lesson rules`**: the iron rules (`Σ-NAME`) cited in each registered repo's
   Markdown, read only. **`brain lint lessons`**: the lessons a script could check (guard candidates) and those that

@@ -117,6 +117,20 @@ line with any other word before its colon is prose. `key=value` takes the same v
 the family's letters may be written in either case (`a.b` is `A.b`). `brain review stamp` says when the note's
 confirmed lines and `--findings` differ.
 
+### Merged without its review
+
+```bash
+brain review-owed add wi-x --pr "lab #12" --why "merged on the owner's word, the guard refused the review agents"
+brain review-owed                                                    # the open ones; brain next ends with them
+brain review-owed settle wi-x --pr "lab #12" --evidence "review run 7: 3 findings, 0 high, fixed in lab #15"
+```
+
+A PR merged before its review round owes one. The session that merges it marks it on the item the PR delivers
+(`props.review_owed`), and `brain next` shows it, the item closed or not, until the review run after the merge is
+recorded (`props.review_settled`: the PR, the day, the evidence). The mark is in the graph, so every machine reads it.
+It is given, never guessed: a stamp is one machine's file, and a missing one does not say that a PR was not reviewed.
+`settle` refuses a PR the item does not owe.
+
 ### The rounds and the stop rule
 
 ```bash

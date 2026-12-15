@@ -806,9 +806,18 @@ def _getopt(args: list[str], values: str = "", longs=(), optional: str = ""):
     return pos, opts
 
 
-def _unwrap(words: list[str]) -> list[str]:
+# The wrappers' option that names the folder their program runs in, short and long
+WRAPPER_FOLDER = {"env": ("C", "chdir"), "sudo": ("D", "chdir"), "gsudo": ("", "directory")}
+
+
+def _unwrap(words: list[str], folders: list[str] | None = None) -> list[str]:
     """``words`` from the program a wrapper runs (env X=1, nohup, nice -n 5, timeout 10, xargs), with a "." for the
-    arguments xargs adds from its input, which are relative to the folder."""
+    arguments xargs adds from its input, which are relative to the folder. ``folders`` receives the folders the wrappers
+    say it runs in (WRAPPER_FOLDER), outermost first."""
+    def folder(option: str, value: str) -> None:
+        if folders is not None and value and option and option in WRAPPER_FOLDER.get(w, ()):
+            folders.append(value)
+
     stdin = False
     while words and (words[0] in RESERVED or _prog(words[0]) in WRAPPERS):
         if words[0] in RESERVED:   # if, then, do, !, {: the command that follows runs (review of the floor, round 5)
@@ -824,9 +833,13 @@ def _unwrap(words: list[str]) -> list[str]:
         while i < len(words) and (words[i].startswith("-") or (w == "env" and ASSIGN.match(words[i]))):
             a = words[i]
             if a.startswith("--"):   # --user root (sudo), --signal KILL (timeout); --opt=value is one word
-                i += 2 if "=" not in a and a[2:] in WRAPPER_LONGS.get(w, ()) else 1
+                name, sep, value = a[2:].partition("=")
+                folder(name, value if sep else "".join(words[i + 1:i + 2]))
+                i += 2 if not sep and name in WRAPPER_LONGS.get(w, ()) else 1
             elif a.startswith("-") and len(a) > 1:   # -u root, -uroot, -iu root: a value option ends its cluster
                 k = next((j for j in range(1, len(a)) if a[j] in WRAPPERS[w]), None)
+                if k is not None:
+                    folder(a[k], a[k + 1:] or "".join(words[i + 1:i + 2]))
                 i += 2 if k == len(a) - 1 else 1
             else:
                 i += 1
@@ -1361,35 +1374,56 @@ def _heredocs(command: str) -> list[str]:
     return out
 
 
-def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, depth: int = 0, command: str = ""):
+def _start_folder(args: list[str], d: str) -> str:
+    """The folder Start-Process runs its program in (-WorkingDirectory DIR, its name shortened or not), else ``d``."""
+    for i, a in enumerate(args):
+        name, sep, value = a.partition(":")
+        if len(name) > 1 and "-workingdirectory".startswith(name.lower()):
+            value = value if sep else "".join(args[i + 1:i + 2])
+            return _path(value, d) if value else d
+    return d
+
+
+# Programs that run their command on another machine: its folders and repos are not this one's (actions, ``here``).
+ELSEWHERE = ("ssh", "plink", "ansible")
+
+
+def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, depth: int = 0, command: str = "",
+            here: bool = False):
     """(words, folder, shell, top) for each simple command of ``cmds`` and each one it runs in turn: past a wrapper
     (sudo, env, nohup, timeout, xargs, gsudo, doas) and a launcher (wsl, chroot, nsenter, uv run, npx, eval, su -c,
     runas, ansible -a), PowerShell's . and &, inside bash -c, pwsh -Command, -EncodedCommand and -File, cmd /c, iex,
     Start-Process, start, ssh's remote command (shell "ssh", read as bash), and, given the call's whole ``command``,
     what it feeds a shell that reads stdin (a heredoc, a here-string, echo's words, a lone PowerShell string piped to
-    iex). ``top`` is the (words, folder) of the outermost command that holds it: what the owner would run."""
+    iex). ``top`` is the (words, folder) of the outermost command that holds it: what the owner would run. ``here``:
+    only what runs on this machine (nothing sent through ssh or ansible, whatever shell it nests there), each in the
+    folder its wrappers or Start-Process name (env -C, sudo -D, -WorkingDirectory)."""
     readers = []
     for words, d in cmds:
         if words[0].startswith(REDIRECT):
             continue
         t = top or (words, d)
-        words = _unwrap(words)
+        folders: list[str] = []
+        words = _unwrap(words, folders)
+        for folder in folders if here else ():
+            d = _path(folder, d)
         while words and words[0] in (".", "&"):
             words = words[1:]
         if not words:
             continue
         yield words, d, shell, t
         prog, args = _prog(words[0]), words[1:]
-        if depth > 4:
+        if depth > 4 or (here and prog in ELSEWHERE):
             continue
         nested = _nested(prog, args, d, "bash" if shell == "ssh" else shell)
         if nested and nested[0]:
             inner, sub, folder = nested
-            yield from actions(calls(inner, folder, sub != "bash"), sub, t, depth + 1)
+            yield from actions(calls(inner, folder, sub != "bash"), sub, t, depth + 1, here=here)
         elif run := _launched(prog, args, shell) or _launcher(prog, args):
-            yield from actions([(run, d)], shell, t, depth + 1)
+            at = _start_folder(args, d) if here and prog in ("start-process", "saps", "start") else d
+            yield from actions([(run, at)], shell, t, depth + 1, here=here)
         elif text := _launched_text(prog, args):
-            yield from actions(calls(text[0], d, text[1] == "ps"), text[1], t, depth + 1)
+            yield from actions(calls(text[0], d, text[1] == "ps"), text[1], t, depth + 1, here=here)
         elif prog in ("ssh", "plink") and (remote := _ssh_remote(args)):
             yield from actions(calls(" ".join(remote), d), "ssh", t, depth + 1)
         if "<<<" in args:   # bash <<< 'cmd': the here-string is stdin, not an argument
@@ -1410,7 +1444,7 @@ def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, de
             fed.append(words[0])
     for sub, d, t in readers:
         for text in fed:
-            yield from actions(calls(text, d, sub == "ps"), sub, t, depth + 1)
+            yield from actions(calls(text, d, sub == "ps"), sub, t, depth + 1, here=here)
 
 
 def _has(args: list[str], *flags: str) -> bool:
@@ -4889,12 +4923,24 @@ def _fetch_budget(most: float) -> float:
     return left if left >= FETCH_MIN_S else 0.0
 
 
-def check_merge_stale(cmds: list[tuple[list[str], str]]) -> str | None:
+def _pushes_run(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = ""):
+    """_pushes of the call's simple commands and of each one they run (actions: bash -c, a wrapper, a launcher,
+    pwsh -Command, a heredoc fed to a shell), ssh's remote commands left out (their push runs on another machine's
+    checkout). The cheap test first: a call that never names push holds none."""
+    if "push" not in command and not any("push" in w for words, _ in cmds for w in words):
+        return
+    run = actions(cmds, "ps" if powershell else "bash", command=command, here=True)
+    yield from _pushes([(words, d) for words, d, *_ in run])
+
+
+def check_merge_stale(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
     """A git push of a branch whose merge of the base (origin's default branch), not on the remote branch yet, lost
     what it merged or what a fresh base holds, or resolved a watched file against a base that has moved since on it
     (brain.mergecheck.stale: it fetches the base again, once per push, within what the deadline leaves, _fetch_budget).
-    A tag, a deletion and a branch with no merge of the base pass; so does a repo with no such base."""
-    for _, d, args in _pushes(cmds):
+    A tag, a deletion and a branch with no merge of the base pass; so does a repo with no such base. A push the call
+    runs through a nested shell or a wrapper (bash -c 'git push', timeout 60 git push) is read too
+    (wi-brain-merge-stale-main-3: every path through the door)."""
+    for _, d, args in _pushes_run(cmds, powershell, command):
         # imported for a push only: ~0.17 s at rest, ~0.46 s cold, that every other shell call paid (the step
         # merges:stale of the exec events, wi-brain-guard-timing-by-category)
         from . import mergecheck, resume
@@ -4954,6 +5000,16 @@ def shell_category(cmds: list[tuple[list[str], str]]) -> str:
         elif sub not in GIT_READS:
             rank = max(rank, 2)
     return SHELL_CATEGORIES[rank]
+
+
+def run_category(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str:
+    """shell_category, and shell:push for a push nested in a shell or behind a wrapper, whatever runs before it: its
+    stale check fetches as any other push's, so it needs a push's deadline."""
+    try:
+        nested = any(True for _ in _pushes_run(cmds, powershell, command))
+    except Exception:  # noqa: BLE001 - a call that cannot be read keeps the category of its own commands
+        nested = False
+    return SHELL_CATEGORIES[4] if nested else shell_category(cmds)
 
 
 def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str:
@@ -5044,7 +5100,8 @@ def category(payload: dict) -> str:
     cwd = payload.get("cwd") or os.getcwd()
     if TERMINAL_TOOL.match(str(payload.get("tool_name") or "")) and isinstance(inp.get("cwd"), str) and inp["cwd"]:
         cwd = _path(inp["cwd"], cwd)
-    return shell_category(calls(command, cwd, tool == "PowerShell"))
+    powershell = tool == "PowerShell"
+    return run_category(calls(command, cwd, powershell), powershell, command)
 
 
 def _step(name: str, t0: float) -> None:
@@ -5412,7 +5469,7 @@ def refusals(payload: dict, strict: bool = False):
         _log("protected", exc)
         guarded = UNREAD
     _protect(guarded)
-    _mark(shell_category(cmds))
+    _mark(run_category(cmds, powershell, command))
     shell = "ps" if powershell else "bash"
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
                                                                         anchor and anchor.file)),
@@ -5437,7 +5494,7 @@ def refusals(payload: dict, strict: bool = False):
                ("public", "commit", lambda: check_public_commit(cmds)),
                ("public", "boundary", lambda: check_boundary(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
-               ("merges", "stale", lambda: check_merge_stale(cmds)),
+               ("merges", "stale", lambda: check_merge_stale(cmds, powershell, command)),
                ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
     for guard, check, run in (*checks, *floor_checks):

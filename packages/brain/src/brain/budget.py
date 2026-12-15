@@ -42,7 +42,8 @@ detached to the top level (``lineageDetached``) is no longer its child.
         config.json sets one, else the owner's 60 % mandate (brain.handoverdraft.threshold), read once per master and
         kept as ``handover_pct``: said once, its own step (or with the step it meets): ``brain handover draft``
         drafts the note, ``brain handover write --successor`` its brief, and the successor is proposed as a card (the
-        app starts a session only in a turn the owner typed).
+        app starts a session only in a turn the owner typed), or the note offered to the owner's scheduled task for
+        successors once that has passed its test run (brain.handoverclaim).
 
 Each step also gives the cost of one wake after the prompt cache expired (the context rewritten at the model's
 cache-write price), the reason to hand over before a long wait rather than after. The master's state
@@ -420,7 +421,8 @@ def handover_text(state: dict) -> str:
             "sections, then `brain handover write --from FILE --successor NAME` (the note and the successor's brief "
             "beside it), and propose the successor as a card (start_session, initiation own_initiative, the brief as "
             "its prompt): the app starts a session only in a turn the owner typed, so the owner starts it from the "
-            "card (wi-brain-unattended-successor-start). Then the coordinator-handover procedure.")
+            "card; or, where the owner's scheduled task for successors exists and has passed its test run, offer it the "
+            "note (--successor-task: wi-brain-unattended-successor-start). Then the coordinator-handover procedure.")
 
 
 def _room_text(m: dict, state: dict) -> str:
