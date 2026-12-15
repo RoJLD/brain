@@ -1,7 +1,7 @@
 """The machine sampled, for as long as one asks (wi-brain-sample-manual; spec-brain-perf-observatory slice 1, the
 performance observatory's ADR of 2026-11-30): ``brain sample --for D --every S [--out FILE]`` writes one JSON line per
 sample (``schemas/sample.schema.json``, v 1), so a session records a suite or a lot and reads its own peak; the
-scheduled tick to come (``wi-brain-sample-tick``) runs the same unit, :meth:`Recorder.take`, once a minute.
+scheduled tick (``brain sample --tick``, brain.sampletick) runs the same unit, :meth:`Recorder.take`, once a minute.
 
 A sample holds the machine's counters and one process snapshot:
 
@@ -14,7 +14,8 @@ A sample holds the machine's counters and one process snapshot:
   network    ``up_bps`` and ``down_bps`` since the last sample, loopback left out (brain.resources' reader)
   processes  ``source``, ``count`` and ``rows``: the TOP processes by CPU and the TOP by resident memory since the last
              sample, each with its ancestors (so a tree can be rebuilt from the ``ppid`` chain), as ``{pid, ppid,
-             name, cpu_pct, rss_mb}``; names only, never a command line (the ADR's PO-5)
+             name, cpu_pct, rss_mb}``; names only, never a command line (the ADR's PO-5); a tick's line has
+             ``owners`` instead, every process counted once under what it works for (brain.sampletick)
   cost_ms    what the sample itself took
 
 The process snapshot is one system call: on Windows ``NtQuerySystemInformation(SystemProcessInformation)`` through
@@ -39,7 +40,7 @@ import os
 import shutil
 import statistics
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -204,7 +205,8 @@ def _memory(ps) -> dict:
 
 class Recorder:
     """The readings between two samples: the machine's counters (brain.resources' Sampler), the processes' CPU
-    times, the disk I/O counters and the cores' (psutil). :meth:`prime` once, then :meth:`take` per sample."""
+    times, the disk I/O counters and the cores' (psutil). :meth:`prime` once, then :meth:`take` per sample; a tick,
+    a process of its own, gives the last one's readings back instead (:meth:`dump`, :meth:`restore`)."""
 
     def __init__(self, ps=...) -> None:
         self.ps = resources._psutil() if ps is ... else ps
@@ -212,6 +214,7 @@ class Recorder:
         self.cores = self.machine.cores
         self._procs: dict[tuple, tuple] | None = None
         self._io: tuple | None = None
+        self._cores: list[tuple[float, float]] | None = None
         self._t = 0.0
         self._drives = drives(self.ps)
 
@@ -230,12 +233,16 @@ class Recorder:
         return time.monotonic(), io, snap
 
     def _cores_pct(self) -> list[float] | None:
-        if self.ps is None:
-            return None
+        """Each core's busy % since the last reading, from its cumulative times; None on the first or unreadable."""
         try:
-            return list(self.ps.cpu_percent(percpu=True))
+            now = [resources.idle_total(t) for t in self.ps.cpu_times(percpu=True)] if self.ps is not None else None
         except (OSError, AttributeError):
+            now = None
+        before, self._cores = self._cores, now
+        if not now or not before or len(now) != len(before):
             return None
+        return [min(max(100.0 * (1 - (i - i0) / (t - t0)), 0.0), 100.0) if t > t0 else 0.0
+                for (i, t), (i0, t0) in zip(now, before, strict=True)]
 
     def prime(self) -> None:
         """The first readings: every rate of the first sample is measured from here."""
@@ -244,8 +251,32 @@ class Recorder:
         self._t, self._io, snap = self._read()
         self._procs = snap[1] if snap else None
 
-    def take(self) -> dict:
-        """One sample: the counters since the last reading (or :meth:`prime`), then the readings swapped."""
+    def dump(self) -> dict:
+        """The last readings as JSON holds them: cumulative counters, no name of anything but a network adapter."""
+        net = self.machine._net
+        return {"cpu": self.machine._cpu, "cores": self._cores, "io": self._io, "net": list(net[1:]) if net else None,
+                "procs": [[pid, created, round(row[3], 3)] for (pid, created), row in (self._procs or {}).items()]}
+
+    def restore(self, readings, seconds_: float) -> bool:
+        """Take up the ``readings`` :meth:`dump` gave ``seconds_`` ago in another process, instead of :meth:`prime`;
+        False when they are not readings (the next sample then has no rate)."""
+        try:
+            cpu, cores, io, net = (readings[k] for k in ("cpu", "cores", "io", "net"))
+            at = time.monotonic() - seconds_
+            got = (tuple(map(float, cpu)) if cpu else None, [(float(i), float(t)) for i, t in cores] if cores else None,
+                   (int(io[0]), int(io[1])) if io else None,
+                   (at, {str(k): (int(rx), int(tx)) for k, (rx, tx) in net[0].items()}, net[1]) if net else None,
+                   {(int(pid), created): (int(pid), 0, "", float(used), 0) for pid, created, used in readings["procs"]})
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+            return False
+        self.machine._cpu, self._cores, self._io, self.machine._net, self._procs = got
+        self._t = at
+        return True
+
+    def take(self, table: Callable | None = None) -> dict:
+        """One sample: the counters since the last reading (or :meth:`prime`), then the readings swapped. ``table``:
+        what the ``processes`` say besides their count, from (the processes before, None without, the ones now, the
+        seconds between, the cores); default the top ones' rows (:func:`notable`)."""
         t0 = time.perf_counter()
         at = _now()
         cpu = {"pct": self.machine.cpu(), "cores": self.cores}
@@ -267,7 +298,9 @@ class Recorder:
         line["network"] = {k: net[k] for k in ("up_bps", "down_bps") if net.get(k) is not None}
         if snap:
             procs = {"source": snap[0], "count": sum(1 for k in snap[1] if k[0] != 0)}
-            if self._procs is not None and dt > 0:
+            if table is not None:
+                procs.update(table(self._procs if dt > 0 else None, snap[1], dt, self.cores))
+            elif self._procs is not None and dt > 0:
                 procs["rows"] = notable(self._procs, snap[1], dt, self.cores)
             line["processes"] = procs
         self._t, self._io, self._procs = t, io, (snap[1] if snap else None)
@@ -352,10 +385,20 @@ def _peak(lines: list[dict], keys: tuple, low: bool = False) -> dict | None:
         return None
     v, line = best
     procs = line.get("processes") if isinstance(line.get("processes"), dict) else {}
-    rows = [r for r in procs.get("rows") or [] if isinstance(r, dict) and _num(r, "cpu_pct") is not None]
+    rows = [r for r in procs.get("rows") or procs.get("owners") or []
+            if isinstance(r, dict) and _num(r, "cpu_pct") is not None]
     top = sorted(rows, key=lambda r: -r["cpu_pct"])[:3]
-    return {"value": v, "at": line.get("at"),
-            "top": [{"name": r.get("name"), "pid": r.get("pid"), "cpu_pct": r["cpu_pct"]} for r in top]}
+    return {"value": v, "at": line.get("at"), "top": [_top(r) for r in top]}
+
+
+def _top(r: dict) -> dict:
+    """A process row, or a tick's owner by its kind and name (``mcp x.exe``, ``session 1a2b3c4d``)."""
+    kind, name = r.get("kind"), r.get("name")
+    if kind is None:
+        return {"name": name, "pid": r.get("pid"), "cpu_pct": r["cpu_pct"]}
+    text = name if kind in ("other", "brain") and name else " ".join(
+        str(x) for x in (kind, name or (str(r.get("session") or "")[:8] if kind == "session" else "")) if x)
+    return {"name": text, "cpu_pct": r["cpu_pct"]}
 
 
 PEAKS = {"cpu_pct": ("cpu", "pct"), "max_core_pct": ("cpu", "max_core_pct"),

@@ -69,7 +69,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 
-from . import classes, governor, paths, probe, quota, sessions, usage
+# quota, sessions, usage and classes are imported where used: they bring 0.5 s of modules (the queue, the costs,
+# the guards) that a tick of brain.sample, once a minute, reads nothing of
+from . import governor, paths, probe
 from .resources_containers import DOCKER_TIMEOUT, containers
 
 V = 1
@@ -114,14 +116,18 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def idle_total(t) -> tuple[float, float]:
+    """(idle, total) seconds of one psutil CPU times row, the machine's or a core's."""
+    idle = getattr(t, "idle", 0.0) + getattr(t, "iowait", 0.0)
+    fields = getattr(t, "_fields", ())
+    total = sum(v for k, v in zip(fields, t, strict=False) if k not in ("guest", "guest_nice")) if fields else sum(t)
+    return float(idle), float(total)   # Linux's guest times are in user's already
+
+
 def _cpu_times(ps=None) -> tuple[float, float] | None:
     """(idle, total) CPU seconds since boot, every core summed; None when not readable."""
     if ps is not None:
-        t = ps.cpu_times()
-        idle = getattr(t, "idle", 0.0) + getattr(t, "iowait", 0.0)
-        fields = getattr(t, "_fields", ())
-        total = sum(v for k, v in zip(fields, t, strict=False) if k not in ("guest", "guest_nice")) if fields else sum(t)
-        return float(idle), float(total)   # Linux's guest times are in user's already
+        return idle_total(ps.cpu_times())
     if os.name == "nt":
         try:
             import ctypes
@@ -357,6 +363,7 @@ class Sampler:
     def tokens_today(self) -> dict:
         """{day, tokens, usd, sessions, by_session: {cli id: {tokens, usd, folder, title}}, ledger_at}: the UTC day's
         tokens and cost in the token ledger as its last scan left it (parsed again only when the file changed)."""
+        from . import usage
         f = usage.ledger_file()
         day = _now().strftime("%Y-%m-%d")
         try:
@@ -382,6 +389,7 @@ class Sampler:
         """The last forecast brain.quota wrote: {window, pct_now, pace_x, at_reset, level, at, capacity}; ``pace_x``:
         the last 24 h's pace over the pace that would end the window at exactly 100 % (1.0: on the line);
         ``capacity``: the room left in session-hours, and for 20 sessions in hours (scale study gap 7)."""
+        from . import quota
         fc = quota.load_status()
         if not fc:
             return {"level": "unknown", "why": "no quota forecast yet (brain usage quota)"}
@@ -571,6 +579,7 @@ class Sampler:
     def app_sessions(self) -> list[dict]:
         """The desktop app's sessions on this machine (the closed list ``APP_KEYS``), each file parsed again only when
         it changed."""
+        from . import sessions
         out, fresh = [], {}
         for d in sessions.app_dirs():
             for f in d.glob("local_*.json"):
@@ -820,6 +829,7 @@ def stores(stop=None) -> dict:
     so it has no row), the transcripts and the temporary folder, each walk bounded in time (:data:`WALK_BUDGET`): when
     the stores' budget runs out, the entry being walked is said incomplete and the later ones are named in
     ``left_out``; ``stop`` asked between two entries (:class:`Cancelled`)."""
+    from . import classes
     home = paths.brain_home()
 
     def between():

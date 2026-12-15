@@ -45,7 +45,9 @@ The dead-man (:func:`watch`): the alerts pass is the schedule whose command is `
 here, it is silent when the later of its last pass (``$BRAIN_HOME/alerts/state.json``, written by every pass) and its
 install is older than two cadences, plus a grace, counted in the machine's awake time (:func:`clock`: a machine off
 or asleep misses no pass, so the first session after a boot or a wake is not told SILENT). The SessionStart health
-hook says so in one line and brain status's alerts row shows it.
+hook says so in one line and brain status's alerts row shows it. :func:`watch_sampler` is the same for the machine's
+sampler, the schedule whose command is ``sample --tick`` (brain.sampletick), silent after SAMPLER_SILENT_S without a
+tick: the alerts pass raises it (brain.alerts.sampler_alerts).
 """
 
 from __future__ import annotations
@@ -79,6 +81,7 @@ WIN_FOLDER = "\\Brain\\"
 MARK = "brain schedule:"          # the Windows task's description and the unit's Description start with it
 CRON_TAG = "# brain schedule "    # a crontab line's tag, then the name
 RUN_TIMEOUT = 30.0
+SAMPLER_SILENT_S = 900.0          # the ticks stopped: one late under load is nothing, a quarter of an hour without is
 
 
 class ScheduleError(ValueError):
@@ -782,6 +785,10 @@ def is_alerts_pass(s: Schedule) -> bool:
     return bool(s.command) and s.command[0] == "alerts" and "--notify" in s.command
 
 
+def is_sampler(s: Schedule) -> bool:
+    return bool(s.command) and s.command[0] == "sample" and "--tick" in s.command
+
+
 def _ts(text) -> datetime | None:
     try:
         dt = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
@@ -839,22 +846,24 @@ def _pass_line(s: Schedule, rec: dict | None, last: datetime | None, silent: boo
     ago = f"{_ago((now - last).total_seconds())} ago" if last else ""
     if silent:
         return (f"SILENT: {s.name} " + (f"last passed {ago}" if last else "never passed") + f", every {every} "
-                "(brain schedule list; brain alerts --all --notify runs one)")
+                f"(brain schedule list; brain {shlex.join(s.command)} runs one)")
     return f"{s.name} every {every}, last {ago or 'not yet'}"
 
 
-def _alerts_pass(registry, here: str, project: str | None) -> Schedule | None:
+def _declared_one(registry, here: str, project: str | None, test: Callable[[Schedule], bool]) -> Schedule | None:
     try:
         schedules = registry if isinstance(registry, list) else declared(registry)
     except ScheduleError:
         return None
-    return next((s for s in schedules if is_alerts_pass(s) and s.here(here)
+    return next((s for s in schedules if test(s) and s.here(here)
                  and (project is None or s.project == project)), None)
 
 
 def limit_of(s: Schedule) -> float:
-    """How long the pass may stay silent: two cadences and a grace (a tenth of one, 1 to 15 minutes)."""
-    return 2 * s.cadence() + min(max(s.cadence() / 10, 60), 900)
+    """How long the pass may stay silent: two cadences and a grace (a tenth of one, 1 to 15 minutes); the sampler
+    SAMPLER_SILENT_S at least."""
+    limit = 2 * s.cadence() + min(max(s.cadence() / 10, 60), 900)
+    return max(limit, SAMPLER_SILENT_S) if is_sampler(s) else limit
 
 
 def _silent(s: Schedule, rec: dict, lp: dict, last: datetime | None, now: datetime) -> bool:
@@ -875,7 +884,7 @@ def watch(registry: Mapping[str, projects.Project] | list, *, here: str | None =
           now: datetime | None = None, project: str | None = None) -> dict | None:
     """The alerts pass declared for this machine (``project``: only that project's): {schedule, project, every,
     installed, last, silent, unset, line}; None when none is declared here or the declaration is bad."""
-    s = _alerts_pass(registry, here or machine(), project)
+    s = _declared_one(registry, here or machine(), project, is_alerts_pass)
     if s is None:
         return None
     now = now or datetime.now(timezone.utc)
@@ -889,6 +898,22 @@ def watch(registry: Mapping[str, projects.Project] | list, *, here: str | None =
         line += f"; nothing sent: ${', $'.join(unset)} not set (brain notify setup ntfy)"
     return {"schedule": s.name, "project": s.project, "every": s.cadence(), "installed": bool(rec),
             "last": lp.get("at"), "silent": silent, "unset": unset, "line": line}
+
+
+def watch_sampler(registry: Mapping[str, projects.Project] | list, *, here: str | None = None,
+                  now: datetime | None = None) -> dict | None:
+    """The machine's sampler declared for this machine, as :func:`watch` says the alerts pass: {schedule, project,
+    every, installed, last, silent, line}; None when none is declared here."""
+    s = _declared_one(registry, here or machine(), None, is_sampler)
+    if s is None:
+        return None
+    from . import sampletick
+    now = now or datetime.now(timezone.utc)
+    rec, lt = installed().get(s.name), sampletick.last()
+    last = _ts(lt["at"]) if lt.get("at") else None
+    silent = bool(rec) and _silent(s, rec, lt, last, now)
+    return {"schedule": s.name, "project": s.project, "every": s.cadence(), "installed": bool(rec),
+            "last": lt.get("at"), "silent": silent, "line": _pass_line(s, rec, last, silent, now)}
 
 
 def hook_line(registry: Mapping[str, projects.Project]) -> str:
