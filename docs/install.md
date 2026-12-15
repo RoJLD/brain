@@ -292,8 +292,8 @@ points stops the installer with the reason; a value it does not know is a `note`
 version (`claude 2.1.345 (declared desktop-remote)`, `node 24.22.3`, `pwsh absent`); `brain doctor --json` carries it
 as `brain.toolchain`, for a hub to record per machine. The entry is the override: write one only where the lookup
 does not find the CLI you want.
-Engines before 0.11.1 refuse `hosts.<name>.tools` in `brain config --check` (a note outside CI): write it once
-every machine runs 0.11.1 or later.
+Engines before 0.12.0 refuse `hosts.<name>.tools` in `brain config --check` (a note outside CI): write it once
+every machine runs 0.12.0 or later.
 
 ### 5. The schedules: the alerts pass on a machine that stays on
 

@@ -21,7 +21,7 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
 4. **Clear what the public check newly refuses**, in each checkout of a public repo that step 3 reports as `refused`
    or `failed` (a brain with no `public.repos` has nothing to do): until it is clear, the checkout gets no stamp and
    the push guard refuses its pushes; `brain merge-ready` reads a PR's title and body by the same rules.
-   `brain check --public --history` there names each finding. Two refusals are new, on by default:
+   `brain check --public --history` there names each finding. Four refusals are new, on by default:
    - `copied`: text of a private repo of the registry that is on this machine, 8 words or more of a commit subject or
      12 or more of a document, in the lines and the messages of the commits not pushed yet, or in the title and body
      of the branch's open PR. Write the passage again in other words. A private repo that git cannot read stops the
@@ -29,9 +29,17 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
    - every machine the brain's registries name (message keys, probes, schedules, `members.yaml`, `permissions.yaml`,
      the memory branches) and this machine's own name, where only `config.json` `hosts` was read before: in the whole
      tree, so a name published long ago is found too. Take it out of the file.
+   - the title and body of the branch's open PR (read by `gh`, named `<PR N>` in the finding), held to the checks of a
+     file's line: a denied term (a private repo's, a person's or a machine's name), a secret, an e-mail address, a home
+     folder, `public.patterns`. Only `brain merge-ready` read them before. Edit the PR's title or body, then rerun the
+     check: no commit clears it.
+   - `graph`: a changelog fragment (`changes/*.md`, `packages/brain/changes/*.md`), in the tree or in the commits not
+     pushed yet, that repeats the title or the id of an ADR written in a records worktree whose PR has not merged; an
+     ADR already in the store was refused before. Reword the fragment's line.
 
-   The exceptions: `public.allow` (a file, with its reason), `public.public_names` (a repo that is public, or a
-   machine's name that is), and for `copied` alone a line marked `public-check:allow`.
+   The exceptions: `public.allow` (a file, with its reason; never a PR's text), `public.public_names` (a repo that is
+   public, or a machine's name that is), and a line marked `public-check:allow`, for `copied` and for a PR's e-mail
+   address, home folder or `public.patterns` match, never for a denied term, a secret or `graph`.
 5. **Declare a post-quantum message key only once every machine runs this release with age 1.3 or later**
    (`age --version` on each, then `brain msg key add`): from age 1.4.0 on, `brain msg key init` and `--rotate` make
    such a key (`age1pq1...`), since `age-keygen` defaults to it. This release seals a message once per class of key
@@ -434,7 +442,7 @@ them, is under ### Changes. Nothing to run for the rest.
   ends green runs the whole gate again. Past the wait the gate refuses naming the checks still running and the wait;
   a check that fails refuses at once; a head that changes during the wait refuses. `--no-wait` (both commands), or
   `merge.ci_wait_seconds: 0`, keeps the old refusal. Two new optional keys of `config.json`'s `merge` (an older engine
-  ignores them).
+  notes them, and refuses them in strict mode, as a CI runs it).
 - The commands that write an edge now refuse, before anything is written, one whose source or target type is outside
   the pairs the store's `schema.yaml` `endpoints` allow its type, the edges `brain check` refuses afterwards:
   `brain item link` (a `raised_by` from a WorkItem to a WorkItem, say), `brain item add`, `brain features add|link`,
