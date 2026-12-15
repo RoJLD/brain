@@ -109,9 +109,12 @@ YAML cache, behind the same class gate):
   matching name of each folder with its size and modification time (one `os.scandir` per folder, no file opened),
   and the absence of what is not there. A file edited, added, removed or renamed, a folder created or removed, a
   branch switched (git rewrites the files it changes) all change the stamp: the result is built again and its
-  snapshot rewritten. The key holds the snapshot's kind, the store's path, a digest of what else went in (the
-  foreign nodes given to the loader, the registry's stores), the layout version and the Python, research-graph,
-  networkx and brain versions; a module file of the builder is a source, so an engine edited in place rebuilds.
+  snapshot rewritten. The key holds the snapshot's kind, the store's path, a digest of what else went in (the ids
+  of the other stores' nodes given to the loader, the registry's stores), the layout version and the Python,
+  research-graph and networkx versions (and brain's, for the records); a module file of the builder is stamped, so
+  an engine edited in place rebuilds. A store's snapshot keeps another store's node by its id alone: its type,
+  title, status and store are put back from the loader's `foreign` on each read, so no other store's text is
+  written with it.
 - **Racy writes.** A snapshot is written only when every source is older than 2 s: a later write to a source then
   always moves its time, even on a coarse clock. A result read from younger files is built and used, not written;
   one whose sources changed while it was built is not written either.
