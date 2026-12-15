@@ -407,3 +407,48 @@ def test_brain_test_gives_pytest_the_temp_root_unless_the_run_chose_one(tmp_path
     monkeypatch.setattr(targeted.subprocess, "run", fake_run)
     assert targeted.run(tmp_path, ["tests/test_x.py"], echo=lambda line: None) == 0
     assert seen["env"]["PYTEST_DEBUG_TEMPROOT"] == root
+
+
+def _run_coverage(tmp_path, monkeypatch, fake_run):
+    from brain import testcov
+    monkeypatch.setattr(testcov.subprocess, "run", fake_run)
+    with pytest.raises(testcov.CoverageError):   # the fake's exit 5: nothing measured, the call is what counts
+        testcov.run(tmp_path, "demo", ["tests/test_x.py"], ["src"], echo=lambda line: None)
+
+
+def _run_together(tmp_path, monkeypatch, fake_run):
+    from brain import mergetogether
+    monkeypatch.setattr(mergetogether, "git", lambda *a, **kw: "")
+    monkeypatch.setattr(mergetogether, "_remove", lambda repo, scratch: "")
+    monkeypatch.setattr(mergetogether.subprocess, "run", fake_run)
+    assert mergetogether.run_tests(tmp_path, "HEAD", ["tests/test_x.py"])[0] == 5
+
+
+def _run_release_verify(tmp_path, monkeypatch, fake_run):
+    from brain import releasestatus
+    (tmp_path / "tests").mkdir()
+    rec = releasestatus.verify(tmp_path, runner=fake_run, say=lambda line: None)
+    assert "tests" in [c["name"] for c in rec["checks"]]
+
+
+@pytest.mark.parametrize("launch", [_run_coverage, _run_together, _run_release_verify])
+@pytest.mark.parametrize("own", ["", "PYTEST_DEBUG_TEMPROOT"])
+def test_every_engine_command_that_runs_pytest_gives_it_the_temp_root(tmp_path, monkeypatch, launch, own):
+    """Review of #465: brain coverage, brain merge-ready --test and brain release verify started pytest with the raw
+    environment, so its runs went on filling a shared /tmp. A root the caller set wins."""
+    import tempfile
+    monkeypatch.setattr(tempsweep, "SHARED_TEMPS", (str(tmp_path),))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    for name in ("PYTEST_DEBUG_TEMPROOT", "BRAIN_TEST_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    if own:
+        monkeypatch.setenv(own, "/mine")
+    seen = []
+
+    def fake_run(argv, env=None, **kwargs):
+        if argv[1:3] == ["-m", "pytest"]:
+            seen.append((env if env is not None else dict(os.environ)).get("PYTEST_DEBUG_TEMPROOT"))
+            return SimpleNamespace(returncode=5, stdout="no tests ran", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    launch(tmp_path, monkeypatch, fake_run)
+    assert seen == ["/mine" if own else str(tmp_path / "xdg-cache" / "brain-tmp" / "pytest")]

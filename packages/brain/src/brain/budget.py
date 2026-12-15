@@ -31,7 +31,8 @@ detached to the top level (``lineageDetached``) is no longer its child.
 
   70 %  the room left in children before 80 %: what is left of the budget over the context one child costs the
         master, measured on its family (its context growth since its first child over the children it saw start),
-        else :data:`CHILD_K`;
+        else :data:`CHILD_K`; a master whose hand-over threshold is 70 % or below is told instead to start no new
+        child, hand over and drain (the threshold said it first);
   80 %  start no new child, hand over to a fresh master and drain yours (answer them, review and merge their PRs,
         archive them; ask the owner nothing new, touch no other master's children), with a draft hand-over note: the
         live children with both ids, their items and their state now (their transcript's tail);
@@ -435,6 +436,10 @@ def master_text(step: int, m: dict, state: dict, handover: bool = False) -> str:
             "hand over before a long wait, not after." if wake else "")
     if step not in MASTER_STEPS:   # the hand-over threshold alone
         act = "The live children:\n" + ("\n".join(handover_draft(kids)) or "- no live child") + "\n"
+    elif step == 70 and isinstance(state.get("handover_pct"), int) and state["handover_pct"] <= 70:
+        # past the hand-over threshold (review of #466): no room for more children is offered any more
+        act = (f"Past the hand-over threshold ({state['handover_pct']} %): start no new child; hand over (`brain "
+               "handover draft`) and drain yours: answer them, review and merge their PRs, archive them.")
     elif step == 70:
         k, measured = per_child(state)
         room = max(0, int((0.8 * m["budget"] - m["used"]) / k))

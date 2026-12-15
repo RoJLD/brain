@@ -112,12 +112,38 @@ def test_check_reads_the_children_from_the_ledger_where_the_app_runs_elsewhere(c
     assert cli.main(["handover", "check", "--id", ME]) == 2   # the guard's conditions cannot be read here
     out = capsys.readouterr().out
     assert "conditions   unknown here: the desktop app's session files are not on this machine" in out
-    assert "children     1 of 2 blocking" in out and f"- {DONE} (no name): archived" in out
+    assert "children     2 of 2 blocking" in out and f"- {DONE} (no name): blocking (ended): its SessionEnd" in out
     assert f"- {LOT} (no name): blocking (unknown): it waits on" in out
     assert f"predecessor  {PRED}: 1 of its 1 children blocking" in out and f"- {ME} (no name, this session)" in out
     assert cli.main(["handover", "check", "--id", PRED, "--json"]) == 2
     r = json.loads(capsys.readouterr().out)
     assert r["remote"] is True and r["ok"] is False and r["blocking"] == [ME] and r["parent"] == MID
+
+
+def test_a_remote_check_never_reads_an_ended_child_as_archived(chain, monkeypatch, capsys):
+    """Review of #466: a SessionEnd in the ledger is no archive (the app resumes an ended session on a message), so
+    the successor of a coordinator whose only child ended is never told to archive that coordinator: the child
+    blocks, and its advice says whether it is archived is read where the app runs."""
+    tree = chain["tree"]
+    tree.children[ME] = [k for k in tree.children[ME] if tree.nodes[k].get("host_id") == DONE]  # LOT gone
+    succ = "local_99999999-9999-4999-8999-999999999999"
+    tree.nodes[succ] = {"session": "s-9999", "host_id": succ, "parent_key": ME, "source": "ledger"}
+    tree.children[ME].append(succ)
+    monkeypatch.setattr(sessions, "app_index", lambda cached=True: None)
+    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True: tree)
+    assert cli.main(["handover", "check", "--id", succ, "--json"]) == 2
+    r = json.loads(capsys.readouterr().out)
+    by = {c["id"]: c for c in r["parent_children"]}
+    assert by[DONE]["verdict"] == "blocking" and by[DONE]["state"] == "ended", by
+    assert "read only where the app runs" in by[DONE]["advice"]
+    assert DONE in r["parent_blocking"]
+    capsys.readouterr()
+    assert cli.main(["handover", "check", "--id", succ]) == 2
+    out = capsys.readouterr().out
+    assert "an incoming coordinator archives it first" not in out and f"- {DONE} (no name): blocking (ended)" in out
+    tree.nodes[next(k for k in tree.nodes if tree.nodes[k].get("host_id") == DONE)]["archived"] = True   # the flag
+    assert cli.main(["handover", "check", "--id", succ, "--json"]) == 2
+    assert {c["id"]: c["verdict"] for c in json.loads(capsys.readouterr().out)["parent_children"]}[DONE] == "archived"
 
 
 # --- the master's watch says it once ---
@@ -139,7 +165,8 @@ def test_the_masters_watch_says_the_hand_over_once_at_its_threshold(app, tmp_pat
     assert _budget(t) == ""                                     # once
     _transcript(tmp_path, M_CLI, _asst("m4", 720_000))
     text = _budget(t)
-    assert "Room before 80 %" in text and "Hand-over threshold" not in text
+    assert "Hand-over threshold" not in text and "Room before 80 %" not in text   # review of #466: no more room
+    assert "Past the hand-over threshold (60 %): start no new child" in text
 
 
 def test_a_master_past_its_threshold_and_a_step_gets_both_at_once(app, tmp_path, brain_home, monkeypatch):
@@ -147,4 +174,15 @@ def test_a_master_past_its_threshold_and_a_step_gets_both_at_once(app, tmp_path,
     monkeypatch.setenv(sessions.HOST_ENV, MASTER)
     t = _transcript(tmp_path, M_CLI, _prompt("Coordinate."), _asst("m1", 750_000, _start(1)))
     text = _budget(t)
-    assert "Hand-over threshold (60 %" in text and "Room before 80 %" in text
+    assert "Hand-over threshold (60 %" in text and "Room before 80 %" not in text
+    assert "Past the hand-over threshold (60 %): start no new child" in text
+
+
+def test_the_70_step_still_counts_the_room_below_a_later_threshold(app, tmp_path, brain_home, monkeypatch):
+    """A run mode whose handover_at is past 70 % (85 %): the 70 % step still counts the room before 80 %."""
+    _family(app)
+    monkeypatch.setenv(sessions.HOST_ENV, MASTER)
+    monkeypatch.setattr(handoverdraft, "threshold", lambda cfg=None: (0.85, "run_modes.night.handover_at", "night"))
+    t = _transcript(tmp_path, M_CLI, _prompt("Coordinate."), _asst("m1", 720_000, _start(1)))
+    text = _budget(t)
+    assert "Room before 80 %" in text and "Past the hand-over threshold" not in text

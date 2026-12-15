@@ -32,8 +32,8 @@ A check this engine cannot read (no version, a later version, a malformed body) 
   review the decision first): never a change of the decision itself. A trigger is met when
   - a ``revisit_when`` edge's ``when`` holds: ``done`` (the target done, reached, have, retired, answered, integrated,
     archived or dropped), ``wave-closed`` (reached), ``published`` (published, released or have), ``after:DATE``
-    (the day reached), ``above:N`` and ``below:N`` (the target's number: a Setting's value, a node's ``props.value``,
-    an Assumption's measure), ``changed`` (a config.json Setting whose value differs from its value on the source's
+    (the day reached), ``above:N`` and ``below:N`` (the target's number: an Assumption's measure check, read now,
+    else a Setting's value or a node's ``props.value``), ``changed`` (a config.json Setting whose value differs from its value on the source's
     day, an ADR's or its ``props.created``, along git's first-parent history, brain.revisit.ConfigHistory);
     ``judgement`` and a ``when`` of a later engine are never evaluated;
   - a ``rests_on`` edge's target no longer holds: an Assumption now ``broken``, or a Setting whose value is not the
@@ -107,6 +107,15 @@ class Ctx:
         if key not in self._cache:
             self._cache[key] = make()
         return self._cache[key]
+
+
+def is_day(text: str) -> bool:
+    """``text`` is a day as ``--today`` takes it, YYYY-MM-DD and a real date (brain decision premise eval and brain
+    tech measure|triggers check it before anything is read: the day is written in props.measured and the DDRs)."""
+    try:
+        return bool(_DAY_RE.fullmatch(text)) and bool(date.fromisoformat(text))
+    except ValueError:
+        return False
 
 
 def context(store: Path, root: Path, project: str, today: str = "", offline: bool = False, runner=None) -> Ctx:
@@ -372,15 +381,18 @@ def _source_day(nid: str, n: dict) -> str:
 
 
 def _number_of(nid: str, ctx: Ctx) -> tuple[float | None, str]:
-    """A target's number: a Setting's value, a node's props.value, an Assumption's measure."""
+    """A target's number: an Assumption's measure, read now, else a Setting's value or a node's props.value. A
+    measure check wins over props.value: ``brain tech measure --write`` records a limit's value there, a snapshot
+    of its day that a live read must not take for the measure (review of #464); a measure that cannot be read now
+    reads unknown, never the snapshot."""
     n = ctx.nodes.get(nid) or {}
     p = _props(n)
-    if "value" in p and _number(p["value"]) is not None:
-        return _number(p["value"]), f"{nid} = {p['value']}"
     check = str(p.get("check") or "")
     if premises.rp().check_version(check) == 1 and check.split(":", 1)[1].strip().startswith("measure "):
         name, _, _ = _split(check.split(":", 1)[1].strip()[len("measure "):])
         return measure(name, ctx)
+    if "value" in p and _number(p["value"]) is not None:
+        return _number(p["value"]), f"{nid} = {p['value']}"
     return None, f"{nid}: no number (a Setting's value, props.value, or a measure check)"
 
 
