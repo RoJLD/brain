@@ -231,7 +231,7 @@ def test_a_stale_lock_is_broken(lab, holder):
     lock = filelock.Lock(handoverclaim.LOCK, 60)
     lock.folder.mkdir(parents=True, exist_ok=True)
     p = subprocess.Popen([sys.executable, "-c", ""])
-    p.wait()
+    p.wait(timeout=60)
     lock.path.write_text("" if holder == "empty" else json.dumps(
         {"pid": p.pid, "pstart": "1", "host": filelock.host(), "token": "x", "expires": "2999-01-01T00:00:00Z"}),
         encoding="utf-8")
