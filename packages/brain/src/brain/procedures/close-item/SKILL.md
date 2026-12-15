@@ -94,8 +94,9 @@ fired. Answer its five questions in a few lines and record them on the item:
 `brain lesson add les-<project>-<slug> --title ... --trigger ... --anti-pattern ... --check ... --signal <signal>
 --from <id> --pr "<repo> #<n>"`, its signal the one it shows in (merges, guards, tests, waits, tokens, owner, rework),
 so a later retro lists it, and its check in backticks when a command can tell it happened again; a known one seen
-again is `brain lesson seen <les-id> --from <id>`. A lesson that recurs files its fix as an item proposal by itself, a
-script first, a rule last. A coordinator runs `brain retro --wave <W>` at each wave's end or hand-over, the deep
+again is `brain lesson seen <les-id> --from <id>`, and one the net stopped before any harm (a guard refused the push, a
+check failed first) is `brain lesson seen <les-id> --from <id> --caught`: a catch is the fix working, never a
+regression. A lesson that recurs files its fix as an item proposal by itself, a script first, a rule last. A coordinator runs `brain retro --wave <W>` at each wave's end or hand-over, the deep
 retro. In the same PR as the backlog change.
 
 Then record what the item really cost: `brain [--project P] cost review <id> --record` writes its actual against the

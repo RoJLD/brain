@@ -24,8 +24,9 @@ USAGE = """\
                  [--rule Σ-NAME] [--led-to ITEM] [--enforced-by NODE]... [--why-not-script W] [--new]
                  refused when it is close to a known lesson (brain lesson seen instead); a severe one nothing fixes
                  files its item proposal (priority_proposed)
-  brain lesson seen ID (--from NODE | --pr "repo #N")   one more occurrence; seen twice (once if severe) with no
-                 fix, or recurring after its fix (regressed), it files an item proposal led_to it
+  brain lesson seen ID (--from NODE | --pr "repo #N") [--caught]   one more occurrence; seen twice (once if severe)
+                 with no fix, or recurring after its fix (regressed), it files an item proposal led_to it; --caught:
+                 the net (a guard's refusal, a failing check) stopped it first: counted apart, never a regression
   brain lesson rules [--all] [--repo NAME] [--top N] [--json]   the iron rules (Σ-NAME, Sigma-NAME) cited in each
                  registered repo's tracked Markdown, read only, with the lessons that restate them
 """
@@ -47,7 +48,7 @@ def cmd_lesson(args, root: Path) -> int:
                               enforced_by=args.enforced_by, why_not_script=args.why_not_script or "",
                               source=args.source or "", status=args.status or "", new=args.new)
         else:
-            out = lessons.seen(store, args.id, frm=args.frm, pr=args.pr or "")
+            out = lessons.seen(store, args.id, frm=args.frm, pr=args.pr or "", caught=args.caught)
     except (lessons.LessonError, graph.GraphError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
@@ -57,7 +58,8 @@ def cmd_lesson(args, root: Path) -> int:
 
 def _lesson_said(sub_cmd: str, out: dict) -> None:
     node = out["node"]
-    print(f"{sub_cmd}: {node['id']} [{node['status']}] seen {lessons.seen_of(node)}"
+    caught = f", caught {lessons.caught_of(node)} (the net stopped it: no regression)" if out.get("caught") else ""
+    print(f"{sub_cmd}: {node['id']} [{node['status']}] seen {lessons.seen_of(node)}{caught}"
           + (", regressed after its fix" if out.get("regressed") else "") + "; then brain sync and brain check")
     if out.get("filed"):
         print(f"filed {out['filed']} (priority_proposed, led_to from {node['id']}): the fix to choose, a script "
@@ -132,6 +134,8 @@ def register(sub, ctx) -> None:
     lse.add_argument("id")
     lse.add_argument("--from", dest="frm", action="append", help="the item, ADR, DDR or session it recurred in")
     lse.add_argument("--pr", help="the PR it recurred in")
+    lse.add_argument("--caught", action="store_true", help="the net stopped it before any harm (a guard's refusal, "
+                     "a failing check): counted as caught, never a regression, no item filed")
     lru = les.add_parser("rules", help="the iron rules cited in each registered repo's tracked Markdown (read only)")
     lru.add_argument("--all", action="store_true", help="every registered project's repos")
     lru.add_argument("--repo", action="append", help="one repo of the registry (repeatable)")

@@ -19,7 +19,9 @@ Its status: open (nothing checks it yet), enforced (something does), resolved (t
 (brain.lint's content words: Jaccard, or the share of the shorter found in the other): past ``NEAR`` it refuses and
 names the close one, to mark with ``brain lesson seen`` instead (``--new`` overrides).
 
-**Recurrence.** ``brain lesson seen <id> --from <node>|--pr <pr>`` counts one more occurrence. A lesson seen
+**Recurrence.** ``brain lesson seen <id> --from <node>|--pr <pr>`` counts one more occurrence; with ``--caught``, a
+catch: the net (a guard's refusal, a failing check) stopped it before any harm, counted apart (``caught``,
+``last_caught``), never a regression nor a proposal (wi-brain-merge-stale-main-3). A lesson seen
 ``RECUR`` times (once when its severity is high) with nothing fixing it, or one that recurs after its fix (regressed),
 files an item proposal (``priority_proposed``; P1 for a severe one) linked ``led_to``, its fix to choose in the order
 script, hook, template, a rule last. The owner's ideation board (wi-brain-ideation-board) is not built: an Idea will
@@ -114,6 +116,14 @@ def seen_of(node: dict) -> int:
         return max(1, int(str(_props(node).get("seen") or 1)))
     except ValueError:
         return 1
+
+
+def caught_of(node: dict) -> int:
+    """How many times the net stopped the lesson's harm (brain lesson seen --caught); 0 when never."""
+    try:
+        return max(0, int(str(_props(node).get("caught") or 0)))
+    except ValueError:
+        return 0
 
 
 def threshold(node: dict) -> int:
@@ -223,31 +233,46 @@ def _fixed(reg: Registry, node: dict) -> bool:
                                               for t in reg.out(node["id"], LED))
 
 
-def seen(store: Path, lid: str, frm: list[str] | None = None, pr: str = "", today: str | None = None,
-         propose: bool = True) -> dict:
-    """One more occurrence of a lesson: seen + 1, the PR added, a learned_from edge to each new node; a fixed one
-    (enforced, resolved, or an item it led_to done) turns regressed, unless it was seen in that fix item's own work
-    (--from the item it led_to). Files the proposal once the lesson recurs.
-    Returns {"node", "filed", "linked", "regressed"}."""
-    today = today or date.today().isoformat()
-    reg = Registry.load(store)
+def _seen_again(reg: Registry, lid: str, where: bool) -> dict:
+    """The lesson one more occurrence is counted on; LessonError for another node, or when nothing says where."""
     node = reg.nodes.get(lid)
     if not node or node.get("type") != LESSON:
         raise LessonError(f"{lid}: no such lesson")
-    if not frm and not pr:
+    if not where:
         raise LessonError(f"{lid}: say where it was seen again (--from <node> or --pr <pr>)")
+    return node
+
+
+def _counted(node: dict, caught: bool, today: str) -> list[str]:
+    """The counter one more occurrence moves: caught by the net, or seen."""
+    return ([f"caught={caught_of(node) + 1}", f"last_caught={today}"] if caught
+            else [f"seen={seen_of(node) + 1}", f"last_seen={today}"])
+
+
+def seen(store: Path, lid: str, frm: list[str] | None = None, pr: str = "", today: str | None = None,
+         propose: bool = True, caught: bool = False) -> dict:
+    """One more occurrence of a lesson: seen + 1, the PR added, a learned_from edge to each new node; a fixed one
+    (enforced, resolved, or an item it led_to done) turns regressed, unless it was seen in that fix item's own work
+    (--from the item it led_to). Files the proposal once the lesson recurs. ``caught``: the net stopped it before any
+    harm (a guard's refusal, a failing check: wi-brain-merge-stale-main-3, two catches of the stale-merge guard were
+    read as regressions and filed a third fix): caught + 1 and last_caught, never regressed, no proposal, seen and
+    last_seen left as they are.
+    Returns {"node", "filed", "linked", "regressed", "caught"}."""
+    today = today or date.today().isoformat()
+    reg = Registry.load(store)
+    node = _seen_again(reg, lid, bool(frm or pr))
     _known(reg, frm or [])
-    regressed = _fixed(reg, node) and not set(frm or []) & set(reg.out(lid, LED))  # its fix's own work: no regression
-    sets = [f"seen={seen_of(node) + 1}", f"last_seen={today}"]
+    regressed = not caught and _fixed(reg, node) and not set(frm or []) & set(reg.out(lid, LED))  # its fix's own work
+    sets = _counted(node, caught, today)
     sets += [f"prs={_pr_list(_props(node).get('prs', ''), pr)}"] if pr else []
     sets += ["status=regressed", f"regressed={today}"] if regressed else []
     linked = {e["to"] for e in reg.edges if e.get("from") == lid}
     edges = _edges(lid, LEARNED, frm, skip=linked)
     graph.check_edges(store, edges)   # the endpoints' door, before the counters are written
     graph.set_item(store, lid, sets)
-    graph.append_edges(store, edges, EDGES, f"{today}: {lid} (brain lesson seen)")
-    out = _proposal(store, lid, today, propose, force=regressed)
-    return {"node": Registry.load(store).nodes[lid], **out, "regressed": regressed}
+    graph.append_edges(store, edges, EDGES, f"{today}: {lid} (brain lesson seen{' --caught' if caught else ''})")
+    out = _proposal(store, lid, today, propose and not caught, force=regressed)
+    return {"node": Registry.load(store).nodes[lid], **out, "regressed": regressed, "caught": caught}
 
 
 def proposal_id(reg: Registry, lid: str) -> str:
@@ -330,7 +355,8 @@ def rows(store: Path) -> list[dict]:
         last = str(p.get("last_seen") or p.get("learned") or "")
         again = str(p.get("last_seen") or "")  # a sighting after the first one (brain lesson seen)
         out.append({"id": n["id"], "status": n.get("status", ""), "title": " ".join(str(n.get("title", "")).split()),
-                    "seen": seen_of(n), "severity": p.get("severity", ""), "signal": p.get("signal", ""),
+                    "seen": seen_of(n), "caught": caught_of(n), "last_caught": str(p.get("last_caught") or ""),
+                    "severity": p.get("severity", ""), "signal": p.get("signal", ""),
                     "check": p.get("check", ""), "trigger": p.get("trigger", ""),
                     "anti_pattern": p.get("anti_pattern", ""), "rule": p.get("rule", ""),
                     "prs": p.get("prs", ""), "learned": str(p.get("learned", "")), "last_seen": last,
@@ -352,7 +378,9 @@ def render_list(rs: list[dict]) -> list[str]:
     lines = [f"{len(rs)} lesson(s): " + ", ".join(f"{by[s]} {s}" for s in STATUSES if by[s])]
     for r in rs:
         fix = ", ".join(r["enforced_by"]) or ", ".join(x["id"] for x in r["led_to"]) or "-"
-        lines.append(f"  {r['id']} [{r['status']}] seen {r['seen']}, {r['severity'] or '-'}, {r['signal'] or '-'}; "
+        caught = f", caught {r['caught']}" if r.get("caught") else ""
+        lines.append(f"  {r['id']} [{r['status']}] seen {r['seen']}{caught}, {r['severity'] or '-'}, "
+                     f"{r['signal'] or '-'}; "
                      f"fix {fix}: {r['title']}")
     return lines
 
@@ -388,6 +416,7 @@ def _lineage(r: dict) -> list[str]:
     last = f", last {r['last_seen']}" if r["last_seen"] and r["last_seen"] != r["learned"] else ""
     lines = [f"{r['id']} [{r['status']}] {r['title']}",
              f"  seen {r['seen']} ({r['learned']}{last}), {r['severity'] or '-'}, signal {r['signal'] or '-'}"]
+    lines += [f"  caught by the net {r['caught']} time(s), last {r['last_caught']}"] if r.get("caught") else []
     sources = r["learned_from"] + ([r["prs"]] if r["prs"] else [])
     lines += ["  learned from " + ", ".join(sources)] if sources else []
     lines += [_led(x) for x in r["led_to"]]

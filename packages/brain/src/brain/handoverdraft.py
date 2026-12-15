@@ -17,8 +17,8 @@ A coordinator hands over at a share of its context (the owner's 60 % mandate of 
 
 The successor is then proposed as a card (start_session, initiation ``own_initiative``, the brief ``brain handover
 write --successor`` leaves beside the note as its prompt): the desktop app starts a session only in a turn the owner
-typed, so an unattended start is the app's limit, filed as wi-brain-unattended-successor-start; nothing here works
-around it.
+typed. The other way is the owner's: a scheduled task they create, which the note is offered to (``--successor-task``,
+brain.handoverclaim, wi-brain-unattended-successor-start), once its test run has passed.
 
 :func:`remote_check` is ``brain handover check`` where the app's files are not on this machine (a host the app drives
 from another one): the guard's conditions cannot be read there, but the session's children and its
@@ -246,8 +246,9 @@ def render(d: dict) -> str:
             "## The successor",
             "- brain handover write --from <this file> --successor <name>: the note and its brief beside it.",
             "- Propose it as a card (start_session, initiation own_initiative, the brief as its prompt): the app "
-            "starts a session only in a turn the owner typed, so the owner starts it from the card "
-            f"({UNATTENDED_ITEM}).",
+            "starts a session only in a turn the owner typed, so the owner starts it from the card.",
+            "- Or, where the owner's scheduled task for successors exists and has passed its test run: add "
+            f"--successor-task <its id>, fire it once, the card as the fallback ({UNATTENDED_ITEM}).",
             "- Then brain handover check, brain handover wait --successor <id>, Remote Control on for it, the "
             "children told and detached, Remote Control off on yourself (the coordinator-handover procedure)."]
     return "\n".join(out) + "\n"
