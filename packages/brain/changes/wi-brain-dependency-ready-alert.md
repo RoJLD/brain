@@ -6,4 +6,5 @@ section: Added
   `ready` and `gate`.
 - A prerequisite merged in the engine is met only once the release `config.json` pins holds it, for `brain next` and
   `brain wave plan` too: the row says « merged in brain #470, not in the pinned release ». An item of the engine itself
-  stays free at the merge (`brain.releasedeps`). Read from git in the engine's clone; off without a pin or a clone.
+  stays free at the merge (`brain.releasedeps`). Read from git in the engine's clone; off without a pin, and said when
+  there is no clone here or git fails. `brain wave plan --json` gains `unreleased` and `gate`.

@@ -95,12 +95,17 @@ def line(r: dict) -> str:
     return f"{r['id']} ({pri}since {r['day']}, after {', '.join(r['met'])}): {waves._short(r['title'], 80)}"
 
 
+def plain(text: str) -> str:
+    """``text`` without what a terminal would act on: another project's title may hold an escape sequence."""
+    return "".join(ch if ch.isprintable() else " " for ch in text)
+
+
 def lines(found: list[dict], shown: int = SHOWN) -> list[str]:
     """brain next's section, [] without a row."""
     if not found:
         return []
     out = [f"Ready: {len(found)} item(s) whose last prerequisite was met in the last {READY_DAYS} days:"]
-    out += [f"  {line(r)}" for r in found[:shown]]
+    out += [plain(f"  {line(r)}") for r in found[:shown]]
     return out + ([f"  and {len(found) - shown} more (--json: ready)"] if len(found) > shown else [])
 
 

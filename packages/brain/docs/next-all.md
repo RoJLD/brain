@@ -32,9 +32,10 @@ Counts that are not known are shown « - » (`null` in the JSON), never 0:
 
 - **A hosted project** has no store of its own, or an empty one: its items live in another project's store and name it
   by their `props.repo` (else `props.where`): its id, one of its aliases or its folder. Its row counts them and says
-  where they live. With no item that names it, its counts are unknown.
+  where they live. With no item that names it, open or closed, its counts are unknown.
 - **A read-only project** (`access: read`) and a tenant mount have a row, and nothing is read there.
-- **A store that does not parse**, or a folder missing on this machine: the row says why, the others are read.
+- **A store that does not parse**, or a folder missing on this machine: the row says why, the others are read. An item
+  another store holds for that project stays in its `hosted`, and is never shown as its whole backlog.
 
 The totals count an item once, whatever rows show it. A project with an open wave counts its items merged and not yet
 closed as done, as `brain next` does.
@@ -74,14 +75,17 @@ it. The order does not age (`brain next`'s rank does, `brain.ageing`).
 - **In the engine**: an engine item closes at its merge, but a brain runs the release its `config.json` pins
   (`engine.pin`). So a done item whose `props.pr` names a pull request of `engine.repo` that the pinned tag does not
   hold is not met yet: the row says « after wi-x (merged in brain #470, not in the pinned release) ». It is read from
-  git in the engine's clone, with no network; a pull request numbered above all those the tag holds counts as not
-  released, so a clone that was not fetched does not free an item early.
+  git in the engine's clone, with no network. A pull request the clone names nowhere counts as not released when its
+  number is above all those the tag holds or its item closed after the tag's day, so a clone that was not fetched does
+  not free an item early.
 - **An engine item that waits on another engine item is free at the merge**: it builds on the default branch. An item
-  says it is the engine's by its `props.repo` (every repo it names), else by its `props.where`. An item that says
-  neither waits for the release.
+  says it is the engine's by its `props.repo` (every repo it names), else by the start of its `props.where`. An item
+  that says neither waits for the release.
 
-Without a pin, an `engine.repo` or a clone here the gate is off and a done item is met. When git fails the gate holds
-nothing, and a line says so.
+Without a pin or an `engine.repo` the gate is off and a done item is met. With both and no clone on this machine, or
+when git fails, the gate holds nothing, and `brain next`, `brain next --all` and `brain wave plan` say so in a line.
+`brain wave plan` marks the lot of an item that waits for a release (« Lots that wait »; `--json`: `unreleased`,
+`gate`).
 
 ## Ready: what just became free
 
@@ -90,7 +94,8 @@ wave or in none:
 
 - `brain next` and `brain next --all` end with the list (`--json`: `ready`);
 - the alerts pass (`brain alerts`, source `ready`, key `ready:<item>`) carries it at level info: shown, never sent
-  unless the project routes info, or raises it with `alerts: levels: {ready: ...}`. Never with `--quick`.
+  unless the project routes info, or raises it with `alerts: levels: {ready: ...}`. Never with `--quick`. A store or
+  the releases it could not read are one alert of the brain's own project, `ready:not-read`.
 
 The day is the latest one a prerequisite was met: its `props.done` or `props.reached`, or the day the brain pinned the
 release that holds it, when that is later. A prerequisite without a day is passed over, and an item none of whose

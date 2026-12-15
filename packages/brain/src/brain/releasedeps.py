@@ -9,12 +9,13 @@ that uses the change waits for the tag and the pin. :func:`read` reads the gate 
   ``owner/brain #80``, ``brain #1, #2``, a pull request's address), by config.json ``engine.repo`` (``owner/name`` or
   ``name``) or the clone's folder name;
 - **not released**: merged on the clone's default branch after the pinned tag (``git log --first-parent
-  <pin>..<branch>``), or numbered above every pull request the tag holds (a clone not fetched since). No network;
+  <pin>..<branch>``), or, when the clone knows it nowhere (not fetched since), numbered above every pull request the
+  tag holds or closed after the tag's day. No network;
 - **an engine item that waits on another engine item is free at the merge**: it builds on the default branch, not on
   the release. An engine item says so by its ``props.repo`` (every repo it names is the engine), else by its
-  ``props.where`` (the engine's name, or text that starts with ``engine``); an item that says neither waits;
-- **off** without a pin, an ``engine.repo`` or a clone on this machine; a git that fails holds nothing, and
-  :attr:`Gate.error` says why (the plan is shown degraded, as brain.planclaims does).
+  ``props.where`` (text that starts with the engine's name or with ``engine``); an item that says neither waits;
+- **off** without a pin or an ``engine.repo``; with both and no clone on this machine, or a git that fails, nothing is
+  held and :meth:`Gate.lines` says why (the plan is shown degraded, as brain.planclaims does).
 
 :meth:`Gate.met_on` is the day a dependency was met: its done day, or the day the brain pinned the first release that
 holds it, when that is later and the item waited for it.
@@ -72,6 +73,8 @@ class Gate:
     top: int = 0                  # the highest number the tag's history holds
     error: str = ""               # why nothing could be read, or why it is off with a pin
     arrived: dict[int, str] = field(default_factory=dict)   # pull request -> the day its release was pinned
+    known: frozenset = frozenset()     # the pull requests the tag's first-parent history names
+    cut: str = ""                 # the tag's day
 
     @property
     def on(self) -> bool:
@@ -89,18 +92,22 @@ class Gate:
         repos = [r.strip().lower() for r in str(p.get("repo") or "").split(",") if r.strip()]
         if repos:
             return all(r in self.names for r in repos)
-        where = str(p.get("where") or "").strip().lower()
-        return where in self.names or bool(re.match(r"engine\b", where))
+        where = re.split(r"[\s(,;:]", str(p.get("where") or "").strip().lower(), maxsplit=1)[0]
+        return where in self.names or where == "engine"
 
-    def released(self, number: int) -> bool:
-        return number not in self.pending and number <= self.top
+    def released(self, number: int, day: str = "") -> bool:
+        """Whether the pinned tag holds a pull request whose item closed on ``day``. One the clone names nowhere (a merge
+        into another branch, or a clone not fetched) counts as held by the tag when the item closed by the tag's day."""
+        if number in self.pending or number > self.top:
+            return False
+        return number in self.known or not (self.cut and day > self.cut)
 
     def holds(self, dep: dict, dependent: dict) -> str:
         """The pull request of ``dep`` the pinned release does not hold yet (``brain #470``, the last of them), ''
         when ``dependent`` waits for none."""
         if not self.on or self.of_engine(dependent):
             return ""
-        late = [n for n in self.prs(dep) if not self.released(n)]
+        late = [n for n in self.prs(dep) if not self.released(n, day_of(dep))]
         return f"{self.name} #{max(late)}" if late else ""
 
     def met_on(self, dep: dict, dependent: dict) -> str:
@@ -117,9 +124,9 @@ class Gate:
                 "error": self.error}
 
     def lines(self) -> list[str]:
-        if self.state != "unreadable":
+        if not self.error:
             return []
-        return [f"The engine's releases could not be read ({self.error}): a dependency on an engine change counts as "
+        return [f"The engine's releases are not checked ({self.error}): a dependency on an engine change counts as "
                 "met at its merge here, released or not"]
 
 
@@ -201,9 +208,10 @@ def read(root: Path | None = None, cfg=None) -> Gate:
     try:
         held = _numbers(clone, pin)
         gate.pending = frozenset(_numbers(clone, f"{pin}..{closemerged._default_end(clone)}"))
+        gate.cut = closemerged._git(clone, "log", "-1", "--format=%cs", pin, "--").strip()
     except closemerged.CloseError as exc:
         gate.state, gate.error = "unreadable", " ".join(str(exc).split())[:200]
         return gate
-    gate.state, gate.top = "read", max(held, default=0)
+    gate.state, gate.top, gate.known = "read", max(held, default=0), frozenset(held)
     gate.arrived = _arrived(clone, cfg.file, pin)
     return gate

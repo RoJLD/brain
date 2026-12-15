@@ -11,7 +11,8 @@ on the owner; ``claimed`` by another worker (brain.planclaims); ``startable``.
   by their ``props.repo`` (else ``props.where``): its id, an alias of it or its folder. Its row counts those and says
   where they live (``hosted``); when no item names it, its counts are unknown (null, « - »), never 0.
 - A **read-only** project or a tenant mount: its row says so, its counts are unknown; nothing is read there.
-- A store that does not parse, or a folder missing here: the row says why, its counts are unknown.
+- A store that does not parse, or a folder missing here: the row says why, its counts are unknown (a hosted item that
+  names the project stays in ``hosted``, never shown as its whole backlog).
 - The totals count an item once, whatever rows show it.
 
 **The order** (:meth:`Backlog.key`) is over every open item, its wave or none, and unaged (brain.ageing lifts what is
@@ -52,7 +53,8 @@ from datetime import date
 from functools import cached_property
 from pathlib import Path
 
-from . import chain, config, crossstore, lots, planclaims, projects, ranking, ready, releasedeps, scopes, sizing, waves
+from . import (chain, closemerged, config, crossstore, lots, planclaims, projects, ranking, ready, releasedeps, scopes,
+               sizing, waves)
 
 V = 1
 FORMAT = f"next-all/v{V}"
@@ -75,8 +77,10 @@ KEYS = {"document": ("v", "format", "scope", "owner", "projects", "totals", "bac
         "wave": ("id", "release", "items", "open", "done"),
         "hosted": ("project", "store", "items", "by"),
         "item": ("rank", "group", "id", "project", "for", "title", "state", "status", "priority", "proposed", "order",
-                 "effect", "frees", "frees_high", "size", "wave", "after", "unreleased", "waits_on_owner", "claim", "explain"),
+                 "effect", "frees", "frees_high", "size", "wave", "after", "unreleased", "waits_on_owner", "claim",
+                 "explain"),
         "ready": (*ready.KEYS, "project"),
+        "totals": ("projects", "open", *STATES), "gate": ("state", "pin", "repo", "pending", "error"),
         "states": STATES, "effects": tuple(b for b, _ in BANDS), "groups": (*GROUPS, REST)}
 
 
@@ -210,6 +214,11 @@ class Backlog:
         return out
 
     @cached_property
+    def _ever(self) -> set[str]:
+        """The projects other stores hold an item for, open or closed: one with none open has 0, not an unknown count."""
+        return {project for nid in self.plan.nodes if self.plan.is_item(nid) for project in self.named(nid)}
+
+    @cached_property
     def own(self) -> dict[str, list[str]]:
         """project -> the open items of its own stores."""
         out: dict[str, list[str]] = defaultdict(list)
@@ -243,16 +252,20 @@ class Backlog:
         out |= {"found": part.project.root.is_dir(), "note": part.note}
         own, hosted = self.own.get(name, []), self.hosted.get(name, [])
         out["hosted"] = self._hosts(name, hosted)
+        where = ", ".join(f"{h['items']} in {h['project']}'s store" for h in out["hosted"])
+        if part.note:   # its own items are not known: what another store holds is no count of them
+            return out | {"note": f"{part.note}; {where}" if where else part.note}
         bare = part.plan is None or not any(part.plan.is_item(i) for i in part.plan.nodes)
-        if bare and not hosted:
+        if bare and name not in self._ever:
             here = "no item in its store" if part.plan else "no store here"
-            return out | {"note": part.note or f"{here}, and no item of another store names it"}
+            return out | {"note": f"{here}, and no item of another store names it"}
         ids = sorted(hosted if bare else own, key=self.key)
         held = Counter(state(self.plan, i) for i in ids)
         out |= {"open": len(ids), **{s: held[s] for s in STATES}}
-        if hosted and not part.note:
-            where = ", ".join(f"{h['items']} in {h['project']}'s store" for h in out["hosted"])
-            out["note"] = f"its items live in another store: {where}" if bare else f"and {where}"
+        if bare:
+            out["note"] = f"its items live in another store: {where or 'none open'}"
+        elif where:
+            out["note"] = f"and {where}"
         wave = self._wave(part)
         out["wave"] = wave
         act = [i for i in ids if state(self.plan, i) == "startable"]
@@ -287,7 +300,8 @@ class Backlog:
         pri, proposed = self.plan.ranker.priority(nid)
         n, high = self.frees(nid)
         return {"rank": rank, "group": self.group(nid), "id": nid, "project": self.home[nid],
-                "for": sorted(self.named(nid)), "title": str(self.plan.nodes[nid].get("title") or ""), "state": state(self.plan, nid),
+                "for": sorted(self.named(nid)), "title": str(self.plan.nodes[nid].get("title") or ""),
+                "state": state(self.plan, nid),
                 "status": self.plan.status(nid), "priority": pri, "proposed": bool(pri and proposed),
                 "order": ranking.order_of(self.plan.nodes[nid]), "effect": band(n), "frees": n, "frees_high": high,
                 "size": self.size(nid), "wave": self.wave_of(nid), "after": self.plan.blockers(nid),
@@ -413,6 +427,9 @@ def _overlay(b: Backlog, part: Part, claims: dict[str, dict]) -> None:
     except (projects.RepoError, RuntimeError, OSError) as exc:
         b.errors.append(f"{p.name}: the merged items could not be read ({' '.join(str(exc).split())[:160]})")
         return
+    b.errors += [f"{p.name}: the merges of {repo} could not be read ({' '.join(str(why).split())[:160]}): its items "
+                 "merged and not closed count open" for repo, why in (merged[0].get("skipped") or {}).items()
+                 if not str(why).startswith(closemerged.NO_LEDGER)]   # a planning repo is left out by design
     part.plan = lots.as_done(part.plan, merged[1])
 
 
@@ -486,4 +503,4 @@ def render(data: dict, top: int = TOP, explain: bool = False) -> list[str]:
     listed = {g: [r for r in rows if r["group"] == g and r["state"] in ACT][:top] for g in TITLES}
     out += _group_lines(rows, listed, owner, explain)
     out += ready.lines(data["ready"])
-    return out + [f"not read: {e}" for e in data["errors"]]
+    return [ready.plain(line) for line in out + [f"not read: {e}" for e in data["errors"]]]

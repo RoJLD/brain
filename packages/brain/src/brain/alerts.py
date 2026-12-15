@@ -1121,12 +1121,20 @@ def premise_alerts(cfg: Config, rows) -> list[Alert]:
 
 def ready_rows(root: Path | None, now: datetime) -> dict[str, list[dict]]:
     """Each project's items free to start since their last prerequisite was met (brain.ready.alert_rows), from every
-    store of the registry read once (an item may wait on another store's)."""
+    store of the registry read once (an item may wait on another store's). What could not be read (a store, the
+    engine's releases) is one row of the brain's own project, so that a short list is never taken for a whole one."""
     from . import backlog, ready
     if projects.registry_file(root) is None:
         return {}
-    found = backlog.read(root or Path.cwd(), overlay=False).ready_by_project(now.date())
-    return {name: ready.alert_rows(rows) for name, rows in found.items()}
+    b = backlog.read(root or Path.cwd(), overlay=False)
+    out = {name: ready.alert_rows(rows) for name, rows in b.ready_by_project(now.date()).items()}
+    missing = [e for e in b.errors if b.plan.gate.state != "off" or e not in b.plan.gate.lines()]
+    if missing:   # a machine with no engine clone is no fault: brain next says it, the pass does not
+        for name, part in b.parts.items():
+            if carries_engine(part.project):
+                out.setdefault(name, []).append({"key": "ready:not-read", "subject": "ready", "message":
+                                                 f"not read for the items free to start: {'; '.join(missing)}"[:400]})
+    return out
 
 
 def ready_alerts(cfg: Config, rows) -> list[Alert]:

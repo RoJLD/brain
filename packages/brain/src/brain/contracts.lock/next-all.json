@@ -19,6 +19,13 @@
    "some",
    "none"
   ],
+  "gate": [
+   "state",
+   "pin",
+   "repo",
+   "pending",
+   "error"
+  ],
   "groups": [
    "small",
    "medium",
@@ -81,6 +88,15 @@
    "project"
   ],
   "states": [
+   "startable",
+   "doing",
+   "blocked",
+   "waiting",
+   "claimed"
+  ],
+  "totals": [
+   "projects",
+   "open",
    "startable",
    "doing",
    "blocked",

@@ -7,9 +7,10 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from brain import alerts, backlog, cli, config, contracts, faults, lots, planclaims, projects, ready, releasedeps, waves
+from brain import alerts, backlog, cli, closemerged, config, contracts, faults, lots, planclaims, projects, ready, releasedeps, waves
 
 TODAY = date(2026, 11, 10)
+MERGED_OF = lots.merged_of
 REGISTRY = ("alpha: {root: .}\nbeta: {root: ../beta, title: The second}\nkiosk: {root: ../kiosk}\n"
             "lab: {title: A lab, access: read}\n")
 SCHEMA = ("node_types: [WorkItem, Milestone]\nedge_types: [part_of, depends_on, gated_by]\n"
@@ -98,6 +99,9 @@ def test_a_hosted_project_counts_the_items_of_the_store_that_holds_them(brain):
     write(brain, [n for n in ALPHA if "kiosk" not in n["id"]], ALPHA_EDGES)
     k = by(data(brain)["projects"], "project")["kiosk"]
     assert k["open"] is None and k["startable"] is None and "no item of another store names it" in k["note"]
+    write(brain, [{**n, "status": "done"} if "kiosk" in n["id"] else n for n in ALPHA], ALPHA_EDGES)
+    k = by(data(brain)["projects"], "project")["kiosk"]   # its items are known, and none is open
+    assert (k["open"], k["startable"]) == (0, 0) and k["note"] == "its items live in another store: none open"
 
 
 def test_a_read_only_project_is_shown_and_never_read(brain):
@@ -111,6 +115,9 @@ def test_a_store_that_does_not_parse_is_said_and_the_others_are_read(brain):
     rows = by(d["projects"], "project")
     assert rows["beta"]["open"] is None and "cannot be read" in rows["beta"]["note"] and rows["alpha"]["open"] == 9
     assert any(e.startswith("beta: ") for e in d["errors"])
+    write(brain, [*ALPHA, node("wi-for-beta", repo="beta")], ALPHA_EDGES)
+    row = by(data(brain)["projects"], "project")["beta"]   # one item held elsewhere is not its backlog
+    assert row["open"] is None and row["hosted"][0]["items"] == 1 and row["note"].endswith("; 1 in alpha's store")
     assert any(line.startswith("not read: beta: ") for line in backlog.render(d))
 
 
@@ -142,11 +149,12 @@ def test_the_items_merged_and_not_closed_of_a_project_with_a_wave_count_done(bra
 
 
 def test_git_that_fails_leaves_the_items_open_and_is_said(brain, monkeypatch):
-    def broken(*_):
-        raise lots.closemerged.CloseError("git log: boom")
-    monkeypatch.setattr(lots, "merged_of", broken)
+    monkeypatch.setattr(lots, "merged_of", MERGED_OF)   # the real one: alpha is no git repo
     d = data(brain)
-    assert by(d["projects"], "project")["alpha"]["doing"] == 1 and any("boom" in e for e in d["errors"])
+    assert by(d["projects"], "project")["alpha"]["doing"] == 1
+    assert any(e.startswith("alpha: the merges of alpha could not be read (git ") for e in d["errors"])
+    monkeypatch.setattr(lots, "merged_of", lambda *a: ({"skipped": {"alpha": f"{closemerged.NO_LEDGER} at HEAD"}}, {}))
+    assert data(brain)["errors"] == []   # a planning repo, left out by design
 
 
 def test_an_item_another_worker_holds_is_claimed_and_claims_that_fail_are_said(brain, monkeypatch):
@@ -278,6 +286,7 @@ def test_the_json_is_next_all_v1_with_its_declared_keys_and_the_whole_order(brai
     assert tuple(d["projects"][0]["wave"]) == backlog.KEYS["wave"]
     assert tuple(by(d["projects"], "project")["kiosk"]["hosted"][0]) == backlog.KEYS["hosted"]
     assert tuple(d["ready"][0]) == backlog.KEYS["ready"] and d["gate"]["state"] == "off"
+    assert tuple(d["totals"]) == backlog.KEYS["totals"] and tuple(d["gate"]) == backlog.KEYS["gate"]
     assert contracts.by_id()["next-all"].row()["v"] == 1
 
 
@@ -307,6 +316,17 @@ def test_without_a_registry_the_command_says_so(brain):
     (brain / "projects.yaml").unlink()
     with pytest.raises(SystemExit, match="need the project registry"):
         cli.main(["--root", str(brain), "next", "--all"])
+
+
+def test_a_title_s_escape_sequence_never_reaches_the_terminal(brain, capsys):
+    write(brain.parent / "beta", [node("wi-beta-two", "done", done="2026-11-09"),
+                                  node("wi-beta-three", priority="P1", size="S", title="Red \x1b[31m\x07 alert",
+                                       open="why \x1b]0;x\x07")], BETA_EDGES[:1])
+    cli.main(["--root", str(brain), "next", "--all"])
+    out = capsys.readouterr().out
+    assert "wi-beta-three" in out and "\x1b" not in out and "\x07" not in out
+    assert "\x1b" not in ready.lines([{"id": "wi-a", "title": "\x1b[2J", "priority": "", "day": "2026-11-09",
+                                       "met": ["wi-b"]}])[1]
 
 
 def test_nothing_is_written(brain):
@@ -370,6 +390,30 @@ def test_the_lots_read_the_other_stores_too(brain):
     assert lots.plan(store, brain).units["wi-beta-far"].outside == ["wi-root"]
     write(brain, [{**n, "status": "done"} if n["id"] == "wi-root" else n for n in ALPHA], ALPHA_EDGES)
     assert lots.plan(store, brain).units["wi-beta-far"].outside == []
+
+
+def test_the_wave_plan_marks_the_lot_that_waits_for_a_release(tmp_path):
+    store = write(tmp_path / "solo", [WAVE, node("wi-part", "done", pr="motor #7", done="2026-11-09"), node("wi-use")],
+                  [edge("wi-use", "wi-part"), edge("wi-use", "wave-s1", "part_of"), edge("wi-part", "wave-s1", "part_of")])
+    gate = releasedeps.Gate("read", "v1", "motor", frozenset({"motor"}), frozenset({7}), 6)
+    wp = lots.plan(store, tmp_path / "solo", gate=gate)
+    text = "\n".join(lots.render(wp))
+    assert wp.units["wi-use"].outside == [] and wp.as_dict()["unreleased"] == {"wi-use": {"wi-part": "motor #7"}}
+    assert wp.lots[0].waits == "after wi-part (merged in motor #7, not in the pinned release)"
+    assert "wi-part outside the wave" not in text and "not in the pinned release" in text
+    gate = releasedeps.Gate("unreadable", "v1", "motor", error="git failed")
+    wp = lots.plan(store, tmp_path / "solo", gate=gate)
+    assert "are not checked (git failed)" in "\n".join(lots.render(wp)) and wp.as_dict()["gate"]["state"] == "unreadable"
+
+
+def test_the_alerts_pass_says_what_it_could_not_read(brain, monkeypatch):
+    now = datetime(2026, 11, 10, 9, tzinfo=timezone.utc)
+    monkeypatch.setattr(alerts, "carries_engine", lambda p: p.name == "alpha")
+    monkeypatch.setattr(releasedeps, "read", lambda root: releasedeps.Gate("unreadable", "v1", error="git failed"))
+    (row,) = alerts.ready_rows(brain, now)["alpha"]
+    assert row["key"] == "ready:not-read" and "git failed" in row["message"]
+    monkeypatch.setattr(releasedeps, "read", lambda root: releasedeps.Gate("off", "v1", error="no clone here"))
+    assert "alpha" not in alerts.ready_rows(brain, now)
 
 
 def test_the_alerts_pass_announces_it_once_at_info(brain, monkeypatch):

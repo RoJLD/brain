@@ -45,7 +45,8 @@ def test_a_merge_the_pinned_release_lacks_holds_what_waits_on_it():
 @pytest.mark.parametrize(("props", "free"), [
     ({"repo": "motor"}, True), ({"repo": "acme/motor"}, True), ({"repo": "motor, shop"}, False),
     ({"repo": "shop", "where": "engine"}, False), ({"where": "engine (acme/motor)"}, True), ({"where": "motor"}, True),
-    ({"where": "engineering notes"}, False), ({"where": "shop"}, False), ({}, False)])
+    ({"where": "acme/motor src/wheel.py"}, True), ({"where": "motor, the wheel"}, True),
+    ({"where": "the motor"}, False), ({"where": "motorway"}, False), ({"where": "engineering notes"}, False), ({"where": "shop"}, False), ({}, False)])
 def test_an_engine_item_builds_on_the_merge_and_any_other_waits_for_the_release(props, free):
     assert (GATE.holds(done("motor #4"), item(**props)) == "") is free
 
@@ -63,6 +64,13 @@ def test_a_gate_that_is_off_or_unreadable_holds_nothing():
     for gate in (releasedeps.Gate(), releasedeps.Gate("unreadable", "v1", "motor", GATE.names, error="git failed")):
         assert gate.holds(done("motor #4"), item()) == "" and gate.met_on(done("motor #4"), item()) == "2026-11-03"
     assert releasedeps.Gate().lines() == [] and "git failed" in gate.lines()[0]
+
+
+def test_a_merge_the_clone_names_nowhere_is_judged_by_the_tag_s_day():
+    gate = releasedeps.Gate("read", "v0.2.0", "motor", GATE.names, frozenset(), 9, known=frozenset({8}), cut="2026-11-03")
+    assert gate.holds(done("motor #7", "2026-11-04"), item()) == "motor #7"   # closed after the tag: a clone not fetched
+    assert gate.holds(done("motor #7", "2026-11-03"), item()) == ""           # merged into another branch, long ago
+    assert gate.holds(done("motor #7", ""), item()) == "" and gate.holds(done("motor #8", "2026-11-04"), item()) == ""
 
 
 @pytest.fixture
@@ -97,6 +105,7 @@ def test_the_gate_is_read_from_git_and_the_pin(engine):
     gate = releasedeps.read(brain)
     assert (gate.state, gate.pin, gate.name, sorted(gate.pending), gate.top) == ("read", "v0.2.0", "motor", [4], 3)
     assert gate.arrived == {3: "2026-11-09"}   # the pin's day, not the tag's
+    assert (sorted(gate.known), gate.cut) == ([2, 3], "2026-11-03")
     assert gate.holds(done("motor #4"), item()) == "motor #4" and not gate.holds(done("motor #3"), item())
     assert gate.as_dict() == {"state": "read", "pin": "v0.2.0", "repo": "motor", "pending": [4], "error": ""}
 
@@ -125,7 +134,7 @@ def test_what_cannot_be_read_holds_nothing_and_says_why(engine, monkeypatch):
     assert said('{"v": 1, "engine": "motor"}').state == "off"
     monkeypatch.setattr(engineclone, "find", lambda *a: (None, ""))
     gate = said(conf("v0.2.0"))
-    assert gate.state == "off" and "no clone of acme/motor" in gate.error and gate.lines() == []
+    assert gate.state == "off" and "no clone of acme/motor" in gate.error and "not checked" in gate.lines()[0]
 
 
 @needs_git
