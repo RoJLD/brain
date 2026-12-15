@@ -11,9 +11,9 @@ a menu turns it into a link, so another scheme (``javascript:``, ``file:``), or 
 
 :func:`document` is what ``--json`` prints, the output contract ``modules-entries`` (:data:`V`, :data:`KEYS`): the
 entries in the registry's order, then the realisations' order. One that has no address (an unknown stack, a stack with
-no ``open``, a refused URL, a malformed entry, a projects registry that does not load) keeps its line, its ``url`` null
-and a ``problem`` that says why: a reader shows it, the engine never drops it. A retired realisation has no page left,
-and is not listed.
+no ``open``, a refused URL, a malformed entry, stacks that do not load) keeps its line, its ``url`` null and a
+``problem`` that says why: a reader shows it, the engine never drops it. A retired realisation has no page left, and is
+not listed. A projects.yaml that is no YAML stops this command like every other one, before any entry is read.
 
 ``brain modules --check`` refuses an entry wrong by itself (:func:`check_entry`); ``brain check --all`` a stack's
 ``open`` (:func:`open_problems`). Whether an entry's stack exists is said by ``--entries`` alone: the other forms of
@@ -54,6 +54,11 @@ def url_problem(url) -> str:
     return ""
 
 
+def _is_stack_name(value) -> bool:
+    from . import stacks
+    return isinstance(value, str) and bool(stacks.NAME.fullmatch(value))
+
+
 def _target_problem(entry: dict) -> str:
     """Why a mapping is no entry by itself: neither a stack nor a url, both, or one of the wrong shape."""
     given = [k for k in ("stack", "url") if k in entry]
@@ -61,7 +66,8 @@ def _target_problem(entry: dict) -> str:
         return "the entry names " + ("both a stack and a url: one of them" if given else "neither a stack nor a url")
     if given == ["url"]:
         return url_problem(entry["url"])
-    return "" if isinstance(entry["stack"], str) and entry["stack"] else "the entry's stack is not a name"
+    return "" if _is_stack_name(entry["stack"]) else ("the entry's stack is not a stack's name (lowercase letters, "
+                                                      "digits, '.', '_' and '-')")
 
 
 def check_entry(where: str, realisation: dict) -> list[str]:
@@ -120,14 +126,15 @@ def _entry(m: dict, r: dict, known: _Stacks) -> dict:
     """One line of the document: the module, its realisation, the address or the problem."""
     entry = r["entry"]
     body = entry if isinstance(entry, dict) else {}
-    stack = body["stack"] if isinstance(body.get("stack"), str) and body["stack"] else None
+    stack = body["stack"] if _is_stack_name(body.get("stack")) else None   # never echoed when it is no name
     why = _target_problem(entry) if isinstance(entry, dict) else "the entry is not a mapping (stack or url, label)"
     url = None
     if not why:
         url, why = known.address(stack) if stack else (body["url"], "")
-    out = {"module": str(m["id"]), "name": str(m.get("name") or ""), "brick": str(m.get("brick") or ""),
+    name = str(m.get("name") or "")
+    out = {"module": str(m["id"]), "name": name, "brick": str(m.get("brick") or ""),
            "project": str(r.get("project") or ""),
-           "label": _text(body.get("label"), r.get("what"), m.get("name"), str(m["id"])), "url": url, "stack": stack}
+           "label": _text(body.get("label"), r.get("what"), name, str(m["id"])), "url": url, "stack": stack}
     return {**out, "problem": why} if why else out
 
 

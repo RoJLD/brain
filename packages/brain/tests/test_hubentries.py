@@ -25,6 +25,8 @@ STACKS = """\
       open: ftp://localhost/page
 """
 
+NO_NAME = "the entry's stack is not a stack's name (lowercase letters, digits, '.', '_' and '-')"
+
 
 def _module(mid: str, *entries: str, brick: str = "A", what: str = "", state: str = "running", project: str = "lab"):
     """A registry line: a module whose realisations carry ``entries`` ('' for a realisation with none)."""
@@ -76,8 +78,9 @@ def test_an_entry_is_resolved_by_its_stacks_open_or_its_url(tmp_path, monkeypatc
     ("{stack: codehub, url: 'https://kettle.example/'}", "codehub",
      "the entry names both a stack and a url: one of them"),
     ("{label: Nowhere}", None, "the entry names neither a stack nor a url"),
-    ("{stack: 7}", None, "the entry's stack is not a name"),
-    ("{stack: ''}", None, "the entry's stack is not a name"),
+    ("{stack: 7}", None, NO_NAME),
+    ("{stack: ''}", None, NO_NAME),
+    ("{stack: Code Hub}", None, NO_NAME),
     ("{url: 7}", None, "the URL is not a text"),
     ("http://localhost:1", None, "the entry is not a mapping (stack or url, label)"),
     ("null", None, "the entry is not a mapping (stack or url, label)"),
@@ -123,6 +126,16 @@ def test_a_refusal_never_repeats_the_url_it_refuses(tmp_path, monkeypatch, capsy
     assert cli.main(["modules", "--entries"]) == 0
     said = capsys.readouterr().out + "\n".join(modulemap.problems(store, lab) + hubentries.open_problems(lab))
     assert said.count("credentials") == 4 and "hunter2" not in said and "ada" not in said
+    (store / "modules.yaml").write_text(REGISTRY + _module("A1", f"{{stack: '{secret}'}}"), encoding="utf-8")
+    entry, = _entries(capsys)   # a URL under the wrong key is no stack's name: refused, its value not repeated
+    assert (entry["url"], entry["stack"], entry["problem"]) == (None, None, NO_NAME)
+    assert modulemap.problems(store, lab) == [f"A1.realized_by[0] (lab): entry: {NO_NAME}"]
+
+
+def test_a_module_named_by_a_number_is_called_by_its_name(tmp_path, monkeypatch, capsys):
+    _brain(tmp_path, monkeypatch, _module("A1", "{stack: codehub}").replace("a1-hub", "2048"))
+    entry, = _entries(capsys)
+    assert (entry["name"], entry["label"]) == ("2048", "2048")
 
 
 def test_a_retired_realisations_page_is_not_listed(tmp_path, monkeypatch, capsys):

@@ -175,14 +175,15 @@ brain modules --entries --json --brick A    # for a program, brick A's modules o
 
 - The entries come in the registry's order, then the realisations'. `stack` is null for an entry with a `url`.
 - An entry with no address keeps its line, with `url: null` and a `problem`, and the command still exits 0: an unknown
-  stack, a stack with no `open`, a refused address, an entry that names both or neither, stacks that do not load. A
-  retired realisation has no page left: its entry is not listed.
+  stack, a stack with no `open`, a refused address, an entry that names both or neither, a stack that is no stack's
+  name, stacks that do not load. A retired realisation has no page left: its entry is not listed. A `projects.yaml`
+  that is no YAML stops the command, as it does every other one.
 - `--brick` takes a brick of the registry, spelled as it is there; another one is refused (exit 1), so a typo never
   reads as an empty menu. `--entries` runs alone (not with `--check`, `--diff`, `--personas` or `--write`).
 - A reader ignores a key it does not know, and treats a `v` above 1 as a document it cannot read.
 
 `brain modules --check` refuses an entry wrong by itself (both or neither of `stack` and `url`, a refused address, a
-type the schema refuses); `brain check --all` refuses a stack's `open`. Neither stops the stack from starting. An
+`stack` that is no stack's name, a type the schema refuses); `brain check --all` refuses a stack's `open`. Neither stops the stack from starting. An
 entry's unknown stack is said by `--entries` alone: the other forms of `brain modules` never read the stacks.
 
 Across versions: an unknown key in an `entry` is a newer brain's, a note in read mode and an error in strict mode
