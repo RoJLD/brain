@@ -5,6 +5,9 @@ false positive on every PR that bridges the split), while a field main changed o
 compared: the resolution could drop it unseen. A journal or decision log kept as fragments (notes/journal/ beside
 notes/journal.md, one file an entry) was not watched at all: a dropped entry passed."""
 
+import json
+import random
+
 import pytest
 
 from brain import graph, graphsplit, mergecheck, projects
@@ -232,3 +235,157 @@ def test_many_fragments_cost_one_read(repo, make_repo, monkeypatch):
         real = getattr(mergecheck, name)
         monkeypatch.setattr(mergecheck, name, lambda *a, _real=real, **kw: calls.append(a[1:]) or _real(*a, **kw))
     assert not mergecheck.failed(_check(repo)) and len(calls) <= 25, calls
+
+
+# --- the review's second round ---
+
+def test_an_edge_main_only_moved_is_lost_when_the_resolution_drops_it(make_repo):
+    r = _main_splits(make_repo, {"x.md": "x\n"}, SPLIT)   # the branch touched no edge
+    make_repo.commit(r, {WORK: None, WORK_E: None, _node("wi-a"): A, _node("wi-d"): D}, msg="the edge file dropped")
+    assert [(x["path"], x["text"]) for x in _check(r)["lost"]] == [(_edge("wi-a"), EDGE_AD.strip())]
+
+
+@pytest.mark.parametrize("before, after", [("", EDGE_CA.strip() + "  # why main added it\n"),
+                                           (EDGE_CA, EDGE_CA.strip() + "  # why\n")])
+def test_a_comment_on_an_edge_s_line_is_not_dropped_unseen(make_repo, before, after):
+    r = make_repo("brain", {f"{G}/schema.yaml": "node_types: [WorkItem]\n", WORK: A + C, WORK_E: EDGE_AD + before})
+    run_git(r, "checkout", "-q", "-b", "feat")
+    make_repo.commit(r, {"x.md": "x\n"}, msg="the branch")
+    run_git(r, "checkout", "-q", "main")
+    make_repo.commit(r, {WORK_E: EDGE_AD + after}, msg="main")
+    run_git(r, "checkout", "-q", "feat")
+    run_git(r, "merge", "-q", "--no-commit", "-s", "ours", "main")
+    make_repo.commit(r, {WORK_E: EDGE_AD + EDGE_CA}, msg="the comment dropped")
+    assert [x["text"] for x in _check(r)["lost"]] == [after.strip().replace("  #", " #")]
+
+
+def _noted(nid, note):
+    return f"- id: {nid}\n  type: WorkItem\n  status: todo\n  note: |\n    {note}\n"
+
+
+@pytest.mark.parametrize("flow", [False, True])
+def test_a_moved_node_keeps_its_block_scalar_whatever_follows_it(make_repo, flow):
+    """The last item of a file has no line after it, one in the middle a blank line: the same value, not a loss. And a
+    node file that is a flow list takes the moved nodes too."""
+    one, two, new = (_noted("wi-a", "a"), _noted("wi-d", "d"), _noted("wi-a", "main's"))
+    old = '[{id: wi-a, s: 1}, {id: wi-d, s: 1}]\n' if flow else one + "\n" + two
+    main = '[{id: wi-a, s: 2}, {id: wi-d, s: 1}]\n' if flow else new + "\n" + two + "\n" + _noted("wi-c", "c")
+    r = make_repo("brain", {f"{G}/schema.yaml": "node_types: [WorkItem]\n", WORK: old})
+    run_git(r, "checkout", "-q", "-b", "split")
+    make_repo.commit(r, {WORK: '[{id: wi-d, s: 1}]\n' if flow else two, _node("wi-a"): "- {id: wi-a, s: 1}\n" if flow else one},
+                     msg="split")
+    run_git(r, "checkout", "-q", "main")
+    make_repo.commit(r, {WORK: main}, msg="main")
+    run_git(r, "checkout", "-q", "split")
+    run_git(r, "merge", "-q", "--no-commit", "-s", "ours", "main")
+    make_repo.commit(r, {_node("wi-a"): "- {id: wi-a, s: 2}\n" if flow else new,
+                         **({} if flow else {_node("wi-c"): _noted("wi-c", "c")})}, msg="kept")
+    assert not mergecheck.failed(_check(r)), _check(r)
+
+
+# --- any layout, any style, against a model of what is lost ---
+
+IDS = [f"wi-{n}" for n in range(7)]
+
+
+def _mutated(rng, nodes, edges, new):
+    """A side's work on the store: fields changed, a node removed with its edges, a node and edges added."""
+    nodes = {nid: dict(f) for nid, f in nodes.items()}
+    for nid in rng.sample(sorted(nodes), 3):
+        nodes[nid][rng.choice(["status", "title", "k"])] = f"{new}{rng.randrange(9)}"
+    if rng.random() < 0.6:
+        nodes.pop(rng.choice(sorted(nodes)))
+    nodes[new] = {"status": "todo", "title": new, "k": "0"}
+    edges = {e for e in edges if set(e) <= set(nodes)} | {(new, rng.choice(sorted(nodes))) for _ in range(2)}
+    return nodes, {e for e in edges if rng.random() < 0.9}
+
+
+def _written(rng, nodes, edges):
+    """(the store's files, where each node and edge is): in the shared file or its own one, in the flow or the block
+    style."""
+    files, where = {}, {}
+
+    def put(kind, owner, what, flow, block):
+        path = f"{G}/{kind}/{rng.choice(['work', owner])}.yaml"
+        where[what] = path
+        files.setdefault(path, []).append(rng.choice([flow, block]) + rng.choice(["", "\n"]))
+    for nid, f in rng.sample(sorted(nodes.items()), len(nodes)):
+        put("nodes", nid, nid, f"- {{id: {nid}, status: {f['status']}, title: {f['title']}, props: {{k: {json.dumps(f['k'])}}}}}\n",
+            f"- id: {nid}\n  status: {f['status']}\n  title: {f['title']}\n  props:\n    k: {json.dumps(f['k'])}\n")
+    for a, b in rng.sample(sorted(edges), len(edges)):
+        put("edges", a, (a, b), f"- {{from: {a}, to: {b}, type: depends_on}}\n", f"- from: {a}\n  to: {b}\n  type: depends_on\n")
+    return {p: "".join(items) for p, items in files.items()}, where
+
+
+def _merged(rng, mb, main, ours, drop):
+    """The right merge of two sides, the branch's value kept on a field both changed; with ``drop``, some of main's
+    work left out of it."""
+    nodes = {}
+    for nid in sorted(set(main[0]) | set(ours[0])):
+        if nid in mb[0] and not (nid in main[0] and nid in ours[0]):
+            continue   # a side removed it
+        m, o, b = main[0].get(nid), ours[0].get(nid), mb[0].get(nid, {})
+        nodes[nid] = dict(o or m) if not (m and o) else {k: o[k] if o[k] != b.get(k) else m[k] for k in o}
+        if drop and m and rng.random() < 0.3:
+            nodes[nid] = dict(o) if o else nodes[nid]
+            if not o or rng.random() < 0.5:
+                del nodes[nid]
+    edges = (main[1] & ours[1]) | (main[1] - mb[1]) | (ours[1] - mb[1])
+    return nodes, {e for e in edges if not drop or rng.random() < 0.8}
+
+
+def _model(mb, main, ours, result, moved):
+    """(what merge-check must say, what it may say): ids, fields and edges of main's that the result lacks, less the
+    branch's own removals; « must »: those main added, changed or ``moved`` to another file (what main left as it was is
+    not read)."""
+    may, must = set(), set()
+    for nid, fields in main[0].items():
+        if nid not in result[0]:
+            if nid not in mb[0] or nid in ours[0]:
+                may.add(nid)
+                must |= {nid} if fields != mb[0].get(nid) or nid in moved else set()
+            continue
+        lost = {(nid, k) for k, v in fields.items() if v != mb[0].get(nid, {}).get(k) and v != result[0][nid][k]}
+        may |= lost
+        must |= lost
+    gone = main[1] - result[1]
+    said = {e for e in gone if e not in mb[1] or e in ours[1]}
+    return must | {e for e in said if e not in mb[1] or e in moved}, may | said
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_what_is_lost_is_said_whatever_the_layout(make_repo, seed):
+    rng = random.Random(seed)
+    nodes = {nid: {"status": "todo", "title": nid, "k": "0"} for nid in IDS}
+    mb = (nodes, {tuple(rng.sample(IDS, 2)) for _ in range(8)})
+    main, ours = _mutated(rng, *mb, "wi-main"), _mutated(rng, *mb, "wi-ours")
+    result = _merged(rng, mb, main, ours, drop=seed % 3 != 0)
+    sides, where = zip(*(_written(rng, *side) for side in (mb, ours, main, result)))
+    moved = {what for what, path in where[2].items() if where[0].get(what, path) != path}
+    r = make_repo("brain", {f"{G}/schema.yaml": "node_types: [WorkItem]\n", **sides[0]})
+
+    def become(files, msg):
+        have = {p.relative_to(r).as_posix() for d in ("nodes", "edges") for p in (r / G / d).glob("*.yaml")}
+        make_repo.commit(r, {**{p: None for p in have - set(files)}, **files}, msg=msg)
+
+    run_git(r, "checkout", "-q", "-b", "feat")
+    become(sides[1], "ours")
+    run_git(r, "checkout", "-q", "main")
+    become(sides[2], "main's")
+    run_git(r, "checkout", "-q", "feat")
+    run_git(r, "merge", "-q", "--no-commit", "-s", "ours", "main")
+    become(sides[3], "merge")
+    got = _check(r)
+    said = {x["id"] for x in got["lost_ids"]}
+    for x in got["lost"]:
+        if "/edges/" in x["path"]:
+            edge = graph.load_yaml(x["text"] if "{" in x["text"] else
+                                   x["text"].replace(" to:", "\n  to:").replace(" type:", "\n  type:"))[0]
+            said.add((edge["from"], edge["to"]))
+        else:
+            nid, field = x["text"].split(":", 1)[0].split(" ")
+            said.add((nid, field.removeprefix("props.")))
+    must, may = _model(mb, main, ours, result, moved)
+    assert must <= said <= may, (sorted(map(str, must - said)), sorted(map(str, said - may)))
+    if seed % 3 == 0:   # the right merge: only a field both sides changed is said, never refused at the push
+        assert mergecheck._lost(got) == []

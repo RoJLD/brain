@@ -224,7 +224,7 @@ def _block_fields(blocks: dict[str, str], nid: str) -> dict:
     if text is None:
         return {}
     try:
-        got = _flatten(graph.load_yaml(text))
+        got = _flatten(graph.load_yaml(text + "\n"))   # an item's last line ends: a block scalar's value
     except yaml.YAMLError as exc:
         raise _Whole from exc
     if list(got) != [nid]:
@@ -383,10 +383,11 @@ def _edge(unit: str) -> dict | None:
 
 
 def _holds(units: set[str], unit: str) -> bool:
-    """Whether ``units`` hold ``unit``: the same text, or the same edge written otherwise."""
+    """Whether ``units`` hold ``unit``: the same text, or the same edge written otherwise; an edge that may carry a
+    comment (« # ») by its text only, as parsing drops the comment."""
     if unit in units:
         return True
-    edge = _edge(unit)
+    edge = _edge(unit) if " #" not in unit else None
     if edge is None:
         return False
     ends = (str(edge["from"]), str(edge["to"]))
@@ -493,7 +494,12 @@ class _Sides:
         for nid, p in homes.items():
             by_file.setdefault(p, []).append(nid)
         items = [item for p, nids in by_file.items() for item in _items(self.text(side, p), nids)]
-        return "\n".join([*([text.rstrip("\n")] if there else []), *items]) if items else text, homes
+        if not items:
+            return text, homes
+        # its own items first, dumped again when the file is of another shape (a flow list: nothing can follow it); the
+        # final newline is part of a block scalar's value
+        own = [text.rstrip("\n")] if there and _blocks(text) is not None else _items(text, sorted(there))
+        return "\n".join([*own, *items]) + "\n", homes
 
     def edges(self, side: str, store: str) -> set[str]:
         """The units of every edge file of the store on a side."""
@@ -531,15 +537,15 @@ def _check_nodes(sides_: _Sides, path: str) -> tuple[list[dict], list[dict]]:
 
 
 def _check_edges(sides_: _Sides, path: str) -> list[dict]:
-    """The edges (and comments) main brought to an edge file that no edge file of the store holds in the result; one
-    the merge base's store held already, elsewhere, main only moved."""
+    """The edges (and comments) main brought to an edge file that no edge file of the store holds in the result, unless
+    the branch removed them on purpose: in the merge base's store, in another file main moved them from, and no longer
+    in the branch's (as a node's)."""
     before = {u for _, u in _units(sides_.text("mb", path))}
     kept = {u for _, u in _units(sides_.text("result", path))}
+    store = _store_of(path)
     left = [(n, u) for n, u in _units(sides_.text("base", path)) if u not in before and u not in kept]
-    if left:
-        store = _store_of(path)
-        left = [(n, u) for n, u in left if not _holds(sides_.edges("result", store), u)
-                and not _holds(sides_.edges("mb", store), u)]
+    left = [(n, u) for n, u in left if not _holds(sides_.edges("result", store), u)]
+    left = [(n, u) for n, u in left if not _holds(sides_.edges("mb", store), u) or _holds(sides_.edges("ours", store), u)]
     return [{"path": path, "line": n, "text": " ".join(u.split())} for n, u in left]
 
 

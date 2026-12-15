@@ -536,6 +536,12 @@ def test_a_push_the_call_runs_through_a_shell_or_a_wrapper_is_checked_too(two, c
     ("env -C sub git push origin feat", False, "w/sub"),
     ("env --chdir=sub A=1 git push origin feat", False, "w/sub"),
     ("env A=1 git -C sub push origin feat", False, "w/sub"),
+    ("nohup env -C sub git push origin feat", False, "w/sub"),
+    ("timeout 60 env -u X -C sub git push origin feat", False, "w/sub"),
+    ("sudo -u bob -D sub git push origin feat", False, "w/sub"),
+    ("env -Csub env --chdir deep git push origin feat", False, "w/sub/deep"),
+    ("env -C sub bash -c 'git push origin feat'", False, "w/sub"),
+    ("ansible all -m shell -a 'git push origin feat'", False, None),
     ("Start-Process git -ArgumentList 'push','origin','feat' -WorkingDirectory sub", True, "w/sub"),
     ("ssh host 'git push origin feat'", False, None),
     ("ssh host \"bash -lc 'git push origin feat'\"", False, None),
@@ -548,3 +554,14 @@ def test_a_push_is_read_in_the_folder_and_on_the_machine_that_run_it(tmp_path, c
     here = str(tmp_path / "w")
     got = list(guards._pushes_run(guards.calls(command, here, powershell), powershell, command))
     assert [Path(d).resolve() for _, d, _ in got] == ([] if folder is None else [(tmp_path / folder).resolve()])
+
+
+@pytest.mark.parametrize("command", ["git push origin feat", "bash -c 'git push origin feat'",
+                                     "timeout 60 git push origin feat"])
+def test_a_nested_push_has_a_push_s_deadline(tmp_path, monkeypatch, command):
+    """Review round 2: a nested push was timed as any shell call, its fetch given half a push's time."""
+    marks = []
+    monkeypatch.setattr(guards, "_mark", lambda category: marks.append(category))
+    monkeypatch.setattr(guards, "check_merge_stale", lambda *a, **k: None)
+    list(guards.refusals({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}))
+    assert marks[-1] == "shell:push"

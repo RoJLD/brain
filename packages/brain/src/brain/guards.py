@@ -806,9 +806,18 @@ def _getopt(args: list[str], values: str = "", longs=(), optional: str = ""):
     return pos, opts
 
 
-def _unwrap(words: list[str]) -> list[str]:
+# The wrappers' option that names the folder their program runs in, short and long
+WRAPPER_FOLDER = {"env": ("C", "chdir"), "sudo": ("D", "chdir"), "gsudo": ("", "directory")}
+
+
+def _unwrap(words: list[str], folders: list[str] | None = None) -> list[str]:
     """``words`` from the program a wrapper runs (env X=1, nohup, nice -n 5, timeout 10, xargs), with a "." for the
-    arguments xargs adds from its input, which are relative to the folder."""
+    arguments xargs adds from its input, which are relative to the folder. ``folders`` receives the folders the wrappers
+    say it runs in (WRAPPER_FOLDER), outermost first."""
+    def folder(option: str, value: str) -> None:
+        if folders is not None and value and option and option in WRAPPER_FOLDER.get(w, ()):
+            folders.append(value)
+
     stdin = False
     while words and (words[0] in RESERVED or _prog(words[0]) in WRAPPERS):
         if words[0] in RESERVED:   # if, then, do, !, {: the command that follows runs (review of the floor, round 5)
@@ -824,9 +833,13 @@ def _unwrap(words: list[str]) -> list[str]:
         while i < len(words) and (words[i].startswith("-") or (w == "env" and ASSIGN.match(words[i]))):
             a = words[i]
             if a.startswith("--"):   # --user root (sudo), --signal KILL (timeout); --opt=value is one word
-                i += 2 if "=" not in a and a[2:] in WRAPPER_LONGS.get(w, ()) else 1
+                name, sep, value = a[2:].partition("=")
+                folder(name, value if sep else "".join(words[i + 1:i + 2]))
+                i += 2 if not sep and name in WRAPPER_LONGS.get(w, ()) else 1
             elif a.startswith("-") and len(a) > 1:   # -u root, -uroot, -iu root: a value option ends its cluster
                 k = next((j for j in range(1, len(a)) if a[j] in WRAPPERS[w]), None)
+                if k is not None:
+                    folder(a[k], a[k + 1:] or "".join(words[i + 1:i + 2]))
                 i += 2 if k == len(a) - 1 else 1
             else:
                 i += 1
@@ -1361,20 +1374,18 @@ def _heredocs(command: str) -> list[str]:
     return out
 
 
-def _run_folder(words: list[str], d: str) -> str:
-    """The folder a wrapper or Start-Process runs its program in (env -C DIR, sudo --chdir=DIR, Start-Process
-    -WorkingDirectory DIR), else ``d``."""
-    prog = _prog(words[0]) if words else ""
-    ps = prog in ("start-process", "saps", "start")
-    named = {"env": ("-C", "--chdir"), "sudo": ("-D", "--chdir")}.get(prog, ())
-    for i, a in enumerate(words[1:] if ps or named else [], 1):
-        name, sep, value = a.partition(":" if ps else "=")
-        if name in named or (ps and len(name) > 2 and "-workingdirectory".startswith(name.lower())):
-            value = value if sep else "".join(words[i + 1:i + 2])
+def _start_folder(args: list[str], d: str) -> str:
+    """The folder Start-Process runs its program in (-WorkingDirectory DIR, its name shortened or not), else ``d``."""
+    for i, a in enumerate(args):
+        name, sep, value = a.partition(":")
+        if len(name) > 1 and "-workingdirectory".startswith(name.lower()):
+            value = value if sep else "".join(args[i + 1:i + 2])
             return _path(value, d) if value else d
-        if named and not a.startswith("-") and not ASSIGN.match(a):
-            return d   # the program the wrapper runs: its own options follow
     return d
+
+
+# Programs that run their command on another machine: its folders and repos are not this one's (actions, ``here``).
+ELSEWHERE = ("ssh", "plink", "ansible")
 
 
 def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, depth: int = 0, command: str = "",
@@ -1385,29 +1396,32 @@ def actions(cmds: list[tuple[list[str], str]], shell: str = "bash", top=None, de
     Start-Process, start, ssh's remote command (shell "ssh", read as bash), and, given the call's whole ``command``,
     what it feeds a shell that reads stdin (a heredoc, a here-string, echo's words, a lone PowerShell string piped to
     iex). ``top`` is the (words, folder) of the outermost command that holds it: what the owner would run. ``here``:
-    only what runs on this machine (nothing sent through ssh, whatever shell it nests there), each in the folder its
-    wrapper names (_run_folder)."""
+    only what runs on this machine (nothing sent through ssh or ansible, whatever shell it nests there), each in the
+    folder its wrappers or Start-Process name (env -C, sudo -D, -WorkingDirectory)."""
     readers = []
     for words, d in cmds:
         if words[0].startswith(REDIRECT):
             continue
         t = top or (words, d)
-        d = _run_folder(words, d) if here else d
-        words = _unwrap(words)
+        folders: list[str] = []
+        words = _unwrap(words, folders)
+        for folder in folders if here else ():
+            d = _path(folder, d)
         while words and words[0] in (".", "&"):
             words = words[1:]
         if not words:
             continue
         yield words, d, shell, t
         prog, args = _prog(words[0]), words[1:]
-        if depth > 4 or (here and prog in ("ssh", "plink")):
+        if depth > 4 or (here and prog in ELSEWHERE):
             continue
         nested = _nested(prog, args, d, "bash" if shell == "ssh" else shell)
         if nested and nested[0]:
             inner, sub, folder = nested
             yield from actions(calls(inner, folder, sub != "bash"), sub, t, depth + 1, here=here)
         elif run := _launched(prog, args, shell) or _launcher(prog, args):
-            yield from actions([(run, d)], shell, t, depth + 1, here=here)
+            at = _start_folder(args, d) if here and prog in ("start-process", "saps", "start") else d
+            yield from actions([(run, at)], shell, t, depth + 1, here=here)
         elif text := _launched_text(prog, args):
             yield from actions(calls(text[0], d, text[1] == "ps"), text[1], t, depth + 1, here=here)
         elif prog in ("ssh", "plink") and (remote := _ssh_remote(args)):
@@ -5444,7 +5458,8 @@ def refusals(payload: dict, strict: bool = False):
         _log("protected", exc)
         guarded = UNREAD
     _protect(guarded)
-    _mark(shell_category(cmds))
+    # a push nested in a shell or behind a wrapper gets a push's deadline too: its stale check fetches as any other's
+    _mark(SHELL_CATEGORIES[4] if guarded == "a git push" else shell_category(cmds))
     shell = "ps" if powershell else "bash"
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
                                                                         anchor and anchor.file)),
