@@ -69,7 +69,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -497,7 +497,9 @@ def pr_passages(repo: Path, slug: str, body: str | None) -> tuple[list[privateco
     if body is not None:
         return [privatecopy.Passage("<PR body>", tuple(enumerate(body.splitlines(), 1)))], ""
     branch = _out(repo, "rev-parse", "--abbrev-ref", "HEAD")
-    if branch in ("", "HEAD", "main", "master"):
+    if branch == "HEAD":
+        return [], "a detached HEAD: no PR's title and body were read; --pr-body FILE checks them"
+    if branch in ("", "main", "master"):
         return [], ""
     rows = gh_prs(repo, slug, branch)
     if rows is None:
@@ -586,8 +588,10 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         rev_range = ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
         hist, commits = scan_history(repo, rev_range, r)
         found += hist
-        pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) else ([], "")
-        found += [f for p in pr for f in scan_lines(p.path, p.rows, r)]
+        pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")
+        # a PR's text may name a decision: the Contract: line CONTRIBUTING asks for holds an ADR's id
+        text_rules = replace(r, graph=None, drafts=None)
+        found += [f for p in pr for f in scan_lines(p.path, p.rows, text_rules)]
         copies, compared = copied((passages(repo, rev_range) if commits else []) + pr, r, cfg, slug, repo, name)
         found += copies
         notes += [n for n in (unseen, compared) if n]

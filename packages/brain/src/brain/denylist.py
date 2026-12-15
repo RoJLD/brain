@@ -159,17 +159,16 @@ def _member_machines(data) -> list[str]:
 
 
 def _schedule_machines(cfg: config.Config) -> list[str]:
-    """The ``machines`` of the scheduled commands of the projects registry ([] when it cannot be read here: the
-    projects' own source says so)."""
-    from . import projects
-    try:
-        entries = projects.raw(cfg.root)
-    except Exception:   # noqa: BLE001 - _projects raises for it
-        return []
+    """The ``machines`` of the scheduled commands of the registry's projects that are here (``schedules:`` inline or a
+    file); DeriveError when one cannot be read."""
+    from . import projects, schedule
     out: list[str] = []
-    for entry in _dict(entries).values():
-        for conf in _dict(_dict(entry).get("schedules")).values():
-            out += _machines_of(_dict(conf).get("machines"))
+    try:
+        for p in projects.guarded(cfg.root):
+            for conf in schedule._entries(p).values() if p.root.is_dir() else []:
+                out += _machines_of(_dict(conf).get("machines"))
+    except Exception as exc:   # noqa: BLE001 - any failure to read a registry is a reason to refuse, said as one
+        raise DeriveError(f"the projects' schedules cannot be read ({type(exc).__name__}: {exc})") from exc
     return out
 
 
@@ -184,8 +183,8 @@ def _memory_machines(root: Path) -> list[str]:
             refs = subprocess.run(["git", "-C", where, "for-each-ref", "--format=%(refname)", "refs/heads/memory",
                                    "refs/remotes"], capture_output=True, text=True, timeout=10, encoding="utf-8",
                                   errors="replace", stdin=subprocess.DEVNULL).stdout
-        except (OSError, subprocess.SubprocessError):
-            return []
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise DeriveError(f"the memory branches cannot be read ({type(exc).__name__})") from exc
         _MEMORY[where] = list(dict.fromkeys(m.group(1) for ln in refs.splitlines() if (m := MEMORY_BRANCH.match(ln))))
     return _MEMORY[where]
 

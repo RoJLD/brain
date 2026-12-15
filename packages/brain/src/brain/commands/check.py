@@ -141,7 +141,8 @@ def _pr_text(spec: str | None) -> str | None:
     """The text of --pr-body: a file, '-' for stdin, None when it is not given."""
     if not spec:
         return None
-    return sys.stdin.read() if spec == "-" else Path(spec).read_text(encoding="utf-8-sig")
+    raw = sys.stdin.buffer.read() if spec == "-" else Path(spec).read_bytes()   # never the console's code page
+    return raw.decode("utf-8-sig", "replace")
 
 
 def early(args) -> int | None:

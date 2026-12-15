@@ -415,12 +415,12 @@ def _links_text(store: Path) -> tuple[str, ...]:
     return tuple(f.read_text(encoding="utf-8") if f.is_file() else "" for f in links.files(store))
 
 
-def _graph_views(args, root: Path, store: Path, read: dict[str, str]) -> int:
+def _graph_views(args, root: Path, store: Path, read: dict[str, str] | None = None) -> int:
     """The graphs derived after the graph sync: the records', the projects' and the settings', then the links graph,
     which reads their nodes (``read`` takes what it read: :func:`_links_inputs`), then the premises. 1 when one of
     them cannot be written (said; the links graph is written all the same)."""
     failed = _registry_graphs(args, root, store)
-    if links.applies(store):
+    if read is not None and links.applies(store):
         read.update(_links_inputs(root, store))
     if _write_links(args, root, store) or failed:
         return 1

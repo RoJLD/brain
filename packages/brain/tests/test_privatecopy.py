@@ -3,16 +3,20 @@ machine named in a registry but not yet in config.json hosts (brain.denylist), a
 copied as test fixtures, a sentence of its documents in a message or a PR body (brain.privatecopy). Owner Ada: her
 brain, her private orchard, her public engine acme/engine."""
 
+import io
 import json
+import subprocess
 
 import pytest
-from brain import cli, config, denylist, mergeready, privatecopy, public
 from conftest import run_git
+
+from brain import cli, config, denylist, mergeready, privatecopy, public
 
 SUBJECT = "Pruning ladder: the tall row is ORD-031, not ORD-029 (the cider lot holds 029)"
 SENTENCE = ("The north gate stays shut from October to March, since the deer found the young pear trees "
             "behind the old press.")
 SHORT = "Water the pears"
+GH_PRS = public.gh_prs   # the real reader: conftest.py replaces it in every test
 
 
 @pytest.fixture
@@ -43,7 +47,6 @@ def ada(tmp_path, monkeypatch, make_repo):
     write()
     monkeypatch.setenv("BRAIN_CONFIG", str(brain / config.FILE))
     monkeypatch.setenv("BRAIN_PROJECTS", str(brain / "projects.yaml"))
-    monkeypatch.setattr(denylist, "_this_machine", lambda: [])
     return type("Ada", (), {"brain": brain, "orchard": orchard, "engine": engine, "write": staticmethod(write)})
 
 
@@ -79,6 +82,21 @@ def test_a_document_s_sentence_is_refused_in_a_file_a_message_and_a_pr(ada, make
     monkeypatch.setattr(public, "gh_prs", lambda repo, slug, branch: [
         {"number": 7, "title": "Pour slower", "body": f"Why.\n{SENTENCE}\nby Ada"}] if branch == "feat/pour" else [])
     assert sorted(findings(ada)) == [("copied", "<PR 7>", 2), ("denied", "<PR 7>", 3)]
+
+
+def test_a_pr_s_contract_line_may_name_its_decision(ada, make_repo):
+    """CONTRIBUTING asks the PR's body for « Contract: <id> v<N> adr-<id> »: an ADR's id there is no leak, as in
+    brain merge-ready; in the commits it still is (brain.privateids)."""
+    store = ada.brain / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "schema.yaml").write_text("node_types: [ADR]\nedge_types: [supersedes]\nstatuses: [active]\n",
+                                       encoding="utf-8")
+    (store / "nodes" / "d.yaml").write_text(
+        "- {id: adr-2026-01-02-pour-slower, type: ADR, status: active, title: Pour slower}\n", encoding="utf-8")
+    line = "Contract: cli adr-2026-01-02-pour-slower"
+    assert findings(ada, pr_body=line) == []
+    make_repo.commit(ada.engine, {"docs/x.md": f"{line}\n"})
+    assert findings(ada) == [("graph", "docs/x.md", 1)]
 
 
 def test_what_is_no_copy_passes_and_is_stamped(ada, make_repo, capsys):
@@ -130,6 +148,87 @@ def test_the_brain_s_own_planning_repo_is_not_compared(ada, make_repo):
     make_repo.commit(ada.engine, {"docs/p.md": "The pour waits for the scale to settle, then starts again from the last "
                                                "weight it read.\n"})
     assert findings(ada) == []
+
+
+def _leak(ada, make_repo) -> None:
+    make_repo.commit(ada.engine, {"docs/new.md": SUBJECT + "\n"})
+
+
+def test_a_private_clone_with_the_public_repo_as_its_upstream_is_compared(ada, make_repo):
+    run_git(ada.orchard, "remote", "add", "origin", "https://github.com/ada/orchard.git")
+    run_git(ada.orchard, "remote", "add", "upstream", "https://github.com/acme/engine.git")
+    _leak(ada, make_repo)
+    assert findings(ada) == [("copied", "docs/new.md", 1)]
+    run_git(ada.orchard, "remote", "set-url", "origin", "https://github.com/acme/engine.git")   # a public clone
+    assert findings(ada) == []
+
+
+@pytest.mark.parametrize("entry", ["{root: ../orchard, access: raed}", "{root: ../orchard, access: read}",
+                                   "{root: ../orchard/beds}"])
+def test_an_entry_the_registry_skips_or_a_subfolder_is_compared(ada, make_repo, entry):
+    (ada.orchard / "beds").mkdir()
+    f = ada.brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("{root: ../orchard}", entry), encoding="utf-8")
+    _leak(ada, make_repo)
+    assert findings(ada) == [("copied", "docs/new.md", 1)]
+
+
+def test_a_private_repo_named_as_the_engine_is_compared(ada, make_repo, tmp_path):
+    """Another project's repo that bears the public repo's name, its own checkout here: not the public repo's own."""
+    (tmp_path / "other").mkdir()
+    ada.orchard.rename(tmp_path / "other" / "engine")
+    f = ada.brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("../orchard", "../other/engine"), encoding="utf-8")
+    _leak(ada, make_repo)
+    assert findings(ada) == [("copied", "docs/new.md", 1)]
+
+
+def test_a_repo_not_public_yet_is_never_compared_with_itself(ada, make_repo, tmp_path):
+    ada.write(public={"repos": ["acme/other"]})
+    f = ada.brain / "projects.yaml"
+    f.write_text("ada-brain: {root: .}\nengine: {root: ../engine}\n", encoding="utf-8")
+    run_git(ada.engine, "remote", "remove", "origin")
+    make_repo.commit(ada.engine, {"docs/new.md": SENTENCE + "\n"}, msg=SUBJECT)
+    assert not any(f[0] == "copied" for f in findings(ada))
+    assert ("denied", "<PR body>", 1) in findings(ada, pr_body="by Ada")   # a body given is read, public or not
+
+
+def test_a_span_or_an_open_fence_hides_no_prose_and_a_large_document_is_read(ada, make_repo):
+    (ada.orchard / "a.md").write_text(f"```ok``` inline\n\n{SENTENCE.replace('north', 'south')}\n", encoding="utf-8")
+    (ada.orchard / "b.md").write_text(f"```\nopen\n\n{SENTENCE.replace('north', 'east')}\n", encoding="utf-8")
+    (ada.orchard / "c.md").write_text("x\n" * 600_000 + SENTENCE.replace("north", "west") + "\n", encoding="utf-8")
+    run_git(ada.orchard, "add", "-A")
+    make_repo.commit(ada.engine, {f"docs/{w}.md": " ".join(SENTENCE.replace("north", w).split()[:12]) + "\n"
+                                  for w in ("south", "east", "west")})
+    assert sorted(findings(ada)) == [("copied", f"docs/{w}.md", 1) for w in ("east", "south", "west")]
+
+
+def test_a_frozen_store_fixture_is_not_compared(ada, make_repo):
+    make_repo.commit(ada.engine, {"packages/brain/tests/fixtures/stores/v0.1.0/notes.md": SENTENCE + "\n"})
+    assert findings(ada) == []
+
+
+def test_the_branch_s_open_prs_are_read_by_gh(ada, monkeypatch):
+    asked = []
+
+    def run(argv, **kw):
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, 0, '[{"number": 7, "title": "Pour", "body": "é"}]'.encode("utf-8"), b"")
+    monkeypatch.setattr(public.shutil, "which", lambda name: name)
+    monkeypatch.setattr(public.subprocess, "run", run)
+    assert GH_PRS(ada.engine, "acme/engine", "feat/pour") == [{"number": 7, "title": "Pour", "body": "é"}]
+    assert asked[0][1:7] == ["pr", "list", "--repo", "acme/engine", "--head", "feat/pour"]
+    monkeypatch.setattr(public.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 4, b"", b"login"))
+    assert GH_PRS(ada.engine, "acme/engine", "feat/pour") is None
+    monkeypatch.setattr(public.shutil, "which", lambda name: None)
+    assert GH_PRS(ada.engine, "acme/engine", "feat/pour") is None
+
+
+def test_a_body_on_stdin_is_read_as_utf8_whatever_the_console(ada, monkeypatch):
+    from brain.commands import check
+    text = "La clé de Zoé"
+    monkeypatch.setattr(check.sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8")), encoding="cp1252"))
+    assert check._pr_text("-") == text
 
 
 def test_a_private_repo_git_cannot_read_stops_the_check(ada, make_repo, capsys):
@@ -200,6 +299,17 @@ def test_a_host_named_by_any_registry_is_denied(ada, make_repo, monkeypatch, whe
     else:
         monkeypatch.setattr(denylist, "_this_machine", lambda: ["heron-07"])
     assert findings(ada) == [("denied", "tests/t.py", 1)]
+
+
+def test_schedules_that_cannot_be_read_stop_the_check(ada, capsys):
+    f = ada.brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("{root: ../orchard}",
+                                                       "{root: ../orchard, schedules: jobs.yaml}"), encoding="utf-8")
+    assert cli.main(["check", "--public", "--repo", str(ada.engine), "--history"]) == 2
+    assert "the projects' schedules cannot be read" in capsys.readouterr().out
+    (ada.orchard / "jobs.yaml").write_text("pick: {command: check, at: '07:00', machines: [heron-07]}\n",
+                                           encoding="utf-8")
+    assert ("hosts", "heron-07") in denylist.declared(config.load())
 
 
 def test_a_generic_host_name_is_no_private_one(ada, monkeypatch):

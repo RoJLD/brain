@@ -1338,12 +1338,13 @@ of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc
 push guard asks, refuses a passage of a private repo in what leaves for a public one: the lines the commits to push
 add, their messages, and the PR's title and body (the branch's open PR, or `--pr-body FILE` before it is opened).
 
-- **Compared with** the repos of the registry's projects that are on this machine, but the repos of `public.repos`,
-  those named in `public.public_names`, and those of the public repo's own projects (the planning repo of an engine
+- **Compared with** the repos of the registry's projects that are on this machine (an entry brain skips, read only or
+  with a typo, included), but the public repo itself, the repos whose `origin` is in `public.repos`, those named in
+  `public.public_names`, and those of the project the public repo belongs to (the planning repo of an engine
   describes it in the same words; its rules and notes are the advice's above). The check's note counts them, and those
   not on this machine, which are not compared.
 - **A passage** is 8 words or more of a commit subject (every branch; git's « Merge ... » and « Revert ... » left
-  out), or 12 or more of a tracked document (Markdown, text), a fenced code block left out. Case, punctuation and
+  out), or 12 or more of a tracked document (Markdown, text), a closed fenced code block left out. Case, punctuation and
   line breaks hide nothing. Their code is not compared, nor a subject shorter than 8 words.
 - **Not read**: a file of `public.allow`, a line marked `public-check:allow`, a frozen store fixture, and a passage the
   remote's default branch holds already (a template or a licence the private repo took from the public one).
