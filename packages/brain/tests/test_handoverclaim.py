@@ -14,7 +14,7 @@ import test_guards_remote_control as rc
 from test_guards import bash, decide, payload
 from test_guards_remote_control import E, F, G, K, R
 
-from brain import cli, filelock, handoverclaim, sessions, succession
+from brain import budget, cli, filelock, handoverclaim, sessions, succession
 
 lab = rc.lab
 TASK = "coordinator-successor"
@@ -42,6 +42,7 @@ def test_the_run_takes_the_offered_note_and_keeps_it(lab, monkeypatch, capsys):
     assert record()["v"] == 1 and row["from"] == F and row["task"] == TASK and row["claim"]["host_id"] == R
     assert cli.main(["handover", "claim", "--json"]) == 0   # the same session again: the same note, not another one
     r = json.loads(capsys.readouterr().out)
+    assert handoverclaim.lines(r)[0].split() == ["yours", r["note"]]
     assert r["again"] and r["note"].endswith(name) and r["claimed_at"] == row["claim"]["at"]
 
 
@@ -81,7 +82,7 @@ def test_a_coordinator_never_takes_its_own_note(lab):
         handoverclaim.claim(f.name, host=F)
     # its transcript's id changed since the app wrote its file: still its own note
     env = {sessions.HOST_ENV: F, sessions.SESSION_ENV[0]: "another-transcript"}
-    assert not handoverclaim.claim(now=NOW, env=env)["claimed"]
+    assert not any(handoverclaim.claim(host=h, now=NOW, env=env)["claimed"] for h in (None, ""))
 
 
 def test_an_offer_holds_six_hours_then_only_by_name(lab):
@@ -151,7 +152,8 @@ def test_written_again_once_taken_the_note_is_updated_and_no_second_successor_st
     f = offered()
     handoverclaim.claim(host=R)
     assert cli.main(["handover", "write", "--id", F, "--successor", "coordinator-g"]) == 2
-    assert f"the note is written, but {f.name} was taken by {R}" in capsys.readouterr().err
+    said = capsys.readouterr()
+    assert f"the note is written, but {f.name} was taken by {R}" in said.err and "next:" not in said.out
     brief = f.with_name(f.stem + succession.BRIEF_SUFFIX).read_text(encoding="utf-8")
     assert f"0. Take the note before anything else: brain handover claim --note {f.name}" in brief
     assert cli.main(["handover", "claim", "--note", f.name, "--id", G]) == 1
@@ -168,6 +170,8 @@ def test_two_coordinators_of_one_file_name_never_share_a_row(lab, capsys):
     assert succession.write_note("x", host=K, now=NOW) == f   # the plain write does not read the record
     with pytest.raises(succession.SuccessionError, match="one name, one coordinator"):
         handoverclaim.claim(f.name, host=G)
+    with pytest.raises(succession.SuccessionError, match="no longer"):   # nor given again to the first one's successor
+        handoverclaim.claim(host=R)
     assert record()["notes"][f.name]["from"] == F and record()["notes"][f.name]["claim"]["host_id"] == R
 
 
@@ -281,6 +285,18 @@ def test_a_record_that_cannot_be_trusted_gives_no_note(lab, capsys, text, why):
     assert handoverclaim.state_file().read_text(encoding="utf-8") == text
 
 
+def test_a_record_the_system_refuses_to_write_is_said_and_the_brief_is_there(lab, monkeypatch, capsys):
+    f = offered()
+
+    def refuse(*_a, **_k):
+        raise PermissionError(13, "Access is denied")
+    monkeypatch.setattr(handoverclaim.stateio, "save", refuse)
+    assert cli.main(["handover", "write", "--id", F, "--successor", "coordinator-g"]) == 2
+    err = capsys.readouterr().err
+    assert "an earlier offer to a scheduled task may still stand" in err and "Access is denied" in err
+    assert "claim --note" in f.with_name(f.stem + succession.BRIEF_SUFFIX).read_text(encoding="utf-8")
+
+
 def test_a_newer_engine_s_keys_are_kept(lab):
     f = offered()
     data = record()
@@ -297,6 +313,12 @@ def test_the_task_s_prompt_is_fixed_and_asks_for_the_claim_alone(capsys):
     out = capsys.readouterr().out
     assert out == handoverclaim.task_prompt() and out.startswith("ultracode: ")
     assert "brain handover claim\n" in out and "Exit 3" in out and succession.ROOT_WORDS.search(out)
+
+
+def test_the_notice_names_the_task_only_once_its_test_run_has_passed():
+    text = budget.handover_text({"handover_pct": 60})
+    assert "propose the successor as a card" in text and "--successor-task" in text
+    assert "has passed its test run" in text and text.index("card") < text.index("--successor-task")
 
 
 def test_the_guard_lets_a_session_claim_and_never_create_a_task(lab):

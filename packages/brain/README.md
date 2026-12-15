@@ -1802,7 +1802,8 @@ One successor per coordinator: once its note is taken, `write --successor-task` 
 note written again without a task withdraws the offer; when it was taken already, or the record cannot be read, the note
 is still written (its successor may need the addition), the command says so and exits 2. The record is
 `<BRAIN_HOME>/handover/successions.json` ([`docs/formats.md`](docs/formats.md)), changed under a lease lock that a
-holder's death releases.
+holder's death releases. A damaged record stops every claim, the card's too: once `handover/` shows no note offered and
+not taken, the owner moves the file aside, and the next offer starts a fresh one.
 
 **Not checked yet**, and so not assumed: whether the app lets a session fire a task outside a turn the owner typed and
 in auto mode; whether it runs a task that was *changed* to Manual (`run_scheduled_task` refuses a task the app lists as

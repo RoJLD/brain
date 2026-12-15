@@ -80,12 +80,15 @@ def _write(args) -> int:
     if args.successor:   # the successor's brief, its first line with ultracode (on at every hand-over)
         b = succession.write_brief(f, host=args.id, successor=args.successor,
                                    offered=task is not None or bool(left))
-        print(f"successor's brief written: {b} (its first line carries ultracode: start the successor with it)")
+        print(f"successor's brief written: {b}" + (
+            "" if left else " (the card's, should the run fail)" if task is not None else
+            " (its first line carries ultracode: start the successor with it)"))
     elif succession.drop_brief(f):
         print("the earlier successor's brief beside it removed (no --successor this time)")
-    print("next: brain handover check, then the start (its brief first), brain handover wait --successor <its id>, "
-          "Remote Control on for it, the children told, Remote Control off on yourself (the coordinator-handover "
-          "procedure)")
+    if task is None and not left:   # offered: said above; taken already: no second start
+        print("next: brain handover check, then the start (its brief first), brain handover wait --successor <its id>, "
+              "Remote Control on for it, the children told, Remote Control off on yourself (the coordinator-handover "
+              "procedure)")
     if left:
         print(f"brain handover write: the note is written, but {left}", file=sys.stderr)
     return 2 if left else 0

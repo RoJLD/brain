@@ -120,6 +120,8 @@ def _locked():
         yield _load()
     except stateio.StateError as exc:
         raise succession.SuccessionError(str(exc)) from exc
+    except OSError as exc:   # the record's write refused by the system: nothing changed
+        raise succession.SuccessionError(f"{state_file()} cannot be written ({exc})") from exc
     finally:
         lock.release()
 
@@ -305,7 +307,7 @@ def claim(note: str | None = None, *, host: str | None = None, now: float | None
     the note's writer as the session that started this one; :class:`Taken` when ``note`` is another session's."""
     now = time.time() if now is None else now
     who = _who(host, env)
-    own = _own_ids(who, env) if host is None else {host}
+    own = {host} if host else _own_ids(who, env)
     with _locked() as st:
         notes = st.data["notes"]
         name, skipped = _newest(notes, who, own, now) if note is None else (_by_name(note, notes, who, own), [])
@@ -313,6 +315,9 @@ def claim(note: str | None = None, *, host: str | None = None, now: float | None
             return {"claimed": False, "again": False, "note": "", "skipped": skipped}
         row = notes[name]
         again = bool(row.get("claim"))
+        why = _unfit(folder() / name, row["from"])   # a note it has already: the file removed, its name reused since
+        if why:
+            raise succession.SuccessionError(f"{name}, which this session took over from {row['from']}: {why}")
         if not again:
             row["claim"] = {**who, "machine": timing.host(), "at": _iso(now)}
             stateio.save(st)
@@ -360,7 +365,7 @@ def lines(r: dict) -> list[str]:
         return ["no hand-over note waits for a successor: nothing to take over, stop here"] + \
             [f"  {s['note']}: {s['why']}" for s in r["skipped"][:5]]
     task = f", offered to the task {r['task']} at {r['offered_at']}" if r["task"] else ""
-    head = f"{'yours already' if r['again'] else 'claimed':<13}{r['note']}"
+    head = f"{'yours' if r['again'] else 'claimed':<13}{r['note']}"
     name, owner = f" as {r['successor']}" if r["successor"] else "", config.name_of()
     return [head, f"{'from':<13}{r['from']}{task}",
             *NEXT.format(name=name, frm=r["from"], owner=owner,
