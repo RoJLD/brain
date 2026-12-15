@@ -43,7 +43,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import actions, config, decisions, graph, midsession, milestones, notes, paths, projects, records, revisit
+from . import (actions, chain, config, decisions, graph, midsession, milestones, notes, paths, projects, records,
+               revisit)
 
 BUDGET = 3000  # tokens; 0: no limit
 CHARS_PER_TOKEN = 4
@@ -52,9 +53,7 @@ JOURNAL_BULLETS = 4
 NOTES_MAX = 8
 REVISIT_MAX = 6   # the flagged ADRs the pack lists; brain adr revisit has them all
 PACK_DIR = "resume"
-# research_graph's LayeredGraph: a todo item whose depends_on / gated_by targets all have one of these
-# statuses is on the frontier.
-SATISFIED = frozenset({"done", "reached", "validated", "active", "live"})
+SATISFIED = chain.SATISFIED   # a todo item whose depends_on / gated_by targets all have one is on the frontier
 WORK_OPEN = ("todo", "doing", "blocked")
 PRIORITIES = ("P0", "P1")
 _ID_RE = re.compile(r"\b(?:wi|ms)-[a-z0-9][a-z0-9-]*[a-z0-9]")

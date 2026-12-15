@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from . import config, decisions, graph, planclaims, ranking, records
+from . import chain, config, decisions, graph, planclaims, ranking, records
 
 WAVE, ERA = "wave", "era"
 KINDS = (WAVE, ERA)
@@ -54,7 +54,7 @@ FILE = "plan_graph.md"
 VIEW = f"notes/{FILE}"   # the view of a project's first store at a root it owns
 OPEN = ("todo", "doing", "blocked")
 CLOSED = ("reached", "dropped")   # a wave no longer current: it may hold no open item
-SATISFIED = ("done", "reached", "validated", "active", "live")   # research_graph's satisfied prerequisites
+SATISFIED = chain.SATISFIED   # research_graph's satisfied prerequisites
 RELEASE_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 RELEASE_IN_RE = re.compile(r"^\s*v?(\d+\.\d+\.\d+)(?![\d.])")   # a free-text props.wave that names a release
 SEQ_RE = re.compile(r"^wave-s(\d+)$")   # a wave's id that carries its place, never a version
@@ -100,6 +100,8 @@ class Plan:
     edges: list[dict] = field(default_factory=list)   # part_of, depends_on, gated_by and delivers: the rank's input
     claims: dict[str, dict] = field(default_factory=dict)   # item -> its claim's mark (brain.planclaims), when read
     ages: object = None   # brain.ageing.Ages when the rank ages its P2 and P3 items (brain next's), else None
+    foreign: dict[str, dict] = field(default_factory=dict)   # the other stores' nodes its edges name, when read
+    gate: object = None   # brain.releasedeps.Gate: the merges the pinned engine does not hold yet, when read
 
     @cached_property
     def ranker(self) -> ranking.Ranker:
@@ -210,7 +212,7 @@ class Plan:
         return self.labels.get(wid, ("", ""))[0] or wid
 
     def status(self, nid: str) -> str:
-        return str((self.nodes.get(nid) or {}).get("status") or "")
+        return str((self.nodes.get(nid) or self.foreign.get(nid) or {}).get("status") or "")
 
     def is_item(self, nid: str) -> bool:
         return (self.nodes.get(nid) or {}).get("type") == "WorkItem"
@@ -297,7 +299,19 @@ class Plan:
         return sorted(i for i in (moved & set(self.members.get(wid, ()))) | through if self.wave_of(i) != wid)
 
     def blockers(self, nid: str) -> list[str]:
-        return [d for d in self.deps.get(nid, ()) if self.status(d) not in SATISFIED]
+        """What ``nid`` waits on: its prerequisites not satisfied, and, with :attr:`gate` read, those merged in the
+        engine but not in the release the brain pins (:meth:`unreleased`)."""
+        held = self.unreleased(nid)
+        return [d for d in self.deps.get(nid, ()) if self.status(d) not in SATISFIED or d in held]
+
+    def unreleased(self, nid: str) -> dict[str, str]:
+        """The prerequisites of ``nid`` done in an engine PR the pinned release does not hold yet -> that PR
+        (brain.releasedeps); {} when the gate is not read."""
+        if self.gate is None:
+            return {}
+        held = {d: self.gate.holds(self.nodes.get(d) or self.foreign.get(d) or {}, self.nodes.get(nid) or {})
+                for d in self.deps.get(nid, ())}
+        return {d: pr for d, pr in held.items() if pr}
 
     def owner_waits(self, nid: str) -> list[str]:
         """What waits on the owner for an item: its props.open, its external_blocker, the pending DDRs on it."""
@@ -315,7 +329,7 @@ class Plan:
 
     def startable(self, nid: str) -> bool:
         """todo, its prerequisites satisfied, nothing waiting on the owner, not blocked, held by no other worker."""
-        return (self.status(nid) == "todo" and not self.blockers(nid) and not self.owner_waits(nid)
+        return (chain.can_start(self.status(nid), self.blockers(nid)) and not self.owner_waits(nid)
                 and not self.held(nid))
 
 
@@ -701,7 +715,8 @@ def _row(plan: Plan, nid: str) -> dict:
             "priority": str(p.get("priority") or "") or (f"{str(p['priority_proposed']).rstrip('?')}?"
                                                          if p.get("priority_proposed") else ""),
             "waits_on_owner": plan.owner_waits(nid),
-            "after": plan.blockers(nid), "carried_from": plan.label(came) if came else "",
+            "after": plan.blockers(nid), "unreleased": plan.unreleased(nid),
+            "carried_from": plan.label(came) if came else "",
             "carried_to": (plan.label(now) if now else str(p["carried_to"])) if moved else "",
             "rank": plan.ranker.score(nid).as_dict(), "claim": plan.claims.get(nid)}
 
@@ -728,7 +743,9 @@ def _row_text(r: dict, owner: str, out: bool = False) -> str:
     elif r["carried_from"]:
         notes.append(f"carried from {r['carried_from']}")
     if r["after"]:
-        notes.append(f"after {', '.join(r['after'])}")
+        held = r.get("unreleased") or {}
+        notes.append("after " + ", ".join(f"{d}{f' (merged in {held[d]}, not in the pinned release)' if d in held else ''}"
+                                          for d in r["after"]))
     if r["waits_on_owner"]:
         notes.append(f"waits on {owner}: {'; '.join(r['waits_on_owner'])}")
     if r.get("claim"):

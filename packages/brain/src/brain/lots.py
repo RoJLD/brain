@@ -730,7 +730,7 @@ def as_done(pl: waves.Plan, ids) -> waves.Plan:
         return pl
     nodes = {k: ({**n, "status": "done"} if k in ids else n) for k, n in pl.nodes.items()}
     out = waves.build(nodes, pl.edges, pl.ddrs)
-    out.claims = pl.claims   # the claims read stay on the plan
+    out.claims, out.foreign, out.gate = pl.claims, pl.foreign, pl.gate   # what was read stays on the plan
     return out
 
 

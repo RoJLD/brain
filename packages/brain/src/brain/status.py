@@ -46,7 +46,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (alerts, audit, codeindex, config, cost, forecast, graph, notes, projects, quiet, quota, records,
+from . import (alerts, audit, chain, codeindex, config, cost, forecast, graph, notes, projects, quiet, quota, records,
                resume, stacks, usage)
 
 STATUS_ORDER = ("todo", "doing", "blocked", "done", "dropped")
@@ -84,13 +84,10 @@ def _store(p: projects.Project) -> resume.Store:
 # --- the sections' data ---
 
 def frontier(st: resume.Store) -> list[dict]:
-    """The todo items whose depends_on and gated_by targets are all satisfied (the cockpit lists them)."""
-    deps: dict[str, list[str]] = {}
-    for e in st.edges:
-        if e.get("type") in ("depends_on", "gated_by"):
-            deps.setdefault(e["from"], []).append(e["to"])
-    return [n for n in st.of_type("WorkItem") if n.get("status") == "todo"
-            and all(st.status(t) in resume.SATISFIED for t in deps.get(n["id"], []))]
+    """The todo items whose depends_on and gated_by targets are all satisfied (brain.chain; the cockpit lists them)."""
+    deps = chain.prerequisites(st.edges)
+    return [n for n in st.of_type("WorkItem")
+            if chain.can_start(str(n.get("status")), chain.unmet(deps.get(n["id"], ()), st.status))]
 
 
 def items(st: resume.Store) -> dict:
