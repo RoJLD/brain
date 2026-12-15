@@ -404,7 +404,7 @@ def scan_history(repo: Path, rev_range: list[str], r: Rules) -> tuple[list[Findi
     if not shas:
         return [], 0
     out: list[Finding] = []
-    log = _git(repo, *diffs.argv("log", "-p", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
+    log = _git(repo, *diffs.argv("log", "-p", "--cc", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
                timeout=300).stdout.decode("utf-8", "replace")
     for commit, files in diffs.log_records(log):   # brain.diffs: the engine's one reader
         for f in files:
@@ -451,10 +451,11 @@ def _messages(repo: Path, rev_range: list[str]) -> list[tuple[str, str]]:
 
 
 def passages(repo: Path, rev_range: list[str]) -> list[privatecopy.Passage]:
-    """What the commits of ``rev_range`` publish: each file's added lines, and each message."""
+    """What the commits of ``rev_range`` publish: each file's added lines (a merge's own, ``--cc``: what resolving a
+    conflict wrote), and each message."""
     out = [privatecopy.Passage("<message>", tuple(enumerate(body.splitlines(), 1)), sha)
            for sha, body in _messages(repo, rev_range)]
-    log = _git(repo, *diffs.argv("log", "-p", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
+    log = _git(repo, *diffs.argv("log", "-p", "--cc", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
                timeout=300).stdout.decode("utf-8", "replace")
     return out + [privatecopy.Passage(f.new, tuple(f.added()), commit) for commit, files in diffs.log_records(log)
                   for f in files if f.new]
@@ -473,7 +474,8 @@ def copied(found: list[privatecopy.Passage], r: Rules, cfg: config.Config, slug:
         raise PublicError(f"the private repos cannot be compared: {exc}; repair that checkout, or name the repo in "
                           "config.json public.public_names when it is public") from exc
     note = (f"private repos compared: {done.repos}" + (f" ({done.absent} of the registry not on this machine: not "
-                                                        "compared)" if done.absent else "")) if kept else ""
+                                                        "compared)" if done.absent else "")
+            + (f" ({done.no_git} folder(s) in no git checkout: not compared)" if done.no_git else "")) if kept else ""
     return [Finding("copied", c.path, c.line, c.what, c.commit) for c in done.copies], note
 
 
@@ -808,13 +810,18 @@ def private_text(data: dict, cfg: config.Config) -> None:
                          "and notes file(s) compared")
 
 
+def _misused(history: bool, engine: bool, text: bool, pr_body: str | None) -> str:
+    """Why these options do not go together, '' when they do."""
+    if pr_body is not None and (engine or not history):
+        return "--pr-body goes with --history (the PR of the commits to push)"
+    return "--private-text reads a public repo's own files, not the engine side (--engine)" if text and engine else ""
+
+
 def main(repo: Path, *, history: bool = False, remote: str = "", engine: bool = False, as_json: bool = False,
          text: bool = False, pr_body: str | None = None) -> int:
-    if pr_body is not None and (engine or not history):
-        print("brain check --public: --pr-body goes with --history (the PR of the commits to push)")
-        return 2
-    if text and engine:
-        print("brain check --public: --private-text reads a public repo's own files, not the engine side (--engine)")
+    wrong = _misused(history, engine, text, pr_body)
+    if wrong:
+        print(f"brain check --public: {wrong}")
         return 2
     try:
         data = check(repo, history=history, remote=remote, engine=engine, pr_body=pr_body)

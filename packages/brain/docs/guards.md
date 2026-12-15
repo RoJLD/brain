@@ -1340,15 +1340,17 @@ add, their messages, and the PR's title and body (the branch's open PR, or `--pr
 
 - **Compared with** the repos of the registry's projects that are on this machine (an entry brain skips, read only or
   with a typo, included), but the public repo itself, the repos whose `origin` is in `public.repos`, those named in
-  `public.public_names`, and those of the project the public repo belongs to (the planning repo of an engine
+  `public.public_names`, and those of the project the public repo belongs to, the first that holds it (the planning repo of an engine
   describes it in the same words; its rules and notes are the advice's above). The check's note counts them, and those
   not on this machine, which are not compared.
 - **A passage** is 8 words or more of a commit subject (every branch; git's « Merge ... » and « Revert ... » left
-  out), or 12 or more of a tracked document (Markdown, text), a closed fenced code block left out. Case, punctuation and
+  out), or 12 or more of a tracked document (Markdown, text), a closed fenced code block and the licence files left out. A window of fewer
+  than 5 distinct words (a run of numbers) counts for nothing. Case, punctuation and
   line breaks hide nothing. Their code is not compared, nor a subject shorter than 8 words.
 - **Not read**: a file of `public.allow`, a line marked `public-check:allow`, a frozen store fixture, and a passage the
   remote's default branch holds already (a template or a licence the private repo took from the public one).
 - **Nothing is written**: no index, hash or text; a finding names the place and the private repo, never the passage.
+- **A merge commit** is read for what its resolution wrote, its other lines being its parents'.
 - **It fails closed**: a private repo git cannot read stops the check (exit 2), never a shorter list.
 
 The sizes were measured on the engine's 2,547 commits, as if each had been checked when it was pushed. Subjects at 8

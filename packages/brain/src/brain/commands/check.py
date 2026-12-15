@@ -145,6 +145,18 @@ def _pr_text(spec: str | None) -> str | None:
     return raw.decode("utf-8-sig", "replace")
 
 
+def _public(args) -> int:
+    """brain check --public, in the checkout --repo names, else the root's."""
+    try:
+        body = _pr_text(args.pr_body)
+    except OSError as exc:
+        print(f"brain check --public: --pr-body {args.pr_body}: {exc}")
+        return 2
+    return public.main(Path(args.repo).resolve() if args.repo else root_of(args) or Path.cwd(), history=args.history,
+                       remote=args.remote or "", engine=args.engine, as_json=args.json, text=args.private_text,
+                       pr_body=body)
+
+
 def early(args) -> int | None:
     if args.since and not (args.history and not args.public):
         print("brain check: --since goes with --history alone (the audit of main's history)")
@@ -161,15 +173,7 @@ def early(args) -> int | None:
         print("\n".join(lines))
         return code
     if args.public:  # a public repo has no graph store: before find_root
-        root = root_of(args)
-        try:
-            body = _pr_text(args.pr_body)
-        except OSError as exc:
-            print(f"brain check --public: --pr-body {args.pr_body}: {exc}")
-            return 2
-        return public.main(Path(args.repo).resolve() if args.repo else root or Path.cwd(), history=args.history,
-                           remote=args.remote or "", engine=args.engine, as_json=args.json,
-                           text=args.private_text, pr_body=body)
+        return _public(args)
     if args.pr_body:
         print("brain check: --pr-body goes with --public --history")
         return 2

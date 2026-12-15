@@ -203,6 +203,45 @@ def test_a_span_or_an_open_fence_hides_no_prose_and_a_large_document_is_read(ada
     assert sorted(findings(ada)) == [("copied", f"docs/{w}.md", 1) for w in ("east", "south", "west")]
 
 
+def test_what_a_merge_s_resolution_writes_is_read(ada, make_repo):
+    make_repo.commit(ada.engine, {"docs/m.md": "One.\n"})
+    run_git(ada.engine, "switch", "-q", "-c", "side", "HEAD~1")
+    make_repo.commit(ada.engine, {"docs/m.md": "Two.\n"})
+    with pytest.raises(subprocess.CalledProcessError):
+        run_git(ada.engine, "merge", "-q", "feat/pour")
+    make_repo.commit(ada.engine, {"docs/m.md": f"One and two.\n{SENTENCE}\nby Ada\n"}, msg="merged")
+    assert sorted(findings(ada)) == [("copied", "docs/m.md", 2), ("denied", "docs/m.md", 3)]
+    make_repo.commit(ada.engine, {"docs/m.md": "One.\n"})   # taken out of the tree: still in the history
+    assert {f[0] for f in findings(ada)} == {"copied", "denied"}
+
+
+def test_another_project_that_lists_the_engine_is_compared_and_the_planning_repo_is_not(ada, make_repo):
+    run_git(ada.brain, "init", "-q")
+    (ada.brain / "sub").mkdir()
+    (ada.brain / "plan.md").write_text(SENTENCE.replace("north", "south") + "\n", encoding="utf-8")
+    run_git(ada.brain, "add", "plan.md")
+    run_git(ada.brain, "commit", "-q", "-m", "plan")
+    f = ada.brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace(
+        "{root: ../orchard}", "{root: ../orchard, repos: [., ../engine]}") + "beds: {root: ./sub}\n"
+        "typo: {root: ., access: raed}\n", encoding="utf-8")
+    make_repo.commit(ada.engine, {"docs/new.md": SUBJECT + "\n",
+                                  "docs/plan.md": " ".join(SENTENCE.replace("north", "south").split()[:12]) + "\n"})
+    assert findings(ada) == [("copied", "docs/new.md", 1)]
+
+
+def test_a_run_of_numbers_and_a_licence_say_nothing(ada, make_repo, capsys):
+    (ada.orchard / "n.md").write_text(" ".join(map(str, range(30))) + "\n", encoding="utf-8")
+    (ada.orchard / "LICENSE.md").write_text(SENTENCE.replace("north", "west") + "\n", encoding="utf-8")
+    run_git(ada.orchard, "add", "-A")
+    (ada.brain.parent / "attic").mkdir()
+    make_repo.commit(ada.engine, {"a.py": f"X = {list(range(30))}\n",
+                                  "LICENSE": " ".join(SENTENCE.replace("north", "west").split()[:12]) + "\n"})
+    assert findings(ada) == []
+    assert cli.main(["check", "--public", "--repo", str(ada.engine), "--history"]) == 0
+    assert "private repos compared: 1 (1 folder(s) in no git checkout: not compared)" in capsys.readouterr().out
+
+
 def test_a_frozen_store_fixture_is_not_compared(ada, make_repo):
     make_repo.commit(ada.engine, {"packages/brain/tests/fixtures/stores/v0.1.0/notes.md": SENTENCE + "\n"})
     assert findings(ada) == []
@@ -305,11 +344,24 @@ def test_schedules_that_cannot_be_read_stop_the_check(ada, capsys):
     f = ada.brain / "projects.yaml"
     f.write_text(f.read_text(encoding="utf-8").replace("{root: ../orchard}",
                                                        "{root: ../orchard, schedules: jobs.yaml}"), encoding="utf-8")
+    assert not any(t == "heron-07" for _, t in denylist.declared(config.load()))   # a file an old branch lacks: no stop
+    (ada.orchard / "jobs.yaml").write_text("pick: [\n", encoding="utf-8")
     assert cli.main(["check", "--public", "--repo", str(ada.engine), "--history"]) == 2
     assert "the projects' schedules cannot be read" in capsys.readouterr().out
     (ada.orchard / "jobs.yaml").write_text("pick: {command: check, at: '07:00', machines: [heron-07]}\n",
                                            encoding="utf-8")
     assert ("hosts", "heron-07") in denylist.declared(config.load())
+
+
+def test_memory_branches_git_cannot_read_stop_the_check_and_are_read_once_repaired(ada):
+    run_git(ada.brain, "init", "-q")
+    head = (ada.brain / ".git" / "HEAD").read_text(encoding="utf-8")
+    (ada.brain / ".git" / "HEAD").write_text("broken\n", encoding="utf-8")
+    denylist._MEMORY.clear()
+    with pytest.raises(denylist.DeriveError, match="memory branches"):
+        denylist.declared(config.load())
+    (ada.brain / ".git" / "HEAD").write_text(head, encoding="utf-8")
+    denylist.declared(config.load())
 
 
 def test_a_generic_host_name_is_no_private_one(ada, monkeypatch):

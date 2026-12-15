@@ -963,6 +963,21 @@ def files(store: Path) -> tuple[Path, Path]:
     return store / "nodes" / GENERATED, store / "edges" / GENERATED
 
 
+def inputs(root: Path, store: Path) -> dict[str, str]:
+    """{path: sha256} of what the links graph of ``store`` reads and a sync may write after it: the docs in
+    ``root``'s working tree (inventory.is_doc and the specs, tracked or not ignored; none when git cannot list them)
+    and the store's other nodes and edges (an item, a Setting, a DDR). It also reads the files the render writes,
+    which brain sync never writes after it."""
+    from . import views
+    try:
+        listed = inventory.git(root, "-c", "core.quotePath=false", "ls-files", "-co", "--exclude-standard", "-z")
+    except inventory.AuditError:
+        listed = ""
+    docs = [root / p for p in listed.split("\0") if p and (inventory.is_doc(p) or is_spec(p))]
+    held = [store / "edges.yaml", *(store / "nodes").glob("*.yaml"), *(store / "edges").glob("*.yaml")]
+    return {f.as_posix(): views._digest(f) for f in sorted({*docs, *held} - set(files(store)))}
+
+
 def write(root: Path, store: Path, repo: str, cfg=None, cfgs: list | None = None) -> Links:
     """Write the generated files; the derivation written (its ``missing`` repos, their ``kept`` links, the repos whose
     main is behind origin's, ``behind``)."""

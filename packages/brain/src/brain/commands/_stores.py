@@ -417,11 +417,11 @@ def _links_text(store: Path) -> tuple[str, ...]:
 
 def _graph_views(args, root: Path, store: Path, read: dict[str, str] | None = None) -> int:
     """The graphs derived after the graph sync: the records', the projects' and the settings', then the links graph,
-    which reads their nodes (``read`` takes what it read: :func:`_links_inputs`), then the premises. 1 when one of
+    which reads their nodes (``read`` takes what it read: :func:`brain.links.inputs`), then the premises. 1 when one of
     them cannot be written (said; the links graph is written all the same)."""
     failed = _registry_graphs(args, root, store)
     if read is not None and links.applies(store):
-        read.update(_links_inputs(root, store))
+        read.update(links.inputs(root, store))
     if _write_links(args, root, store) or failed:
         return 1
     _evaluate_premises(args, root, store)   # a status it moves, a DDR it files: one more pass of the links graph
@@ -519,29 +519,12 @@ def _derived_views(args, project: projects.Project, root: Path, store: Path) -> 
     return 0
 
 
-def _links_inputs(root: Path, store: Path) -> dict[str, str]:
-    """{path: sha256} of what the links graph of ``store`` reads and a sync may write after it: the docs in
-    ``root``'s working tree (inventory.is_doc and the specs, tracked or not ignored; none when git cannot list them)
-    and the store's other nodes and edges (an item, a Setting, a DDR). It also reads the files the render writes,
-    which are never written after it (:func:`_sync_views`)."""
-    from .. import inventory
-    try:
-        out = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-co",
-                              "--exclude-standard", "-z"], capture_output=True, timeout=60).stdout
-    except (OSError, subprocess.SubprocessError):
-        out = b""
-    docs = [root / p for p in out.decode("utf-8", "replace").split("\0")
-            if p and (inventory.is_doc(p) or links.is_spec(p))]
-    held = [store / "edges.yaml", *(store / "nodes").glob("*.yaml"), *(store / "edges").glob("*.yaml")]
-    return {f.as_posix(): views._digest(f) for f in sorted({*docs, *held} - set(links.files(store)))}
-
-
 def _to_fixed_point(args, project: projects.Project, root: Path, store: Path, read: dict[str, str]) -> int | None:
     """The derived views written again while the links graph moves (wi-brain-views-pr-refuses-stale-main): the links
     graph is derived from the docs, and the same pass then rewrites docs it reads (docs/reference/, the README), so
     one pass may leave it citing a heading those pages no longer hold, and brain check (the one writer's own) would
     call stale a file the writer wrote; the premises' step moves nodes it reads as well. ``read``: the digests of what
-    the last links graph read (:func:`_links_inputs`). A pass that changed none of it is a fixed point, and the links
+    the last links graph read (:func:`brain.links.inputs`). A pass that changed none of it is a fixed point, and the links
     graph is not derived again; otherwise each further pass writes it again first, and the first that leaves it as
     it stood ends the loop, PASSES passes in all at most, their count said. None when the views stand (written, or a
     fixed point the cap kept from being reached: said, brain check names what moves), else the code to return: 1 when
@@ -549,7 +532,7 @@ def _to_fixed_point(args, project: projects.Project, root: Path, store: Path, re
     if not links.applies(store):
         return None
     for n in range(2, PASSES + 1):
-        now = _links_inputs(root, store)
+        now = links.inputs(root, store)
         if now == read:   # nothing it reads changed since: the links graph stands, no second derivation
             print(f"derived views: a fixed point in {n - 1} pass(es)")
             return None
@@ -566,7 +549,7 @@ def _to_fixed_point(args, project: projects.Project, root: Path, store: Path, re
         if _derived_views(args, project, root, store):
             return 1
         _write_docs_view(project, root, store)
-    if _links_inputs(root, store) == read:   # the last pass changed nothing the links graph reads
+    if links.inputs(root, store) == read:   # the last pass changed nothing the links graph reads
         print(f"derived views: a fixed point in {PASSES} pass(es)")
         return None
     try:
@@ -978,18 +961,13 @@ def say_absent(root: Path | None) -> None:
         print(line)
 
 
+@links.held()
 def _each_store(args, root: Path, *, sync: bool, check: bool, written_on_main: bool = False,
                 scope: list[projects.Project] | None = None) -> int:
     """sync and/or check each store of each project in scope (refresh, sync --all, check --all, and sync or check at a
     root several projects share); a main checkout on main or master is not written unless --on-main (or
     ``written_on_main``: a plain sync writes there, as for one project); --all with check ends with check_registry.
     The project's other repos are read at one commit for the whole run (brain.links.held)."""
-    with links.held():
-        return _each_store_held(args, root, sync=sync, check=check, written_on_main=written_on_main, scope=scope)
-
-
-def _each_store_held(args, root: Path, *, sync: bool, check: bool, written_on_main: bool,
-                     scope: list[projects.Project] | None) -> int:
     failed = []
     scope = scope if scope is not None else _scope(args, root, root_shared=True)
     say_absent(root)

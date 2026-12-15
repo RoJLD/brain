@@ -160,12 +160,16 @@ def _member_machines(data) -> list[str]:
 
 def _schedule_machines(cfg: config.Config) -> list[str]:
     """The ``machines`` of the scheduled commands of the registry's projects that are here (``schedules:`` inline or a
-    file); DeriveError when one cannot be read."""
+    file); DeriveError when one cannot be read. A file that is not in the project's checkout (an older branch)
+    names no machine here: the schedules' own check says it is missing."""
     from . import projects, schedule
     out: list[str] = []
     try:
         for p in projects.guarded(cfg.root):
-            for conf in schedule._entries(p).values() if p.root.is_dir() else []:
+            named = getattr(p, "schedules", None)
+            if not p.root.is_dir() or (isinstance(named, str) and not (p.root / named).is_file()):
+                continue
+            for conf in schedule._entries(p).values():
                 out += _machines_of(_dict(conf).get("machines"))
     except Exception as exc:   # noqa: BLE001 - any failure to read a registry is a reason to refuse, said as one
         raise DeriveError(f"the projects' schedules cannot be read ({type(exc).__name__}: {exc})") from exc
@@ -180,11 +184,14 @@ def _memory_machines(root: Path) -> list[str]:
     where = str(root)
     if where not in _MEMORY:
         try:
-            refs = subprocess.run(["git", "-C", where, "for-each-ref", "--format=%(refname)", "refs/heads/memory",
-                                   "refs/remotes"], capture_output=True, text=True, timeout=10, encoding="utf-8",
-                                  errors="replace", stdin=subprocess.DEVNULL).stdout
+            r = subprocess.run(["git", "-C", where, "for-each-ref", "--format=%(refname)", "refs/heads/memory",
+                                "refs/remotes"], capture_output=True, text=True, timeout=10, encoding="utf-8",
+                               errors="replace", stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as exc:
             raise DeriveError(f"the memory branches cannot be read ({type(exc).__name__})") from exc
+        if r.returncode and any((d / ".git").exists() for d in (root.resolve(), *root.resolve().parents)):
+            raise DeriveError(f"the memory branches cannot be read (git exit {r.returncode})")
+        refs = r.stdout
         _MEMORY[where] = list(dict.fromkeys(m.group(1) for ln in refs.splitlines() if (m := MEMORY_BRANCH.match(ln))))
     return _MEMORY[where]
 

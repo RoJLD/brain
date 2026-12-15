@@ -5,18 +5,19 @@ the registry that are on this machine, and refuses a passage of
 - :data:`SUBJECT_WORDS` words or more of one of their commit subjects (every branch; git's own « Merge ... » and
   « Revert ... » subjects left out);
 - :data:`PROSE_WORDS` words or more of one of their documents (the Markdown and text files git tracks, as they are on
-  disk; a fenced code block left out: two repos share an idiom, not a secret).
+  disk; a fenced code block and the licence files left out: two repos share an idiom, not a secret).
 
 Words are runs of letters and digits, lowercased, as brain.privatetext cuts them, so case, punctuation and line breaks
-do not hide a copy; a renamed word in the middle leaves the windows beside it. The sizes are measured on the engine's
+do not hide a copy; a window of fewer than :data:`MIN_WORDS` distinct words (a run of numbers) counts for nothing; a
+renamed word in the middle leaves the windows beside it. The sizes are measured on the engine's
 own history (docs/guards.md, « Text copied from a private repo »). Their code is not compared.
 
 **A private repo** is a repo of any entry of the registry that names a local path (brain.projects.guarded: an entry the
 walk skips, read only or with a typo, is compared too), read from the top of its checkout, but: the public repo itself;
 one whose ``origin`` is a repo of ``public.repos`` (another remote does not make it public: a private clone may have
 the public repo as its upstream); one named in ``public.public_names`` (a public third-party tool); the repos of the
-project the public repo belongs to (:func:`_own`): the planning repo of a public engine describes it in the words its
-commits and changelog use, and its rules and notes are brain.privatetext's. One not on this machine is counted, never
+project the public repo belongs to (the first that holds it): the planning repo of a public engine describes it in the
+words its commits and changelog use, and its rules and notes are brain.privatetext's. One not on this machine is counted, never
 compared.
 
 **What is public already** is no leak: a passage the remote's default branch holds, in a file or a commit message, is
@@ -43,6 +44,8 @@ SUBJECT_WORDS = 8
 PROSE_WORDS = 12
 PROSE = (".md", ".markdown", ".txt", ".rst")
 MAX_PUBLISHED = 1_000_000   # a published file over it is not read: what it holds stays a finding
+MIN_WORDS = 5   # the distinct words (a letter in each) a window holds, else it says nothing: 1 2 3 ..., 0, 0, 0
+LICENCE = re.compile(r"(?i)(?:^|/)(?:licen[cs]e|copying|notice|third[-_]party)[^/]*$")   # a standard text, public
 GIT_SUBJECT = re.compile(r"(?:Merge (?:pull request|branch|branches|remote-tracking branch|tag|commit)\b|Revert \")")
 # a fenced block, closed: a line that opens with an inline ```span``` is prose, and a fence left open hides nothing
 FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^`\n]*\n.*?^[ \t]*\1[`~]*[ \t]*$")
@@ -74,6 +77,7 @@ class Compared:
     copies: list[Copy] = field(default_factory=list)
     repos: int = 0       # the private repos compared
     absent: int = 0      # those of the registry not on this machine
+    no_git: int = 0      # the registry's folders in no git checkout
 
 
 def _git(repo: Path, *args: str, timeout: float = 120) -> bytes:
@@ -104,8 +108,22 @@ def _slug(top: Path) -> str:
     return public.repo_slug(_git(top, "remote", "get-url", name).decode("utf-8", "replace")) if name else ""
 
 
-def _registry(cfg: config.Config) -> list[tuple[str, list[tuple[str, str, Path | None, str]]]]:
-    """[(project, [(repo, folder, its checkout here or None, its slug)])] of every entry that names a local path."""
+@dataclass(frozen=True)
+class _Repo:
+    """A repo the registry names: whether its folder is here, the top of its checkout, its own remote's slug."""
+    name: str
+    folder: str
+    here: bool
+    top: Path | None
+    slug: str
+
+    def is_named(self, names: set[str]) -> bool:
+        from . import denylist
+        return bool(names & {denylist.key(self.name), denylist.key(self.folder)})
+
+
+def _registry(cfg: config.Config) -> list[list[_Repo]]:
+    """The repos of each entry of the registry that names a local path, in its order."""
     from . import projects
     out = []
     try:
@@ -118,35 +136,51 @@ def _registry(cfg: config.Config) -> list[tuple[str, list[tuple[str, str, Path |
         except (ValueError, OSError) as exc:
             raise CopyError(f"project {p.name}: {exc}") from exc
         tops = [(r, checkout(Path(r.path))) for r in repos]
-        out.append((p.name, [(r.name, r.folder or r.name, top, _slug(top) if top else "") for r, top in tops]))
+        out.append([_Repo(r.name, r.folder or r.name, Path(r.path).is_dir(), top, _slug(top) if top else "")
+                    for r, top in tops])
     return out
 
 
-def _own(repos: list[tuple[str, str, Path | None, str]], slug: str) -> bool:
-    """Whether a project with ``repos`` is the public repo's own: it holds its checkout, or, where that is not on this
-    machine, a repo of its name."""
+def _holds(repos: list[_Repo], slug: str) -> bool:
+    """Whether an entry's ``repos`` hold the public repo: its checkout, or, where that is not on this machine, a repo
+    of its name."""
     name = slug.rsplit("/", 1)[-1].lower()
-    return bool(name) and any(s.lower() == slug.lower() if top else name in (repo.lower(), folder.lower())
-                              for repo, folder, top, s in repos)
+    return bool(name) and any(r.slug.lower() == slug.lower() if r.top else name in (r.name.lower(), r.folder.lower())
+                              for r in repos)
 
 
-def private_repos(cfg: config.Config, slug: str, repo: Path) -> tuple[list[tuple[str, Path]], int]:
-    """([(name, checkout)] of the private repos here, how many of the registry's are not), for the public repo
-    ``slug`` checked in ``repo``."""
-    from . import denylist, paths, public
+def _git_dir(top: Path) -> str:
+    """The git folder the worktrees of ``top``'s repo share: one per repo."""
+    return _git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").decode("utf-8", "replace").strip()
+
+
+@dataclass
+class Private:
+    """The private repos of the registry: those here by name and checkout, how many are not on this machine, how many
+    are a folder in no git checkout."""
+    repos: list[tuple[str, Path]] = field(default_factory=list)
+    absent: int = 0
+    no_git: int = 0
+
+
+def private_repos(cfg: config.Config, slug: str, repo: Path) -> Private:
+    """The private repos a push of ``repo`` (the public ``slug``) is compared with. The public repo's own project is the
+    first of the registry that holds it: another that lists it too is compared, and the own project's repos are left
+    out under any other entry."""
+    from . import denylist, public
     declared = {denylist.key(n) for n in denylist.public_names(cfg)}
-    mine = paths.main_checkout(repo)
-    found: dict[Path, str] = {}
-    absent = 0
-    for _, repos in (entry for entry in _registry(cfg) if not _own(entry[1], slug)):
-        for name, folder, top, origin in repos:
-            if declared & {denylist.key(name), denylist.key(folder)}:
-                continue
-            if top is None:
-                absent += 1
-            elif not public.is_public(origin, cfg) and (mine is None or paths.main_checkout(top) != mine):
-                found.setdefault(top, name)
-    return [(name, path) for path, name in found.items()], absent
+    entries = _registry(cfg)
+    own = next((e for e in entries if _holds(e, slug)), [])
+    skip = {_git_dir(top) for top in {repo, *(r.top for r in own if r.top)}}
+    out, seen = Private(), set()
+    for r in (r for e in entries if e is not own for r in e if not r.is_named(declared)):
+        if r.top is None:
+            out.absent += not r.here
+            out.no_git += r.here
+        elif r.top not in seen and not public.is_public(r.slug, cfg) and _git_dir(r.top) not in skip:
+            seen.add(r.top)
+            out.repos.append((r.name, r.top))
+    return out
 
 
 def _runs(rows) -> list[list[tuple[str, int]]]:
@@ -161,6 +195,10 @@ def _runs(rows) -> list[list[tuple[str, int]]]:
     return out
 
 
+def _says(window: tuple) -> bool:
+    return len({w for w in window if any(c.isalpha() for c in w)}) >= MIN_WORDS
+
+
 class _Targets:
     """The windows of the text to publish, by size: {window: None, then the private source that holds it}."""
 
@@ -170,7 +208,7 @@ class _Targets:
         for _, run in self.runs:
             words = [w for w, _ in run]
             for size, held in self.windows.items():
-                held.update((tuple(words[i:i + size]), "") for i in range(len(words) - size + 1))
+                held.update((w, "") for i in range(len(words) - size + 1) if _says(w := tuple(words[i:i + size])))
         self.heads = {size: {w[:2] for w in held} for size, held in self.windows.items()}
 
     def hits(self, text: str, size: int):
@@ -193,7 +231,7 @@ class _Targets:
             for p, run in self.runs:
                 last = -2
                 for i in range(len(run) - size + 1):
-                    src = held[tuple(w for w, _ in run[i:i + size])]
+                    src = held.get(tuple(w for w, _ in run[i:i + size]), "")
                     if src and i != last + 1:
                         line = run[i][1]
                         out.setdefault((p.path, line, p.commit),
@@ -213,7 +251,7 @@ def _read_private(t: _Targets, name: str, repo: Path) -> None:
         if not GIT_SUBJECT.match(subject):
             _mark(t, subject, SUBJECT_WORDS, f"{SUBJECT} of {name}")
     for rel in _git(repo, "ls-files", "-z").decode("utf-8", "replace").split("\0"):
-        if not rel.lower().endswith(PROSE):
+        if not rel.lower().endswith(PROSE) or LICENCE.search(rel):
             continue
         try:
             text = (repo / rel).read_text(encoding="utf-8", errors="replace")
@@ -252,13 +290,13 @@ def compare(passages: list[Passage], cfg: config.Config, slug: str, repo: Path, 
     passages = [p for p in passages if any(text.strip() for _, text in p.rows)]
     if not passages:
         return Compared()
-    repos, absent = private_repos(cfg, slug, repo)
-    if not repos:
-        return Compared([], 0, absent)
+    private = private_repos(cfg, slug, repo)
+    if not private.repos:
+        return Compared([], 0, private.absent, private.no_git)
     t = _Targets(passages)
-    for name, path in repos:
+    for name, path in private.repos:
         _read_private(t, name, path)
     ref = published_ref(repo, remote) if t.found() else ""
     if ref:
         _drop_published(t, repo, ref)
-    return Compared(t.copies(), len(repos), absent)
+    return Compared(t.copies(), len(private.repos), private.absent, private.no_git)
