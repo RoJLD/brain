@@ -26,7 +26,7 @@ from pathlib import Path
 KINDS = ("ddr", "sr", "ar")
 SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
                      "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
-                     "workspace", "sample", "brain-api", "msg", "ack", "loops")  # ack: a line of the acks ledger (brain.acks)
+                     "workspace", "sample", "sample-hour", "brain-api", "msg", "ack", "loops")  # ack: a line of the acks ledger (brain.acks)
 # loops: a brain's loops.yaml (brain.loops);
 # msg: a brain.msg/v1 line (brain.msg); event: the execution-time ledger and the ops error events (brain.timing);
 # config: a personal brain's config.json (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
@@ -41,7 +41,8 @@ SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules
 # program reading the owner's queue; focus: a line of the owner's focus ledger (brain.focus, brain focus record);
 # workspace: what a session of a project gets with its provenance, brain workspace explain --json and its cache
 # (brain.workspace), read by the SessionStart hook; sample: a line of brain sample (brain.sample), the machine's
-# counters and one process snapshot; brain-api: an answer of brain serve's read API (brain.readapi), its envelope or
+# counters and one process snapshot; sample-hour: an hour of them, once their day is over 30 days old
+# (brain.sampletick); brain-api: an answer of brain serve's read API (brain.readapi), its envelope or
 # its error, versioned by its id (v: brain-api/v1, an enum so that known_v reads 1)
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
 

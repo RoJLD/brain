@@ -2542,8 +2542,33 @@ ppid, name, CPU %, MiB; names only, never a command line). On Windows the snapsh
 (`NtQuerySystemInformation`, ~0.02 s for 650 processes, where asking each process its CPU times took seconds);
 elsewhere psutil. A measure that cannot be read is left out, never 0. The peaks say when the CPU, the busiest core,
 the memory, the disk and the network peaked and which processes were on top of the CPU peak, then the sampler's own
-cost (~0.1 s a sample). `--every` is 1 s at least; Ctrl+C stops it and still prints the peaks (exit 130). The
-scheduled sampler (wi-brain-sample-tick) will run the same unit every minute into a machine ledger.
+cost (~0.1 s a sample). `--every` is 1 s at least; Ctrl+C stops it and still prints the peaks (exit 130).
+
+**The machine's history** (`brain sample --tick`, `brain.sampletick`): one sample a minute, taken by a scheduled task,
+nothing resident. Declared in `projects.yaml`, it is planned and then applied by the machine's owner (a session only
+prints the plan):
+
+```yaml
+brain:
+  schedules:
+    machine-sampler: {command: sample --tick, every: 1m, timeout: 5m}
+```
+
+```bash
+brain schedule install            # the plan; --apply, from the owner's own terminal, creates the task
+brain schedule list               # ... then « machine sampler: ... », its last tick, SILENT when the ticks stopped
+brain sample --read ~/.brain/ledger/machine-2026-12-15.jsonl   # a day's peaks
+```
+
+Each tick appends a line to `<BRAIN_HOME>/ledger/machine-<yyyy-mm-dd>.jsonl`. Its rates cover the whole minute since the
+tick before, whose counters are kept in `<BRAIN_HOME>/cache/sample-tick.json`; after a reboot, a sleep or a gap of more
+than 15 minutes one line has no rate. Instead of process rows it counts every process once under its **owner**: an agent's
+session, a pytest run, an MCP server, a brain command by its name, Docker, the programs on top by image name, and the rest
+summed. No command line is written. The day's first tick adds the Brain's sizes (each project's graph, records and
+worktrees, the ledger, the engine's venvs) and turns the days older than 30 into hourly aggregates
+(`machine-hours-<yyyy-mm>.jsonl`: p50, p95, max, the top owners), kept for good. A tick costs about half a second, under
+1 % of a core; a busy day takes about 3 MB. `brain alerts` warns (`sampler:silent`) when an installed sampler has not
+ticked for 15 minutes of awake time.
 
 ### Projects the brain only reads, projects that share a root
 
@@ -3241,7 +3266,7 @@ version, its duration from the engine's import or the hook's first line, its exi
 0.7.1: on Windows an append to a file of 5 MB or more cost every hook ~0.3 s, seconds under load); every error a hook
 or a command catches becomes an error event in `error-<yyyy-mm>.jsonl` (its exception class and the engine's
 `module:function`, never its message, whose text stays in `ledger/errors.log`). The last three months are kept.
-`brain perf --engine` lists the slowest commands and hooks, the regressions from one engine version to the next, the
+`brain perf --engine` tells load from code (docs/performance.md, « Load or code ») and lists the slowest commands and hooks, the regressions from one engine version to the next, the
 hooks' blocking time per week and the errors caught; `brain alerts` raises a hook or a command that caught the same
 exception 3 times in 24 hours, and a hook Claude Code killed at its timeout in 24 hours (`hook-timeout:<script>`,
 from the transcripts' `hook_cancelled` entries: a killed hook writes no event; error for a guard and inject-rules,

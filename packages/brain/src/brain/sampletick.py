@@ -252,7 +252,7 @@ def sizes(budget: float = SIZES_BUDGET_S) -> list[dict]:
         roots = [r for r in roots if r not in seen and r.is_dir()]
         seen.update(roots)
         if roots:
-            got = [probe._size(r, max(end - time.monotonic(), 0.0)) for r in roots]
+            got = [probe._size(r, end - time.monotonic()) for r in roots]
             out.append({"name": name, **({"project": project} if project else {}),
                         "bytes": sum(n for n, _ in got), "complete": all(done for _, done in got)})
 

@@ -1,0 +1,1 @@
+| machine hour line | `<BRAIN_HOME>/ledger/machine-hours-<yyyy-mm>.jsonl`, one line per host and hour of the days past 30 (`brain.sampletick`), kept for good | `v` per line (`sample-hour.schema.json`), `kind: hour` | kept out of the reading, never an error; a missing key is unknown, never 0 | the line is skipped |

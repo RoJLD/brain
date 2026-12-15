@@ -11,6 +11,7 @@ held by budgets, measured by a bench in the repo and guarded by a test of the im
 | The guard hook (`hooks/guard.sh`, PreToolUse) | under 100 ms p95 per tool call | `guard-prefilter`, `guard-shell`, `guard-edit` |
 | A read command (`brain item show`, `brain items`, `brain next`, `brain queue`) | under 300 ms p95 | `item-show`, `items`, `next`, `queue` |
 | `brain --version`, the command line's start | under 300 ms p95 | `version` |
+| A tick of the machine's sampler (`brain sample --tick`, every minute) | under 1,200 ms p95: 2 % of a core | `sample-tick` |
 
 The order of the work, from the item: lazy imports first, then a graph index (a parse cache, then an index or the
 resident `brain serve`), and a compiled rewrite only for what still breaks its budget (the guard hook:
@@ -37,6 +38,24 @@ not built yet); the bench is the reproducible measure until then.
 
 To compare two versions: a worktree and a venv of each (`pip install -e .` then `pip install --no-deps -e
 packages/brain`), then the bench with each venv's Python on the same `--root`.
+
+## Load or code: `brain perf --engine`
+
+A command that got slower did so because the engine changed or because the machine was busy. The engine's exec ledger
+tells them apart without a sampler (`brain.perf.load_split`, `wi-brain-perf-load-split`), for the commands whose median is
+1 s or more, the ones that took the most time first:
+
+- **load**: a run's concurrency is the number of other brain runs of 1 s or more alive when it started. The table gives
+  the median with 0-1 other (« quiet »), 2-3, 4-7 and 8 or more. The factor compares the loaded runs with the quiet median
+  of **their own version**: a slower version that ran on busy days is not taken for load;
+- **code**: the quiet median of each engine version, and the factor from the first to the last;
+- the **verdict**: `code`, `load`, `code and load`, `steady`, or `unknown` when a side has fewer than 5 runs. A side grew
+  when its factor is 1.5 or more and it added 1 s.
+
+`--task TEXT` judges the commands that hold the text, every run still counting as load; `--json` has it under `load_split`.
+The commands that stay up waiting (`brain serve`, `brain mcp serve`, `brain tui`, `brain sample`, `brain gate`, `brain
+ship`) are neither judged nor load. Only brain runs are seen: what else kept the machine busy is in its history (`brain
+sample --tick`).
 
 ## What is lazy
 

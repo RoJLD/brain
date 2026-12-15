@@ -342,7 +342,10 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("personas", "format", "personas.yaml"),
         _schema_contract("focus", "format", "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"),
         _schema_contract("ack", "format", "<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl (brain.acks)"),
-        _schema_contract("sample", "format", "brain sample's lines (--out FILE)"),
+        _schema_contract("sample", "format", "brain sample's lines (--out FILE) and the machine's history, "
+                         "<BRAIN_HOME>/ledger/machine-<yyyy-mm-dd>.jsonl (brain.sampletick)"),
+        _schema_contract("sample-hour", "format", "<BRAIN_HOME>/ledger/machine-hours-<yyyy-mm>.jsonl "
+                         "(brain.sampletick)"),
         _schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
                          "machines/<machine> (brain.msg/v1)"),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
