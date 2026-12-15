@@ -18,8 +18,11 @@ HEAD while a merge is not committed yet) and their merge base, against the resul
   base and is not in ours).
 
 The files are the registered project's stores (``nodes/*.yaml`` and ``edges/*.yaml``, the generated ones left out),
-its journals and decision logs and every ``CHANGELOG*.md``, in the base or in the result (a whole file the resolution
-dropped counts); ``--path`` adds others. Exit 1 when the branch is behind or lost something, 2 on a git error.
+its journals and decision logs (with their fragments' folder: ``notes/journal/`` beside ``notes/journal.md``) and every
+``CHANGELOG*.md``, in the base or in the result (a whole file the resolution dropped counts); ``--path`` adds others.
+A node or an edge line moved to another file of its store (a store split into one file per node) is followed there:
+not lost, main's changes to the node compared where it went (wi-brain-merge-stale-main-3). Exit 1 when the branch is
+behind or lost something, 2 on a git error.
 
 **At the push** (wi-brain-merge-stale-main-2: the lesson regressed after brain merge-check shipped, since nothing ran
 it): the guard ``merges:stale`` runs :func:`stale` on each branch a ``git push`` sends that carries a merge of the
@@ -72,6 +75,11 @@ def watched(repo: Path, project: projects.Project | None, extra: list[str] | Non
             out.update(_store_files(tracked, s))
     logs = [_rel(repo, p) for p in [*(project.journals if project else []), *(project.decision_logs if project else [])]]
     out.update({r: "append" for r in logs if r in tracked})
+    # a log kept as fragments (research_graph.fragments: notes/journal/ beside notes/journal.md, one file an entry):
+    # each fragment only grows too, and one the resolution dropped is a whole entry lost (wi-brain-merge-stale-main-3)
+    folders = tuple(f"{r.rsplit('.', 1)[0]}/" for r in logs if r and "." in r.rsplit("/", 1)[-1])
+    if folders:
+        out.update({t: "append" for t in tracked if t.endswith(".md") and t.startswith(folders)})
     out.update({t: "append" for t in tracked if re.fullmatch(r"(?:.*/)?CHANGELOG[^/]*\.md", t)})
     out.update({p.replace("\\", "/"): "append" for p in extra or []})
     return out
@@ -314,6 +322,7 @@ def check(repo: Path, project: projects.Project | None = None, base: str = "", f
     if behind or not files or not s["mb"]:
         return out
     by_main = _changed(repo, s["mb"], base_sha)   # one call: only the files main changed are read
+    away: list[tuple[str, list[str], str, set[str]]] = []   # node files whose ids the result lacks there
     for path, kind in sorted(files.items()):
         if path not in by_main:
             continue
@@ -324,10 +333,176 @@ def check(repo: Path, project: projects.Project | None = None, base: str = "", f
         if kind == "append":
             out["lost"] += [{"path": path, "line": n, "text": t} for n, t in lost_lines(*texts, result)]
             continue
-        lost, gone = _node_losses(path, texts, _show(repo, s["ours"], path), result)
+        ours = _show(repo, s["ours"], path)
+        lost, gone = _node_losses(path, texts, ours, result)
         out["lost"] += lost
         out["lost_ids"] += gone
+        missing = _ids(texts[0]) - _ids(result)
+        if missing:
+            away.append((path, texts, ours, missing))
+    sides_ = _Sides(repo, {"result": "" if worktree else head, "ours": s["ours"], "mb": s["mb"]})
+    _follow_moved_nodes(out, away, sides_)
+    _follow_moved_lines(out, files, sides_)
     return out
+
+
+# --- a node or an edge moved to another file of its store (wi-brain-merge-stale-main-3) ----------------------------
+# A store split into one file per node (nodes/work.yaml -> nodes/<id>.yaml, edges/<id>.yaml) moves every node and edge
+# line: read file by file, a node the branch moved read as lost when main changed its old file, and a field main
+# changed on a node the branch moved was never compared (the branch « removed » it from that file on purpose), so the
+# resolution could drop main's change unseen. Each id a node file's result lacks is looked for in the store's other
+# node files, each lost edge line in its other edge files: a side's files read once (one git ls-tree and one git
+# cat-file --batch), only when something is missing.
+
+def _ids(text: str) -> set[str]:
+    blocks = _blocks(text)
+    return set(blocks) if blocks is not None else set(_nodes(text))
+
+
+def _store_of(path: str) -> str:
+    """The store folder of a store's node or edge file (``notes/graph/nodes/x.yaml`` -> ``notes/graph``), else ''."""
+    for part in ("/nodes/", "/edges/"):
+        if part in f"/{path}":
+            return f"/{path}".rsplit(part, 1)[0].lstrip("/")
+    return path.rsplit("/", 1)[0] if path.endswith("/edges.yaml") else ""
+
+
+def _curated(path: str) -> bool:
+    return path.endswith(".yaml") and not path.rsplit("/", 1)[-1].startswith(GENERATED)
+
+
+def _read_many(repo: Path, rev: str, where: tuple[str, ...]) -> dict[str, str]:
+    """path -> text of each curated YAML file under ``where`` (folders or files) on ``rev``, the working tree when
+    ''; one git ls-tree and one git cat-file --batch for a rev."""
+    if not rev:
+        out = {}
+        for w in where:
+            root = repo / w
+            for f in sorted(root.rglob("*.yaml")) if root.is_dir() else [root] if root.is_file() else []:
+                rel = f.relative_to(repo).as_posix()
+                if _curated(rel):
+                    out[rel] = f.read_text(encoding="utf-8", errors="replace")
+        return out
+    blobs = {}   # path -> its blob id: cat-file reads a blob id at once, a rev:path walks the tree each time (slow)
+    for row in git(repo, "ls-tree", "-r", "-z", rev, "--", *where).split("\0"):
+        meta, _, name = row.partition("\t")
+        if _curated(name) and len(meta.split()) == 3 and meta.split()[1] == "blob":
+            blobs[name] = meta.split()[2]
+    names = sorted(blobs)
+    if not names:
+        return {}
+    from .inventory import _run_git
+    code, raw, err = _run_git(repo, ["cat-file", "--batch"], "".join(f"{blobs[n]}\n" for n in names).encode("utf-8"))
+    if code:
+        raise AuditError(f"git cat-file --batch in {repo} failed: {err.decode('utf-8', 'replace').strip()[-300:]}")
+    out, pos = {}, 0
+    for name in names:
+        end = raw.index(b"\n", pos)
+        head = raw[pos:end].split()
+        pos = end + 1
+        if len(head) != 3 or not head[2].isdigit():   # missing
+            continue
+        size = int(head[2])
+        out[name] = raw[pos:pos + size].decode("utf-8", "replace")
+        pos += size + 1
+    return out
+
+
+class _Sides:
+    """The store's files of each side (the result, ours, the merge base), read once a side and a store."""
+
+    def __init__(self, repo: Path, revs: dict[str, str]):
+        self.repo, self.revs = repo, revs
+        self._texts: dict[tuple, dict[str, str]] = {}
+        self._files: dict[str, dict[str, str]] = {}   # side -> path -> text, of every folder read
+        self._where: dict[tuple, dict[str, list[str]]] = {}
+        self._blocks: dict[tuple, dict[str, str] | None] = {}
+
+    def texts(self, side: str, where: tuple[str, ...]) -> dict[str, str]:
+        key = (side, where)
+        if key not in self._texts:
+            self._texts[key] = _read_many(self.repo, self.revs[side], where)
+            self._files.setdefault(side, {}).update(self._texts[key])
+        return self._texts[key]
+
+    def locate(self, side: str, store: str, ids: set[str], skip: str = "") -> dict[str, str]:
+        """id -> the node file of ``store`` on ``side`` that holds it, other than ``skip``."""
+        if not ids:
+            return {}
+        key = (side, store)
+        if key not in self._where:
+            where: dict[str, list[str]] = {}
+            for path, text in self.texts(side, (f"{store}/nodes",)).items():
+                for nid in _ids(text):
+                    where.setdefault(nid, []).append(path)
+            self._where[key] = where
+        found = {nid: next((p for p in self._where[key].get(nid, []) if p != skip), "") for nid in sorted(ids)}
+        return {nid: path for nid, path in found.items() if path}
+
+    def item(self, side: str, path: str, nid: str) -> str | None:
+        """The text of the node's item in a located file (None when the file is not read item by item)."""
+        if not path:
+            return None
+        if (side, path) not in self._blocks:
+            self._blocks[(side, path)] = _blocks(self._files[side][path])
+        blocks = self._blocks[(side, path)]
+        return blocks.get(nid) if blocks is not None else None
+
+    def fields(self, side: str, path: str, nid: str) -> dict:
+        return _fields(self._files[side][path], [nid])[nid] if path else {}
+
+
+def _follow_moved_nodes(out: dict, away: list, sides_: _Sides) -> None:
+    """Each id a node file's result lacks, found in another node file of its store in the result: not lost (its
+    lost id dropped), and main's changes to its fields compared with that node; not found anywhere in the result but
+    still in the branch (moved there, not removed): a lost id. A node whose item main did not change, or that the
+    result keeps as main has it (the same text), is not parsed (as _lost_by_items)."""
+    for path, texts, ours, missing in away:
+        store = _store_of(path)
+        res = sides_.locate("result", store, missing, skip=path)
+        listed = {x["id"] for x in out["lost_ids"] if x["path"] == path}
+        out["lost_ids"] = [x for x in out["lost_ids"] if x["path"] != path or x["id"] not in res]
+        if res:
+            in_mb, in_ours = _ids(texts[1]), _ids(ours)
+            mb_far = sides_.locate("mb", store, set(res) - in_mb, skip=path)
+            ours_far = sides_.locate("ours", store, set(res) - in_ours, skip=path)
+            base_b, mb_b = _blocks(texts[0]) or {}, _blocks(texts[1]) or {}
+            for nid, where in sorted(res.items()):
+                main = base_b.get(nid)
+                before = mb_b.get(nid) if nid in in_mb else sides_.item("mb", mb_far.get(nid, ""), nid)
+                if main is not None and main in (before, sides_.item("result", where, nid)):
+                    continue   # main did not change it, or the result keeps it as main has it
+                old = _fields(texts[1], [nid])[nid] if nid in in_mb else sides_.fields("mb", mb_far.get(nid, ""), nid)
+                mine = _fields(ours, [nid])[nid] if nid in in_ours else sides_.fields("ours", ours_far.get(nid, ""),
+                                                                                       nid)
+                kept = sides_.fields("result", where, nid)
+                out["lost"] += [{"path": path, "line": 0, "text": f"{nid} {k}: {v} (moved to {where})",
+                                 "both": mine.get(k) != old.get(k)}
+                                for k, v in _fields(texts[0], [nid])[nid].items()
+                                if old.get(k) != v and kept.get(k) != v]
+        quiet = missing - set(res) - listed   # passed as removed by the branch: still in the branch elsewhere?
+        out["lost_ids"] += [{"path": path, "id": nid}
+                            for nid in sorted(sides_.locate("ours", store, quiet, skip=path))]
+
+
+def _follow_moved_lines(out: dict, files: dict[str, str], sides_: _Sides) -> None:
+    """A lost line of a store's edge file that the result holds in another edge file of that store: moved, not
+    lost."""
+    by_store: dict[str, list[dict]] = {}
+    for x in out["lost"]:
+        if x["line"] and x["text"].strip() and files.get(x["path"]) == "append" and _store_of(x["path"]):
+            by_store.setdefault(_store_of(x["path"]), []).append(x)
+    moved: set[int] = set()
+    for store, lost in by_store.items():
+        want = {x["text"] for x in lost}
+        held = {path: Counter(ln for ln in text.splitlines() if ln in want)   # path -> the lost lines it holds
+                for path, text in sides_.texts("result", (f"{store}/edges", f"{store}/edges.yaml")).items()}
+        for x in lost:   # another file than its own: its own file's count is what made it lost
+            where = next((p for p, c in held.items() if p != x["path"] and c[x["text"]] > 0), "")
+            if where:
+                held[where][x["text"]] -= 1
+                moved.add(id(x))
+    out["lost"] = [x for x in out["lost"] if id(x) not in moved]
 
 
 def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[list[dict], list[dict]]:

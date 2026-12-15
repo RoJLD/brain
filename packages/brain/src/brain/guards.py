@@ -4889,12 +4889,25 @@ def _fetch_budget(most: float) -> float:
     return left if left >= FETCH_MIN_S else 0.0
 
 
-def check_merge_stale(cmds: list[tuple[list[str], str]]) -> str | None:
+def _pushes_run(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = ""):
+    """_pushes of the call's simple commands and of each one they run (actions: bash -c, a wrapper, a launcher,
+    pwsh -Command, a heredoc fed to a shell), ssh's remote commands left out (their push runs on another machine's
+    checkout). The cheap test first: a call that never names push holds none."""
+    if "push" not in command and not any("push" in w for words, _ in cmds for w in words):
+        return
+    run = [(words, d) for words, d, sh, _ in actions(cmds, "ps" if powershell else "bash", command=command)
+           if sh != "ssh"]
+    yield from _pushes(run)
+
+
+def check_merge_stale(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
     """A git push of a branch whose merge of the base (origin's default branch), not on the remote branch yet, lost
     what it merged or what a fresh base holds, or resolved a watched file against a base that has moved since on it
     (brain.mergecheck.stale: it fetches the base again, once per push, within what the deadline leaves, _fetch_budget).
-    A tag, a deletion and a branch with no merge of the base pass; so does a repo with no such base."""
-    for _, d, args in _pushes(cmds):
+    A tag, a deletion and a branch with no merge of the base pass; so does a repo with no such base. A push the call
+    runs through a nested shell or a wrapper (bash -c 'git push', timeout 60 git push) is read too
+    (wi-brain-merge-stale-main-3: every path through the door)."""
+    for _, d, args in _pushes_run(cmds, powershell, command):
         # imported for a push only: ~0.17 s at rest, ~0.46 s cold, that every other shell call paid (the step
         # merges:stale of the exec events, wi-brain-guard-timing-by-category)
         from . import mergecheck, resume
@@ -5437,7 +5450,7 @@ def refusals(payload: dict, strict: bool = False):
                ("public", "commit", lambda: check_public_commit(cmds)),
                ("public", "boundary", lambda: check_boundary(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
-               ("merges", "stale", lambda: check_merge_stale(cmds)),
+               ("merges", "stale", lambda: check_merge_stale(cmds, powershell, command)),
                ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
     for guard, check, run in (*checks, *floor_checks):

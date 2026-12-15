@@ -1506,8 +1506,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   of its own at the tip, the writer, its PR opened and merged at its head, again from a moved tip; `brain ship --run`
   and the answers lane run it after their merges, and their own commits carry no view.
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
-  merge base lost: the lines main added to the journals, decision logs, edge files and CHANGELOGs (as content, in any
-  order), the fields main changed on the graph's nodes, the nodes main has (a removal by the branch passes); exit 1
+  merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and
+  CHANGELOGs (as content, in any order), the fields main changed on the graph's nodes, the nodes main has (a removal
+  by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1
   when the branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge
   of main is not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that
   has moved on it since (docs/merge-driver.md).
@@ -1865,7 +1866,8 @@ What each finished item teaches is a node of the graph, so it can be found, coun
 - **`brain lesson add|seen`**: a Lesson node (`nodes/lessons.yaml`) with its trigger, anti-pattern and check, learned
   from an item or a PR; a lesson close to a known one is refused, to be marked `seen` instead. A lesson seen twice
   (once if severe) with nothing fixing it, or recurring after its fix, files an item proposal, its fix a script
-  first, a rule last.
+  first, a rule last. `seen --caught` records a catch (a guard's refusal, a failing check stopped it first): counted
+  apart, never a regression nor a proposal.
 - **`brain lessons --follow`**: each lesson and what it led to (the item, its PR, whether it recurred since), and the
   friction per item by week. **`brain lesson rules`**: the iron rules (`Σ-NAME`) cited in each registered repo's
   Markdown, read only. **`brain lint lessons`**: the lessons a script could check (guard candidates) and those that

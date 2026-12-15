@@ -511,3 +511,19 @@ def test_out_of_time_for_the_fetch_the_check_reads_the_base_as_last_fetched(two,
     _push(ours)
     assert len(fetches) == 1 and 16 < fetches[0] <= 17
     assert steps == [mergecheck.FETCH_STEP] == ["merges:fetch"]   # its own step of the exec event (brain perf)
+
+
+@pytest.mark.parametrize("command", ["bash -c 'git push origin feat'", "timeout 60 git push origin feat",
+                                     "env GIT_TRACE=0 git push origin feat", "sh -c \"cd . && git push origin feat\""])
+def test_a_push_the_call_runs_through_a_shell_or_a_wrapper_is_checked_too(two, command):
+    """wi-brain-merge-stale-main-3: every path through the door. A push nested in bash -c or behind a wrapper went
+    around merges:stale (it read only the call's own simple commands); the same refusal now reads it."""
+    ours, theirs, make_repo = two
+    make_repo.commit(ours, {LOG: _log("ours")})
+    _land(theirs, make_repo, {LOG: _log("theirs")})
+    run_git(ours, "fetch", "-q")
+    run_git(ours, "merge", "-q", "origin/main", "-X", "ours", "-m", "merge")   # theirs gone
+    reason = guards.check_merge_stale(guards.calls(command, str(ours), False), command=command)
+    assert reason and "lost 1 line(s) or node(s)" in reason
+    remote = "ssh host 'git push origin feat'"   # another machine's checkout: not this one's to judge
+    assert guards.check_merge_stale(guards.calls(remote, str(ours), False), command=remote) is None

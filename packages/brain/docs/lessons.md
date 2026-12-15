@@ -51,6 +51,7 @@ brain lesson add les-brain-stale-main --title "Merge resolution against a stale 
   --check '`git diff origin/main -- notes/journal.md` removes no line of another PR' \
   --signal merges --from wi-brain-generated-merge --pr "my-brain #185, #194"
 brain lesson seen les-brain-stale-main --from wi-brain-other --pr "my-brain #230"
+brain lesson seen les-brain-stale-main --from wi-brain-other --caught   # the guard refused it first
 brain lessons --follow
 brain lesson rules --all
 brain lint lessons [--propose]
@@ -71,6 +72,11 @@ brain retro --wave 0.3.2
   `priority_proposed` P1, P2 or P3 by its severity, `led_to` from the lesson, the fix to choose in the order a script,
   a hook, a template, a rule last. An open item whose title is close to the lesson's (the same measure) is linked `led_to`
   instead of a new one. The ideation board (an Idea node instead of an item) will take this over once it exists.
+- **A catch.** `seen --caught` says the net stopped it before any harm: a guard refused the push, a check failed
+  before the merge. It counts `caught` and `last_caught` apart and leaves `seen` and `last_seen` alone. It never turns
+  the lesson regressed and never files a proposal. A catch is the fix working (wi-brain-merge-stale-main-3: two
+  refusals of the stale-merge guard, recorded as sightings, turned the lesson regressed and filed a third fix that
+  had nothing left to fix). `--follow` prints the catches under the sightings.
 - **The lineage.** `brain lessons --follow` prints each lesson, where it was learned, what it led to (the item, its
   status and PR), what enforces it and whether it recurred since its fix; then the friction per item by ISO week,
   from the retros recorded on the items. It should fall.

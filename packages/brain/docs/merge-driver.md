@@ -96,11 +96,19 @@ against the result. What main brought since the merge base must be in the result
 
 - **behind**: the base is not in the result's history (nor in MERGE_HEAD during an uncommitted merge): merge it
   again first;
-- **lost**: in the journals, the decision logs, the graph's curated edge files and every `CHANGELOG*.md`, a line main
-  added that the result lacks, compared as content (a reordered edge or a CHANGELOG section the merge driver moved
-  is not lost); in a curated node file, a field or prop main changed on a node that the result does not keep;
+- **lost**: in the journals, the decision logs (and the fragments of a log kept as one file an entry, `notes/journal/`
+  beside `notes/journal.md`), the graph's curated edge files and every `CHANGELOG*.md`, a line main added that the
+  result lacks, compared as content (a reordered edge or a CHANGELOG section the merge driver moved is not lost); in
+  a curated node file, a field or prop main changed on a node that the result does not keep;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in the branch).
+
+A node or an edge line moved to another file of its store (a store split into one file per node, `nodes/work.yaml`
+to `nodes/<id>.yaml`, by the branch or by main) is followed there (wi-brain-merge-stale-main-3): found in another of
+the store's node files in the result, a node is not lost, and the fields main changed on it are compared with that
+node (`lost ... (moved to <file>)`); a node the branch moved that the result holds nowhere is a lost id; an edge line
+found in another of the store's edge files is not lost. Each side's files are read once, and only when something is
+missing.
 
 A file main has and the resolution dropped is read too. `--worktree` reads a resolution not committed yet (main in
 MERGE_HEAD); `--path` watches one more file; exit 1 when behind or lost, 2 on a git error.
@@ -116,7 +124,9 @@ brain merge-check            # then push
 merge-check` shipped: nothing ran it. So a `git push` runs it on each branch whose newest merge of the base is not on
 the remote branch yet. A merge already pushed was checked when it went, and main moving under an open PR is `brain
 merge-ready`'s to say. A branch with no such merge, a tag (full or short name) and a deletion pass, and they pay no
-fetch. The guard fetches the base again, once per push. The fetch gets 20 seconds at most, and never more than the
+fetch. A push the call runs through a nested shell or a wrapper (`bash -c 'git push'`, `timeout 60 git push`) is
+read as well; one sent through `ssh` runs on another machine's checkout and is left to it. The guard fetches the base
+again, once per push. The fetch gets 20 seconds at most, and never more than the
 push's deadline leaves once 8 seconds are kept for the rest of the check; under 1 second it is not run. It then
 refuses the push in three cases:
 
