@@ -68,7 +68,8 @@ def _iso(t: float) -> str:
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
-def _own_id(host: str | None, env=None) -> str:
+def own_id(host: str | None, env=None) -> str:
+    """The app id ``host``, else this session's; SuccessionError without one."""
     host = (host or sessions.here(env)["host_id"] or "").strip()
     if not sessions.HOST_RE.match(host):
         raise SuccessionError("no app id: run it in a desktop app session (CLAUDE_CODE_HOST_SESSION_ID), or pass --id "
@@ -90,7 +91,7 @@ def write_note(body: str = "", *, host: str | None = None, name: str | None = No
     reads the first app id of the opening as whose note it is), then the successor's name, then ``body``. A body
     whose opening names another app id before the session's cannot misplace it: the session's id comes first."""
     now = time.time() if now is None else now
-    host = _own_id(host, env)
+    host = own_id(host, env)
     if name is None:
         name = str(sessions.app_meta(host).get("name") or "")
     head = f"From {host} ({name or 'chain root'}), {_iso(now)} UTC"
@@ -103,7 +104,7 @@ def write_note(body: str = "", *, host: str | None = None, name: str | None = No
     f = d / note_name(name, now, host)
     if len(text.encode("utf-8")) > guards.HANDOVER_MAX:
         raise SuccessionError(f"the note is over {guards.HANDOVER_MAX} bytes: the guard would not read it; shorten it")
-    other = _first_id(f)
+    other = first_id(f)
     if other and other != host:
         raise SuccessionError(f"{f} is {other}'s note: pass another --id, or remove it if it is stale")
     f.write_text(text, encoding="utf-8")
@@ -111,12 +112,15 @@ def write_note(body: str = "", *, host: str | None = None, name: str | None = No
     return f
 
 
-def brief_text(host: str, name: str, successor: str, note: Path, body: str = "") -> str:
+def brief_text(host: str, name: str, successor: str, note: Path, body: str = "", offered: bool = False) -> str:
     """The successor's brief: its first line carries ``ultracode`` (ultracode on at every hand-over), then the note
-    to read, the predecessor to archive first, the next steps; ``body`` follows."""
+    to read, the predecessor to archive first, the next steps; ``body`` follows. ``offered``: the note is also offered
+    to a scheduled task's run (brain.handoverclaim), so this successor takes it by name before reading it."""
     head = (f"ultracode: you are {successor or 'the next Brain coordinator'}, taking over from {host} "
             f"({name or 'chain root'}).")
-    steps = [head, "",
+    take = [f"0. Take the note before anything else: brain handover claim --note {note.name}. Exit 1: another session "
+            "took over already; say so and stop."] if offered else []
+    steps = [head, "", *take,
              f"1. Read the hand-over note {note.as_posix()} first; brain handover check --id <your id> reads the "
              "guard's conditions.",
              f"2. Archive your predecessor before anything else, once brain handover check's predecessor line says "
@@ -129,13 +133,13 @@ def brief_text(host: str, name: str, successor: str, note: Path, body: str = "")
 
 
 def write_brief(note: Path, *, successor: str, host: str | None = None, name: str | None = None, body: str = "",
-                env=None) -> Path:
+                offered: bool = False, env=None) -> Path:
     """Write the successor's brief beside ``note`` (``<note stem>.brief.txt``); the guard reads only ``*.md``."""
-    host = _own_id(host, env)
+    host = own_id(host, env)
     if name is None:
         name = str(sessions.app_meta(host).get("name") or "")
     f = note.with_name(note.stem + BRIEF_SUFFIX)
-    f.write_text(brief_text(host, name, successor, note, body), encoding="utf-8")
+    f.write_text(brief_text(host, name, successor, note, body, offered), encoding="utf-8")
     return f
 
 
@@ -149,7 +153,7 @@ def drop_brief(note: Path) -> bool:
     return True
 
 
-def _first_id(f: Path) -> str:
+def first_id(f: Path) -> str:
     """The first app id of an existing note's opening (whose note it is), '' when there is none."""
     try:
         m = guards.LOCAL_ID.search(f.read_text(encoding="utf-8", errors="replace")[:guards.HANDOVER_HEAD])
@@ -263,7 +267,7 @@ def check(host: str | None = None, *, successor: str = "", now: float | None = N
     predecessor is archived only once ``parent_blocking`` is empty. They inform the procedure and change neither
     ``ok`` nor the exit code (the guard does not read them)."""
     now = time.time() if now is None else now
-    host = _own_id(host, env)
+    host = own_id(host, env)
     index, meta, me = _app(host)
     parent = str(me.get("parent") or "")
     pm = meta(parent) if parent else {}
@@ -291,7 +295,7 @@ def wait(successor: str, host: str | None = None, *, timeout: float = WAIT_S, po
     at once when it is not this session's coordinator successor or is archived, ended or unknown beyond its start
     window; not ``ok`` with state ``starting`` when the bound passed first (an engine from 0.4.0 still lets on through
     while it starts)."""
-    host = _own_id(host, env)
+    host = own_id(host, env)
     if not sessions.HOST_RE.match(successor or ""):
         raise SuccessionError(f"{successor!r} is not an app id (local_<uuid>)")
     timeout = max(0.0, min(float(timeout), WAIT_MAX_S))

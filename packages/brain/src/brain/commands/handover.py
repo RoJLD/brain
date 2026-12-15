@@ -1,22 +1,33 @@
-"""``brain handover``: the coordinators' hand-over note and the guard's conditions checked before the Remote Control
-calls; the chain root, the owner's mark (brain.succession, wi-brain-handover-command). Machine-wide: no root."""
+"""``brain handover``: the coordinators' hand-over note, its one successor (brain.handoverclaim) and the guard's
+conditions checked before the Remote Control calls; the chain root, the owner's mark (brain.succession,
+wi-brain-handover-command). Machine-wide: no root."""
 
 from __future__ import annotations
 
 import json
 import sys
 
-from .. import handoverdraft, sessions, succession
+from .. import handoverclaim, handoverdraft, sessions, succession
 
 ORDER = 545   # its place in brain --help's list of commands (brain.commands): after sessions
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
 USAGE_ORDER = 545   # its usage lines' place in brain --help's epilog
 USAGE = """\
-  brain handover write [--from FILE|-] [--successor NAME] [--id ID]   the coordinator's hand-over note in
+  brain handover write [--from FILE|-] [--successor NAME] [--successor-task ID] [--id ID]   the coordinator's
+                 hand-over note in
                  <BRAIN_HOME>/handover/coordinator-<date>-<name>.md, its first line its own app id (From <id> (<name>),
                  <date> UTC), then the successor's name and the body (FILE, - for stdin); with --successor, the
                  successor's brief beside it (<note>.brief.txt), its first line carrying ultracode (on at every
-                 hand-over), to start the successor with
+                 hand-over), to start the successor with; with --successor-task, the note is offered to the run of the
+                 app's scheduled task ID, which the coordinator fires next (refused, exit 2, once a session took over
+                 from this one; written again without it, the offer is withdrawn)
+  brain handover claim [--note FILE] [--id ID] [--json]   the successor's first command: this session takes the newest
+                 note offered in the last 6 hours and no other session can (the same one when it asks again); exit 0
+                 with the note and the next steps, 3 when none waits (stop there), 1 when the one --note names, offered
+                 or not, is another session's, 2 when the record cannot be read; --list: each note offered or taken,
+                 by whom, nothing taken
+  brain handover task-prompt   the fixed prompt {owner} pastes once into the Manual scheduled task they create in the
+                 app: run brain handover claim, follow what it prints, stop when no note waits
   brain handover draft [--id ID] [--chain FILE] [--updates N] [--json]   the hand-over note drafted, to complete
                  and pass to brain handover write --from FILE: the run mode's threshold (else the owner's 60 %
                  mandate), the context now, the chain log and its last UPDATE lines, the live and stalled children
@@ -43,16 +54,44 @@ USAGE = """\
 
 def _write(args) -> int:
     body = sys.stdin.read() if args.from_ == "-" else succession.read_body(args.from_) if args.from_ else ""
-    f = succession.write_note(body, host=args.id, successor=args.successor or "")
+    task = args.successor_task
+    if task is not None:
+        f = handoverclaim.offer(body, task, host=args.id, successor=args.successor or "")
+    else:
+        f = succession.write_note(body, host=args.id, successor=args.successor or "")
     print(f"hand-over note written: {f}")
+    if task is not None:
+        print(f"offered to the scheduled task {task}: fire it once (run_scheduled_task), then brain handover claim "
+              "--list until a session took the note; a refused or silent run: propose the successor as a card")
+    elif handoverclaim.withdraw(args.id):
+        print("the earlier offer to a scheduled task withdrawn (no --successor-task this time)")
     if args.successor:   # the successor's brief, its first line with ultracode (on at every hand-over)
-        b = succession.write_brief(f, host=args.id, successor=args.successor)
+        b = succession.write_brief(f, host=args.id, successor=args.successor, offered=task is not None)
         print(f"successor's brief written: {b} (its first line carries ultracode: start the successor with it)")
     elif succession.drop_brief(f):
         print("the earlier successor's brief beside it removed (no --successor this time)")
     print("next: brain handover check, then the start (its brief first), brain handover wait --successor <its id>, "
           "Remote Control on for it, the children told, Remote Control off on yourself (the coordinator-handover "
           "procedure)")
+    return 0
+
+
+def _claim(args) -> int:
+    if args.list:
+        notes = handoverclaim.rows()
+        print(json.dumps(notes, indent=1, sort_keys=True) if args.json else "\n".join(handoverclaim.listing(notes)))
+        return 0
+    try:
+        r = handoverclaim.claim(args.note or "", host=args.id)
+    except handoverclaim.Taken as exc:
+        print(f"brain handover claim: {exc}: stop here", file=sys.stderr)
+        return 1
+    print(json.dumps(r, indent=1, sort_keys=True) if args.json else "\n".join(handoverclaim.lines(r)))
+    return 0 if r["claimed"] else handoverclaim.NONE
+
+
+def _task_prompt(args) -> int:
+    print(handoverclaim.task_prompt(), end="")
     return 0
 
 
@@ -105,9 +144,11 @@ def _root(args) -> int:
 
 
 def early(args) -> int:
-    """Exit 2 on a refusal or what cannot be read: the app's files, an id, the owner's mark from a session."""
+    """Exit 2 on a refusal or what cannot be read: the app's files, an id, the owner's mark from a session (a claim's
+    own exits beside it: 1 another session's note, 3 none waits)."""
     try:
-        return {"write": _write, "draft": _draft, "check": _check, "wait": _wait, "root": _root}[args.ho_cmd](args)
+        return {"write": _write, "draft": _draft, "check": _check, "wait": _wait, "root": _root, "claim": _claim,
+                "task-prompt": _task_prompt}[args.ho_cmd](args)
     except (succession.SuccessionError, OSError) as exc:
         print(f"brain handover {args.ho_cmd}: {exc}", file=sys.stderr)
         return 2
@@ -120,6 +161,8 @@ def register(sub, ctx) -> None:
     w = sp.add_parser("write", help="write this coordinator's hand-over note, its own app id first")
     w.add_argument("--from", dest="from_", metavar="FILE", help="the note's body (- for stdin)")
     w.add_argument("--successor", metavar="NAME", help="the successor's name, e.g. coordinator-034")
+    w.add_argument("--successor-task", metavar="ID", help="offer the note to the run of this scheduled task of the "
+                   "app, which you fire next (its id: list_scheduled_tasks)")
     w.add_argument("--id", metavar="ID", help="the session's app id (default CLAUDE_CODE_HOST_SESSION_ID)")
     d = sp.add_parser("draft", help="the hand-over note drafted from the chain log, the children, the PRs and the "
                                     "waits, to complete")
@@ -129,6 +172,12 @@ def register(sub, ctx) -> None:
     d.add_argument("--updates", type=int, default=handoverdraft.UPDATES, metavar="N",
                    help=f"the chain log's last N UPDATE lines (default {handoverdraft.UPDATES})")
     d.add_argument("--json", action="store_true", help="stable keys")
+    cl = sp.add_parser("claim", help="this session takes one offered hand-over note, that no other session can then")
+    cl.add_argument("--note", metavar="FILE", help="this note, offered or not (default the newest offered)")
+    cl.add_argument("--id", metavar="ID", help="the session's app id (default CLAUDE_CODE_HOST_SESSION_ID)")
+    cl.add_argument("--list", action="store_true", help="the notes offered and who took them; nothing taken")
+    cl.add_argument("--json", action="store_true", help="stable keys")
+    sp.add_parser("task-prompt", help="the fixed prompt of the Manual scheduled task that starts a successor")
     c = sp.add_parser("check", help="the guard's hand-over conditions for this session, and its predecessor")
     c.add_argument("--id", metavar="ID", help="the session's app id (default CLAUDE_CODE_HOST_SESSION_ID)")
     c.add_argument("--successor", metavar="ID", help="the successor to check (default the first one found)")
