@@ -95,7 +95,8 @@ def pytest_temproot() -> Path | None:
 
 
 def pytest_env(env, args: list[str] | None = None) -> dict:
-    """A copy of ``env`` with ``PYTEST_DEBUG_TEMPROOT`` at :func:`pytest_temproot` for a pytest run (brain test),
+    """A copy of ``env`` with ``PYTEST_DEBUG_TEMPROOT`` at :func:`pytest_temproot` for a pytest run (every
+    one the engine starts: brain test, brain coverage, brain merge-ready --test, brain release verify, brain ship),
     unless the run chose its own: ``--basetemp`` among ``args``, ``PYTEST_DEBUG_TEMPROOT`` or the brain suite's
     ``BRAIN_TEST_ROOT`` (its conftest's) set."""
     out = dict(env)

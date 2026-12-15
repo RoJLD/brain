@@ -31,7 +31,8 @@ detached to the top level (``lineageDetached``) is no longer its child.
 
   70 %  the room left in children before 80 %: what is left of the budget over the context one child costs the
         master, measured on its family (its context growth since its first child over the children it saw start),
-        else :data:`CHILD_K`;
+        else :data:`CHILD_K`; a master whose hand-over threshold is 70 % or below is told instead to start no new
+        child, hand over and drain (the threshold said it first);
   80 %  start no new child, hand over to a fresh master and drain yours (answer them, review and merge their PRs,
         archive them; ask the owner nothing new, touch no other master's children), with a draft hand-over note: the
         live children with both ids, their items and their state now (their transcript's tail);
@@ -422,6 +423,20 @@ def handover_text(state: dict) -> str:
             "card (wi-brain-unattended-successor-start). Then the coordinator-handover procedure.")
 
 
+def _room_text(m: dict, state: dict) -> str:
+    """The 70 % step: the room left in children before 80 %, or, past the hand-over threshold, none offered (review
+    of #466)."""
+    at = state.get("handover_pct")
+    if isinstance(at, int) and at <= 70:
+        return (f"Past the hand-over threshold ({at} %): start no new child; hand over (`brain handover draft`) and "
+                "drain yours: answer them, review and merge their PRs, archive them.")
+    k, measured = per_child(state)
+    room = max(0, int((0.8 * m["budget"] - m["used"]) / k))
+    return (f"Room before 80 %: about {room} more child(ren) at {ktok(k)} each "
+            f"({'measured on this family' if measured else 'the default: the family gives too few starts yet'}). "
+            "At 80 % start no new child, hand over to a fresh master and drain yours.")
+
+
 def master_text(step: int, m: dict, state: dict, handover: bool = False) -> str:
     """The master's notice at ``step`` (ST-3, ST-4): what to do, its live children, the room left, a wake's cost;
     ``handover``: its hand-over threshold is among the steps due (:func:`handover_text` leads)."""
@@ -436,11 +451,7 @@ def master_text(step: int, m: dict, state: dict, handover: bool = False) -> str:
     if step not in MASTER_STEPS:   # the hand-over threshold alone
         act = "The live children:\n" + ("\n".join(handover_draft(kids)) or "- no live child") + "\n"
     elif step == 70:
-        k, measured = per_child(state)
-        room = max(0, int((0.8 * m["budget"] - m["used"]) / k))
-        act = (f"Room before 80 %: about {room} more child(ren) at {ktok(k)} each "
-               f"({'measured on this family' if measured else 'the default: the family gives too few starts yet'}). "
-               "At 80 % start no new child, hand over to a fresh master and drain yours.")
+        act = _room_text(m, state)
     elif step == 80:
         draft = handover_draft(kids)
         act = ("Start no new child. Hand over to a fresh master (a new session with its own brief: the waves still to "

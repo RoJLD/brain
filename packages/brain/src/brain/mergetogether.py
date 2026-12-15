@@ -213,10 +213,12 @@ def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tu
     finally:
         shutil.rmtree(hooks, ignore_errors=True)
     try:
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join(x for x in (_src_path(scratch),
-                                                                         os.environ.get("PYTHONPATH", "")) if x)}
+        from .tempsweep import pytest_env   # pytest's temp root out of a shared /tmp, as brain test's (review of #465)
+        argv = [python or sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests]
+        env = {**pytest_env(os.environ, argv), "PYTHONPATH": os.pathsep.join(
+            x for x in (_src_path(scratch), os.environ.get("PYTHONPATH", "")) if x)}
         try:
-            r = subprocess.run([python or sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests],
+            r = subprocess.run(argv,
                                cwd=scratch, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                timeout=TEST_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
