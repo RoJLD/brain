@@ -5002,6 +5002,16 @@ def shell_category(cmds: list[tuple[list[str], str]]) -> str:
     return SHELL_CATEGORIES[rank]
 
 
+def run_category(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str:
+    """shell_category, and shell:push for a push nested in a shell or behind a wrapper, whatever runs before it: its
+    stale check fetches as any other push's, so it needs a push's deadline."""
+    try:
+        nested = any(True for _ in _pushes_run(cmds, powershell, command))
+    except Exception:  # noqa: BLE001 - a call that cannot be read keeps the category of its own commands
+        nested = False
+    return SHELL_CATEGORIES[4] if nested else shell_category(cmds)
+
+
 def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str:
     """What the floor and the owner-only registry protect in a shell call (T29, wi-brain-guard-error-fail-closed), as
     a refusal names it, else '': a push or a commit (shell_category), else a gesture of brain.gestures' registry
@@ -5090,7 +5100,8 @@ def category(payload: dict) -> str:
     cwd = payload.get("cwd") or os.getcwd()
     if TERMINAL_TOOL.match(str(payload.get("tool_name") or "")) and isinstance(inp.get("cwd"), str) and inp["cwd"]:
         cwd = _path(inp["cwd"], cwd)
-    return shell_category(calls(command, cwd, tool == "PowerShell"))
+    powershell = tool == "PowerShell"
+    return run_category(calls(command, cwd, powershell), powershell, command)
 
 
 def _step(name: str, t0: float) -> None:
@@ -5458,8 +5469,7 @@ def refusals(payload: dict, strict: bool = False):
         _log("protected", exc)
         guarded = UNREAD
     _protect(guarded)
-    # a push nested in a shell or behind a wrapper gets a push's deadline too: its stale check fetches as any other's
-    _mark(SHELL_CATEGORIES[4] if guarded == "a git push" else shell_category(cmds))
+    _mark(run_category(cmds, powershell, command))
     shell = "ps" if powershell else "bash"
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
                                                                         anchor and anchor.file)),

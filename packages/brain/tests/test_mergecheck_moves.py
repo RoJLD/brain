@@ -7,6 +7,7 @@ notes/journal.md, one file an entry) was not watched at all: a dropped entry pas
 
 import json
 import random
+import re
 
 import pytest
 
@@ -283,21 +284,33 @@ def test_a_moved_node_keeps_its_block_scalar_whatever_follows_it(make_repo, flow
     assert not mergecheck.failed(_check(r)), _check(r)
 
 
+@pytest.mark.parametrize("kept, lost", [("- {from: wi-a, to: wi-d, type: depends_on, props: {w: mine}}\n", False),
+                                        ("", True)])
+def test_an_edge_main_moved_and_the_branch_changed(make_repo, kept, lost):
+    """Round 3: the branch's version of an edge main only moved was read as the branch's removal of it, so a resolution
+    that dropped both passed; keeping the branch's version is right."""
+    mine = "- {from: wi-a, to: wi-d, type: depends_on, props: {w: mine}}\n"
+    r = _main_splits(make_repo, {WORK_E: mine}, SPLIT)
+    make_repo.commit(r, {WORK: None, WORK_E: None, _node("wi-a"): A, _node("wi-d"): D, _edge("wi-a"): kept}, msg="done")
+    assert [x["text"] for x in _check(r)["lost"]] == ([EDGE_AD.strip()] if lost else [])
+
+
 # --- any layout, any style, against a model of what is lost ---
 
 IDS = [f"wi-{n}" for n in range(7)]
 
 
 def _mutated(rng, nodes, edges, new):
-    """A side's work on the store: fields changed, a node removed with its edges, a node and edges added."""
+    """A side's work on the store: fields and edges' props changed, a node removed with its edges, edges removed, a node
+    and edges added."""
     nodes = {nid: dict(f) for nid, f in nodes.items()}
     for nid in rng.sample(sorted(nodes), 3):
         nodes[nid][rng.choice(["status", "title", "k"])] = f"{new}{rng.randrange(9)}"
     if rng.random() < 0.6:
         nodes.pop(rng.choice(sorted(nodes)))
     nodes[new] = {"status": "todo", "title": new, "k": "0"}
-    edges = {e for e in edges if set(e) <= set(nodes)} | {(new, rng.choice(sorted(nodes))) for _ in range(2)}
-    return nodes, {e for e in edges if rng.random() < 0.9}
+    edges = {e: w if rng.random() < 0.7 else new for e, w in edges.items() if set(e) <= set(nodes) and rng.random() < 0.9}
+    return nodes, {**edges, **{(new, rng.choice(sorted(nodes))): "0" for _ in range(2)}}
 
 
 def _written(rng, nodes, edges):
@@ -312,14 +325,15 @@ def _written(rng, nodes, edges):
     for nid, f in rng.sample(sorted(nodes.items()), len(nodes)):
         put("nodes", nid, nid, f"- {{id: {nid}, status: {f['status']}, title: {f['title']}, props: {{k: {json.dumps(f['k'])}}}}}\n",
             f"- id: {nid}\n  status: {f['status']}\n  title: {f['title']}\n  props:\n    k: {json.dumps(f['k'])}\n")
-    for a, b in rng.sample(sorted(edges), len(edges)):
-        put("edges", a, (a, b), f"- {{from: {a}, to: {b}, type: depends_on}}\n", f"- from: {a}\n  to: {b}\n  type: depends_on\n")
+    for (a, b), w in rng.sample(sorted(edges.items()), len(edges)):
+        put("edges", a, (a, b), f"- {{from: {a}, to: {b}, type: depends_on, props: {{w: {w}}}}}\n",
+            f"- from: {a}\n  to: {b}\n  type: depends_on\n  props:\n    w: {w}\n")
     return {p: "".join(items) for p, items in files.items()}, where
 
 
 def _merged(rng, mb, main, ours, drop):
-    """The right merge of two sides, the branch's value kept on a field both changed; with ``drop``, some of main's
-    work left out of it."""
+    """The right merge of two sides, the branch's value kept on a field both changed, main's on an edge; with ``drop``,
+    some of main's work left out of it, or the branch's version of an edge kept."""
     nodes = {}
     for nid in sorted(set(main[0]) | set(ours[0])):
         if nid in mb[0] and not (nid in main[0] and nid in ours[0]):
@@ -330,8 +344,9 @@ def _merged(rng, mb, main, ours, drop):
             nodes[nid] = dict(o) if o else nodes[nid]
             if not o or rng.random() < 0.5:
                 del nodes[nid]
-    edges = (main[1] & ours[1]) | (main[1] - mb[1]) | (ours[1] - mb[1])
-    return nodes, {e for e in edges if not drop or rng.random() < 0.8}
+    edges = {e: w for e, w in ours[1].items() if e in main[1] or e not in mb[1]}
+    edges.update({e: w for e, w in main[1].items() if w != mb[1].get(e) and (not drop or rng.random() < 0.6)})
+    return nodes, {e: w for e, w in edges.items() if not drop or rng.random() < 0.5}
 
 
 def _model(mb, main, ours, result, moved):
@@ -348,16 +363,21 @@ def _model(mb, main, ours, result, moved):
         lost = {(nid, k) for k, v in fields.items() if v != mb[0].get(nid, {}).get(k) and v != result[0][nid][k]}
         may |= lost
         must |= lost
-    gone = main[1] - result[1]
-    said = {e for e in gone if e not in mb[1] or e in ours[1]}
-    return must | {e for e in said if e not in mb[1] or e in moved}, may | said
+    for e, w in main[1].items():
+        if result[1].get(e) != w and w != mb[1].get(e):   # main brought it, or changed it
+            may.add(e)
+            must.add(e)
+        elif e not in result[1] and e in ours[1]:
+            may.add(e)
+            must |= {e} if e in moved else set()
+    return must, may
 
 
 @pytest.mark.parametrize("seed", range(24))
 def test_what_is_lost_is_said_whatever_the_layout(make_repo, seed):
     rng = random.Random(seed)
     nodes = {nid: {"status": "todo", "title": nid, "k": "0"} for nid in IDS}
-    mb = (nodes, {tuple(rng.sample(IDS, 2)) for _ in range(8)})
+    mb = (nodes, {tuple(rng.sample(IDS, 2)): "0" for _ in range(8)})
     main, ours = _mutated(rng, *mb, "wi-main"), _mutated(rng, *mb, "wi-ours")
     result = _merged(rng, mb, main, ours, drop=seed % 3 != 0)
     sides, where = zip(*(_written(rng, *side) for side in (mb, ours, main, result)))
@@ -379,9 +399,7 @@ def test_what_is_lost_is_said_whatever_the_layout(make_repo, seed):
     said = {x["id"] for x in got["lost_ids"]}
     for x in got["lost"]:
         if "/edges/" in x["path"]:
-            edge = graph.load_yaml(x["text"] if "{" in x["text"] else
-                                   x["text"].replace(" to:", "\n  to:").replace(" type:", "\n  type:"))[0]
-            said.add((edge["from"], edge["to"]))
+            said.add(re.search(r"from: ([\w-]+),? to: ([\w-]+)", x["text"]).groups())
         else:
             nid, field = x["text"].split(":", 1)[0].split(" ")
             said.add((nid, field.removeprefix("props.")))

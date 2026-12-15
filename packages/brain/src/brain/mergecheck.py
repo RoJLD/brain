@@ -394,6 +394,17 @@ def _holds(units: set[str], unit: str) -> bool:
     return any(_edge(u) == edge for u in units if all(e in u for e in ends))
 
 
+def _has_version(units: set[str], unit: str) -> bool:
+    """Whether ``units`` hold a version of the edge of ``unit``, its props and its style aside (its ends and its type
+    name it); a comment, its text."""
+    edge = _edge(unit)
+    if edge is None:
+        return unit in units
+    ends = (str(edge["from"]), str(edge["to"]))
+    found = (_edge(u) for u in units if all(e in u for e in ends))
+    return any(e is not None and all(e.get(k) == edge.get(k) for k in ("from", "to", "type")) for e in found)
+
+
 class _Blobs:
     """The repo's blobs as text, read in batches (one git cat-file --batch for all those asked at once), each once, and
     the commits' file lists."""
@@ -537,16 +548,18 @@ def _check_nodes(sides_: _Sides, path: str) -> tuple[list[dict], list[dict]]:
 
 
 def _check_edges(sides_: _Sides, path: str) -> list[dict]:
-    """The edges (and comments) main brought to an edge file that no edge file of the store holds in the result, unless
-    the branch removed them on purpose: in the merge base's store, in another file main moved them from, and no longer
-    in the branch's (as a node's)."""
+    """The edges (and comments) of main's, in an edge file it changed, that the result lost, whatever file of the store
+    holds them: one main brought or changed that the result does not hold as main has it; one main only moved (the
+    merge base's store held it) that the result holds no version of though the branch did (else the branch removed it
+    on purpose; a version the branch changed is its own work)."""
     before = {u for _, u in _units(sides_.text("mb", path))}
     kept = {u for _, u in _units(sides_.text("result", path))}
-    store = _store_of(path)
     left = [(n, u) for n, u in _units(sides_.text("base", path)) if u not in before and u not in kept]
-    left = [(n, u) for n, u in left if not _holds(sides_.edges("result", store), u)]
-    left = [(n, u) for n, u in left if not _holds(sides_.edges("mb", store), u) or _holds(sides_.edges("ours", store), u)]
-    return [{"path": path, "line": n, "text": " ".join(u.split())} for n, u in left]
+    if not left:
+        return []
+    mb, ours, result = (sides_.edges(side, _store_of(path)) for side in ("mb", "ours", "result"))
+    return [{"path": path, "line": n, "text": " ".join(u.split())} for n, u in left if not _holds(result, u)
+            and (not _holds(mb, u) or (_has_version(ours, u) and not _has_version(result, u)))]
 
 
 def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[list[dict], list[dict]]:

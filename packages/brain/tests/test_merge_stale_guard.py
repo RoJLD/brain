@@ -557,11 +557,13 @@ def test_a_push_is_read_in_the_folder_and_on_the_machine_that_run_it(tmp_path, c
 
 
 @pytest.mark.parametrize("command", ["git push origin feat", "bash -c 'git push origin feat'",
-                                     "timeout 60 git push origin feat"])
+                                     "timeout 60 git push origin feat",
+                                     "bash -c 'git commit -m x && git push origin feat'"])
 def test_a_nested_push_has_a_push_s_deadline(tmp_path, monkeypatch, command):
     """Review round 2: a nested push was timed as any shell call, its fetch given half a push's time."""
     marks = []
     monkeypatch.setattr(guards, "_mark", lambda category: marks.append(category))
     monkeypatch.setattr(guards, "check_merge_stale", lambda *a, **k: None)
-    list(guards.refusals({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}))
-    assert marks[-1] == "shell:push"
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
+    list(guards.refusals(payload))
+    assert marks[-1] == guards.category(payload) == "shell:push"
