@@ -304,20 +304,41 @@ def has_fragment_folder(repo: Path, end: str) -> bool:
 
 def _read(out: Plan, repos: list[tuple[str, Path]], since: str, until: str, ledger: bool = False) -> None:
     """Each repo's merged PRs into ``out.prs``, its range into ``out.ranges``, or why it was not read (``ledger``, the
-    overlay's: nor a repo with no changelog fragment folder)."""
-    for name, path in repos:
-        try:
-            start, end = span(path, out.version, since, until)
-            if ledger and not has_fragment_folder(path, end):
-                out.skipped[name] = (f"no changelog fragment folder at {end}: its PR titles name the items they file, "
-                                     "not what merged")
-                continue
-            out.prs += merged_prs(path, name, start, end)
-            day = _git(path, "log", "-1", "--format=%cs", start).strip()
-        except CloseError as exc:
-            out.skipped[name] = str(exc)
+    overlay's: nor a repo with no changelog fragment folder). The repos are read side by side (their git runs, ~0.1 s
+    each on Windows, six or so a repo), their answers taken in their order."""
+    if len(repos) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(len(repos), 8)) as pool:
+            futures = [pool.submit(_read_repo, name, path, out.version, since, until, ledger) for name, path in repos]
+            answers = (f.result() for f in futures)
+            _take(out, repos, answers)
+        return
+    _take(out, repos, (_read_repo(name, path, out.version, since, until, ledger) for name, path in repos))
+
+
+def _take(out: Plan, repos: list[tuple[str, Path]], answers) -> None:
+    """Each repo's answer (:func:`_read_repo`) into ``out``, in the repos' order."""
+    for (name, _), (read, prs, said) in zip(repos, answers):
+        if not read:
+            out.skipped[name] = said
             continue
-        out.ranges[name] = f"{start} ({day})..{end}"
+        out.prs += prs
+        out.ranges[name] = said
+
+
+def _read_repo(name: str, path: Path, version: str, since: str, until: str,
+               ledger: bool) -> tuple[bool, list[MergedPR], str]:
+    """(True, its merged PRs, its range) of one repo, or (False, [], why it was not read)."""
+    try:
+        start, end = span(path, version, since, until)
+        if ledger and not has_fragment_folder(path, end):
+            return False, [], (f"no changelog fragment folder at {end}: its PR titles name the items they file, "
+                               "not what merged")
+        prs = merged_prs(path, name, start, end)
+        day = _git(path, "log", "-1", "--format=%cs", start).strip()
+    except CloseError as exc:
+        return False, [], str(exc)
+    return True, prs, f"{start} ({day})..{end}"
 
 
 def _map(out: Plan, wp: waves.Plan, ids: set[str]) -> None:

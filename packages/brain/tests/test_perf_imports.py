@@ -3,6 +3,7 @@ process: a regression that brings a heavy module back into brain --version, a co
 fails here, whatever the machine's speed (no wall clock). The bench (brain.perfbench) measures the time."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -112,9 +113,11 @@ def test_the_cases_without_and_with_a_root(tmp_path):
     names = list(perfbench.cases(None, None, tmp_path))
     assert names == ["floor", "version", "help", "guard-prefilter", "guard-shell", "guard-edit"]
     names = list(perfbench.cases(tmp_path, "wi-a", tmp_path))
-    assert names[-3:] == ["item-show", "next", "queue"]
+    assert names[-4:] == ["item-show", "items", "next", "queue"]
     argv, stdin = perfbench.cases(tmp_path, "wi-a", tmp_path)["item-show"]
     assert argv[-3:] == ["item", "show", "wi-a"] and stdin is None
+    assert perfbench.cases(tmp_path, None, tmp_path)["items"][0][-1] == "items"   # items needs no --item
+    assert perfbench.BUDGETS["items"] == perfbench.READ_MS
     assert json.loads(perfbench.cases(None, None, tmp_path)["guard-shell"][1])["tool_name"] == "Bash"
 
 
@@ -136,3 +139,14 @@ def test_a_case_whose_command_fails_never_passes_its_budget(tmp_path, capsys):
     assert perfbench.main(["--runs", "1", "--root", str(tmp_path), "--case", "next", "--json", "--check"]) == 1
     (row,) = json.loads(capsys.readouterr().out)["rows"]
     assert row["exit"] != 0 and row["ok"] is False
+
+
+def test_a_case_s_output_in_another_encoding_is_no_error(tmp_path, monkeypatch):
+    """A command's output is read as UTF-8 with replacement: bytes the console's code page cannot decode (a French
+    title under cp1252) never raise in the bench's reader threads."""
+    import threading
+    raised = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: raised.append(args.exc_type))
+    ms, code = perfbench.run_once([sys.executable, "-c", "import sys; sys.stdout.buffer.write(bytes([0x90, 0xff]))"],
+                                  None, dict(os.environ), tmp_path)
+    assert code == 0 and ms > 0 and raised == []

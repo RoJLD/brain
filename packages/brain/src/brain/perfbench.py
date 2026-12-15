@@ -10,8 +10,8 @@ The budgets (docs/performance.md, « Budgets »): the guard hook under 100 ms p9
 - ``guard-prefilter``, ``guard-shell``, ``guard-edit``: the PreToolUse hook as Claude Code runs it, ``bash -p
   guard.sh KIND`` on a tool call's JSON: a shell command the prefilter lets through without Python (``ls``), a shell
   command that writes (``rm``: the Python guards judge it) and an Edit;
-- ``item-show``, ``next``, ``queue``: the read commands, at ``--root`` (``item-show`` with ``--item``); left out
-  without ``--root``.
+- ``item-show``, ``items``, ``next``, ``queue``: the read commands, at ``--root`` (``item-show`` with ``--item``);
+  left out without ``--root``.
 
 Each case runs with ``HOME`` in a temporary folder and ``BRAIN_HOME`` unset, a fresh user's (no ledger line written
 to the real ``~/.brain``, no config.json: the defaults; not a scratch ``BRAIN_HOME``, which the guards treat apart),
@@ -39,7 +39,7 @@ from pathlib import Path
 GUARD_MS = 100   # the guard hook's budget, p95 per tool call
 READ_MS = 300    # a read command's budget, p95
 BUDGETS = {"version": READ_MS, "guard-prefilter": GUARD_MS, "guard-shell": GUARD_MS, "guard-edit": GUARD_MS,
-           "item-show": READ_MS, "next": READ_MS, "queue": READ_MS}
+           "item-show": READ_MS, "items": READ_MS, "next": READ_MS, "queue": READ_MS}
 HOOKS = Path(__file__).resolve().parent / "adapters" / "claude" / "hooks"
 CLI = "import sys; from brain.cli import main; sys.exit(main())"   # the console script's body (brain = brain.cli:main)
 
@@ -61,6 +61,7 @@ def cases(root: Path | None, item: str | None, work: Path) -> dict[str, tuple[li
     if root is not None:
         if item:
             out["item-show"] = ([*brain, "--root", str(root), "item", "show", item], None)
+        out["items"] = ([*brain, "--root", str(root), "items"], None)
         out["next"] = ([*brain, "--root", str(root), "next"], None)
         out["queue"] = ([*brain, "--root", str(root), "queue"], None)
     return out
@@ -74,7 +75,8 @@ def _shell(command: str, work: Path) -> str:
 def run_once(argv: list[str], stdin: str | None, env: dict[str, str], cwd: Path) -> tuple[float, int]:
     """One run's wall time in ms and its exit code."""
     t0 = time.perf_counter()
-    proc = subprocess.run(argv, input=stdin, capture_output=True, text=True, env=env, cwd=cwd)
+    proc = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          env=env, cwd=cwd)   # utf-8: a command's output in the console's code page is no error
     return (time.perf_counter() - t0) * 1000, proc.returncode
 
 
@@ -91,7 +93,7 @@ def imports(argv: list[str], stdin: str | None, env: dict[str, str], cwd: Path) 
     if not argv or argv[0] != sys.executable:
         return {}
     proc = subprocess.run([argv[0], "-X", "importtime", *argv[1:]], input=stdin, capture_output=True, text=True,
-                          env=env, cwd=cwd)
+                          encoding="utf-8", errors="replace", env=env, cwd=cwd)
     total, brain = 0, 0
     for m in re.finditer(r"^import time:\s+\d+ \|\s+(\d+) \|( *)(\S+)", proc.stderr, re.M):
         if len(m.group(2)) == 1:   # a top-level import: its cumulative time holds its children's

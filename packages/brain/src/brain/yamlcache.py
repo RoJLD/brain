@@ -15,37 +15,89 @@ fails closed: when a config.json is named or found but cannot be read, when its 
 registry or the scope tree cannot be read, no file goes to disk; a project whose floor cannot be read keeps its
 repo's files in memory; a file whose class cannot be read stays in memory. Memory holds every file whatever its class
 (the per-process memo).
+
+The read index (research_graph.snapshots, ``<BRAIN_HOME>/cache/index``) takes the same gate with a higher ceiling,
+:data:`INDEX_CEILING` (the owner's answer of 2026-12-15): a result built from confidential
+files may be kept there, as brain graphs search indexes a confidential store under the cache, when the index's own
+folder is of class sealed or stricter (its declared machine store, else the engine stores' floor, sealed). A sealed,
+resident, secret, tenant or unknown class never goes to disk, and neither does anything when the folder is classed
+looser than sealed (the ceiling falls back to private).
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Callable
 
-CEILING = "private"   # the strictest class a disk entry may hold
+CEILING = "private"   # the strictest class a YAML cache entry may hold
+INDEX_CEILING = "confidential"   # the read index's (the owner, 2026-12-15), in a folder of class sealed or stricter
+INDEX_FOLDER_MIN = "sealed"      # the loosest class the index's folder may have for INDEX_CEILING to hold
 _FAIL = "sealed"      # the class of what cannot be read: never on disk
 
 
 def gate(root: Path | None) -> Callable[[str], bool]:
     """``allow(path)`` for research_graph.yamlio.disk_cache, from config.json and the registry found from ``root``
     (read at its first call, once per process)."""
-    state: dict[str, Callable[[str], bool]] = {}
+    return gates(root)[0]
 
-    def allow(path: str) -> bool:
-        if "check" not in state:
+
+def gates(root: Path | None, index: Path | None = None) -> tuple[Callable[[str], bool], Callable[[str], bool]]:
+    """(the YAML cache's ``allow``, ceiling :data:`CEILING`; the read index's, ceiling :data:`INDEX_CEILING` when
+    ``index``, its folder, is classed sealed or stricter, else :data:`CEILING`), one reading of the classes shared by
+    both (at the first call of either, once per process)."""
+    state: dict = {}
+
+    def built() -> None:
+        if "classify" not in state:
             # building it reads config.json, the registry and the scope tree through the same memo: those reads stay
             # in memory, never on disk, while the classes are not known yet
-            state["check"] = _deny
-            state["check"] = _checker(root)
-        return state["check"](path)
-    return allow
+            state["classify"], state["fingerprint"] = _unknown, _no_fingerprint
+            state["classify"], state["index_ceiling"], state["fingerprint"] = _classifier(root, index)
+
+    def classify(path: str) -> str | None:
+        built()
+        return state["classify"](path)
+
+    def allow(path: str) -> bool:
+        return _fits(classify(path), CEILING)
+
+    def allow_index(path: str) -> bool:
+        cls = classify(path)
+        return _fits(cls, state.get("index_ceiling", CEILING))
+
+    def fingerprint(folders) -> str | None:
+        """A digest of everything the verdict on the files of ``folders`` depends on but their names (the classes
+        declared, the machine paths, the projects' floors, the ceiling, each folder resolved and its repo); None when
+        the classes cannot be read. The same files under the same fingerprint get the same verdict
+        (research_graph.snapshots reads a snapshot without asking the gate about each file again)."""
+        built()
+        return state["fingerprint"](folders)
+
+    allow_index.fingerprint = fingerprint
+    return allow, allow_index
 
 
-def _deny(path: str) -> bool:
-    return False
+def _unknown(path: str) -> str | None:
+    return None
 
 
-def _checker(root: Path | None) -> Callable[[str], bool]:
+def _no_fingerprint(folders) -> str | None:
+    return None
+
+
+def _fits(cls: str | None, ceiling: str) -> bool:
+    """Whether a file of class ``cls`` (None: it cannot be read) may go to disk under ``ceiling``: a tenant's store
+    never (it is sealed to its own recipients), any other class up to the ceiling."""
+    from . import classes
+    if cls is None or cls.startswith(classes.TENANT):
+        return False
+    return _rank(cls) <= _rank(ceiling)
+
+
+def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], str | None], str, Callable]:
+    """(a file's class, None when it cannot be read; the read index's ceiling; the fingerprint of a verdict, see
+    :func:`gates`). Classes that cannot be read: every file None and no fingerprint (fail closed)."""
     try:
         from . import classes, config
         cfg = config.load(root)
@@ -57,19 +109,45 @@ def _checker(root: Path | None) -> Callable[[str], bool]:
         cfg_root = Path(cfg.root).resolve()
         machines = machine_bases(declared)
         floors = repo_floors(cfg, root)
+        ceiling = INDEX_CEILING if index is not None and _rank(folder_class(index, machines)) >= _rank(
+            INDEX_FOLDER_MIN) else CEILING
     except Exception:  # noqa: BLE001 - classes unknown: nothing on disk (fail closed)
-        return _deny
-    seen: dict[str, bool] = {}
+        return _unknown, CEILING, _no_fingerprint
+    seen: dict[str, str | None] = {}
+    memo: dict = {}
 
-    def check(path: str) -> bool:
+    def classify(path: str) -> str | None:
         if path not in seen:
             try:
-                cls = file_class(Path(path), declared, cfg_root, machines, floors)
-                seen[path] = _rank(cls) <= _rank(CEILING)
+                seen[path] = file_class(Path(path), declared, cfg_root, machines, floors, memo)
             except Exception:  # noqa: BLE001 - a class that cannot be read: memory only
-                seen[path] = False
+                seen[path] = None
         return seen[path]
-    return check
+
+    import hashlib
+    base = repr(([(d.name, d.cls, list(d.globs), list(d.machine)) for d in declared],
+                 [(str(b), c) for b, c in machines], sorted(floors.items()), str(cfg_root), ceiling, CEILING))
+
+    def fingerprint(folders) -> str | None:
+        try:
+            places = []
+            for f in folders:
+                d = _resolved_dir(Path(f))
+                top, main = repo_of(d)
+                places.append((str(d), str(top), str(main)))
+            return hashlib.blake2b(repr((base, places)).encode("utf-8"), digest_size=16).hexdigest()
+        except Exception:  # noqa: BLE001 - no fingerprint: each file is asked about
+            return None
+    return classify, ceiling, fingerprint
+
+
+def folder_class(folder: Path, machines: list[tuple[Path, str]]) -> str:
+    """The class of an engine folder under BRAIN_HOME (the read index's): the store of the deepest declared machine
+    path that holds it, else the floor of the engine's own stores (brain.classes FLOOR, sealed: COMPAT-6)."""
+    from . import classes
+    p = folder.resolve()
+    holders = [(len(base.parts), cls) for base, cls in machines if _rel(p, base) is not None]
+    return max(holders)[1] if holders else classes.FLOOR
 
 
 def machine_bases(declared: list) -> list[tuple[Path, str]]:
@@ -87,20 +165,68 @@ def machine_bases(declared: list) -> list[tuple[Path, str]]:
 
 
 def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Path, str]],
-               floors: dict[str, str]) -> str:
+               floors: dict[str, str], memo: dict | None = None) -> str:
     """The strictest class of the file ``f``: its declared stores' (the globs, read against the config's repo and
-    its own; the deepest machine path that holds it) and its repo's floor."""
+    its own; the deepest machine path that holds it) and its repo's floor. ``memo``, kept by the caller for one
+    ``machines`` list, holds the machine paths that hold each folder."""
     from . import classes
-    p = f.resolve()
+    p = _resolved(f)
     top, main = repo_of(p.parent)
-    rels = {p.relative_to(base).as_posix() for base in (cfg_root, top) if base is not None and p.is_relative_to(base)}
+    rels = {rel for base in (cfg_root, top) if base is not None and (rel := _rel(p, base)) is not None}
     found = [s.cls for rel in rels if (s := classes.store_of(declared, rel) if declared else None) is not None]
-    holders = [(len(base.parts), cls) for base, cls in machines if base == p or base in p.parents]
+    # a machine path holds the file when it holds its folder, or is the file itself
+    folder = str(p.parent)
+    above = memo.get(folder) if memo is not None else None
+    if above is None:
+        above = [(len(base.parts), cls) for base, cls in machines if _rel(p.parent, base) is not None]
+        if memo is not None:
+            memo[folder] = above
+    names = memo.get("\0names") if memo is not None else None
+    if names is None:   # each machine path's last name, case-folded once
+        names = [(os.path.normcase(base.name), base, cls) for base, cls in machines]
+        if memo is not None:
+            memo["\0names"] = names
+    name = os.path.normcase(p.name)
+    holders = above + [(len(base.parts), cls) for last, base, cls in names if last == name and _rel(p, base) == "."]
     if holders:
         found.append(max(holders)[1])   # the deepest machine path's store, as brain.jsonld reads it
     if main is not None and str(main) in floors:
         found.append(floors[str(main)])
-    return max(found, key=_rank, default="private")
+    # the strictest; a tenant's store wins a tie with confidential (it ranks as confidential but is sealed to its own
+    # recipients: never on disk, whatever else classes the file)
+    return max(found, key=lambda c: (_rank(c), c.startswith("tenant:")), default="private")
+
+
+# a folder's resolved path, once per process: a store's hundreds of files share a few folders, and Path.resolve() is a
+# system call per component on Windows
+_DIRS: dict[str, Path] = {}
+
+
+def _resolved(f: Path) -> Path:
+    """``f.resolve()``, its folder resolved once per process; a file that is itself a link is resolved whole."""
+    if f.is_symlink():
+        return f.resolve()
+    return _resolved_dir(f.parent) / f.name
+
+
+def _resolved_dir(d: Path) -> Path:
+    key = str(d)
+    if key not in _DIRS:
+        _DIRS[key] = d.resolve()
+    return _DIRS[key]
+
+
+def _rel(p: Path, base: Path) -> str | None:
+    """``p`` relative to ``base`` as a /-separated path ("." for ``base`` itself), or None outside it: the same answer
+    as ``p.relative_to(base)`` and ``base in p.parents``, by comparing the paths' parts (case-folded on Windows, as
+    pathlib compares them) instead of building every parent."""
+    pp, bp = p.parts, base.parts
+    if len(bp) > len(pp):
+        return None
+    fold = os.path.normcase
+    if any(fold(a) != fold(b) for a, b in zip(pp, bp)):
+        return None
+    return "/".join(pp[len(bp):]) or "."
 
 
 def repo_floors(cfg, root: Path | None) -> dict[str, str]:
