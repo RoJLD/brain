@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from brain import cli, keystore, msg, stream, vault
+from brain import cli, keystore, msg, msgseal, stream, vault
 
 FAKE = Path(__file__).parent / "fixtures" / "fake_age.py"
 SECRET_LIKE = "sk-ant-" + "a" * 30      # an Anthropic-shaped key (never a real one)
@@ -42,7 +42,7 @@ class Fleet:
             monkeypatch.delenv(var, raising=False)
         self.keystores: dict[str, dict] = {}
         self.fake = vault.Age([sys.executable, str(FAKE)], [sys.executable, str(FAKE), "keygen"])
-        monkeypatch.setattr(msg, "_age", lambda: self.fake)
+        monkeypatch.setattr(msgseal, "_age", lambda: self.fake)
 
     def save(self):
         (self.root / "config.json").write_text(json.dumps(self.config), encoding="utf-8")
@@ -166,7 +166,7 @@ def test_a_post_quantum_machine_and_classic_ones_read_one_message_sealed_by_clas
     fleet.key("alpha")
     beta = fleet.key("beta", pq=True)
     fleet.key("gamma")
-    assert msg.post_quantum(beta) and not msg.post_quantum(fleet.config["vault"]["recipients"]["recovery"]["age"])
+    assert msgseal.post_quantum(beta) and not msgseal.post_quantum(fleet.config["vault"]["recipients"]["recovery"]["age"])
     with fleet.on("alpha"):
         to_beta = fleet.send(["machine:beta"], body="for beta")
         wide = fleet.send(["role:coordinator"], body="for everyone")
@@ -220,7 +220,7 @@ def test_every_copy_must_give_the_signed_sum_so_no_reader_reads_another_body(fle
         with pytest.raises(msg.MsgError, match="not the one its sum names"):
             msg.open_body(split)                                        # beta's part says otherwise: refused
         assert msg.open_body(rec) == "all clear"
-    assert "all clear" not in json.dumps(rec) and rec["seal"]["sum"] != msg._sum("", "all clear")
+    assert "all clear" not in json.dumps(rec) and rec["seal"]["sum"] != msgseal._sum("", "all clear")
 
 
 def test_a_reader_tries_one_part_at_most_and_a_post_quantum_seal_failure_names_age_1_3(fleet):
@@ -229,13 +229,20 @@ def test_a_reader_tries_one_part_at_most_and_a_post_quantum_seal_failure_names_a
     with fleet.on("alpha"):
         rec = fleet.send(["machine:beta"], body="x")
     many = {**rec["seal"], "parts": [{"to": ["machine:beta"], "data": "AAAA"}] * 50}
-    assert len(msg._blobs(rec, many)) == 1 + msg.PARTS_MAX
+    assert len(msgseal._blobs(rec, many)) == 1 + msgseal.PARTS_MAX
     refuses = vault.Age([sys.executable, "-c", "import sys; sys.exit(1)"], [])
     with pytest.raises(msg.MsgError, match="needs age 1.3 or later"):
-        msg._seal_one(b"x", {"machine:beta": "age1pq1" + "q" * 40}, refuses)
+        msgseal._seal_one(b"x", {"machine:beta": "age1pq1" + "q" * 40}, refuses)
     with pytest.raises(msg.MsgError) as classic:
-        msg._seal_one(b"x", {"machine:alpha": "age1" + "q" * 40}, refuses)
+        msgseal._seal_one(b"x", {"machine:alpha": "age1" + "q" * 40}, refuses)
     assert "age 1.3" not in str(classic.value)
+    gone = vault.Age([str(fleet.tmp / "no-age-here")], [])
+    with pytest.raises(msg.MsgError):                               # an age that cannot start: said, no traceback
+        msgseal._seal_one(b"x", {"machine:alpha": "age1" + "q" * 40}, gone)
+    with fleet.on("alpha"):
+        with pytest.raises(msg.MsgError) as unread:
+            msg.open_body(rec, adapter=gone)
+    assert unread.value.code == 2 and rec["id"] in str(unread.value)
 
 
 def test_one_class_of_keys_makes_one_file_and_no_parts(fleet):
@@ -526,7 +533,7 @@ def test_declaring_keys_takes_public_keys_only(fleet):
     new = msg.key_add_text(text, "alpha", "age1" + "q" * 40, [SIGN])
     assert json.loads(new)["coordination"] == {"claims": "on", "stream": {"keys": {"alpha": {
         "age": "age1" + "q" * 40, "sign": SIGN}}}}
-    for bad in ("AGE-SECRET-KEY-1" + "Q" * 58, "not-a-key"):
+    for bad in ("AGE-SECRET-KEY-1" + "Q" * 58, "AGE-SECRET-KEY-PQ-1" + "Q" * 58, "not-a-key"):
         with pytest.raises(msg.MsgError, match="PUBLIC"):
             msg.key_add_text(text, "alpha", bad, [SIGN])
     for bad in ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "ssh-rsa AAAA"):   # a private header, split in the source

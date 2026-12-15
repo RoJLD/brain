@@ -132,3 +132,10 @@ def test_password_words_without_a_value_are_kept():
 def test_url_credentials_are_stripped():
     assert secretscan.strip_url_credentials("https://user:" + "secret" + "@github.com/o/r.git") == \
         "https://github.com/o/r.git"
+
+
+def test_an_age_identity_is_a_secret_of_either_class():
+    """A classic identity and a post-quantum one (age-keygen -pq), never their public keys."""
+    for head in ("AGE-SECRET-" + "KEY-1", "AGE-SECRET-" + "KEY-PQ-1"):
+        assert secretscan.scan_lines("key " + head + "Q" * 58) == [(1, "age-secret-key")], head
+    assert secretscan.scan_lines("age1pq1" + "q" * 60 + " age1" + "q" * 58) == []

@@ -37,6 +37,16 @@ def keygen(args: list[str]) -> int:
     return 0
 
 
+def mixed(recipients: list[str]) -> bool:
+    """age 1.3's refusal of post-quantum recipients beside classic ones, word for word."""
+    pq = [r.startswith(PQ_PREFIXES) for r in recipients]
+    if not any(pq) or all(pq):
+        return False
+    print("age: error: incompatible recipients: can't mix post-quantum and classic recipients, or the file "
+          "would be vulnerable to quantum computers", file=sys.stderr)
+    return True
+
+
 def main(args: list[str]) -> int:
     if args and args[0] == "keygen":
         return keygen(args[1:])
@@ -57,10 +67,7 @@ def main(args: list[str]) -> int:
             i += 1
     data = open(rest[0], "rb").read() if rest else sys.stdin.buffer.read()   # no input file: standard input
     if opts.get("mode") == "-e":
-        pq = [r.startswith(PQ_PREFIXES) for r in opts["-r"]]
-        if any(pq) and not all(pq):   # age 1.3's refusal, word for word
-            print("age: error: incompatible recipients: can't mix post-quantum and classic recipients, or the file "
-                  "would be vulnerable to quantum computers", file=sys.stderr)
+        if mixed(opts["-r"]):
             return 1
         out = MAGIC + "\n".join(opts["-r"]).encode() + b"\n--\n" + base64.b64encode(data)
     else:
