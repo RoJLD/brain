@@ -415,14 +415,25 @@ def _links_text(store: Path) -> tuple[str, ...]:
     return tuple(f.read_text(encoding="utf-8") if f.is_file() else "" for f in links.files(store))
 
 
-def _graph_views(args, root: Path, store: Path) -> int:
-    """The records' graph and the links graph, after the graph sync; 1 when the links graph cannot be written."""
+def _graph_views(args, root: Path, store: Path, read: dict[str, str]) -> int:
+    """The graphs derived after the graph sync: the records', the projects' and the settings', then the links graph,
+    which reads their nodes (``read`` takes what it read: :func:`_links_inputs`), then the premises. 1 when one of
+    them cannot be written (said; the links graph is written all the same)."""
+    failed = _registry_graphs(args, root, store)
+    if links.applies(store):
+        read.update(_links_inputs(root, store))
+    if _write_links(args, root, store) or failed:
+        return 1
+    _evaluate_premises(args, root, store)   # a status it moves, a DDR it files: one more pass of the links graph
+    return 0
+
+
+def _registry_graphs(args, root: Path, store: Path) -> int:
+    """The records' graph, the Project nodes and the Setting nodes; 1 when one cannot be written (said)."""
     if _records_view(root, store):
         n, e, left = records.write_graph(root, store)
         print(f"records graph: {n} node(s), {e} edge(s)" + (f", {left} link(s) to nodes not in the store"
                                                              if left else ""))
-    if _write_links(args, root, store):
-        return 1
     project = _project(args, root)
     if projectnodes.applies(project, store):   # the registry and the tree as Project nodes (brain.projectnodes)
         try:
@@ -439,7 +450,6 @@ def _graph_views(args, root: Path, store: Path) -> int:
             return 1
         print(f"settings graph: {n} node(s), {e} edge(s)"
               + (f", {moved} edge end(s) moved to a renamed key's id" if moved else ""))
-    _evaluate_premises(args, root, store)
     return 0
 
 
@@ -465,14 +475,20 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
     rc = _sync_graph(args, project, root, store, layout, owner=True)
     if rc:
         return rc
-    read = _links_docs(root) if links.applies(store) else {}   # the docs as the links graph is about to read them
-    if _graph_views(args, root, store):   # derived from the files: they may be what makes the store load again
+    # the marketplace rendered first: the links graph reads its files (a Hook node's scripts are its hooks.json's), so
+    # a pin move's new hooks are linked in this pass (wi-brain-sync-render-before-links). A render refused fails the
+    # sync below, after the views that do not need it
+    unrendered = neutral.applies(root) and render.main(root, "claude", do_write=True)
+    for line in render.keep_current(root, project.name, fix=True):   # AGENTS.md and the like, here
+        print(line)
+    read: dict[str, str] = {}   # what the links graph read, as it read it
+    if _graph_views(args, root, store, read):   # derived from the files: they may be what makes the store load again
         return 1
     held = _views_held(root, store)   # never a view rewritten from the graph of a store that does not load
     if held is None and _derived_views(args, project, root, store):
         return 1
     # the views that do not read the store's graph: written whether it loads or not (the registry's tree, the
-    # records' queue, the source's render), so a sync leaves the root's check green
+    # records' queue), so a sync leaves the root's check green
     if scopes.view_applies(root) and scopes.write_view(root):   # a brain's own root, once a tree is declared
         print(f"view: {scopes.VIEW} written")
     for line in loops.sync_lines(root, project.name):   # the loops as data (wi-brain-loops-view)
@@ -480,10 +496,8 @@ def _sync_views(args, project: projects.Project, root: Path, store: Path, layout
     if ddrs:
         _queue_changed(root, args)
         queued.append(True)
-    if neutral.applies(root) and render.main(root, "claude", do_write=True):   # the marketplace from the source
+    if unrendered:
         return 1
-    for line in render.keep_current(root, project.name, fix=True):   # AGENTS.md and the like, here
-        print(line)
     if held is None:
         _write_docs_view(project, root, store)   # after every doc this pass writes: its rows read their files
         held = _to_fixed_point(args, project, root, store, read)
@@ -505,34 +519,38 @@ def _derived_views(args, project: projects.Project, root: Path, store: Path) -> 
     return 0
 
 
-def _links_docs(root: Path) -> dict[str, str]:
-    """{path: sha256} of the docs the links graph reads in ``root``'s working tree (inventory.is_doc and the specs,
-    tracked or not ignored); {} when git cannot list them."""
+def _links_inputs(root: Path, store: Path) -> dict[str, str]:
+    """{path: sha256} of what the links graph of ``store`` reads and a sync may write after it: the docs in
+    ``root``'s working tree (inventory.is_doc and the specs, tracked or not ignored; none when git cannot list them)
+    and the store's other nodes and edges (an item, a Setting, a DDR). It also reads the files the render writes,
+    which are never written after it (:func:`_sync_views`)."""
     from .. import inventory
     try:
         out = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-co",
                               "--exclude-standard", "-z"], capture_output=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
-        return {}
-    paths = [p for p in out.decode("utf-8", "replace").split("\0") if p and (inventory.is_doc(p) or links.is_spec(p))]
-    return {p: views._digest(root / p) for p in sorted(paths)}
+        out = b""
+    docs = [root / p for p in out.decode("utf-8", "replace").split("\0")
+            if p and (inventory.is_doc(p) or links.is_spec(p))]
+    held = [store / "edges.yaml", *(store / "nodes").glob("*.yaml"), *(store / "edges").glob("*.yaml")]
+    return {f.as_posix(): views._digest(f) for f in sorted({*docs, *held} - set(links.files(store)))}
 
 
 def _to_fixed_point(args, project: projects.Project, root: Path, store: Path, read: dict[str, str]) -> int | None:
     """The derived views written again while the links graph moves (wi-brain-views-pr-refuses-stale-main): the links
     graph is derived from the docs, and the same pass then rewrites docs it reads (docs/reference/, the README), so
     one pass may leave it citing a heading those pages no longer hold, and brain check (the one writer's own) would
-    call stale a file the writer wrote. ``read``: the docs' digests as the last links graph read them
-    (:func:`_links_docs`). A pass that changed none of them is a fixed point, and the links graph is not derived
-    again; otherwise each further pass writes it again first, and the first that leaves it as it stood ends the loop,
-    PASSES passes in all at most, their count said. None when the views stand (written, or a fixed point the cap
-    kept from being reached: said, brain check names what moves), else the code to return: 1 when the links graph
-    cannot be written, :func:`_views_held`'s when the store no longer loads."""
+    call stale a file the writer wrote; the premises' step moves nodes it reads as well. ``read``: the digests of what
+    the last links graph read (:func:`_links_inputs`). A pass that changed none of it is a fixed point, and the links
+    graph is not derived again; otherwise each further pass writes it again first, and the first that leaves it as
+    it stood ends the loop, PASSES passes in all at most, their count said. None when the views stand (written, or a
+    fixed point the cap kept from being reached: said, brain check names what moves), else the code to return: 1 when
+    the links graph cannot be written, :func:`_views_held`'s when the store no longer loads."""
     if not links.applies(store):
         return None
     for n in range(2, PASSES + 1):
-        now = _links_docs(root)
-        if now == read:   # no doc it reads changed since: the links graph stands, no second derivation
+        now = _links_inputs(root, store)
+        if now == read:   # nothing it reads changed since: the links graph stands, no second derivation
             print(f"derived views: a fixed point in {n - 1} pass(es)")
             return None
         read = now
@@ -548,7 +566,7 @@ def _to_fixed_point(args, project: projects.Project, root: Path, store: Path, re
         if _derived_views(args, project, root, store):
             return 1
         _write_docs_view(project, root, store)
-    if _links_docs(root) == read:   # the last pass changed no doc the links graph reads
+    if _links_inputs(root, store) == read:   # the last pass changed nothing the links graph reads
         print(f"derived views: a fixed point in {PASSES} pass(es)")
         return None
     try:
