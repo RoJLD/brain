@@ -1095,7 +1095,8 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   (docs/merge-driver.md). Its fetch gets what the push's deadline leaves past 8 s, never more than 20 s. A base it
   could not refresh never passes: the push is refused with « git fetch origin main, then push again within 60 s »,
   and the guard reads that fetch when it cannot run its own. Its cost does not grow with the merges of the branch
-  (wi-brain-push-guard-merge-timeout). Override,
+  (wi-brain-push-guard-merge-timeout). A push nested in `bash -c` or behind a wrapper is read too
+  (wi-brain-merge-stale-main-3). Override,
   the owner's: `BRAIN_GUARD_ALLOW=merges:stale`.
 
 - **A merge on a machine that is not the merger** (`merges:merger`; wi-brain-ship-lock-repo, central mode): with

@@ -1,0 +1,18 @@
+{
+ "review-owed": [
+  "--json",
+  "--project"
+ ],
+ "review-owed add": [
+  "--pr",
+  "--project",
+  "--why",
+  "<item>"
+ ],
+ "review-owed settle": [
+  "--evidence",
+  "--pr",
+  "--project",
+  "<item>"
+ ]
+}

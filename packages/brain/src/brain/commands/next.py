@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import ageing, lots, nextrelease, planclaims, priorities, queue, waves
+from .. import ageing, lots, nextrelease, planclaims, priorities, queue, reviewowed, waves
 from ._common import _project, _repos, _store
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -35,7 +35,8 @@ USAGE = """\
                  not validated (by level, the first ones: brain item priority validates them; --json: proposals);
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
                  skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
-                 claims that cannot be read said (the plan degraded; --json: claims); last, the questions sessions
+                 claims that cannot be read said (the plan degraded; --json: claims); the PRs merged without their
+                 review round (brain review-owed; --json: review_owed); last, the questions sessions
                  asked {owner} in the last 7 days, live or archived, still unanswered (brain.asks; --json:
                  session_asks)
 """
@@ -82,11 +83,12 @@ def cmd_next(args, root: Path) -> int:
     rep = waves.next_report(counted.aged(ages))
     wp = _lots(args, root, store, rep, merged, view)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
+    owed = reviewowed.rows(pl.nodes)   # merged without their review round (wi-brain-post-merge-review-queue)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
                                 "proposals": lane, "claims": view.as_dict(), "session_asks": asked,
-                                "ageing": ages.as_dict()}, indent=2,
+                                "ageing": ages.as_dict(), "review_owed": owed}, indent=2,
                          ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
@@ -98,7 +100,7 @@ def cmd_next(args, root: Path) -> int:
         skipped = [f"ageing: no birth day from git ({ages.skipped}); the items without props.created do not age"] \
             if args.explain and ages.skipped else []
         print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])
-                        + skipped + asks_lines(asked, rep["owner"])))
+                        + skipped + reviewowed.lines(owed) + asks_lines(asked, rep["owner"])))
     return 0
 
 

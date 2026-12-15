@@ -18,8 +18,11 @@ HEAD while a merge is not committed yet) and their merge base, against the resul
   base and is not in ours).
 
 The files are the registered project's stores (``nodes/*.yaml`` and ``edges/*.yaml``, the generated ones left out),
-its journals and decision logs and every ``CHANGELOG*.md``, in the base or in the result (a whole file the resolution
-dropped counts); ``--path`` adds others. Exit 1 when the branch is behind or lost something, 2 on a git error.
+its journals and decision logs (with their fragments' folder: ``notes/journal/`` beside ``notes/journal.md``) and every
+``CHANGELOG*.md``, in the base or in the result (a whole file the resolution dropped counts); ``--path`` adds others.
+A node or an edge line moved to another file of its store (a store split into one file per node) is followed there:
+not lost, main's changes to the node compared where it went (wi-brain-merge-stale-main-3). Exit 1 when the branch is
+behind or lost something, 2 on a git error.
 
 **At the push** (wi-brain-merge-stale-main-2: the lesson regressed after brain merge-check shipped, since nothing ran
 it): the guard ``merges:stale`` runs :func:`stale` on each branch a ``git push`` sends that carries a merge of the
@@ -36,9 +39,10 @@ from collections import Counter
 from pathlib import Path
 
 import yaml
+from research_graph import fragments
 
 from . import graph, projects
-from .inventory import AuditError, git
+from .inventory import AuditError, _run_git, git
 
 GENERATED = "_generated_"
 _ID = re.compile(r"^-\s*\{\s*id:\s*\"?([^\",}\s]+)")
@@ -58,23 +62,32 @@ def _files(repo: Path, rev: str) -> set[str]:
 
 
 def watched(repo: Path, project: projects.Project | None, extra: list[str] | None = None,
-            revs: tuple[str, ...] = ()) -> dict[str, str]:
+            revs: tuple[str, ...] = (), blobs: _Blobs | None = None) -> dict[str, str]:
     """Path (repo-relative, posix) -> kind: append (journals, decision logs, edge files, CHANGELOGs) or nodes (a
     store's curated node files), among the index's files and those of ``revs`` (the base: a file the resolution
     dropped)."""
     tracked = set(git(repo, "ls-files", "-z").split("\0")) - {""}
     for rev in revs:
-        tracked |= _files(repo, rev)
+        tracked |= set(blobs.tree(rev)) if blobs else _files(repo, rev)
     out: dict[str, str] = {}
     for store in (project.stores if project else []):
         s = _rel(repo, store)
         if s is not None:
             out.update(_store_files(tracked, s))
-    logs = [_rel(repo, p) for p in [*(project.journals if project else []), *(project.decision_logs if project else [])]]
-    out.update({r: "append" for r in logs if r in tracked})
+    out.update(_log_files(repo, project, tracked))
     out.update({t: "append" for t in tracked if re.fullmatch(r"(?:.*/)?CHANGELOG[^/]*\.md", t)})
     out.update({p.replace("\\", "/"): "append" for p in extra or []})
     return out
+
+
+def _log_files(repo: Path, project: projects.Project | None, tracked: set[str]) -> dict[str, str]:
+    """The journals and decision logs, with the fragments of a log kept one file an entry (research_graph.fragments:
+    notes/journal/ beside notes/journal.md): each only grows, and one the resolution dropped is a whole entry lost
+    (wi-brain-merge-stale-main-3)."""
+    paths = [*project.journals, *project.decision_logs] if project else []
+    logs = [r for r in (_rel(repo, p) for p in paths) if r]
+    folders = tuple(f"{fragments.folder(r).as_posix()}/" for r in logs if r.endswith(".md"))
+    return {t: "append" for t in tracked if t in logs or (folders and t.endswith(".md") and t.startswith(folders))}
 
 
 def _rel(repo: Path, p: Path) -> str | None:
@@ -95,13 +108,6 @@ def _store_files(tracked: set[str], s: str) -> dict[str, str]:
         elif t.startswith(f"{s}/edges/") or t == f"{s}/edges.yaml":
             out[t] = "append"
     return out
-
-
-def _show(repo: Path, rev: str, path: str) -> str:
-    try:
-        return git(repo, "show", f"{rev}:{path}") if rev else ""
-    except AuditError:
-        return ""
 
 
 def _rev(repo: Path, ref: str) -> str:
@@ -137,12 +143,6 @@ def sides(repo: Path, base_sha: str, worktree: bool, head: str = "HEAD") -> dict
     ours_sha = _rev(repo, ours)
     mb = git(repo, "merge-base", ours_sha, base_sha, allow=(0, 1)).strip()
     return {"ours": ours_sha, "mb": mb, "merge": merge}
-
-
-def _mine(repo: Path, path: str, worktree: bool, head: str = "HEAD") -> str:
-    if worktree:
-        return (repo / path).read_text(encoding="utf-8") if (repo / path).is_file() else ""
-    return _show(repo, head, path)
 
 
 def _nodes(text: str) -> dict[str, dict]:
@@ -224,7 +224,7 @@ def _block_fields(blocks: dict[str, str], nid: str) -> dict:
     if text is None:
         return {}
     try:
-        got = _flatten(graph.load_yaml(text))
+        got = _flatten(graph.load_yaml(text + "\n"))   # an item's last line ends: a block scalar's value
     except yaml.YAMLError as exc:
         raise _Whole from exc
     if list(got) != [nid]:
@@ -298,9 +298,10 @@ def lost_nodes(base: str, mb: str, ours: str, result: str) -> tuple[list[tuple[s
 
 
 def check(repo: Path, project: projects.Project | None = None, base: str = "", fetch: bool = True,
-          worktree: bool = False, extra: list[str] | None = None, head: str = "HEAD") -> dict:
+          worktree: bool = False, extra: list[str] | None = None, head: str = "HEAD",
+          blobs: _Blobs | None = None) -> dict:
     """The check of ``head`` (a commit of the repo, HEAD by default: brain merge-ready passes a PR's head) against a
-    fresh ``base``."""
+    fresh ``base``; ``blobs``: what an earlier check of the same push read."""
     base = base or default_base(repo)
     remotes = set(git(repo, "remote").split())
     if fetch and base.split("/", 1)[0] in remotes and "/" in base:
@@ -308,26 +309,257 @@ def check(repo: Path, project: projects.Project | None = None, base: str = "", f
     base_sha = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
     s = sides(repo, base_sha, worktree, head)
     behind = not (_contains(repo, base_sha, _rev(repo, head)) or _contains(repo, base_sha, s["merge"]))
-    files = watched(repo, project, extra, revs=(base_sha, head))
+    blobs = blobs or _Blobs(repo)
+    files = watched(repo, project, extra, revs=(base_sha, head), blobs=blobs)
     out = {"base": base, "base_sha": base_sha, "behind": behind, "files": len(files), "lost": [], "lost_ids": [],
            "merge_base": s["mb"]}
     if behind or not files or not s["mb"]:
         return out
-    by_main = _changed(repo, s["mb"], base_sha)   # one call: only the files main changed are read
-    for path, kind in sorted(files.items()):
-        if path not in by_main:
-            continue
-        texts = [_show(repo, base_sha, path), _show(repo, s["mb"], path)]
-        if texts[0] == texts[1]:
-            continue  # main did not change it since the merge base
-        result = _mine(repo, path, worktree, head)
-        if kind == "append":
-            out["lost"] += [{"path": path, "line": n, "text": t} for n, t in lost_lines(*texts, result)]
-            continue
-        lost, gone = _node_losses(path, texts, _show(repo, s["ours"], path), result)
+    by_main = _changed(repo, s["mb"], base_sha)   # one call: only the files main changed are read, in one batch
+    moved = sorted(p for p in files if p in by_main)
+    sides_ = _Sides(repo, {"base": base_sha, "mb": s["mb"], "ours": s["ours"], "result": "" if worktree else head},
+                    blobs)
+    sides_.load(moved)
+    for path in moved:
+        lost, gone = _check_file(sides_, path, files[path])
         out["lost"] += lost
         out["lost_ids"] += gone
     return out
+
+
+def _check_file(sides_: _Sides, path: str, kind: str) -> tuple[list[dict], list[dict]]:
+    """(the lost lines, edges or fields, the lost ids) of one watched file main changed."""
+    if kind == "nodes":
+        return _check_nodes(sides_, path)
+    if path.endswith(".yaml") and _store_of(path):
+        return _check_edges(sides_, path), []
+    texts = (sides_.text(side, path) for side in ("base", "mb", "result"))
+    return [{"path": path, "line": n, "text": t} for n, t in lost_lines(*texts)], []
+
+
+# --- a node or an edge moved to another file of its store (wi-brain-merge-stale-main-3) ----------------------------
+# A store split into one file per node (nodes/work.yaml -> nodes/<id>.yaml, edges/<id>.yaml), by the branch or by main,
+# moves every node and edge. Compared file by file, a moved node read as lost, or its changed fields were never
+# compared. So before a node file is compared, the merge base's, the branch's and the result's text of that file are
+# completed with each node of main's that the side holds in another file of the store: the comparison then is the one
+# of an unsplit store. An edge is compared whole (its item, then its parsed fields), against every edge file of the
+# store. Blobs are read in batches, and a side's whole store only when a node or an edge is not where main has it.
+
+def _ids(text: str) -> set[str]:
+    blocks = _blocks(text)
+    return set(blocks) if blocks is not None else set(_nodes(text))
+
+
+def _store_of(path: str) -> str:
+    """The store folder of a store's node or edge file (``notes/graph/nodes/x.yaml`` -> ``notes/graph``), else ''."""
+    for part in ("/nodes/", "/edges/"):
+        if part in f"/{path}":
+            return f"/{path}".rsplit(part, 1)[0].lstrip("/")
+    return path.rsplit("/", 1)[0] if path.endswith("/edges.yaml") else ""
+
+
+def _units(text: str) -> list[tuple[int, str]]:
+    """(line number, text) of each item of an edge file, whole (a block or a folded flow edge is one unit), and of
+    each other line (a comment); blank lines are none."""
+    out: list[tuple[int, list[str]]] = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        if line[0] in " \t" and out and out[-1][1][0].startswith("-"):
+            out[-1][1].append(line.rstrip())
+        else:
+            out.append((n, [line.rstrip()]))
+    return [(n, "\n".join(lines)) for n, lines in out]
+
+
+def _edge(unit: str) -> dict | None:
+    """The edge an item holds, None for a comment or an item that is not one edge."""
+    try:
+        data = graph.load_yaml(unit) if unit.startswith("-") else None
+    except yaml.YAMLError:
+        return None
+    edge = data[0] if isinstance(data, list) and len(data) == 1 else None
+    return edge if isinstance(edge, dict) and edge.get("from") and edge.get("to") else None
+
+
+def _holds(units: set[str], unit: str) -> bool:
+    """Whether ``units`` hold ``unit``: the same text, or the same edge written otherwise; an edge that may carry a
+    comment (« # ») by its text only, as parsing drops the comment."""
+    if unit in units:
+        return True
+    edge = _edge(unit) if " #" not in unit else None
+    if edge is None:
+        return False
+    ends = (str(edge["from"]), str(edge["to"]))
+    return any(_edge(u) == edge for u in units if all(e in u for e in ends))
+
+
+def _has_version(units: set[str], unit: str) -> bool:
+    """Whether ``units`` hold a version of the edge of ``unit``, its props and its style aside (its ends and its type
+    name it); a comment, its text."""
+    edge = _edge(unit)
+    if edge is None:
+        return unit in units
+    ends = (str(edge["from"]), str(edge["to"]))
+    found = (_edge(u) for u in units if all(e in u for e in ends))
+    return any(e is not None and all(e.get(k) == edge.get(k) for k in ("from", "to", "type")) for e in found)
+
+
+class _Blobs:
+    """The repo's blobs as text, read in batches (one git cat-file --batch for all those asked at once), each once, and
+    the commits' file lists."""
+
+    def __init__(self, repo: Path):
+        self.repo = repo
+        self.texts: dict[str, str] = {}
+        self._known: dict[str, set[str]] = {}
+        self._trees: dict[str, dict[str, str]] = {}
+
+    def tree(self, rev: str) -> dict[str, str]:
+        """path -> blob id of a commit's files, listed once."""
+        if rev not in self._trees:
+            rows = (row.partition("\t") for row in git(self.repo, "ls-tree", "-r", "-z", rev).split("\0"))
+            self._trees[rev] = {name: meta.split()[2] for meta, _, name in rows if meta.split()[1:2] == ["blob"]}
+        return self._trees[rev]
+
+    def read(self, shas) -> None:
+        want = sorted({s for s in shas if s} - set(self.texts))
+        if not want:
+            return
+        code, raw, err = _run_git(self.repo, ["cat-file", "--batch"], ("\n".join(want) + "\n").encode())
+        if code:
+            raise AuditError(f"git cat-file --batch in {self.repo} failed: {err.decode('utf-8', 'replace')[-300:]}")
+        pos = 0
+        for sha in want:
+            end = raw.index(b"\n", pos)
+            head = raw[pos:end].split()
+            if len(head) != 3:
+                raise AuditError(f"git cat-file in {self.repo}: {raw[pos:end].decode('utf-8', 'replace')}")
+            size = int(head[2])
+            self.texts[sha] = raw[end + 1:end + 1 + size].decode("utf-8", "replace")
+            pos = end + size + 2
+
+    def ids(self, sha: str) -> set[str]:
+        if sha not in self._known:
+            self._known[sha] = _ids(self.texts[sha])
+        return self._known[sha]
+
+
+class _Sides:
+    """The files of each side of a check (base, mb, ours, result), a commit or the working tree ('')."""
+
+    def __init__(self, repo: Path, revs: dict[str, str], blobs: _Blobs):
+        self.repo, self.revs, self.blobs = repo, revs, blobs
+        self._homes: dict[tuple[str, str], dict[str, list[str]]] = {}
+        self._edges: dict[tuple[str, str], set[str]] = {}
+
+    def tree(self, side: str) -> dict[str, str]:
+        """path -> blob id of a commit's files."""
+        return self.blobs.tree(self.revs[side])
+
+    def load(self, paths: list[str]) -> None:
+        """``paths`` on every side that is a commit, in one batch."""
+        self.blobs.read(self.tree(side).get(p, "") for side, rev in self.revs.items() if rev for p in paths)
+
+    def text(self, side: str, path: str) -> str:
+        if not self.revs[side]:
+            f = self.repo / path
+            return f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
+        sha = self.tree(side).get(path, "")
+        self.blobs.read([sha])
+        return self.blobs.texts.get(sha, "")
+
+    def store_files(self, side: str, store: str, kind: str) -> list[str]:
+        """The curated files of the store's ``kind`` folder (nodes, edges with edges.yaml) on a side, read."""
+        if self.revs[side]:
+            names = list(self.tree(side))
+        else:
+            names = [f.relative_to(self.repo).as_posix() for f in (self.repo / store / kind).rglob("*.yaml")]
+            names += [f"{store}/{kind}.yaml"]
+        found = sorted(p for p, k in _store_files(set(names), store).items()
+                       if k == {"nodes": "nodes", "edges": "append"}[kind])
+        if self.revs[side]:
+            self.blobs.read(self.tree(side)[p] for p in found)
+        return found
+
+    def home(self, side: str, store: str, nid: str, skip: str) -> str:
+        """The node file of the store, other than ``skip``, that holds the node on a side, ''."""
+        key = (side, store)
+        if key not in self._homes:
+            homes: dict[str, list[str]] = {}
+            for path in self.store_files(side, store, "nodes"):
+                ids = self.blobs.ids(self.tree(side)[path]) if self.revs[side] else _ids(self.text(side, path))
+                for i in ids:
+                    homes.setdefault(i, []).append(path)
+            self._homes[key] = homes
+        return next((p for p in self._homes[key].get(nid, []) if p != skip), "")
+
+    def complete(self, side: str, path: str, ids: set[str]) -> tuple[str, dict[str, str]]:
+        """(the side's text of the node file ``path`` with each node of ``ids`` it lacks there and holds in another
+        file of the store, where each of these is)."""
+        text = self.text(side, path)
+        there = _ids(text)
+        homes = {nid: self.home(side, _store_of(path), nid, path) for nid in sorted(ids - there)}
+        homes = {nid: p for nid, p in homes.items() if p}
+        by_file: dict[str, list[str]] = {}
+        for nid, p in homes.items():
+            by_file.setdefault(p, []).append(nid)
+        items = [item for p, nids in by_file.items() for item in _items(self.text(side, p), nids)]
+        if not items:
+            return text, homes
+        # its own items first, dumped again when the file is of another shape (a flow list: nothing can follow it); the
+        # final newline is part of a block scalar's value
+        own = [text.rstrip("\n")] if there and _blocks(text) is not None else _items(text, sorted(there))
+        return "\n".join([*own, *items]) + "\n", homes
+
+    def edges(self, side: str, store: str) -> set[str]:
+        """The units of every edge file of the store on a side."""
+        key = (side, store)
+        if key not in self._edges:
+            self._edges[key] = {u for p in self.store_files(side, store, "edges") for _, u in _units(self.text(side, p))}
+        return self._edges[key]
+
+
+def _items(text: str, ids: list[str]) -> list[str]:
+    """The items of ``ids`` in a node file's text: as written when the file is read item by item, else dumped again."""
+    blocks = _blocks(text)
+    if blocks is not None:
+        return [blocks[nid] for nid in ids]
+    try:
+        data = graph.load_yaml(text)
+    except yaml.YAMLError:
+        return []   # not read: the node stays lost, said
+    nodes = {str(n["id"]): n for n in data if isinstance(n, dict) and n.get("id")} if isinstance(data, list) else {}
+    return [yaml.safe_dump([nodes[nid]], allow_unicode=True, sort_keys=False).rstrip("\n") for nid in ids if nid in nodes]
+
+
+def _check_nodes(sides_: _Sides, path: str) -> tuple[list[dict], list[dict]]:
+    """A node file's lost fields and ids, each side's text completed with the nodes it holds elsewhere; a node the
+    result keeps in place as main has it needs nothing."""
+    base = sides_.text("base", path)
+    ours_b, kept = _blocks(base), _blocks(sides_.text("result", path))
+    ids = _ids(base) if ours_b is None or kept is None else {n for n, item in ours_b.items() if kept.get(n) != item}
+    mb, ours, result = (sides_.complete(side, path, ids) for side in ("mb", "ours", "result"))
+    lost, gone = _node_losses(path, [base, mb[0]], ours[0], result[0])
+    for x in lost:
+        where = result[1].get(x["text"].split(" ", 1)[0])
+        x["text"] += f" (moved to {where})" if where else ""
+    return lost, gone
+
+
+def _check_edges(sides_: _Sides, path: str) -> list[dict]:
+    """The edges (and comments) of main's, in an edge file it changed, that the result lost, whatever file of the store
+    holds them: one main brought or changed that the result does not hold as main has it; one main only moved (the
+    merge base's store held it) that the result holds no version of though the branch did (else the branch removed it
+    on purpose; a version the branch changed is its own work)."""
+    before = {u for _, u in _units(sides_.text("mb", path))}
+    kept = {u for _, u in _units(sides_.text("result", path))}
+    left = [(n, u) for n, u in _units(sides_.text("base", path)) if u not in before and u not in kept]
+    if not left:
+        return []
+    mb, ours, result = (sides_.edges(side, _store_of(path)) for side in ("mb", "ours", "result"))
+    return [{"path": path, "line": n, "text": " ".join(u.split())} for n, u in left if not _holds(result, u)
+            and (not _holds(mb, u) or (_has_version(ours, u) and not _has_version(result, u)))]
 
 
 def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[list[dict], list[dict]]:
@@ -484,14 +716,15 @@ def _stale_against(repo: Path, head: str, project: projects.Project | None, base
     note = f" ({why_fetch}; {base} as last fetched)" if why_fetch else ""
     sides_ = [(p2, f"the commit of {base} it merged ({p2[:8]})")]
     sides_ += [(base_sha, f"a fresh {base}")] if p2 != base_sha else []   # the merge took the fresh base: once
+    blobs = _Blobs(repo)   # the second check reads only what the first did not
     for against, what in sides_:
-        r = check(repo, project, against, fetch=False, head=head)
+        r = check(repo, project, against, fetch=False, head=head, blobs=blobs)
         lost = [] if r["behind"] else _lost(r)
         if lost:
             return (f"the merge {m[:8]} lost {len(lost)} line(s) or node(s) of {what}, first {lost[0]}; put them "
                     f"back (git show {base}:<path>), then brain merge-check{note}")
     resolved = _changed(repo, f"{m}^1", m) & _changed(repo, p2, m)
-    moved = sorted(resolved & _changed(repo, p2, base_sha) & set(watched(repo, project, revs=(base_sha, head))))
+    moved = sorted(resolved & _changed(repo, p2, base_sha) & set(watched(repo, project, revs=(base_sha, head), blobs=blobs)))
     if moved:
         more = f" and {len(moved) - 3} more" if len(moved) > 3 else ""
         return (f"the merge {m[:8]} resolved {', '.join(moved[:3])}{more} against a commit of {base} ({p2[:8]}), and "
