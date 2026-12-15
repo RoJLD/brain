@@ -125,7 +125,9 @@ def foreign_nodes(root: Path | None, store: Path) -> dict | None:
     others = _others(root, store)
     sources = snapshots.store_sources(store) + [(str(s / "nodes"), "*.yaml") for _, s in others]
     key = f"{_key(store)}|{snapshots.digest([(label, _key(s)) for label, s in others])}"
-    return snapshots.cached("foreign", key, sources, lambda: _foreign_nodes(root, store, others))
+    from research_graph import loader
+    code = [__file__, loader.__file__, projects.__file__]   # an engine edited in place rebuilds it
+    return snapshots.cached("foreign", key, sources, lambda: _foreign_nodes(root, store, others), code=code)
 
 
 def _foreign_nodes(root: Path | None, store: Path, others: list[tuple[str, Path]] | None = None) -> dict | None:

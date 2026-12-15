@@ -119,18 +119,42 @@ def load_store(store_dir: str | Path, schema: Schema | None = None,
 
     Within :func:`research_graph.snapshots.disk_index` (a brain command's run), a store loaded with its own schema is
     read from its snapshot while none of its files changed (research_graph.snapshots): the same graph, without
-    reading its files."""
+    reading its files. The snapshot holds the store's own data alone: another store's node keeps its id there, and
+    its type, title, status and store are put back from ``foreign`` on each read (they are the other store's, whose
+    class the store's sources do not say), the snapshot keyed by the ids ``foreign`` holds."""
     if schema is None:
         from . import snapshots
         if snapshots.active():
             store = Path(store_dir)
-            key = (f"{os.path.normcase(os.path.abspath(store))}|networkx {nx.__version__}|"
-                   f"{snapshots.digest(sorted((foreign or {}).items()))}")
+            ids = sorted(str(k) for k in (foreign or {}))
+            key = f"{os.path.normcase(os.path.abspath(store))}|networkx {nx.__version__}|{snapshots.digest(ids)}"
             code = [__file__, premises.__file__, sys.modules[Schema.__module__].__file__]
             return snapshots.cached("store", key, snapshots.store_sources(store),
-                                    lambda: _load_store(store, None, foreign),
-                                    snapshots.graph_data, snapshots.graph_of, code=code)
+                                    lambda: _load_store(store, None, foreign), _own_data,
+                                    lambda data: _with_foreign(data, foreign or {}), code=code)
     return _load_store(Path(store_dir), schema, foreign)
+
+
+def _own_data(g: nx.DiGraph) -> dict:
+    """The snapshot of a loaded store: :func:`research_graph.snapshots.graph_data` with each other store's node
+    emptied (its id alone, listed in ``foreign``), so no other store's text is written."""
+    from . import snapshots
+    data = snapshots.graph_data(g)
+    others = [n for n, a in data["node"].items() if FOREIGN in a]
+    data["node"] = {n: ({} if n in others else a) for n, a in data["node"].items()}
+    data["foreign"] = others
+    return data
+
+
+def _with_foreign(data: dict, foreign: Mapping) -> nx.DiGraph:
+    """The graph of :func:`_own_data`'s snapshot, each other store's node given back its attributes from
+    ``foreign``, as :func:`_add_edges` gives them."""
+    from . import snapshots
+    others = data.pop("foreign")
+    g = snapshots.graph_of(data)
+    for nid in others:
+        _foreign_node(g, nid, foreign[nid])
+    return g
 
 
 def _load_store(store: Path, schema: Schema | None, foreign: Mapping[str, Mapping | str] | None) -> nx.DiGraph:

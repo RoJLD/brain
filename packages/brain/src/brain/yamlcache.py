@@ -192,7 +192,9 @@ def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Pat
         found.append(max(holders)[1])   # the deepest machine path's store, as brain.jsonld reads it
     if main is not None and str(main) in floors:
         found.append(floors[str(main)])
-    return max(found, key=_rank, default="private")
+    # the strictest; a tenant's store wins a tie with confidential (it ranks as confidential but is sealed to its own
+    # recipients: never on disk, whatever else classes the file)
+    return max(found, key=lambda c: (_rank(c), c.startswith("tenant:")), default="private")
 
 
 # a folder's resolved path, once per process: a store's hundreds of files share a few folders, and Path.resolve() is a

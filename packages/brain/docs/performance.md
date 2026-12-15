@@ -9,7 +9,7 @@ held by budgets, measured by a bench in the repo and guarded by a test of the im
 | Path | Budget | Measured by |
 |---|---|---|
 | The guard hook (`hooks/guard.sh`, PreToolUse) | under 100 ms p95 per tool call | `guard-prefilter`, `guard-shell`, `guard-edit` |
-| A read command (`brain item show`, `brain next`, `brain queue`) | under 300 ms p95 | `item-show`, `next`, `queue` |
+| A read command (`brain item show`, `brain items`, `brain next`, `brain queue`) | under 300 ms p95 | `item-show`, `items`, `next`, `queue` |
 | `brain --version`, the command line's start | under 300 ms p95 | `version` |
 
 The order of the work, from the item: lazy imports first, then a graph index (a parse cache, then an index or the
@@ -183,11 +183,31 @@ What still breaks its budget, and why:
   environment-assignment pattern, about 45 ms). Lazy imports do not move it: every check runs on every call. Its
   route is the compiled hook (`wi-brain-native-hooks`); the prefilter, which lets most read-only shell calls through
   without Python, is already within budget.
-- **The read commands**: the private stores' parsing is gone from the warm path; what is left is the confidential
-  records' parsing (826 DDRs, which the class rule keeps off the disk), the command's own work over every store of
-  every project (`item show` checks an id across the stores; `next` and `queue` read the decision records, the JSON
-  ledgers and the graph through networkx), the domain modules each command imports (`next`: the lots,
-  collisions and waves modules, about 130 brain modules), and regex compiles. Their route is a graph index that
-  answers a read without loading every store (an index refreshed when the graph changes, or the resident `brain
-  serve`, which keeps the confidential records in its memory, never on disk), then the lazy imports of the domain
-  modules they need.
+- **The read commands**: see « Measured (2026-12-15) » below.
+
+## Measured (2026-12-15): the read index
+
+One Windows machine (16 cores, Python 3.12, loaded by other sessions throughout), the bench with `--runs 5 --home`
+(the real BRAIN_HOME, so the owner's classes) on the owner's records split one file per item (about 3,300 store
+files, 861 confidential DDRs), base (0.11.0's main) and branch back to back, the second of two rounds, p50 / p95 in ms:
+
+| Case | Before | After | Budget |
+|---|---|---|---|
+| `version` | 208 / 218 | 173 / 174 | 300: met |
+| `item-show` | 10,676 / 22,178 | 843 / 883 | 300: over |
+| `items` | 7,541 / 7,581 | 791 / 805 | 300: over |
+| `next` | 11,821 / 12,226 | 3,455 / 3,521 | 300: over |
+| `queue` | 20,161 / 20,756 | 7,391 / 8,019 | 300: over |
+
+The base's figures on the split store are mostly the YAML cache's class check (every parent of each of 3,300 files),
+now made per folder. What still breaks the budget:
+
+- **A process's start** (`item show`, `items`): about 700 ms of imports on this machine under load (networkx alone
+  about 240 ms: every graph read builds a networkx graph, a snapshot's too), the registry read (about 150 ms), the
+  command's ledger line (about 140 ms, an append the antivirus scans). The index itself reads in tens of ms. Its route:
+  the resident `brain serve` for the command line (a process kept running: the owner's call), or a graph read without
+  networkx.
+- **`queue`**: the desktop app's session files, parsed whole (about 2.7 s: 592 files, 214 MB, for four keys at their
+  head), the spec questions through `research_graph pending` (about 1 s), the transcripts' listing (about 1 s).
+- **`next`**: the lots module's imports (about 0.5 s), the merged-PR overlay's git runs (about 0.6 s, now side by side
+  across repos), `waves.load` read twice.

@@ -426,3 +426,17 @@ def test_a_reclassed_store_s_snapshot_is_refused_and_removed_through_a_command(t
     yamlcache._REPOS.clear()
     assert cli.main(["--root", str(two["secret"]), "items"]) == 0
     assert "wi-z" in capsys.readouterr().out and b"secretword" not in _index_bytes()
+
+
+def test_a_tenant_class_wins_a_tie_with_a_confidential_one(tmp_path, monkeypatch):
+    """A file a confidential glob classes, in a repo whose floor is a tenant's: the tenant's (they rank alike, but a
+    tenant's store is sealed to its own recipients), so never on disk."""
+    from brain import classes, config
+    repo, files, _index = _classes_world(tmp_path, monkeypatch)
+    cfg = config.load(None)
+    declared, _ = classes.stores(cfg)
+    f = files["confidential"]
+    main = str(yamlcache.repo_of(f.resolve().parent)[1])
+    cls = yamlcache.file_class(f, declared, Path(cfg.root).resolve(), [], {main: "tenant:acme"})
+    assert cls == "tenant:acme" and not yamlcache._fits(cls, yamlcache.INDEX_CEILING)
+    assert yamlcache.file_class(f, declared, Path(cfg.root).resolve(), [], {}) == "confidential"

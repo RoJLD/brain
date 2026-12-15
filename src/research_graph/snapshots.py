@@ -199,7 +199,8 @@ def cached(kind: str, key: str, sources: Iterable[Source], build: Callable[[], T
         else:
             stats["hits"] += 1
             if fp_written != fp:   # the classes changed and still allow it: the next read takes the new verdict
-                _write(folder, entry, kind, key, before, found, fp)
+                with contextlib.suppress(Exception):   # encoded again: decode may have filled in what is not kept
+                    _write(folder, entry, kind, key, before, encode(out), fp)
             return out
     stats["misses"] += 1
     result = build()

@@ -294,8 +294,10 @@ def test_a_foreign_mapping_is_part_of_the_key(tmp_path):
     with snapshots.disk_index(tmp_path / "index", lambda p: True):
         a = load_store(store, foreign={"wi-far": {"store": "far", "title": "Far", "status": "todo"}})
         b = load_store(store, foreign={"wi-far": {"store": "far", "title": "Far", "status": "done"}})
+        c = load_store(store, foreign={"wi-far": "far", "wi-other": "other"})   # other ids: another snapshot
     assert a.nodes["wi-far"]["status"] == "todo" and b.nodes["wi-far"]["status"] == "done"
-    assert snapshots.stats["writes"] == 2
+    assert c.nodes["wi-far"]["status"] is None and "wi-other" not in c
+    assert snapshots.stats["writes"] == 2 and snapshots.stats["hits"] == 1
 
 
 def test_a_store_that_does_not_load_is_never_written(tmp_path):
@@ -459,3 +461,21 @@ def test_a_name_turned_into_a_link_changes_the_stamp(tmp_path):
         pytest.skip("no symbolic links here")
     after, _ = snapshots.stamp([(str(a.parent), "*.yaml")])
     assert before != after
+
+
+def test_another_store_s_nodes_keep_their_id_alone_in_the_snapshot(tmp_path):
+    """The store's sources do not say the other store's class: its node's title, status and type are never written,
+    they are put back from ``foreign`` on each read."""
+    store = _store(tmp_path)
+    (store / "edges" / "x.yaml").write_text("- {from: wi-1, to: wi-far, type: depends_on}\n", encoding="utf-8")
+    _age(store)
+    far = {"wi-far": {"store": "far:graph", "type": "WorkItem", "title": "farword", "status": "todo"}}
+    with snapshots.disk_index(tmp_path / "index", lambda p: True):
+        a = load_store(store, foreign=far)
+        far2 = {"wi-far": {"store": "far:graph", "type": "WorkItem", "title": "farword2", "status": "done"}}
+        b = load_store(store, foreign=far2)   # the same ids: the same snapshot, the new attributes
+    data = b"".join((tmp_path / "index" / e).read_bytes() for e in os.listdir(tmp_path / "index"))
+    assert b"farword" not in data and b"far:graph" not in data
+    assert a.nodes["wi-far"]["title"] == "farword" and b.nodes["wi-far"]["title"] == "farword2"
+    assert b.nodes["wi-far"]["status"] == "done" and snapshots.stats["hits"] == 1
+    _same(b, load_store(store, foreign=far2))
