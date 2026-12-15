@@ -153,12 +153,8 @@ def _premise_propose(args, root: Path, store: Path) -> int:
 def _premise_eval(args, root: Path, store: Path) -> int:
     """``brain decision premise eval``: the checks and the triggers read now (brain.premiseeval); --write records and
     files what a sync would."""
-    from datetime import date as _date
-
     from .. import premiseeval
-    try:
-        _date.fromisoformat(args.today or "2000-01-01")
-    except ValueError:
+    if args.today and not premiseeval.is_day(args.today):
         print(f"brain: --today {args.today!r}: YYYY-MM-DD", file=sys.stderr)
         return 1
     project = _project(args, root).name
