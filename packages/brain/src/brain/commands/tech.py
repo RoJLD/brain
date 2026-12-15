@@ -104,7 +104,12 @@ def _rings(args, root: Path, store: Path) -> int:
 
 
 def _watch(args, root: Path, store: Path, sub_cmd: str) -> int:
-    """brain tech measure|triggers (brain.techtriggers): a plan, then --write."""
+    """brain tech measure|triggers (brain.techtriggers): a plan, then --write; a malformed --today is refused before
+    anything is read (brain decision premise eval's rule)."""
+    from .. import premiseeval
+    if args.today and not premiseeval.is_day(args.today):
+        print(f"brain: --today {args.today!r}: YYYY-MM-DD", file=sys.stderr)
+        return 1
     project = _project(args, root).name
     if sub_cmd == "measure":
         doc = techtriggers.measure(store, root, project, args.today or "", args.tech or "")

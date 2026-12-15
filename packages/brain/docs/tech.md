@@ -116,8 +116,9 @@ brain tech triggers --write                       # files the met ones as revisi
   seconds of the dependency probe's last run; `ledger:cost.Nd` and `ledger:sessions.Nd`, the token ledger;
   `node:ID/PROP`, a node's number, such as a bench item's result), `brain tech measure` reads it; `--write` records it
   on the limit with its day and evidence, once a day (a second run on the same day writes nothing). A `measured_by`
-  in free text is listed `by hand` and never written. The value is what `v1:measure node:<limit>/value` and a
-  `revisit_when` `above:N`/`below:N` read. `brain sync` does not measure (a daily sync would rewrite the file each
+  in free text is listed `by hand` and never written. The value is what `v1:measure node:<limit>/value` reads, and a
+  `revisit_when` `above:N`/`below:N` on a limit without a `--check`; a checkable limit's `above:N`/`below:N` reads its
+  check's measure now, never the value recorded on an earlier day (a measure it cannot read reads unknown). `brain sync` does not measure (a daily sync would rewrite the file each
   day): run it when a value matters, before `brain tech triggers`.
 - **A trigger written as a check** (`v1:...`, the premises' grammar) is read by the one evaluator
   (`brain.premiseeval.evaluate`) and is **met when the check holds**: the trigger states what would reopen the

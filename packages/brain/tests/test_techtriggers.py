@@ -164,3 +164,47 @@ def test_an_unknown_reference_is_refused(lab, capsys):
     capsys.readouterr()
     assert brain("tech", "measure", "tech-nope") == 1 and "tech-nope" in capsys.readouterr().err
     assert brain("tech", "triggers", "tech-nope") == 1
+
+
+def test_a_checkable_limits_revisit_measures_now_after_its_value_was_written(lab, capsys):
+    """Review of #464: brain tech measure --write records props.value on a limit; a checkable limit's
+    above:N/below:N revisit still reads its check's measure now, never that snapshot of an earlier day."""
+    from brain import premises
+    root, store = lab
+    assert brain("tech", "limit", "yaml", "--statement", "Recall stays low", "--metric", "recall",
+                 "--measured-by", "node:wi-bench/recall", "--check", "v1:measure node:wi-bench/recall < 0.9",
+                 "--slug", "recall-stays-low") == 0
+    lid = "asm-lab-recall-stays-low"
+    premises.add(store, ADR, premises.REVISIT, lid, {"when": "above:0.85"})
+    assert brain("tech", "measure", lid, "--today", "2026-06-01", "--write") == 0
+    assert graph.node_index(store)[lid][1]["props"]["value"] == 0.82
+    graph.set_item(store, "wi-bench", ["props.recall=0.95"])            # the bench moved since the measure
+    doc = premiseeval.report(store, root, "lab", "2026-06-02")
+    [t] = [t for t in doc["triggers"] if t["to"] == lid]
+    assert t["state"] == "met" and "0.95" in t["evidence"], t
+    graph.set_item(store, "wi-bench", ["props.recall=n/a"])             # unreadable now: unknown, never the snapshot
+    [t] = [t for t in premiseeval.report(store, root, "lab", "2026-06-02")["triggers"] if t["to"] == lid]
+    assert t["state"] == "unknown", t
+
+
+@pytest.mark.parametrize("check", ["v1:measure node:wi-bench/recall", "v1:measure", "v2:measure node:wi-bench/recall < 1"])
+def test_a_measure_check_it_cannot_read_is_unknown_never_the_snapshot_nor_a_crash(lab, check):
+    root, store = lab
+    graph._edit(store, BENCH_LIMIT, lambda n: n["props"].update({"class": "checkable", "check": check, "value": 5}))
+    ctx = premiseeval.context(store, root, "lab", "2026-06-01")
+    value, said = premiseeval._number_of(BENCH_LIMIT, ctx)
+    assert value is None and "check" in said, said
+
+
+@pytest.mark.parametrize("day", ["2026-13-40", "20260601"])
+@pytest.mark.parametrize("sub", ["measure", "triggers"])
+def test_tech_refuses_a_malformed_day_as_premise_eval_does(lab, capsys, sub, day):
+    """Review of #464: brain tech measure|triggers --today checks its day (brain decision premise eval's rule):
+    a malformed day, or one not written YYYY-MM-DD, is refused before anything is read or written."""
+    root, store = lab
+    before = (store / "nodes" / "assumptions.yaml").read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert brain("tech", sub, "--today", day, "--write") == 1
+    assert "--today" in capsys.readouterr().err
+    assert (store / "nodes" / "assumptions.yaml").read_text(encoding="utf-8") == before
+    assert brain("decision", "premise", "eval", "--today", day) == 1
