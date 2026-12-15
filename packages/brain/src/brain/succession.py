@@ -85,6 +85,13 @@ def note_name(name: str, now: float, host: str = "") -> str:
     return f"coordinator-{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}-{slug}.md"
 
 
+def note_path(host: str, *, name: str | None = None, now: float) -> Path:
+    """Where the session ``host`` writes its note today: ``name``, else the app's name for it."""
+    if name is None:
+        name = str(sessions.app_meta(host).get("name") or "")
+    return paths.brain_home() / guards.HANDOVER_DIR / note_name(name, now, host)
+
+
 def write_note(body: str = "", *, host: str | None = None, name: str | None = None, successor: str = "",
                now: float | None = None, env=None) -> Path:
     """Write the session's hand-over note in <BRAIN_HOME>/handover/: its first line names its app id first (the guard
@@ -99,9 +106,8 @@ def write_note(body: str = "", *, host: str | None = None, name: str | None = No
     if successor:
         lines.append(f"Successor: {successor}")
     text = "\n".join(lines) + "\n\n" + (body.rstrip() + "\n" if body.strip() else "")
-    d = paths.brain_home() / guards.HANDOVER_DIR
-    d.mkdir(parents=True, exist_ok=True)
-    f = d / note_name(name, now, host)
+    f = note_path(host, name=name, now=now)
+    f.parent.mkdir(parents=True, exist_ok=True)
     if len(text.encode("utf-8")) > guards.HANDOVER_MAX:
         raise SuccessionError(f"the note is over {guards.HANDOVER_MAX} bytes: the guard would not read it; shorten it")
     other = first_id(f)
@@ -114,12 +120,12 @@ def write_note(body: str = "", *, host: str | None = None, name: str | None = No
 
 def brief_text(host: str, name: str, successor: str, note: Path, body: str = "", offered: bool = False) -> str:
     """The successor's brief: its first line carries ``ultracode`` (ultracode on at every hand-over), then the note
-    to read, the predecessor to archive first, the next steps; ``body`` follows. ``offered``: the note is also offered
-    to a scheduled task's run (brain.handoverclaim), so this successor takes it by name before reading it."""
+    to read, the predecessor to archive first, the next steps; ``body`` follows. ``offered``: a scheduled task's run
+    may take the note too, or took it (brain.handoverclaim), so this successor takes it by name before reading it."""
     head = (f"ultracode: you are {successor or 'the next Brain coordinator'}, taking over from {host} "
             f"({name or 'chain root'}).")
-    take = [f"0. Take the note before anything else: brain handover claim --note {note.name}. Exit 1: another session "
-            "took over already; say so and stop."] if offered else []
+    take = [f"0. Take the note before anything else: brain handover claim --note {note.name}. On any exit but 0, "
+            "say what it printed and stop (1: another session took over already)."] if offered else []
     steps = [head, "", *take,
              f"1. Read the hand-over note {note.as_posix()} first; brain handover check --id <your id> reads the "
              "guard's conditions.",

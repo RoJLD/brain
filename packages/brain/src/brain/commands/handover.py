@@ -20,7 +20,8 @@ USAGE = """\
                  successor's brief beside it (<note>.brief.txt), its first line carrying ultracode (on at every
                  hand-over), to start the successor with; with --successor-task, the note is offered to the run of the
                  app's scheduled task ID, which the coordinator fires next (refused, exit 2, once a session took over
-                 from this one; written again without it, the offer is withdrawn)
+                 from this one; written again without it, the offer is withdrawn, and a note already taken or a record
+                 that cannot be read is said: exit 2, the note written)
   brain handover claim [--note FILE] [--id ID] [--json]   the successor's first command: this session takes the newest
                  note offered in the last 6 hours and no other session can (the same one when it asks again); exit 0
                  with the note and the next steps, 3 when none waits (stop there), 1 when the one --note names, offered
@@ -52,6 +53,18 @@ USAGE = """\
 """
 
 
+def _withdraw(host: str | None) -> str:
+    """A note written without a task: its earlier offer withdrawn (said), or why another successor may still come, or
+    came ('' when none can)."""
+    try:
+        if handoverclaim.withdraw(host):
+            print("the earlier offer to a scheduled task withdrawn (no --successor-task this time)")
+        done = handoverclaim.taken(host)
+    except succession.SuccessionError as exc:
+        return f"an earlier offer to a scheduled task may still stand: {exc}"
+    return f"{done}: start no second successor" if done else ""
+
+
 def _write(args) -> int:
     body = sys.stdin.read() if args.from_ == "-" else succession.read_body(args.from_) if args.from_ else ""
     task = args.successor_task
@@ -60,20 +73,22 @@ def _write(args) -> int:
     else:
         f = succession.write_note(body, host=args.id, successor=args.successor or "")
     print(f"hand-over note written: {f}")
+    left = "" if task is not None else _withdraw(args.id)
     if task is not None:
         print(f"offered to the scheduled task {task}: fire it once (run_scheduled_task), then brain handover claim "
               "--list until a session took the note; a refused or silent run: propose the successor as a card")
-    elif handoverclaim.withdraw(args.id):
-        print("the earlier offer to a scheduled task withdrawn (no --successor-task this time)")
     if args.successor:   # the successor's brief, its first line with ultracode (on at every hand-over)
-        b = succession.write_brief(f, host=args.id, successor=args.successor, offered=task is not None)
+        b = succession.write_brief(f, host=args.id, successor=args.successor,
+                                   offered=task is not None or bool(left))
         print(f"successor's brief written: {b} (its first line carries ultracode: start the successor with it)")
     elif succession.drop_brief(f):
         print("the earlier successor's brief beside it removed (no --successor this time)")
     print("next: brain handover check, then the start (its brief first), brain handover wait --successor <its id>, "
           "Remote Control on for it, the children told, Remote Control off on yourself (the coordinator-handover "
           "procedure)")
-    return 0
+    if left:
+        print(f"brain handover write: the note is written, but {left}", file=sys.stderr)
+    return 2 if left else 0
 
 
 def _claim(args) -> int:
@@ -82,7 +97,7 @@ def _claim(args) -> int:
         print(json.dumps(notes, indent=1, sort_keys=True) if args.json else "\n".join(handoverclaim.listing(notes)))
         return 0
     try:
-        r = handoverclaim.claim(args.note or "", host=args.id)
+        r = handoverclaim.claim(args.note, host=args.id)
     except handoverclaim.Taken as exc:
         print(f"brain handover claim: {exc}: stop here", file=sys.stderr)
         return 1

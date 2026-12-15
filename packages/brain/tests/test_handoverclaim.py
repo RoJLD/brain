@@ -79,6 +79,9 @@ def test_a_coordinator_never_takes_its_own_note(lab):
     assert not r["claimed"] and r["skipped"] == [{"note": f.name, "why": "this session's own"}]
     with pytest.raises(succession.SuccessionError, match="this session's own note"):
         handoverclaim.claim(f.name, host=F)
+    # its transcript's id changed since the app wrote its file: still its own note
+    env = {sessions.HOST_ENV: F, sessions.SESSION_ENV[0]: "another-transcript"}
+    assert not handoverclaim.claim(now=NOW, env=env)["claimed"]
 
 
 def test_an_offer_holds_six_hours_then_only_by_name(lab):
@@ -103,7 +106,9 @@ def test_the_card_s_successor_takes_the_note_by_name_so_a_late_run_finds_nothing
     brief = succession.write_brief(f, successor="coordinator-g", host=F, offered=True).read_text(encoding="utf-8")
     assert f"brain handover claim --note {f.name}" in brief and brief.startswith("ultracode")
     assert "claim" not in succession.write_brief(f, successor="coordinator-g", host=F).read_text(encoding="utf-8")
-    assert handoverclaim.claim(f.name, host=G)["claimed"]
+    r = handoverclaim.claim(f.name, host=G)
+    out = "\n".join(handoverclaim.lines(r))
+    assert r["claimed"] and r["child"] and "archive it as your brief says" in out and "Leave its archive" not in out
     assert not handoverclaim.claim(host=R, now=NOW)["claimed"]
 
 
@@ -115,7 +120,7 @@ def test_a_note_never_offered_is_taken_by_name_once(lab):
         handoverclaim.claim(f.name, host=R)
 
 
-@pytest.mark.parametrize("name, text", [("nope.md", None), ("coordinator-x.md", "no id in it\n"),
+@pytest.mark.parametrize("name, text", [("nope.md", None), ("", None), ("coordinator-x.md", "no id in it\n"),
                                         ("../elsewhere.md", f"From {F}\n")])
 def test_what_is_no_note_of_the_folder_is_refused(lab, capsys, name, text):
     if text:
@@ -139,6 +144,31 @@ def test_one_successor_per_coordinator_even_the_next_day(lab, capsys):
     with pytest.raises(handoverclaim.Taken):
         handoverclaim.claim(again.name, host=K)
     assert handoverclaim.claim(again.name, host=R)["claimed"]   # its own successor reads on
+
+
+def test_written_again_once_taken_the_note_is_updated_and_no_second_successor_starts(lab, capsys):
+    """The card's path after a run took the note: the brief's first step is refused, so its session stops."""
+    f = offered()
+    handoverclaim.claim(host=R)
+    assert cli.main(["handover", "write", "--id", F, "--successor", "coordinator-g"]) == 2
+    assert f"the note is written, but {f.name} was taken by {R}" in capsys.readouterr().err
+    brief = f.with_name(f.stem + succession.BRIEF_SUFFIX).read_text(encoding="utf-8")
+    assert f"0. Take the note before anything else: brain handover claim --note {f.name}" in brief
+    assert cli.main(["handover", "claim", "--note", f.name, "--id", G]) == 1
+
+
+def test_two_coordinators_of_one_file_name_never_share_a_row(lab, capsys):
+    """The first one's note was taken, then its file removed: the other's note takes its name on disk."""
+    f = offered()
+    handoverclaim.claim(host=R)
+    f.unlink()
+    lab.put(K, parent=E, name="coordinator-f")
+    assert cli.main(["handover", "write", "--id", K, "--successor-task", TASK]) == 2
+    assert "one name, one coordinator" in capsys.readouterr().err and not f.exists()
+    assert succession.write_note("x", host=K, now=NOW) == f   # the plain write does not read the record
+    with pytest.raises(succession.SuccessionError, match="one name, one coordinator"):
+        handoverclaim.claim(f.name, host=G)
+    assert record()["notes"][f.name]["from"] == F and record()["notes"][f.name]["claim"]["host_id"] == R
 
 
 def test_written_again_without_a_task_the_offer_is_withdrawn(lab, capsys):
@@ -233,8 +263,12 @@ def test_several_claims_at_once_give_the_note_once(lab):
 # --- the record ---
 
 @pytest.mark.parametrize("text, why", [("{not json", "is not JSON"), ('{"v": 2, "notes": {}}', "newer brain"),
-                                       ('{"v": 1, "notes": []}', "not an object of objects"),
-                                       ('{"v": 1, "notes": {"a.md": {"claim": "x"}}}', "a claim is not an object")])
+                                       ("{}", "notes is not"), ('{"v": 1}', "notes is not"),
+                                       ('{"v": 1, "notes": []}', "notes is not"),
+                                       ('{"v": 1, "notes": {"a.md": {}}}', "notes is not"),
+                                       ('{"v": 1, "notes": {"a.md": {"from": "x", "claim": {}}}}', "names no session"),
+                                       ('{"v": 1, "notes": {"a.md": {"from": "x", "claim": "y"}}}',
+                                        "names no session")])
 def test_a_record_that_cannot_be_trusted_gives_no_note(lab, capsys, text, why):
     """Started afresh, the record would give a note a second time: every door refuses, and the file stays."""
     f = succession.write_note("x", host=F)
@@ -242,7 +276,8 @@ def test_a_record_that_cannot_be_trusted_gives_no_note(lab, capsys, text, why):
     for argv in (["claim", "--id", R], ["claim", "--id", R, "--note", f.name], ["claim", "--list"],
                  ["write", "--id", F, "--successor-task", TASK], ["write", "--id", F]):
         assert cli.main(["handover", *argv]) == 2, argv
-        assert why in capsys.readouterr().err, argv
+        err = capsys.readouterr().err
+        assert why in err and "nothing written" not in err, argv
     assert handoverclaim.state_file().read_text(encoding="utf-8") == text
 
 

@@ -1795,8 +1795,10 @@ gets a fixed prompt and is told nothing else:
    with `brain handover claim --note <the note>`, so a run fired later finds nothing.
 
 One successor per coordinator: once its note is taken, `write --successor-task` is refused, the next day's note too. A
-note written again without a task withdraws the offer. The record is `<BRAIN_HOME>/handover/successions.json`
-([`docs/formats.md`](docs/formats.md)), changed under a lease lock that a holder's death releases.
+note written again without a task withdraws the offer; when it was taken already, or the record cannot be read, the note
+is still written (its successor may need the addition), the command says so and exits 2. The record is
+`<BRAIN_HOME>/handover/successions.json` ([`docs/formats.md`](docs/formats.md)), changed under a lease lock that a
+holder's death releases.
 
 **Not checked yet**, and so not assumed: whether the app lets a session fire a task outside a turn the owner typed and
 in auto mode; whether it runs a task that was *changed* to Manual (`run_scheduled_task` refuses a task the app lists as
