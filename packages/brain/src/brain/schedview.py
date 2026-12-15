@@ -574,17 +574,17 @@ def _row_lines(r: dict) -> list[str]:
 
 def list_main(registry: Mapping[str, projects.Project], *, here: str | None = None, root: Path | None = None,
               as_json: bool = False) -> int:
-    """brain schedule list: every task of every project, then the alerts pass's dead-man."""
+    """brain schedule list: every task of every project, then the alerts pass's dead-man and the sampler's."""
     try:
         rs, why = rows(registry, here=here, root=root)
     except schedule.ScheduleError as exc:
         print(f"brain schedule: {exc}", file=sys.stderr)
         return 2
     here = here or schedule.machine()
-    w = schedule.watch(registry, here=here)
+    w, ticks = schedule.watch(registry, here=here), schedule.watch_sampler(registry, here=here)
     missing = [] if why else missing_floors(registry, rs)
     if as_json:
-        print(json.dumps(_payload(here, rs, why, missing, w), indent=2, default=str))
+        print(json.dumps(_payload(here, rs, why, missing, w, ticks), indent=2, default=str))
         return 0
     if not any(r["kind"] == "declared" for r in rs):
         print("schedule none declared (projects.yaml schedules:)")
@@ -594,14 +594,17 @@ def list_main(registry: Mapping[str, projects.Project], *, here: str | None = No
         print(line)
     if w:
         print(f"alerts pass: {w['line']}")
+    if ticks:
+        print(f"machine sampler: {ticks['line']}")
     return 0
 
 
-def _payload(here: str, rs: list[dict], why: str, missing: list[tuple[str, str, float]], w) -> dict:
+def _payload(here: str, rs: list[dict], why: str, missing: list[tuple[str, str, float]], w, ticks) -> dict:
     """brain schedule list --json."""
     return {"machine": here, "schedules": [r for r in rs if r["kind"] == "declared"],
             "found": [r for r in rs if r["kind"] == "found"], "scheduler": why or "read",
-            "floors_missing": [{"project": p, "name": n, "floor": f} for p, n, f in missing], "alerts_pass": w}
+            "floors_missing": [{"project": p, "name": n, "floor": f} for p, n, f in missing], "alerts_pass": w,
+            "sampler": ticks}
 
 
 def _notes(why: str, missing: list[tuple[str, str, float]]) -> list[str]:

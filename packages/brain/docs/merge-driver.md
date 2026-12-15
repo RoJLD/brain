@@ -199,7 +199,8 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head and the
   stamp is still valid (the push guard's own question); n/a for another repo;
 - **body**: for a repo of `public.repos`, the PR's title and body hold nothing `brain check --public` refuses (a term
-  of `public.deny`, a secret, an e-mail address or a home folder); public rules that do not load (a bad
+  of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
+  machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad
   `public.patterns`) block too. For a private repo, a secret alone blocks: its PR may name its owner, its projects and
   its hosts.
 

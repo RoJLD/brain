@@ -111,13 +111,14 @@ def test_the_summary_and_the_budgets():
 
 def test_the_cases_without_and_with_a_root(tmp_path):
     names = list(perfbench.cases(None, None, tmp_path))
-    assert names == ["floor", "version", "help", "guard-prefilter", "guard-shell", "guard-edit"]
+    assert names == ["floor", "version", "help", "guard-prefilter", "guard-shell", "guard-edit", "sample-tick"]
     names = list(perfbench.cases(tmp_path, "wi-a", tmp_path))
-    assert names[-4:] == ["item-show", "items", "next", "queue"]
+    assert names[-5:] == ["item-show", "items", "next", "queue", "sample-tick"]
     argv, stdin = perfbench.cases(tmp_path, "wi-a", tmp_path)["item-show"]
     assert argv[-3:] == ["item", "show", "wi-a"] and stdin is None
     assert perfbench.cases(tmp_path, None, tmp_path)["items"][0][-1] == "items"   # items needs no --item
     assert perfbench.BUDGETS["items"] == perfbench.READ_MS
+    assert perfbench.BUDGETS["sample-tick"] == 60_000 * 2 // 100   # 2 % of a core at one tick a minute (the ADR)
     assert json.loads(perfbench.cases(None, None, tmp_path)["guard-shell"][1])["tool_name"] == "Bash"
 
 

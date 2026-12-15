@@ -53,6 +53,10 @@ through the notification channels (brain.notify) per level. Every source is read
              filed yet as a revisit DDR (key ``premise:<trigger key>``): info (TG-3: a decision goes to the queue,
              never a wake-up; ``levels: {premise: ...}`` otherwise). Read offline, nothing written; never with
              ``--quick``.
+  sampler    the machine's sampler (``brain sample --tick``, brain.sampletick) installed on this machine and silent for
+             a quarter of an hour of awake time (brain.schedule.watch_sampler): warn, key ``sampler:silent``, carried
+             by the project that declares the schedule; a machine that only declares it is brain schedule list's to
+             say. Read from a file, with ``--quick`` too.
   loop       a macro loop of the root's loops.yaml whose last run is two periods old or more (brain.loops, LC-9):
              warn, key ``loop:<id>`` (``levels: {loop: ...}``); read offline, the root's owner only.
 
@@ -111,7 +115,7 @@ ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS
 MONTHS = 2            # the event files read: this month's and the one before
 SHOWN = 3             # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
-           "checkout", "branch", "premise", "loop", "child")
+           "checkout", "branch", "premise", "loop", "child", "sampler")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
 CHECKOUT_SHOWN = 3        # the files a dirty checkout's alert names
 MASTER_HOURS = 6      # a master the session tree does not know: its watch state written this recently is a live one's
@@ -1123,6 +1127,20 @@ def loop_alerts(cfg: Config, p: projects.Project, now: datetime) -> list[Alert]:
             for r in loops.missed(loops.read(p.root, strict=False).loops, now)]
 
 
+def sampler_alerts(cfg: Config, p: projects.Project, now: datetime) -> list[Alert]:
+    """The machine's sampler ``p`` declares, installed here, when its ticks stopped (brain.schedule.watch_sampler). A
+    bad schedules: entry is brain check's to say."""
+    from . import schedule
+    try:
+        w = schedule.watch_sampler(schedule.parse(p), now=now)
+    except schedule.ScheduleError:
+        return []
+    if not w or not w["silent"]:
+        return []
+    return [Alert(cfg.project, "sampler:silent", cfg.levels.get("sampler") or "warn", "sampler", w["schedule"],
+                  f"the machine's history has stopped: {w['line']}", w["last"] or "")]
+
+
 # --- one project ---
 
 def _sorted(alerts: list[Alert]) -> list[Alert]:
@@ -1151,6 +1169,7 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
     out += branch_alerts(cfg, branch_rows)
     out += premise_alerts(cfg, premise_rows)
     out += loop_alerts(cfg, p, now)
+    out += sampler_alerts(cfg, p, now)
     if carries_engine(p):
         out += engine_alerts(cfg, now)
         out += hook_timeout_alerts(cfg, now)

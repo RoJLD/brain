@@ -45,11 +45,23 @@
     },
     "seal": {
       "type": "object", "additionalProperties": false, "required": ["alg", "to", "data"],
-      "description": "The body, sealed: age to each named key; its plaintext is 'brain.msg/v1 body <id>', a newline, then the text.",
+      "description": "The body, sealed: age to each named key; its plaintext is 'brain.msg/v1 body <id>', a newline, then the text. age refuses to mix post-quantum and classic recipients in one file: when both classes are present, data holds the classic keys' file, parts the post-quantum keys' file, every copy's plaintext head is 'brain.msg/v1 body <id> <salt>' and sum binds the copies; to names every key.",
       "properties": {
         "alg": {"enum": ["age"]},
         "to": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^(machine|vault):[a-z0-9][a-z0-9-]{0,39}$"}},
-        "data": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9+/]+={0,2}$"}
+        "data": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9+/]+={0,2}$"},
+        "sum": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "With parts: sha256 of the sealed salt, a newline and the body (hex), which every copy must give: every reader reads one body."},
+        "parts": {
+          "type": "array", "minItems": 1, "maxItems": 1,
+          "description": "More age files of the same plaintext, one per class of key beyond data's (the post-quantum keys').",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["to", "data"],
+            "properties": {
+              "to": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^(machine|vault):[a-z0-9][a-z0-9-]{0,39}$"}},
+              "data": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9+/]+={0,2}$"}
+            }
+          }
+        }
       }
     },
     "sig": {

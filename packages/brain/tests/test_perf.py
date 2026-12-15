@@ -125,3 +125,78 @@ def test_cli_perf(brain_home, capsys):
     assert data["project"] == "p1" and [r["task"] for r in data["slowest"]] == ["recent step"]
     assert cli.main(["--project", "p2", "perf", "--since", "1d"]) == 0
     assert "other step" in capsys.readouterr().out
+
+
+# --- load told from code (wi-brain-perf-load-split) ---
+
+T0 = _day(11, 1, 0)
+
+
+def _run(task, start_s, d, version="0.1.0", exit=0):
+    return perf.Run("brain", task, version, "h", T0 + timedelta(seconds=start_s + d), float(d), exit)
+
+
+def test_the_concurrency_counts_the_other_heavy_runs_alive_at_the_start():
+    runs = [_run("brain check", 0, 100), _run("brain sync", 10, 50), _run("brain items", 20, 0.5),
+            _run("brain items", 30, 2), _run("brain next", 60, 5), _run("brain serve", 0, 9000),
+            _run("brain next", 200, 5)]
+    # check: none yet; sync: check; items: check and sync, the light one counted by no one; next at 60 s: sync has
+    # just ended; serve, started with check, is nobody's load in its 9,000 s
+    assert perf.concurrency(runs) == [0, 1, 2, 2, 1, 1, 0]
+
+
+def _busy(start, n=3):
+    """n heavy runs around ``start``."""
+    return [_run("brain audit", start - 5, 60) for _ in range(n)]
+
+
+def test_a_slower_version_is_code_and_a_busy_machine_is_load():
+    runs = []
+    for i in range(6):
+        at = i * 1000
+        runs += [_run("brain grown", at, 10), _run("brain grown", at + 100, 30, "0.10.0"),    # code: x3, both quiet
+                 _run("brain grown", at + 300, 31, "0.10.0"), *_busy(at + 300),               # busy: no slower
+                 _run("brain loaded", at + 500, 10), _run("brain loaded", at + 520, 10, "0.10.0"),
+                 _run("brain loaded", at + 700, 40, "0.10.0"), *_busy(at + 700)]              # load: x4
+    rows = {r["task"]: r for r in perf.load_split(runs)}
+    g, x = rows["brain grown"], rows["brain loaded"]
+    assert g["verdict"] == "code" and g["code"] == {"factor": 3.0, "from": "0.1.0", "to": "0.10.0"}
+    assert g["load"] == {"factor": 1.03, "runs": 6}            # against its own version's quiet runs, not the old ones
+    assert x["verdict"] == "load" and x["load"] == {"factor": 4.0, "runs": 6} and x["code"]["factor"] == 1.0
+    assert x["loads"] == [{"others": "0-1", "runs": 12, "median_s": 10}, {"others": "2-3", "runs": 6, "median_s": 40}]
+    assert [v["version"] for v in g["versions"]] == ["0.1.0", "0.10.0"]                       # 0.10 after 0.1
+
+
+def test_the_verdict_is_unknown_without_the_runs_to_say_it():
+    few = [_run("brain x", i * 100, 10) for i in range(perf.SPLIT_RUNS - 1)]
+    (r,) = perf.load_split(few)
+    assert (r["verdict"], r["load"], r["code"]) == ("unknown", None, None)
+    steady = [_run("brain x", i * 1000, 10, v) for i, v in enumerate(["0.1.0", "0.2.0"] * 5)]
+    for i in range(5):
+        steady += [_run("brain x", 20_000 + i * 1000, 11, "0.2.0"), *_busy(20_000 + i * 1000)]
+    assert next(r for r in perf.load_split(steady) if r["task"] == "brain x")["verdict"] == "steady"
+    quick = [_run("hook guard", i, 0.4) for i in range(20)]
+    failed = [_run("brain bad", i * 100, 50, exit=1) for i in range(20)]
+    assert perf.load_split(quick + failed) == []               # under a second, or never successful: not judged
+
+
+def test_perf_engine_says_the_split_and_a_task_filter_keeps_the_load(brain_home, capsys):
+    d = brain_home / "ledger" / "engine"
+    now = datetime.now(timezone.utc)
+    runs = []
+    for i in range(6):
+        runs += [("brain check", i * 600, 20), ("brain check", i * 600 + 100, 60),
+                 *[("brain audit", i * 600 + 95, 50)] * 3]
+    for task, at, s in runs:
+        end = now - timedelta(days=2) + timedelta(seconds=at + s)
+        timing.append(d / f"exec-{end:%Y-%m-%d}.jsonl",
+                      timing.make_event(task, end - timedelta(seconds=s), end, s, 0, project="brain", version="0.1.0"))
+    assert perf.main(engine=True, task="check", as_json=True) == 0
+    rep = json.loads(capsys.readouterr().out)
+    (row,) = rep["load_split"]
+    assert row["task"] == "brain check" and row["load"] == {"factor": 3.0, "runs": 6} and row["verdict"] == "load"
+    assert rep["runs"] == 12                                   # the other sections keep the filter
+    assert perf.main(engine=True) == 0
+    text = capsys.readouterr().out
+    assert "load or code (the median by how many other brain runs" in text and "    brain check: 0.1.0 20 s (6)" in text
+    assert "load_split" not in perf.report([], 0, now, now)    # a project's ledger has no split

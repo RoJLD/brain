@@ -192,7 +192,14 @@ def sealed_to(rec: dict) -> list:
     one key, never split into characters; a seal that is not an object holds none)."""
     seal = rec.get("seal")
     to = seal.get("to") if isinstance(seal, dict) else None
-    return list(to) if isinstance(to, list) else [to] if to not in (None, "") else []
+    out = list(to) if isinstance(to, list) else [to] if to not in (None, "") else []
+    parts = seal.get("parts") if isinstance(seal, dict) else None
+    for p in parts if isinstance(parts, list) else ():   # a part's keys, should a writer leave them out of ``to``
+        pto = p.get("to") if isinstance(p, dict) else None
+        for k in pto if isinstance(pto, list) else [pto] if pto not in (None, "") else []:
+            if k not in out:
+                out.append(k)
+    return out
 
 
 def shown_how(how: str, cfg_data: dict | None = None) -> str:

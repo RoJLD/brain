@@ -50,6 +50,7 @@ of such a repo from the same derivation against the store.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import posixpath
 import re
@@ -831,6 +832,33 @@ def coded_repos(hand: list[dict]) -> set[str]:
     return out
 
 
+_HELD: dict[str, str] | None = None   # held(): another repo's checkout -> the commit its first reading found
+
+
+@contextlib.contextmanager
+def held():
+    """Within it, each of the project's other repos is read at one commit, the one its first reading found: a sync and
+    the check that follows it in one run judge the same links, though the clone is pulled meanwhile (the merger pulls
+    it right after a merge; wi-brain-sync-render-before-links). The next run reads the new tip."""
+    global _HELD
+    was = _HELD
+    _HELD = {} if was is None else was
+    try:
+        yield
+    finally:
+        _HELD = was
+
+
+def _commit_read(path: Path, ref: str) -> str:
+    """The revision another repo's ``ref`` is read at: the commit :func:`held` keeps for its checkout, else ``ref``."""
+    if _HELD is None:
+        return ref
+    key = path.resolve().as_posix()
+    if key not in _HELD:
+        _HELD[key] = inventory.git(path, "rev-parse", "--verify", ref).strip()
+    return _HELD[key]
+
+
 def other_trees(cfgs: list, own: str, named: set[str],
                 behind: list[str] | None = None) -> tuple[list[tuple[str, inventory.Tree, object]], list[str]]:
     """The project's other repos (``cfgs``: projects.Repo) that a CodeRef of the store names, each at the commit
@@ -847,7 +875,7 @@ def other_trees(cfgs: list, own: str, named: set[str],
         ref, branch = inventory.reading_ref(c.path)
         if behind is not None:
             behind += _behind(c.path, ref, branch, c.name)
-        got.append((c.name, inventory.git_tree(c.path, ref, branch), c))
+        got.append((c.name, inventory.git_tree(c.path, _commit_read(c.path, ref), branch), c))
     return got, missing
 
 
@@ -933,6 +961,21 @@ def _generated(f: Path) -> list[dict]:
 
 def files(store: Path) -> tuple[Path, Path]:
     return store / "nodes" / GENERATED, store / "edges" / GENERATED
+
+
+def inputs(root: Path, store: Path) -> dict[str, str]:
+    """{path: sha256} of what the links graph of ``store`` reads and a sync may write after it: the docs in
+    ``root``'s working tree (inventory.is_doc and the specs, tracked or not ignored; none when git cannot list them)
+    and the store's other nodes and edges (an item, a Setting, a DDR). It also reads the files the render writes,
+    which brain sync never writes after it."""
+    from . import views
+    try:
+        listed = inventory.git(root, "-c", "core.quotePath=false", "ls-files", "-co", "--exclude-standard", "-z")
+    except inventory.AuditError:
+        listed = ""
+    docs = [root / p for p in listed.split("\0") if p and (inventory.is_doc(p) or is_spec(p))]
+    held = [store / "edges.yaml", *(store / "nodes").glob("*.yaml"), *(store / "edges").glob("*.yaml")]
+    return {f.as_posix(): views._digest(f) for f in sorted({*docs, *held} - set(files(store)))}
 
 
 def write(root: Path, store: Path, repo: str, cfg=None, cfgs: list | None = None) -> Links:

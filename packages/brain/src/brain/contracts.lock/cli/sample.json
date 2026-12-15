@@ -4,6 +4,7 @@
   "--for",
   "--json",
   "--out",
-  "--read"
+  "--read",
+  "--tick"
  ]
 }

@@ -337,7 +337,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     emit, ``notes`` (a note's front matter) lives in the notes home, ``queue`` is printed by brain queue --json,
     ``workspace`` is printed by brain workspace explain --json and cached, rebuilt at will: none is stored
     (:data:`NOT_STORED`); ``sample`` is written by brain sample --out to a file of the caller's, not into a brain
-    (the scheduled tick's ledger will be). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0);
+    and by the machine's scheduled tick, and ``sample-hour`` by a tick 30 days later: the upgrade arms no task, so
+    both are read from their fixtures (tests/test_sampletick.py). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0);
     ``ack`` the acks ledger the hooks append to (brain.acks, since the release after 0.10.0); ``loops`` the brain's
     loops.yaml, written by hand (brain.loops, since the release after 0.11.0)."""
     def found(base: Path, pattern: str) -> list[Path]:
@@ -352,11 +353,12 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "modules": found(root, "notes/graph/modules.yaml"), "notes": [],
             "personas": found(root, "notes/graph/personas.yaml"),
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
+            "sample-hour": [],
             "brain-api": [], "msg": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
             "loops": found(root, "loops.yaml")}
 
 
-NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample",
+NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample", "sample-hour",
               "brain-api", "msg")   # brain-api: what brain serve answers, never a file; msg: lines of a machine's
 # branch in the seat stream's bare repo (brain.stream), read through git, never a file of the brain
 
