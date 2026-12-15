@@ -982,6 +982,7 @@ brain journal last [N] [--titles] [--json]     # the last N dated entries (defau
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
+brain review-owed [--json]                     # the PRs merged without their review round, still to review
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
 <!-- /fragments -->
@@ -1612,6 +1613,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   round, its high findings from `--high` or the note) and
   says when they do not converge: the high findings not halved over the last three rounds, the next step a
   structural decision put to the owner rather than another round (it says, never refuses).
+- **`brain review-owed [add ITEM --pr P --why W | settle ITEM --pr P --evidence E]`**: the PRs merged without their
+  review round, marked on their item and shown by `brain next` until a review run after the merge is recorded
+  ([`docs/review.md`](docs/review.md), « Merged without its review »).
 
 ### The session tree
 
