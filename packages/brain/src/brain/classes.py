@@ -147,7 +147,8 @@ ENGINE_STORES = {
     "announce": Known("$BRAIN_HOME/announce", "sealed", "truth-local",
                       "the mid-session marks: the decisions already announced to a session"),
     "handover": Known("$BRAIN_HOME/handover", "sealed", "truth-local",
-                      "the hand-over notes and their mirror, the cockpit's launch scripts"),
+                      "the hand-over notes and their mirror, who took which (successions.json: "
+                      "brain.handoverclaim), the cockpit's launch scripts"),
     "inbox": Known("$BRAIN_HOME/inbox", "sealed", "log", "the owner's messages to sessions"),
     "features": Known("$BRAIN_HOME/features", "sealed", "derived", "the feature stores' indexes (sqlite)"),
     "notes-index": Known("$BRAIN_HOME/notes-index", "sealed", "derived",

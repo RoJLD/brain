@@ -6,6 +6,13 @@
   "--project",
   "--successor"
  ],
+ "handover claim": [
+  "--id",
+  "--json",
+  "--list",
+  "--note",
+  "--project"
+ ],
  "handover draft": [
   "--chain",
   "--id",
@@ -19,6 +26,9 @@
   "--reason",
   "<host>"
  ],
+ "handover task-prompt": [
+  "--project"
+ ],
  "handover wait": [
   "--id",
   "--json",
@@ -30,6 +40,7 @@
   "--from",
   "--id",
   "--project",
-  "--successor"
+  "--successor",
+  "--successor-task"
  ]
 }
