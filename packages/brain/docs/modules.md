@@ -103,7 +103,8 @@ Beside the document fields, an entry can say who realises the module and where (
    wanted: true, ai: false, capabilities: [backlog], depends_on: [K1], uses: [P12], map_review: proposed,
    realized_by: [{project: lab, kind: lab, what: "the kettle bench", paths: [bench/], ref: HEAD, licence: MIT,
                   state: running, contract: kettle/v1, ships_in: lab, retire: "once the product ships it"},
-                 {project: kettle, kind: product, what: "the kettle", state: pr-open, ships_in: kettle}]}
+                 {project: kettle, kind: product, what: "the kettle", state: pr-open, ships_in: kettle,
+                  entry: {stack: kettle, label: "The kettle"}}]}
 ```
 
 - `wanted`: whether the owner wants the module (set `since` the day it is wanted).
@@ -115,7 +116,8 @@ Beside the document fields, an entry can say who realises the module and where (
   `kind` (`lab`, `product`, `brain`, or `app` for an application of the owner's software hub), `what`, `paths` (in
   the project's repo) and the git `ref` they are checked at (default `HEAD`), `licence`, `state` (`planned`,
   `building`, `pr-open`, `partial`, `built`, `running`, `retired`), `contract` (what it exposes), `ships_in` (the
-  distribution that ships it) and, for a lab realisation, `retire` (when it gives way).
+  distribution that ships it), for a lab realisation, `retire` (when it gives way) and, for one with a page,
+  `entry` (« The entries », below).
 - `map_review`: `proposed` while the map of the entry waits on the owner's review, `validated` once reviewed.
 
 The format is the engine's `schemas/modules.schema.json` (a registered format, [formats.md](formats.md)). Only an
@@ -137,6 +139,57 @@ to sleep. The view gains, when an entry carries the map, the realisations (one r
 the map's gaps (a wanted module with no realisation, a lab realisation with no target one, a product phase, MVP or
 Vn, with no product realisation for a module of the tree) and the declared dependencies still to classify;
 `brain modules --json` gains `map` (each entry's map fields) and `map_problems`.
+
+## The entries
+
+A realisation with a page names it by its `entry`, so that a menu can list the pages of a brain's modules and open
+them (`brain.hubentries`). The registry names them, the stacks address them:
+
+```yaml
+# modules.yaml, a realisation                                # projects.yaml, the project's stacks
+entry: {stack: kettle, label: "The kettle"}                  # kettle: {open: http://localhost:4173, health: ...}
+entry: {url: https://kettle.example/}
+```
+
+- `entry.stack`: a stack of `projects.yaml`. Its page is the stack's `open`, the URL a person opens; `health` stays
+  for probes, and `open` is never probed.
+- `entry.url`: the page's own address, for one no stack serves. An entry has a `stack` or a `url`, never both.
+- `entry.label`: what a menu calls it; without it, the realisation's `what`, then the module's name.
+- An address, in `url` or in `open`, is `http://127.0.0.1`, `http://localhost` (any port) or `https://`, with no user
+  or password in it. Anything else is refused: a menu turns it into a link. The refusal does not repeat the address.
+
+```bash
+brain modules --entries                     # one line per page
+brain modules --entries --json --brick A    # for a program, brick A's modules only
+```
+
+`--json` is an output contract, `modules-entries` ([formats.md](formats.md), « The contract registry »):
+
+```json
+{"v": 1, "entries": [
+  {"module": "P2", "name": "kettle-core", "brick": "P", "project": "kettle", "label": "The kettle",
+   "url": "http://localhost:4173", "stack": "kettle"},
+  {"module": "K1", "name": "tea-room", "brick": "K", "project": "lab", "label": "tea-room",
+   "url": null, "stack": "samovar", "problem": "stack samovar is declared by no project of projects.yaml"}]}
+```
+
+- The entries come in the registry's order, then the realisations'. `stack` is null for an entry with a `url`.
+- An entry with no address keeps its line, with `url: null` and a `problem`, and the command still exits 0: an unknown
+  stack, a stack with no `open`, a refused address, an entry that names both or neither, stacks that do not load. A
+  retired realisation has no page left: its entry is not listed.
+- `--brick` takes a brick of the registry, spelled as it is there; another one is refused (exit 1), so a typo never
+  reads as an empty menu. `--entries` runs alone (not with `--check`, `--diff`, `--personas` or `--write`).
+- A reader ignores a key it does not know, and treats a `v` above 1 as a document it cannot read.
+
+`brain modules --check` refuses an entry wrong by itself (both or neither of `stack` and `url`, a refused address, a
+type the schema refuses); `brain check --all` refuses a stack's `open`. Neither stops the stack from starting. An
+entry's unknown stack is said by `--entries` alone: the other forms of `brain modules` never read the stacks.
+
+Across versions: an unknown key in an `entry` is a newer brain's, a note in read mode and an error in strict mode
+(CI), and the entry is read without it. An engine that does not know `entry` (0.11.0 and before) does the same with
+the key itself. One that does not know `open` refuses the whole stacks registry (`unknown key(s) open`: `brain up`,
+`down` and `health` exit 2), so write `open` in `projects.yaml` only once every machine and the brain repo's CI run
+this release.
 
 ## Presets and personas
 

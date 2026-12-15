@@ -117,7 +117,8 @@ def test_an_open_item_of_a_store_that_reads_the_registry_counts_for_a_wanted_mod
 def test_a_realisations_unknown_key_is_a_note_in_read_mode_an_error_in_strict(tmp_path, monkeypatch):
     lab, store = _lab(tmp_path, monkeypatch, FORMATS.joinpath("newer.yaml").read_text(encoding="utf-8"))
     assert modulemap.problems(store, lab) == [
-        "P2.realized_by[0]: unknown field 'since'"]   # strict, as in CI (conftest)
+        "P2.realized_by[0]: unknown field 'since'",   # strict, as in CI (conftest)
+        "P2.realized_by[0].entry: unknown field 'icon'"]
     monkeypatch.setenv("BRAIN_STRICT", "0")
     assert modulemap.problems(store, lab) == []   # a newer brain's key, kept
 

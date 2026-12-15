@@ -30,7 +30,18 @@
         "state": {"enum": ["planned", "building", "pr-open", "partial", "built", "running", "retired"], "description": "Its state: planned, building, pr-open, partial, built, running (in service) or retired."},
         "contract": {"type": "string", "description": "The contract it exposes (a format, an API, with its version)."},
         "ships_in": {"type": "string", "description": "The distribution that ships it."},
-        "retire": {"type": "string", "description": "For a lab realisation, the condition of its retirement."}
+        "retire": {"type": "string", "description": "For a lab realisation, the condition of its retirement."},
+        "entry": {"$ref": "#/$defs/entry"}
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The page a person opens for this realisation: one of stack and url (brain.hubentries; brain modules --entries resolves it). An unknown key is a newer brain's: a note in read mode, an error in strict mode.",
+      "properties": {
+        "stack": {"type": "string", "minLength": 1, "description": "A stack of projects.yaml: its page is the stack's open."},
+        "url": {"type": "string", "minLength": 1, "description": "The page's own address: http://127.0.0.1, http://localhost or https://, with no user or password in it."},
+        "label": {"type": "string", "minLength": 1, "description": "What a menu calls it; default the realisation's what, then the module's name."}
       }
     }
   }

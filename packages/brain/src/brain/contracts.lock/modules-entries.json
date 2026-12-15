@@ -1,0 +1,24 @@
+{
+ "kind": "output",
+ "schema": "",
+ "surface": {
+  "document": [
+   "v",
+   "entries"
+  ],
+  "entry": [
+   "module",
+   "name",
+   "brick",
+   "project",
+   "label",
+   "url",
+   "stack"
+  ],
+  "unresolved": [
+   "problem"
+  ]
+ },
+ "v": 1,
+ "where": "brain modules --entries --json: the pages of the registry's realisations (its v)"
+}

@@ -5,7 +5,8 @@ A registry entry gains hand-written fields (``schemas/modules.schema.json``): ``
 ``capabilities`` (the engine's capabilities of ``tiers.yaml`` that realise it in a brain), ``depends_on`` and ``uses``
 (its hard and soft dependencies, ids of the registry, classified from the documents' ``declared``), ``ai`` (a model),
 ``realized_by`` (each realisation: project, kind, what, paths, ref, licence, state, contract, ships_in, retire) and
-``map_review`` (proposed by a session, or validated by the owner).
+``map_review`` (proposed by a session, or validated by the owner). A realisation with a page names it by its
+``entry`` (a stack of projects.yaml, or a URL), which ``brain modules --entries`` resolves (brain.hubentries).
 
 ``brain modules --check`` validates an entry that carries ``realized_by`` or ``map_review``, and only such an entry (a
 registry written before the map passes as before, whatever free fields it holds): its shape against the schema, the module ids it names, the capabilities
@@ -26,7 +27,7 @@ import subprocess
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import graph, modules, schema
+from . import graph, hubentries, modules, schema
 
 MAP = ("wanted", "capabilities", "depends_on", "uses", "ai", "realized_by", "map_review")
 KIND = "modules"   # the schema: schemas/modules.schema.json
@@ -186,6 +187,7 @@ def problems(store: Path, root: Path | None = None) -> list[str]:
         out += _shape(m) + _check_ids(mid, m, known, caps)
         for i, r in enumerate(_realisations(m)):
             out += _check_realisation(mid, i, r, names, roots)
+            out += hubentries.check_entry(f"{mid}.realized_by[{i}] ({r.get('project') or '?'})", r)
         if m.get("wanted") is True and not _live(m) and not counts.get(mid, (0, 0))[1]:
             out.append(f"{mid}: wanted, with no realisation and no open item that builds it")
     return list(dict.fromkeys(out))
