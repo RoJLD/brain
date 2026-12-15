@@ -1735,7 +1735,8 @@ those conditions before the calls, at zero token, from the files the guard reads
   waits on the owner, what is left). It reads the session tree (the app's files, else the ledger's SessionStart events
   and the briefs), so it drafts on a host whose app runs on another machine too. The successor is then proposed as a
   card (`start_session`, initiation `own_initiative`, the brief `write --successor` leaves as its prompt): an
-  unattended start is the app's limit (wi-brain-unattended-successor-start). Exit 2 when the session is in no file.
+  unattended start is the app's limit; the other way is the owner's scheduled task (« A successor started by a
+  scheduled task », below). Exit 2 when the session is in no file.
 - **`brain handover wait --successor ID [--id ID] [--timeout S] [--json]`**: before Remote Control on for the
   successor, a bounded wait (default 120 s, at most 600) for its first turn, polling the app's files: exit 0 once it
   is live, 1 when the bound passed with it still starting (the guard of 0.4.0 lets `on` through while it starts; on a
