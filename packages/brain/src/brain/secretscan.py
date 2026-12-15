@@ -41,7 +41,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         ("huggingface-token", r"\bhf_[A-Za-z0-9]{30,}\b"),
         ("stripe-key", r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}"),
         ("private-key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
-        ("age-secret-key", r"\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b"),   # an age identity (brain.vault)
+        ("age-secret-key", r"\bAGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]{58,}\b"),   # an age identity, post-quantum too
         ("ntfy-token", r"\btk_[A-Za-z0-9]{29}\b"),
         ("tailscale-key", r"\btskey-(?:[a-z]+-)?[A-Za-z0-9]{4,}-[A-Za-z0-9]{8,}"),   # tskey-auth-..., tskey-k...
         ("gitlab-token", r"\bglpat-[A-Za-z0-9_\-]{20,}"),

@@ -334,6 +334,8 @@ ROLE_MARKS = [("msg inbox", "role:(held back)"), ("notice", "role:(held back)"),
      [("notice", "(time held back)"), ("msg read", "(time held back)")]),
     ({"seal": {"alg": "age", "to": [f"machine:{SECRET_LIKE}"], "data": "AAAA"}}, "sealed_to", SECRET_LIKE, []),
     ({"seal": {"alg": "age", "to": f"machine:{SECRET_LIKE}", "data": "AAAA"}}, "sealed_to", SECRET_LIKE, []),
+    ({"seal": {"alg": "age", "to": ["machine:alpha"], "data": "AAAA",
+               "parts": [{"to": [f"machine:{SECRET_LIKE}"], "data": "AAAA"}]}}, "sealed_to", SECRET_LIKE, []),
 ])
 def test_every_path_that_shows_who_and_where_holds_back_a_forged_approval_or_a_secret(fleet, headers, key, leak,
                                                                                        marks):

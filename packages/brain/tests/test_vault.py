@@ -968,3 +968,12 @@ def test_cli_canary_due_seals_only_when_due_and_says_why(brain, brain_home, caps
         cli.main([*root, "--due", "7h30"])
     assert exc.value.code == 2
     assert vault.health(cfg, found=found) == 0
+
+
+def test_the_key_prompt_takes_a_post_quantum_secret_key_too():
+    ident = "AGE-SECRET-" + "KEY-PQ-1" + "Q" * 58
+    assert vault.ask_key(read=lambda _prompt: ident + "\n") == ident
+    with pytest.raises(vault.VaultError, match="that is the public key"):
+        vault.ask_key(read=lambda _prompt: "age1pq1" + "q" * 60)
+    with pytest.raises(vault.VaultError, match="not an age secret key"):
+        vault.ask_key(read=lambda _prompt: "AGE-SECRET-" + "KEY-XX-1" + "Q" * 58)
