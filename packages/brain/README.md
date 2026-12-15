@@ -1028,9 +1028,10 @@ a tip with commits the PR did not merge, a dirty or locked worktree, one an open
 ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; caches and virtual
 environments aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
 same command removes it; `--no-tidy` leaves them. Once a worktree goes, the temp folders of its Claude Code sessions
-(`<temp root>/<slug>/<session id>`) and its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without
-the app's `-<hex>` and a leading `brain-`) go too, with no idle rule, unless a process holds them (« The temp
-folders » below). `brain item close --pr` prints that `brain close` line. The plan
+(`<temp root>/<slug>/<session id>`) go too, with no idle rule, unless a process holds them (« The temp folders »
+below). Its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without the app's `-<hex>` and a
+leading `brain-`) goes only once no worktree on the PR's head stays (one kept for an open session keeps it) and by
+brain tidy's idle rule (nothing written in it for 48 h): the lot may still be working in another repo. `brain item close --pr` prints that `brain close` line. The plan
 first, `--write` applies it, refused (exit 2) while the PR is not merged or the item is unknown; an item already closed
 is left as it is and gets no journal line, its features still set. `--pr N` alone reads the repo of the current folder
 (`--repo NAME` another; `--repo-dir D` a checkout outside the registry).
@@ -1672,7 +1673,9 @@ hand-over note listing the live children with both ids, items and their state no
 90 %: drain only, compact only once no child is alive. A master also gets its hand-over threshold as a step of its
 own (wi-brain-coordinator-auto-handover): the run mode's `handover_at` once config.json sets one, else the owner's
 60 % mandate (`brain.handoverdraft.threshold`, read once per master); said once, it points to `brain handover draft`
-and to proposing the successor as a card (the app starts a session only in a turn the owner typed). Each step gives
+and to proposing the successor as a card (the app starts a session only in a turn the owner typed). Past that
+threshold, the 70 % step no longer counts the room for more children: it says to start no new child, hand over and
+drain. Each step gives
 the cost of one wake after the prompt cache expired; a subagent's tool call never uses a step up, the main thread's next call gives it. The master's row in the
 cockpit turns yellow, orange and red at each step; `brain alerts` (`brain.alerts`) raises a master past 80 % with live
 children, both read from the session tree at each pass (an archived master, or all of its children archived, close the
@@ -1749,8 +1752,9 @@ those conditions before the calls, at zero token, from the files the guard reads
   exit code; `--json` gives `children`, `blocking`, `parent_children`, `parent_blocking` and `parent_archived`.
   Where the app's files are on another machine (a remote session's host), the guard's conditions cannot be
   read, so it still exits 2, but it lists the session's children and its predecessor's from the ledger and the
-  briefs: a child whose SessionEnd the ledger holds counts as archived (the archive stops its process), any other
-  blocks, with brain.childwatch's line when it stalled; `--json` gives `remote: true`, `ok: false` and the same
+  briefs: only the app's archive flag counts as archived, so every child blocks there, one whose SessionEnd the ledger
+  holds included (the app resumes an ended session on a message: whether it is archived is read where the app runs;
+  its advice says so), with brain.childwatch's line when it stalled; `--json` gives `remote: true`, `ok: false` and the same
   children keys.
 - **`brain handover root [ID] [--reason TEXT] [--clear]`**: the owner's, in their own terminal (refused in a Claude
   Code session's shell, and by the guard to every session, like `brain usage allow`): a session the owner started
@@ -2170,19 +2174,22 @@ A finished session leaves space behind outside its worktree: its Claude Code tem
 else `/tmp/claude-<uid>`, then `<slug>/<session id>`: its scratchpad, its tasks' outputs) and its lot's copy under
 `~/.cache/brain-tmp/<lot>` (`$XDG_CACHE_HOME/brain-tmp` when set). On a machine whose `/tmp` is a tmpfs in RAM, a day of
 lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`) after the repos and `--apply` removes
-them, at zero token: a folder goes when no process holds it (its command line names it or its session id, its working
-folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
+them, at zero token: a folder goes when no process holds it (its command line or its environment's
+`CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
+working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
 app does not say its session is open, and nothing in it was written in the last 48 h, unless its session's folder is
 gone (the `cwd` its transcript names: the worktree removed). Never a symbolic link followed, never a folder that is not
-named by a session id. `brain close --write` sweeps the PR's own with no idle rule (above). No scheduled pass runs it:
+named by a session id. `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders
+with no idle rule, its lot's copy by the idle rule. No scheduled pass runs it:
 that is the owner's to decide; the command is ready for one.
 
 pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its last three runs in
 `/tmp/pytest-of-<user>/pytest-<n>`, but a killed run keeps its `.lock` and stays for days: one held some 300 000
 files of a RAM `/tmp`. `brain tidy` lists those runs with the same rules, and `--apply` removes them. A run whose
 `.lock` names a live process stays, and so does pytest's `pytest-current` link. New runs stay out of `/tmp`: when
-pytest would write in a shared system temp folder (no `TMPDIR`, or `TMPDIR=/tmp`), `brain test` and the engine
-suite's conftest set its temp root (`PYTEST_DEBUG_TEMPROOT`) to `~/.cache/brain-tmp/pytest`, whose runs tidy
+pytest would write in a shared system temp folder (no `TMPDIR`, or `TMPDIR=/tmp`), every engine command that runs
+pytest (`brain test`, `brain coverage`, `brain merge-ready PR --with PR --test`, `brain release verify`, `brain ship`) and the
+engine suite's conftest set its temp root (`PYTEST_DEBUG_TEMPROOT`) to `~/.cache/brain-tmp/pytest`, whose runs tidy
 judges one by one in the same way. pytest keeps its numbering, its locks and its last three runs there. An explicit `--basetemp`, an
 explicit `PYTEST_DEBUG_TEMPROOT` and the suite's `BRAIN_TEST_ROOT` win. A `TMPDIR` of its own (a lot's copy) or a
 per-user temp folder (Windows, macOS) is left as pytest's default. The root is never a `--basetemp`, because pytest

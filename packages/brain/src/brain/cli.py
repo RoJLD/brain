@@ -164,16 +164,28 @@ def main(argv: list[str] | None = None) -> int:
 def _yaml_cache(args):
     """The YAML memo kept on disk for the command's run, in <BRAIN_HOME>/cache/yaml (research_graph.yamlio's
     disk_cache, wi-brain-perf-budgets): a read command parses only the store files changed since a command last read
-    them. Only a file of class private or below goes to disk (brain.yamlcache, fail closed). A research_graph without
-    it (a pinned one older than this engine) or a home that cannot be named: none."""
+    them; and the snapshots of what a read builds (a store's graph, the other stores' nodes, the records), in
+    <BRAIN_HOME>/cache/index (research_graph.snapshots): a read of unchanged stores opens one file per result. The
+    YAML cache takes files of class private or below, the index results of class confidential or below while its
+    folder is sealed (brain.yamlcache, fail closed). A research_graph without them (a pinned one older than this
+    engine) or a home that cannot be named: none."""
     try:
         from research_graph import yamlio
 
         from . import paths, yamlcache
         from .commands._common import root_of
-        return yamlio.disk_cache(paths.brain_home() / "cache" / "yaml", yamlcache.gate(root_of(args)))
+        home = paths.brain_home() / "cache"
+        allow, allow_index = yamlcache.gates(root_of(args), home / "index")
+        stack = contextlib.ExitStack()
+        stack.enter_context(yamlio.disk_cache(home / "yaml", allow))
     except Exception:  # noqa: BLE001 - no cache is a slower run, never a failed one
         return contextlib.nullcontext()
+    try:   # the snapshots of what a read builds (research_graph.snapshots), up to confidential in a sealed folder
+        from research_graph import snapshots
+        stack.enter_context(snapshots.disk_index(home / "index", allow_index))
+    except Exception:  # noqa: BLE001 - a research_graph without it: the YAML cache alone
+        pass
+    return stack
 
 
 def _canonical(args):

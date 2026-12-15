@@ -326,17 +326,33 @@ def write(store: Path, journal: Path, p: Plan, today: str | None = None, title: 
 
 
 def _sweep(p: Plan, done: list[str]) -> list[str]:
-    """The temp folders of the PR's sessions (those of the worktrees tidy's ``done`` lines removed) and its lot's copy,
-    no idle rule: its merge ended the work; a folder a process holds stays (brain.tempsweep). Never raises: the close
-    is written."""
+    """The temp folders of the PR's sessions, those of the worktrees tidy's ``done`` lines removed, with no idle rule
+    (the worktree's removal ended them), then its lot's copy, by brain tidy's own rule: only once no worktree on the
+    PR's head stays (one kept for a live session, a dirty tree or the shell keeps the lot's copy too), and only when
+    nothing in it was written for IDLE_HOURS, as the lot may still be working in another repo (its records PR);
+    a folder a process holds stays (brain.tempsweep). Never raises: the close is written."""
     from . import tempsweep
     removed = [x.removeprefix("removed worktree ") for x in done if x.startswith("removed worktree ")]
     try:
-        sweeps = tempsweep.plan(slugs={tempsweep.slug(w) for w in removed},
-                                lots=tempsweep.lot_names(p.pr.head) if p.pr.head else set(), idle=False)
+        sweeps = tempsweep.plan(slugs={tempsweep.slug(w) for w in removed}, lots=set(), idle=False)
+        if p.pr.head and not _worktree_stays(p, removed):
+            sweeps += tempsweep.plan(slugs=set(), lots=tempsweep.lot_names(p.pr.head))
         return [f"tidy: {x}" for x in tempsweep.apply(sweeps)]
     except (OSError, ValueError) as exc:   # an optional step never undoes a written close
         return [f"tidy: warning: the temp folders were not swept: {exc}"]
+
+
+def _idle_hours() -> int:
+    from . import tempsweep
+    return tempsweep.IDLE_HOURS
+
+
+def _worktree_stays(p: Plan, removed: list[str]) -> bool:
+    """Whether a worktree on the PR's head stays after tidy's ``removed`` ones: one its plan keeps, or one it meant to
+    remove and did not (refused or failed at apply)."""
+    gone = {tidy._norm(w) for w in removed}
+    steps = p.tidy.steps if p.tidy else []
+    return any(s.kind == "worktree" and tidy._norm(s.target) not in gone for s in steps)
 
 
 def _kept(rp: tidy.RepoPlan) -> list[str]:
@@ -367,7 +383,13 @@ def _plan_lines(p: Plan) -> list[str]:
         lines += [f"tidy: keep branch {s.target} ({s.why})" for s in p.tidy.of("branch", False)]
         lines += _kept(p.tidy)
         if p.tidy.of("worktree", True):
-            lines.append("tidy: then the temp folders of its sessions and its lot's copy, those no process holds")
+            lines.append("tidy: then the temp folders of the sessions of the worktrees it removes, those no process "
+                         "holds")
+        if p.tidy.steps and not p.tidy.of("worktree", False):
+            lines.append(f"tidy: then its lot's copy, once no process holds it and nothing in it was written in the "
+                         f"last {_idle_hours()} h (the lot may still work in another repo)")
+        elif p.tidy.of("worktree", False):
+            lines.append("tidy: its lot's copy stays while a worktree on its head stays")
     return lines
 
 

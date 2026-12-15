@@ -9,7 +9,7 @@ held by budgets, measured by a bench in the repo and guarded by a test of the im
 | Path | Budget | Measured by |
 |---|---|---|
 | The guard hook (`hooks/guard.sh`, PreToolUse) | under 100 ms p95 per tool call | `guard-prefilter`, `guard-shell`, `guard-edit` |
-| A read command (`brain item show`, `brain next`, `brain queue`) | under 300 ms p95 | `item-show`, `next`, `queue` |
+| A read command (`brain item show`, `brain items`, `brain next`, `brain queue`) | under 300 ms p95 | `item-show`, `items`, `next`, `queue` |
 | `brain --version`, the command line's start | under 300 ms p95 | `version` |
 
 The order of the work, from the item: lazy imports first, then a graph index (a parse cache, then an index or the
@@ -87,6 +87,64 @@ until the next process sweeps.
 It needs the research-graph of the same release (the `brain` package pins its tag): with an older one, the command
 runs without it.
 
+The gate's class check is made once per folder for what the folder decides (its resolved path, its repo, the machine
+paths that hold it) and once per file for the rest (its store glob, a machine path that is the file itself): a
+store of a thousand node files is classed in a few milliseconds, where building every parent path of each file cost
+about a second on Windows (`tests/test_read_index.py` checks the answers against the check as it was).
+
+## The read index: snapshots of what a read builds
+
+The YAML cache saves each file's parse, but a read still stats, opens and checks every file of a store, then builds
+its graph again: with a store of one file per item, that is most of a read command's time. A command's run keeps
+the built results too, in `<BRAIN_HOME>/cache/index` (`research_graph.snapshots`, opened by `brain.cli` beside the
+YAML cache, behind the same class gate):
+
+| Snapshot | Built by | Its sources |
+|---|---|---|
+| `store` | `research_graph.loader.load_store` (a store with its own schema) | schema.yaml, edges.yaml, `nodes/*.yaml`, `edges/*.yaml`; the loader's own module files |
+| `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`; the registry's list of stores in its key |
+| `records` | `brain.records.load`, one per kind (`ddr`, `sr`, `ar`) | `records/ddr/*.yaml`, `records/sr/*/*.yaml`, `records/ar/*.jsonl`; the records and schema modules |
+
+- **Valid while unchanged.** A snapshot is read only when its sources' **stamp** is the one it was made from: every
+  matching name of each folder with its size and modification time (one `os.scandir` per folder, no file opened),
+  and the absence of what is not there. A file edited, added, removed or renamed, a folder created or removed, a
+  branch switched (git rewrites the files it changes) all change the stamp: the result is built again and its
+  snapshot rewritten. The key holds the snapshot's kind, the store's path, a digest of what else went in (the ids
+  of the other stores' nodes given to the loader, the registry's stores), the layout version and the Python,
+  research-graph and networkx versions (and brain's, for the records); a module file of the builder is stamped, so
+  an engine edited in place rebuilds. A store's snapshot keeps another store's node by its id alone: its type,
+  title, status and store are put back from the loader's `foreign` on each read, so no other store's text is
+  written with it.
+- **Racy writes.** A snapshot is written only when every source is older than 2 s: a later write to a source then
+  always moves its time, even on a coarse clock. A result read from younger files is built and used, not written;
+  one whose sources changed while it was built is not written either.
+- **Data, never code.** A snapshot is one pickle (a temporary file, then a rename) read back by the YAML cache's
+  restricted unpickler: builtin containers and scalars and datetime's types, any other class refused. A graph is
+  kept as its plain maps (nodes, successors, predecessors, graph attributes) and rebuilt by networkx's own setters;
+  paths are kept as text. A result that would not read back is never written; a snapshot that cannot be read or
+  written is a miss, never an error.
+- **The class rule** (the owner's answer of 2026-12-15: the index may hold confidential stores in the sealed cache,
+  as `brain graphs search` does). A result is written only when every source file is of class **confidential or
+  below** (`brain.yamlcache.gates`: the YAML cache's gate with `INDEX_CEILING`), and only while the index's folder
+  is itself of class sealed or stricter (its declared machine store; undeclared, the engine stores' floor, sealed);
+  a folder declared looser brings the ceiling back to private. A sealed, resident, secret, tenant or unknown class
+  never goes there, nor anything when the classes cannot be read (fail closed): the result stays in the process and
+  the snapshot it may have left is removed. The YAML cache keeps its ceiling, private: a confidential file's parse
+  never goes to `cache/yaml`, only the built result to `cache/index`. Every source file is classed when a snapshot
+  is written; the snapshot keeps the gate's fingerprint (a digest of the declared classes, the machine paths, the
+  floors, the ceiling and each source folder resolved with its repo), and a read of the same files under the same
+  fingerprint takes that verdict instead of classing each file again; any change of the classes classes them anew,
+  and a refusal removes the snapshot. When the DDRs' snapshot is refused, `brain
+  item show` reads their bytes and parses only the ones that hold the item's id (`brain.records.ddrs_holding`: a
+  DDR names an id only where its file holds it). A `foreign` snapshot reads every registered store: one store
+  floored past confidential keeps it in memory.
+- **Bounded and disposable.** The folder is swept as the YAML cache's (30 days, 256 MiB); deleting it costs one
+  build; `RESEARCH_GRAPH_YAML_CACHE=0` turns both off.
+
+The queries `brain item show` runs on the graph walk from the item instead of the whole graph: what it relies on and
+what relies on it (`LayeredGraph._relied_on`, `_relying_on`, networkx's descendants and ancestors of the reliance
+graph without building it), and the nodes that name it are tokenised only when their texts hold its id.
+
 ## The import-graph test
 
 `tests/test_perf_imports.py` runs each hot path in a fresh interpreter and reads the modules loaded at its exit
@@ -128,11 +186,31 @@ What still breaks its budget, and why:
   environment-assignment pattern, about 45 ms). Lazy imports do not move it: every check runs on every call. Its
   route is the compiled hook (`wi-brain-native-hooks`); the prefilter, which lets most read-only shell calls through
   without Python, is already within budget.
-- **The read commands**: the private stores' parsing is gone from the warm path; what is left is the confidential
-  records' parsing (826 DDRs, which the class rule keeps off the disk), the command's own work over every store of
-  every project (`item show` checks an id across the stores; `next` and `queue` read the decision records, the JSON
-  ledgers and the graph through networkx), the domain modules each command imports (`next`: the lots,
-  collisions and waves modules, about 130 brain modules), and regex compiles. Their route is a graph index that
-  answers a read without loading every store (an index refreshed when the graph changes, or the resident `brain
-  serve`, which keeps the confidential records in its memory, never on disk), then the lazy imports of the domain
-  modules they need.
+- **The read commands**: see « Measured (2026-12-15) » below.
+
+## Measured (2026-12-15): the read index
+
+One Windows machine (16 cores, Python 3.12, loaded by other sessions throughout), the bench with `--runs 5 --home`
+(the real BRAIN_HOME, so the owner's classes) on the owner's records split one file per item (about 3,300 store
+files, 861 confidential DDRs), base (0.11.0's main) and branch back to back, the second of two rounds, p50 / p95 in ms:
+
+| Case | Before | After | Budget |
+|---|---|---|---|
+| `version` | 208 / 218 | 173 / 174 | 300: met |
+| `item-show` | 10,676 / 22,178 | 843 / 883 | 300: over |
+| `items` | 7,541 / 7,581 | 791 / 805 | 300: over |
+| `next` | 11,821 / 12,226 | 3,455 / 3,521 | 300: over |
+| `queue` | 20,161 / 20,756 | 7,391 / 8,019 | 300: over |
+
+The base's figures on the split store are mostly the YAML cache's class check (every parent of each of 3,300 files),
+now made per folder. What still breaks the budget:
+
+- **A process's start** (`item show`, `items`): about 700 ms of imports on this machine under load (networkx alone
+  about 240 ms: every graph read builds a networkx graph, a snapshot's too), the registry read (about 150 ms), the
+  command's ledger line (about 140 ms, an append the antivirus scans). The index itself reads in tens of ms. Its route:
+  the resident `brain serve` for the command line (a process kept running: the owner's call), or a graph read without
+  networkx.
+- **`queue`**: the desktop app's session files, parsed whole (about 2.7 s: 592 files, 214 MB, for four keys at their
+  head), the spec questions through `research_graph pending` (about 1 s), the transcripts' listing (about 1 s).
+- **`next`**: the lots module's imports (about 0.5 s), the merged-PR overlay's git runs (about 0.6 s, now side by side
+  across repos), `waves.load` read twice.
