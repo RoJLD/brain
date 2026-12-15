@@ -351,13 +351,30 @@ def record(for_s: float, every_s: float, write, recorder: Recorder | None = None
 
 
 def read(path: Path) -> list[dict]:
-    """The samples of a file ``--out`` wrote: a line of another kind, of a higher ``v`` or not JSON is skipped."""
+    """The samples of a file ``--out`` wrote, or of a day of the machine's history, packed or not (``.jsonl.gz``): a
+    line of another kind, of a higher ``v`` or not JSON is skipped."""
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")   # a bad byte costs its line, not the file
-    except OSError as exc:
-        raise SampleError(f"{path}: {exc.strerror or exc}") from None
+        return samples(text_lines(path))
+    except (OSError, EOFError) as exc:   # EOFError: a packed file cut short
+        raise SampleError(f"{path}: {getattr(exc, 'strerror', None) or exc}") from None
+
+
+def text_lines(path: Path) -> list[str]:
+    """The lines of a file, unpacked when it is gzipped; a bad byte costs its line, not the file."""
+    return text_lines_of(Path(path).read_bytes())
+
+
+def text_lines_of(data: bytes) -> list[str]:
+    if data[:2] == b"\x1f\x8b":   # gzip's magic, which no JSON line starts with
+        import gzip
+        data = gzip.decompress(data)
+    return data.decode("utf-8", errors="replace").split("\n")
+
+
+def samples(lines: Iterable[str]) -> list[dict]:
+    """The samples among ``lines`` (:func:`read`)."""
     out = []
-    for raw in text.splitlines():
+    for raw in lines:
         try:
             line = json.loads(raw)
         except ValueError:

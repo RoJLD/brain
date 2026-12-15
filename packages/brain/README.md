@@ -2569,8 +2569,10 @@ tick before, whose counters are kept in `<BRAIN_HOME>/cache/sample-tick.json`; a
 than 15 minutes one line has no rate. Instead of process rows it counts every process once under its **owner**: an agent's
 session, a pytest run, an MCP server, a brain command by its name, Docker, the programs on top by image name, and the rest
 summed. No command line is written. The day's first tick adds the Brain's sizes (each project's graph, records and
-worktrees, the ledger, the engine's venvs) and turns the days older than 30 into hourly aggregates
-(`machine-hours-<yyyy-mm>.jsonl`: p50, p95, max, the top owners), kept for good. A tick costs about half a second, under
+worktrees, the ledger, the engine's venvs), gzips the days before yesterday (`machine-<yyyy-mm-dd>.jsonl.gz`, which
+`--read` opens too) and turns the days beyond the last 30 that have samples into hourly aggregates
+(`machine-hours-<yyyy-mm>.jsonl`: p50, p95, max, the top owners), kept for good. The days are counted, never dated against
+the clock: one that jumps ahead drops nothing more than a normal day does. One tick runs at a time. A tick costs about half a second, under
 1 % of a core; a busy day takes about 3 MB. `brain alerts` warns (`sampler:silent`) when an installed sampler has not
 ticked for 15 minutes of awake time.
 

@@ -27,32 +27,42 @@ between two ticks is in ``cpu.pct`` and in no owner; the exec ledger has the bra
 lines are unknown, so an owner is told by its image name alone.
 
 **Once a day**, the first tick of a UTC day adds ``sizes``: each project's graph stores, records and worktrees (their
-count), this machine's ledger and the engine's venvs, within SIZES_BUDGET_S; then it compacts.
+count), this machine's ledger and the engine's venvs, within SIZES_BUDGET_S; then it packs and compacts.
 
-**Retention**: RAW_DAYS days of samples; an older day becomes one line per hour (:func:`hours`,
-``sample-hour.schema.json``: p50, p95 and max of each measure, the top owners, no session id) in
-``ledger/machine-hours-<yyyy-mm>.jsonl``, kept for good. A day's file is removed only once every hour of it is read
-back from there, and never when it holds a line of a newer format: an older engine does not drop what it cannot read.
-A crash between the two leaves the day, and the next pass adds only the hours that are missing.
+**Packing** (:func:`pack`): the last OPEN_DAYS days stay plain lines; an older one is gzipped, ``machine-<day>.jsonl.gz``,
+its lines unchanged, about a tenth of its size. The plain file goes once the packed one is read back equal.
+
+**Retention** (:func:`compact`): the last RAW_DAYS days that have samples, counted and never dated against the clock,
+so a clock that jumps ahead drops nothing and a machine off for a month keeps what it had. The day beyond becomes one
+line per hour (:func:`hours`, ``sample-hour.schema.json``: p50, p95 and max of each measure, the top owners, no session
+id) in ``ledger/machine-hours-<yyyy-mm>.jsonl``, kept for good. A day's files are removed only once every hour of it is
+read back from there, and never when it holds a line of a newer format: an older engine does not drop what it cannot
+read. A crash between the two leaves the day, and the next pass adds only the hours that are missing.
+
+**One tick at a time** (brain.shutdown.single_instance, a lock the system frees with its process): a second one leaves
+without a line, so no minute is counted twice and no two passes write the same hours.
 
 :func:`last` is the dead-man's reading (brain.schedule.watch_sampler, which brain alerts reads: the ticks stopped).
 """
 
 from __future__ import annotations
 
+import gzip
 import json
+import os
 import re
 import time
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date
 from pathlib import Path
 
-from . import paths, resources, sample, stateio, timing
+from . import paths, resources, sample, shutdown, stateio, timing
 
 STATE_V = 1
 HOUR_V = 1
 HOUR = "hour"
-RAW_DAYS = 30             # the days of samples kept, today counted (PO-5)
+RAW_DAYS = 30             # the days of samples kept, the newest counted (PO-5)
+OPEN_DAYS = 2             # of them, the ones left as plain lines: a tick begun before midnight still appends to its day
 GAP_MAX_S = 900.0         # an older reading gives no rate: an average over it would hide what it is asked
 ASLEEP_S = 30.0           # the machine slept this long between two ticks: no rate
 REBOOT_S = 300            # two boot times further apart are two boots (the clock is adjusted now and then)
@@ -61,7 +71,8 @@ IDLE_PCT = 0.1            # under it a row says no session id: the idle ones are
 HOUR_OWNERS = 8           # the owners an hour's line keeps
 SIZES_BUDGET_S = 10.0     # the daily sizes' walks together
 MCP = re.compile(r"(?<![a-z])mcp(?![a-z])")   # the word, in an image's name or an argument
-RAW_FILE = re.compile(r"^machine-(\d{4}-\d{2}-\d{2})\.jsonl$")
+RAW_FILE = re.compile(r"^machine-(\d{4}-\d{2}-\d{2})\.jsonl(\.gz)?$")
+LOCK = "sample-tick"
 
 
 # --- the files ------------------------------------------------------------------------------------------------------
@@ -74,9 +85,10 @@ def hours_file(month: str) -> Path:
     return paths.ledger_dir() / f"machine-hours-{month}.jsonl"
 
 
-def raw_files() -> list[tuple[date, Path]]:
-    """The days of samples, oldest first; a name that is no day is left alone."""
-    out = []
+def raw_files() -> list[tuple[str, list[Path]]]:
+    """The days of samples, oldest first, each with its packed file then its plain one (both, when a pack was cut
+    short or the clock went back to a packed day); a name that is no day is left alone."""
+    out: dict[str, list[Path]] = defaultdict(list)
     try:
         names = list(paths.ledger_dir().iterdir())
     except OSError:
@@ -84,11 +96,16 @@ def raw_files() -> list[tuple[date, Path]]:
     for p in names:
         m = RAW_FILE.match(p.name)
         try:
-            if m:
-                out.append((date.fromisoformat(m.group(1)), p))
+            if m and date.fromisoformat(m.group(1)):
+                out[m.group(1)].append(p)
         except ValueError:
             continue
-    return sorted(out)
+    return [(day, sorted(out[day], key=lambda p: p.suffix != ".gz")) for day in sorted(out)]
+
+
+def day_lines(files: list[Path]) -> list[str]:
+    """The lines of a day's files, one that is in both once (a pack cut short leaves both)."""
+    return list(dict.fromkeys(line for f in files for line in sample.text_lines(f) if line.strip()))
 
 
 def state_file() -> Path:
@@ -375,14 +392,14 @@ def _hour_owners(xs: list[dict]) -> list[dict]:
 def read_hours(path: Path) -> list[dict]:
     """The hours of a month's file: a line of another kind, of a higher ``v`` or not JSON is skipped."""
     try:
-        return [x for x in _json_lines(path) if _ours(x) and x.get("kind") == HOUR]
+        return [x for x in _json_lines(sample.text_lines(path)) if _ours(x) and x.get("kind") == HOUR]
     except OSError:
         return []
 
 
-def _json_lines(path: Path) -> list[dict]:
+def _json_lines(lines: list[str]) -> list[dict]:
     out = []
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw in lines:
         try:
             x = json.loads(raw)
         except ValueError:
@@ -397,23 +414,49 @@ def _ours(x: dict) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v <= HOUR_V
 
 
-def compact(today: date) -> list[Path]:
-    """Each day of samples older than RAW_DAYS days turned into its hours, then removed; the removed. A day stays
-    while one of its hours is not read back from the hours' file, or when a line of it is of a newer format."""
+def compact() -> list[str]:
+    """Each day of samples beyond the last RAW_DAYS that have some turned into its hours, then removed; the days
+    removed. A day stays while one of its hours is not read back from the hours' file, when a line of it is of a newer
+    format, or when a file of it cannot be read."""
     gone = []
-    for day, path in raw_files():
-        if day > today - timedelta(days=RAW_DAYS):
-            break
+    for day, files in raw_files()[:-RAW_DAYS]:
         try:
-            if any(not _ours(x) for x in _json_lines(path)):
+            lines = day_lines(files)
+            if any(not _ours(x) for x in _json_lines(lines)):
                 continue
-            want = hours(sample.read(path))
-            if _keep(want):
-                path.unlink()
-                gone.append(path)
-        except (OSError, sample.SampleError) as exc:
+            if _keep(hours(sample.samples(lines))):
+                for f in reversed(files):   # the packed one last: cut between the two, the day is still whole in it
+                    f.unlink()
+                gone.append(day)
+        except (OSError, EOFError) as exc:
             timing._log_error("sample-tick", exc)
     return gone
+
+
+def pack() -> list[str]:
+    """Each day of samples but the last OPEN_DAYS gzipped, then its plain file removed; the days packed. What a packed
+    day already held stays: lines appended to it since (the clock went back) are added. The plain file goes only once
+    the packed one is read back equal."""
+    done = []
+    for day, files in raw_files()[:-OPEN_DAYS]:
+        plain = raw_file(day)
+        if plain not in files:
+            continue
+        packed = plain.with_name(plain.name + ".gz")
+        tmp = packed.with_name(f"{packed.name}.{os.getpid()}.tmp")
+        try:
+            lines = day_lines(files)
+            tmp.write_bytes(gzip.compress(("\n".join(lines) + "\n").encode("utf-8"), mtime=0))
+            if [x for x in sample.text_lines_of(tmp.read_bytes()) if x] != lines:
+                raise OSError(f"{packed.name}: not read back as written")
+            os.replace(tmp, packed)
+            plain.unlink()
+            done.append(day)
+        except (OSError, EOFError) as exc:
+            timing._log_error("sample-tick", exc)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return done
 
 
 def _keep(want: list[dict]) -> bool:
@@ -434,8 +477,14 @@ def _keep(want: list[dict]) -> bool:
 
 def tick(recorder: sample.Recorder | None = None) -> tuple[dict, Path]:
     """One sample over the time since the last tick, appended to its day's file: (the line, the file). The first of a
-    day also takes the sizes and compacts; neither ever costs the sample. OSError when the line cannot be written:
-    the last tick's readings then stay, and the next tick covers the gap."""
+    day also takes the sizes, packs and compacts; none of them ever costs the sample. brain.shutdown.Busy when another
+    tick runs. OSError when the line cannot be written: the last tick's readings then stay, and the next tick covers
+    the gap."""
+    with shutdown.single_instance(LOCK, "brain sample --tick"):
+        return _tick(recorder)
+
+
+def _tick(recorder: sample.Recorder | None) -> tuple[dict, Path]:
     from .schedule import clock as read_clock
 
     st, host = load_state(), timing.host()
@@ -454,7 +503,7 @@ def tick(recorder: sample.Recorder | None = None) -> tuple[dict, Path]:
     line = rec.take(table)
     line["disks"] = [{k: d[k] for k in ("path", "free_gb", "total_gb")} for d in line["disks"] if d["total_gb"]]
     path = raw_file(line["at"][:10])
-    first = not path.exists()
+    first = not path.exists() and not path.with_name(path.name + ".gz").exists()
     if first:
         line.update(_daily_sizes())
     timing.append(path, line)
@@ -462,7 +511,8 @@ def tick(recorder: sample.Recorder | None = None) -> tuple[dict, Path]:
         {"v": STATE_V, "at": line["at"], "t": epoch, "host": host, "clock": clock, "readings": rec.dump(),
          "owners": {str(pid): tag for pid, tag in who.items()}}, ensure_ascii=False, separators=(",", ":")) + "\n")
     if first:
-        compact(datetime.fromisoformat(line["at"].replace("Z", "+00:00")).date())
+        compact()
+        pack()
     return line, path
 
 
@@ -481,10 +531,10 @@ def last() -> dict:
     st = load_state()
     if st.get("at"):
         return {"at": st["at"], "clock": st.get("clock")}
-    for _, path in reversed(raw_files()):
+    for _, files in reversed(raw_files()):
         try:
-            got = sample.read(path)
-        except sample.SampleError:
+            got = sample.samples(day_lines(files))
+        except (OSError, EOFError):
             continue
         if got:
             return {"at": got[-1].get("at")}

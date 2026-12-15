@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "brain/schemas/sample-hour.schema.json",
   "title": "Sample hour, one hour of the machine's history",
-  "description": "One line of <BRAIN_HOME>/ledger/machine-hours-YYYY-MM.jsonl (brain.sampletick, wi-brain-sample-tick): one host's samples of one hour, written when their day passes 30 days and kept for good; the day's samples are removed only once its hours are read back. v 1; every key but the envelope is optional: a measure no sample had is left out, never written as 0. A reader skips a key it does not know at every level (no additionalProperties: false here), and a line of a higher v or another kind. Program names only, no session id.",
+  "description": "One line of <BRAIN_HOME>/ledger/machine-hours-YYYY-MM.jsonl (brain.sampletick, wi-brain-sample-tick): one host's samples of one hour, written when their day is beyond the last 30 that have samples, and kept for good; the day's samples are removed only once its hours are read back. v 1; every key but the envelope is optional: a measure no sample had is left out, never written as 0. A reader skips a key it does not know at every level (no additionalProperties: false here), and a line of a higher v or another kind. Program names only, no session id.",
   "type": "object",
   "required": ["v", "kind", "at", "host", "samples"],
   "$defs": {"spread": {"type": "object", "properties": {

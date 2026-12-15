@@ -53,9 +53,12 @@ def _say_peaks(lines: list[dict], as_json: bool, stream) -> None:
 
 
 def _tick(as_json: bool) -> int:
-    from .. import sampletick
+    from .. import sampletick, shutdown
     try:
         line, path = sampletick.tick()
+    except shutdown.Busy:   # not an error: the minute is the other tick's
+        print("brain sample: another tick is running, nothing to add")
+        return 0
     except OSError as exc:
         print(f"brain sample: --tick: {exc}", file=sys.stderr)
         return 1
