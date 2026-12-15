@@ -1,0 +1,1 @@
+{"v":1,"kind":"hour","at":"2026-11-05T10:00:00.000Z","host":"box1","samples":60,"seconds":3600,"measures":{"committed_pct":{"p50":50.0,"p95":61.0,"max":70.0}}}

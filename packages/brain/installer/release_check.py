@@ -110,6 +110,7 @@ SCHEMAS = {
     "focus": (f"{SRC}/schemas/focus.schema.json",),   # a line of the owner's focus ledger (brain.focus)
     "ack": (f"{SRC}/schemas/ack.schema.json",),   # a line of the acks ledger (brain.acks)
     "sample": (f"{SRC}/schemas/sample.schema.json",),   # a line of brain sample (brain.sample)
+    "sample-hour": (f"{SRC}/schemas/sample-hour.schema.json",),   # an hour of the machine's history (brain.sampletick)
     "msg": (f"{SRC}/schemas/msg.schema.json",),   # a brain.msg/v1 line of a machine's stream (brain.msg)
     "brain-api": (f"{SRC}/schemas/brain-api.schema.json",),   # an answer of brain serve (brain.readapi)
     # the workspace document, brain workspace explain --json and its cache (brain.workspace)

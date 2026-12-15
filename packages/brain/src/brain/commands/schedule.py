@@ -20,7 +20,8 @@ USAGE = """\
                  scheduler:), each with its cadence, window (hidden or visible), enabled, its project's quiet hours
                  (notifications held, the task runs), a collector's floor, its last run, where its value lives and how
                  it changes; then the alerts pass's dead-man: SILENT when its last pass is older than two cadences
-                 (the SessionStart health hook and brain status's alerts row say so)
+                 (the SessionStart health hook and brain status's alerts row say so), and the machine sampler's
+                 (brain sample --tick), which brain alerts raises
   brain schedule set NAME [--every D|none] [--at HH:MM|none] [--days mon,fri|none] [--visible|--hidden]
                  [--enable|--disable] [--apply] [--json]   a declared schedule's change, as a plan (its line before
                  and after) in the file that declares it (the registry or the project's schedules file), written by

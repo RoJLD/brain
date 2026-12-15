@@ -2,5 +2,5 @@
  "kind": "format",
  "schema": "schemas/sample.schema.json",
  "v": 1,
- "where": "brain sample's lines (--out FILE)"
+ "where": "brain sample's lines (--out FILE) and the machine's history, <BRAIN_HOME>/ledger/machine-<yyyy-mm-dd>.jsonl (brain.sampletick)"
 }

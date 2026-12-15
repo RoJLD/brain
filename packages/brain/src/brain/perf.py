@@ -20,7 +20,19 @@ to the period by its end. Per (project, task):
 command and every hook, project brain, the engine's version), with two more sections: the errors the engine caught
 (per task, exception class and module:function, never a message) and the hooks' time per ISO week, the synchronous
 ones apart (they block the tool call), against HOOK_WEEK_S (1 h, the revisit trigger of the PERF ADR: then
-wi-brain-native-hooks). A run with a caught error counts in its row's ``errors``.
+wi-brain-native-hooks). A run with a caught error counts in its row's ``errors``. A third section tells load from code
+(:func:`load_split`, wi-brain-perf-load-split; spec-brain-perf-observatory §2.1), for the commands where the time goes:
+
+- load: each run's concurrency is the number of other heavy brain runs (HEAVY_S, 1 s or more, a command or a hook)
+  alive when it started, read from the ledger alone; the median per bucket (LOADS: 0-1 other, « quiet », 2-3, 4-7,
+  8+) and the factor of the loaded runs over the quiet median of their own version, so that a slower version which
+  ran on busy days is not counted as load;
+- code: the quiet runs' median per engine version, and the factor from the first version to the last;
+- the verdict: what grew RATIO times and by MIN_DELTA_S: ``code``, ``load``, ``code and load``, ``steady`` (neither),
+  or ``unknown`` when a side has fewer than SPLIT_RUNS runs to say it (its factor is absent, never 1).
+
+The commands that stay up waiting (RESIDENT) are neither load nor judged. Only brain runs are seen: an antivirus,
+a suite or any other program makes a « quiet » run slower too, which the machine's samples tell (brain.sample).
 """
 
 from __future__ import annotations
@@ -29,6 +41,7 @@ import json
 import re
 import statistics
 import sys
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -39,6 +52,13 @@ from .timing import fmt_duration
 RATIO, MIN_DELTA_S, MIN_RUNS, RECENT_DAYS, SINCE_DAYS, TOP = 1.5, 1.0, 2, 7, 28, 10
 TASK_WIDTH = 48
 HOOK_WEEK_S = 3600.0
+HEAVY_S = 1.0            # a brain run this long is load for the runs that start while it is alive
+LOADS = (("0-1", 0), ("2-3", 2), ("4-7", 4), ("8+", 8))   # the others alive at a run's start: a bucket and its floor
+QUIET = LOADS[0][0]
+SPLIT_RUNS = 5           # the runs a side of the load split needs before its factor is said
+VERSIONS_SHOWN = 6       # the last versions a load-split line shows
+# The commands that stay up waiting on a client, a key, a CI run or a clock: alive for hours, they load nothing.
+RESIDENT = frozenset({"brain serve", "brain mcp serve", "brain tui", "brain sample", "brain gate", "brain ship"})
 # The hooks Claude Code runs async (hooks.json: capture, except at session end): they do not block a tool call.
 ASYNC_HOOKS = ("hook capture post-tool-use", "hook capture session-start", "hook capture stop")
 
@@ -63,6 +83,11 @@ class Run:
     @property
     def ok(self) -> bool:
         return self.exit in (0, None)
+
+    @property
+    def start(self) -> float:
+        """Its start, epoch seconds."""
+        return self.end.timestamp() - self.duration
 
 
 def _ts(text) -> datetime | None:
@@ -310,14 +335,92 @@ def hook_weeks(runs: list[Run]) -> list[dict]:
     return [{k: round(v, 3) if isinstance(v, float) else v for k, v in out[k].items()} for k in sorted(out)]
 
 
+def _heavy(r: Run) -> bool:
+    return r.duration >= HEAVY_S and r.task not in RESIDENT
+
+
+def concurrency(runs: list[Run]) -> list[int]:
+    """For each run, how many other heavy ones (HEAVY_S or more, never a RESIDENT one) were alive when it started. A
+    run still going is in no ledger yet, so it is not counted."""
+    heavy = [(r.start, r.end.timestamp()) for r in runs if _heavy(r)]
+    starts, ends = sorted(s for s, _ in heavy), sorted(e for _, e in heavy)
+    # alive at a start: those started by then, less those ended by then; a heavy run counts itself, so one less
+    return [max(bisect_right(starts, r.start) - bisect_right(ends, r.start) - _heavy(r), 0) for r in runs]
+
+
+def _bucket(others: int) -> str:
+    return next(name for name, floor in reversed(LOADS) if others >= floor)
+
+
+def _version_key(v: str) -> tuple:
+    return tuple(int(n) for n in re.findall(r"\d+", v)[:3]), v
+
+
+def load_split(runs: list[Run], task: str | None = None, top: int = TOP) -> list[dict]:
+    """Load told from code (the module's docstring) for the commands whose median is MIN_DELTA_S or more, the one that
+    took the most time first: ``[{task, runs, total_s, loads: [{others, runs, median_s}], versions: [{version, runs,
+    median_s}], load: {factor, runs} | None, code: {factor, from, to} | None, verdict}]``. ``runs``: every engine run
+    of the period, since each is another one's load; ``task``: only the tasks that hold this text are judged."""
+    by: dict[str, list[tuple[Run, str]]] = {}
+    for r, others in zip(runs, concurrency(runs), strict=True):
+        if r.ok and r.task not in RESIDENT and (not task or task.lower() in r.task.lower()):
+            by.setdefault(r.task, []).append((r, _bucket(others)))
+    rows = [_split_row(name, rs) for name, rs in by.items()
+            if statistics.median(r.duration for r, _ in rs) >= MIN_DELTA_S]
+    return sorted(rows, key=lambda r: (-r["total_s"], r["task"]))[:top or None]
+
+
+def _split_row(task: str, rs: list[tuple[Run, str]]) -> dict:
+    loads: dict[str, list[float]] = {}
+    quiet: dict[str, list[float]] = {}
+    for r, bucket in rs:
+        loads.setdefault(bucket, []).append(r.duration)
+        if bucket == QUIET and r.version:
+            quiet.setdefault(r.version, []).append(r.duration)
+    medians = {v: statistics.median(quiet[v]) for v in sorted(quiet, key=_version_key)}
+    load, load_grew = _load_factor(rs, quiet, medians)
+    code, code_grew = _code_factor(quiet, medians)
+    grew = [name for name, yes in (("code", code_grew), ("load", load_grew)) if yes]
+    return {"task": task, "runs": len(rs), "total_s": round(sum(r.duration for r, _ in rs), 3),
+            "loads": [{"others": b, "runs": len(loads[b]), "median_s": round(statistics.median(loads[b]), 3)}
+                      for b, _ in LOADS if b in loads],
+            "versions": [{"version": v, "runs": len(quiet[v]), "median_s": round(m, 3)} for v, m in medians.items()],
+            "load": load, "code": code,
+            "verdict": " and ".join(grew) or ("steady" if load and code else "unknown")}
+
+
+def _load_factor(rs: list[tuple[Run, str]], quiet: dict[str, list[float]],
+                 medians: dict[str, float]) -> tuple[dict | None, bool]:
+    """The loaded runs over the quiet median of their own version: ({factor, runs}, whether it grew); (None, False)
+    under SPLIT_RUNS loaded runs of a version that has SPLIT_RUNS quiet ones."""
+    pairs = [(r.duration, medians[r.version]) for r, bucket in rs
+             if bucket != QUIET and len(quiet.get(r.version, ())) >= SPLIT_RUNS and medians[r.version] > 0]
+    if len(pairs) < SPLIT_RUNS:
+        return None, False
+    factor = statistics.median(d / m for d, m in pairs)
+    return ({"factor": round(factor, 2), "runs": len(pairs)},
+            factor >= RATIO and statistics.median(d - m for d, m in pairs) >= MIN_DELTA_S)
+
+
+def _code_factor(quiet: dict[str, list[float]], medians: dict[str, float]) -> tuple[dict | None, bool]:
+    """The quiet median of the last version over the first's: ({factor, from, to}, whether it grew); (None, False)
+    without two versions of SPLIT_RUNS quiet runs."""
+    known = [v for v in medians if len(quiet[v]) >= SPLIT_RUNS]
+    if len(known) < 2 or medians[known[0]] <= 0:
+        return None, False
+    first, last = medians[known[0]], medians[known[-1]]
+    return {"factor": round(last / first, 2), "from": known[0], "to": known[-1]}, _verdict(first, last) == "slower"
+
+
 def report(runs: list[Run], skipped: int, since: datetime, now: datetime, project: str | None = None,
-           top: int = TOP, engine: bool = False) -> dict:
+           top: int = TOP, engine: bool = False, split: list[dict] | None = None) -> dict:
     rep = {"since": since.isoformat(), "until": now.isoformat(), "project": project, "runs": len(runs),
            "tasks": len(_groups(runs)), "projects": sorted({r.project for r in runs}), "skipped": skipped,
            "slowest": slowest(runs)[:top or None], "trends": trends(runs, now)[:top or None],
            "regressions": regressions(runs), "weeks": weeks(runs)}
     if engine:
-        rep.update(engine=True, errors=engine_errors(since, now), hook_weeks=hook_weeks(runs))
+        rep.update(engine=True, errors=engine_errors(since, now), hook_weeks=hook_weeks(runs),
+                   load_split=load_split(runs, top=top) if split is None else split)
     return rep
 
 
@@ -330,6 +433,29 @@ def _table(headers: list[str], rows: list[list], align: str) -> list[str]:
 
 def _task(t: str) -> str:
     return t if len(t) <= TASK_WIDTH else t[:TASK_WIDTH - 3] + "..."
+
+
+def _split_lines(rows: list[dict]) -> list[str]:
+    """The load split in words: the medians by load with the two factors and the verdict, then each command's quiet
+    median per engine version."""
+    lines = ["", f"load or code (the median by how many other brain runs of {HEAVY_S:g} s or more were alive at the "
+                 f"start, {QUIET} being quiet; grew: x{RATIO:g} and {MIN_DELTA_S:g} s)"]
+    if not rows:
+        return [*lines, f"  none: no command with a median of {MIN_DELTA_S:g} s or more"]
+
+    def cell(r: dict, bucket: str) -> str:
+        got = next((x for x in r["loads"] if x["others"] == bucket), None)
+        return f"{fmt_duration(got['median_s'])} ({got['runs']})" if got else "-"
+    lines += _table(["task", *(b for b, _ in LOADS), "load", "code", "verdict"],
+                    [[_task(r["task"]), *(cell(r, b) for b, _ in LOADS),
+                      f"x{r['load']['factor']:g}" if r["load"] else "-",
+                      f"x{r['code']['factor']:g}" if r["code"] else "-", r["verdict"]] for r in rows], "lrrrrrrl")
+    lines.append("  the quiet median per engine version")
+    for r in rows:
+        shown = r["versions"][-VERSIONS_SHOWN:]
+        text = ", ".join(f"{v['version']} {fmt_duration(v['median_s'])} ({v['runs']})" for v in shown)
+        lines.append(f"    {_task(r['task'])}: {text or 'no quiet run'}")
+    return lines
 
 
 def _ms(s: float) -> str:
@@ -378,6 +504,7 @@ def render(rep: dict) -> list[str]:
                          [[r["week"], r["runs"], fmt_duration(r["total_s"]), fmt_duration(r["blocking_s"]),
                            "over the trigger" if r["blocking_s"] > HOOK_WEEK_S else ""] for r in rep["hook_weeks"]],
                          "lrrrl") if rep["hook_weeks"] else ["  none"])
+        lines += _split_lines(rep["load_split"])
         lines += ["", "errors the engine caught (class and module:function; their text is in ledger/errors.log)"]
         lines += (_table(["task", "error", "where", "count", "last"],
                          [[_task(r["task"]), r["code"], r["where"], r["count"], r["last"][:16].replace("T", " ")]
@@ -395,11 +522,15 @@ def main(project: str | None = None, since: str | None = None, task: str | None 
         return 2
     try:
         start = parse_since(since, now)
-        runs, skipped = load(sources, start, now, project, task, engine)
+        # the engine's split counts every run as another one's load: the task's filter comes after the read
+        runs, skipped = load(sources, start, now, project, None if engine else task, engine)
     except PerfError as exc:
         print(f"brain perf: {exc}", file=sys.stderr)
         return 2
-    rep = report(runs, skipped, start, now, project, top, engine)
+    split = load_split(runs, task, top) if engine else None
+    if engine and task:
+        runs = [r for r in runs if task.lower() in r.task.lower()]
+    rep = report(runs, skipped, start, now, project, top, engine, split)
     if as_json:
         print(json.dumps(rep, ensure_ascii=False, indent=1), file=out)
     elif not runs and not rep.get("errors"):

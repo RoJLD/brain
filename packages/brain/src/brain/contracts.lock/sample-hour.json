@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/sample-hour.schema.json",
+ "v": 1,
+ "where": "<BRAIN_HOME>/ledger/machine-hours-<yyyy-mm>.jsonl (brain.sampletick)"
+}

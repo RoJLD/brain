@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/sample-hour.schema.json",
+  "title": "Sample hour, one hour of the machine's history",
+  "description": "One line of <BRAIN_HOME>/ledger/machine-hours-YYYY-MM.jsonl (brain.sampletick, wi-brain-sample-tick): one host's samples of one hour, written when their day is beyond the last 30 that have samples, and kept for good; the day's samples are removed only once its hours are read back. v 1; every key but the envelope is optional: a measure no sample had is left out, never written as 0. A reader skips a key it does not know at every level (no additionalProperties: false here), and a line of a higher v or another kind. Program names only, no session id.",
+  "type": "object",
+  "required": ["v", "kind", "at", "host", "samples"],
+  "$defs": {"spread": {"type": "object", "properties": {
+    "p50": {"type": "number", "minimum": 0},
+    "p95": {"type": "number", "minimum": 0},
+    "max": {"type": "number", "minimum": 0},
+    "min": {"type": "number", "minimum": 0, "description": "available_mb only: the least."}}}},
+  "properties": {
+    "v": {"const": 1, "description": "Format version."},
+    "kind": {"const": "hour", "description": "An hour of samples."},
+    "at": {"type": "string", "format": "date-time", "description": "The hour's start (UTC)."},
+    "host": {"type": "string", "minLength": 1, "description": "The machine ($BRAIN_HOST, else the host name)."},
+    "samples": {"type": "integer", "minimum": 1, "description": "The samples it sums."},
+    "seconds": {"type": "integer", "minimum": 0, "description": "The seconds their rates cover: under 3600, the machine was off, asleep or not sampled."},
+    "measures": {"type": "object", "description": "The nearest-rank p50 and p95 and the max of each measure over the hour's samples, in sample.schema.json's units.", "properties": {
+      "cpu_pct": {"$ref": "#/$defs/spread"}, "max_core_pct": {"$ref": "#/$defs/spread"}, "committed_pct": {"$ref": "#/$defs/spread"}, "available_mb": {"$ref": "#/$defs/spread"}, "read_bps": {"$ref": "#/$defs/spread"},
+      "write_bps": {"$ref": "#/$defs/spread"}, "up_bps": {"$ref": "#/$defs/spread"}, "down_bps": {"$ref": "#/$defs/spread"}, "processes": {"$ref": "#/$defs/spread"}}},
+    "disks": {"type": "array", "description": "Each fixed drive's least free space of the hour.", "items": {"type": "object", "required": ["path"], "properties": {
+      "path": {"type": "string", "minLength": 1},
+      "free_gb": {"type": "number", "minimum": 0, "description": "GiB."},
+      "total_gb": {"type": "number", "minimum": 0, "description": "GiB."}}}},
+    "owners": {"type": "array", "description": "The top owners by mean CPU (sample.schema.json, processes.owners), their sessions summed.", "items": {"type": "object", "required": ["kind"], "properties": {
+      "kind": {"type": "string", "minLength": 1},
+      "name": {"type": "string", "maxLength": 260},
+      "cpu_pct": {"type": "number", "minimum": 0, "maximum": 100, "description": "The mean over the hour's samples, % of the machine; a sample that does not list it counts 0."},
+      "max_cpu_pct": {"type": "number", "minimum": 0, "description": "In its busiest sample."},
+      "max_rss_mb": {"type": "number", "minimum": 0, "description": "In its largest sample, MiB."}}}},
+    "sizes": {"type": "array", "description": "The Brain's own data, once a day (the day's first tick).", "items": {"type": "object", "required": ["name"], "properties": {
+      "name": {"type": "string", "minLength": 1, "description": "graph, records or worktrees (a project's), ledger, venv or venvs (this machine's); a reader skips a name it does not know."},
+      "project": {"type": "string", "minLength": 1, "description": "The project's id."},
+      "bytes": {"type": "integer", "minimum": 0, "description": "What its files take."},
+      "complete": {"type": "boolean", "description": "false: the walk's time ran out, bytes is a floor."},
+      "count": {"type": "integer", "minimum": 0, "description": "How many there are (worktrees)."}}}}
+  }
+}
