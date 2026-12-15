@@ -58,7 +58,7 @@ cannot serve is shown on its row and never stops the list. `--project` and `--al
 
 A public contract: keys are only added, never renamed or removed; a change of a key's meaning is `v` 2. A reader keeps
 a key it does not know, and shows a layer, kind, mode, speciality, backend or state it does not know as it is. A
-layer's and a planned layer's `speciality` were added in 0.11.1 (wi-brain-graph-specialities); an older engine's
+layer's and a planned layer's `speciality` were added in 0.12.0 (wi-brain-graph-specialities); an older engine's
 document has none: read it as `null`.
 
 ```text

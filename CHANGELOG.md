@@ -3,6 +3,60 @@
 The repo's two distributions share one tag series: a tag `vX.Y.Z` is both `research-graph` X.Y.Z and `brain` X.Y.Z
 (`packages/brain/CHANGELOG.md` for the brain command).
 
+## 0.12.0 — 2026-12-15
+
+### Added
+
+- Each layer of the catalogue says what it is for the graph atlas: `typology`, `role` and `speciality` (the five
+  specialities: development, decisions, operations, research, knowledge), optional keys of a layer file whose
+  vocabularies `research_graph.layers.TYPOLOGIES`, `ROLES` and `SPECIALITIES` hold, each closed with `other`; a word
+  outside them is read, never refused. `research_graph layers [--json]` and `layers show` print them
+  (`wi-brain-graph-atlas-registry`).
+- A layer file may say when each of its node types joined it: `since: {Type: N}`, a version from 1 to the layer's
+  own (a type it does not name joined at version 1). A store whose layer holds the types of an older version is that
+  layer at that version: `research_graph layers add` of a layer that requires it adds it beside it, recording the
+  version it holds, `layers upgrade` says « v1 by its types » and grows it, and `layers --json`'s `store` carries each
+  present layer's `versions`. A layer to add whose edges name a type of a later version the store lacks is refused
+  with the upgrade to run first. The catalogue's `decisions` says `since: {Assumption: 2}`: a store as 0.7.1 wrote it
+  (decisions at v1) takes `settings` without a rename (`wi-brain-graph-layer-type-versions`).
+- `research_graph layers --by-speciality [--json]`: the catalogue grouped by the speciality each layer serves
+  (development, decisions, operations, research, knowledge, in that order; a word outside them as written, sorted;
+  then the layers that say none); `--json` adds `by_speciality`, a list of `{speciality, layers}`, beside the
+  unchanged `layers` rows. `research_graph.layers.speciality_groups` is the grouping both commands share. The docs
+  call the package the graph engine (research_graph); its name and command are unchanged (`wi-brain-graph-specialities`).
+- The YAML memo of `research_graph.yamlio` may live on disk, across processes, within `yamlio.disk_cache(DIR,
+  allow)`: a file a process has not parsed yet is read back from its entry when that entry was made from the same
+  path, size and modification time by the same parser (layout version, loader, PyYAML's and research-graph's
+  versions; a racy write checked against the text's digest, as in memory), else parsed and its entry written whole.
+  Only a file `allow` accepts goes to disk; a refused one (or one `allow` raises on) stays in memory and its old entry
+  is removed. Entries are read back by an unpickler that builds the types of a safe YAML load and refuses any other
+  class; a cache that cannot be read or written is skipped; each process's first write sweeps the folder (entries
+  older than 30 days, then the oldest past `DISK_MAX_BYTES`, 256 MiB); `RESEARCH_GRAPH_YAML_CACHE=0` turns it off
+  (`wi-brain-perf-budgets`).
+- `research_graph.snapshots`: what a read builds from a store, kept across processes within `disk_index(DIR,
+  allow)`, valid while its sources' stamp (each folder's names, sizes and modification times, by one `os.scandir`) is
+  unchanged: `load_store` with the store's own schema reads its graph from one file instead of every node and edge
+  file (one file per item or a few large ones alike). A source younger than 2 s is never snapshotted; a result whose
+  sources changed while it was built is not written; a snapshot is read back by the YAML cache's restricted
+  unpickler (a graph kept as its plain maps), and only for sources `allow` accepts: a refused one keeps the result in
+  memory and removes its old snapshot. `RESEARCH_GRAPH_YAML_CACHE=0` turns it off (`wi-brain-perf-budgets`).
+- A registry project says whom it mainly serves and who uses it: `perimeter` (life, career, enterprise, institution,
+  gov, foundation) and `distribution` (own, distributed) on a project's entry of `projects.yaml`, a read-only one too,
+  and on a container of `scopes.yaml` as the default of its subtree; a project without its own value carries the
+  nearest one along its scope chain, its own value winning. `brain check --all` refuses a value that is not a word and
+  names an unknown one (a note; strict, CI: an error), which readers keep as written. `brain projects --json` and
+  `brain scopes --json` carry each entry's `perimeter`, `perimeter_effective` and `perimeter_from` (and the same for
+  `distribution`); `brain projects --perimeter P` filters by the value, own or inherited (with `--keys`, `--absent` or
+  `clone`, an error). The value lists are in the contracts lock (`wi-brain-registry-perimeter-key`).
+
+### Changes
+
+- `show_item` and `LayeredGraph`'s `decisions`, `impact` and code lookup walk from the item instead of the whole
+  graph: what an item relies on and what relies on it are reached along its own edges (the same sets as networkx's
+  descendants and ancestors of the reliance graph, which is no longer built for them), and a node's texts are
+  tokenised for the ids they name only when they hold the item's id. Same answers, a fraction of the time on a large
+  store (`wi-brain-perf-budgets`).
+
 ## 0.11.0 — 2026-12-11
 
 ### Added
