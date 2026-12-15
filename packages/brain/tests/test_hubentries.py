@@ -216,10 +216,10 @@ def test_check_all_refuses_a_stacks_open_and_the_stack_still_loads(tmp_path, mon
     reg = stacks.load(lab)
     assert (reg["codehub"].open, reg["bare"].open, reg["odd"].open) == (
         "http://localhost:4173", None, "ftp://localhost/page")   # a bad page never keeps a stack from starting
-    want = "stack 'odd' (lab): open: the URL is not http://127.0.0.1, http://localhost or https://"
+    want = "stacks: stack 'odd' (lab): open: the URL is not http://127.0.0.1, http://localhost or https://"
     assert hubentries.open_problems(lab) == [want]
     cli.main(["check", "--all"])
-    assert f"stacks: {want}" in capsys.readouterr().out
+    assert want in capsys.readouterr().out
     (tmp_path / "projects.yaml").write_text("lab: {root: x, stacks: {a: {start: [a]}}}\n", encoding="utf-8")
     assert hubentries.open_problems(lab) == []   # the stacks' own check says it
 

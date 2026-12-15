@@ -47,12 +47,7 @@ USAGE = """\
 def cmd_modules(args, root: Path) -> int:
     """brain modules (brain.modules): the view printed, written with --write; --check: the module map's problems;
     --diff: what changed in the registry since a git ref."""
-    if args.personas and (args.check or args.diff is not None):   # never one silently dropped for the other
-        raise SystemExit("brain modules: --personas runs alone: run --check or --diff apart")
-    if args.brick is not None and not args.entries:
-        raise SystemExit("brain modules: --brick goes with --entries")
-    if args.entries and (args.personas or args.check or args.diff is not None or args.write):
-        raise SystemExit("brain modules: --entries runs alone: run --personas, --check, --diff or --write apart")
+    _options(args)
     store = _store(args, root)
     if not modules.applies(store, root):
         raise SystemExit(_no_registry(root, store))
@@ -73,6 +68,17 @@ def cmd_modules(args, root: Path) -> int:
     elif not args.write:
         print(modules.render(store, _store_label(root, store), root), end="")
     return 0
+
+
+def _options(args) -> None:
+    """The options that do not go together are refused: never one silently dropped for the other."""
+    report = args.check or args.diff is not None
+    if args.personas and report:
+        raise SystemExit("brain modules: --personas runs alone: run --check or --diff apart")
+    if args.brick is not None and not args.entries:
+        raise SystemExit("brain modules: --brick goes with --entries")
+    if args.entries and (args.personas or report or args.write):
+        raise SystemExit("brain modules: --entries runs alone: run --personas, --check, --diff or --write apart")
 
 
 def _entries(args, root: Path, store: Path) -> int:

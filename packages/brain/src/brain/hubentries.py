@@ -172,4 +172,4 @@ def open_problems(root: Path | None) -> list[str]:
     except stacks.StackError:
         return []
     found = [(s, url_problem(s.open)) for s in reg.values() if s.open is not None]
-    return [f"stack {s.name!r} ({s.project}): open: {why}" for s, why in found if why]
+    return [f"stacks: stack {s.name!r} ({s.project}): open: {why}" for s, why in found if why]
