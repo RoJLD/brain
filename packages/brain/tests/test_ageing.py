@@ -272,3 +272,27 @@ def test_the_planner_rank_stays_unaged(store):
     assert pl.ages is None and pl.ranker.score("wi-p3-old").aged == 0.0
     assert pl.aged(ageing.Ages(TODAY)).ranker.score("wi-p3-old").aged == 1.0   # its rank taken again
     assert pl.aged(None).ranker.score("wi-p3-old").aged == 0.0
+
+
+def test_the_checkout_is_read_by_one_git_run_with_the_same_answers(make_repo, tmp_path, monkeypatch):
+    repo = make_repo("r", {"notes/graph/nodes/work.yaml": "- {id: wi-a}\n"}, date="2026-10-01T12:00:00Z")
+    store = repo / "notes" / "graph"
+    runs = []
+    real = ageing.subprocess.run
+
+    def spy(argv, **kw):
+        runs.append(argv)
+        return real(argv, **kw)
+    monkeypatch.setattr(ageing.subprocess, "run", spy)
+    top, head, rel, where = ageing._checkout(store)
+    assert len(runs) == 1   # its folder, its head, the common dir and the shallow flag: one rev-parse
+    assert top == _git(repo, "rev-parse", "--show-toplevel").stdout.strip()
+    assert head == _git(repo, "rev-parse", "HEAD").stdout.strip() and rel == "notes/graph"
+    common = _git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    assert where == str(ageing.Path(common).resolve()) + "::notes/graph"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert ageing._checkout(plain) == "the store is not in a git checkout git can read"
+    unborn = tmp_path / "unborn"
+    _git(tmp_path, "init", "-q", str(unborn))
+    assert ageing._checkout(unborn) == "the store is not in a git checkout git can read"   # no HEAD yet

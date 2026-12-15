@@ -233,6 +233,15 @@ def named_ids(g: nx.DiGraph, nid: str) -> list[str]:
     return sorted(t for t in found if t != nid and t in g)
 
 
+def _may_name(g: nx.DiGraph, n: str, nid: str) -> bool:
+    """Whether ``nid`` appears at all in the texts :func:`named_ids` reads of ``n``: a plain substring test, so the
+    node's texts are tokenised only when they can hold it (an id is found as a token only where it is a substring)."""
+    a = g.nodes[n]
+    if nid in (a.get("title") or ""):
+        return True
+    return any(nid in str(v) for v in (a.get("props") or {}).values())
+
+
 def show_item(g: nx.DiGraph, nid: str, *, default_repo: str | None = None) -> dict:
     """Everything the graph says about a node: its row and props, its edges both ways, the ids its props name
     (links not yet in edges), the nodes that name it, its blockers and what waits on it."""
@@ -244,7 +253,7 @@ def show_item(g: nx.DiGraph, nid: str, *, default_repo: str | None = None) -> di
     linked = {e["id"] for e in out_edges} | {e["id"] for e in in_edges}
     mentions = [_brief(g, m) for m in named_ids(g, nid) if m not in linked]
     mentioned_by = sorted((_brief(g, n) for n in g.nodes if n != nid and n not in linked
-                           and nid in named_ids(g, n)), key=lambda b: b["id"])
+                           and _may_name(g, n, nid) and nid in named_ids(g, n)), key=lambda b: b["id"])
     waiting = sorted(s for s, _, e in g.in_edges(nid, data=True) if e.get("type") in {"depends_on", "gated_by"}
                      and g.nodes[s].get("status") in WORK_OPEN)
     a = g.nodes[nid]

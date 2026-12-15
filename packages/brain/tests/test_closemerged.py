@@ -210,3 +210,16 @@ def test_write_is_refused_while_a_repo_is_not_read(root, engine, tmp_path, capsy
     assert "nothing written" in capsys.readouterr().err and _nodes(root)["wi-start"]["status"] == "todo"
     named = ["--root", str(root), "wave", "close-merged", "1.1.0", "--repo-dir", str(engine), "--repo", "core"]
     assert cli.main(named) == 0 and 'to close: wi-start --pr "core #1, core #5"' in capsys.readouterr().out
+
+
+def test_several_repos_read_side_by_side_answer_in_their_order(root, engine, tmp_path):
+    other = git_init(tmp_path / "untagged")
+    _commit(other, {"x.txt": "x\n"}, "base")
+    store = root / "notes" / "graph"
+    repos = [("one", engine), ("none", other), ("two", engine), ("three", engine)]
+    alone = {name: closemerged.plan(store, [(name, path)], "1.1.0") for name, path in repos}
+    p = closemerged.plan(store, repos, "1.1.0")
+    assert [x.ref for x in p.prs] == [x.ref for name, _ in repos for x in alone[name].prs]
+    assert list(p.ranges.items()) == [(n, alone[n].ranges[n]) for n, _ in repos if n in alone[n].ranges]
+    assert list(p.skipped) == ["none"] and p.skipped["none"] == alone["none"].skipped["none"]
+    assert [x.ref for x in p.to_close["wi-doing"]] == ["one #2", "two #2", "three #2"]

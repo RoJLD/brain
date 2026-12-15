@@ -188,6 +188,20 @@ def main_checkout(d: str | Path) -> Path | None:
     return _MAIN[key]
 
 
+def main_checkouts(dirs, workers: int = 8) -> dict[str, Path | None]:
+    """:func:`main_checkout` of each folder of ``dirs``, the git runs of those not known yet made side by side
+    (``workers`` at once): a queue places its projects and folders by their main checkout, one git run each, ~0.1 s
+    apiece on Windows. The same answers, kept the same way."""
+    todo = list(dict.fromkeys(str(d) for d in dirs))
+    fresh = [d for d in todo if os.path.normcase(os.path.abspath(d)) not in _MAIN]
+    if len(fresh) < 2:
+        return {d: main_checkout(d) for d in todo}
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(fresh)))) as pool:
+        got = dict(zip(fresh, pool.map(main_checkout, fresh)))
+    return {d: got[d] if d in got else main_checkout(d) for d in todo}
+
+
 def find_root(start: str | Path | None = None) -> Path:
     """The repo to act on: $BRAIN_ROOT, else the nearest ancestor of ``start`` (cwd) with notes/graph/schema.yaml,
     else the personal brain ($BRAIN_PERSONAL, then <BRAIN_HOME>/personal.json), else the checkout that holds this

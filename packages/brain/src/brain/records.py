@@ -17,6 +17,7 @@ never overwritten ("written by brain > X: brain update").
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -190,37 +191,114 @@ def write(root: Path, kind: str, rec: dict, replace: bool = False) -> Path | Non
     return path
 
 
-def load(root: Path, bad: list[Bad] | None = None) -> dict[str, list[tuple[Path, dict]]]:
+def load(root: Path, bad: list[Bad] | None = None,
+         kinds: tuple[str, ...] | None = None) -> dict[str, list[tuple[Path, dict]]]:
     """The records that can be read, as they are (a field this engine does not know is kept). What is left out goes
     to ``bad``: a file or a line that is not a mapping, a DDR or SR a newer brain wrote (refused), an AR line
-    :func:`parse_ar` leaves out (an AR line's place is ``<file>:<line>``)."""
+    :func:`parse_ar` leaves out (an AR line's place is ``<file>:<line>``). ``kinds``: only these of ddr, sr and ar
+    (the others' lists empty); default all three."""
     bad = [] if bad is None else bad
     out: dict[str, list[tuple[Path, dict]]] = {"ddr": [], "sr": [], "ar": []}
     base = root / RECORDS_DIR
-    for kind, pattern in (("ddr", "*.yaml"), ("sr", "*/*.yaml")):
-        for f in sorted((base / kind).glob(pattern)):
-            try:
-                rec = graph.load_yaml_file(f)
-            except Exception as exc:   # a YAML error, a conflict marker: reported, the other records still load
-                bad.append(Bad(f, f"not readable YAML ({type(exc).__name__})"))
-                continue
-            if not isinstance(rec, dict):
-                bad.append(Bad(f, f"{kind}: a record is a mapping, got {type(rec).__name__}"))
-                continue
-            refused = schema.newer(kind, rec.get("v"), schema.known_v(kind))
-            if refused:
-                bad.append(Bad(f, refused))
-                continue
-            out[kind].append((f, rec))
-    for f in sorted((base / "ar").glob("*.jsonl")):
-        for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            if line.strip():
-                rec, why, newer = parse_ar(line)
-                if rec is None:
-                    bad.append(Bad(f.with_name(f"{f.name}:{i}"), why, newer))
-                else:
-                    out["ar"].append((f.with_name(f"{f.name}:{i}"), rec))
+    for kind in (KINDS if kinds is None else kinds):
+        recs, left = _kind_cached(base, kind)
+        out[kind] = recs
+        bad += left
     return out
+
+
+KINDS = ("ddr", "sr", "ar")
+
+
+def ddrs_holding(root: Path, text: str) -> list[tuple[Path, dict]]:
+    """The DDRs whose file may hold ``text``, as :func:`load` reads them: every DDR when their snapshot can be read
+    (research_graph.snapshots), else only those whose file holds ``text`` as it is written (a substring of its UTF-8
+    bytes, tested before any parse: a DDR names an id only where its file holds it, so a read for one id parses those
+    files alone). A file that cannot be read is read as :func:`load` reads it. The caller keeps the ones it wants."""
+    needle = text.encode("utf-8")
+
+    def keep(f: Path) -> bool:
+        try:
+            return needle in f.read_bytes()
+        except OSError:
+            return True
+    base = root / RECORDS_DIR
+    return _kind_cached(base, "ddr", lambda: _kind(base, "ddr", keep))[0]
+
+
+def _kind(base: Path, kind: str, keep=None) -> tuple[list[tuple[Path, dict]], list[Bad]]:
+    """The records of one kind under ``base`` (records/), and what is left out of them; ``keep``: the record files
+    to read (a DDR or SR file), default all."""
+    out: list[tuple[Path, dict]] = []
+    bad: list[Bad] = []
+    if kind == "ar":
+        for f in sorted((base / "ar").glob("*.jsonl")):
+            for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if line.strip():
+                    rec, why, newer = parse_ar(line)
+                    if rec is None:
+                        bad.append(Bad(f.with_name(f"{f.name}:{i}"), why, newer))
+                    else:
+                        out.append((f.with_name(f"{f.name}:{i}"), rec))
+        return out, bad
+    for f in sorted((base / kind).glob("*.yaml" if kind == "ddr" else "*/*.yaml")):
+        if keep is not None and not keep(f):
+            continue
+        try:
+            rec = graph.load_yaml_file(f)
+        except Exception as exc:   # a YAML error, a conflict marker: reported, the other records still load
+            bad.append(Bad(f, f"not readable YAML ({type(exc).__name__})"))
+            continue
+        if not isinstance(rec, dict):
+            bad.append(Bad(f, f"{kind}: a record is a mapping, got {type(rec).__name__}"))
+            continue
+        refused = schema.newer(kind, rec.get("v"), schema.known_v(kind))
+        if refused:
+            bad.append(Bad(f, refused))
+            continue
+        out.append((f, rec))
+    return out, bad
+
+
+def _sources(base: Path, kind: str) -> list:
+    """The folders a kind's records are read from (research_graph.snapshots' sources): records/ddr/*.yaml,
+    records/sr/*/*.yaml (the listing of records/sr, then each of its folders), records/ar/*.jsonl."""
+    if kind == "ddr":
+        return [(str(base / "ddr"), "*.yaml")]
+    if kind == "ar":
+        return [(str(base / "ar"), "*.jsonl")]
+    try:
+        subs = sorted(e.path for e in os.scandir(base / "sr") if e.is_dir())
+    except OSError:
+        subs = []
+    return [(str(base / "sr"), "*"), *((s, "*.yaml") for s in subs)]
+
+
+def _kind_cached(base: Path, kind: str, refused=None) -> tuple[list[tuple[Path, dict]], list[Bad]]:
+    """:func:`_kind`, from its snapshot within a command's snapshot index (research_graph.snapshots) while its files
+    are unchanged: only for files the index's gate lets on disk (brain.yamlcache: up to confidential, so the owner's
+    DDRs; a sealed, resident, secret or tenant kind is read from its files every time). ``refused``: what to read instead when there is no snapshot to read (no index open, or
+    one the gate refuses), default every file."""
+    try:
+        from research_graph import snapshots
+    except ImportError:   # a pinned research-graph older than this engine: no snapshot
+        return (refused or (lambda: _kind(base, kind)))()
+    if not snapshots.active():
+        return (refused or (lambda: _kind(base, kind)))()
+    from . import __version__
+    code = [__file__, schema.__file__]   # an engine edited in place rebuilds its snapshots
+    key = f"{os.path.normcase(os.path.abspath(base))}|{kind}|brain {__version__}"
+
+    def encode(found):
+        recs, left = found
+        return [(str(f), rec) for f, rec in recs], [(str(b.where), b.reason, b.newer) for b in left]
+
+    def decode(data):
+        recs, left = data
+        return [(Path(f), rec) for f, rec in recs], [Bad(Path(w), r, n) for w, r, n in left]
+
+    return snapshots.cached("records", key, _sources(base, kind), lambda: _kind(base, kind), encode, decode,
+                            code=code, refused=refused)
 
 
 def check(root: Path, mode: str | None = None) -> tuple[list[str], list[str]]:

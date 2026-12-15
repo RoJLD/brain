@@ -50,3 +50,27 @@ def test_the_main_checkout_is_asked_once(git_repo, tmp_path, monkeypatch):
     assert paths.main_checkout(plain) is None
     subprocess.run(["git", "init", "-q", str(plain)], check=True)
     assert paths.main_checkout(plain) == plain.resolve()   # None was not kept
+
+
+def test_main_checkouts_asks_side_by_side_with_main_checkouts_answers(git_repo, tmp_path, monkeypatch):
+    calls = []
+    real = subprocess.run
+
+    def spy(cmd, *a, **kw):
+        calls.append(cmd)
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(paths.subprocess, "run", spy)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    sub = git_repo / "src"
+    sub.mkdir(exist_ok=True)
+    dirs = [git_repo / "notes", plain, sub, git_repo / "notes", tmp_path / "missing"]
+    got = paths.main_checkouts(dirs)
+    assert list(got) == [str(d) for d in dict.fromkeys(dirs)]   # each folder once, in its order
+    assert got == {str(d): paths.main_checkout(d) for d in dirs}
+    assert got[str(sub)] == git_repo.resolve() and got[str(plain)] is None
+    asked = len(calls)
+    assert paths.main_checkouts([git_repo / "notes", sub]) == {str(git_repo / "notes"): git_repo.resolve(),
+                                                              str(sub): git_repo.resolve()}
+    assert len(calls) == asked   # kept for the process, as main_checkout keeps them

@@ -242,18 +242,43 @@ def meet(a: str, b: str) -> bool:
     return pa == pb or pa.endswith("/" + pb) or pb.endswith("/" + pa)
 
 
+def _by_name(files) -> dict[str, list[str]]:
+    """Surface entries by their last path part (a path's file name, a bare name itself): two entries that
+    :func:`meet` always have the same one, so only those are compared."""
+    out: dict[str, list[str]] = {}
+    for f in files:
+        out.setdefault(_split(f)[1].rpartition("/")[2], []).append(f)
+    return out
+
+
+def _meetings(a: Unit, b: Unit, ia: dict | None = None, ib: dict | None = None) -> list[tuple[str, str]]:
+    """The pairs (an entry of ``a``, one of ``b``) that :func:`meet`, compared within one last path part
+    (:func:`_by_name`; ``ia``, ``ib``: theirs already made)."""
+    ia = _by_name(a.files) if ia is None else ia
+    ib = _by_name(b.files) if ib is None else ib
+    small, other = (ia, ib) if len(ia) <= len(ib) else (ib, ia)
+    return [(x, y) for name in small if name in other for x in ia[name] for y in ib[name] if meet(x, y)]
+
+
+def _shared_possible(a: Unit, b: Unit, ia: dict | None = None, ib: dict | None = None) -> tuple[list[str], list[str]]:
+    """(:func:`shared`, :func:`possible`) of two items, their meeting entries compared once."""
+    sa, sb, ha, hb = set(a.strong), set(b.strong), set(a.history), set(b.history)
+    meets = _meetings(a, b, ia, ib)
+    both = sorted({max(x, y, key=len) for x, y in meets
+                   if (x in sa and y not in hb) or (y in sb and x not in ha)})
+    return both, sorted({max(x, y, key=len) for x, y in meets} - set(both))
+
+
 def shared(a: Unit, b: Unit) -> list[str]:
     """The files two items both touch, hot ones aside, a strong entry on one side at least and the other side no
     guess from its module's history: the reason they share a lot; the longer spelling of each."""
-    sa, sb, ha, hb = set(a.strong), set(b.strong), set(a.history), set(b.history)
-    return sorted({max(x, y, key=len) for x in a.files for y in b.files
-                   if meet(x, y) and ((x in sa and y not in hb) or (y in sb and x not in ha))})
+    return _shared_possible(a, b)[0]
 
 
 def possible(a: Unit, b: Unit) -> list[str]:
     """The files two items meet on otherwise: through weak entries alone, or a module-history guess on one side; a
     possible conflict, listed, never a lot."""
-    return sorted({max(x, y, key=len) for x in a.files for y in b.files if meet(x, y)} - set(shared(a, b)))
+    return _shared_possible(a, b)[1]
 
 
 def _rank(u: Unit) -> tuple:
@@ -516,9 +541,10 @@ def _pairs(units: dict[str, Unit]) -> tuple[dict[tuple[str, str], list[str]], li
     ids = sorted(units)
     links: dict[tuple[str, str], list[str]] = {}
     maybe = []
+    names = {i: _by_name(units[i].files) for i in ids}   # each item's entries by name, made once for all its pairs
     for k, a in enumerate(ids):
         for b in ids[k + 1:]:
-            files, weak = shared(units[a], units[b]), possible(units[a], units[b])
+            files, weak = _shared_possible(units[a], units[b], names[a], names[b])
             if units[a].broad or units[b].broad:
                 if files or weak:
                     maybe.append({"items": [a, b], "files": sorted(set(files + weak)), "broad": True})

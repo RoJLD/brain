@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import importlib
 import sys
-from importlib import metadata
 from pathlib import Path
 
 # projects, projectids: imported where used; split (brain --version's) reads argv alone (wi-brain-cli-lazy-imports)
@@ -56,6 +55,7 @@ def resolve(ref: str):
             return obj
         except Exception as exc:  # noqa: BLE001 - a plugin's import error is its own
             raise PluginError(f"plugin {ref!r} cannot be loaded: {exc}") from exc
+    from importlib import metadata   # here, not at the top: every command line imports this module
     found = [ep for ep in metadata.entry_points(group=GROUP) if ep.name == ref]
     if not found:
         raise PluginError(f"plugin {ref!r}: no entry point of that name in the group {GROUP} (is its package "

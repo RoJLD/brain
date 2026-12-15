@@ -94,15 +94,15 @@ def _others(root: Path | None, store: Path) -> list[tuple[str, Path]]:
     return [(label, s) for label, s in _registry(root) if _key(s) != _key(store)]
 
 
-def holders(root: Path | None, store: Path) -> list[tuple[str, Path]]:
+def holders(root: Path | None, store: Path, others: list[tuple[str, Path]] | None = None) -> list[tuple[str, Path]]:
     """The other stores of the registry that hold an id an edge of ``store`` names, (label, store); [] when its edges
-    name only its own ids (nothing is read beyond the store then)."""
+    name only its own ids (nothing is read beyond the store then). ``others``: :func:`_others`, when already read."""
     if not (store / "nodes").is_dir():
         return []
     wanted = outside(store)
     if not wanted:
         return []
-    return [(label, s) for label, s in _others(root, store) if wanted & _ids(s)]
+    return [(label, s) for label, s in (_others(root, store) if others is None else others) if wanted & _ids(s)]
 
 
 def engine_args(root: Path | None, store: Path) -> list[str]:
@@ -113,8 +113,25 @@ def engine_args(root: Path | None, store: Path) -> list[str]:
 
 def foreign_nodes(root: Path | None, store: Path) -> dict | None:
     """``load_store``'s ``foreign`` for ``store`` (research_graph.loader.read_foreign of :func:`holders`), None when
-    its edges name only its own ids."""
-    found = holders(root, store)
+    its edges name only its own ids. Within a command's snapshot index (research_graph.snapshots), read from its
+    snapshot while the store's files and the other stores' node files are unchanged and the registry names the same
+    stores."""
+    try:
+        from research_graph import snapshots
+    except ImportError:   # a pinned research-graph older than this engine: no snapshot
+        return _foreign_nodes(root, store)
+    if not snapshots.active() or not (store / "nodes").is_dir():
+        return _foreign_nodes(root, store)
+    others = _others(root, store)
+    sources = snapshots.store_sources(store) + [(str(s / "nodes"), "*.yaml") for _, s in others]
+    key = f"{_key(store)}|{snapshots.digest([(label, _key(s)) for label, s in others])}"
+    from research_graph import loader
+    code = [__file__, loader.__file__, projects.__file__]   # an engine edited in place rebuilds it
+    return snapshots.cached("foreign", key, sources, lambda: _foreign_nodes(root, store, others), code=code)
+
+
+def _foreign_nodes(root: Path | None, store: Path, others: list[tuple[str, Path]] | None = None) -> dict | None:
+    found = holders(root, store, others)
     if not found:
         return None
     from research_graph.loader import read_foreign

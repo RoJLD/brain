@@ -167,6 +167,41 @@ def test_is_hot_and_meet():
     assert lots.is_hot("brain:packages/brain/README.md")
 
 
+def _shared_by_every_pair(a, b):
+    """shared and possible as they read before the entries were compared by name: every pair of entries."""
+    sa, sb, ha, hb = set(a.strong), set(b.strong), set(a.history), set(b.history)
+    both = sorted({max(x, y, key=len) for x in a.files for y in b.files
+                   if lots.meet(x, y) and ((x in sa and y not in hb) or (y in sb and x not in ha))})
+    return both, sorted({max(x, y, key=len) for x in a.files for y in b.files if lots.meet(x, y)} - set(both))
+
+
+def test_shared_and_possible_compare_by_name_with_the_answers_of_every_pair():
+    import random
+    rng = random.Random(7)
+    parts = ["src", "brain", "pkg", "a", "x", ""]
+    names = ["cli.py", "x.py", "mycli.py", "a", "README.md", ""]
+    repos = ["", "", "brain:", "other:"]
+
+    def entry():
+        path = "/".join(rng.choice(parts) for _ in range(rng.randint(0, 3)))
+        return rng.choice(repos) + (f"{path}/" if path else "") + rng.choice(names)
+
+    for _ in range(400):
+        units = []
+        for k in range(2):
+            files = sorted({entry() for _ in range(rng.randint(0, 8))})
+            units.append(lots.Unit(f"wi-{k}", "", "todo", "P2", files,
+                                   strong=[f for f in files if rng.random() < 0.5],
+                                   history=[f for f in files if rng.random() < 0.3]))
+        a, b = units
+        want = _shared_by_every_pair(a, b)
+        assert (lots.shared(a, b), lots.possible(a, b)) == want, (a.files, b.files)
+        assert lots._shared_possible(a, b, lots._by_name(a.files), lots._by_name(b.files)) == want
+    a = lots.Unit("wi-a", "", "todo", "P1", ["brain:src/brain/cli.py", "x.py"], strong=["brain:src/brain/cli.py"])
+    b = lots.Unit("wi-b", "", "todo", "P1", ["cli.py", "other:src/x.py", "src/mycli.py"])
+    assert lots.shared(a, b) == ["brain:src/brain/cli.py"] and lots.possible(a, b) == ["other:src/x.py"]
+
+
 def test_the_command_prints_the_plan_and_its_json(root, capsys):
     assert cli.main(["--root", str(root), "wave", "plan", "1.1.0", "--at-once", "2", "--hot", "views.py"]) == 0
     out = capsys.readouterr().out
