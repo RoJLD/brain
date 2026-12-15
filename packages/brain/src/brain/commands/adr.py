@@ -263,7 +263,8 @@ def cmd_target(args, root: Path) -> int:
 def cmd_revisit(args, root: Path) -> int:
     """``brain adr revisit``: the Revisit-if triggers met or lapsed (brain.revisit)."""
     project, store = _project(args, root), _store(args, root)
-    if args.today and not revisit._day(args.today):
+    from ..premiseeval import is_day
+    if args.today and not is_day(args.today):   # compared as text with the ADRs' days: 20260601 is refused
         print(f"brain: --today {args.today!r}: YYYY-MM-DD", file=sys.stderr)
         return 1
     logs = [p for p in (project.decision_logs or [project.decisions]) if p]

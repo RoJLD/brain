@@ -9,8 +9,8 @@ decision premises §3.2: one evaluator; packages/brain/docs/tech.md).
 ``ledger:sessions.<N>d``, ``node:<id>/<prop>``: a bench's result, brain.premiseeval.MEASURES), the value is read
 there, never typed. ``--write`` records it on the Limit: ``props.value``, ``props.measured`` (the day) and
 ``props.measure_evidence``; a value read again on the day it was recorded writes nothing. A ``measured_by`` that names
-no such measure (free text) is listed, never written. ``measure node:<limit>/value`` and ``above:N``/``below:N``
-read the value it writes.
+no such measure (free text) is listed, never written. ``measure node:<limit>/value`` reads the value it writes, and so
+do ``above:N``/``below:N`` on a limit without a measure check (a checkable limit's is measured now, brain.premiseeval).
 
 **An alternative's trigger** (:func:`rows`): the ``trigger`` of an ``alternative_to`` edge (what would reopen the
 choice in force). Written as a v1 check (``v1:measure ledger:cost.30d > 200``, ``v1:node asm-x in broken``), it is

@@ -74,11 +74,12 @@ def bare(version: str) -> str:
     return ".".join(map(str, k))
 
 
-def _run(runner: Runner, argv: list[str], cwd: Path | None = None, timeout: float = TIMEOUT_S):
-    """The program's (returncode, stdout, stderr); (None, '', why) when it could not run or timed out."""
+def _run(runner: Runner, argv: list[str], cwd: Path | None = None, timeout: float = TIMEOUT_S, env=None):
+    """The program's (returncode, stdout, stderr); (None, '', why) when it could not run or timed out. ``env``:
+    the program's environment, this one when None."""
     try:
         r = runner(argv, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8",
-                   errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+                   errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **({"env": env} if env else {}))
     except subprocess.TimeoutExpired:
         return None, "", f"{Path(argv[0]).name} timed out after {timeout:.0f}s"
     except (OSError, subprocess.SubprocessError) as exc:
@@ -352,8 +353,13 @@ def _version_verdict(out: str, pin: str | None) -> tuple[bool, str]:
 
 def _check(name: str, argv: list[str], cwd: Path, timeout: float, folder: Path, pin: str | None,
            runner: Runner) -> Check:
-    """One check run, its output written to <folder>/<name>.log (no log when it cannot be written)."""
-    rc, out, err = _run(runner, argv, cwd, timeout)
+    """One check run, its output written to <folder>/<name>.log (no log when it cannot be written); a pytest run
+    gets its temp root out of a shared /tmp, as brain test's (brain.tempsweep.pytest_env; review of #465)."""
+    import os
+
+    from .tempsweep import pytest_env
+    env = pytest_env(os.environ, argv) if argv[1:3] == ["-m", "pytest"] else None
+    rc, out, err = _run(runner, argv, cwd, timeout, env)
     log = folder / f"{name}.log"
     try:
         log.write_text(f"$ {' '.join(argv)}\n{out}{err}", encoding="utf-8")

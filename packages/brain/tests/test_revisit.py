@@ -259,6 +259,7 @@ def test_the_cli_json_keys_and_text(tmp_path, monkeypatch, capsys):
     shown = {f["id"]: f["reviewed_by"] for f in json.loads(capsys.readouterr().out)["flagged"]}
     assert shown[TRAYS] == ["adr-2026-02-20-trays-looked-at-again"] and shown[KETTLE] == []
     assert cli.main(["adr", "revisit", "--today", "March"]) == 1
+    assert cli.main(["adr", "revisit", "--today", "20260601"]) == 1   # compared as text: YYYY-MM-DD only
     assert "YYYY-MM-DD" in capsys.readouterr().err
 
 

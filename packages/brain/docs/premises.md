@@ -205,7 +205,7 @@ reached):
 | `wave-closed` | the target is reached |
 | `published` | the target is published, released or have |
 | `after:DATE` | today is DATE or later |
-| `above:N`, `below:N` | the target's number crossed N: a Setting's value, a node's `props.value`, an Assumption's `measure` |
+| `above:N`, `below:N` | the target's number crossed N: an Assumption's `measure` check, read now, else a Setting's value or a node's `props.value` |
 | `changed` | the target is a config.json Setting whose value differs from its value on the source's day (an ADR's date, else its `props.created`), along git's first-parent history; outside git, or another file: unknown |
 | `judgement`, a `when` of a later engine | never evaluated, never filed |
 | `rests_on` an Assumption | the Assumption is now `broken` |
@@ -228,7 +228,8 @@ statement, since, matches`.
 
 **Extension points**: a `weakened` status (a measure drifting toward its threshold) and the « expected revisit »
 from the forecast are not read yet. A limit's `props.value` is written by `brain tech measure` (wi-brain-tech-triggers),
-read by `measure node:ID/value` and `above:N`; an alternative's `trigger` written as a v1 check is a trigger of this
+read by `measure node:ID/value` and by `above:N` on a limit without a measure check (a checkable limit's
+`above:N` reads its measure now, never that snapshot); an alternative's `trigger` written as a v1 check is a trigger of this
 evaluator, type `alternative_to`, met when its check holds ([tech.md](tech.md#measured-limits-and-triggers)).
 
 ## The impact of a change

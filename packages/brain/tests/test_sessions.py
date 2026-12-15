@@ -339,7 +339,7 @@ def test_a_master_without_a_brief_gets_the_70_80_90_steps(app, tmp_path, brain_h
     _transcript(tmp_path, M_CLI, _asst("m2", 720_000))
     text = _budget(t)
     assert text.startswith("Master's watch (ST-3): this master's context is 720k tokens, 72 % of its budget (the "
-                           "model's window") and "Room before 80 %: about 3 more child(ren) at 22k each" in text
+                           "model's window") and "Past the hand-over threshold (60 %): start no new child" in text
     assert "1 live child(ren) of 2 started" in text and "nothing stops or blocks the session (ST-4)" in text
     _transcript(tmp_path, M_CLI, _asst("m3", 810_000))
     text = _budget(t)
