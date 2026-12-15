@@ -255,7 +255,8 @@ class Recorder:
         """The last readings as JSON holds them: cumulative counters, no name of anything but a network adapter."""
         net = self.machine._net
         return {"cpu": self.machine._cpu, "cores": self._cores, "io": self._io, "net": list(net[1:]) if net else None,
-                "procs": [[pid, created, round(row[3], 3)] for (pid, created), row in (self._procs or {}).items()]}
+                "procs": None if self._procs is None else   # unread is not « no process »: their times are unknown
+                [[pid, created, round(row[3], 3)] for (pid, created), row in self._procs.items()]}
 
     def restore(self, readings, seconds_: float) -> bool:
         """Take up the ``readings`` :meth:`dump` gave ``seconds_`` ago in another process, instead of :meth:`prime`;
@@ -266,6 +267,7 @@ class Recorder:
             got = (tuple(map(float, cpu)) if cpu else None, [(float(i), float(t)) for i, t in cores] if cores else None,
                    (int(io[0]), int(io[1])) if io else None,
                    (at, {str(k): (int(rx), int(tx)) for k, (rx, tx) in net[0].items()}, net[1]) if net else None,
+                   None if readings["procs"] is None else
                    {(int(pid), created): (int(pid), 0, "", float(used), 0) for pid, created, used in readings["procs"]})
         except (TypeError, ValueError, KeyError, AttributeError, IndexError):
             return False
@@ -351,7 +353,7 @@ def record(for_s: float, every_s: float, write, recorder: Recorder | None = None
 def read(path: Path) -> list[dict]:
     """The samples of a file ``--out`` wrote: a line of another kind, of a higher ``v`` or not JSON is skipped."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8", errors="replace")   # a bad byte costs its line, not the file
     except OSError as exc:
         raise SampleError(f"{path}: {exc.strerror or exc}") from None
     out = []

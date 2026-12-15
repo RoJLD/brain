@@ -253,8 +253,10 @@ def sizes(budget: float = SIZES_BUDGET_S) -> list[dict]:
         seen.update(roots)
         if roots:
             got = [probe._size(r, end - time.monotonic()) for r in roots]
-            out.append({"name": name, **({"project": project} if project else {}),
-                        "bytes": sum(n for n, _ in got), "complete": all(done for _, done in got)})
+            size, done = sum(n for n, _ in got), all(d for _, d in got)
+            if size or done:   # cut before its first file: unknown, not 0
+                out.append({"name": name, **({"project": project} if project else {}), "bytes": size,
+                            "complete": done})
 
     for p in projects.load().values():
         walk("graph", projects.stores_of(p), p.name)
@@ -297,7 +299,8 @@ def percentile(xs: list[float], p: float) -> float:
 def hours(lines: list[dict]) -> list[dict]:
     """One line per host and hour (UTC) of ``lines``, in order: ``samples`` and the ``seconds`` they cover, each
     measure's p50, p95 and max (the available memory's least besides), each drive's least free space, the HOUR_OWNERS
-    owners by their mean CPU (``cpu_pct``; an owner a sample does not list counts 0 there) with their ``max_cpu_pct``
+    owners by their mean CPU (``cpu_pct``; an owner a sample does not list counts 0 there, and it is absent when no
+    sample of the hour had a rate) with their ``max_cpu_pct``
     and ``max_rss_mb``, and the day's sizes when one of its samples took them. Session ids are left out: the sessions
     are one owner."""
     by: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -364,8 +367,9 @@ def _hour_owners(xs: list[dict]) -> list[dict]:
             s["cpu"] += cpu
             s["max_cpu"], s["max_rss"] = max(s["max_cpu"], cpu), max(s["max_rss"], rss)
     top = sorted(sums.items(), key=lambda kv: (-kv[1]["cpu"], -kv[1]["max_rss"], kv[0]))[:HOUR_OWNERS]
-    return [{"kind": kind, **({"name": name} if name else {}), "cpu_pct": round(s["cpu"] / max(samples, 1), 1),
-             "max_cpu_pct": round(s["max_cpu"], 1), "max_rss_mb": round(s["max_rss"])} for (kind, name), s in top]
+    return [{"kind": kind, **({"name": name} if name else {}),
+             **({"cpu_pct": round(s["cpu"] / samples, 1), "max_cpu_pct": round(s["max_cpu"], 1)} if samples else {}),
+             "max_rss_mb": round(s["max_rss"])} for (kind, name), s in top]
 
 
 def read_hours(path: Path) -> list[dict]:

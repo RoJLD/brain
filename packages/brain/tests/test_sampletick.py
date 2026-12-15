@@ -206,6 +206,19 @@ def test_no_rate_is_taken_over_readings_that_are_not_the_last_minutes(box, monke
     assert box.tick()[0]["cpu"]["pct"] == 50.0                                         # the next one has its rates
 
 
+def test_a_snapshot_that_failed_is_not_an_empty_one(box, monkeypatch):
+    read = sample.snapshot
+    with monkeypatch.context() as m:
+        m.setattr(sample, "snapshot", lambda ps=None: None)
+        assert "processes" not in box.tick()[0]
+    box.advance(60)
+    line, _ = box.tick()                        # the lifetime CPU of every process is not this minute's
+    assert line["cpu"]["pct"] == 50.0 and all("cpu_pct" not in r for r in line["processes"]["owners"])
+    box.advance(60)
+    assert box.tick()[0]["processes"]["owners"][0]["cpu_pct"] == pytest.approx(25, abs=0.5)
+    assert sample.snapshot is read
+
+
 def test_the_sizes_and_the_compaction_never_cost_the_sample(box, monkeypatch):
     def broken(*a):
         raise RuntimeError("a bad registry")
@@ -263,7 +276,7 @@ def test_the_sizes_of_the_projects_and_of_this_machine(tmp_path, monkeypatch):
     assert got["graph", "lab"] == {"name": "graph", "project": "lab", "bytes": 30, "complete": True}
     assert got["records", "lab"]["bytes"] == 5 and got["worktrees", "lab"]["count"] == 2
     assert got["ledger", None]["bytes"] == 7 and ("venv", None) not in got
-    assert all(r.get("complete") is False for r in sampletick.sizes(-1.0) if "bytes" in r)   # no time: said so
+    assert not [r for r in sampletick.sizes(-1.0) if "bytes" in r]             # no time to walk: unknown, not 0
 
 
 # --- 30 days raw, then the hours ---
@@ -330,6 +343,25 @@ def test_a_day_stays_when_its_hours_are_not_read_back_or_a_line_is_newer(monkeyp
         m.setattr(timing, "append_lines", lambda f, rows: True)          # a write that left nothing
         assert sampletick.compact(today) == [] and lost.exists()
     assert sampletick.compact(today) == [lost] and newer.exists()
+
+
+def test_an_hour_without_a_rate_says_no_cpu():
+    lines = [_sample(NOW + timedelta(minutes=i), 5.0) for i in range(2)]
+    for x in lines:
+        del x["interval_s"], x["cpu"]["pct"]
+        for r in x["processes"]["owners"]:
+            del r["cpu_pct"]
+    (h,) = sampletick.hours(lines)
+    assert _valid("sample-hour", h)["owners"] == [{"kind": "session", "max_rss_mb": 30}]
+    assert "cpu_pct" not in h["measures"] and h["seconds"] == 0
+
+
+def test_a_bad_byte_costs_its_line_not_the_retention():
+    f = _day(NOW.date() - timedelta(days=40))
+    with open(f, "ab") as fh:
+        fh.write(b'{"v":1,"kind":"sam\xff\xfe\n')
+    assert sampletick.compact(NOW.date()) == [f]
+    assert sum(h["samples"] for h in sampletick.read_hours(sampletick.hours_file("2026-11"))) == 120
 
 
 def test_the_days_first_tick_compacts(box):
