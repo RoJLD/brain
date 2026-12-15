@@ -7,7 +7,7 @@
 # production: the checkouts a service or a scheduled task runs from, relative to the root; the brain's guards refuse
 #       edits and git changes there (work in a worktree, merge by PR, then pull).
 # stacks: what brain up / down / health start, stop and check (depends_on, cwd, start, stop, health {urls, cmd},
-#       logs, timeout, detach, watch); omit it when the project runs no service.
+#       logs, timeout, detach, watch), and open, the page a person opens; omit it when the project runs no service.
 # access: read for a project the brain reads and never writes (its own sessions write it): title and access only.
 #
 # Each store is started with `research_graph --store <root>/notes/graph --repo-root <root> init --owner <you>`; a

@@ -1,0 +1,33 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "KEYS": [
+   "bundle",
+   "cwd",
+   "depends_on",
+   "detach",
+   "health",
+   "index",
+   "logs",
+   "open",
+   "placement",
+   "secrets",
+   "start",
+   "stop",
+   "timeout",
+   "watch"
+  ],
+  "TIER_KEYS": [
+   "class",
+   "fallback",
+   "profile",
+   "provides",
+   "recommend_when",
+   "requires",
+   "resources"
+  ]
+ },
+ "v": null,
+ "where": "projects.yaml's stacks: (or a project's stacks file): a stack's keys"
+}

@@ -287,6 +287,18 @@ def _graphs_search_surface() -> dict:
     return {**{k: list(v) for k, v in graphsearch.KEYS.items()}, "engines": list(graphsearch.ENGINES)}
 
 
+def _entries_v() -> int:
+    from . import hubentries
+    return hubentries.V
+
+
+def _entries_surface() -> dict:
+    """What a reader of brain modules --entries --json keeps reading (brain.hubentries): the document's and an
+    entry's keys; the addresses are the registry's data."""
+    from . import hubentries
+    return {k: list(v) for k, v in hubentries.KEYS.items()}
+
+
 def _lens_v() -> int:
     from . import lensgraph
     return lensgraph.V
@@ -363,6 +375,8 @@ def _registry() -> tuple[Contract, ...]:
                  _store_schema, "templates/schemas/default.yaml"),
         Contract("projects", "format", "projects.yaml", _none,
                  _keys("projects", "KEYS", "REPO_KEYS", "PERIMETERS", "DISTRIBUTIONS")),
+        Contract("stacks", "format", "projects.yaml's stacks: (or a project's stacks file): a stack's keys", _none,
+                 _keys("stacks", "KEYS", "TIER_KEYS")),
         Contract("template", "format", "a template's template.yaml", _none, _keys("init", "TEMPLATE_KEYS")),
         Contract("hook-budget-mark", "interface", "<BRAIN_HOME>/budget/<session>.mark", _const_v("budget", "MARK_FORMAT"),
                  lambda: _const_line("budget", "MARK_FORMAT")),
@@ -391,6 +405,8 @@ def _registry() -> tuple[Contract, ...]:
                  "v 1's (its atlas key)", _atlas_v, _atlas_surface),
         Contract("graphs-search", "output", "brain graphs search --json: the hits, the stores searched and those left "
                  "out (its v)", _graphs_search_v, _graphs_search_surface),
+        Contract("modules-entries", "output", "brain modules --entries --json: the pages of the registry's "
+                 "realisations (its v)", _entries_v, _entries_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

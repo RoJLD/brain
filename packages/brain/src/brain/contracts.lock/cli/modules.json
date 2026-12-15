@@ -1,7 +1,9 @@
 {
  "modules": [
+  "--brick",
   "--check",
   "--diff",
+  "--entries",
   "--force",
   "--json",
   "--personas",

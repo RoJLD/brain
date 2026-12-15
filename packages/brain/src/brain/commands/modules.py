@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import modulemap, modules, presets, skew
+from .. import hubentries, modulemap, modules, presets, skew
 from ._common import _project, _store, _store_label
 from ._stores import _module_view
 
@@ -35,6 +35,11 @@ USAGE = """\
                  AI pulling no AI module nor a distribution that ships one (exit 1 when one is open or violated;
                  from a store that reads another's registry, the file beside that registry; never with --check or
                  --diff; --json: {problems, presets});
+                 --entries [--brick B] [--json]: the page a person opens, one line per realisation that names one by
+                 its entry (a stack of projects.yaml, whose open is the URL, or a url), in the registry's order; one
+                 with no address keeps its line, with its problem, never dropped (exit 0); --brick B: that brick's
+                 modules only, an unknown brick refused; alone, like --personas; --json: {v: 1, entries: [{module,
+                 name, brick, project, label, url, stack}]}, url null and a problem where there is no address;
                  under config.json views.strict, another engine than engine.pin writes nothing (--force)
 """
 
@@ -42,11 +47,12 @@ USAGE = """\
 def cmd_modules(args, root: Path) -> int:
     """brain modules (brain.modules): the view printed, written with --write; --check: the module map's problems;
     --diff: what changed in the registry since a git ref."""
-    if args.personas and (args.check or args.diff is not None):   # never one silently dropped for the other
-        raise SystemExit("brain modules: --personas runs alone: run --check or --diff apart")
+    _options(args)
     store = _store(args, root)
     if not modules.applies(store, root):
         raise SystemExit(_no_registry(root, store))
+    if args.entries:
+        return _entries(args, root, store)
     if args.write and skew.refuse_view(root, "modules --write", args.force, f"the committed {modules.FILE}"):
         return 1
     if args.write:   # first, so --write --check writes the view and then checks the map
@@ -61,6 +67,25 @@ def cmd_modules(args, root: Path) -> int:
         print(json.dumps(modules.data(store, root), indent=1, ensure_ascii=False, default=str))   # a YAML date
     elif not args.write:
         print(modules.render(store, _store_label(root, store), root), end="")
+    return 0
+
+
+def _options(args) -> None:
+    """The options that do not go together are refused: never one silently dropped for the other."""
+    report = args.check or args.diff is not None
+    if args.personas and report:
+        raise SystemExit("brain modules: --personas runs alone: run --check or --diff apart")
+    if args.brick is not None and not args.entries:
+        raise SystemExit("brain modules: --brick goes with --entries")
+    if args.entries and (args.personas or report or args.write):
+        raise SystemExit("brain modules: --entries runs alone: run --personas, --check, --diff or --write apart")
+
+
+def _entries(args, root: Path, store: Path) -> int:
+    """brain modules --entries: the realisations' pages (brain.hubentries), text or --json; an entry with no address
+    is a line like another: exit 0."""
+    doc = hubentries.document(store, root, args.brick)
+    print(json.dumps(doc, indent=1, ensure_ascii=False) if args.json else "\n".join(hubentries.lines(doc)))
     return 0
 
 
@@ -154,10 +179,14 @@ def register(sub, ctx) -> None:
     mo.add_argument("--personas", action="store_true",
                     help="the two checks of each preset of personas.yaml beside the registry: closed under the hard "
                          "dependencies, and no AI module for a preset without AI (exit 1 when one fails)")
+    mo.add_argument("--entries", action="store_true",
+                    help="the page a person opens for each realisation that names one (its entry: a stack's open, or "
+                         "a url); one with no address keeps its line, with its problem")
+    mo.add_argument("--brick", default=None, metavar="B", help="with --entries, the modules of that brick only")
     mo.add_argument("--json", action="store_true", help="the map as JSON (each module's counts, the problems); with "
                                                         "--check, the problems; with --diff, the changes; with both, "
                                                         "one object {diff, problems}; with --personas, "
-                                                        "{problems, presets}")
+                                                        "{problems, presets}; with --entries, {v: 1, entries}")
 
 
 run = cmd_modules

@@ -808,7 +808,8 @@ def check_registry(root: Path | None, projs: list[projects.Project], every: bool
             load(root)
         except error as exc:
             errors.append(f"{what}: {exc}")
-    errors += _bundles_check(root)
+    from .. import hubentries
+    errors += hubentries.open_problems(root) + _bundles_check(root)
     ids = projects.collisions([p for p in projs if p.root.is_dir()])
     for c in ids["collisions"]:
         line = f"id {c['id']} is in {', '.join(c['where'])}"

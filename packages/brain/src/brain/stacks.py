@@ -13,6 +13,8 @@ project's root. Stack names are global: ``depends_on`` may name another project'
         start: [docker, compose, up, -d]  # argv; a string is split like a POSIX shell would (write Windows paths
         stop: [docker, compose, stop]     # as a list)
         health: {urls: [http://localhost:4747/api/health], cmd: [docker, info]}   # every check must pass
+        open: http://localhost:4173   # the page a person opens (brain modules --entries, brain.hubentries), never
+                          # probed: http://127.0.0.1, http://localhost or https://, no user or password in it
         logs: [docker, compose, logs, --tail, '30']   # where a failure's useful line is looked for
         timeout: 120      # seconds to wait for health after the start (default 120)
         detach: false     # true: the start command keeps running (a desktop app): launched, not waited for
@@ -66,7 +68,7 @@ from pathlib import Path
 from . import graph, paths, projects
 
 KEYS = {"depends_on", "cwd", "start", "stop", "health", "logs", "timeout", "detach", "watch", "placement", "index",
-        "bundle", "secrets"}
+        "bundle", "secrets", "open"}
 TIER_KEYS = {"class", "profile", "provides", "requires", "resources", "fallback", "recommend_when"}  # brain.tiers
 PLACEMENTS = {"local"}       # where a stack runs; ssh://HOST, k8s://CONTEXT and node:NAME are planned
 DATA = {"volume", "home"}    # where a bundle component's data lives: a Docker named volume, or under BRAIN_HOME
@@ -104,6 +106,7 @@ class Stack:
     bundle: str = ""                           # the Compose bundle it is a service of (brain.bundles)
     data: str = "volume"                       # where its data lives (placement.data): volume or home
     secrets: dict = field(default_factory=dict)   # VAR -> an app secret (brain.appsecrets), opened into its start only
+    open: object = None                        # the URL a person opens, as declared (judged by brain.hubentries)
 
 
 # Side effects, replaced by fakes in the tests.
@@ -202,6 +205,7 @@ def _stack(name: str, project: projects.Project, decl) -> Stack:
     if not s.start:
         raise StackError(f"{where}: no start command")
     s.secrets = _secrets(decl.get("secrets"), where)
+    s.open = decl.get("open")   # a bad page never keeps a stack from starting: brain check --all refuses it
     if not (s.health_urls or s.health_cmd):
         raise StackError(f"{where}: no health check (health.urls or health.cmd)")
     return s
