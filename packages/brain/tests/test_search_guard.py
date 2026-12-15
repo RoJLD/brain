@@ -110,3 +110,62 @@ def test_the_prefilter_starts_python_for_quoted_and_dotted_roots():
 
 def test_the_prefilter_still_skips_a_bounded_read():
     assert _needs_python(["grep -rn foo src", "rg foo", "ls -la", "grep -n x /etc/hosts"]) == [False] * 4
+
+
+# --- the review of 2026-12-14 (RoJLD/brain #461) ----------------------------------------------------------------------
+# PowerShell's current-drive root and backslash paths, as the hook's JSON carries them (one backslash: \\ in the JSON)
+PS_BACKSLASH = ["Get-ChildItem \\ -Recurse -Filter foo.exe", "gci -Path \\ -Recurse", "Get-ChildItem -Path:\\ -Recurse",
+                "Get-ChildItem '\\' -Recurse", 'Get-ChildItem "\\" -Recurse', "Get-ChildItem \\* -Recurse",
+                "Get-ChildItem ..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\.. -Recurse", "dir \\ -Recurse",
+                "Get-ChildItem \\.\\ -Recurse", "Get-ChildItem C:\\.\\ -Recurse", "Get-ChildItem \\.\\* -Recurse",
+                "Get-ChildItem \\.\\.\\ -Recurse"]   # dot parts: the review of brain #467
+
+
+def test_the_prefilter_starts_python_for_dotted_roots_in_bash():
+    shapes = ["grep -r x /./", "ls -R /./", "rg x /./.", "find /c/./ -name x",
+              "rg x />/dev/null", "rg x /./</dev/null", "rg x /./{,}", "grep -r x ..>/dev/null"]   # round 2's
+    assert all(_needs_python(shapes)), [c for c, s in zip(shapes, _needs_python(shapes), strict=True) if not s]
+    assert _needs_python(["grep -r x ./src", "rg x /.config/x"]) == [False, False]
+
+
+@pytest.mark.parametrize("command", ["grep -r x /./", "ls -R /./", "rg x /./.", "rg x /mnt/c/./",
+                                     "grep -r x /cygdrive/c/.", "rg x C:/./"])
+def test_dotted_roots_in_bash_are_refused(plat, command):
+    assert bash(plat, command), command
+
+
+def test_a_dot_part_is_dropped_before_a_drive_root_is_matched():
+    assert guards._root("C:\\.\\", "/w") and guards._root("/mnt/c/./", "/w") and guards._root("\\.\\", "/w")
+    assert not guards._root("/./etc", "/w") and not guards._root("./src", "/w") and not guards._root("/.git", "/w")
+
+
+def test_the_prefilter_starts_python_for_powershells_backslash_roots():
+    started = _needs_python(PS_BACKSLASH)   # each command as written, json.dumps doubling its backslash once
+    assert all(started), [c for c, s in zip(PS_BACKSLASH, started, strict=True) if not s]
+    assert _needs_python(["Get-ChildItem C:\\work\\proj -Recurse", "gci src\\lib -Recurse"]) == [False, False]
+
+
+@pytest.mark.parametrize("command", PS_BACKSLASH)
+def test_powershells_backslash_roots_are_refused(plat, command):
+    reason = pwsh(plat, command)
+    assert reason and "search over the whole machine" in reason, command
+
+
+@pytest.mark.parametrize("command", ["Get-ChildItem C:\\ -Recurse:$true", "gci C:\\ -r:$True -Filter x",
+                                     "Get-ChildItem -Path C:\\ -Recurse:$x"])
+def test_a_recurse_switch_given_true_is_recursion(plat, command):
+    assert pwsh(plat, command), command
+
+
+@pytest.mark.parametrize("command", ["Get-ChildItem C:\\ -Recurse:$false", "gci C:\\ -Recurse:0"])
+def test_a_recurse_switch_given_false_is_no_recursion(plat, command):
+    assert guards.check_search(guards.calls(command, str(plat), True), True) is None, command
+
+
+def test_rgs_glob_is_a_filter_not_the_pattern(plat):
+    assert guards.check_search(guards.calls("rg -g '*.py' / src", str(plat))) is None   # / is the pattern
+    assert guards.check_search(guards.calls("rg --glob '*.py' / src", str(plat))) is None
+    assert guards.check_search(guards.calls("cd / && rg -g '*.py' foo", str(plat)))       # foo from /
+    assert guards.check_search(guards.calls("rg -g '*.py' foo /", str(plat)))
+    assert guards.check_search(guards.calls("ag -g name /", str(plat)))   # ag's and ack's -g gives the pattern
+    assert guards.check_search(guards.calls("ack -g name /", str(plat)))

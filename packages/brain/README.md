@@ -1028,9 +1028,10 @@ a tip with commits the PR did not merge, a dirty or locked worktree, one an open
 ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; caches and virtual
 environments aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
 same command removes it; `--no-tidy` leaves them. Once a worktree goes, the temp folders of its Claude Code sessions
-(`<temp root>/<slug>/<session id>`) and its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without
-the app's `-<hex>` and a leading `brain-`) go too, with no idle rule, unless a process holds them (« The temp
-folders » below). `brain item close --pr` prints that `brain close` line. The plan
+(`<temp root>/<slug>/<session id>`) go too, with no idle rule, unless a process holds them (« The temp folders »
+below). Its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without the app's `-<hex>` and a
+leading `brain-`) goes only once no worktree on the PR's head stays (one kept for an open session keeps it) and by
+brain tidy's idle rule (nothing written in it for 48 h): the lot may still be working in another repo. `brain item close --pr` prints that `brain close` line. The plan
 first, `--write` applies it, refused (exit 2) while the PR is not merged or the item is unknown; an item already closed
 is left as it is and gets no journal line, its features still set. `--pr N` alone reads the repo of the current folder
 (`--repo NAME` another; `--repo-dir D` a checkout outside the registry).
@@ -2170,11 +2171,13 @@ A finished session leaves space behind outside its worktree: its Claude Code tem
 else `/tmp/claude-<uid>`, then `<slug>/<session id>`: its scratchpad, its tasks' outputs) and its lot's copy under
 `~/.cache/brain-tmp/<lot>` (`$XDG_CACHE_HOME/brain-tmp` when set). On a machine whose `/tmp` is a tmpfs in RAM, a day of
 lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`) after the repos and `--apply` removes
-them, at zero token: a folder goes when no process holds it (its command line names it or its session id, its working
-folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
+them, at zero token: a folder goes when no process holds it (its command line or its environment's
+`CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
+working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
 app does not say its session is open, and nothing in it was written in the last 48 h, unless its session's folder is
 gone (the `cwd` its transcript names: the worktree removed). Never a symbolic link followed, never a folder that is not
-named by a session id. `brain close --write` sweeps the PR's own with no idle rule (above). No scheduled pass runs it:
+named by a session id. `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders
+with no idle rule, its lot's copy by the idle rule. No scheduled pass runs it:
 that is the owner's to decide; the command is ready for one.
 
 pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its last three runs in
