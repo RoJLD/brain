@@ -463,3 +463,26 @@ def test_the_wave_retro_carries_the_review_error_score(demo, brain_home):
     text = "\n".join(lessons.render_wave(w))
     assert "review error score, wave 0.3.2: 1 PR(s) reviewed, 3 confirmed finding(s), 3.0 per PR" in text
     assert "the reviews stay complete: 1 wave(s) scored, 3 needed" in text
+
+
+def test_a_catch_by_the_net_is_no_regression_and_files_nothing(lstore, capsys):
+    """wi-brain-merge-stale-main-3: the stale-merge guard refused two pushes before anything was lost (2026-11-25,
+    2026-12-07), yet brain lesson seen marked the lesson regressed and filed a third fix. --caught counts a catch
+    apart: no regression, no proposal, seen and last_seen untouched."""
+    fix = _lesson(lstore, severity="high")["filed"]
+    graph.close_item(lstore, fix, "acme #6", today="2026-11-04")
+    got = lessons.seen(lstore, "les-demo-merge-stale-main", frm=["wi-two"], today="2026-11-10", caught=True)
+    props = got["node"]["props"]
+    assert not got["regressed"] and got["filed"] is None and got["linked"] is None and got["caught"]
+    assert got["node"]["status"] == "open" and props["caught"] == "1" and props["last_caught"] == "2026-11-10"
+    assert lessons.seen_of(got["node"]) == 1 and "last_seen" not in props
+    assert [n for n in graph.node_index(lstore) if n.startswith(f"{fix}-")] == []
+    row = next(r for r in lessons.rows(lstore) if r["id"] == "les-demo-merge-stale-main")
+    assert row["caught"] == 1 and not row["recurred_since_fix"]
+    assert "caught by the net 1 time(s), last 2026-11-10" in "\n".join(lessons.render_follow([row], []))
+    root = str(lstore.parents[1])
+    assert cli.main(["--root", root, "lesson", "seen", "les-demo-merge-stale-main", "--pr", "acme #7",
+                     "--caught"]) == 0
+    assert "caught 2 (the net stopped it: no regression)" in capsys.readouterr().out
+    later = lessons.seen(lstore, "les-demo-merge-stale-main", frm=["wi-two"], today="2026-11-12")
+    assert later["regressed"] and later["filed"] == f"{fix}-2"   # without --caught: a regression, as before

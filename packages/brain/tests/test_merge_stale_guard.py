@@ -6,6 +6,7 @@ file the merge itself resolved when the base has moved on it since. Real repos: 
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import run_git
@@ -511,3 +512,58 @@ def test_out_of_time_for_the_fetch_the_check_reads_the_base_as_last_fetched(two,
     _push(ours)
     assert len(fetches) == 1 and 16 < fetches[0] <= 17
     assert steps == [mergecheck.FETCH_STEP] == ["merges:fetch"]   # its own step of the exec event (brain perf)
+
+
+@pytest.mark.parametrize("command", ["bash -c 'git push origin feat'", "timeout 60 git push origin feat",
+                                     "env GIT_TRACE=0 git push origin feat", "sh -c \"cd . && git push origin feat\""])
+def test_a_push_the_call_runs_through_a_shell_or_a_wrapper_is_checked_too(two, command):
+    """wi-brain-merge-stale-main-3: every path through the door. A push nested in bash -c or behind a wrapper went
+    around merges:stale (it read only the call's own simple commands); the same refusal now reads it."""
+    ours, theirs, make_repo = two
+    make_repo.commit(ours, {LOG: _log("ours")})
+    _land(theirs, make_repo, {LOG: _log("theirs")})
+    run_git(ours, "fetch", "-q")
+    run_git(ours, "merge", "-q", "origin/main", "-X", "ours", "-m", "merge")   # theirs gone
+    reason = guards.check_merge_stale(guards.calls(command, str(ours), False), command=command)
+    assert reason and "lost 1 line(s) or node(s)" in reason
+    remote = "ssh host 'git push origin feat'"   # another machine's checkout: not this one's to judge
+    assert guards.check_merge_stale(guards.calls(remote, str(ours), False), command=remote) is None
+
+
+@pytest.mark.parametrize("command, powershell, folder", [
+    ("git push origin feat", False, "w"),
+    ("bash -c 'git push origin feat'", False, "w"),
+    ("env -C sub git push origin feat", False, "w/sub"),
+    ("env --chdir=sub A=1 git push origin feat", False, "w/sub"),
+    ("env A=1 git -C sub push origin feat", False, "w/sub"),
+    ("nohup env -C sub git push origin feat", False, "w/sub"),
+    ("timeout 60 env -u X -C sub git push origin feat", False, "w/sub"),
+    ("sudo -u bob -D sub git push origin feat", False, "w/sub"),
+    ("env -Csub env --chdir deep git push origin feat", False, "w/sub/deep"),
+    ("env -C sub bash -c 'git push origin feat'", False, "w/sub"),
+    ("ansible all -m shell -a 'git push origin feat'", False, None),
+    ("Start-Process git -ArgumentList 'push','origin','feat' -WorkingDirectory sub", True, "w/sub"),
+    ("ssh host 'git push origin feat'", False, None),
+    ("ssh host \"bash -lc 'git push origin feat'\"", False, None),
+    ("ssh host 'bash -s' <<'E'\ngit push origin feat\nE", False, None),
+    ("ssh host ls; git push origin feat", False, "w"),
+    ("timeout 60 ssh host 'bash -c \"git push origin feat\"'", False, None)])
+def test_a_push_is_read_in_the_folder_and_on_the_machine_that_run_it(tmp_path, command, powershell, folder):
+    """Review of wi-brain-merge-stale-main-3: a push nested in a shell that ssh runs was judged against this checkout,
+    and a wrapper's folder (env -C, Start-Process -WorkingDirectory) was not read."""
+    here = str(tmp_path / "w")
+    got = list(guards._pushes_run(guards.calls(command, here, powershell), powershell, command))
+    assert [Path(d).resolve() for _, d, _ in got] == ([] if folder is None else [(tmp_path / folder).resolve()])
+
+
+@pytest.mark.parametrize("command", ["git push origin feat", "bash -c 'git push origin feat'",
+                                     "timeout 60 git push origin feat",
+                                     "bash -c 'git commit -m x && git push origin feat'"])
+def test_a_nested_push_has_a_push_s_deadline(tmp_path, monkeypatch, command):
+    """Review round 2: a nested push was timed as any shell call, its fetch given half a push's time."""
+    marks = []
+    monkeypatch.setattr(guards, "_mark", lambda category: marks.append(category))
+    monkeypatch.setattr(guards, "check_merge_stale", lambda *a, **k: None)
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
+    list(guards.refusals(payload))
+    assert marks[-1] == guards.category(payload) == "shell:push"
