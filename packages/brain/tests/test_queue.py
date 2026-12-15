@@ -117,6 +117,17 @@ def test_build_sorts_by_what_each_entry_unblocks(store):
     assert "ddr-2026-11-01-blocking-one [blocking]" in text and "action:keys" in text
 
 
+def test_the_props_entries_read_the_categories_once(store, monkeypatch):
+    _graph(store)
+    g = queue.load_graph(store)
+    want = queue._prop_entries(g, queue.KINDS, TODAY, queue._owner("Ada"))
+    reads = []
+    real = queue.permissions.default_categories
+    monkeypatch.setattr(queue.permissions, "default_categories", lambda: reads.append(1) or real())
+    assert queue._prop_entries(g, queue.KINDS, TODAY, queue._owner("Ada")) == want
+    assert len(reads) == 1 and {e["id"]: e.get("category") for e in want}["wi-b:open"] == "keys"
+
+
 def test_spec_questions_and_proposed_specs(store, monkeypatch):
     root = _root(store)
     monkeypatch.setattr(graph, "research_graph_json", lambda *a: {
@@ -410,3 +421,97 @@ def test_brain_next_names_the_sessions_waiting(tmp_path, monkeypatch):
     assert next_cmd.asks_lines(rows, "Ada") == [
         "Sessions waiting on Ada's answer (1, last 7 d; brain queue lists them):",
         "  ask-1 2026-11-02 New app (archived): Go?"]
+
+
+# --- the scan's cost: what it reads once, what it does not parse ---
+
+@pytest.mark.parametrize("data", [
+    b"", b"\n", b"x", b'"is_error":true', b'a\n"is_error":true\nb', b'"is_error":true "is_error": true\n\n',
+    b'one\r\n"is_error": true\rstill one\nnot\n"tool_use" "is_error":true', b'\n\n"tool_use"\n"tool_use"',
+])
+def test_lines_with_gives_the_lines_a_line_by_line_reading_keeps(data):
+    import io
+    needles = (b'"is_error":true', b'"is_error": true', b'"tool_use"')
+    for some in (needles[:2], needles[2:], needles):
+        want = [raw for raw in io.BytesIO(data) if any(n in raw for n in some)]
+        assert queue._lines_with(data, some) == want
+
+
+def test_every_marker_starts_with_the_head_searched_first():
+    assert queue._MARKERS and all(m.startswith(queue._MARKER_HEAD) for m in queue._MARKERS)
+
+
+def test_a_transcript_without_a_marker_is_not_parsed_and_the_guard_mark_is_read_once(tmp_path, store, monkeypatch):
+    root = _root(store)
+    _graph(store)
+    cfg = _transcripts(tmp_path, root, monkeypatch)
+    plain = [_result(f"e{k}", "2026-11-02T10:00:00Z", str(root), "Exit code 1") for k in range(3)]
+    for k in range(3):   # failed calls, no denial among them
+        (cfg / "projects" / "p1" / f"plain{k}.jsonl").write_text(
+            "".join(json.dumps(x) + "\n" for x in plain), encoding="utf-8")
+
+    class NoParse:
+        dumps = staticmethod(json.dumps)
+
+        @staticmethod
+        def loads(_):
+            raise AssertionError("a transcript without a marker was parsed")
+    with monkeypatch.context() as m:
+        m.setattr(queue, "json", NoParse)
+        assert queue._scan_file(cfg / "projects" / "p1" / "plain0.jsonl", "2026-10-27", "x guard:") == []
+    marks = []
+    real = queue.guard_mark
+    monkeypatch.setattr(queue, "guard_mark", lambda: marks.append(1) or real())
+    calls = sorted(d["call"] for d in queue.scan(7, TODAY)["denials"])
+    assert len(marks) == 1   # once a scan, not once a transcript
+    assert calls == ["Bash: gh repo edit --visibility public", "Bash: powershell -File install.ps1 -Apply",
+                     "Edit: C:/Users/x/.claude/settings.json"]
+
+
+def test_session_states_reads_the_names_it_is_given(tmp_path, monkeypatch):
+    from brain import tidy
+    monkeypatch.setattr(tidy, "app_state", lambda: tidy.AppState(seen=True))
+    base = tmp_path / "projects"
+    (base / "p").mkdir(parents=True)
+    (base / "p" / "on-disk.jsonl").write_text("", encoding="utf-8")
+    listed = queue.session_states(base)
+    assert listed("on-disk") == "live" and listed("other") == "gone"
+    given = queue.session_states(base, names={"other"})   # scan's own listing: not listed again
+    assert given("other") == "live" and given("on-disk") == "gone"
+
+
+def test_a_collect_reads_each_projects_ddrs_once(tmp_path, store, monkeypatch):
+    root = _root(store)
+    _graph(store)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    _ask(root, "Pick a host", ["wi-a"])
+    reads = []
+    real = decisions.load
+    monkeypatch.setattr(queue.decisions, "load", lambda r: reads.append(str(r)) or real(r))
+    data = queue.collect([projects.for_root(root)], today=TODAY, with_graph=False)
+    assert reads == [str(root)]   # its entries, the refusals they carry, and collect's: one read
+    assert [e["title"] for e in data[0]["entries"] if e["source"] == "ddr"] == ["Pick a host"]
+    reads.clear()
+    queue.build(projects.for_root(root), today=TODAY, with_graph=False)
+    assert reads == [str(root)]
+
+
+def test_a_placer_primed_asks_git_once_a_folder_with_the_same_answers(tmp_path, store, monkeypatch):
+    root = _root(store)
+    away = tmp_path / "away"
+    away.mkdir()
+    asked = []
+    real = queue.paths.main_checkout
+    monkeypatch.setattr(queue.paths, "main_checkout", lambda d: asked.append(str(d)) or real(d))
+    proj = projects.for_root(root)
+    folders = [str(away), str(root / "sub"), "", str(tmp_path / "gone-wt-x")]
+    plain = queue.Placer([proj])
+    want = [plain(f) for f in folders]
+    primed = queue.Placer([proj])
+    asked.clear()
+    primed.prime(folders + [str(away)])
+    assert sorted(asked) == ["", str(away)]   # only the folders no root holds and that exist ("": the current one)
+    assert [primed(f) for f in folders] == want and sorted(asked) == ["", str(away)]   # asked once, side by side
+    assert queue._folders({"denials": [{"cwds": ["a", "b"]}, {"cwds": []}], "expired": [{"cwds": ["c"]}],
+                           "asks": [{"cwd": "d"}], "guards": [{"cwd": None}], "unacked": [{"cwd": "e"}]}) == \
+        ["a", "c", "d", "", "e"]

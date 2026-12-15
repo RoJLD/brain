@@ -128,6 +128,7 @@ _DENIALS = (
 # The guards whose refusals are the owner's actions, with their exact command.
 GUARD_REQUESTS = ("owner", "power", "third-party")
 _MARKERS = (b"Permission for this", b"Permission to use")
+_MARKER_HEAD = b"Permission "   # what every marker starts with (a test checks it): one search before theirs
 
 
 class QueueError(Exception):
@@ -188,10 +189,11 @@ def guard_mark() -> str:
     return f"{config.claude(config.load())['plugin']} guard:"
 
 
-def owner_only(text: str) -> str:
+def owner_only(text: str, cats=None) -> str:
     """The first never-grantable category ``text`` falls in (brain.permissions: ``OWNER_ONLY`` and permissions.yaml's
-    never), else ''."""
-    return permissions.never_category(text)
+    never), else ''. ``cats``: permissions.default_categories() already read (a loop over a store's props asks it once,
+    not once a prop: finding the file costs a config lookup each time)."""
+    return permissions.never_category(text, cats)
 
 
 def _list_terms(text: str, owner: str | None = None) -> list[str]:
@@ -291,11 +293,23 @@ def _entry(kind: str, source: str, eid: str, title: str, *, since: str, today: d
     return e
 
 
-def _ddr_entries(project, g: Graph, kinds, today: date) -> list[dict]:
+def _ddrs(root: Path, loaded: dict | None = None) -> list[tuple[Path, dict]]:
+    """``decisions.load(root)``, read once a queue run when ``loaded`` (the run's memo, by root) is given: a build
+    reads its DDRs for its entries and for the guard refusals they carry, and collect once more for all its
+    projects (the queue writes no DDR between)."""
+    if loaded is None:
+        return decisions.load(root)
+    key = str(root)
+    if key not in loaded:
+        loaded[key] = decisions.load(root)
+    return loaded[key]
+
+
+def _ddr_entries(project, g: Graph, kinds, today: date, loaded: dict | None = None) -> list[dict]:
     if not (project.root / records.RECORDS_DIR / "ddr").is_dir():
         return []
     out = []
-    for _, d in decisions.load(project.root):
+    for _, d in _ddrs(project.root, loaded):
         kind = decisions.kind_of(d)
         if d.get("status") != "pending" or kind not in kinds:
             continue
@@ -323,11 +337,11 @@ def _ddr_entries(project, g: Graph, kinds, today: date) -> list[dict]:
     return out
 
 
-def _prop_kind(prop: str, value: str, owner: Owner) -> str:
+def _prop_kind(prop: str, value: str, owner: Owner, cats=None) -> str:
     """The kind of an item prop that waits on the owner, '' when it does not."""
     if prop == "owner":
         return "action" if owner.named.search(value) else ""
-    if owner_only(value):
+    if owner_only(value, cats):
         return "action"
     if prop == "open":
         return "decision"
@@ -338,17 +352,18 @@ def _prop_kind(prop: str, value: str, owner: Owner) -> str:
 
 def _prop_entries(g: Graph, kinds, today: date, owner: Owner) -> list[dict]:
     out = []
+    cats = permissions.default_categories()   # read once for every prop of the store
     for nid, n in sorted(g.nodes.items()):
         if not g.is_open(nid):
             continue
         props = n.get("props") or {}
         for prop in _PROPS:
             value = " ".join(str(props.get(prop) or "").split())
-            kind = _prop_kind(prop, value, owner) if value else ""
+            kind = _prop_kind(prop, value, owner, cats) if value else ""
             if kind not in kinds:
                 continue
             text = n.get("title", "") if prop == "owner" else value
-            category = owner_only(text) or ("owner" if prop == "owner" else "")
+            category = owner_only(text, cats) or ("owner" if prop == "owner" else "")
             how = ("answer it; the model records it on the item (brain decision ask, or the item's props)"
                    if kind == "decision" else f"once done, the model clears it: brain item set {nid} {prop}=")
             if prop == "owner":
@@ -409,50 +424,64 @@ def _denial(text: str) -> tuple[str, str] | None:
     return None
 
 
-def _scan_file(f: Path, since: str) -> list[dict]:
+def _lines_with(data: bytes, needles: tuple[bytes, ...]) -> list[bytes]:
+    """The lines of ``data`` (each with its ``\\n``, as a binary file's iteration gives them) that hold one of
+    ``needles`` at least, in their order, each once: found by searching the needles, not by reading every line."""
+    spans = set()
+    for needle in needles:
+        i = data.find(needle)
+        while i != -1:
+            end = data.find(b"\n", i)
+            end = len(data) if end == -1 else end + 1
+            spans.add((data.rfind(b"\n", 0, i) + 1, end))
+            i = data.find(needle, end)
+    return [data[a:b] for a, b in sorted(spans)]
+
+
+def _scan_file(f: Path, since: str, mark: str | None = None) -> list[dict]:
     """The denials of one transcript at or after ``since`` (ISO), each resolved or not. A refusal of the core
-    plugin's guards is not one: the ledger counts those."""
-    mark = guard_mark()
+    plugin's guards is not one: the ledger counts those (``mark``: :func:`guard_mark`, read once by :func:`scan` for
+    all its files). A transcript that holds none of the denials' markers holds no denial: it is read once and left,
+    no line parsed (most of them, and the largest); in the others, each pass takes only the lines that hold what it
+    looks for (:func:`_lines_with`), the lines a reading of every line would keep."""
+    mark = guard_mark() if mark is None else mark
+    data = f.read_bytes()
+    if _MARKER_HEAD not in data or not any(m in data for m in _MARKERS):
+        return []
     found: dict[str, dict] = {}
     errors: set[str] = set()
-    with open(f, "rb") as fh:
-        for raw in fh:
-            if b'"is_error":true' not in raw and b'"is_error": true' not in raw:
+    for raw in _lines_with(data, (b'"is_error":true', b'"is_error": true')):
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        content = (rec.get("message") or {}).get("content") if isinstance(rec, dict) else None
+        for b in content if isinstance(content, list) else []:
+            if not (isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")):
                 continue
-            try:
-                rec = json.loads(raw)
-            except ValueError:
+            errors.add(str(b.get("tool_use_id")))
+            if not any(m in raw for m in _MARKERS) or str(rec.get("timestamp", "")) < since:
                 continue
-            content = (rec.get("message") or {}).get("content") if isinstance(rec, dict) else None
-            for b in content if isinstance(content, list) else []:
-                if not (isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")):
-                    continue
-                errors.add(str(b.get("tool_use_id")))
-                if not any(m in raw for m in _MARKERS) or str(rec.get("timestamp", "")) < since:
-                    continue
-                text = _result_text(b)
-                hit = None if mark in text[:200] else _denial(text)
-                if hit:
-                    found[str(b.get("tool_use_id"))] = {
-                        "via": hit[0], "reason": hit[1], "at": str(rec.get("timestamp", ""))[:19] + "Z",
-                        "session": rec.get("sessionId") or "", "cwd": rec.get("cwd") or "",
-                        "branch": rec.get("gitBranch") or ""}
+            text = _result_text(b)
+            hit = None if mark in text[:200] else _denial(text)
+            if hit:
+                found[str(b.get("tool_use_id"))] = {
+                    "via": hit[0], "reason": hit[1], "at": str(rec.get("timestamp", ""))[:19] + "Z",
+                    "session": rec.get("sessionId") or "", "cwd": rec.get("cwd") or "",
+                    "branch": rec.get("gitBranch") or ""}
     if not found:
         return []
     calls = []
-    with open(f, "rb") as fh:
-        for raw in fh:
-            if b'"tool_use"' not in raw:
-                continue
-            try:
-                rec = json.loads(raw)
-            except ValueError:
-                continue
-            content = (rec.get("message") or {}).get("content") if isinstance(rec, dict) else None
-            for b in content if isinstance(content, list) else []:
-                if isinstance(b, dict) and b.get("type") == "tool_use":
-                    calls.append((str(rec.get("timestamp", "")), str(b.get("id")), b.get("name") or "?",
-                                  b.get("input")))
+    for raw in _lines_with(data, (b'"tool_use"',)):
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        content = (rec.get("message") or {}).get("content") if isinstance(rec, dict) else None
+        for b in content if isinstance(content, list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                calls.append((str(rec.get("timestamp", "")), str(b.get("id")), b.get("name") or "?",
+                              b.get("input")))
     by_id = {c[1]: c for c in calls}
     out = []
     for tuid, d in found.items():
@@ -503,13 +532,14 @@ def scan(days: int = DAYS, today: date | None = None, projects_dir: Path | None 
     start = datetime.combine(today - timedelta(days=days), datetime.min.time(), timezone.utc).timestamp()
     base = projects_dir or paths.projects_dir()
     occurrences = []
-    if base.is_dir():
-        for f in sorted(base.rglob("*.jsonl")):
-            try:
-                if f.stat().st_mtime >= start:
-                    occurrences += _scan_file(f, since)
-            except OSError:
-                continue
+    files = sorted(base.rglob("*.jsonl")) if base.is_dir() else []
+    mark = guard_mark() if files else ""
+    for f in files:
+        try:
+            if f.stat().st_mtime >= start:
+                occurrences += _scan_file(f, since, mark)
+        except OSError:
+            continue
     stamps = done_stamps()
     groups: dict[str, dict] = {}
     for o in sorted(occurrences, key=lambda o: o["at"]):
@@ -519,7 +549,7 @@ def scan(days: int = DAYS, today: date | None = None, projects_dir: Path | None 
     denials = []
     expired = []
     ledger = _ledger_guards(since)
-    state = session_states(base) if groups or ledger else None
+    state = session_states(base, names={f.stem for f in files}) if groups or ledger else None
     for g in groups.values():
         live = [o for o in g["occurrences"] if not o["resolved"] and o["at"] > stamps.get(g["id"], "")]
         if not live:
@@ -640,12 +670,15 @@ class Placer:
     """The registered project a folder belongs to: under its root or one of its declared repos (``repos:``, e.g. the
     engine's checkout of a personal brain; worktrees under .claude/worktrees included), else the project whose root or
     repo is the folder's main checkout (a worktree elsewhere), else, for a folder gone, the repo it is named beside
-    (``<repo>-wt-<name>``). A project's own root wins over another project's repo at the same place."""
+    (``<repo>-wt-<name>``). A project's own root wins over another project's repo at the same place. The main
+    checkouts are asked of git side by side (paths.main_checkouts): the projects' at once, the folders' by
+    :meth:`prime`."""
 
     def __init__(self, projects_list):
         roots = {(_norm(p.root), p.name, 0) for p in projects_list}
+        mains = paths.main_checkouts([p.root for p in projects_list if p.root.is_dir()])
         for p in projects_list:  # a registry read in a worktree resolves "root: ." to the worktree
-            main = paths.main_checkout(p.root) if p.root.is_dir() else None
+            main = mains.get(str(p.root)) if p.root.is_dir() else None
             if main:
                 roots.add((_norm(main), p.name, 0))
             try:
@@ -655,13 +688,21 @@ class Placer:
             roots |= {(_norm(r.path), p.name, 1) for r in repos}
         self.roots = [(root, name) for root, name, _ in sorted(roots, key=lambda r: (-len(r[0]), r[2], r[1]))]
         self.cache: dict[str, str] = {}
+        self.mains: dict[str, Path | None] = {}   # folder -> its main checkout, asked by prime
+
+    def prime(self, cwds) -> None:
+        """Ask git at once, side by side, for the main checkout of each folder of ``cwds`` no root holds: the answers
+        :meth:`__call__` would ask one by one."""
+        todo = [c for c in dict.fromkeys(cwds) if c not in self.cache and c not in self.mains
+                and not self._under(_norm(c)) and Path(c).is_dir()]
+        self.mains.update(paths.main_checkouts(todo))
 
     def __call__(self, cwd: str) -> str:
         if cwd in self.cache:
             return self.cache[cwd]
         name = self._under(_norm(cwd))
         if not name and Path(cwd).is_dir():
-            main = paths.main_checkout(cwd)
+            main = self.mains[cwd] if cwd in self.mains else paths.main_checkout(cwd)
             name = self._under(_norm(main)) if main else ""
         if not name:
             m = _SIBLING_RE.match(_norm(cwd).rstrip(os.sep))
@@ -786,12 +827,13 @@ def _denial_entry(d: dict, g: Graph, today: date, owner: str) -> dict:
 
 # --- the queue ---
 
-def _carried(projects_list) -> set[str]:
-    """The guard refusals a DDR of these projects already carries (its ``guard``): queued, not listed twice."""
+def _carried(projects_list, loaded: dict | None = None) -> set[str]:
+    """The guard refusals a DDR of these projects already carries (its ``guard``): queued, not listed twice.
+    ``loaded``: the run's DDRs already read (:func:`_ddrs`)."""
     out = set()
     for p in projects_list:
         if (p.root / records.RECORDS_DIR / "ddr").is_dir():
-            out |= {d["guard"] for _, d in decisions.load(p.root) if d.get("guard")}
+            out |= {d["guard"] for _, d in _ddrs(p.root, loaded) if d.get("guard")}
     return out
 
 
@@ -943,16 +985,18 @@ def bands(entries: list[dict]) -> dict[str, int]:
 
 # --- the stale denials: their session archived or gone ---
 
-def session_states(projects_dir: Path | None = None):
+def session_states(projects_dir: Path | None = None, names: set[str] | None = None):
     """A function: Claude Code session id -> live, archived or gone, as the desktop app knows its sessions
     (brain.tidy's app state, read only): archived when its session file says so; gone when the app keeps no file for
-    it and no transcript ``<id>.jsonl`` is left. None when the app is not on this machine: a denial never expires."""
+    it and no transcript ``<id>.jsonl`` is left. None when the app is not on this machine: a denial never expires.
+    ``names``: the transcripts' names already listed under ``projects_dir`` (:func:`scan`'s), not listed again."""
     from . import tidy  # tidy reaches the queue through brain.detail
     st = tidy.app_state()
     if not st.seen:
         return None
-    base = projects_dir or paths.projects_dir()
-    names = {f.stem for f in base.rglob("*.jsonl")} if base.is_dir() else set()
+    if names is None:
+        base = projects_dir or paths.projects_dir()
+        names = {f.stem for f in base.rglob("*.jsonl")} if base.is_dir() else set()
     known = {cli: ("archived" if st.sessions.get(app, {}).get("archived") else "live") for cli, app in st.cli.items()}
     return lambda sid: known.get(sid) or ("live" if sid in names else "gone")
 
@@ -971,18 +1015,20 @@ def stale(d: dict, state) -> str:
 
 def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, with_graph: bool = True,
           transcripts: bool = True, scanned: dict | None = None, placer=None, owner: str | None = None,
-          fc: dict | None = None, owner_order: dict | None = None) -> dict:
+          fc: dict | None = None, owner_order: dict | None = None, loaded: dict | None = None) -> dict:
     """The owner's queue for one project: its entries ranked (:func:`rank`: in bands, the owner's order first, then
     the score of what each holds up), their counts by kind and band, the guard refusals not queued, the rules' terms
     no category detects. ``fc``: the project's forecast (default its last saved one, brain forecast's latest.json).
-    The TUI's data function."""
+    The TUI's data function. ``loaded``: the DDRs a run already read, by root (:func:`_ddrs`; default read once
+    here)."""
     today = today or date.today()
     kinds = tuple(kinds)
+    loaded = {} if loaded is None else loaded
     owner = owner or config.owner_of()
     store = next((s for s in project.stores if (s / "schema.yaml").is_file()), None)
     g = load_graph(store)
     notes = []
-    entries = _ddr_entries(project, g, kinds, today) + _prop_entries(g, kinds, today, _owner(owner))
+    entries = _ddr_entries(project, g, kinds, today, loaded) + _prop_entries(g, kinds, today, _owner(owner))
     if with_graph and store is not None and "decision" in kinds:
         specs, note = _spec_entries(project, store, g, today)
         entries += specs
@@ -997,7 +1043,7 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
     if transcripts and kinds:
         scanned = scanned if scanned is not None else scan(days, today)
         place = placer or Placer([project])
-        carried = _carried([project])
+        carried = _carried([project], loaded)
         for d in scanned["denials"]:
             if d["id"] not in carried and place(d["cwds"][0] if d["cwds"] else "") == project.name:
                 e = _denial_entry(d, g, today, config.name_of())
@@ -1067,6 +1113,14 @@ def gates_line(rows: list[dict]) -> str:
     return "  gates: " + "; ".join(parts) if parts else ""
 
 
+def _folders(scanned: dict) -> list[str]:
+    """The folders a scan's rows are placed by (:class:`Placer`): its denials', expired ones', asks', guard refusals'
+    and messages with no ack back."""
+    rows = [*(scanned.get("denials") or []), *(scanned.get("expired") or [])]
+    return ([r["cwds"][0] for r in rows if r.get("cwds")]
+            + [str(r.get("cwd") or "") for k in ("asks", "guards", "unacked") for r in scanned.get(k) or []])
+
+
 def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: date | None = None,
             with_graph: bool = True, transcripts: bool = True, scanned: dict | None = None) -> list[dict]:
     """``build`` for each project (or only the one given: a worktree's layout, say) with one transcript scan, the
@@ -1077,10 +1131,12 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
     if scanned is None:
         scanned = scan(days, today) if transcripts else {"denials": [], "guards": [], "asks": []}
     place = Placer(list(projects_list) + ([only] if only is not None else []))
+    place.prime(_folders(scanned))
     targets = [only] if only is not None else [p for p in projects_list if p.root.is_dir()]
+    loaded: dict = {}   # each project's DDRs, read once for its build and for the refusals they carry
     out = [build(p, kinds=kinds, days=days, today=today, with_graph=with_graph, transcripts=transcripts,
-                 scanned=scanned, placer=place, owner=owner) for p in targets]
-    carried = _carried(list(projects_list) + ([only] if only is not None else []))
+                 scanned=scanned, placer=place, owner=owner, loaded=loaded) for p in targets]
+    carried = _carried(list(projects_list) + ([only] if only is not None else []), loaded)
     rest = [_denial_entry(d, Graph(), today, config.name_of()) for d in scanned["denials"]
             if d["id"] not in carried and not place(d["cwds"][0] if d["cwds"] else "")]
     rest += [_ask_entry(a, Graph(), today, config.name_of()) for a in scanned.get("asks") or []

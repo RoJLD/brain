@@ -139,7 +139,7 @@ def ask(root: Path, *, title: str, question: str, options: list[str], why: str, 
 
 
 def load(root: Path) -> list[tuple[Path, dict]]:
-    return [(f, d) for f, d in records.load(root)["ddr"] if isinstance(d, dict)]
+    return [(f, d) for f, d in records.load(root, kinds=("ddr",))["ddr"] if isinstance(d, dict)]
 
 
 def find(root: Path, ref: str, exact: bool = False) -> tuple[Path, dict]:
