@@ -717,6 +717,10 @@ What it reads, at zero token:
   coordinator switches it on seconds after `start_session`, before its first turn is written; an older one, or
   one whose `createdAt` cannot be read, stays refused (`wi-brain-rc-handover-starting`).
 - **Detached**: the app's `lineageDetached` (`brain.sessions` reads it as `detached`).
+- **A successor started by a scheduled task** (`brain handover claim`, wi-brain-unattended-successor-start) has no
+  parent in the app's files: its claim of the note lifts no condition here, so `handover-on`, `handover-off` and the
+  archive's `predecessor` case do not pass between it and its predecessor. A session may claim a note and fire a task
+  (`run_scheduled_task` is the app's to allow or refuse); creating or changing one stays refused.
 - **The hand-over note**: a regular `*.md` file (no link) in `<BRAIN_HOME>/handover/`, at most 512 kB, written in the
   last 6 hours (not in the future), whose first `local_…` id in its first 2,000 characters is the caller's: a note
   opens with whose it is, so the successor's note, which names its predecessor after itself, is not the
