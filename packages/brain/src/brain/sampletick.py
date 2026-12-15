@@ -37,7 +37,9 @@ so a clock that jumps ahead drops nothing and a machine off for a month keeps wh
 line per hour (:func:`hours`, ``sample-hour.schema.json``: p50, p95 and max of each measure, the top owners, no session
 id) in ``ledger/machine-hours-<yyyy-mm>.jsonl``, kept for good. A day's files are removed only once every hour of it is
 read back from there, and never when it holds a line of a newer format: an older engine does not drop what it cannot
-read. A crash between the two leaves the day, and the next pass adds only the hours that are missing.
+read; nor is a day nothing is read of, nor the day being written, wherever the clock puts it. A crash between the two
+leaves the day, and the next pass adds only the hours that are missing. An hour already there stays as it is: what a
+clock set back by more than RAW_DAYS days adds to it later goes with its day.
 
 **One tick at a time** (brain.shutdown.single_instance, a lock the system frees with its process): a second one leaves
 without a line, so no minute is counted twice and no two passes write the same hours.
@@ -414,48 +416,57 @@ def _ours(x: dict) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v <= HOUR_V
 
 
-def compact() -> list[str]:
-    """Each day of samples beyond the last RAW_DAYS that have some turned into its hours, then removed; the days
-    removed. A day stays while one of its hours is not read back from the hours' file, when a line of it is of a newer
-    format, or when a file of it cannot be read."""
+def compact(today: str) -> list[str]:
+    """Each day of samples beyond the last RAW_DAYS that have some, and before ``today`` (the day being written: a
+    clock set back may make it the oldest), turned into its hours, then removed; the days removed. A day stays while
+    one of its hours is not read back from the hours' file, when a line of it is of a newer format, or when a file of
+    it cannot be read or gives no sample."""
     gone = []
     for day, files in raw_files()[:-RAW_DAYS]:
+        if day >= today:
+            break
         try:
             lines = day_lines(files)
-            if any(not _ours(x) for x in _json_lines(lines)):
+            want = hours(sample.samples(lines))
+            if not want or any(not _ours(x) for x in _json_lines(lines)):
                 continue
-            if _keep(hours(sample.samples(lines))):
+            if _keep(want):
                 for f in reversed(files):   # the packed one last: cut between the two, the day is still whole in it
                     f.unlink()
                 gone.append(day)
-        except (OSError, EOFError) as exc:
+        except OSError as exc:
             timing._log_error("sample-tick", exc)
     return gone
 
 
-def pack() -> list[str]:
-    """Each day of samples but the last OPEN_DAYS gzipped, then its plain file removed; the days packed. What a packed
-    day already held stays: lines appended to it since (the clock went back) are added. The plain file goes only once
-    the packed one is read back equal."""
+def _sync(path: Path) -> None:
+    """What was written to ``path`` is on the disk, not in the system's cache: asked before its source is removed."""
+    with open(path, "r+b") as fh:
+        os.fsync(fh.fileno())
+
+
+def pack(today: str) -> list[str]:
+    """Each day of samples but the last OPEN_DAYS, and before ``today`` (:func:`compact`), gzipped, then its plain file
+    removed; the days packed. What a packed day already held stays: lines appended to it since (the clock went back)
+    are added. The plain file goes only once the packed one is on the disk and read back equal."""
     done = []
     for day, files in raw_files()[:-OPEN_DAYS]:
         plain = raw_file(day)
-        if plain not in files:
+        if day >= today or plain not in files:
             continue
         packed = plain.with_name(plain.name + ".gz")
-        tmp = packed.with_name(f"{packed.name}.{os.getpid()}.tmp")
+        tmp = packed.with_name(f"{packed.name}.tmp")   # one name: a tick runs alone, and takes over a killed one's
         try:
             lines = day_lines(files)
             tmp.write_bytes(gzip.compress(("\n".join(lines) + "\n").encode("utf-8"), mtime=0))
+            _sync(tmp)
             if [x for x in sample.text_lines_of(tmp.read_bytes()) if x] != lines:
                 raise OSError(f"{packed.name}: not read back as written")
             os.replace(tmp, packed)
             plain.unlink()
             done.append(day)
-        except (OSError, EOFError) as exc:
+        except OSError as exc:
             timing._log_error("sample-tick", exc)
-        finally:
-            tmp.unlink(missing_ok=True)
     return done
 
 
@@ -467,6 +478,8 @@ def _keep(want: list[dict]) -> bool:
     for f, hs in by.items():
         have = {(h.get("at"), h.get("host")) for h in read_hours(f)}
         timing.append_lines(f, [h for h in hs if (h["at"], h["host"]) not in have])
+        if f.exists():
+            _sync(f)
         have = {(h.get("at"), h.get("host")) for h in read_hours(f)}
         if any((h["at"], h["host"]) not in have for h in hs):
             return False
@@ -511,8 +524,11 @@ def _tick(recorder: sample.Recorder | None) -> tuple[dict, Path]:
         {"v": STATE_V, "at": line["at"], "t": epoch, "host": host, "clock": clock, "readings": rec.dump(),
          "owners": {str(pid): tag for pid, tag in who.items()}}, ensure_ascii=False, separators=(",", ":")) + "\n")
     if first:
-        compact()
-        pack()
+        for pass_ in (compact, pack):
+            try:
+                pass_(line["at"][:10])
+            except Exception as exc:  # noqa: BLE001 - the sample is written: a pass that fails is tried again tomorrow
+                timing._log_error("sample-tick", exc)
     return line, path
 
 
@@ -534,7 +550,7 @@ def last() -> dict:
     for _, files in reversed(raw_files()):
         try:
             got = sample.samples(day_lines(files))
-        except (OSError, EOFError):
+        except OSError:
             continue
         if got:
             return {"at": got[-1].get("at")}

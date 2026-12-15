@@ -333,19 +333,19 @@ def test_the_day_beyond_the_last_thirty_becomes_hours_and_the_others_stay():
     old = _old()
     other = paths.ledger_dir() / "machine-notes.jsonl"
     other.write_text("{}\n", encoding="utf-8")
-    assert sampletick.compact() == [OLD] and not old.exists() and other.exists()
+    assert sampletick.compact("2026-12-31") == [OLD] and not old.exists() and other.exists()
     assert len(sampletick.raw_files()) == sampletick.RAW_DAYS
     assert [h["at"][11:13] for h in _hours()] == ["09", "10"] and all(_valid("sample-hour", h) for h in _hours())
-    assert sampletick.compact() == [] and len(_hours()) == 2
+    assert sampletick.compact("2026-12-31") == [] and len(_hours()) == 2
 
 
 def test_days_missing_are_not_days_kept(monkeypatch):
     """A machine off for months: its thirty days of samples stay, however old; each new day lets one go."""
     for i in range(sampletick.RAW_DAYS):
         _day(date(2026, 1, 1) + timedelta(days=2 * i), 1)
-    assert sampletick.compact() == []
+    assert sampletick.compact("2026-12-31") == []
     _day(date(2026, 12, 1), 1)
-    assert sampletick.compact() == ["2026-01-01"] and len(_hours("2026-01")) == 1
+    assert sampletick.compact("2026-12-31") == ["2026-01-01"] and len(_hours("2026-01")) == 1
 
 
 def test_a_clock_that_jumps_ahead_drops_one_day_at_most(box):
@@ -357,16 +357,62 @@ def test_a_clock_that_jumps_ahead_drops_one_day_at_most(box):
     assert len(left) == sampletick.RAW_DAYS and left[0] == "2026-10-02" and len(_hours("2026-10")) == 1
 
 
+def test_a_clock_set_back_before_every_day_keeps_each_sample_it_takes(box):
+    for i in range(sampletick.RAW_DAYS):                                 # the box's clock: January 2027
+        _day(date(2030, 1, 1) + timedelta(days=i), 1)
+    for _ in range(5):
+        _, path = box.tick()
+        box.advance(60)
+    assert len(sample.read(path)) == 5 and not sampletick.hours_file("2027-01").exists()
+    box.advance(86400)                                                   # the next day: the one before is whole in its hours
+    box.tick()
+    assert sum(h["samples"] for h in _hours("2027-01")) == 5 and not path.exists()
+
+
+@pytest.mark.parametrize("damage", ["cut", "flipped", "emptied", "zeroed"])
+def test_a_damaged_packed_day_is_kept_and_stops_nothing_else(box, damage):
+    _old()
+    _day(date(2026, 11, 6), 1)
+    sampletick.pack("2026-12-31")
+    bad = sampletick.raw_file(OLD)
+    bad = bad.with_name(bad.name + ".gz")
+    data = bad.read_bytes()
+    bad.write_bytes({"cut": data[:60], "flipped": data[:12] + bytes(b ^ 0xFF for b in data[12:40]) + data[40:],
+                     "emptied": b"", "zeroed": b"\0" * 200}[damage])
+    left = bad.read_bytes()
+    line, path = box.tick()                                              # the day's first tick: it compacts
+    assert [x["at"] for x in sample.read(path)] == [line["at"]] and bad.read_bytes() == left
+    assert "2026-11-06" not in [d for d, _ in sampletick.raw_files()]    # the next day still became its hours
+    with pytest.raises(sample.SampleError):
+        sample.read(bad)
+    assert cli.main(["sample", "--read", str(bad)]) == 1
+
+
+def test_a_day_nothing_is_read_of_is_kept():
+    f = _old()
+    f.write_text("not json\n", encoding="utf-8")
+    assert sampletick.compact("2026-12-31") == [] and f.exists()
+
+
+def test_a_pass_that_breaks_does_not_fail_the_tick(box, monkeypatch):
+    def broken(today):
+        raise ValueError("a bug in the pass")
+    monkeypatch.setattr(sampletick, "compact", broken)
+    line, path = box.tick()
+    assert len(sample.read(path)) == 1
+    assert "a bug in the pass" in (paths.ledger_dir() / "errors.log").read_text(encoding="utf-8")
+
+
 def test_a_clock_that_goes_back_to_a_packed_day_adds_to_it():
     day = "2026-11-12"
     _old()
-    sampletick.pack()
+    sampletick.pack("2026-12-31")
     raw = sampletick.raw_file(day)
     packed = raw.with_name(raw.name + ".gz")
     assert packed.exists() and not raw.exists()
     late = _sample(datetime(2026, 11, 12, 23, 0, tzinfo=timezone.utc), 9.0)
     timing.append(raw, late)                                             # a tick under a clock set back
-    assert sampletick.pack() == [day] and not raw.exists()
+    assert sampletick.pack("2026-12-31") == [day] and not raw.exists()
     assert [x["at"][11:16] for x in sample.read(packed)] == ["09:00", "23:00"]
 
 
@@ -382,14 +428,14 @@ def test_a_compaction_cut_in_the_middle_is_resumed_without_a_loss_or_a_double(mo
     elif cut == "after every hour":
         with monkeypatch.context() as m:
             m.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(OSError("killed")))
-            assert sampletick.compact() == [] and f.exists()
+            assert sampletick.compact("2026-12-31") == [] and f.exists()
     else:
         packed = f.with_name(f.name + ".gz")
         lines = f.read_bytes()
-        sampletick.pack()
+        sampletick.pack("2026-12-31")
         f.write_bytes(lines)                                             # both files, the same lines
         assert packed.exists()
-    assert sampletick.compact() == [OLD] and _hours() == want
+    assert sampletick.compact("2026-12-31") == [OLD] and _hours() == want
     assert OLD not in [day for day, _ in sampletick.raw_files()]
 
 
@@ -397,9 +443,9 @@ def test_a_day_stays_when_its_hours_are_not_read_back_or_a_line_is_newer(monkeyp
     f = _old()
     with monkeypatch.context() as m:
         m.setattr(timing, "append_lines", lambda f, rows: True)          # a write that left nothing
-        assert sampletick.compact() == [] and f.exists()
+        assert sampletick.compact("2026-12-31") == [] and f.exists()
     timing.append(f, {"v": 2, "kind": "sample", "at": "x"})              # a newer engine's: never dropped by this one
-    assert sampletick.compact() == [] and f.exists()
+    assert sampletick.compact("2026-12-31") == [] and f.exists()
 
 
 def test_a_packed_day_holds_the_same_lines_and_a_cut_pack_loses_none(monkeypatch):
@@ -407,16 +453,12 @@ def test_a_packed_day_holds_the_same_lines_and_a_cut_pack_loses_none(monkeypatch
     lines = sampletick.day_lines([f])
     with monkeypatch.context() as m:
         m.setattr(sampletick.os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("killed")))
-        assert sampletick.pack() == [] and sampletick.day_lines([f]) == lines
-    assert len(sampletick.pack()) == sampletick.RAW_DAYS + 1 - sampletick.OPEN_DAYS
+        assert sampletick.pack("2026-12-31") == [] and sampletick.day_lines([f]) == lines
+    assert len(sampletick.pack("2026-12-31")) == sampletick.RAW_DAYS + 1 - sampletick.OPEN_DAYS
     packed = f.with_name(f.name + ".gz")
     assert not f.exists() and sampletick.day_lines([packed]) == lines
     assert len(sample.read(packed)) == 120 and packed.stat().st_size < sum(map(len, lines)) / 5
-    assert not list(paths.ledger_dir().glob("*.tmp")) and sampletick.pack() == []
-    packed.write_bytes(packed.read_bytes()[:50])                         # cut short on the disk: kept, said
-    assert sampletick.compact() == [] and packed.exists()
-    with pytest.raises(sample.SampleError):
-        sample.read(packed)
+    assert not list(paths.ledger_dir().glob("*.tmp")) and sampletick.pack("2026-12-31") == []   # a cut one's taken over
 
 
 def test_two_ticks_at_once_write_one_line(box, capsys):
@@ -458,7 +500,7 @@ def test_a_bad_byte_costs_its_line_not_the_retention():
     f = _old()
     with open(f, "ab") as fh:
         fh.write(b'{"v":1,"kind":"sam\xff\xfe\n')
-    assert sampletick.compact() == [OLD]
+    assert sampletick.compact("2026-12-31") == [OLD]
     assert sum(h["samples"] for h in sampletick.read_hours(sampletick.hours_file("2026-11"))) == 120
 
 

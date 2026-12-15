@@ -41,7 +41,7 @@ SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules
 # program reading the owner's queue; focus: a line of the owner's focus ledger (brain.focus, brain focus record);
 # workspace: what a session of a project gets with its provenance, brain workspace explain --json and its cache
 # (brain.workspace), read by the SessionStart hook; sample: a line of brain sample (brain.sample), the machine's
-# counters and one process snapshot; sample-hour: an hour of them, once their day is over 30 days old
+# counters and one process snapshot; sample-hour: an hour of them, once their day is beyond the last 30
 # (brain.sampletick); brain-api: an answer of brain serve's read API (brain.readapi), its envelope or
 # its error, versioned by its id (v: brain-api/v1, an enum so that known_v reads 1)
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"

@@ -51,6 +51,7 @@ KIND = "sample"
 TOP = 5                 # the processes kept by CPU, and as many by memory (their ancestors besides)
 MIN_EVERY_S = 1.0       # a shorter interval would measure the sampler more than the machine
 MIB, GIB = 1 << 20, 1 << 30
+GZIP = b"\x1f\x8b"       # its magic, which no JSON line starts with
 ANCESTORS_MAX = 64      # a ppid chain longer than this is a loop (a reused pid): cut
 
 
@@ -355,19 +356,27 @@ def read(path: Path) -> list[dict]:
     line of another kind, of a higher ``v`` or not JSON is skipped."""
     try:
         return samples(text_lines(path))
-    except (OSError, EOFError) as exc:   # EOFError: a packed file cut short
-        raise SampleError(f"{path}: {getattr(exc, 'strerror', None) or exc}") from None
+    except OSError as exc:
+        raise SampleError(f"{path}: {exc.strerror or exc}") from None
 
 
 def text_lines(path: Path) -> list[str]:
-    """The lines of a file, unpacked when it is gzipped; a bad byte costs its line, not the file."""
-    return text_lines_of(Path(path).read_bytes())
+    """The lines of a file, unpacked when it is gzipped; a bad byte of a plain one costs its line, not the file.
+    OSError when it cannot be read, a packed file cut short or damaged included."""
+    data = Path(path).read_bytes()
+    if str(path).endswith(".gz") and data[:2] != GZIP:   # emptied or zeroed: unreadable, not a day without a sample
+        raise OSError(f"{Path(path).name} is no gzip file")
+    return text_lines_of(data)
 
 
 def text_lines_of(data: bytes) -> list[str]:
-    if data[:2] == b"\x1f\x8b":   # gzip's magic, which no JSON line starts with
+    if data[:2] == GZIP:
         import gzip
-        data = gzip.decompress(data)
+        import zlib
+        try:
+            data = gzip.decompress(data)
+        except (EOFError, zlib.error) as exc:   # gzip raises these beside OSError
+            raise OSError(f"a damaged gzip file: {exc}") from None
     return data.decode("utf-8", errors="replace").split("\n")
 
 

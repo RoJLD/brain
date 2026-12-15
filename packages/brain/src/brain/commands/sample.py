@@ -29,7 +29,7 @@ USAGE = """\
   brain sample --tick [--json]   one sample over the time since the last tick, appended to the machine's history: the
                  counters and every process counted once under its owner (a session, a suite, an MCP server, a brain
                  command, docker, the top others by name; never a command line); the day's first tick adds the Brain's
-                 sizes and turns the days over 30 into hourly aggregates kept for good. A scheduled task runs it every
+                 sizes and turns the days beyond the last 30 into hourly aggregates kept for good. A scheduled task runs it every
                  minute (projects.yaml schedules:, {command: sample --tick, every: 1m}, applied by {owner}); brain
                  alerts warns when the ticks stop (brain.sampletick)
 """

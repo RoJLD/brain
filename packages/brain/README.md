@@ -2572,8 +2572,8 @@ summed. No command line is written. The day's first tick adds the Brain's sizes 
 worktrees, the ledger, the engine's venvs), gzips the days before yesterday (`machine-<yyyy-mm-dd>.jsonl.gz`, which
 `--read` opens too) and turns the days beyond the last 30 that have samples into hourly aggregates
 (`machine-hours-<yyyy-mm>.jsonl`: p50, p95, max, the top owners), kept for good. The days are counted, never dated against
-the clock: one that jumps ahead drops nothing more than a normal day does. One tick runs at a time. A tick costs about half a second, under
-1 % of a core; a busy day takes about 3 MB. `brain alerts` warns (`sampler:silent`) when an installed sampler has not
+the clock: one that jumps ahead drops nothing more than a normal day does. One tick runs at a time. A tick takes about 0.4 s of CPU
+time, its start included: under 1 % of a core. A busy day takes 3 to 4 MB, about 0.3 MB once gzipped. `brain alerts` warns (`sampler:silent`) when an installed sampler has not
 ticked for 15 minutes of awake time.
 
 ### Projects the brain only reads, projects that share a root
