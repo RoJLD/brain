@@ -185,4 +185,5 @@ def test_the_70_step_still_counts_the_room_below_a_later_threshold(app, tmp_path
     monkeypatch.setattr(handoverdraft, "threshold", lambda cfg=None: (0.85, "run_modes.night.handover_at", "night"))
     t = _transcript(tmp_path, M_CLI, _prompt("Coordinate."), _asst("m1", 720_000, _start(1)))
     text = _budget(t)
-    assert "Room before 80 %" in text and "Past the hand-over threshold" not in text
+    assert "Room before 80 %: about 3 more child(ren) at 22k each" in text
+    assert "Past the hand-over threshold" not in text

@@ -187,6 +187,15 @@ def test_a_checkable_limits_revisit_measures_now_after_its_value_was_written(lab
     assert t["state"] == "unknown", t
 
 
+@pytest.mark.parametrize("check", ["v1:measure node:wi-bench/recall", "v1:measure", "v2:measure node:wi-bench/recall < 1"])
+def test_a_measure_check_it_cannot_read_is_unknown_never_the_snapshot_nor_a_crash(lab, check):
+    root, store = lab
+    graph._edit(store, BENCH_LIMIT, lambda n: n["props"].update({"class": "checkable", "check": check, "value": 5}))
+    ctx = premiseeval.context(store, root, "lab", "2026-06-01")
+    value, said = premiseeval._number_of(BENCH_LIMIT, ctx)
+    assert value is None and "check" in said, said
+
+
 @pytest.mark.parametrize("day", ["2026-13-40", "20260601"])
 @pytest.mark.parametrize("sub", ["measure", "triggers"])
 def test_tech_refuses_a_malformed_day_as_premise_eval_does(lab, capsys, sub, day):

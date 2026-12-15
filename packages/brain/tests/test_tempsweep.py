@@ -431,11 +431,21 @@ def _run_release_verify(tmp_path, monkeypatch, fake_run):
     assert "tests" in [c["name"] for c in rec["checks"]]
 
 
-@pytest.mark.parametrize("launch", [_run_coverage, _run_together, _run_release_verify])
+def _run_ship(tmp_path, monkeypatch, fake_run):
+    from brain import ship
+
+    def runner(cmd, cwd=None, timeout=0, env=None):
+        r = fake_run([str(c) for c in cmd], env=env)
+        return ship.Result(r.returncode, r.stdout, r.stderr)
+    merger = ship.Merger(runner=runner, suite=lambda top, python: [(top, [python, "-m", "pytest", "-q"])])
+    assert merger.run_suite(tmp_path, "0" * 40)[0] == "pass"   # 5, nothing collected
+
+
+@pytest.mark.parametrize("launch", [_run_coverage, _run_together, _run_release_verify, _run_ship])
 @pytest.mark.parametrize("own", ["", "PYTEST_DEBUG_TEMPROOT"])
 def test_every_engine_command_that_runs_pytest_gives_it_the_temp_root(tmp_path, monkeypatch, launch, own):
-    """Review of #465: brain coverage, brain merge-ready --test and brain release verify started pytest with the raw
-    environment, so its runs went on filling a shared /tmp. A root the caller set wins."""
+    """Review of #465: brain coverage, brain merge-ready --test, brain release verify and brain ship started pytest
+    with the raw environment, so its runs went on filling a shared /tmp. A root the caller set wins."""
     import tempfile
     monkeypatch.setattr(tempsweep, "SHARED_TEMPS", (str(tmp_path),))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))

@@ -2188,7 +2188,7 @@ pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its 
 files of a RAM `/tmp`. `brain tidy` lists those runs with the same rules, and `--apply` removes them. A run whose
 `.lock` names a live process stays, and so does pytest's `pytest-current` link. New runs stay out of `/tmp`: when
 pytest would write in a shared system temp folder (no `TMPDIR`, or `TMPDIR=/tmp`), every engine command that runs
-pytest (`brain test`, `brain coverage`, `brain merge-ready PR --with PR --test`, `brain release verify`) and the
+pytest (`brain test`, `brain coverage`, `brain merge-ready PR --with PR --test`, `brain release verify`, `brain ship`) and the
 engine suite's conftest set its temp root (`PYTEST_DEBUG_TEMPROOT`) to `~/.cache/brain-tmp/pytest`, whose runs tidy
 judges one by one in the same way. pytest keeps its numbering, its locks and its last three runs there. An explicit `--basetemp`, an
 explicit `PYTEST_DEBUG_TEMPROOT` and the suite's `BRAIN_TEST_ROOT` win. A `TMPDIR` of its own (a lot's copy) or a

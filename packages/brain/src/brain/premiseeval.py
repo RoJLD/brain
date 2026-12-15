@@ -110,8 +110,8 @@ class Ctx:
 
 
 def is_day(text: str) -> bool:
-    """``text`` is a day as ``--today`` takes it, YYYY-MM-DD and a real date (brain decision premise eval and brain
-    tech measure|triggers check it before anything is read: the day is written in props.measured and the DDRs)."""
+    """``text`` is a day as ``--today`` takes it, YYYY-MM-DD and a real date (brain decision premise eval, brain tech
+    measure|triggers and brain adr revisit check it before anything is read: the day is written in props.measured and the DDRs)."""
     try:
         return bool(_DAY_RE.fullmatch(text)) and bool(date.fromisoformat(text))
     except ValueError:
@@ -384,13 +384,17 @@ def _number_of(nid: str, ctx: Ctx) -> tuple[float | None, str]:
     """A target's number: an Assumption's measure, read now, else a Setting's value or a node's props.value. A
     measure check wins over props.value: ``brain tech measure --write`` records a limit's value there, a snapshot
     of its day that a live read must not take for the measure (review of #464); a measure that cannot be read now
-    reads unknown, never the snapshot."""
+    (a malformed check or a later engine's included) reads unknown, never the snapshot."""
     n = ctx.nodes.get(nid) or {}
     p = _props(n)
-    check = str(p.get("check") or "")
-    if premises.rp().check_version(check) == 1 and check.split(":", 1)[1].strip().startswith("measure "):
-        name, _, _ = _split(check.split(":", 1)[1].strip()[len("measure "):])
-        return measure(name, ctx)
+    check, rp = str(p.get("check") or "").strip(), premises.rp()
+    version = rp.check_version(check)
+    body = check.split(":", 1)[1].strip() if version is not None else ""
+    if body.split(None, 1)[:1] == ["measure"]:
+        problem = rp.check_problem(check) if version == rp.CHECK_V else f"a v{version} check, of a later engine: not read"
+        if problem:
+            return None, f"{nid}: {problem}"
+        return measure(_split(body[len("measure"):])[0], ctx)
     if "value" in p and _number(p["value"]) is not None:
         return _number(p["value"]), f"{nid} = {p['value']}"
     return None, f"{nid}: no number (a Setting's value, props.value, or a measure check)"
