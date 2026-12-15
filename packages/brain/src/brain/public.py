@@ -34,10 +34,16 @@ repo. It refuses, one finding per line, exit code 1:
   read by :func:`scan_lines` in the tree and, with ``--history``, in the commits to push), so that the engine PR is
   refused before the records merge and main fails this check.
 
+- ``copied``: with ``--history``, a passage of a private repo of this machine (brain.privatecopy,
+  wi-brain-public-check-host-and-private-text): 8 words of one of its commit subjects, 12 of one of its documents, in
+  what the commits to push add, in their messages or in the PR's title and body, unless the remote's default branch
+  holds it already. The finding names the place and the repo, never the passage.
+
 ``public.allow`` (``{glob: reason}``) excepts a file from every check but ``secret`` (a licence keeps its author's
 name). The tracked files are read at HEAD's working tree; ``--history`` adds the lines and the files of every commit
 not on the remote yet (``HEAD --not --remotes=<remote>``: the whole history before a first push), their messages
-(every check of a line) and their author's and committer's e-mail addresses (a no-reply one passes), the remote being
+(every check of a line) and their author's and committer's e-mail addresses (a no-reply one passes), and the title
+and body of the branch's open PR (gh; a note says when they were not read), the remote being
 ``--remote``, else the one whose URL is in ``public.repos``, else ``origin``. ``--engine`` checks, in the personal
 brain's own checkout, the files brain boundary sends to the engine instead (the extraction's dry run: no history, no
 stamp).
@@ -67,12 +73,12 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import boundary, config, diffs, fragmenttitles, paths, privateids, secretscan
+from . import boundary, config, diffs, fragmenttitles, inventory, paths, privatecopy, privateids, secretscan
 
 STAMPS = "public-check"
 STAMP_V = 2  # none: no v and no key (up to 0.2.5); 2: keyed by the engine, the rules and gitleaks
 NO_STAMP = "has no green brain check --public"
-CHECKS = ("denied", "secret", "pattern", "file", "domain", "graph")
+CHECKS = ("denied", "secret", "pattern", "file", "domain", "graph", "copied")
 MAX_FILE = 1_000_000
 ALLOW_MARK = "public-check:allow"
 
@@ -435,6 +441,72 @@ def scan_messages(repo: Path, rev_range: list[str], r: Rules) -> list[Finding]:
     return out
 
 
+# --- the text copied from a private repo, and the PR's text (wi-brain-public-check-host-and-private-text) ---
+
+def _messages(repo: Path, rev_range: list[str]) -> list[tuple[str, str]]:
+    """(sha, message) of the commits of ``rev_range``."""
+    log = _git(repo, "log", "--format=%H%x00%B%x01", *rev_range, timeout=300).stdout.decode("utf-8", "replace")
+    parts = (r.lstrip("\r\n").partition("\0") for r in log.split("\x01"))
+    return [(sha, body) for sha, _, body in parts if sha]
+
+
+def passages(repo: Path, rev_range: list[str]) -> list[privatecopy.Passage]:
+    """What the commits of ``rev_range`` publish: each file's added lines, and each message."""
+    out = [privatecopy.Passage("<message>", tuple(enumerate(body.splitlines(), 1)), sha)
+           for sha, body in _messages(repo, rev_range)]
+    log = _git(repo, *diffs.argv("log", "-p", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
+               timeout=300).stdout.decode("utf-8", "replace")
+    return out + [privatecopy.Passage(f.new, tuple(f.added()), commit) for commit, files in diffs.log_records(log)
+                  for f in files if f.new]
+
+
+def copied(found: list[privatecopy.Passage], r: Rules, cfg: config.Config, slug: str, repo: Path,
+           remote: str) -> tuple[list[Finding], str]:
+    """(the ``copied`` findings of the passages, a note on what was compared); a file of public.allow, a line marked
+    :data:`ALLOW_MARK` and a frozen store (inventory.frozen_store: what a release's own commands wrote, and write in
+    a private project too) are not read. PublicError when a private repo here cannot be read."""
+    kept = [privatecopy.Passage(p.path, tuple((n, t) for n, t in p.rows if ALLOW_MARK not in t), p.commit)
+            for p in found if not (r.allowed(p.path) or inventory.frozen_store(p.path))]
+    try:
+        done = privatecopy.compare(kept, cfg, slug, repo, remote)
+    except privatecopy.CopyError as exc:
+        raise PublicError(f"the private repos cannot be compared: {exc}; repair that checkout, or name the repo in "
+                          "config.json public.public_names when it is public") from exc
+    note = (f"private repos compared: {done.repos}" + (f" ({done.absent} of the registry not on this machine: not "
+                                                        "compared)" if done.absent else "")) if kept else ""
+    return [Finding("copied", c.path, c.line, c.what, c.commit) for c in done.copies], note
+
+
+def gh_prs(repo: Path, slug: str, branch: str) -> list[dict] | None:
+    """The open PRs of ``branch`` ({number, title, body}), None when gh is missing, offline or not logged in."""
+    exe = shutil.which("gh")
+    if not exe:
+        return None
+    try:
+        p = subprocess.run([exe, "pr", "list", "--repo", slug, "--head", branch, "--state", "open", "--json",
+                            "number,title,body"], cwd=repo, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        rows = json.loads(p.stdout.decode("utf-8", "replace")) if p.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
+
+
+def pr_passages(repo: Path, slug: str, body: str | None) -> tuple[list[privatecopy.Passage], str]:
+    """(the PR's text to check, a note): ``body`` when it is given (``--pr-body``, before the PR is opened), else the
+    title and body of the branch's open PRs."""
+    if body is not None:
+        return [privatecopy.Passage("<PR body>", tuple(enumerate(body.splitlines(), 1)))], ""
+    branch = _out(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch in ("", "HEAD", "main", "master"):
+        return [], ""
+    rows = gh_prs(repo, slug, branch)
+    if rows is None:
+        return [], ("the branch's PR was not read (gh is missing, offline or not logged in): its title and body are "
+                    "not checked; --pr-body FILE checks them")
+    return [privatecopy.Passage(f"<PR {row.get('number')}>", tuple(enumerate(
+        [str(row.get("title") or ""), *str(row.get("body") or "").splitlines()]))) for row in rows], ""
+
+
 def gitleaks_history(repo: Path, rev_range: list[str]) -> list[Finding] | None:
     """gitleaks over the commits of ``rev_range`` (``git``, then the older ``detect``): its findings, or None when
     it is not on the PATH or fails."""
@@ -475,7 +547,7 @@ def _dedupe(found: list[Finding]) -> list[Finding]:
 
 
 def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False, remote: str = "",
-          engine: bool = False) -> dict:
+          engine: bool = False, pr_body: str | None = None) -> dict:
     """The findings of ``repo``, with what was read: {repo, slug, remote, head, files, unread, commits, gitleaks,
     findings, counts, notes}."""
     cfg = cfg or config.load()
@@ -514,6 +586,11 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         rev_range = ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
         hist, commits = scan_history(repo, rev_range, r)
         found += hist
+        pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) else ([], "")
+        found += [f for p in pr for f in scan_lines(p.path, p.rows, r)]
+        copies, compared = copied((passages(repo, rev_range) if commits else []) + pr, r, cfg, slug, repo, name)
+        found += copies
+        notes += [n for n in (unseen, compared) if n]
         # no commit to read: gitleaks counts as run when it is there (the stamp's key says what the push will find)
         leaks = gitleaks_history(repo, rev_range) if commits else ([] if gitleaks_exe() else None)
         found += leaks or []
@@ -564,6 +641,9 @@ def render(data: dict, stamped_at: Path | None = None) -> list[str]:
     if data["findings"]:
         lines.append(f"refused: {len(data['findings'])} finding(s); take them out (or except a file in public.allow, "
                      f"a line with {ALLOW_MARK}), nothing is stamped")
+        if data["counts"].get("copied"):
+            lines.append("  a copied finding is a passage of a private repo: write it again with invented names and "
+                         "words (public.public_names names a repo that is public)")
         if data["counts"].get("text"):
             lines.append("  a text finding is a sentence of the rules or notes: rewrite it in the engine's own words")
     elif data.get("gitleaks_failed"):
@@ -725,12 +805,15 @@ def private_text(data: dict, cfg: config.Config) -> None:
 
 
 def main(repo: Path, *, history: bool = False, remote: str = "", engine: bool = False, as_json: bool = False,
-         text: bool = False) -> int:
+         text: bool = False, pr_body: str | None = None) -> int:
+    if pr_body is not None and (engine or not history):
+        print("brain check --public: --pr-body goes with --history (the PR of the commits to push)")
+        return 2
     if text and engine:
         print("brain check --public: --private-text reads a public repo's own files, not the engine side (--engine)")
         return 2
     try:
-        data = check(repo, history=history, remote=remote, engine=engine)
+        data = check(repo, history=history, remote=remote, engine=engine, pr_body=pr_body)
     except PublicError as exc:
         print(f"brain check --public: {exc}")
         return 2

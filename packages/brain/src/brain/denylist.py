@@ -5,7 +5,12 @@ registries are read as files.
 
 The sources (``public.derive`` picks them, a list of these names; absent, all of them; ``[]``, none):
 
-- ``hosts``: the machines of config.json ``hosts``, by name, and their ``aliases``;
+- ``hosts``: the machines of config.json ``hosts``, by name, and their ``aliases``; and every machine another
+  registry names before it is declared there (wi-brain-public-check-host-and-private-text): config.json
+  ``coordination.stream.keys`` and a probe's ``machines``, members.yaml's keys' ``machine``, permissions.yaml's
+  ``machines`` and a rule's ``machine``, a schedule's ``machines`` in projects.yaml, the memory sync's branches
+  (``memory/<machine>/<date>``, as fetched), and this machine ($BRAIN_MACHINE, else its host name). A name that says
+  no machine in particular (:data:`GENERIC_HOSTS`: ``localhost``, ``desktop``...) is none;
 - ``people``: config.json ``identity.owner`` and ``identity.display_name``, and members.yaml's people (``name``,
   ``person_id``);
 - ``projects``: the projects registry's names (read-only ones and tombstones too), their aliases and labels
@@ -35,6 +40,8 @@ are one term, so a hyphenated project name also refuses its Python module's name
 
 from __future__ import annotations
 
+import re
+import subprocess
 from pathlib import Path
 
 from . import config, projectids
@@ -44,6 +51,9 @@ CATEGORY = {"hosts": "hosts", "people": "people", "projects": "repos", "specs": 
 MIN_LEN = 3
 MIN_ID = 4
 SPECS = "docs/specs"
+GENERIC_HOSTS = frozenset(("localhost", "machine", "desktop", "laptop", "workstation", "server", "runner", "ubuntu",
+                           "debian", "fedora", "windows", "linux", "macbook", "raspberrypi", "docker", "container"))
+MEMORY_BRANCH = re.compile(r"refs/(?:heads|remotes/[^/]+)/memory/([^/]+)/\d{4}-\d{2}-\d{2}")
 
 
 def _public(cfg: config.Config) -> dict:
@@ -82,16 +92,16 @@ def publishing(cfg: config.Config, names: list[str]) -> config.Config:
     return config.Config(cfg.file, cfg.root, data, cfg.error)
 
 
-def _key(t: str) -> str:
+def key(t: str) -> str:
     """A name with its separators dropped, lowercased: one key for every spelling."""
     return "".join(t.replace("_", "-").replace(" ", "-").split("-")).lower()
 
 
-def _never(cfg: config.Config) -> set[str]:
-    out = {_key(k) for k in public_names(cfg)} | {_key(n) for n in ENGINE_NAMES}
+def never_derived(cfg: config.Config) -> set[str]:
+    out = {key(k) for k in public_names(cfg)} | {key(n) for n in ENGINE_NAMES}
     for r in _public(cfg).get("repos") or []:
         if isinstance(r, str):
-            out.update(_key(p) for p in r.split("/") if p)
+            out.update(key(p) for p in r.split("/") if p)
     return out
 
 
@@ -111,7 +121,78 @@ def _hosts(cfg: config.Config) -> list[str]:
         out.append(str(name))
         aliases = facts.get("aliases") if isinstance(facts, dict) else None
         out += [a for a in aliases or [] if isinstance(a, str)] if isinstance(aliases, list) else []
+    return [h for h in dict.fromkeys(out + _hosts_named(cfg)) if h.strip().lower() not in GENERIC_HOSTS]
+
+
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _machines_of(value) -> list[str]:
+    """A ``machines:`` value's names: a list, or one name."""
+    return [m for m in (value if isinstance(value, list) else [value]) if isinstance(m, str) and m]
+
+
+def _hosts_named(cfg: config.Config) -> list[str]:
+    """The machines the owner's other registries name, and this one: a host is private before config.json ``hosts``
+    declares it."""
+    home = cfg.file.parent if cfg.file else cfg.root
+    out = [str(m) for m in _dict(_dict(_dict(cfg.data.get("coordination")).get("stream")).get("keys"))]
+    for probe in _dict(cfg.data.get("probes")).values():
+        out += _machines_of(_dict(probe).get("machines"))
+    out += _member_machines(_yaml(home / "members.yaml") if (home / "members.yaml").is_file() else None)
+    perms = _dict(_yaml(home / "permissions.yaml") if (home / "permissions.yaml").is_file() else None)
+    out += [str(m) for m in _dict(perms.get("machines"))]
+    rules = perms.get("rules")
+    out += [m for r in (rules if isinstance(rules, list) else []) for m in _machines_of(_dict(r).get("machine"))]
+    return out + _schedule_machines(cfg) + _memory_machines(cfg.root) + _this_machine()
+
+
+def _member_machines(data) -> list[str]:
+    """The ``machine`` of each key of members.yaml, whatever the kind of key (signing, encryption)."""
+    out: list[str] = []
+    people = _dict(data).get("people")
+    for person in people if isinstance(people, list) else []:
+        for held in _dict(_dict(person).get("keys")).values():
+            out += [m for k in (held if isinstance(held, list) else []) for m in _machines_of(_dict(k).get("machine"))]
     return out
+
+
+def _schedule_machines(cfg: config.Config) -> list[str]:
+    """The ``machines`` of the scheduled commands of the projects registry ([] when it cannot be read here: the
+    projects' own source says so)."""
+    from . import projects
+    try:
+        entries = projects.raw(cfg.root)
+    except Exception:   # noqa: BLE001 - _projects raises for it
+        return []
+    out: list[str] = []
+    for entry in _dict(entries).values():
+        for conf in _dict(_dict(entry).get("schedules")).values():
+            out += _machines_of(_dict(conf).get("machines"))
+    return out
+
+
+_MEMORY: dict[str, list[str]] = {}   # root -> its memory branches' machines, for this process
+
+
+def _memory_machines(root: Path) -> list[str]:
+    """The machines that pushed memory notes to the brain's repo, by its branches as this clone knows them."""
+    where = str(root)
+    if where not in _MEMORY:
+        try:
+            refs = subprocess.run(["git", "-C", where, "for-each-ref", "--format=%(refname)", "refs/heads/memory",
+                                   "refs/remotes"], capture_output=True, text=True, timeout=10, encoding="utf-8",
+                                  errors="replace", stdin=subprocess.DEVNULL).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        _MEMORY[where] = list(dict.fromkeys(m.group(1) for ln in refs.splitlines() if (m := MEMORY_BRANCH.match(ln))))
+    return _MEMORY[where]
+
+
+def _this_machine() -> list[str]:
+    from . import machine
+    return [machine.name()]
 
 
 def _people(cfg: config.Config) -> list[str]:
@@ -227,7 +308,7 @@ READERS = {"hosts": _hosts, "people": _people, "projects": _projects, "specs": _
 def declared(cfg: config.Config, picked: tuple[str, ...] = SOURCES) -> list[tuple[str, str]]:
     """(source, name) of every private name the registries of ``picked`` declare, once each per source; the names
     never derived are left out. DeriveError when one of them cannot be read."""
-    never = _never(cfg)
+    never = never_derived(cfg)
     out: list[tuple[str, str]] = []
     for src in SOURCES:
         if src not in picked:
@@ -235,7 +316,7 @@ def declared(cfg: config.Config, picked: tuple[str, ...] = SOURCES) -> list[tupl
         seen: set[str] = set()
         for t in READERS[src](cfg):
             t = t.strip()
-            if len(t) < MIN_LEN or _key(t) in never or t.lower() in seen:
+            if len(t) < MIN_LEN or key(t) in never or t.lower() in seen:
                 continue
             seen.add(t.lower())
             out.append((src, t))

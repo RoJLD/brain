@@ -6,7 +6,7 @@ import json
 
 import pytest
 import yaml
-from brain import cli, links, premiseeval
+from brain import cli, links, premiseeval, projects
 from conftest import run_git
 from test_views_fixpoint import _brain
 
@@ -128,3 +128,18 @@ def test_a_refused_render_fails_the_sync_after_the_views_that_do_not_need_it(own
     (owner / GUIDE).write_text(GUIDE_TEXT + "\n## More\n\nText.\n", encoding="utf-8")
     assert cli.main(["sync", "--offline"]) == 1
     assert "::more" in (owner / "notes" / "graph" / "nodes" / "_generated_links.yaml").read_text(encoding="utf-8")
+
+
+def test_another_repo_pulled_between_the_sync_and_its_check_is_read_once(make_repo):
+    """The merger pulls the engine's clone right after a merge: the check that ends a run judges the links that run
+    wrote, at the commit it wrote them from; the next run reads the new tip."""
+    other = make_repo("engine", {"README.md": "# Engine\n"})
+
+    def files() -> list[str]:
+        (_, tree, _), = links.other_trees([projects.Repo("engine", other)], "lab", {"engine"})[0]
+        return sorted(tree.files)
+    with links.held():
+        assert files() == ["README.md"]
+        make_repo.commit(other, {"docs/new.md": "# New\n"})
+        assert files() == ["README.md"]
+    assert files() == ["README.md", "docs/new.md"]

@@ -46,7 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import config, mergecheck, paths, public, resume, review
+from . import config, mergecheck, paths, privatecopy, public, resume, review
 from .inventory import AuditError, git
 
 FOLDER = "merge-ready"
@@ -417,7 +417,7 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
           "touched")
 
 
-def _public(g: Gate, data: dict, cfg: config.Config) -> None:
+def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> None:
     pub = public.is_public(g.slug, cfg)
     if pub:
         why = public.stamp_refusal(g.slug, g.head, cfg)
@@ -429,6 +429,13 @@ def _public(g: Gate, data: dict, cfg: config.Config) -> None:
     found = public.scan_lines("PR title and body", enumerate(text), rules)   # line 0: the title
     if not pub:   # a private repo's PR may name its owner, projects and hosts: a secret alone blocks
         found = [f for f in found if f.check == "secret"]
+    else:   # nor a passage of a private repo of this machine (brain.privatecopy), as the check before the push
+        try:
+            found += public.copied([privatecopy.Passage("PR title and body", tuple(enumerate(text)))], rules, cfg,
+                                   g.slug, repo, remote)[0]
+        except public.PublicError as exc:
+            g.add("body", False, str(exc))
+            return
     if rules.errors and pub:
         g.add("body", False, "the public rules do not load: " + "; ".join(rules.errors[:3]))
     else:
@@ -474,7 +481,7 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
         g.add("ci", *ci(rollup))
     _review(g, repo, git(repo, "rev-parse", "--verify", f"{remote}/{g.base}^{{commit}}", allow=(0, 128)).strip(),
             review_exempt(slug, cfg, _names(repo, mb, g.head)))
-    _public(g, data, cfg)
+    _public(g, data, cfg, repo, remote)
     _pins(g, repo, data, remote)
     g.waited = await_ci(g, view, repo, wait)
     if g.waited and ci_ok(g):   # every other check is as old as the wait: the whole gate again, now, no wait

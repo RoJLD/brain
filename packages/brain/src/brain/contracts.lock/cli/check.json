@@ -6,6 +6,7 @@
   "--history",
   "--hygiene",
   "--json",
+  "--pr-body",
   "--private-text",
   "--project",
   "--public",

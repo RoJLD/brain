@@ -30,6 +30,7 @@ def brain(tmp_path, monkeypatch):
         encoding="utf-8")
     monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
     monkeypatch.setenv("BRAIN_CONFIG", str(root / config.FILE))
+    monkeypatch.setattr(denylist, "_this_machine", lambda: [])   # the other registries: tests/test_privatecopy.py
 
     def write(**public):
         data = {"v": 1, "identity": {"owner": "Ada", "display_name": "Ada L."},

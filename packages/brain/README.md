@@ -2870,6 +2870,16 @@ through (wi-brain-private-text-prepush): the lines the push's commits add that t
 machine's rules and notes, each passage named by file, line and source (never its text) in the session's context, so
 it is reworded in its PR rather than before the tag; nothing is refused, and a scan that fails lets the push go.
 
+**The text of a private repo, and every machine's name** (`wi-brain-public-check-host-and-private-text`,
+brain.privatecopy). `brain check --public --history` also compares what the commits to push add, their messages and the
+title and body of the branch's open PR (read by gh; `--pr-body FILE` reads them before the PR is opened) with the
+private repos of the registry that are on this machine, and refuses, as a `copied` finding, 8 words or more of one of
+their commit subjects and 12 or more of one of their documents (docs/guards.md, « Text copied from a private repo »).
+The finding names the place and the repo, never the text. `brain merge-ready` reads a PR's text the same way. The
+derived `hosts` also hold each machine another registry names before `config.json` `hosts` declares it: the message
+keys' (`coordination.stream.keys`), a probe's, a schedule's, `members.yaml`'s keys', `permissions.yaml`'s, the memory
+sync's branches', and this machine's own name.
+
 **One privacy scrub** (`wi-brain-privacy-scrub`, brain.scrub) for what leaves the machine, beside the secret scan's
 line drop: a line of `ledger/errors.log` (a crash report included), a notification's title, text and link, and what
 the outbox keeps to send later (its free text: body, title, link, message, reason; never what routes it, a project, a

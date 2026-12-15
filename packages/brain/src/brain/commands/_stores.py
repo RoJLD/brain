@@ -982,7 +982,14 @@ def _each_store(args, root: Path, *, sync: bool, check: bool, written_on_main: b
                 scope: list[projects.Project] | None = None) -> int:
     """sync and/or check each store of each project in scope (refresh, sync --all, check --all, and sync or check at a
     root several projects share); a main checkout on main or master is not written unless --on-main (or
-    ``written_on_main``: a plain sync writes there, as for one project); --all with check ends with check_registry."""
+    ``written_on_main``: a plain sync writes there, as for one project); --all with check ends with check_registry.
+    The project's other repos are read at one commit for the whole run (brain.links.held)."""
+    with links.held():
+        return _each_store_held(args, root, sync=sync, check=check, written_on_main=written_on_main, scope=scope)
+
+
+def _each_store_held(args, root: Path, *, sync: bool, check: bool, written_on_main: bool,
+                     scope: list[projects.Project] | None) -> int:
     failed = []
     scope = scope if scope is not None else _scope(args, root, root_shared=True)
     say_absent(root)

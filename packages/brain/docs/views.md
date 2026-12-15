@@ -125,7 +125,8 @@ docs set, the specs, the store's other nodes and edges, compared by digest), it 
 while it moves, the views derived from it (`FEATURES.md`, the module, plan and rings maps, `docs/reference/`, the README, the
 docs view): three passes at most, their count said (« derived views: a fixed point in N pass(es) »; after the third,
 a warning names the files still moving, and the check names them stale). A pass that changed nothing it reads derives
-the links graph once. A second run changes nothing. Its check holds the
+the links graph once. The project's other repos are read at one commit for the whole run: a clone pulled between the
+sync and its check moves the next run's links, never this one's verdict. A second run changes nothing. Its check holds the
 views to the default branch's rules even on its `chore/views-<date>` branch: a view its sync left stale is an error
 there, as it would be on the default branch once the commit is merged. It says so when HEAD is not the default
 branch's tip (the views written are then that branch's), and `--commit` commits nothing when HEAD lacks that tip
