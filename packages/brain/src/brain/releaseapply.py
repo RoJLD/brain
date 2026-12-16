@@ -9,7 +9,8 @@ and saying which:
    pin branch's worktree: the installer reads the brain's main checkout); then the brain's own installer
    (config.json ``engine.installer``, from the brain's root) run without arguments: its plan, shown as it prints it
    (a plan that fails stops here, before the y);
-2. **install**: the installer with ``-Apply``, in the owner's terminal (its output and prompts there);
+2. **install**: the installer with ``-Apply``, in the owner's terminal (its output and prompts there), told by
+   ``$BRAIN_RELEASE_APPLY`` to leave its own last step, the verify, to step 5;
 3. **version**: ``brain --version`` of the engine now installed, the one the hooks run (``<BRAIN_HOME>/venv``'s
    interpreter, ``-I -m brain``; else the ``brain`` on the PATH), against ``engine.pin``;
 4. **clone**: the owner's engine clone fast-forwarded (brain.engineclone: on its remote's default branch, clean and
@@ -31,6 +32,7 @@ plan, and by the owner guard.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -39,6 +41,7 @@ from pathlib import Path
 from typing import Callable
 
 STEPS = ("install", "version", "clone", "verify", "sessions")
+APPLY_ENV = "BRAIN_RELEASE_APPLY"   # set for the installer alone: its verify (Update-Proof) is this command's step
 PLAN_TIMEOUT_S = 300
 VERSION_TIMEOUT_S = 60
 NOTICE_STATES = ("running", "asking", "idle", "stale")   # a session whose process may still run the old engine
@@ -147,7 +150,7 @@ def show_plan(p: ApplyPlan, runner: Runner, out) -> tuple[bool, str]:
 def _install(p: ApplyPlan, ctx: dict) -> tuple[str, str]:
     argv = installer_argv(p.installer, ["-Apply"])
     try:   # the owner's terminal: the installer's own output and prompts (no capture)
-        r = ctx["runner"](argv, cwd=str(p.root))
+        r = ctx["runner"](argv, cwd=str(p.root), env={**os.environ, APPLY_ENV: "1"})
     except (OSError, subprocess.SubprocessError) as exc:
         return "failed", f"{p.installer.name} -Apply could not run ({exc.__class__.__name__})"
     if r.returncode != 0:

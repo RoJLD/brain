@@ -29,13 +29,16 @@ USAGE = """\
                  machines »)
   brain release status [X.Y.Z] [--planning ROOT] [--store DIR] [--offline] [--json]   where a release stands, at
                  zero token: its wave closed, the version PR merged, the tag cut and signed, the pin PR merged, the
-                 engine installed and verified on this machine, each done, pending or unknown; then the next step and
-                 whose it is (the version: the lowest live wave above the pin, else the pin's); --offline reads no
-                 network (docs/release.md, « Where a release stands »)
+                 engine installed and verified on this machine, each done, pending or unknown; this machine's proof
+                 (its last verify: fresh, partial, failed, or stale once the engine or the pin moved); then the next
+                 step and whose it is (the version: the lowest live wave above the pin, else the pin's); --offline
+                 reads no network (docs/release.md, « Where a release stands »)
   brain release verify [--planning ROOT] [--no-tests] [--json]   the after-install checks in one call: the engine
                  against the pin, brain probes, brain classes --check, the brain's tests (python -m pytest tests);
                  each one's output in $BRAIN_HOME/release/<check>.log, one line each; recorded for brain release
-                 status; exit 1 when one fails
+                 status; partial when the tests are left out (--no-tests, or no pytest here); --json prints
+                 its lifecycle.report/v1 (docs/lifecycle.md), the progress on stderr; exit 0 passed, 1 when one
+                 fails, 2 without a planning brain
   brain release tag vX.Y.Z [--repo DIR] [--planning ROOT] [--branch NAME] [--remote NAME] [--yes] [--json]   the
                  signed release tag in one owner gesture: its plan, one y, then in order git switch main (--branch:
                  release/X.Y), git pull --ff-only, the tag not on the remote yet, HEAD the version PR's merge commit
@@ -92,8 +95,8 @@ def register(sub, ctx) -> None:
                                        "(brain.releasestatus)")
     ve.add_argument("--planning", help="the planning brain (default: --root, else the brain checkout holding this "
                                        "folder, else the personal brain)")
-    ve.add_argument("--no-tests", dest="tests", action="store_false", help="skip the brain's own tests")
-    ve.add_argument("--json", action="store_true", help="the record as JSON")
+    ve.add_argument("--no-tests", dest="tests", action="store_false", help="skip the brain's own tests (the verify is then partial)")
+    ve.add_argument("--json", action="store_true", help="the run as a lifecycle.report/v1 document (docs/lifecycle.md)")
     tg = rel.add_parser("tag", help="the signed release tag in one owner gesture: switch, pull, the version PR's "
                                     "merge, the public checks, git tag -s, verify, push (brain.releasetag)")
     tg.add_argument("tag", help="the release tag, vX.Y.Z")

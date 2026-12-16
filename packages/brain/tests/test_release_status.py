@@ -3,13 +3,14 @@ verify) and the next step with its owner; brain release verify, the after-instal
 recorded (docs/release.md, « Where a release stands »)."""
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from brain import classes, cli, releasestatus as rs, tagsig, update
+from brain import __version__, classes, cli, lifecycle, releasestatus as rs, tagsig, update
 
 NODES = """\
 - {id: wave-s1, type: Milestone, status: reached, title: "one", props: {kind: wave, release: 0.1.0, seq: 1}}
@@ -214,7 +215,7 @@ def test_the_cli_runs_status_and_verify(tmp_path, net, monkeypatch, capsys):
     assert cli.main(["release", "status", "0.2.0", "--planning", str(root), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["version"] == "0.2.0"
     monkeypatch.setattr(rs, "verify", lambda root, tests=True, say=print: {
-        "ok": tests, "version": "0.2.0", "pin": "v0.2.0", "checks": []})
+        "ok": tests, "partial": False, "version": "0.2.0", "pin": "v0.2.0", "checks": [], "skipped": []})
     assert cli.main(["release", "verify", "--planning", str(root)]) == 0
     assert cli.main(["release", "verify", "--planning", str(root), "--no-tests"]) == 1
     assert "verify   FAILED" in capsys.readouterr().out
@@ -293,3 +294,189 @@ def test_the_tag_s_next_move_is_brain_release_tag(tmp_path, net):
     step, cut = rs.tag_step(_brain(tmp_path), "0.2.0", "owner/engine", False, "Ada", Fake())
     assert (step.state, cut, step.owner) == ("pending", False, "Ada")
     assert step.next == "once the version PR is merged: brain release tag v0.2.0 in the engine checkout, your terminal"
+
+
+# --- the proof: does the last verify still speak of what runs here (wi-brain-release-verify-freshness) ---
+
+# verified.json as brain 0.9.0 wrote it on a real machine, its paths aside: no started, partial nor skipped
+OLD_RECORD = {"at": "2026-12-08T00:17:13Z", "checks": [
+    {"log": "release/version.log", "name": "version", "ok": True, "rc": 0, "why": ""},
+    {"log": "release/tests.log", "name": "tests", "ok": True, "rc": 0, "why": ""}],
+    "machine": "workshop", "ok": True, "pin": "v0.9.0", "v": 1, "version": "0.9.0"}
+
+
+def _verify(root, capsys, *flags):
+    code = cli.main(["release", "verify", "--planning", str(root), *flags])
+    got = capsys.readouterr()
+    return code, got.out, got.err
+
+
+def test_a_verify_of_an_older_engine_is_stale_and_status_says_so(tmp_path, net):
+    root = _brain(tmp_path, pin="v0.11.0")
+    net["tags"].append("v0.11.0")
+    rep = rs.status(root, "0.11.0", runner=Fake(main_pin="v0.11.0"), installed="0.11.0", rec=OLD_RECORD)
+    why = "the last verify (2026-12-08T00:17:13Z) checked brain 0.9.0, this machine runs 0.11.0"
+    assert rep["proof"] == {"state": "stale", "detail": why, "version": "0.9.0", "pin": "v0.9.0",
+                            "at": "2026-12-08T00:17:13Z"}
+    assert _steps(rep)["verified"] == ("pending", f"not verified on this machine (stale: {why})")
+    assert f"proof    stale: {why}" in rs.lines(rep)
+
+
+def test_a_proof_is_stale_once_the_pin_moved_though_the_engine_did_not(tmp_path):
+    rec = {**OLD_RECORD, "version": "0.9.0"}
+    assert rs.proof(rec, "0.9.0", "v0.9.0")["state"] == "fresh"
+    moved = rs.proof(rec, "0.9.0", "v0.10.0")
+    assert moved["state"] == "stale" and moved["detail"].endswith("against the pin v0.9.0, it is v0.10.0 now")
+    assert rs.proof({**rec, "pin": None}, "0.9.0", "v0.9.0")["detail"].endswith("the pin none, it is v0.9.0 now")
+
+
+def test_a_proof_s_other_states(tmp_path):
+    failed = {**OLD_RECORD, "ok": False, "checks": [{"name": "probes", "ok": False}, {"name": "tests", "ok": True}]}
+    left = {**OLD_RECORD, "partial": True, "skipped": [{"name": "tests", "why": "--no-tests"}]}
+    root = tmp_path / "planning"
+    assert rs.proof({}, "0.9.0", "v0.9.0")["state"] == "none"
+    assert rs.proof({**OLD_RECORD, "root": str(tmp_path / "other")}, "0.9.0", "v0.9.0", root)["state"] == "none"
+    assert rs.proof(failed, "0.9.0", "v0.9.0")["detail"].endswith("checked brain 0.9.0: probes failed")
+    assert rs.proof(left, "0.9.0", "v0.9.0")["detail"].endswith("checked brain 0.9.0: tests not run: --no-tests")
+    for garbage in ({"version": "0.9.0", "ok": True, "checks": 3, "skipped": "x"}, {"version": "0.9.0", "checks": [1]}):
+        assert rs.proof(garbage, "0.9.0", "v0.9.0")["state"] in ("fresh", "failed")   # never a crash
+
+
+def test_a_release_all_done_still_names_a_stale_proof_as_the_next_step(tmp_path, net):
+    """An older release asked about: its steps are done, and this machine's proof is not the engine's that runs."""
+    root = _brain(tmp_path)
+    net["tags"].append("v0.2.0")
+    (root / "notes" / "graph" / "nodes" / "plan.yaml").write_text(NODES.replace("status: active", "status: reached"),
+                                                                 encoding="utf-8")
+    rec = {"version": "0.2.0", "pin": "v0.1.0", "ok": True, "at": "T", "checks": []}
+    rep = rs.status(root, "0.2.0", runner=Fake(main_pin="v0.2.0"), installed="0.3.0", rec=rec)
+    assert all(s["state"] == "done" for s in rep["steps"])
+    assert rep["next"]["next"] == "brain release verify" and rep["next"]["detail"].startswith("stale: ")
+
+
+def test_a_verify_without_its_tests_is_partial_and_says_why(tmp_path, capsys, monkeypatch):
+    root = _brain(tmp_path, pin=f"v{__version__}")
+    (root / "tests").mkdir()
+    said = []
+    ok = {"version": (0, f"brain {__version__}")}
+    rec = rs.verify(root, runner=_check_runner({**ok, "has-pytest": (1, "")}), say=said.append)
+    assert rec["ok"] is True and rec["partial"] is True and rec["skipped"] == [{"name": "tests", "why": rs.NO_PYTEST}]
+    assert rs.last_verify() == rec and rs.proof(rec, __version__, f"v{__version__}", root)["state"] == "partial"
+    step = rs.verify_step(__version__, rec, root)
+    assert step.state == "done" and step.detail.endswith(f"partial: tests not run: {rs.NO_PYTEST}")
+    rec = rs.verify(root, tests=False, runner=_check_runner(ok))
+    assert rec["partial"] is True and rec["skipped"] == [{"name": "tests", "why": "--no-tests"}]
+    rec = rs.verify(root, tests=False, runner=_check_runner({**ok, "probes": (1, "")}))
+    assert rec["ok"] is False and rec["partial"] is False   # a failure is a failure, not a part
+    assert rs.verify(root, runner=_check_runner(ok))["partial"] is False
+    (root / "tests").rmdir()   # nothing left out: this brain has no tests
+    assert rs.verify(root, tests=False, runner=_check_runner(ok))["skipped"] == []
+    (root / "tests").mkdir()
+    monkeypatch.setattr(rs, "verify", lambda root, tests=True, say=print, _v=rs.verify: _v(
+        root, tests=tests, say=say, runner=_check_runner(ok)))
+    code, out, _ = _verify(root, capsys, "--no-tests")
+    assert code == 0 and f"verify   passed, partial (tests not run: --no-tests): brain {__version__}" in out
+
+
+# --- brain release verify --json, the engine's lifecycle report (wi-brain-lifecycle-report-format) ---
+
+def test_verify_json_is_a_lifecycle_report_alone_on_stdout(tmp_path, capsys, monkeypatch):
+    root = _brain(tmp_path, pin=f"v{__version__}")
+    (root / "tests").mkdir()
+    real, answers = rs.verify, {"version": (0, f"brain {__version__}"), "has-pytest": (1, "")}
+    monkeypatch.setattr(rs, "verify", lambda root, tests=True, say=print: real(
+        root, tests=tests, say=say, runner=_check_runner(answers)))
+    code, out, err = _verify(root, capsys, "--json")
+    rep = lifecycle.read(json.loads(out))   # the whole of stdout
+    assert code == 0 and "version  OK" in err
+    assert (rep["brick"], rep["verb"], rep["mode"], rep["ok"], rep["partial"]) == ("brain", "verify", None, True, True)
+    assert rep["from"] == rep["to"] == rep["desired"] == __version__   # the pin without its tag's « v »
+    assert [(s["name"], s["ok"]) for s in rep["steps"]] == [("version", True), ("probes", True), ("classes", True),
+                                                            ("tests", None)]
+    assert rep["steps"][3]["why"] == rs.NO_PYTEST and rep["started"] <= rep["finished"]
+    assert rs.last_verify()["v"] == rs.V and "checks" in rs.last_verify()   # the record keeps its own shape
+    answers["classes"] = (1, "a store without a class")
+    code, out, _ = _verify(root, capsys, "--json")
+    rep = lifecycle.read(json.loads(out))
+    assert code == 1 and (rep["ok"], rep["partial"]) == (False, False)
+    assert [s["why"] for s in rep["steps"] if s["ok"] is False] == ["exit 1"]
+
+
+def test_verify_json_without_a_planning_brain_is_a_refusal(tmp_path, capsys, monkeypatch):
+    from brain import release
+    monkeypatch.setattr(release, "planning_root", lambda args: None)
+    assert cli.main(["release", "verify", "--json"]) == 2
+    got = capsys.readouterr()
+    rep = lifecycle.read(json.loads(got.out))
+    assert rep["refused"] == rs.NO_ROOT and rep["ok"] is False and rep["steps"] == []
+    assert rs.NO_ROOT in got.err
+    assert cli.main(["release", "verify"]) == 2 and capsys.readouterr().out == ""
+
+
+def test_a_brain_without_a_pin_has_no_desired_version(tmp_path):
+    rec = {**OLD_RECORD, "pin": None, "started": OLD_RECORD["at"], "partial": False, "skipped": []}
+    assert rs.report_of(rec)["desired"] is None
+
+
+# --- the installer's last step ---
+
+INSTALLER = Path(__file__).resolve().parents[1] / "installer" / "install.ps1"
+PWSH = shutil.which("pwsh") or shutil.which("powershell.exe")
+
+
+def _proof_step(tmp_path, *, python: str, head: str = "$Apply = $true\n", env=None):
+    """The installer's proof step run alone, then its exit code as a caller sees it."""
+    import os
+    text = INSTALLER.read_text(encoding="utf-8-sig")
+    block = text[text.index("# --- the proof step"):text.index("# --- end of the proof step")]
+    script = tmp_path / "proof.ps1"
+    script.write_text(f"$ErrorActionPreference = 'Stop'\n$repo = '{tmp_path}'\n$venv_python = '{python}'\n{head}"
+                      f"{block}\nUpdate-Proof\nexit $LASTEXITCODE\n", encoding="utf-8-sig")
+    child = {k: v for k, v in os.environ.items() if k != "BRAIN_RELEASE_APPLY"}
+    res = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                         env={**child, **(env or {})})
+    assert res.returncode == 0, res.stdout + res.stderr   # never an install failure
+    return res.stdout
+
+
+@pytest.mark.skipif(not PWSH, reason="PowerShell")
+def test_the_installer_s_proof_step_before_the_install_in_a_plan_and_under_release_apply(tmp_path):
+    assert "once the command is installed (-Apply)" in _proof_step(tmp_path, python=str(tmp_path / "absent"))
+    out = _proof_step(tmp_path, python=sys.executable, head="$Apply = $false\n")
+    assert out.startswith("proof    brain release verify with -Apply") and "-NoTests leaves them out" in out
+    out = _proof_step(tmp_path, python=sys.executable, env={"BRAIN_RELEASE_APPLY": "1"})
+    assert out.startswith("proof    left to brain release apply") and len(out.splitlines()) == 1
+
+
+@pytest.mark.skipif(not PWSH, reason="PowerShell")
+@pytest.mark.parametrize("code, said, shown, flags", [
+    (0, "verify   passed: brain 0.2.0", "", ""),
+    (0, "verify   passed, partial (tests not run: --no-tests): brain 0.2.0", "", "$NoTests = $true\n"),
+    (1, "verify   FAILED: brain 0.2.0", "proof    not passed (exit 1): the install stays", ""),
+    (2, "brain release: error: argument release_cmd: invalid choice: 'verify' (choose from 'prepare', 'pin')",
+     "has no release verify yet (an older engine)", ""),
+])
+def test_the_installer_s_proof_step_shows_the_verify_and_never_fails_on_it(tmp_path, code, said, shown, flags):
+    calls = tmp_path / "calls.txt"
+    if sys.platform == "win32":
+        fake = tmp_path / "python.cmd"
+        fake.write_text(f"@echo off\r\necho %*>\"{calls}\"\r\necho {said} 1>&2\r\nexit /b {code}\r\n", encoding="ascii")
+    else:
+        fake = tmp_path / "python"
+        fake.write_text(f"#!/bin/sh\necho \"$@\" > '{calls}'\necho \"{said}\" >&2\nexit {code}\n", encoding="utf-8")
+        fake.chmod(0o755)
+    out = _proof_step(tmp_path, python=str(fake), head="$Apply = $true\n" + flags)
+    assert said.split(" (")[0] in out and shown in out, out
+    assert ("not passed" in out) == (code == 1)
+    argv = calls.read_text(encoding="utf-8").split()
+    assert argv[:7] == ["-I", "-u", "-m", "brain", "release", "verify", "--planning"]
+    assert ("--no-tests" in argv) == bool(flags)
+
+
+def test_the_installer_ends_with_the_proof():
+    text = INSTALLER.read_text(encoding="utf-8-sig")
+    call = "if ($repo -and -not $SkipCommand) { Update-Proof }"
+    assert text.count("{ Update-Proof }") == 1
+    for before in ("{ Update-Stamps }", "{ Update-Permissions }", "{ Set-ClaudeTelemetry }"):
+        assert text.index(before) < text.index(call)
