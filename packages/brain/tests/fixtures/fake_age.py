@@ -34,7 +34,11 @@ def identity_from(text: str) -> str:
 
 def keygen(args: list[str]) -> int:
     if "-y" in args:
-        print(public(identity_from(sys.stdin.read())))
+        ident = identity_from(sys.stdin.read())
+        if "FAKE" not in ident:   # a letter off: the real one's checksum
+            print("age-keygen: error: failed to parse input: malformed secret key: invalid checksum", file=sys.stderr)
+            return 1
+        print(public(ident))
         return 0
     asked = [a for a in args if a.startswith("-pq")]
     if asked and version() < (1, 3):

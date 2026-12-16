@@ -243,7 +243,11 @@ def _papers(m: Move, read, say) -> dict[str, tuple[str, str]]:
         key = vault.ask_key(read, f"the NEW secret key of {n}, the AGE-SECRET-KEY-PQ-1... line, hidden, then Enter: ")
         if not key.startswith("AGE-SECRET-KEY-PQ-"):
             raise VaultError(f"that is a classic key (the old paper, or age-keygen without -pq): nothing of {n} changed")
-        pub = m.ad.derive(key)
+        try:
+            pub = m.ad.derive(key)
+        except VaultError:   # bech32 carries a checksum: one letter off and age reads no key
+            raise VaultError(f"{n}: age does not read that line as a key (a letter off, on the paper or as typed?): "
+                             f"nothing of {n} changed; check the paper and run {APPLY} again") from None
         if not post_quantum(pub) or not vault.AGE_KEY.match(pub):
             raise VaultError(f"{n}: age-keygen gave no post-quantum public key for what was typed: nothing changed")
         if pub in taken:

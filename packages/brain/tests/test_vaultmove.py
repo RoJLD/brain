@@ -361,7 +361,8 @@ def test_a_wrong_paper_key_changes_nothing_but_the_device_key(lab, brain_home):
     before, text = sealed_now(lab, brain_home), (lab.root / config.FILE).read_text(encoding="utf-8")
     device = None
     for typed, why in ((lab.old["recovery"][0], "that is a classic key"), (lab.paper[1], "that is the public key"),
-                       ("nonsense", "not an age secret key")):
+                       ("nonsense", "not an age secret key"),
+                       (lab.paper[0].replace("FAKE", "FAXE"), "does not read that line as a key \\(a letter off")):
         with pytest.raises(vault.VaultError, match=why):
             lab.run(typed=[typed])
         device = device or vault.device()["public"]

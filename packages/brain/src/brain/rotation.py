@@ -172,7 +172,8 @@ def mixes(cfg: config.Config) -> list[str]:
     """Each store whose recipients' age keys are of both classes, which age refuses in one file (``vault.mix``): the
     declared ones, and the two the apps' secrets go to without a declaration. A store that config.json seals with gpg
     is not concerned."""
-    stores = sealable(cfg) + [classes.Store("the apps' secrets", "sealed")]
+    apps = "the apps' secrets"   # the shared ones, then the machine's (brain.appsecrets.recipients)
+    stores = sealable(cfg) + [classes.Store(apps, "confidential"), classes.Store(apps, "sealed")]
     by: dict[str, list[str]] = {}
     for s in stores:
         try:
@@ -182,8 +183,8 @@ def mixes(cfg: config.Config) -> list[str]:
         if vault._block(cfg).get("adapter") == "gpg" and all(r.gpg for r in recs):
             continue
         why = vault.mix(recs)
-        if why:
-            by.setdefault(why, []).append(s.name)
+        if why and s.name not in by.setdefault(why, []):
+            by[why].append(s.name)
     return [f"{', '.join(names)}: {why}" for why, names in by.items()]
 
 
