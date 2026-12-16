@@ -49,6 +49,8 @@ GH_REPO = re.compile(r"\bGH_REPO[\"']?\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)")
 VARIABLE = re.compile(r"[$`%]")   # a variable or a substitution the guard did not resolve, in either shell
 # PowerShell's ( ... ) as an argument: the guards end the command there, so what follows it, a -R say, is not read
 PAREN_ARG = re.compile(r"\)(?:\.\w+|\(\))*\s+--?\w")
+PR_MERGE = re.compile(r"(?i)\bpr\s+merge\b")
+MERGE_TEXT = re.compile(r"(?i)\bpr\s+merge\b|\bapi\b(?=[^;\n]*/merge\b)")
 # a folder change the guards do not follow (a variable, a substitution, cd -, a wrapper's own folder option): the
 # checkout gh runs in is not known
 BLIND_CD = re.compile(r"(?i)(?<![\w.-])(?:(?:cd|chdir|pushd|sl|set-location|push-location)\s"
@@ -299,6 +301,27 @@ def merges(args: list[str], wide: bool = False) -> str:
         merger.MERGE_API.search(p) or (wide and BLIND_PATH.search(p)) for p in pos[1:]) else ""
 
 
+def _before(command: str) -> str:
+    """The call up to its last merge: what may have changed the folder that merge runs in."""
+    ends = [m.start() for m in MERGE_TEXT.finditer(command)]
+    return command[:ends[-1]] if ends else command
+
+
+def _hides_options(command: str) -> bool:
+    """Whether a PowerShell ``gh pr merge`` of the call has an argument in parentheses with an option after it, in that
+    same statement."""
+    for m in PR_MERGE.finditer(command):
+        depth = 0
+        for i in range(m.end(), len(command)):
+            c = command[i]
+            depth += (c == "(") - (c == ")")
+            if depth < 0 or (depth == 0 and c in ";|\n}"):
+                break
+            if c == ")" and depth == 0 and PAREN_ARG.match(command, i):
+                return True
+    return False
+
+
 def _named(text: str) -> str:
     """``owner/name`` of what ``-R`` or GH_REPO takes ([HOST/]OWNER/REPO, or a URL), '' when it cannot be read."""
     text = text.strip().strip("\"'")
@@ -317,7 +340,7 @@ def _repo(opts: dict, command: str, remotes: Callable[[], list[str]]) -> tuple[t
     named = [_named(x) for x in env]
     if not all(named):
         return (), f"the repo {env[named.index('')]!r} is not written out"
-    if BLIND_CD.search(command):
+    if BLIND_CD.search(_before(command)):
         return (), "the folder it runs in cannot be followed"
     here = remotes()
     if not here and not named:
@@ -339,7 +362,7 @@ def asked(what: str, args: list[str], command: str, remotes: Callable[[], list[s
         sel = pos[2] if len(pos) > 2 else ""
         url = PR_URL.search(sel)
         slugs, unread = ((url[1],), "") if url else _repo(opts, command, remotes)
-        if powershell and not url and "repo" not in opts and PAREN_ARG.search(command):
+        if powershell and not url and "repo" not in opts and _hides_options(command):
             slugs, unread = (), "an argument in parentheses hides what follows it"
         number = url[2] if url else sel.lstrip("#")
         head, auto = (opts.get("match-head-commit") or [""])[-1], _on(opts, "auto")

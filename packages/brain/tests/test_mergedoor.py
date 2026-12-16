@@ -313,6 +313,12 @@ def test_the_checkouts_remote_names_the_repo_when_the_command_does_not(github, m
      "an argument in parentheses"),
     ("gh pr merge 7 --match-head-commit (git rev-parse HEAD).Trim() --repo acme/engine", "an argument in parentheses"),
     ("gh pr merge ${n} -R acme/engine", "number cannot be read"),
+    ("gh api -X PUT repos/acme/engine/pulls/$($pr.number)/merge", "number cannot be read"),
+    ("foreach ($pr in $prs) { gh api -X PUT repos/acme/engine/pulls/$($pr.number)/merge -f merge_method=merge }",
+     "number cannot be read"),
+    ("gh pr merge 7 --match-head-commit (gh pr view 7 --json headRefOid | ConvertFrom-Json).headRefOid -R acme/engine",
+     "an argument in parentheses"),
+    ("$url = (gh pr create -R acme/engine -f); gh pr merge $url --merge", "number cannot be read"),
 ])
 def test_powershells_own_spellings_are_read(github, make_repo, command, why):
     lab = make_repo("lab", {"a": "a\n"})
@@ -320,6 +326,20 @@ def test_powershells_own_spellings_are_read(github, make_repo, command, why):
     assert why in (_judge(command, lab, True) or ""), command
     assert _judge("$r = gh pr merge 7 --merge", lab, True) is None
     assert _judge("$n = 3; gh pr merge 7 -R acme/lab -b (Get-Content x) --merge", lab, True) is None
+
+
+def test_what_else_the_call_holds_never_refuses_a_plain_merge(github, make_repo):
+    """A bracket or a folder change elsewhere in the call says nothing of the merge's own repo."""
+    _stamp()
+    engine = make_repo("engine", {"a": "a\n"})
+    run_git(engine, "remote", "add", "origin", "https://github.com/acme/engine.git")
+    for command in (f"gh pr merge 7 --merge {PIN}; if ((git status) -eq '') {{ 1 }}",
+                    f"$x = (Get-Content a) -join ','; gh pr merge 7 --merge {PIN}",
+                    f"gh pr merge 7 --merge {PIN} | ForEach-Object {{ (Get-Date) -f 'x' }}",
+                    f"gh pr merge 7 --merge {PIN}; Set-Location $env:TEMP"):
+        assert _judge(command, engine, True) is None, command
+    assert _judge(f'gh pr merge 7 --merge {PIN} && cd "$DIR" && ls', engine) is None
+    assert "cannot be followed" in _judge(f'cd "$DIR" && gh pr merge 7 --merge {PIN}; cd /', engine)
 
 
 def test_gh_repo_alone_names_the_repo_in_a_folder_without_one(github, tmp_path):

@@ -432,6 +432,10 @@ def segments(command: str, powershell: bool = False, links: dict[int, str] | Non
         elif not powershell and (m := PATH_SUBST.match(command, i)):
             word.append(m[0])
             started, i = True, m.end()
+        elif powershell and started and command.startswith("$(", i) and (j := _subst_end(command, i)) > 0:
+            segs.extend(segments(command[i + 2:j], True))   # glued to a word (pulls/$($n)/merge): the word goes on
+            word.append(command[i:j + 1])
+            i = j + 1
         elif not powershell and (j := _command_subst(command, i, word, segs)) > 0:   # unquoted too: eval $(curl ...)
             started, i = True, j
         elif c == "\n":
@@ -520,22 +524,27 @@ def _prog(word: str) -> str:
     return stem if ext in (".cmd", ".ps1", ".bat") and (stem in LAUNCHERS or stem in SHIMMED) else name
 
 
-def _kept_output(words: list[str], env: dict[str, str | None]) -> list[str]:
+# What PowerShell runs when a statement starts with it: a bare name or a path, & or . before one. A value (a variable, a
+# quoted string before an operator) runs nothing.
+PS_PROGRAM = re.compile(r"^(?:[A-Za-z_][\w.+-]*|(?:[A-Za-z]:|\.{1,2}|~)?[\\/][^$]*|[&.])$")
+PS_OPERATOR = re.compile(r"(?i)^(?:[-+*/%,]|\.\.|-(?:[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|"
+                         r"notcontains|in|notin|replace|split)|and|or|xor|not|is|isnot|as|join|band|bor|bxor))$")
+
+
+def _kept_output(words: list[str]) -> list[str]:
     """The command whose output PowerShell keeps or returns (``$out = git push``, ``$out=git push``, ``$a, $b = ...``,
-    ``return git push``), [] when ``words`` is none; the variable's value is then unknown."""
+    ``return git push``), [] when ``words`` is none: a value (``$same = $a -eq $b``, ``$n = 7``) runs nothing."""
+    rest: list[str] = []
     if words[0].lower() == "return":
-        return words[1:]
-    for k, w in enumerate(words):
-        if m := re.match(r"^((?:\[[\w.\[\]]+\])?\$[\w:.]+)?\+?=(.*)$", w, re.S):
-            rest = ([m[2]] if m[2] else []) + words[k + 1:]
-            if len(rest) < 2:   # $n = 7: a value
-                return []
-            for name in re.findall(r"\$(?:\w+:)?(\w+)", " ".join([*words[:k], m[1] or ""])):
-                env[name] = None
-            return rest
-        if not re.match(r"^(?:\[[\w.\[\]]+\])?\$[\w:.]+,?$", w):
-            return []
-    return []
+        rest = words[1:]
+    else:
+        for k, w in enumerate(words):
+            if m := re.match(r"^((?:\[[\w.\[\]]+\])?\$[\w:.]+)?\+?=(.*)$", w, re.S):
+                rest = ([m[2]] if m[2] else []) + words[k + 1:]
+                break
+            if not re.match(r"^(?:\[[\w.\[\]]+\])?\$[\w:.]+,?$", w):
+                break
+    return rest if len(rest) > 1 and PS_PROGRAM.match(rest[0]) and not PS_OPERATOR.match(rest[1]) else []
 
 
 def calls(command: str, cwd: str, powershell: bool = False) -> list[tuple[list[str], str]]:
@@ -563,7 +572,7 @@ def calls(command: str, cwd: str, powershell: bool = False) -> list[tuple[list[s
         words = [w for k, w in enumerate(words) if k not in marks and k - 1 not in marks]
         if not words:
             continue
-        kept = _kept_output(words, env) if powershell else []
+        kept = _kept_output(words) if powershell else []
         if kept:
             words, pairs = kept, None
         elif powershell and words[0].startswith("$") and len(words) <= 3:
@@ -574,8 +583,8 @@ def calls(command: str, cwd: str, powershell: bool = False) -> list[tuple[list[s
         else:
             pairs = None
         if pairs is not None:
-            for name, value in pairs:
-                env[name] = _expand(value, env)
+            for name, value in pairs:   # PowerShell's $x = ( ... ): what the brackets give is not known
+                env[name] = None if powershell and not value else _expand(value, env)
             continue
         words = [w if (x := _expand(w, env)) is None else x for w in words]
         while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
