@@ -284,7 +284,7 @@ tested on the base **as it is at that moment**. The guard `merges:ready` asks it
 one) and the night queue ask the same at their own merge. It reads the head's stamp, then asks GitHub once (10 s at
 most) for the PR's head, its base branch and that branch's commit. Anything it cannot read refuses: no stamp, an older
 engine's, GitHub silent, a repo, a number or a head given by a variable, a folder whose remotes cannot be read (one
-made by the same call, say). In a brain where some repo asks, a merge in any repo therefore names its own when the
+made by the same call, say), a PowerShell argument in parentheses before the `-R`. In a brain where some repo asks, a merge in any repo therefore names its own when the
 guard cannot tell it: `-R OWNER/NAME`.
 
 The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested`, the proofs of the merged tree:

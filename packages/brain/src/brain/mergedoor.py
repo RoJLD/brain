@@ -19,7 +19,8 @@ api`` with ``PUT`` on a pull's ``/merge`` and ``gh api graphql``'s merging mutat
 included, one merge per call (the guard judges a call before it runs, and a merge moves the base under the next);
 ``brain ship``'s one-by-one merges; the night queue's. The merge train proves its own merged trees, each compared
 with the one it proved (brain.mergetrain); the engine's own PRs of generated views and recorded answers (brain.views,
-brain.answers) do not ask. Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias, two calls at the same moment.
+brain.answers) do not ask. Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias, two calls at
+the same moment.
 
 :func:`merges` and :func:`asked` read one ``gh`` command into what it merges. The repo is the PR's URL's, else ``-R``'s,
 else any of ``GH_REPO``'s values and the checkout's remotes; one that cannot be read is refused while some repo asks for
@@ -46,14 +47,16 @@ SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 PR_URL = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 GH_REPO = re.compile(r"\bGH_REPO[\"']?\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)")
 VARIABLE = re.compile(r"[$`%]")   # a variable or a substitution the guard did not resolve, in either shell
+# PowerShell's ( ... ) as an argument: the guards end the command there, so what follows it, a -R say, is not read
+PAREN_ARG = re.compile(r"\)(?:\.\w+|\(\))*\s+--?\w")
 # a folder change the guards do not follow (a variable, a substitution, cd -, a wrapper's own folder option): the
 # checkout gh runs in is not known
 BLIND_CD = re.compile(r"(?i)(?<![\w.-])(?:(?:cd|chdir|pushd|sl|set-location|push-location)\s"
                       r"(?:[^;&|\n]*[$`%(]|\s*-(?:\s|[;&|]|$))"
-                      r"|env\s[^;&|\n]*(?:-C|--chdir)|sudo\s[^;&|\n]*(?:-D|--chdir)|start-process\s[^;&|\n]*-w)")
+                      r"|(?:env|sudo)\s(?:[^;&|\n]*\s)?(?:(?-i:-[CD])|--chdir)|start-process\s[^;&|\n]*\s-w)")
+# a path that may be a pull's /merge: a variable alone, or one for what follows /pulls/N/
 BLIND_PATH = re.compile(r"(?s)^[^/]*[$`%][^/]*$|/pulls/[^/]+/[^/]*[$`%][^/]*$")
-CUT_PATH = re.compile(r"(?:^|/)repos/([^/]+/[^/]+)/pulls/(\$)$")
-GRAPHQL = re.compile(r"(?i)mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest")
+GRAPHQL = re.compile(r"(?i)\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\s*\(")   # its call
 QUERY = ("query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr)"
          "{headRefOid baseRefName baseRef{target{oid ... on Commit{tree{oid}}}}}}}")
 
@@ -277,16 +280,10 @@ def _on(opts: dict[str, list[str]], *names: str) -> bool:
     return any(opts[n][-1].lower() not in ("false", "0", "f") for n in names if opts.get(n))
 
 
-def _cut(args: list[str]) -> bool:
-    """Whether the words stop at an unquoted ``${``, where brain.guards.segments ends a bash command: the words after it
-    are not among them."""
-    return bool(args) and args[-1].endswith("$")
-
-
-def merges(args: list[str], command: str = "") -> str:
+def merges(args: list[str], wide: bool = False) -> str:
     """What merges a pull request in a gh command's arguments, '' when nothing does: ``gh pr merge``, a ``gh api`` PUT
-    on a pull's ``/merge``, a graphql mutation that merges now or later. What may be one counts as one: a method or a
-    path held by a variable, words cut short (:func:`_cut`) in a call (``command``) that names a pull's ``/merge``."""
+    on a pull's ``/merge``, graphql's ``mergePullRequest``. ``wide``, for a repo that asks for the door: what merges
+    later (auto-merge, the merge queue) and what may merge (a method or a whole path held by a variable) too."""
     pos, opts = _options(args, MERGE_VALUES)
     if pos[:2] == ["pr", "merge"]:
         return "" if _on(opts, "help", "h") else "gh pr merge"
@@ -294,17 +291,12 @@ def merges(args: list[str], command: str = "") -> str:
     if pos[:1] != ["api"] or _on(opts, "help", "h"):
         return ""
     if pos[1:2] == ["graphql"]:
-        name = next((m[0] for a in args for m in [GRAPHQL.search(a)] if m), "")
-        return f"gh api graphql {name}" if name else ""
+        name = next((m[1] for a in args for m in [GRAPHQL.search(a)] if m), "")
+        return f"gh api graphql {name}" if name and (wide or name.lower() == "mergepullrequest") else ""
     method = (opts.get("method") or [""])[-1].strip()
-    put = method.upper() == "PUT" or bool(VARIABLE.search(method))
-    cut = _cut(args) and "/merge" in command and (put or "put" in command.lower())
-    return "gh api PUT .../pulls/N/merge" if cut or (put and any(_merge_path(p) for p in pos[1:])) else ""
-
-
-def _merge_path(path: str) -> bool:
-    """A pull's ``/merge``, or a path that may be one: a variable alone, or one for what follows ``/pulls/N/``."""
-    return bool(merger.MERGE_API.search(path) or BLIND_PATH.search(path))
+    put = method.upper() == "PUT" or (wide and bool(VARIABLE.search(method)))
+    return "gh api PUT .../pulls/N/merge" if put and any(
+        merger.MERGE_API.search(p) or (wide and BLIND_PATH.search(p)) for p in pos[1:]) else ""
 
 
 def _named(text: str) -> str:
@@ -333,7 +325,8 @@ def _repo(opts: dict, command: str, remotes: Callable[[], list[str]]) -> tuple[t
     return tuple(dict.fromkeys([*named, *here])), ""
 
 
-def asked(what: str, args: list[str], command: str, remotes: Callable[[], list[str]]) -> Merge | None:
+def asked(what: str, args: list[str], command: str, remotes: Callable[[], list[str]],
+          powershell: bool = False) -> Merge | None:
     """The merge the gh command ``args`` (its words after ``gh``) asks, ``what`` being :func:`merges`' name of it; None
     when it merges nothing (``--disable-auto``). ``remotes``: the slugs of the checkout's remotes, none when they cannot
     be read."""
@@ -346,13 +339,14 @@ def asked(what: str, args: list[str], command: str, remotes: Callable[[], list[s
         sel = pos[2] if len(pos) > 2 else ""
         url = PR_URL.search(sel)
         slugs, unread = ((url[1],), "") if url else _repo(opts, command, remotes)
+        if powershell and not url and "repo" not in opts and PAREN_ARG.search(command):
+            slugs, unread = (), "an argument in parentheses hides what follows it"
         number = url[2] if url else sel.lstrip("#")
         head, auto = (opts.get("match-head-commit") or [""])[-1], _on(opts, "auto")
-        # ".": what xargs adds; cut short: a -R may follow
-        blind = not url and (sel == "." or bool(VARIABLE.search(sel)) or "{" in sel or _cut(args))
+        blind = not url and (sel == "." or bool(VARIABLE.search(sel)) or "{" in sel)   # ".": what xargs adds
     else:
         pos, opts = _options(args, API_VALUES)
-        path = next((m for p in pos[1:] for m in [merger.MERGE_API.search(p) or CUT_PATH.search(p)] if m), None)
+        path = next((m for p in pos[1:] for m in [merger.MERGE_API.search(p)] if m), None)
         if path is None or VARIABLE.search(path[1]):
             return Merge(what, unread="its path is not written out")
         # not a repo's name: gh's {owner}/{repo}, the checkout's
@@ -366,9 +360,11 @@ def asked(what: str, args: list[str], command: str, remotes: Callable[[], list[s
 
 def asking(m: Merge, repos: set[str], command: str = "") -> str:
     """The repo of ``repos`` (lowercased) the merge ``m`` is in, '' when it is in none of them: one of its slugs, or,
-    the PR given blind, one the call names anywhere."""
+    the PR given blind, one the call names as a repo (a GitHub URL, a ``-R``), whose PR's URL may be what is given."""
     slug = next((s for s in m.slugs if s.lower() in repos), "")
-    return slug or (next((r for r in sorted(repos) if r in command.lower()), "") if m.blind else "")
+    return slug or (next((r for r in sorted(repos) if re.search(
+        rf"(?i)(?:github\.com[/:]|-R[\s=]*|--repo[\s=]+)[\"']?{re.escape(r)}(?![\w.-])", command)), "")
+        if m.blind else "")
 
 
 def command_refusal(m: Merge, repos: set[str], now: Callable[[str, int], Now] = pr_now, command: str = "") -> str:
@@ -380,7 +376,7 @@ def command_refusal(m: Merge, repos: set[str], now: Callable[[str, int], Now] = 
     asks = (f"config.json merge.repos.{slug or '<owner/name>'}.{KEY} asks a green brain merge-ready of the head on "
             "the base as it is now")
     n = str(m.pr) if m.pr else "N"
-    form = f"gh pr merge {n} -R {slug or 'OWNER/NAME'} --match-head-commit <the full head sha>"
+    form = f"gh pr merge {n} -R {slug or 'OWNER/NAME'} --merge --match-head-commit <the full head sha>"
     if m.unread:
         return (f"{m.what} refused: {m.unread}, so the guard cannot tell which repo it merges in, and {asks}: write "
                 f"{form} (in a repo that does not ask, -R OWNER/NAME is enough)")

@@ -285,9 +285,16 @@ def _subst_end(command: str, i: int) -> int:
     return -1
 
 
+BACKTICKS = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S)   # bash's older command substitution
+
+
 def _command_subst(command: str, i: int, word: list[str], segs: list[list[str]]) -> int:
-    """Read the bash $( ... ) at ``i``, if one is there (not $(( )): its text joins ``word``, its commands join
-    ``segs`` between SUBSHELL[0] and SUBSHELL[1]. Returns the index past its ), or -1."""
+    """Read the bash $( ... ) or ` ... ` at ``i``, if one is there (not $(( )): its text joins ``word``, its commands
+    join ``segs`` between SUBSHELL[0] and SUBSHELL[1]. Returns the index past its end, or -1."""
+    if m := BACKTICKS.match(command, i):
+        word.append(m[0])
+        segs.extend([[SUBSHELL[0]], *segments(re.sub(r"\\([`$\\])", r"\1", m[1])), [SUBSHELL[1]]])
+        return m.end()
     if not command.startswith("$(", i) or command.startswith("$((", i):
         return -1
     j = _subst_end(command, i)
@@ -304,7 +311,8 @@ def segments(command: str, powershell: bool = False, links: dict[int, str] | Non
     Comments are dropped, and so are bash heredoc bodies (message text, which the attribution guard reads whole).
     A redirection (>, >>, 2>, &>, >|, <>, *>, and bash's <) becomes a word ``REDIRECT + operator`` before its file; a
     descriptor copy (2>&1, >&-) is dropped, and so is ``>`` in bash's ((...)) and [[ ... ]], where it compares. A bash
-    ( or ) is a segment of its own, SUBSHELL[0] or SUBSHELL[1]; the commands of a $( ... ), quoted or not, come
+    ( or ) is a segment of its own, SUBSHELL[0] or SUBSHELL[1]; a { or } inside a word is the word's, as bash reads it
+    (${n}, {owner}/{repo}); the commands of a $( ... ) or of backticks, quoted or not, come
     before the command, between the two, and its word keeps the text; a here-string's <<< is a word of its own. A
     path substitution ($(mktemp), $(cygpath -w
     X), $(realpath X)) stays in its word, for _expand. Given ``links``, it maps a segment's index to what joins it to
@@ -436,6 +444,10 @@ def segments(command: str, powershell: bool = False, links: dict[int, str] | Non
                 m = re.compile(r"^[ \t]*" + re.escape(tag) + r"[ \t]*\r?$", re.M).search(command, i)
                 i = m.end() + 1 if m else n
             heredocs = []
+        elif c in "{}" and started and (not powershell or (c == "{" and word[-1:] == ["$"])):
+            j = command.find("}", i) if powershell else i   # PowerShell: ${name} alone, a script block else
+            word.append(command[i:j + 1])
+            i = max(j, i) + 1
         elif c in ";&|(){}":
             end_seg()
             if links is not None and c in ";&|" and command[i - 1:i + 1] != "|&":   # |& pipes stderr too
@@ -508,6 +520,24 @@ def _prog(word: str) -> str:
     return stem if ext in (".cmd", ".ps1", ".bat") and (stem in LAUNCHERS or stem in SHIMMED) else name
 
 
+def _kept_output(words: list[str], env: dict[str, str | None]) -> list[str]:
+    """The command whose output PowerShell keeps or returns (``$out = git push``, ``$out=git push``, ``$a, $b = ...``,
+    ``return git push``), [] when ``words`` is none; the variable's value is then unknown."""
+    if words[0].lower() == "return":
+        return words[1:]
+    for k, w in enumerate(words):
+        if m := re.match(r"^((?:\[[\w.\[\]]+\])?\$[\w:.]+)?\+?=(.*)$", w, re.S):
+            rest = ([m[2]] if m[2] else []) + words[k + 1:]
+            if len(rest) < 2:   # $n = 7: a value
+                return []
+            for name in re.findall(r"\$(?:\w+:)?(\w+)", " ".join([*words[:k], m[1] or ""])):
+                env[name] = None
+            return rest
+        if not re.match(r"^(?:\[[\w.\[\]]+\])?\$[\w:.]+,?$", w):
+            return []
+    return []
+
+
 def calls(command: str, cwd: str, powershell: bool = False) -> list[tuple[list[str], str]]:
     """Each simple command of ``command`` with the folder it runs in, following cd, Set-Location, pushd and popd (the
     last one before it wins), its words expanded with the variables the command assigned before it (NAME=value,
@@ -533,7 +563,10 @@ def calls(command: str, cwd: str, powershell: bool = False) -> list[tuple[list[s
         words = [w for k, w in enumerate(words) if k not in marks and k - 1 not in marks]
         if not words:
             continue
-        if powershell and words[0].startswith("$") and len(words) <= 3:
+        kept = _kept_output(words, env) if powershell else []
+        if kept:
+            words, pairs = kept, None
+        elif powershell and words[0].startswith("$") and len(words) <= 3:
             m = PS_ASSIGN.match("".join(words))
             pairs = [m.groups()] if m else None
         elif all(ASSIGN.match(w) for w in words) or _prog(words[0]) in DECLARE:
@@ -4821,12 +4854,12 @@ def check_branches(cmds: list[tuple[list[str], str]]) -> str | None:
 
 # --- one merger per repo across machines, central mode (wi-brain-ship-lock-repo) ----------------------------------
 
-def _merges_a_pr(words: list[str], command: str = "") -> str:
-    """What merges a pull request in the gh command ``words`` of the call ``command`` (brain.mergedoor.merges), ''."""
+def _merges_a_pr(words: list[str], wide: bool = False) -> str:
+    """What merges a pull request in the gh command ``words`` (brain.mergedoor.merges; ``wide``: what may), ''."""
     if not any("merge" in w.lower() or "enqueue" in w.lower() or w == "api" for w in words):
         return ""
     from . import mergedoor
-    return mergedoor.merges(words[1:], command)
+    return mergedoor.merges(words[1:], wide)
 
 
 def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
@@ -4836,7 +4869,7 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
     if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
         return None   # the cheap test first: the nested reading only for a call that names gh
     run = (words for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command))
-    what = next((w for words in run if _prog(words[0]) == "gh" for w in [_merges_a_pr(words, command)] if w), "")
+    what = next((w for words in run if _prog(words[0]) == "gh" for w in [_merges_a_pr(words)] if w), "")
     if not what:
         return None
     from . import merger
@@ -4847,13 +4880,13 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
 # --- a merge through the door: a green merge-ready of the head on the base as it is (brain.mergedoor) -------------
 
 def _gated_merges(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "", cfg=None):
-    """(what merges, its words, its folder ('' on another machine, through ssh), the repos that ask) for each gh command of the call, or one it runs, that
+    """(what merges, its words, its folder ('' on another machine, through ssh), its shell, the repos that ask) for each gh command of the call, or one it runs, that
     merges a pull request, when a repo of config.json asks for a green merge-ready (merge.repos.*.ready_required);
     nothing otherwise. The cheap test first: the config read and the nested reading only for a call that names gh."""
     if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
         return
-    found = [(what, words, "" if sh == "ssh" else d) for words, d, sh, _ in actions(cmds, "ps" if powershell else "bash", command=command)
-             if _prog(words[0]) == "gh" for what in [_merges_a_pr(words, command)] if what]
+    found = [(what, words, "" if sh == "ssh" else d, sh) for words, d, sh, _ in actions(cmds, "ps" if powershell else "bash", command=command)
+             if _prog(words[0]) == "gh" for what in [_merges_a_pr(words, True)] if what]
     if not found:
         return
     from . import mergedoor
@@ -4861,8 +4894,8 @@ def _gated_merges(cmds: list[tuple[list[str], str]], powershell: bool = False, c
         repos = mergedoor.required(cfg)
     except mergedoor.DoorError as exc:   # any repo may be one that asks
         repos = exc
-    for what, words, d in found if repos else ():
-        yield what, words, d, repos
+    for what, words, d, sh in found if repos else ():
+        yield what, words, d, sh, repos
 
 
 def check_merge_ready(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "",
@@ -4873,12 +4906,12 @@ def check_merge_ready(cmds: list[tuple[list[str], str]], powershell: bool = Fals
     be read, and so is a second one in the same call: the first moves the base it was tested on, and the whole call is
     judged before anything in it runs. An error of the check itself refuses too (:func:`protected` names the call)."""
     seen: set[str] = set()
-    for what, words, d, repos in _gated_merges(cmds, powershell, command, cfg):
+    for what, words, d, sh, repos in _gated_merges(cmds, powershell, command, cfg):
         from . import mergedoor
         if isinstance(repos, mergedoor.DoorError):
             return f"{what} refused: {repos}; fix it (brain config --check shows what is wrong)"
         m = mergedoor.asked(what, words[1:], command,
-                            lambda d=d: mergedoor.remotes_of(_git_out(d, "remote", "-v")) if d else [])
+                            lambda d=d: mergedoor.remotes_of(_git_out(d, "remote", "-v")) if d else [], sh == "ps")
         budget = min(mergedoor.NOW_TIMEOUT, max(1.0, _time_left() - MERGE_RESERVE_S))
         why = mergedoor.command_refusal(m, repos, lambda slug, pr: mergedoor.pr_now(slug, pr, budget),
                                         command) if m else ""

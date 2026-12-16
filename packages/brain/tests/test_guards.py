@@ -225,6 +225,30 @@ def test_powershell_production_variable_refused(plat):
 
 # --- shell writes into production checkouts ----------------------------------------------------------------------
 
+def test_segments_keep_a_words_braces_and_open_backticks():
+    open_, close = guards.SUBSHELL
+    assert guards.segments("gh api repos/{owner}/{repo}/x ${n}/y --z; { git push; }; f() { ls; }") == [
+        ["gh", "api", "repos/{owner}/{repo}/x", "${n}/y", "--z"], ["git", "push"], ["f"], [open_], [close], ["ls"]]
+    segs = guards.segments("O=`git push \\`x\\``; echo \"`ls`\"")
+    assert ["git", "push", "`x`"] in segs and ["x"] in segs and ["ls"] in segs
+    assert guards.segments("echo it`s") == [["echo", "it`s"]]   # one backtick alone opens nothing
+    assert guards.segments("${a}b % { x }", powershell=True) == [["${a}b", "%"], ["x"]]
+
+
+@pytest.mark.parametrize("command,runs", [
+    ("$out = git push", ["git", "push"]), ("$out=git push", ["git", "push"]), ("$out= git push 2>&1", ["git", "push"]),
+    ("[string]$o += git push", ["git", "push"]), ("$a, $b = git push", ["git", "push"]),
+    ("return git push", ["git", "push"]), ("$env:X = git push", ["git", "push"]),
+])
+def test_a_command_whose_output_powershell_keeps_is_read(command, runs):
+    assert runs in [w for w, _ in guards.calls(command, ".", True)], command
+
+
+def test_a_powershell_value_is_still_a_value():
+    assert guards.calls("$n = 7; $d='x'; echo $n $d", ".", True) == [(["echo", "7", "x"], ".")]
+    assert guards.calls("$n = git tag -l; echo $n", ".", True)[-1][0] == ["echo", "$n"]   # unknown, not what it was
+
+
 def test_segments_mark_redirections():
     r = guards.REDIRECT
     assert guards.segments("echo x > a 2>&1 >> b 2>err &>all >|c") == [
