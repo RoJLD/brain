@@ -28,6 +28,11 @@ USAGE = """\
                         body (a private repo's: no secret). Exit 0, a stamp under
                         <BRAIN_HOME>/merge-ready and the head to merge (gh pr merge --match-head-commit), else exit 1
                         and what blocks (2: gh or git failed)
+  brain merge-ready PR --test [--python P] [...]   the PR behind the base: the tests brain impact chooses for its merge
+                        onto it run in a scratch worktree of that merge (a head that holds the base's tip needs
+                        none: its own CI ran on that tree; one an earlier stamp proves on the same base neither). A
+                        repo whose config.json merge.repos.<owner/name>.ready_required is true asks for that proof:
+                        without it merge-ready blocks (merged-tree), and the guard refuses the merge (merges:ready)
   brain merge-ready PR --with PR... [--test] [--python P] [...]   the PRs merged together, in that order: each
                         through the gate alone, then integrated on the base by git merge-tree with the repo's merge
                         driver (nothing checked out; a head that conflicts left out), the merge order said, and each
@@ -42,12 +47,15 @@ def _ids(values) -> list[str]:
 
 
 def _together(args, top: Path) -> int:
-    from .. import mergeready, mergetogether
+    from .. import mergedoor, mergeready, mergetogether
     prs = list(dict.fromkeys([str(args.pr), *_ids(args.with_)]))
     try:
         t = mergetogether.check(top, prs, args.slug or "", args.remote or "", fetch=not args.no_fetch,
                                 test=args.test, python=args.python or "", project=getattr(args, "project", "") or "",
                                 wait=_wait(args))
+        mergetogether.prove_set(t, top, bool(t.gates) and t.gates[0].slug.lower() in mergedoor.required())
+        for g in t.gates:
+            mergeready.unstamp(g)
     except (AuditError, mergeready.GateError) as exc:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
@@ -74,12 +82,8 @@ def _wait(args):
 
 
 def _set(args) -> int:
-    """--with's path: PRs merged together; --test and --python alone are refused."""
+    """--with's path: PRs merged together."""
     from .merge_check import git_top
-    if not args.with_:
-        print("brain merge-ready: --test and --python go with --with PR (a set of PRs merged together)",
-              file=sys.stderr)
-        return 2
     try:
         return _together(args, Path(git_top(Path(args.repo_dir or ".").resolve())))
     except AuditError as exc:
@@ -89,14 +93,21 @@ def _set(args) -> int:
 
 def early(args) -> int:
     """Any checkout of the PR's repo (a worktree too); gh reads the PR."""
-    from .. import mergeready
+    from .. import mergedoor, mergeready, mergetogether
     from .merge_check import git_top
-    if args.with_ or args.test or args.python:
+    if args.python and not args.test:
+        print("brain merge-ready: --python goes with --test (the Python that runs the merged tree's tests)",
+              file=sys.stderr)
+        return 2
+    if args.with_:
         return _set(args)
     try:
         top = Path(git_top(Path(args.repo_dir or ".").resolve()))
         g = mergeready.gate(top, args.pr, args.slug or "", args.remote or "", fetch=not args.no_fetch,
                             view=mergeready.gh_view, wait=_wait(args))
+        mergetogether.prove(g, top, g.slug.lower() in mergedoor.required(), args.test, args.python or "",
+                            getattr(args, "project", "") or "")
+        mergeready.unstamp(g)
     except (AuditError, mergeready.GateError) as exc:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
@@ -134,7 +145,7 @@ def register(sub, ctx) -> None:
                                                            "(default: awaited, config.json merge.ci_wait_seconds)")
     mr.add_argument("--with", dest="with_", action="append", metavar="PR",
                     help="another PR merged with it, in this order (repeatable, or comma-separated)")
-    mr.add_argument("--test", action="store_true", help="--with: run the tests brain impact chooses for the set in a "
-                                                        "scratch worktree of the integrated commit")
+    mr.add_argument("--test", action="store_true", help="run the tests brain impact chooses for the merge onto the "
+                                                        "base (the PR's, or the --with set's) in a scratch worktree")
     mr.add_argument("--python", metavar="P", help="--test: the Python that runs pytest (default: this one)")
     mr.add_argument("--json", action="store_true")

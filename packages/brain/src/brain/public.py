@@ -51,9 +51,12 @@ stamp).
 A green check with ``--history`` writes the stamp ``<BRAIN_HOME>/public-check/<owner>/<repo>/<sha>`` (HEAD's sha, the
 repo's GitHub owner and name): the ``public`` guard (brain.guards) refuses a ``git push`` to a repo of
 ``public.repos`` until every commit it pushes has one. A stamp is a derived file keyed by what it was checked under
-(``v`` 2, ``key``: the engine version, the sha256 of config.json's public deny, allow, patterns and refuse, and
-whether gitleaks read the history; wi-brain-public-stamp-binding): the guard refuses one whose key differs from
-now's, and one without a key (0.2.5 and older), naming the fix, « rerun brain check --public --history ».
+(``v`` 3, ``key``: the engine version, the sha256 of the denied terms, the sha256 of config.json's public allow,
+patterns, refuse and public names, and whether gitleaks read the history; wi-brain-public-stamp-binding): the guard
+refuses one whose key differs from now's, and one of an older format, naming the fix, « rerun brain check --public
+--history ». The terms are hashed as they match (:func:`terms_hash`: each once, in one spelling, in no order nor
+category), so a registry's change that adds no term keeps every stamp (wi-brain-public-stamp-derived-hash). For a head
+stamped once and whose inputs moved since, ``brain merge-ready`` runs the check again itself (:func:`recheck`).
 
 :func:`gate` is what ``brain check`` runs in a brain or repo with a boundary.yaml (``brain init`` writes one): brain
 boundary's check and the ``--engine`` scan, so that what may be published one day holds nothing private from the
@@ -76,7 +79,9 @@ from pathlib import Path
 from . import boundary, config, diffs, fragmenttitles, inventory, paths, privatecopy, privateids, secretscan
 
 STAMPS = "public-check"
-STAMP_V = 2  # none: no v and no key (up to 0.2.5); 2: keyed by the engine, the rules and gitleaks
+# none: no v and no key (up to 0.2.5); 2: keyed by the engine, the rules (the terms in them, as listed) and gitleaks
+# (up to 0.12.0); 3: the terms apart, as they match, and the public names among the rules
+STAMP_V = 3
 NO_STAMP = "has no green brain check --public"
 CHECKS = ("denied", "secret", "pattern", "file", "domain", "graph", "copied")
 MAX_FILE = 1_000_000
@@ -179,25 +184,36 @@ def gitleaks_exe() -> str | None:
     return shutil.which("gitleaks")
 
 
+def _sha(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def terms_hash(cfg: config.Config) -> str:
+    """sha256 of the terms a check denies: config.json's public.deny, the scope tree's and those brain.denylist derives
+    from the registries, each as its regex matches (boundary.term_body: one for every spelling of its separators, any
+    case), once, sorted. What gives the same matches gives the same hash, whatever registry, category or order the
+    terms come from."""
+    return _sha(sorted({boundary.term_body(t.lower()) for _, t in config.deny_terms(cfg)}))
+
+
 def rules_hash(cfg: config.Config) -> str:
-    """sha256 of the rules a check applies from config.json: public.deny (as brain.config reads it), allow, patterns
-    and refuse, in a canonical form (key order and whitespace do not count)."""
+    """sha256 of the other rules a check applies from config.json: public.allow, patterns, refuse and the public names
+    a term may lie in, in a canonical form (key order and whitespace do not count)."""
     pub = cfg.data.get("public") if isinstance(cfg.data.get("public"), dict) else {}
 
     def as_map(key: str) -> dict:
         v = pub.get(key)
         return {str(k): str(x) for k, x in v.items()} if isinstance(v, dict) else {}
 
-    canon = {"deny": [list(t) for t in config.deny_terms(cfg)], "allow": config.allowed(cfg),
-             "patterns": as_map("patterns"), "refuse": as_map("refuse")}
-    return hashlib.sha256(json.dumps(canon, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return _sha({"allow": config.allowed(cfg), "patterns": as_map("patterns"), "refuse": as_map("refuse"),
+                 "public": sorted({n.lower() for n in public_names(cfg)})})
 
 
 def stamp_key(cfg: config.Config, gitleaks: bool) -> dict:
     """What a stamp is valid for (spec-brain-data-compat N2, wi-brain-public-stamp-binding): the engine version that
-    checked, the hash of the rules it applied, and whether gitleaks read the history."""
+    checked, the hashes of the terms and of the other rules it applied, and whether gitleaks read the history."""
     from . import __version__
-    return {"engine": __version__, "rules": rules_hash(cfg), "gitleaks": bool(gitleaks)}
+    return {"engine": __version__, "terms": terms_hash(cfg), "rules": rules_hash(cfg), "gitleaks": bool(gitleaks)}
 
 
 def stamp_refusal(slug: str, sha: str, cfg: config.Config) -> str:
@@ -225,20 +241,51 @@ def _stamp_refusal(slug: str, sha: str, cfg: config.Config) -> str:
         return f"has a stamp written by a newer brain (v {v}, this engine knows v {STAMP_V})"
     key = data.get("key") if isinstance(data, dict) else None
     if not isinstance(key, dict) or v != STAMP_V:
-        return "has a stamp of an older format (no ruleset key)"
+        return f"has a stamp of an older format ({f'v {v}' if key else 'no ruleset key'}, this engine writes v {STAMP_V})"
     now = stamp_key(cfg, gitleaks_exe() is not None)
     if key.get("engine") != now["engine"]:
         return (f"was stamped by brain {key.get('engine')}, not this brain {now['engine']} (if a rerun does not clear "
                 "it, the hook and the brain command run different engine copies: brain sync)")
+    if key.get("terms") != now["terms"]:
+        return ("was stamped under other denied terms (config.json public.deny changed since, or the scope tree that "
+                "public.deny_from_tree reads, or a registry public.derive reads: a new machine, project, person, spec "
+                "or module)")
     if key.get("rules") != now["rules"]:
-        return ("was stamped under other rules (config.json public.deny, allow, patterns or refuse changed since, or "
-                "the scope tree that public.deny_from_tree reads, or a registry public.derive reads: a new machine, "
-                "project, person, spec or module)")
+        return ("was stamped under other rules (config.json public.allow, patterns, refuse or public_names changed "
+                "since)")
     if key.get("gitleaks") is not now["gitleaks"]:
         return ("was stamped without gitleaks, which is now on the PATH (if the check says gitleaks failed, fix it "
                 "or take it off the PATH)" if now["gitleaks"] else
                 "was stamped with gitleaks, which is no longer on the PATH")
     return ""
+
+
+def stamped_before(slug: str, sha: str) -> bool:
+    """Whether a stamp this engine or an older one wrote names ``sha``: the head passed the check once, under other
+    inputs. Never a green answer by itself (:func:`stamp_refusal`): what :func:`recheck` asks before it runs."""
+    try:
+        data = json.loads(stamp_path(slug, sha).read_text(encoding="utf-8")) if slug and sha else None
+    except (OSError, ValueError, RecursionError):
+        return False
+    v = data.get("v") if isinstance(data, dict) else None
+    return isinstance(v, int) and not isinstance(v, bool) and v <= STAMP_V and isinstance(data.get("key"), dict)
+
+
+def recheck(scratch: Path, slug: str, sha: str, base: str, cfg: config.Config) -> str:
+    """The whole check again on ``sha``, checked out at ``scratch`` (a worktree of its own, nothing else in it): its
+    files, and every commit of it ``base`` lacks, on the remote already or not. '' once stamped anew, else why not."""
+    try:
+        data = check(scratch, cfg, history=True, pr_body="", base=base)
+        if data["head"] != sha or data["slug"].lower() != slug.lower():
+            return f"the check read {data['slug'] or '?'} at {str(data['head'])[:8]}, not {slug} at {sha[:8]}"
+        if stamp(data, cfg):
+            return stamp_refusal(slug, sha, cfg)
+    except (PublicError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        return f"the public check could not run again: {exc}"
+    if data["findings"]:
+        return (f"the public check run again finds {len(data['findings'])}: "
+                + "; ".join(Finding(**f).text() for f in data["findings"][:3]))
+    return "the public check run again stamped nothing" + (" (gitleaks failed)" if data.get("gitleaks_failed") else "")
 
 
 # --- the checks ---
@@ -551,9 +598,10 @@ def _dedupe(found: list[Finding]) -> list[Finding]:
 
 
 def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False, remote: str = "",
-          engine: bool = False, pr_body: str | None = None) -> dict:
+          engine: bool = False, pr_body: str | None = None, base: str = "") -> dict:
     """The findings of ``repo``, with what was read: {repo, slug, remote, head, files, unread, commits, gitleaks,
-    findings, counts, notes}."""
+    findings, counts, notes}. ``base``: the history read is HEAD's commits it lacks, those the remote already has
+    included (a pushed head checked again), instead of those on no branch of the remote."""
     cfg = cfg or config.load()
     top = _out(repo, "rev-parse", "--show-toplevel")
     if not top:
@@ -587,7 +635,7 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
     if history and not engine and head:
-        rev_range = ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
+        rev_range = ["HEAD", "--not", base] if base else ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
         hist, commits = scan_history(repo, rev_range, r)
         found += hist
         pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")

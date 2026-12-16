@@ -1,0 +1,336 @@
+"""The door of a merge (wi-brain-merge-queue-combined-ci; packages/brain/docs/merge-driver.md, « The door of a merge »):
+in a repo whose config.json entry says ``merge.repos.<owner/name>.ready_required: true``, a pull request merges only
+with a green ``brain merge-ready`` of its head, whose merged tree was tested on the base as it is at that moment. Two
+PRs green alone can break the base together; no check of either one alone says so. Off by default. Zero token.
+
+What the door asks, all of it (:func:`merge_refusal`; '' lets the merge through, anything it cannot read refuses):
+
+- a stamp of brain.mergeready for that repo, PR and head, of the version this engine writes: a missing, unreadable,
+  older or newer one is never green;
+- GitHub's answer now (one ``gh api graphql`` call, bounded, :func:`pr_now`): the PR's head is the stamp's, its base
+  branch too;
+- a proof of the merged tree (the stamp's ``tested`` list, :func:`holds`) that holds for the base's commit now. A proof
+  is one of: ``head`` (the head held the base's tip ``onto``: its own CI ran on the merged tree), ``tests`` (``brain
+  merge-ready N --test``: the tests of the PR's merge onto ``onto``), ``together`` (``--with ... --test``: the PR is
+  the last of a set tested as one, and it holds once the base's tree is ``onto_tree``, the set's before it merged).
+
+Who passes by it: the guard ``merges:ready`` (brain.guards.check_merge_ready) for a session's ``gh pr merge``, ``gh api``
+with ``PUT`` on a pull's ``/merge`` and ``gh api graphql``'s ``mergePullRequest``, nested shells and wrappers included;
+``brain ship``'s one-by-one merges; the night queue's. The merge train proves its own merged trees, each compared with
+the one it proved (brain.mergetrain). Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias.
+
+:func:`asked` reads one ``gh`` command into what it merges. The repo is the PR's URL's, else ``-R``'s, else ``GH_REPO``'s,
+else the checkout's remotes; what cannot be read (a variable, a substitution) is refused as such while some repo asks
+for the door, the reason naming the form to write.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from typing import Callable
+
+from . import config, merger, public
+from .mergeready import GateError
+
+KEY = "ready_required"
+NOW_TIMEOUT = 10.0
+SHA = re.compile(r"[0-9a-f]{40}")
+SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*")
+PR_URL = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
+GH_REPO = re.compile(r"\bGH_REPO[\"']?\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)")
+# a cd whose folder a variable or a substitution names: the checkout gh runs in is not known
+BLIND_CD = re.compile(r"(?i)(?<![\w.-])(?:cd|chdir|pushd|sl|set-location|push-location)\s[^;&|\n]*[$`%]")
+QUERY = ("query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr)"
+         "{headRefOid baseRefName baseRef{target{oid ... on Commit{tree{oid}}}}}}}")
+
+# gh's options that take a value, by their long name and their letter
+MERGE_VALUES = {"author-email": "A", "body": "b", "body-file": "F", "match-head-commit": "", "subject": "t",
+                "repo": "R"}
+API_VALUES = {"method": "X", "raw-field": "f", "field": "F", "header": "H", "input": "", "jq": "q", "template": "t",
+              "preview": "p", "cache": "", "hostname": "", "repo": "R"}
+
+
+class DoorError(GateError):
+    """What the door cannot read: the merge is refused."""
+
+
+# --- which repos ask for it ---
+
+def required(cfg: config.Config | None = None) -> set[str]:
+    """The repos (owner/name, lowercased) whose ``merge.repos`` entry sets ``ready_required``: true, or any value but
+    false (brain check names a wrong type; the door stays shut meanwhile). DoorError when config.json cannot be read."""
+    cfg = cfg or config.load()
+    if cfg.error:
+        raise DoorError(f"config.json cannot be read ({cfg.error}): which repos ask for a merge-ready is unknown")
+    merge = cfg.data.get("merge") if isinstance(cfg.data.get("merge"), dict) else {}
+    repos = merge.get("repos") if isinstance(merge.get("repos"), dict) else {}
+    return {str(k).lower() for k, v in repos.items() if isinstance(v, dict) and v.get(KEY) not in (None, False)}
+
+
+# --- the base and the head now ---
+
+@dataclass(frozen=True)
+class Now:
+    """The PR as GitHub has it: its head, its base branch, that branch's commit and tree."""
+    head: str
+    base: str
+    base_sha: str
+    base_tree: str
+
+
+def now_argv(slug: str, pr: int) -> list[str]:
+    owner, _, name = slug.partition("/")
+    return ["api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"pr={pr}"]
+
+
+def read_now(text: str) -> Now:
+    """The answer of :func:`now_argv`'s call; DoorError for anything but a whole one."""
+    try:
+        p = json.loads(text)["data"]["repository"]["pullRequest"]
+        tip = p["baseRef"]["target"]
+        now = Now(p["headRefOid"], p["baseRefName"], tip["oid"], tip["tree"]["oid"])
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise DoorError("GitHub's answer on the PR could not be read") from None
+    if not all(isinstance(x, str) and SHA.fullmatch(x) for x in (now.head, now.base_sha, now.base_tree)) or \
+            not isinstance(now.base, str) or not now.base:
+        raise DoorError("GitHub's answer on the PR could not be read")
+    return now
+
+
+def pr_now(slug: str, pr: int, timeout: float = NOW_TIMEOUT) -> Now:
+    """The PR and its base asked of GitHub now; DoorError when gh is missing, fails or does not answer in time."""
+    exe = shutil.which("gh")
+    if not exe:
+        raise DoorError("gh is not on the PATH")
+    try:
+        r = subprocess.run([exe, *now_argv(slug, pr)], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "GH_PROMPT_DISABLED": "1"})
+    except subprocess.TimeoutExpired:
+        raise DoorError(f"GitHub did not answer in {timeout:.0f} s") from None
+    except OSError as exc:
+        raise DoorError(f"gh: {exc}") from None
+    if r.returncode:
+        raise DoorError(f"gh api: {(r.stderr or r.stdout).strip()[-200:] or r.returncode}")
+    return read_now(r.stdout)
+
+
+# --- the stamp ---
+
+def proofs(rec: object) -> list[dict]:
+    """The proofs of the merged tree a merge-ready stamp holds, those of a shape this engine knows."""
+    rows = rec.get("tested") if isinstance(rec, dict) else None
+    return [p for p in rows if isinstance(p, dict) and _whole(p)] if isinstance(rows, list) else []
+
+
+def _whole(p: dict) -> bool:
+    key = "onto_tree" if p.get("how") == "together" else "onto"
+    return p.get("how") in ("head", "tests", "together") and isinstance(p.get(key), str) and \
+        bool(SHA.fullmatch(p[key]))
+
+
+def holds(p: dict, base_sha: str, base_tree: str) -> bool:
+    """Whether the proof ``p`` is of a merge onto the base at this commit (``together``: of this tree, whatever
+    merge method made its commit)."""
+    return bool(base_tree) and p["onto_tree"] == base_tree if p["how"] == "together" else \
+        bool(base_sha) and p["onto"] == base_sha
+
+
+def read_stamp(slug: str, head: str) -> dict | None:
+    """The merge-ready stamp of ``head`` as written; None when there is none. DoorError when it cannot be read."""
+    from . import mergeready
+    if not SLUG.fullmatch(slug) or not SHA.fullmatch(head):
+        raise DoorError(f"{slug or '?'} at {head or '?'} names no stamp")
+    try:
+        rec = json.loads(mergeready.stamp_path(slug, head).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as exc:
+        raise DoorError(f"its merge-ready stamp cannot be read ({type(exc).__name__})") from None
+    if not isinstance(rec, dict):
+        raise DoorError("its merge-ready stamp cannot be read (not an object)")
+    return rec
+
+
+def _stamp_refusal(rec: dict | None, slug: str, pr: int, head: str) -> str:
+    from . import mergeready
+    if rec is None:
+        return f"no green brain merge-ready of the head {head[:8]}"
+    v = rec.get("v")
+    if not isinstance(v, int) or isinstance(v, bool) or v < mergeready.STAMP_V:
+        return f"the merge-ready stamp of {head[:8]} is of an older brain (it says nothing of the merged tree)"
+    if v > mergeready.STAMP_V:
+        return f"the merge-ready stamp of {head[:8]} is of a newer brain (v {v}, this engine knows {mergeready.STAMP_V})"
+    if str(rec.get("repo") or "").lower() != slug.lower() or rec.get("pr") != pr or rec.get("head") != head:
+        return f"the merge-ready stamp of {head[:8]} is of another PR ({rec.get('repo')}#{rec.get('pr')})"
+    return ""
+
+
+def merge_refusal(slug: str, pr: int, head: str, now: Callable[[str, int], Now] = pr_now) -> str:
+    """Why PR ``pr`` of ``slug`` does not merge at ``head`` now, '' when it does (module docstring). Never raises: what
+    cannot be read refuses."""
+    try:
+        rec = read_stamp(slug, head)
+        why = _stamp_refusal(rec, slug, pr, head)
+        if why:
+            return why
+        at = now(slug, pr)
+        if at.head != head:
+            return f"the PR's head is {at.head[:8]}, not {head[:8]}: gate the new one"
+        if at.base != rec.get("base"):
+            return f"the PR merges into {at.base}, its merge-ready was for {rec.get('base')}"
+        if not any(holds(p, at.base_sha, at.base_tree) for p in proofs(rec)):
+            return (f"its merged tree was not tested on {at.base} as it is now ({at.base_sha[:8]}; the stamp's base is "
+                    f"{str(rec.get('base_sha') or '?')[:8]})")
+        return ""
+    except DoorError as exc:
+        return str(exc)
+    except Exception as exc:  # noqa: BLE001 - a surprise is no green answer
+        return f"its merge-ready could not be judged ({type(exc).__name__})"
+
+
+def own_refusal(slug: str, pr: int, head: str, ask: Callable[[list[str]], tuple[bool, str, str]]) -> str:
+    """:func:`merge_refusal` for a merge the engine makes itself (brain ship, the night queue), '' in a repo that does
+    not ask for the door. ``ask`` runs gh with the arguments given, through the caller's own runner: (it answered,
+    its output, why not)."""
+    try:
+        if slug.lower() not in required():
+            return ""
+    except DoorError as exc:
+        return str(exc)
+
+    def now(repo: str, n: int) -> Now:
+        ok, out, why = ask(now_argv(repo, n))
+        if not ok:
+            raise DoorError(f"gh api: {why}")
+        return read_now(out)
+    return merge_refusal(slug, pr, head, now)
+
+
+# --- what a gh command merges ---
+
+@dataclass(frozen=True)
+class Merge:
+    """What a gh command merges: ``what`` names the command; ``slugs`` the repo (several: a checkout's remotes, gh
+    picks one), empty when it cannot be read; ``unread`` why."""
+    what: str
+    slugs: tuple[str, ...] = ()
+    pr: int = 0
+    head: str = ""
+    auto: bool = False
+    unread: str = ""
+
+
+def _options(args: list[str], values: dict[str, str]) -> tuple[list[str], dict[str, list[str]]]:
+    """(the positionals, {long name: values}) of a gh command's arguments, as its parser reads them: ``--x v``,
+    ``--x=v``, ``-X v``, ``-Xv``, ``-X=v``, letters joined (``-sR v``), ``--`` ending the options."""
+    letters = {short: name for name, short in values.items() if short}
+    pos, opts = [], {}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            return pos + args[i:], opts
+        if a.startswith("--"):
+            name, eq, value = a[2:].partition("=")
+            if not eq and name in values:
+                value, i = (args[i] if i < len(args) else ""), i + 1
+            opts.setdefault(name, []).append(value if eq or name in values else "true")
+        elif a.startswith("-") and len(a) > 1:
+            for k, letter in enumerate(a[1:], 2):
+                if letter not in letters:
+                    continue
+                value = a[k:].removeprefix("=")
+                if not a[k:]:
+                    value, i = (args[i] if i < len(args) else ""), i + 1
+                opts.setdefault(letters[letter], []).append(value)
+                break
+        else:
+            pos.append(a)
+    return pos, opts
+
+
+def _named(text: str) -> str:
+    """``owner/name`` of what ``-R`` or GH_REPO takes ([HOST/]OWNER/REPO, or a URL), '' when it cannot be read."""
+    text = text.strip().strip("\"'")
+    slug = public.repo_slug(text) or "/".join(text.split("/")[-2:])
+    return slug if SLUG.fullmatch(slug) else ""
+
+
+def _repo(opts: dict, command: str, remotes: Callable[[], list[str]]) -> tuple[tuple[str, ...], str]:
+    """(the repo or repos gh would act on, why none can be read)."""
+    env = [x for x in (os.environ.get("GH_REPO", ""), *GH_REPO.findall(command)) if x.strip("\"' ")]
+    given = opts.get("repo") or env
+    if given:
+        slug = _named(given[-1])
+        return ((slug,), "") if slug else ((), f"the repo {given[-1]!r} is not written out")
+    if BLIND_CD.search(command):
+        return (), "the folder it runs in is a variable"
+    return tuple(dict.fromkeys(remotes())), ""
+
+
+def asked(what: str, args: list[str], command: str, remotes: Callable[[], list[str]]) -> Merge | None:
+    """The merge the gh command ``args`` (its words after ``gh``) asks, ``what`` being brain.guards._merges_a_pr's
+    name of it; None when it merges nothing (``--disable-auto``). ``remotes``: the slugs of the checkout's remotes."""
+    if what.endswith("mergePullRequest"):
+        return Merge(what, unread="a graphql merge names its PR by a node id")
+    if what == "gh pr merge":
+        pos, opts = _options(args, MERGE_VALUES)
+        if "disable-auto" in opts:
+            return None
+        sel = pos[2] if len(pos) > 2 else ""
+        url = PR_URL.search(sel)
+        slugs, unread = ((url[1],), "") if url else _repo(opts, command, remotes)
+        number = url[2] if url else sel.lstrip("#")
+        head = (opts.get("match-head-commit") or [""])[-1]
+        auto = opts.get("auto", ["false"])[-1].lower() not in ("false", "0", "f")
+    else:
+        pos, opts = _options(args, API_VALUES)
+        path = next((p for p in pos[1:] if merger.MERGE_API.search(p.lstrip("/"))), "")
+        parts = path.partition("?")[0].rstrip("/").split("/")[-5:]
+        if len(parts) < 5 or re.search(r"[$`%]", "".join(parts)):
+            return Merge(what, unread="its path is not written out")
+        owner, name, _, number, _ = parts
+        literal = f"{owner}/{name}"   # else gh's {owner}/{repo}: the checkout's
+        slugs, unread = ((literal,), "") if SLUG.fullmatch(literal) else _repo({}, command, remotes)
+        fields = [f.partition("=") for k in ("raw-field", "field") for f in opts.get(k, [])]
+        head, auto = next((v for k, _, v in fields if k == "sha"), ""), False
+    return Merge(what, slugs, int(number) if re.fullmatch(r"[0-9]{1,9}", number) else 0,
+                 head.strip().lower(), auto, unread)
+
+
+def command_refusal(m: Merge, repos: set[str], now: Callable[[str, int], Now] = pr_now) -> str:
+    """Why the merge ``m`` is refused, '' when it goes on: another repo than ``repos`` (lowercased), or one of them
+    that passes the door at the head the command pins."""
+    slug = next((s for s in m.slugs if s.lower() in repos), "")
+    if not slug and not m.unread:
+        return ""
+    asks = f"config.json merge.repos.{slug or '<owner/name>'}.{KEY} asks a green brain merge-ready of the head on the " \
+           "base as it is now"
+    n = str(m.pr) if m.pr else "N"
+    form = f"gh pr merge {n} -R {slug or 'OWNER/NAME'} --match-head-commit <the full head sha>"
+    if m.unread:
+        return f"{m.what} refused: {m.unread}, so the guard cannot tell which repo it merges in, and {asks}: write {form}"
+    if not m.pr:
+        return f"{m.what} refused: {asks}, and the PR's number cannot be read: write {form}"
+    if m.auto:
+        return (f"{m.what} refused: {asks}, and --auto merges later, on a base nobody tested: merge it once it is "
+                f"ready ({form})")
+    if not SHA.fullmatch(m.head):
+        pin = form if m.what == "gh pr merge" else "-f sha=<the full head sha>, or " + form
+        return f"{m.what} refused: {asks}, and the command does not pin that head: write {pin}"
+    why = merge_refusal(slug, m.pr, m.head, now)
+    return (f"{m.what} refused: {slug}#{m.pr}: {why}; {asks}: run brain merge-ready {m.pr} --test from a checkout of "
+            f"{slug}, then, in another call, the merge it prints") if why else ""
+
+
+def remotes_of(text: str) -> list[str]:
+    """The GitHub slugs of ``git remote -v``'s lines."""
+    return [s for line in text.splitlines() if (s := public.repo_slug((line.split() + ["", ""])[1]))]
+
