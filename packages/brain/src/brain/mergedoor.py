@@ -17,9 +17,9 @@ What the door asks, all of it (:func:`merge_refusal`; '' lets the merge through,
 Who passes by it: the guard ``merges:ready`` (brain.guards.check_merge_ready) for a session's ``gh pr merge``, ``gh
 api`` with ``PUT`` on a pull's ``/merge`` and ``gh api graphql``'s merging mutations, nested shells and wrappers
 included, one merge per call (the guard judges a call before it runs, and a merge moves the base under the next);
-``brain ship``'s one-by-one merges; the night queue's. The merge train proves its own merged trees, each compared with the one it
-proved (brain.mergetrain); the engine's own PRs of generated views and recorded answers (brain.views, brain.answers)
-do not ask. Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias, two calls at the same moment.
+``brain ship``'s one-by-one merges; the night queue's. The merge train proves its own merged trees, each compared
+with the one it proved (brain.mergetrain); the engine's own PRs of generated views and recorded answers (brain.views,
+brain.answers) do not ask. Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias, two calls at the same moment.
 
 :func:`merges` and :func:`asked` read one ``gh`` command into what it merges. The repo is the PR's URL's, else ``-R``'s,
 else any of ``GH_REPO``'s values and the checkout's remotes; one that cannot be read is refused while some repo asks for
