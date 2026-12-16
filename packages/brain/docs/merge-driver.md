@@ -280,10 +280,12 @@ above says a PR behind main on other files is fresh, and nobody is made to run i
 
 A pull request of that repo then merges only with a green `brain merge-ready` of its head, whose merged tree was
 tested on the base **as it is at that moment**. The guard `merges:ready` asks it of a session's `gh pr merge`, `gh api`
-`PUT` on a pull's `/merge` and graphql `mergePullRequest`, nested shells and wrappers included; `brain ship` (one by
+`PUT` on a pull's `/merge` and graphql's merging mutations, nested shells and wrappers included; `brain ship` (one by
 one) and the night queue ask the same at their own merge. It reads the head's stamp, then asks GitHub once (10 s at
 most) for the PR's head, its base branch and that branch's commit. Anything it cannot read refuses: no stamp, an older
-engine's, GitHub silent, a repo, a number or a head given by a variable.
+engine's, GitHub silent, a repo, a number or a head given by a variable, a folder whose remotes cannot be read (one
+made by the same call, say). In a brain where some repo asks, a merge in any repo therefore names its own when the
+guard cannot tell it: `-R OWNER/NAME`.
 
 The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested`, the proofs of the merged tree:
 
@@ -302,12 +304,17 @@ gh pr merge 152 --merge --match-head-commit <head sha>    # in the next: the gua
   is not tested twice. Main moved since: run it again.
 - In a set, the tests prove the last PR once the others merged. A PR before it that does not hold main's tip was not
   tested alone: `brain merge-ready N --test` for that one first.
-- No test chosen for a change that holds a Python file proves nothing, and blocks.
+- No test chosen proves nothing, and blocks, unless the change is prose alone (`.md`, `.rst`, `.txt`). The way out is
+  to merge the base into the PR: its CI then runs on the merged tree.
+- One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
 - `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
   base nobody tested); `--disable-auto` merges nothing and passes.
-- The merge train is its own proof: each car's merged tree is compared with the one the train tested.
+- The merge train is its own proof: each car's merged tree is compared with the one the train tested. The engine's own
+  PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
+  they hold no code.
 - Not covered: GitHub's own button, a program that is not `gh` (`curl`, another app's tool), a `gh` alias, a graphql
-  query read from a file.
+  query read from a file or a variable, a PR named by a variable whose URL is nowhere in the call, and two calls made
+  at the same moment (each is judged before the other's merge lands).
 
 Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 

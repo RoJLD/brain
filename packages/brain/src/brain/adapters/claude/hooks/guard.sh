@@ -183,7 +183,7 @@ gated_merge() {
   [ "$1" = "shell" ] || return 1
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
-  local merges='(^|[^A-Za-z0-9_.-]|\\[nrt])gh(\.exe)?[^A-Za-z0-9_.-](.*[^A-Za-z0-9_-])?(pr[^A-Za-z0-9_-](.*[^A-Za-z0-9_-])?merge([^A-Za-z0-9_-]|$)|pulls/[^[:space:]]*/merge|mergepullrequest)'
+  local merges='(^|[^A-Za-z0-9_.-]|\\[nrt])gh(\.exe)?[^A-Za-z0-9_.-](.*[^A-Za-z0-9_-])?(pr[^A-Za-z0-9_-](.*[^A-Za-z0-9_-])?merge([^A-Za-z0-9_-]|$)|pulls/.*/merge|mergepullrequest|enablepullrequestautomerge|enqueuepullrequest)'
   shopt -s nocasematch
   [[ $text =~ $merges ]] && found=0 || found=1
   shopt -u nocasematch
@@ -191,7 +191,8 @@ gated_merge() {
 }
 
 # ready_required_on: whether a repo of config.json's merge.repos sets ready_required to anything but false, read once
-# (a subshell for the file's path) and kept; a config.json that is named and cannot be read counts as one that does.
+# (a subshell for the file's path) and kept; a config.json that cannot be read, or a personal brain that is named and
+# holds none, counts as one that does.
 ready_required=
 ready_required_on() {
   if [ -z "$ready_required" ]; then
@@ -205,6 +206,8 @@ ready_required_on() {
         [[ ${BASH_REMATCH[1]} == false* || ${BASH_REMATCH[1]} == null* ]] || ready_required=1
         json=${json#*"${BASH_REMATCH[0]}"}
       done
+    elif [ -n "${BRAIN_PERSONAL:-}" ] || [ -f "${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/personal.json" ]; then
+      ready_required=1
     fi
   fi
   [ "$ready_required" = 1 ]

@@ -4821,24 +4821,12 @@ def check_branches(cmds: list[tuple[list[str], str]]) -> str | None:
 
 # --- one merger per repo across machines, central mode (wi-brain-ship-lock-repo) ----------------------------------
 
-def _merges_a_pr(words: list[str]) -> str:
-    """What merges a pull request in the gh command ``words`` (gh pr merge, gh api PUT on a pull's /merge), ''."""
-    from .merger import MERGE_API
-    args = words[1:]
-    if "--help" in args or "-h" in args:
+def _merges_a_pr(words: list[str], command: str = "") -> str:
+    """What merges a pull request in the gh command ``words`` of the call ``command`` (brain.mergedoor.merges), ''."""
+    if not any("merge" in w.lower() or "enqueue" in w.lower() or w == "api" for w in words):
         return ""
-    pos = _first(args, ("-R", "--repo", "--hostname", "-X", "--method", "-f", "-F", "--field", "--raw-field",
-                        "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--cache"))
-    if pos[:2] == ["pr", "merge"]:
-        return "gh pr merge"
-    if pos[:2] == ["api", "graphql"] and any("mergepullrequest" in a.lower() for a in args):
-        return "gh api graphql mergePullRequest"
-    if pos[:1] != ["api"] or not any(MERGE_API.search(p.lstrip("/")) for p in pos[1:]):
-        return ""
-    up = [a.upper() for a in args]
-    put = any(a in ("-XPUT", "--METHOD=PUT") for a in up) or any(
-        a in ("-X", "--METHOD") and i + 1 < len(up) and up[i + 1] == "PUT" for i, a in enumerate(up))
-    return "gh api PUT .../pulls/N/merge" if put else ""
+    from . import mergedoor
+    return mergedoor.merges(words[1:], command)
 
 
 def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
@@ -4848,7 +4836,7 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
     if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
         return None   # the cheap test first: the nested reading only for a call that names gh
     run = (words for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command))
-    what = next((w for words in run if _prog(words[0]) == "gh" for w in [_merges_a_pr(words)] if w), "")
+    what = next((w for words in run if _prog(words[0]) == "gh" for w in [_merges_a_pr(words, command)] if w), "")
     if not what:
         return None
     from . import merger
@@ -4859,13 +4847,13 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
 # --- a merge through the door: a green merge-ready of the head on the base as it is (brain.mergedoor) -------------
 
 def _gated_merges(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "", cfg=None):
-    """(what merges, its words, its folder, the repos that ask) for each gh command of the call, or one it runs, that
+    """(what merges, its words, its folder ('' on another machine, through ssh), the repos that ask) for each gh command of the call, or one it runs, that
     merges a pull request, when a repo of config.json asks for a green merge-ready (merge.repos.*.ready_required);
     nothing otherwise. The cheap test first: the config read and the nested reading only for a call that names gh."""
     if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
         return
-    found = [(what, words, d) for words, d, *_ in actions(cmds, "ps" if powershell else "bash", command=command)
-             if _prog(words[0]) == "gh" for what in [_merges_a_pr(words)] if what]
+    found = [(what, words, "" if sh == "ssh" else d) for words, d, sh, _ in actions(cmds, "ps" if powershell else "bash", command=command)
+             if _prog(words[0]) == "gh" for what in [_merges_a_pr(words, command)] if what]
     if not found:
         return
     from . import mergedoor
@@ -4882,16 +4870,25 @@ def check_merge_ready(cmds: list[tuple[list[str], str]], powershell: bool = Fals
     """A pull request merged in a repo whose config.json entry asks for it (``merge.repos.<owner/name>.ready_required``)
     without a green brain merge-ready of its head whose merged tree was tested on the base as it is now
     (brain.mergedoor: the stamp, then one bounded question to GitHub); so is a merge whose repo, number or head cannot
-    be read. An error of the check itself refuses too (:func:`protected` names the call)."""
+    be read, and so is a second one in the same call: the first moves the base it was tested on, and the whole call is
+    judged before anything in it runs. An error of the check itself refuses too (:func:`protected` names the call)."""
+    seen: set[str] = set()
     for what, words, d, repos in _gated_merges(cmds, powershell, command, cfg):
         from . import mergedoor
         if isinstance(repos, mergedoor.DoorError):
             return f"{what} refused: {repos}; fix it (brain config --check shows what is wrong)"
-        m = mergedoor.asked(what, words[1:], command, lambda d=d: mergedoor.remotes_of(_git_out(d, "remote", "-v")))
+        m = mergedoor.asked(what, words[1:], command,
+                            lambda d=d: mergedoor.remotes_of(_git_out(d, "remote", "-v")) if d else [])
         budget = min(mergedoor.NOW_TIMEOUT, max(1.0, _time_left() - MERGE_RESERVE_S))
-        why = mergedoor.command_refusal(m, repos, lambda slug, pr: mergedoor.pr_now(slug, pr, budget)) if m else ""
+        why = mergedoor.command_refusal(m, repos, lambda slug, pr: mergedoor.pr_now(slug, pr, budget),
+                                        command) if m else ""
         if why:
             return why + (READY_CHAIN_HINT if re.search(r"\bmerge-ready\b", command) else "")
+        slug = mergedoor.asking(m, repos, command).lower() if m else ""
+        if slug in seen:
+            return (f"{what} refused: this call merges twice in {slug}, and the first merge moves the base the second "
+                    "one was tested on: one merge per call, brain merge-ready again before the next")
+        seen |= {slug} - {""}
     return None
 
 

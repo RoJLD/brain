@@ -89,8 +89,8 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    that PR alone is merged, never through `brain ship --run` (it would take the queue's other entries and, on the
    merger, every repo's ship requests): `brain merge-ready PR --slug OWNER/NAME` gates it (open, fresh, nothing of
    main lost, every CI check green at the head, the review stamp with no finding left open, the public check's
-   stamp; `--test`: a PR behind its base has its merged tree tested), a repo that asks for it (`ready_required`) has the
-   door of a merge asked ([merge-driver.md](merge-driver.md)), then `gh pr merge --match-head-commit <head>` merges that head with the repo's allowed method, and the PR
+   stamp); in a repo that asks for it (`ready_required`) a PR behind its base has its merged tree tested (`--test`) and
+   the door of a merge is asked ([merge-driver.md](merge-driver.md)); then `gh pr merge --match-head-commit <head>` merges that head with the repo's allowed method, and the PR
    is read back. A PR the gate refuses, or whose head moved during the gate, is held with its reason; a merge that
    did not land is a failure.
 

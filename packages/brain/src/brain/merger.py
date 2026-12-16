@@ -25,7 +25,8 @@ import re
 LABEL = "brain-ship"
 LABEL_COLOR = "0e8a16"
 LABEL_TEXT = "a ship request: the merger (config.json merge.merger) merges it through brain ship --run"
-MERGE_API = re.compile(r"(?:^|/)repos/[^/\s]+/[^/\s]+/pulls/\d+/merge/?(?:\?\S*)?$")
+# a pull request's /merge, its repo and its number as written: a variable, a substitution or gh's {owner}/{repo} too
+MERGE_API = re.compile(r"(?s)(?:^|/)repos/(.+)/pulls/([^/]+)/merge/?(?:\?.*)?$")
 
 
 def name(cfg_data: dict | None = None) -> str:

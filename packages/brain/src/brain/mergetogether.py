@@ -295,13 +295,17 @@ def _tree(repo: Path, commit: str) -> str:
     return git(repo, "rev-parse", "--verify", f"{commit}^{{tree}}").strip() if commit else ""
 
 
+PROSE = (".md", ".rst", ".txt")   # what a change may hold for an empty choice of tests to prove its merge
+
+
 def untested_code(repo: Path, base: str, result: str, tests: list[str]) -> str:
-    """Why an empty choice of tests proves nothing: the change touches code ('' when tests were chosen, or it holds no
-    Python file)."""
+    """Why an empty choice of tests proves nothing: the change holds more than prose (a script, a schema, any language:
+    nothing ran on it). '' when tests were chosen, or it is prose alone."""
     if tests:
         return ""
-    code = sorted(f for f in mergeready._names(repo, base, result) if f.endswith(".py"))
-    return f"no test was chosen for {len(code)} Python file(s): {', '.join(code[:3])}" if code else ""
+    code = sorted(f for f in mergeready._names(repo, base, result) if not f.lower().endswith(PROSE))
+    return (f"no test was chosen for {len(code)} file(s) that are not prose: {', '.join(code[:3])} (merge the base "
+            "into the PR: its own CI then runs on the merged tree)") if code else ""
 
 
 def carried(g: mergeready.Gate, repo: Path) -> list[dict]:
@@ -325,8 +329,9 @@ def _proved_now(g: mergeready.Gate, repo: Path) -> str:
         return ""
     if p["how"] == "head":
         return f"the head holds {g.base} at {g.base_sha[:8]}: its own checks ran on the merged tree"
+    before = ", ".join(f"#{n}" for n in p.get("after") or []) if p["how"] == "together" else ""
     return (f"{p.get('tests')} test module(s) green on the merge onto {g.base} at {g.base_sha[:8]}"
-            + (f", with {', '.join(f'#{n}' for n in p.get('after') or [])} before it" if p["how"] == "together" else ""))
+            + (f", with {before} before it" if before else ""))
 
 
 def _test_merge(g: mergeready.Gate, repo: Path, python: str, project: str) -> str:
@@ -385,10 +390,14 @@ def _set_proof(t: Together, repo: Path) -> dict | None:
             "tests": len(t.tests), "after": [s.pr for s in t.steps[:-1]]}
 
 
-def _proved_in_order(g: mergeready.Gate, order: list[int]) -> str:
-    """How ``g`` is proved once the PRs before it in ``order`` merged, '' when it is not."""
-    before = order[:order.index(g.pr)] if g.pr in order else []
-    ok = before and any(p["how"] == "together" and p.get("after") == before for p in g.tested)
+def _proved_in_order(g: mergeready.Gate, t: Together, repo: Path) -> str:
+    """How ``g`` is proved once the PRs before it in the set's order merged onto the base as this check read it, '' when
+    it is not: a proof of the same set on an older base is of another tree."""
+    merged = [s for s in t.steps if s.merged]
+    i = next((k for k, s in enumerate(merged) if s.pr == g.pr), 0)
+    before = [s.pr for s in merged[:i]]
+    ok = before and any(p["how"] == "together" and p["onto_tree"] == _tree(repo, merged[i - 1].github)
+                        for p in g.tested)
     return f"tests green with {', '.join(f'#{n}' for n in before)} before it: it merges after them" if ok else ""
 
 
@@ -403,7 +412,7 @@ def prove_set(t: Together, repo: Path, required: bool) -> None:
         if proof and g.pr == t.steps[-1].pr and proof not in g.tested:
             g.tested.append(proof)
         if required:
-            how = _proved_now(g, repo) or _proved_in_order(g, t.order)
+            how = _proved_now(g, repo) or _proved_in_order(g, t, repo)
             g.add(mergeready.MERGED_TREE, bool(how), how or f"its own merge onto {g.base} at {g.base_sha[:8]} was not "
                                                             f"tested: brain merge-ready {g.pr} --test")
 

@@ -165,13 +165,18 @@ def test_a_surprise_refuses(monkeypatch):
     assert "names no stamp" in _door(slug="../..") and "names no stamp" in _door(head="abc")
 
 
-def test_which_repos_ask(asks):
+def test_which_repos_ask(asks, monkeypatch):
     assert mergedoor.required() == {"acme/engine"}
 
     def of(value):
         return mergedoor.required(config.Config(None, Path("."), {"merge": value}))
     assert of({"repos": {"a/b": {"ready_required": "true"}}}) == {"a/b"}   # a wrong type keeps the door shut
     assert of({"repos": {"a/b": {"ready_required": None}, "c/d": True}}) == of({"repos": []}) == of([]) == set()
+    monkeypatch.delenv("BRAIN_CONFIG")
+    assert mergedoor.required(config.Config(None, Path("."), {})) == set()   # no personal brain: nobody asks
+    monkeypatch.setenv("BRAIN_PERSONAL", str(asks.parent / "moved"))
+    with pytest.raises(mergedoor.DoorError, match="has no config.json"):
+        mergedoor.required(config.Config(None, Path("."), {}))
     with pytest.raises(mergedoor.DoorError, match="config.json cannot be read"):
         mergedoor.required(config.Config(Path("x"), Path("."), {}, "config.json: not JSON"))
 
@@ -201,10 +206,12 @@ PIN = f"--match-head-commit {H}"
     f"gh pr merge 7 -R acme/engine --merge {PIN}", f"gh -R acme/engine pr merge 7 -sd {PIN}",
     f"gh pr merge 7 --repo=github.com/Acme/Engine --match-head-commit={H}", f"gh pr merge 7 -sRacme/engine {PIN}",
     f"gh pr merge https://github.com/acme/engine/pull/7 {PIN}", f"gh pr merge '#7' -R acme/engine -b 'pr 8' {PIN}",
-    f"GH_REPO=acme/engine gh pr merge 7 {PIN}", f"export GH_REPO='acme/engine'; gh pr merge 7 {PIN}",
     f"n=7; gh pr merge $n -R acme/engine {PIN}", f"bash -c 'gh pr merge 7 -R acme/engine {PIN}'",
     f"timeout 60 gh pr merge 7 -R acme/engine {PIN}", f"env GH_HOST=github.com gh.exe pr merge 7 -R acme/engine {PIN}",
     f"gh api -X PUT repos/acme/engine/pulls/7/merge -f merge_method=squash -f sha={H}",
+    f"gh api -X=PUT repos/acme/engine/pulls/7/merge -f sha={H}", f"gh api -iXPUT repos/acme/engine/pulls/7/merge -f sha={H}",
+    f"gh api -X \"$M\" repos/acme/engine/pulls/7/merge -f sha={H}", f"gh pr merge 7 -R acme/engine -b --help {PIN}",
+    f"gh pr merge 7 -R acme/engine --disable-auto=false --auto=false {PIN}",
     f"gh api --method=PUT '/repos/acme/engine/pulls/7/merge?x=1' -fsha={H}",
 ])
 def test_the_guard_asks_the_door_for_a_merge_in_a_repo_that_asks(github, command):
@@ -221,6 +228,10 @@ def test_the_guard_asks_the_door_for_a_merge_in_a_repo_that_asks(github, command
     "gh api -X PUT repos/acme/lab/pulls/7/merge", "gh pr merge https://github.com/acme/lab/pull/7 -R acme/engine",
     "gh pr merge 7 -R acme/engine --disable-auto", "gh pr merge --help", "gh pr view 7 -R acme/engine",
     "gh api repos/acme/engine/pulls/7/merge", "git merge origin/main", "echo gh pr merge 7 -R acme/engine",
+    "for n in 1 2; do gh pr merge $n -R acme/lab; done", "for n in 1 2; do gh api -X PUT repos/acme/lab/pulls/$n/merge; done",
+    "for n in 1 2; do gh api -X PUT repos/acme/lab/pulls/${n}/merge; done", "gh api -X PUT repos/acme/lab/contents/${f}",
+    "gh pr merge 7 -R acme/lab && gh pr merge 8 -R acme/lab", "gh api -X PUT repos/acme/engine/issues/7/lock",
+    'gh api -X PUT "repos/acme/engine/contents/$f"', "cd - && gh pr merge 7 -R acme/lab",
 ])
 def test_another_repos_merge_and_a_read_are_never_asked(github, command):
     assert _judge(command) is None, command
@@ -237,8 +248,24 @@ def test_another_repos_merge_and_a_read_are_never_asked(github, command):
     (f"for n in 7 8; do gh pr merge $n -R acme/engine {PIN}; done", "number cannot be read"),
     (f'gh pr merge 7 -R "$REPO" {PIN}', "is not written out"),
     (f"GH_REPO=$X gh pr merge 7 {PIN}", "is not written out"),
-    (f'cd "$DIR" && gh pr merge 7 {PIN}', "the folder it runs in is a variable"),
+    (f'cd "$DIR" && gh pr merge 7 {PIN}', "the folder it runs in cannot be followed"),
     ("gh api -X PUT repos/$O/engine/pulls/7/merge", "path is not written out"),
+    ("gh api -X PUT repos/$R/pulls/7/merge", "path is not written out"),
+    ('gh api -X PUT "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls/7/merge"', "path is not written"),
+    ('gh api -X PUT "$URL"', "path is not written out"), ("gh api -X PUT repos/acme/lab/pulls/7/$what", "not written out"),
+    ("gh api -X PUT repos/acme/engine/pulls/$N/merge", "number cannot be read"),
+    ("for n in 7 8; do gh api -X PUT repos/acme/engine/pulls/${n}/merge; done", "number cannot be read"),
+    ('gh api -X PUT "repos/acme/engine/pulls/$(gh pr view --json number -q .number)/merge"', "number cannot be read"),
+    ("gh pr merge 7 -t ${t} -R acme/engine", "does not pin"), ("gh api -X ${M} repos/acme/engine/pulls/7/merge", "written"),
+    ("gh api repos/acme/engine/pulls/${n}/merge -X PUT", "number cannot be read"),
+    ("cd - && gh pr merge 7", "cannot be followed"), ("env -C ../engine gh pr merge 7", "cannot be followed"),
+    ("cd /no/such/folder && gh pr merge 7", "folder it runs in cannot be read"),
+    ("git worktree add ../wt7 && cd ../wt7 && gh pr merge 7 --merge", "folder it runs in cannot be read"),
+    ("ssh box gh pr merge 7", "folder it runs in cannot be read"),
+    ("URL=$(gh pr view 7 -R acme/engine --json url -q .url); gh pr merge \"$URL\" -R acme/lab", "number cannot be read"),
+    ("for u in https://github.com/acme/engine/pull/7; do gh pr merge $u -R acme/lab; done", "number cannot be read"),
+    ("echo https://github.com/acme/engine/pull/7 | xargs gh pr merge -R acme/lab --merge", "number cannot be read"),
+    ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", "a node id"),
     ("gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
      "names its PR by a node id"),
 ])
@@ -253,14 +280,50 @@ def test_the_checkouts_remote_names_the_repo_when_the_command_does_not(github, m
     _stamp()
     engine, lab = make_repo("engine", {"a": "a\n"}), make_repo("lab", {"a": "a\n"})
     run_git(engine, "remote", "add", "up", "https://github.com/acme/engine.git")
-    run_git(lab, "remote", "add", "origin", "git@github.com:acme/lab.git")
+    run_git(lab, "remote", "add", "origin", "git@gh-work:acme/lab.git")   # an ssh alias: GitHub's too
     assert _judge(f"gh pr merge 7 {PIN}", engine) is None and len(github) == 1
     assert "does not pin" in _judge("gh pr merge 7", engine)
     assert "does not pin" in _judge(f'cd "{engine.as_posix()}" && gh pr merge 7', lab)
-    assert "does not pin" in _judge("gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge'", engine)
+    assert "does not pin" in _judge("gh api --method PUT 'repos/{owner}/{repo}/pulls/7/merge'", engine)
+    run_git(engine, "remote", "set-url", "up", "git@gh-work:acme/engine.git")
+    assert "does not pin" in _judge("gh pr merge 7", engine)
     assert _judge("gh pr merge 7", lab) is None
     assert "does not pin" in _judge(f"Set-Location '{engine.as_posix()}'; gh pr merge 7", lab, powershell=True)
-    assert "does not pin" in _judge("$env:GH_REPO = 'acme/engine'; gh pr merge 7", lab, powershell=True)
+    assert "may merge in acme/engine or acme/lab" in _judge("$env:GH_REPO = 'acme/engine'; gh pr merge 7", lab, True)
+    assert "cannot be followed" in _judge("Set-Location (Join-Path .. engine); gh pr merge 7", lab, powershell=True)
+    assert "number cannot be read" in _judge("7, 8 | % { gh pr merge $_ }", engine, powershell=True)
+
+
+def test_gh_repo_alone_names_the_repo_in_a_folder_without_one(github, tmp_path):
+    for command in (f"GH_REPO=acme/engine gh pr merge 7 {PIN}", f"export GH_REPO='acme/engine'; gh pr merge 7 {PIN}"):
+        assert "no green brain merge-ready of the head" in _judge(command, tmp_path), command
+    assert _judge("GH_REPO=acme/lab gh pr merge 7", tmp_path) is None
+
+
+def test_another_commands_gh_repo_never_lifts_the_door(github, make_repo):
+    """GH_REPO is read over the whole call: every value counts, and one repo that asks is enough."""
+    _stamp()
+    engine = make_repo("engine", {"a": "a\n"})
+    run_git(engine, "remote", "add", "origin", "https://github.com/acme/engine.git")
+    for command in (f"GH_REPO=acme/engine gh pr merge 7 {PIN} && GH_REPO=acme/lab gh pr merge 8",
+                    "gh pr merge 7 --merge && GH_REPO=acme/lab gh pr merge 8",
+                    "gh pr merge 7 -b 'see GH_REPO=acme/lab'"):
+        assert "may merge in" in _judge(command, engine), command
+    assert github == []
+
+
+def test_one_merge_per_call_in_a_repo_that_asks(github, monkeypatch):
+    """Both PRs proved on the same base: the first merge moves it under the second."""
+    _stamp()
+    _stamp(pr=8, head=OTHER)
+    two = f"gh pr merge 7 -R acme/engine {PIN} && gh pr merge 8 -R acme/engine --match-head-commit {OTHER}"
+    heads = {7: H, 8: OTHER}
+    monkeypatch.setattr(mergedoor, "pr_now", lambda slug, pr, t=0: _now(head=heads[pr])(slug, pr))
+    assert "this call merges twice in acme/engine" in _judge(two)
+    assert _judge(two.split(" && ")[0]) is None and _judge(two.split(" && ")[1]) is None
+    between = two.replace(" && ", " && gh pr merge 3 -R acme/lab && ")
+    assert "this call merges twice in acme/engine" in _judge(between)
+    assert _judge(f"{two.split(' && ')[0]} && gh pr merge 3 -R acme/lab") is None
 
 
 def test_nothing_is_asked_without_the_key_and_a_config_that_cannot_be_read_refuses(github, asks, monkeypatch):
@@ -327,6 +390,9 @@ def test_guard_sh_without_python_reads_the_key(asks, tmp_path, monkeypatch, text
     assert bool(out) is refused, out
     if out:
         assert "ready_required" in json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+    asks.unlink()   # a personal brain named, its config.json gone: which repos ask is unknown
+    (tmp_path / "home").mkdir(exist_ok=True)
+    assert _guard_sh(tmp_path, p, "shell")
     p["tool_input"]["command"] = "gh issue list"
     assert _guard_sh(tmp_path, p, "shell") == ""
 
@@ -380,7 +446,7 @@ def test_the_night_queue_asks_the_door_at_its_merge(asks, tmp_path, monkeypatch,
     assert (state, "the merge's door" in why) == (("held", True) if held else ("merged", False)), why
     assert any(c[:3] == ["gh", "pr", "merge"] for c in fake.calls) is not held
     gate = next(c for c in fake.calls if "merge-ready" in c)
-    assert "--test" in gate   # a PR behind its base has its merged tree tested, not held for it
+    assert ("--test" in gate) is (repo == "acme/engine")   # no new check in a repo that never asked
 
 
 # --- brain merge-ready proves the merged tree ---
@@ -465,10 +531,20 @@ def test_no_test_chosen_proves_nothing_for_code(prs, monkeypatch, capsys):
     prs.main({"other.txt": "x\n"})
     monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a, **k: ([], "none", ""))
     assert _ready(prs, "1", "--test") == 1
-    assert "no test was chosen for 2 Python file(s): one.py, tests/test_one.py" in capsys.readouterr().out
+    assert "no test was chosen for 2 file(s) that are not prose: one.py, tests/test_one.py" in capsys.readouterr().out
     monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a, **k: ([], "x", "brain impact failed: x"))
     assert _ready(prs, "1", "--test") == 1
     assert "BLOCK merged-tree brain impact failed" in capsys.readouterr().out
+
+
+def test_an_empty_choice_proves_a_merge_of_prose_alone(prs, make_repo):
+    base = run_git(prs.repo, "rev-parse", "main").strip()
+    prose = make_repo.commit(prs.repo, {"docs/a.md": "a\n", "NOTES.txt": "b\n"})
+    assert mergetogether.untested_code(prs.repo, base, prose, []) == ""
+    for name in ("hook.sh", "config.schema.json", "app.ts", "Makefile"):
+        head = make_repo.commit(prs.repo, {name: "x\n"})
+        assert name in mergetogether.untested_code(prs.repo, prose, head, []), name
+        assert mergetogether.untested_code(prs.repo, prose, head, ["tests/test_x.py"]) == ""
 
 
 def test_tests_are_not_run_for_a_pr_something_else_blocks(prs, monkeypatch, capsys):
@@ -518,6 +594,11 @@ def test_the_first_pr_of_a_set_behind_main_needs_its_own_test(prs, capsys):
     assert "no green brain merge-ready" in _refused(prs, 1)
     assert _ready(prs, "1", "--test") == 0
     assert _ready(prs, "1", "--with", "2", "--test") == 0   # its proof carried, the set is ready
+    prs.main({"more.txt": "y\n"})   # the set's proof is of a tree the PRs no longer leave
+    assert _ready(prs, "1", "--test") == 0
+    capsys.readouterr()
+    assert _ready(prs, "1", "--with", "2") == 1
+    assert "BLOCK merged-tree its own merge onto main" in capsys.readouterr().out
 
 
 def test_a_set_not_tested_proves_nothing(prs, capsys):
@@ -606,7 +687,7 @@ def test_a_check_that_cannot_run_again_blocks(pub, monkeypatch, capsys):
     assert "the public check could not run again: the private repos cannot be compared" in capsys.readouterr().out
 
 
-def test_the_environment_names_a_repo_too(github, monkeypatch):
+def test_the_environment_names_a_repo_too(github, monkeypatch, tmp_path):
     monkeypatch.setitem(os.environ, "GH_REPO", "acme/engine")
-    assert "does not pin" in _judge("gh pr merge 7")
+    assert "does not pin" in _judge("gh pr merge 7", tmp_path)
     assert _judge("gh pr merge 7 -R acme/lab") is None

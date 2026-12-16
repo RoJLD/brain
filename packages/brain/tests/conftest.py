@@ -24,8 +24,9 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT
 # OTEL_*: the OpenTelemetry export's settings (brain.ipchealth renders and checks Claude Code's), and a shell's
 # OTEL_EXPORTER_OTLP_HEADERS may carry the machine's token: none reaches a test
 FAMILIES = ("BRAIN_", "CLAUDE", "GIT_", "RESEARCH_GRAPH_", "OTEL_")
-# a token that would reach the owner's GitHub account, the editor a test would open on the owner's screen
-CLEARED = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "EDITOR", "VISUAL"})
+# a token that would reach the owner's GitHub account, the repo gh acts on, the editor a test would open on the owner's
+# screen
+CLEARED = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_REPO", "EDITOR", "VISUAL"})
 RUNNER = frozenset({"BRAIN_TEST_ROOT", "BRAIN_TEST_WORKERS"})   # the suite's own knobs, read by this file alone
 PINNED = frozenset({"BRAIN_HOME", "BRAIN_SELFTIME", "BRAIN_NOTIFY", "BRAIN_STRICT", "BRAIN_PERMISSIONS",
                     "BRAIN_CONFIG", "CLAUDE_CONFIG_DIR", "LOCALAPPDATA", "CLAUDE_CODE_TMPDIR",

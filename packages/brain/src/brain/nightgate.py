@@ -176,9 +176,15 @@ def _door(pr: dict, head: str, lot: dict, runner: Runner) -> str:
 
 def _gate_refusal(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> str:
     """Why brain merge-ready does not let this PR's gated head merge ('' when it does): a check that blocks, or a
-    head that moved since the night read it. ``--test``: a PR behind its base has its merged tree tested."""
+    head that moved since the night read it. ``--test``, in a repo that asks for the door only: a PR behind its base
+    has its merged tree tested."""
+    from . import mergedoor
+    try:
+        test = ["--test"] if pr["repo"].lower() in mergedoor.required() else []
+    except mergedoor.DoorError as exc:
+        return f"the merge's door: {exc}"
     g = runner(brain_argv("merge-ready", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"],
-                          "--test", "--json"), Path(lot["cwd"]), st["lot_timeout_minutes"] * 60.0)
+                          *test, "--json"), Path(lot["cwd"]), st["lot_timeout_minutes"] * 60.0)
     gate = _json_result(g.out)
     if g.rc != 0 or gate.get("ready") is not True:
         blocks = [str(c.get("check")) for c in gate.get("checks") or [] if isinstance(c, dict) and not c.get("ok")]
