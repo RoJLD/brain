@@ -70,7 +70,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import closemerged, collisions, governor, lotpolicy, planclaims, quota, resume, wavegate, waveretro, waves
+from . import (closemerged, collisions, governor, lotpolicy, planclaims, quota, ready, resume, wavegate, waveretro,
+               waves)
 from .lotpolicy import (CARRY_DAYS, POINTS, Ceiling, Params, budget_of, is_code, module_history, params_of,
                         points_of, split_command, starvation_line, starvation_slot)
 
@@ -99,6 +100,7 @@ class Unit:
     after: list[str] = field(default_factory=list)      # its open prerequisites in the wave
     outside: list[str] = field(default_factory=list)    # its open prerequisites outside the wave
     claimed: list[str] = field(default_factory=list)    # its open prerequisites another worker holds (in no lot)
+    unreleased: dict[str, str] = field(default_factory=dict)   # its done ones the pinned engine lacks -> their PR
     usd: float | None = None                             # its recorded estimate (props.cost_estimate's usd=)
     merged: list[str] = field(default_factory=list)      # its merged PRs, when --include-merged keeps it
     strong: list[str] = field(default_factory=list)      # the entries of ``files`` that say what it edits
@@ -160,6 +162,8 @@ class WavePlan:
     carried: dict = field(default_factory=dict)          # carried with a lot: item -> {lot, age, move}
     monoliths: list[dict] = field(default_factory=list)  # code files 4+ items collide on (:func:`monoliths_of`)
     modules: dict = field(default_factory=dict)          # the modules' merged PRs read (:func:`module_history`)
+    gate: dict = field(default_factory=dict)             # the pinned release read (brain.releasedeps.Gate.as_dict)
+    gate_lines: list[str] = field(default_factory=list)  # what the plan says of it (none when it was read)
 
     def as_dict(self) -> dict:
         return {"wave": self.wave, "id": self.wid, "caps": self.caps, "slot": self.slot, "merged": self.merged,
@@ -173,6 +177,7 @@ class WavePlan:
                 "history": self.history, "hot": self.hot,
                 "unknown": sorted(u.id for u in self.units.values() if not u.known),
                 "outside": {u.id: u.outside for u in self.units.values() if u.outside},
+                "unreleased": {u.id: u.unreleased for u in self.units.values() if u.unreleased}, "gate": self.gate,
                 "claimed_after": {u.id: u.claimed for u in self.units.values() if u.claimed}}
 
 
@@ -335,7 +340,8 @@ def units_of(plan: waves.Plan, st: resume.Store, wid: str, extra_hot: tuple[str,
            if plan.status(i) in waves.OPEN and not plan.held(i)}
     for i, u in out.items():
         u.claimed = sorted(d for d in plan.blockers(i) if plan.held(d))
-        u.outside = sorted(d for d in plan.blockers(i) if d not in out and d not in u.claimed)
+        u.unreleased = plan.unreleased(i)
+        u.outside = sorted(d for d in plan.blockers(i) if d not in out and d not in u.claimed and d not in u.unreleased)
         u.after = sorted(_inside(plan, i, set(out)))
     return out
 
@@ -724,13 +730,20 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]]) -> tuple[
 
 def as_done(pl: waves.Plan, ids) -> waves.Plan:
     """The plan with ``ids`` counted done: out of the open items, the lots and the quick-win slot's candidates, and
-    satisfied as a prerequisite."""
+    satisfied as a prerequisite. ``ids`` as :func:`merged_of` gives them (item -> its merged PRs): those PRs stand for
+    the ``props.pr`` the items do not hold yet, which the gate of the pinned release reads (brain.releasedeps)."""
+    refs = ids if isinstance(ids, dict) else {}
     ids = set(ids)
     if not ids:
         return pl
-    nodes = {k: ({**n, "status": "done"} if k in ids else n) for k, n in pl.nodes.items()}
+
+    def done(k: str, n: dict) -> dict:
+        p = waves._props(n)
+        pr = ", ".join(x for x in (str(p.get("pr") or ""), *(refs.get(k) or ())) if x)
+        return {**n, "status": "done", "props": {**p, "pr": pr} if pr else p}
+    nodes = {k: (done(k, n) if k in ids else n) for k, n in pl.nodes.items()}
     out = waves.build(nodes, pl.edges, pl.ddrs)
-    out.claims = pl.claims   # the claims read stay on the plan
+    out.claims, out.foreign, out.gate = pl.claims, pl.foreign, pl.gate   # what was read stays on the plan
     return out
 
 
@@ -738,7 +751,7 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
          hot: tuple[str, ...] = (), repos: list[tuple[str, Path]] | None = None,
          include_merged: bool = False, merged: tuple[dict, dict] | None = None,
          read_merged: bool = True, workers: int | None = None, claims=None, today: date | None = None,
-         settings: Params | None = None) -> WavePlan:
+         settings: Params | None = None, gate=None) -> WavePlan:
     """The plan of ``wave`` (its release or id; default the current wave, brain next's) in ``store``. With ``repos``
     ((name, checkout)), the items their merged PRs deliver and not closed yet count as done (:func:`merged_of`; or
     ``merged``, that pair already read; none read when ``read_merged`` is false), unless ``include_merged`` keeps them
@@ -746,9 +759,11 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     strong entry gets the files its module's last merged PRs touched (:func:`module_history`). ``claims``
     (brain.planclaims.View): the items another worker holds are in no lot, listed apart. ``settings``: config.json
     ``wave_plan`` (default read from ``root``, :func:`params_of`): the convergence ceiling and the starvation slot's
-    share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot).
+    share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot). A
+    prerequisite another store holds is read there, and one merged in the engine counts as met only once the pinned
+    release holds it (brain.ready.link; ``gate``, brain.releasedeps.Gate, when already read).
     :class:`ValueError` when the store holds no such wave."""
-    pl = planclaims.mark(waves.load(store, root), claims)
+    pl = ready.link(planclaims.mark(waves.load(store, root), claims), root, store, gate)
     wid = _wave_id(pl, wave, store)
     prm = settings if settings is not None else params_of(root)
     day = today or datetime.now(timezone.utc).date()
@@ -772,7 +787,8 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     slot = waves.quickwin_slot(pl, wid)
     wp = WavePlan(pl.label(wid), wid, units, numbered, [[lot.n for lot in g] for g in rounds], c.conflicts,
                   _hot_shared(units, numbered), caps, slot, said, c.possible, c.cuts,
-                  _history_of(history, units), *_claims_of(pl, wid, claims), params=prm, modules=mods)
+                  _history_of(history, units), *_claims_of(pl, wid, claims), params=prm, modules=mods,
+                  gate=pl.gate.as_dict(), gate_lines=pl.gate.lines())
     _policy(wp, pl, st, c, (tuple(hot), hot_hist), day, project)
     return wp
 
@@ -882,9 +898,9 @@ def _wave_id(pl: waves.Plan, wave: str, store: Path) -> str:
 
 
 def waiting(lots: list[Lot], units: dict[str, Unit], caps: dict) -> None:
-    """Each lot's ``waits``: the lots that hold its prerequisites, and those another worker holds (brain.planclaims);
-    else, in a later round, the cap that binds; else, in the first round past the lots that can start now, why fewer
-    can."""
+    """Each lot's ``waits``: the lots that hold its prerequisites, those another worker holds (brain.planclaims) and
+    those merged in the engine that the pinned release does not hold (brain.releasedeps); else, in a later round, the
+    cap that binds; else, in the first round past the lots that can start now, why fewer can."""
     of = {i: lot.n for lot in lots for i in lot.items}
     for k, lot in enumerate(lots):
         after = _prerequisites(lot, units, of)
@@ -899,11 +915,19 @@ def waiting(lots: list[Lot], units: dict[str, Unit], caps: dict) -> None:
 
 
 def _prerequisites(lot: Lot, units: dict[str, Unit], of: dict[str, int]) -> str:
-    """What a lot waits on: the lots that hold its items' prerequisites, then those another worker holds; ''."""
+    """What a lot waits on: the lots that hold its items' prerequisites, then those another worker holds, then the
+    engine changes not released; ''."""
     before = sorted({of[d] for i in lot.items for d in units[i].after if d in of and of[d] != lot.n})
     held = sorted({d for i in lot.items for d in units[i].claimed})
     parts = [f"after lot {', '.join(map(str, before))}"] if before else []
-    return "; ".join(parts + ([f"after {', '.join(held)}, claimed by another worker"] if held else []))
+    parts += [f"after {', '.join(held)}, claimed by another worker"] if held else []
+    late = {d: pr for i in lot.items for d, pr in units[i].unreleased.items()}
+    return "; ".join(parts + ([f"after {_unreleased(late)}"] if late else []))
+
+
+def _unreleased(late: dict[str, str]) -> str:
+    """'wi-a, merged in brain #470, not in the pinned release'."""
+    return ", ".join(f"{d} (merged in {pr}, not in the pinned release)" for d, pr in sorted(late.items()))
 
 
 def _hot_shared(units: dict[str, Unit], lots: list[Lot]) -> dict[str, list[str]]:
@@ -929,6 +953,8 @@ def _item(u: Unit) -> str:
         notes.append(f"waits on {', '.join(u.outside)} outside the wave")
     if u.claimed:
         notes.append(f"waits on {', '.join(u.claimed)}, claimed by another worker")
+    if u.unreleased:
+        notes.append(f"after {_unreleased(u.unreleased)}")
     if u.history:
         notes.append(f"surface from {u.module}'s last merged PRs")
     return u.id + (f" [{', '.join(notes)}]" if notes else "")
@@ -1050,7 +1076,7 @@ def _now_line(c: dict) -> str:
 
 def _render_tail(wp: WavePlan, lines: list[str]) -> list[str]:
     """The plan after its head: merged items, the quick-win slot, the rounds, the lots that wait, the conflicts."""
-    lines += merged_lines(wp) + wp.claim_lines
+    lines += merged_lines(wp) + wp.claim_lines + wp.gate_lines
     line = waves.slot_line(wp.slot, wp.wid)
     if line:
         lines.append(line[:1].upper() + line[1:])

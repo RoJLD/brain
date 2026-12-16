@@ -98,7 +98,7 @@ from pathlib import Path
 
 from functools import lru_cache
 
-from . import (acks, actions, config, decisions, forecast, gates, graph, guards, paths, permissions, priorities, projects,
+from . import (acks, actions, chain, config, decisions, forecast, gates, graph, guards, paths, permissions, priorities, projects,
                records, resume, secretscan, timing)
 
 KINDS = decisions.KINDS
@@ -253,15 +253,9 @@ class Graph:
 
     def unblocks(self, attached) -> list[str]:
         """The open items and pending milestones among ``attached`` and downstream of them."""
-        seen: set[str] = set()
-        stack = [a for a in attached if self.is_open(a)]
-        while stack:
-            x = stack.pop()
-            if x in seen:
-                continue
-            seen.add(x)
-            stack += [y for y in self.down.get(x, ()) if y not in seen and self.is_open(y)]
-        return sorted(n for n in seen if self.nodes[n].get("type") in ITEM_TYPES)
+        own = {a for a in attached if self.is_open(a)}
+        return sorted(n for n in own | chain.downstream(own, self.down, self.is_open)
+                      if self.nodes[n].get("type") in ITEM_TYPES)
 
 
 def load_graph(store: Path | None) -> Graph:
@@ -269,14 +263,11 @@ def load_graph(store: Path | None) -> Graph:
     if store is None or not (store / "nodes").is_dir():
         return g
     g.nodes = resume._nodes(store)  # libyaml's loader when there is one: a large store loads faster
-    for e in resume._edges(store):
-        src, dst, kind = str(e.get("from")), str(e.get("to")), e.get("type")
-        if kind == "depends_on":
-            g.down.setdefault(dst, set()).add(src)
-        elif kind == "part_of":
-            g.down.setdefault(src, set()).add(dst)
-        elif kind == "specified_by":
-            g.by_spec.setdefault(dst, set()).add(src)
+    edges = resume._edges(store)
+    g.down = chain.dependents(edges, kinds=("depends_on",), up=("part_of",))   # a gate holds nothing up here
+    for e in edges:
+        if e.get("type") == "specified_by":
+            g.by_spec.setdefault(str(e.get("to")), set()).add(str(e.get("from")))
     g.text = {nid: json.dumps(n.get("props") or {}, ensure_ascii=False, default=str) for nid, n in g.nodes.items()
               if g.is_open(nid)}
     return g

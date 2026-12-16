@@ -37,6 +37,7 @@ TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]")
 TAG = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 SUFFIX = re.compile(r"^(?:upgrade|added|fixes|changes|\d+)$")   # <item>-<suffix>.md: one PR's second fragment
 CLOSED = ("done", "dropped")
+NO_LEDGER = "no changelog fragment folder"   # a repo the overlay leaves out by design, not one git could not read
 SEP = "\x1f"   # between a commit's fields in git log's output
 END = "\x1e"   # after each commit
 
@@ -332,7 +333,7 @@ def _read_repo(name: str, path: Path, version: str, since: str, until: str,
     try:
         start, end = span(path, version, since, until)
         if ledger and not has_fragment_folder(path, end):
-            return False, [], (f"no changelog fragment folder at {end}: its PR titles name the items they file, "
+            return False, [], (f"{NO_LEDGER} at {end}: its PR titles name the items they file, "
                                "not what merged")
         prs = merged_prs(path, name, start, end)
         day = _git(path, "log", "-1", "--format=%cs", start).strip()

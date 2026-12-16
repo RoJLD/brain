@@ -299,6 +299,13 @@ def _entries_surface() -> dict:
     return {k: list(v) for k, v in hubentries.KEYS.items()}
 
 
+def _next_all_surface() -> dict:
+    """What a reader of brain next --all --json keeps reading (brain.backlog): its keys by object, the states and the
+    bands of what an item frees; the projects and the items are the stores' data."""
+    from . import backlog
+    return {k: list(v) for k, v in backlog.KEYS.items()}
+
+
 def _lens_v() -> int:
     from . import lensgraph
     return lensgraph.V
@@ -407,6 +414,8 @@ def _registry() -> tuple[Contract, ...]:
                  "out (its v)", _graphs_search_v, _graphs_search_surface),
         Contract("modules-entries", "output", "brain modules --entries --json: the pages of the registry's "
                  "realisations (its v)", _entries_v, _entries_surface),
+        Contract("next-all", "output", "brain next --all --json and --scope REF --json: every project's row and the "
+                 "open items in one order (next-all/v<N>)", _const_v("backlog", "FORMAT"), _next_all_surface),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

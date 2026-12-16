@@ -732,6 +732,14 @@ those keys. An additive key keeps `v` 1; a rename, a removal or a retype is `v` 
 not know as it is. Its index (`<BRAIN_HOME>/cache/graphs-search/`) is derived, never a contract: it is rebuilt when
 its own version changes.
 
+**Out: the whole backlog.** `brain next --all --json` and `brain next --scope REF --json` print every project's row and
+the open items of all of them in one order (`brain.backlog`, [next-all.md](next-all.md#the-json-next-allv1)): `v` 1,
+`format` `next-all/v1`, `scope`, `owner`, `projects`, `totals`, `backlog`, `ready`, `gate` and `errors`. Its keys are
+declared once (`brain.backlog.KEYS`) and locked as the contract `next-all`; `tests/test_backlog.py` checks that a real
+run writes exactly those keys. An additive key keeps `v` 1; a rename, a removal, a retype or a state that changes
+meaning is `v` 2. A reader ignores a key it does not know and skips a row of `projects` whose `kind` it does not know
+(a container that adds up the rows below it may come); a count that is not known is null, never 0.
+
 **Out: the workspace document.** `brain workspace explain --json` prints what a session of a project gets
 (`brain.workspace.resolve`, wi-brain-workspace-explain; [typologies.md](typologies.md#the-workspace)), and
 `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` holds the same document for the SessionStart hook and, later,
@@ -1007,7 +1015,7 @@ and adds what nothing declared:
 | Kind | The contracts | Its version |
 |---|---|---|
 | `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`) and its stacks' (`stacks`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects`, `stacks` and `template` |
-| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`), `brain graphs --atlas --json` (`graphs-atlas`: its keys and vocabularies), `brain modules --entries --json` (`modules-entries`: its keys); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>`; `brain.atlas.ATLAS`; `brain.hubentries.V` |
+| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`), `brain graphs --atlas --json` (`graphs-atlas`: its keys and vocabularies), `brain modules --entries --json` (`modules-entries`: its keys), `brain next --all --json` (`next-all`: its keys); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>`; `brain.atlas.ATLAS`; `brain.hubentries.V`; `next-all/v<N>` (`brain.backlog.V`) |
 | `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); `brain serve`'s HTTP read API (`brain-api`: its paths, envelope and error, [serve.md](serve.md)); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; `brain-api/v<N>`'s `N` (`brain.readapi.API`); a hook file's format line |
 
 Each version is read from its one source, never retyped. A `--json` output the table does not name is the engine's

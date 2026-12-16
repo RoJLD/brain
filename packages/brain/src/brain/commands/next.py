@@ -1,6 +1,8 @@
 """``brain next``: what comes next, from the graph's waves at zero token (brain.waves): the current wave, its
 quick wins, its carried items first, then its startable items, each group ranked (brain.ranking), what waits on the
-owner, the first round of its lots (brain.lots, brain wave plan), then the next wave.
+owner, the first round of its lots (brain.lots, brain wave plan), then the next wave, then the items that just became
+free to start (brain.ready). ``--all`` and ``--scope REF``: every project in one table and the open items of all of
+them in one order (brain.backlog).
 """
 
 from __future__ import annotations
@@ -8,8 +10,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .. import ageing, lots, nextrelease, planclaims, priorities, queue, reviewowed, waves
-from ._common import _project, _repos, _store
+from .. import (ageing, faults, lots, nextrelease, planclaims, priorities, projects, queue, ready, releasedeps,
+                reviewowed, waves)
+from ._common import _project, _repos, _store, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 56   # its usage lines' place in brain --help's epilog
@@ -38,7 +41,19 @@ USAGE = """\
                  claims that cannot be read said (the plan degraded; --json: claims); the PRs merged without their
                  review round (brain review-owed; --json: review_owed); last, the questions sessions
                  asked {owner} in the last 7 days, live or archived, still unanswered (brain.asks; --json:
-                 session_asks)
+                 session_asks); the items, in a wave or in none, whose last prerequisite was met in the last 3 days
+                 (brain.ready; --json: ready). A prerequisite another store holds is read there, and one merged in the
+                 engine is met only once the release the brain pins holds it (brain.releasedeps; --json: gate), but
+                 for an item of the engine itself
+  brain next --all | --scope REF [--top N] [--explain] [--json]   every project of the registry (or of a node's
+                 subtree in the scope tree, brain scopes) in one table: its open wave, its open items startable,
+                 doing, blocked, waiting on {owner} or claimed, and its next ones; a project whose items live in
+                 another store counts those and says where, a read-only one says so. Then the whole backlog, a wave or
+                 none, in four groups, the first N (5) items to take of each: small with a large effect, medium with a
+                 large effect, large ones (one at a time), everything else. A large effect: P0 or P1, or P2 that frees
+                 5 open items or more in every store, directly or through others; an item without a size counts as M,
+                 marked unsized; what waits on {owner} is marked, never hidden. --explain: each part of an item's
+                 place; --json: the whole order (next-all/v1, docs/next-all.md)
 """
 
 
@@ -50,14 +65,14 @@ def _merged(pl: waves.Plan, repos: list) -> tuple[dict, dict]:
     return lots.merged_of(pl, pend[0], repos)   # a repo git cannot read is skipped there, its items open
 
 
-def _lots(args, root: Path, store: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View):
+def _lots(args, root: Path, store: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View, gate):
     """The current wave's plan (brain.lots, with the merged items and the claims already read), None without a
     current wave or when it cannot be cut. No repo is passed: the hot files by history (brain.lots.history_hot, one
     ``git log --numstat`` a repo, tens of seconds on a planning repo) are brain wave plan's, not this summary's."""
     if rep["current"] is None:
         return None
     try:
-        return lots.plan(store, root, rep["current"]["id"], _name(args, root), merged=merged, claims=view)
+        return lots.plan(store, root, rep["current"]["id"], _name(args, root), merged=merged, claims=view, gate=gate)
     except Exception:   # noqa: BLE001 - the lots are a summary: brain next prints the waves whatever they say
         return None
 
@@ -69,26 +84,52 @@ def _name(args, root: Path) -> str:
         return ""
 
 
+def cmd_all(args, root: Path) -> int:
+    """``brain next --all`` and ``--scope REF`` (brain.backlog)."""
+    from .. import backlog, scopes
+    from .scopes import here
+    if args.all and args.scope or getattr(args, "project", None) or getattr(args, "store", None):
+        raise SystemExit("brain: --scope, --project, --store or --all: one of them")
+    if not projects.load(root):
+        raise SystemExit(f"brain: --all and --scope need the project registry ({projects.REGISTRY}; $BRAIN_PROJECTS "
+                         "or $CLAUDE_BRAIN_DIR)")
+    try:   # a node that holds read-only projects alone has its rows too: not brain.scopes.select
+        node = scopes.resolve(scopes.load(root), args.scope or scopes.GLOBAL, here(root))
+    except scopes.ScopeError as exc:
+        raise SystemExit(f"brain: {exc}") from None
+    data = backlog.read(root, node).as_dict(faults.now().date())
+    if args.json:
+        print(json.dumps(data, indent=1, ensure_ascii=False))
+    else:
+        print("\n".join(backlog.render(data, args.top, args.explain)))
+    return 0
+
+
 def cmd_next(args, root: Path) -> int:
+    if args.all or args.scope:
+        return cmd_all(args, root)
     store = _store(args, root)
     repos = [(r.name, r.path) for r in _repos(args, root)]
     view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
-    pl = planclaims.mark(waves.load(store, root), view)
+    gate = releasedeps.read(root)
+    pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
     merged = _merged(pl, repos)
     # the priorities proposed, to validate (wi-brain-priority-proposal): unaged, read before the ageing below, which
     # ``as_done`` may apply to this same plan
     lane = priorities.rows(pl.nodes, pl.ranker)
     counted = lots.as_done(pl, merged[1])
+    free = ready.rows(counted, faults.now().date())
     ages = ageing.read(store, counted.nodes)   # its P2 and P3 items climb by their age (wi-brain-next-ageing)
     rep = waves.next_report(counted.aged(ages))
-    wp = _lots(args, root, store, rep, merged, view)
+    wp = _lots(args, root, store, rep, merged, view, gate)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     owed = reviewowed.rows(pl.nodes)   # merged without their review round (wi-brain-post-merge-review-queue)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
                                 "proposals": lane, "claims": view.as_dict(), "session_asks": asked,
-                                "ageing": ages.as_dict(), "review_owed": owed}, indent=2,
+                                "ageing": ages.as_dict(), "review_owed": owed, "ready": free,
+                                "gate": gate.as_dict()}, indent=2,
                          ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
@@ -100,7 +141,8 @@ def cmd_next(args, root: Path) -> int:
         skipped = [f"ageing: no birth day from git ({ages.skipped}); the items without props.created do not age"] \
             if args.explain and ages.skipped else []
         print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])
-                        + skipped + reviewowed.lines(owed) + asks_lines(asked, rep["owner"])))
+                        + skipped + reviewowed.lines(owed) + asks_lines(asked, rep["owner"]) + ready.lines(free)
+                        + gate.lines()))
     return 0
 
 
@@ -127,6 +169,13 @@ def _merged_line(m: dict) -> list[str]:
 def register(sub, ctx) -> None:
     nx = sub.add_parser("next", help=f"the current wave: carried items first, then startable ones, what waits on "
                                      f"{ctx.who}, then the next wave (zero token)")
+    nx.add_argument("--all", action="store_true", help="every project of the registry in one table, then the first "
+                                                       "items to take of all of them, by size and effect")
+    nx.add_argument("--scope", help="the same for a node's subtree in the scope tree (brain scopes): an id, a path of "
+                                    "ids, global (= --all), . or ..")
+    nx.add_argument("--top", type=_whole, default=5, metavar="N", help="with --all or --scope: how many items of "
+                                                                         "each group the text lists (default 5; "
+                                                                         "--json: all)")
     nx.add_argument("--json", action="store_true", help="the data, as JSON")
     nx.add_argument("--explain", action="store_true", help="each carried and startable item's score: value (its "
                                                            "parts, or the owner's props.value) over effort (its size), "

@@ -123,7 +123,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import (__version__, alerts, audit, config, decisions, defaults, digest, forecast, paths, perf, plan,
+from . import (__version__, alerts, audit, chain, config, decisions, defaults, digest, forecast, paths, perf,
+               plan,
                graphtab, planbands, planpath, planviews, plugin_panels, projects, queue, quiet, ranking, resume, review,
                sessions, stateio, status, transcript, usage)
 
@@ -442,27 +443,13 @@ def _is_open(st: resume.Store, nid: str) -> bool:
 
 def downstream(st: resume.Store) -> dict[str, set[str]]:
     """node -> the nodes that wait on it: its dependents (depends_on, gated_by) and its milestones (part_of)."""
-    down: dict[str, set[str]] = {}
-    for e in st.edges:
-        if e.get("type") in ("depends_on", "gated_by"):
-            down.setdefault(str(e["to"]), set()).add(str(e["from"]))
-        elif e.get("type") == "part_of":
-            down.setdefault(str(e["from"]), set()).add(str(e["to"]))
-    return down
+    return chain.dependents(st.edges, up=("part_of",))
 
 
 def unblocks(st: resume.Store, nid: str, down: dict[str, set[str]]) -> int:
     """How many open items and pending milestones wait on ``nid``, directly or through others (as brain queue
-    counts an entry's)."""
-    seen: set[str] = set()
-    stack = [x for x in down.get(nid, ()) if x != nid]
-    while stack:
-        x = stack.pop()
-        if x in seen or x == nid or not _is_open(st, x):
-            continue
-        seen.add(x)
-        stack += down.get(x, ())
-    return len(seen)
+    counts an entry's: brain.chain)."""
+    return len(chain.downstream([nid], down, lambda x: _is_open(st, x)))
 
 
 def _days(since: str, today: datetime) -> int | None:
