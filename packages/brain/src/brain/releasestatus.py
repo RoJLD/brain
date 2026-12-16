@@ -35,6 +35,7 @@ check run passed, 1 when one failed, 2 without a planning brain. ``--json`` prin
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -287,7 +288,13 @@ def install_step(cfg, version: str, installed: str, owner: str) -> Step:
 
 def _ours(rec: dict, root: Path | None) -> dict:
     """``rec`` when it is this planning brain's verify, else {} (another brain's)."""
-    return rec if root is None or rec.get("root") in (None, str(root)) else {}
+    was = rec.get("root")
+    return rec if root is None or was is None or _spelled(was) == _spelled(root) else {}
+
+
+def _spelled(root) -> str:
+    """A root as it is compared: absolute, in the system's case (``e:/brain`` is ``E:\\brain`` on Windows)."""
+    return os.path.normcase(os.path.abspath(str(root)))
 
 
 def _rows(rec: dict, name: str) -> list[dict]:
@@ -427,8 +434,6 @@ def _check(name: str, argv: list[str], cwd: Path, timeout: float, folder: Path, 
            runner: Runner) -> Check:
     """One check run, its output written to <folder>/<name>.log (no log when it cannot be written); a pytest run
     gets its temp root out of a shared /tmp, as brain test's (brain.tempsweep.pytest_env; review of #465)."""
-    import os
-
     from .tempsweep import pytest_env
     env = pytest_env(os.environ, argv) if argv[1:3] == ["-m", "pytest"] else None
     rc, out, err = _run(runner, argv, cwd, timeout, env)
@@ -454,11 +459,14 @@ def _machine() -> str:
         return ""
 
 
-def verify(root: Path, *, tests: bool = True, python: str = sys.executable, runner: Runner = subprocess.run,
+def verify(root: Path, *, tests: bool = True, python: str = sys.executable, runner: Runner | None = None,
            now: datetime | None = None, say: Callable[[str], object] = lambda line: None) -> dict:
     """Run the checks, each one's output into its log; the record, written to :func:`record_file`: ``checks`` the ones
     run, ``skipped`` the ones left out and why, ``partial`` when it passed without them (an engine before these two
-    keys ignores them and reads ``ok``)."""
+    keys ignores them and reads ``ok``). Each check's whole process tree stops at its deadline
+    (brain.engineclone.bounded, the default ``runner``): a child that outlives it would hold the installer."""
+    from . import engineclone
+    runner = runner or engineclone.bounded
     started = lifecycle.stamp(now)
     folder = record_file().parent
     try:

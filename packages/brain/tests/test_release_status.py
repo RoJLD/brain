@@ -421,7 +421,7 @@ def test_a_brain_without_a_pin_has_no_desired_version(tmp_path):
 # --- the installer's last step ---
 
 INSTALLER = Path(__file__).resolve().parents[1] / "installer" / "install.ps1"
-PWSH = shutil.which("pwsh") or shutil.which("powershell.exe")
+PWSH = shutil.which("powershell.exe") or shutil.which("pwsh")   # 5.1 where it exists, as detail.script_argv
 
 
 def _proof_step(tmp_path, *, python: str, head: str = "$Apply = $true\n", env=None):
@@ -480,3 +480,28 @@ def test_the_installer_ends_with_the_proof():
     assert text.count("{ Update-Proof }") == 1
     for before in ("{ Update-Stamps }", "{ Update-Permissions }", "{ Set-ClaudeTelemetry }"):
         assert text.index(before) < text.index(call)
+
+
+def test_a_check_s_deadline_stops_its_children_too(tmp_path, monkeypatch):
+    """A child that outlives its check holds the pipes: the verify, and the installer it ends, would wait for it."""
+    import time
+    child = "import time; time.sleep(60)"
+    parent = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(60)"
+    monkeypatch.setattr(rs, "checks", lambda root, **kw: [("probes", [sys.executable, "-c", parent], tmp_path, 3)])
+    start = time.monotonic()
+    rec = rs.verify(_brain(tmp_path))
+    assert time.monotonic() - start < 40
+    assert rec["ok"] is False and "timed out after 3s" in rec["checks"][0]["why"]
+
+
+def test_this_brain_s_record_is_its_own_however_its_path_is_spelled(tmp_path):
+    root = tmp_path / "planning"
+    rec = {**OLD_RECORD, "root": str(root)}
+    other = str(root).swapcase() if sys.platform == "win32" else f"{root}/."
+    assert rs.proof(rec, "0.9.0", "v0.9.0", other)["state"] == "fresh"
+
+
+def test_the_installer_s_notests_is_read_from_a_text():
+    from brain import detail
+    found = detail._INSTALL_RE.search("3. run .\\install.ps1 -NoTests -Apply, then brain status").group(0)
+    assert found == ".\\install.ps1 -NoTests -Apply"
