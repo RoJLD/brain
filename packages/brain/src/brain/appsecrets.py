@@ -148,10 +148,7 @@ def _value(data: bytes) -> bytes:
 def _seal_bytes(ad: vault.Adapter, data: bytes, dst: Path, keys: list[str]) -> None:
     """age reads the value on its standard input (never a file in clear); gpg from a private file removed after."""
     if isinstance(ad, vault.Age):
-        argv = [*ad.cmd, "-e"]
-        for k in keys:
-            argv += ["-r", k]
-        vault._fail(vault._run([*argv, "-o", str(dst)], stdin=data), "age: seal")
+        ad.encrypt(keys, "-o", str(dst), stdin=data)
         return
     with vault._private_dir("as") as tmp:
         src = tmp / "value"
@@ -159,10 +156,10 @@ def _seal_bytes(ad: vault.Adapter, data: bytes, dst: Path, keys: list[str]) -> N
         ad.seal(src, dst, keys)
 
 
-def _open_bytes(cfg: config.Config, ad: vault.Adapter, src: Path) -> bytes:
-    """Open with this machine's device key (then its previous one mid-rotation): age writes the value to its standard
-    output, captured here; gpg into a private file removed after."""
-    keys = vault._keys(cfg, ad, "device")
+def _open_bytes(cfg: config.Config, ad: vault.Adapter, src: Path, keys: list | None = None) -> bytes:
+    """Open with this machine's device key (then its previous one mid-rotation), or the ``keys`` given: age writes the
+    value to its standard output, captured here; gpg into a private file removed after."""
+    keys = keys if keys is not None else vault._keys(cfg, ad, "device")
     if not isinstance(ad, vault.Age):
         with vault._private_dir("ao") as tmp:
             dst = tmp / "value"
@@ -184,7 +181,8 @@ def seal(cfg: config.Config, name: str, value: bytes, scope: str = "machine", ad
          now: datetime | None = None, found: dict | None = None, resealing: bool = False) -> dict:
     """Seal one value as the secret ``name`` of ``scope``: the sealed file and its manifest replace the old ones
     atomically. Unattended: public keys only. A name sealed in the other scope is refused (one name, one secret),
-    unless ``resealing`` the copy already there. Each seal is a line of the openings' log (``action`` seal, whether
+    unless ``resealing`` the copy already there, which is replaced only once the new one opened with this machine's key
+    (when it is one of its recipients). Each seal is a line of the openings' log (``action`` seal, whether
     it replaced a value, whether an agent's session was set), never the value."""
     check_name(name)
     data = _value(value)
@@ -202,6 +200,9 @@ def seal(cfg: config.Config, name: str, value: bytes, scope: str = "machine", ad
     mpart = out.with_name(out.name + ".json.part")
     try:
         _seal_bytes(ad, data, part, [r.key(ad.name, cfg.root) for r in recs])
+        mine = vault.device_opens(cfg, ad, recs) if resealing else None
+        if mine and _open_bytes(cfg, ad, part, [("ident", mine)]) != data:
+            raise SecretsError("the new copy does not open to the same value: the old one is kept")
         data = b""
         t = vault._now(now)
         man = {"v": MANIFEST_V, "name": name, "scope": scope, "adapter": ad.name, "sealed": vault._iso(t),
@@ -382,6 +383,7 @@ def reseal(cfg: config.Config, apply: bool = False, now: datetime | None = None,
     for r in plan:
         f = Path(r["file"])
         try:
+            _proven_recovery(cfg, f, r["scope"])
             data = _open_bytes(cfg, vault.adapter_of(f, found), f)
             seal(cfg, r["name"], data, r["scope"], now=now, found=found, resealing=True)
             r["done"] = True
@@ -389,6 +391,21 @@ def reseal(cfg: config.Config, apply: bool = False, now: datetime | None = None,
             r["error"] = str(exc)
         data = b""
     return plan
+
+
+def _proven_recovery(cfg: config.Config, f: Path, scope: str) -> None:
+    """Refused: a re-seal that would leave the recovery key a secret has for one never drilled on this machine (a
+    miscopied paper would be the only way back), as for the sealed files (brain.rotation)."""
+    recs = [r for r in recipients(cfg, scope) if r.kind == "recovery"]
+    now_fps = {r.fingerprint(cfg.root) for r in recs}
+    had = {r.get("fingerprint") for r in manifest(f).get("recipients") or [] if isinstance(r, dict)
+           and r.get("kind") == "recovery"}
+    if not had - now_fps:
+        return
+    st = vault.load_state()
+    if not any(vault.drilled_at(st, r.name, r.fingerprint(cfg.root)) for r in recs):
+        raise SecretsError("it would leave its recovery key for one never drilled: brain vault canary, then brain vault "
+                           "drill <recovery> in your own terminal, then reseal")
 
 
 def import_plain(cfg: config.Config, names: list[str], scope: str = "machine", delete: bool = True,

@@ -156,7 +156,7 @@ age 1.3 makes post-quantum keys (recipients `age1pq1...`, hybrid ML-KEM-768: `ag
 `age-keygen` since age 1.4.0) and refuses to mix them with classic recipients in one file (« incompatible recipients »), lest the
 file be only as safe as its classic recipients. `brain msg key init` makes whatever the machine's `age-keygen` makes;
 it has no option of its own for the class. A machine may thus hold a post-quantum message key beside classic ones
-(the vault's recovery key is classic): the body is then sealed by class, the classic keys' file in `data` and the
+(the vault's recovery key is of the vault's class, [vault.md](vault.md#every-key-to-post-quantum-one-sitting)): the body is then sealed by class, the classic keys' file in `data` and the
 post-quantum keys' file in `parts` (one part at most); `to` names every key.
 
 **One body for every reader.** Two age files could hold two texts under one signature. So, with `parts`, every

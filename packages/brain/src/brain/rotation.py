@@ -6,7 +6,8 @@ lost machine, a revoked heir, a suspect key) or gains one (a new machine), or a 
 ``brain vault device init --rotate``, then ``recipient add --replace``), the copies this machine keeps under
 ``$BRAIN_HOME/vault/sealed`` are stale: ``stale_seals`` lists them, from each manifest's recipients' fingerprints, and
 ``reseal`` seals them again (a plan, then ``apply``), opened with this machine's device key, its previous one during a
-rotation (``vault.previous_key``), or the owner's key. ``forget_previous`` ends a rotation once nothing waits on it.
+rotation (``vault.previous_key``), or the owner's key; an old copy is replaced only once the new one opened here with
+this machine's key, when it is one of its recipients. ``forget_previous`` ends a rotation once nothing waits on it.
 A copy already sent elsewhere stays readable by the keys it was sealed to: it is sealed again where it lives.
 """
 
@@ -100,6 +101,8 @@ def _reseal_one(cfg: config.Config, p: dict, found: dict, keys: dict, identity: 
     lacking = [r.name for r in recs if not r.key(ad.name, cfg.root)]
     if lacking:
         raise VaultError(f"no {ad.name} key for {', '.join(lacking)}")
+    if ad.name == "age" and vault.mix(recs):
+        raise VaultError(vault.mix(recs))
     mf = f.with_name(f.name + ".json")
     try:
         man = json.loads(mf.read_text(encoding="utf-8")) if mf.is_file() else {"v": 1, "store": p["store"]}
@@ -110,8 +113,17 @@ def _reseal_one(cfg: config.Config, p: dict, found: dict, keys: dict, identity: 
     with vault._private_dir("r") as tmp:
         vault._open_with(ad, f, tmp / "plain", keys[ad.name])
         part = f.with_name(f.name + ".part")
-        ad.seal(tmp / "plain", part, [r.key(ad.name, cfg.root) for r in recs])
-        os.replace(part, f)
+        try:
+            ad.seal(tmp / "plain", part, [r.key(ad.name, cfg.root) for r in recs])
+            mine = vault.device_opens(cfg, ad, recs)
+            if mine:
+                ad.open(part, tmp / "back", ident=mine)
+                if vault._sha256(tmp / "back") != vault._sha256(tmp / "plain"):
+                    raise VaultError("the new copy does not open to the same content: the old one is kept")
+            os.replace(part, f)
+        except BaseException:   # the old copy stays as it was, nothing half-written beside it
+            part.unlink(missing_ok=True)
+            raise
     man.update(recipients=[{"name": r.name, "kind": r.kind, "fingerprint": r.fingerprint(cfg.root)} for r in recs],
                resealed=t, bytes=f.stat().st_size, sha256=vault._sha256(f))
     vault._write_atomic(mf, json.dumps(man, indent=2) + "\n")
@@ -154,6 +166,25 @@ def floors(cfg: config.Config, stores: list[classes.Store] | None = None) -> lis
         elif s.kind != "tenant" and not any(r.kind == "recovery" for r in recs):
             out.append((f"store {s.name} is sealed to no recovery key", False))
     return out
+
+
+def mixes(cfg: config.Config) -> list[str]:
+    """Each store whose recipients' age keys are of both classes, which age refuses in one file (``vault.mix``): the
+    declared ones, and the two the apps' secrets go to without a declaration. A store that config.json seals with gpg
+    is not concerned."""
+    stores = sealable(cfg) + [classes.Store("the apps' secrets", "sealed")]
+    by: dict[str, list[str]] = {}
+    for s in stores:
+        try:
+            recs = vault.for_store(cfg, s)
+        except VaultError:
+            continue
+        if vault._block(cfg).get("adapter") == "gpg" and all(r.gpg for r in recs):
+            continue
+        why = vault.mix(recs)
+        if why:
+            by.setdefault(why, []).append(s.name)
+    return [f"{', '.join(names)}: {why}" for why, names in by.items()]
 
 
 def recipient_remove(cfg: config.Config, name: str, write: bool = False) -> tuple[dict, bool]:
@@ -207,11 +238,12 @@ def named_in(cfg: config.Config, name: str) -> list[str]:
 
 def forget_previous(cfg: config.Config, found: dict[str, vault.Adapter] | None = None) -> dict:
     """End a rotation: delete the previous device key from the keystore, once config.json declares the new one and
-    no sealed file of this machine still waits on a re-seal."""
+    neither a sealed file of this machine nor an app's secret still waits on a re-seal. One cut between the keystore
+    and device.json is finished by running it again."""
     ks = keystore.backend()
     dev = vault.device()
     prev = dev.get("previous")
-    if ks is None or not prev or not ks.get(vault.previous_key(cfg)):
+    if ks is None or not prev:
         raise VaultError("no previous device key on this machine: nothing to forget")
     recs, _ = vault.recipients(cfg)
     ad = (found if found is not None else vault.adapters()).get(dev.get("adapter", ""))
@@ -228,6 +260,12 @@ def forget_previous(cfg: config.Config, found: dict[str, vault.Adapter] | None =
     if stale:
         raise VaultError(f"{len(stale)} sealed file(s) are not sealed to the current recipients yet: brain vault "
                          "reseal --apply first")
+    from . import appsecrets  # it builds on brain.vault: imported when used
+    waiting = appsecrets.status(cfg)["reseal"]
+    if waiting:
+        raise VaultError(f"{len(waiting)} app secret(s) are not sealed to the current recipients yet "
+                         f"({', '.join(waiting[:5])}{', ...' if len(waiting) > 5 else ''}): brain secrets reseal --apply "
+                         "first")
     dst = vault._device_state(write=True)   # refused before the keystore is touched when it cannot be written
     if not dst.writable:
         raise VaultError(dst.refusal())
