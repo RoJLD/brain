@@ -15,11 +15,15 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from datetime import datetime
 from pathlib import Path
 
 from . import classes, config, keystore, vault
 from .vault import VaultError
+
+
+CLEAR = "reseal-"   # the private folder of a file being sealed again, under $BRAIN_HOME/vault/tmp
 
 
 def sealed_files() -> list[tuple[Path, dict]]:
@@ -73,12 +77,14 @@ def reseal(cfg: config.Config, apply: bool = False, only: list[str] | None = Non
     t = vault._iso(vault._now(now))
     keys: dict[str, list] = {}
     sealed: dict[str, list[str]] = {}
+    for left in (vault.vault_dir() / "tmp").glob(f"{CLEAR}*"):   # what a re-seal killed midway left in clear
+        shutil.rmtree(left, ignore_errors=True)
     for p in plan:
         try:
             sealed[p["file"]] = _reseal_one(cfg, p, found, keys, identity, t)
             p["done"] = True
-        except VaultError as exc:
-            p["error"] = str(exc)
+        except (VaultError, OSError) as exc:   # one locked file or a full disk: the others go on
+            p["error"] = str(exc) if isinstance(exc, VaultError) else f"{type(exc).__name__}: {exc}"
     st = vault.load_state()   # read again: a canary or a drill may have run meanwhile
     for name, seal in st["seals"].items():
         if seal.get("file") in sealed:
@@ -110,7 +116,7 @@ def _reseal_one(cfg: config.Config, p: dict, found: dict, keys: dict, identity: 
         raise VaultError(f"{mf.name}: unreadable (remove it, then brain vault reseal again)") from None
     if ad.name not in keys:
         keys[ad.name] = vault._keys(cfg, ad, identity)
-    with vault._private_dir("r") as tmp:
+    with vault._private_dir(CLEAR) as tmp:
         vault._open_with(ad, f, tmp / "plain", keys[ad.name])
         part = f.with_name(f.name + ".part")
         try:
@@ -120,6 +126,7 @@ def _reseal_one(cfg: config.Config, p: dict, found: dict, keys: dict, identity: 
                 ad.open(part, tmp / "back", ident=mine)
                 if vault._sha256(tmp / "back") != vault._sha256(tmp / "plain"):
                     raise VaultError("the new copy does not open to the same content: the old one is kept")
+            vault.flush(part)
             os.replace(part, f)
         except BaseException:   # the old copy stays as it was, nothing half-written beside it
             part.unlink(missing_ok=True)
@@ -180,8 +187,8 @@ def mixes(cfg: config.Config) -> list[str]:
             recs = vault.for_store(cfg, s)
         except VaultError:
             continue
-        if vault._block(cfg).get("adapter") == "gpg" and all(r.gpg for r in recs):
-            continue
+        if any(not r.age for r in recs) or (vault._block(cfg).get("adapter") == "gpg" and all(r.gpg for r in recs)):
+            continue   # sealed with gpg (vault.pick)
         why = vault.mix(recs)
         if why and s.name not in by.setdefault(why, []):
             by[why].append(s.name)

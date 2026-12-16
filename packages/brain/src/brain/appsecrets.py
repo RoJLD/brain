@@ -204,6 +204,7 @@ def seal(cfg: config.Config, name: str, value: bytes, scope: str = "machine", ad
         if mine and _open_bytes(cfg, ad, part, [("ident", mine)]) != data:
             raise SecretsError("the new copy does not open to the same value: the old one is kept")
         data = b""
+        vault.flush(part)
         t = vault._now(now)
         man = {"v": MANIFEST_V, "name": name, "scope": scope, "adapter": ad.name, "sealed": vault._iso(t),
                "recipients": [{"name": r.name, "kind": r.kind, "fingerprint": r.fingerprint(cfg.root)} for r in recs],
@@ -387,8 +388,8 @@ def reseal(cfg: config.Config, apply: bool = False, now: datetime | None = None,
             data = _open_bytes(cfg, vault.adapter_of(f, found), f)
             seal(cfg, r["name"], data, r["scope"], now=now, found=found, resealing=True)
             r["done"] = True
-        except vault.VaultError as exc:
-            r["error"] = str(exc)
+        except (vault.VaultError, OSError) as exc:   # one locked file or a full disk: the others go on
+            r["error"] = str(exc) if isinstance(exc, vault.VaultError) else f"{type(exc).__name__}: {exc}"
         data = b""
     return plan
 

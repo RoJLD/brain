@@ -74,7 +74,7 @@ VAULT_KEYS = {"adapter", "min_recipients", "canary_hours", "recipients", "tenant
 RECIPIENT_KEYS = {"kind", "age", "gpg", "host", "classes", "why"}
 AGENT_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "BRAIN_AGENT_SESSION")
 AGE_SECRET = re.compile(r"^AGE-(SECRET-KEY(-PQ)?|PLUGIN-[A-Z0-9-]+)-1[0-9A-Z]+$")   # an identity line, never stored
-KEY_PROMPT = ("the SECRET key, the AGE-SECRET-KEY-1... line (not the public age1... key), hidden as you paste or "
+KEY_PROMPT = ("the SECRET key, the AGE-SECRET-KEY-... line (not the public age1... key), hidden as you paste or "
               "type it, then Enter: ")
 PQ_AGE = (1, 3)           # the first age that seals to, and makes, post-quantum keys (age-keygen -pq)
 PQ_DEFAULT_AGE = (1, 4)   # the first age whose plain age-keygen makes post-quantum keys
@@ -113,7 +113,7 @@ def ask_key(read=None, prompt: str = KEY_PROMPT) -> str:
     except (EOFError, KeyboardInterrupt):
         raise VaultError("no key given: nothing opened") from None
     if key.startswith("age1"):
-        raise VaultError("that is the public key (age1...): give the secret line, AGE-SECRET-KEY-1...; nothing opened")
+        raise VaultError("that is the public key (age1...): give the secret line, AGE-SECRET-KEY-...; nothing opened")
     if not AGE_SECRET.match(key):
         raise VaultError("that is not an age secret key (a line that starts with AGE-SECRET-KEY-1 or "
                          "AGE-SECRET-KEY-PQ-1): nothing opened")
@@ -937,12 +937,14 @@ def device_init(cfg: config.Config, name: str | None = None, adapter: str | None
 def _heal_cut_rotation(cfg: config.Config, found: dict[str, Adapter]) -> None:
     """A rotation killed between the keystore's writes and device.json's (a power cut: no exception to undo it): the
     keystore holds a previous key device.json knows nothing of. When that key is the one device.json declares, it goes
-    back to its place and the new one, whose public half nobody was given, is dropped."""
+    back to its place and the new one is dropped, unless config.json declares it (an old device.json put back)."""
     ks, dev, ad = keystore.backend(), device(), found.get("age")
     prev = ks.get(previous_key(cfg)) if ks is not None else None
     if not prev or not dev.get("public") or dev.get("previous") or dev.get("adapter") != "age" or not ad or not ad.found():
         return
-    if ad.derive(prev) == dev["public"]:
+    current = ks.get(keystore_key(cfg))
+    declared = {r.age for r in recipients(cfg)[0].values()}
+    if ad.derive(prev) == dev["public"] and (not current or current == prev or ad.derive(current) not in declared):
         _keep(ks, keystore_key(cfg), prev, "the device key")
         ks.delete(previous_key(cfg))
 
@@ -960,10 +962,13 @@ def _undo(ks: keystore.Backend, cfg: config.Config, current: str | None) -> None
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    stateio.write_atomic(path, text)
+
+
+def flush(path: Path) -> None:
+    """A file another program wrote, on the disk for good before it replaces the only old copy (a power cut)."""
+    with path.open("rb+") as fh:
+        os.fsync(fh.fileno())
 
 
 def _first_found(found: dict[str, Adapter], adapter: str | None) -> Adapter:
@@ -1157,6 +1162,7 @@ def canary(cfg: config.Config, now: datetime | None = None, found: dict[str, Ada
     cdir = vault_dir() / "canary"
     cdir.mkdir(parents=True, exist_ok=True)
     ident: str | None = None
+    before = (dev.get("previous") or {}).get("public")   # config.json still declares it until the new one is merged
     results = {}
     for r in recs.values():
         avail = [a for a in ADAPTERS if r.key(a, cfg.root) and a in found and found[a].found()]
@@ -1174,11 +1180,14 @@ def canary(cfg: config.Config, now: datetime | None = None, found: dict[str, Ada
                     ad.seal(tmp / "nonce", tmp / "sealed", [r.key(ad.name, cfg.root)])
                     os.replace(tmp / "sealed", target)
                 entry.update(sealed_at=t, digest=hashlib.sha256(nonce).hexdigest())
-                if dev.get("adapter") == ad.name and dev.get("public") and dev["public"] == ad.public_id(
-                        r.key(ad.name, cfg.root)):
-                    ident = ident or device_value(cfg)
+                mine = ad.public_id(r.key(ad.name, cfg.root)) if dev.get("adapter") == ad.name else ""
+                if mine and mine in (dev.get("public"), before):
+                    if mine == before:
+                        key = keystore.backend().get(previous_key(cfg)) or ""
+                    else:
+                        key = ident = ident or device_value(cfg)
                     with _private_dir("c") as tmp:
-                        ad.open(target, tmp / "plain", ident=ident)
+                        ad.open(target, tmp / "plain", ident=key)
                         got = hashlib.sha256((tmp / "plain").read_bytes()).hexdigest()
                     if got != entry["digest"]:
                         raise VaultError("the opened canary does not match its digest")
@@ -1274,9 +1283,11 @@ def keygen_command(s: dict) -> str:
     """The age-keygen that makes a key of the vault's class here: age 1.4's default is post-quantum, older ones'
     classic."""
     v = tuple(int(x) for x in s["age_version"].split(".")) if s.get("age_version") else (0, 0)
-    if s.get("key_class") == PQ:
+    dev = s.get("device") or {}   # a first vault: nothing declared yet, the device key says the class
+    cls = s.get("key_class") or (key_class(dev["public"]) if dev.get("adapter") == "age" and dev.get("public") else "")
+    if cls == PQ:
         return "age-keygen -pq"
-    return "age-keygen -pq=false" if s.get("key_class") == CLASSIC and v >= PQ_DEFAULT_AGE else "age-keygen"
+    return "age-keygen -pq=false" if cls == CLASSIC and v >= PQ_DEFAULT_AGE else "age-keygen"
 
 
 def next_steps(s: dict) -> list[str]:
@@ -1302,14 +1313,25 @@ def next_steps(s: dict) -> list[str]:
     return steps + _rotation_steps(s)
 
 
+def moving(s: dict) -> bool:
+    """Whether the move to post-quantum stopped between this machine's new key and config.json's declaration."""
+    dev = s["device"] or {}
+    return bool(dev.get("previous")) and post_quantum(dev.get("public", "")) and s["key_class"] in (CLASSIC, "mixed")
+
+
 def _rotation_steps(s: dict) -> list[str]:
     dev, steps = s["device"] or {}, []
+    if moving(s):
+        steps.append(f"finish the move of every key to post-quantum: {PQ_MOVE} --apply, in your own terminal (the plan "
+                     "without --apply says what it waits for); until then the previous key opens what is sealed")
+        return steps
     if pq_warning(s) and s["key_class"] == CLASSIC:
         steps.append(f"move every key to post-quantum together, in one sitting: {PQ_MOVE} (the plan), then --apply in "
                      "your own terminal")
     if dev.get("previous"):
         steps.append(f"finish the rotation of {dev.get('name')}: declare the new key ({dev.get('declare')}, a PR), "
-                     "brain vault reseal --apply, brain vault canary, then brain vault device forget-previous")
+                     "brain vault reseal --apply, brain secrets reseal --apply, brain vault canary, then brain vault "
+                     "device forget-previous")
     if s.get("stale"):
         steps.append(f"{len(s['stale'])} sealed file(s) are not sealed to their store's current recipients: brain "
                      "vault reseal (the plan), then --apply")

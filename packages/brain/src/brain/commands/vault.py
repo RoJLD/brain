@@ -131,7 +131,8 @@ def cmd_vault(args, root: Path) -> int:
             print(f"public: {facts['public']}")
             print(f"declare it (a PR): {facts['declare']}")
             if args.rotate:
-                print("then: brain vault reseal --apply, brain vault canary, brain vault device forget-previous")
+                print("then: brain vault reseal --apply, brain secrets reseal --apply, brain vault canary, brain vault "
+                      "device forget-previous")
             return 0
         if args.vault_cmd == "open":
             vault.human_only("brain vault open")
@@ -145,6 +146,9 @@ def cmd_vault(args, root: Path) -> int:
             res = vault.drill(cfg, args.recipient, args.identity or "-")
             print(f"{res['recipient']}: its canary opened and matched, drilled at {res['drilled_at']}")
             return 0
+    except OSError as exc:   # a full disk, a file another program holds: said, what was sealed stays as it was
+        print(f"brain vault {args.vault_cmd}: {type(exc).__name__}: {exc}; run it again once it is mended", file=sys.stderr)
+        return 2
     except (vault.VaultError, keystore.KeystoreError) as exc:
         print(f"brain vault {args.vault_cmd}: {exc}", file=sys.stderr)
         return 2

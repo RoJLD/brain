@@ -524,7 +524,8 @@ brain: where each keeps its private half is its own business, and `brain vault s
 brain vault drill recovery
 ```
 
-Type or paste the secret `AGE-SECRET-KEY-1...` line from paper at the prompt (not the public `age1...` key), then
+Type or paste the secret `AGE-SECRET-KEY-...` line from the current paper (`AGE-SECRET-KEY-PQ-1...` once the keys are
+post-quantum, not the sheets marked old) at the prompt (not the public `age1...` key), then
 Enter. Nothing shows as you paste: the key is hidden, like a password, so it stays out of the screen and the
 terminal's scrollback.
 The recovery canary must open and match its digest; `state.json` records the date and the health warning goes away.
@@ -561,7 +562,8 @@ recovery key of its store has been drilled.
    its line: `brain vault recipient add <name> --kind device --age age1... --host <name> --replace --write`.
 2. Declare it in a PR: `--replace` gives the name its new key (its kind, classes and why stay). Pull it on this
    machine. The name stays through a rotation: a new name would leave the old one declared, a key nobody holds.
-3. `brain vault reseal --apply` (the previous key opens, the new set seals), then `brain vault canary`.
+3. `brain vault reseal --apply` and `brain secrets reseal --apply` (the previous key opens, the new set seals), then
+   `brain vault canary`.
 4. `brain vault device forget-previous`: it deletes the previous key. It refuses while config.json still declares the
    old key (under any name), or a sealed file or an app's secret waits on a re-seal (`brain secrets reseal --apply`). A
    rotation that fails midway puts the keystore back as it was; one killed midway is put back by the next `--rotate`.
@@ -618,9 +620,11 @@ brain vault reseal --pq
 **With several machines**, the new keys are gathered first, since they are declared together:
 
 1. On each machine but one, run `brain vault reseal --pq --apply`: it makes that machine's key, prints a line
-   `<machine>=age1pq1...` and stops there. That line is public: send it to yourself as you like.
+   `<machine>=age1pq1...` and stops there. That line is public: send it to yourself as you like. Note the short
+   fingerprint printed with it. Do the rest the same day: that machine goes on with its old key until then.
 2. On the last machine, run the sitting above with one `--key <machine>=age1pq1...` per other machine (a hardware key's
-   or a person's new public key is given the same way).
+   or a person's new public key is given the same way). Its step 4 prints each key's fingerprint: compare them with
+   your notes before the pull request. One that differs is not your machine's key: stop, and do not merge.
 3. Once the pull request is merged, on each other machine: `git pull`, then `brain vault reseal --pq --apply` again. It
    asks for the new paper key (each machine records its own drill), seals again what that machine keeps, and finishes
    with `brain vault device forget-previous`.
@@ -641,7 +645,8 @@ already waiting there keeps the keys it was sealed to.
   its key: the lost machine's disk encryption is what protects it.
 - **An exposed device key**: rotate it (above). On a machine that is gone, remove its recipient and delete its keystore
   entry (Windows: `cmdkey /delete:brain-vault/device`).
-- **The recovery key exposed or lost**: create a new one (step 3) and declare it (`recipient add recovery --kind
+- **The recovery key exposed or lost**: create a new one (step 3; `age-keygen -pq` when `brain vault status` says the
+  vault's keys are post-quantum, `age-keygen -pq=false` when they are classic and age is 1.4 or later) and declare it (`recipient add recovery --kind
   recovery --age age1... --replace --write`, a PR), then `brain vault canary` and drill it (`brain vault drill
   recovery`, with the new paper). Only then does `brain vault reseal --apply` move the copies off the old key: it
   refuses while the new one is not drilled, so a mistyped paper key never becomes the only way back.

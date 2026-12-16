@@ -259,8 +259,12 @@ def test_one_sitting_moves_every_key_and_every_sealed_file(lab, brain_home, tmp_
     assert lab.paper[0] not in said and keystore.Memory.data["device"] not in said and old_secret not in said
     assert keystore.Memory.data["device-previous"] == old_secret      # no key is deleted by the move
     assert [s for s, _ in vaultmove.plan(cfg, found=fake())] == ["done"] * 5 + ["to do"]
+    with pytest.MonkeyPatch.context() as m:                           # cut between the keystore and device.json
+        m.setattr(vault, "save_device", lambda *a: (_ for _ in ()).throw(Killed()))
+        with pytest.raises(Killed):
+            rotation.forget_previous(cfg, found=fake())
     rotation.forget_previous(cfg, found=fake())
-    assert "device-previous" not in keystore.Memory.data
+    assert "device-previous" not in keystore.Memory.data and "previous" not in vault.device()
     assert all(s == "done" for s, _ in vaultmove.plan(cfg, found=fake()))
     lab.opens_all(tmp_path / "after")
     assert lab.run(typed=[]) is True                                  # nothing left: nothing asked
@@ -382,6 +386,12 @@ def test_two_machines_the_second_gives_its_key_then_finishes_on_its_own(lab, bra
     assert lab.run(typed=[]) is False                                 # no paper asked while a key is missing
     assert "waits on the key of box2" in lab.said[1] and lab.said[-1].startswith("box1=age1pq1")
     assert ("waits", True) in [(s, "box2" in w) for s, w in vaultmove.plan(cfg, found=fake())]
+    vault.canary(cfg, found=fake())                                   # while it waits: green, and the way out named
+    out = io.StringIO()
+    vault.health(cfg, found=fake(), out=out)
+    assert "FAIL" not in out.getvalue()
+    steps = " ".join(vault.next_steps(vault.status(cfg, fake())))
+    assert "finish the move" in steps and "reseal --pq --apply" in steps and "recipient add" not in steps
     one = (dict(keystore.Memory.data), vault.device_file().read_text(encoding="utf-8"))
 
     home2 = tmp_path / "home2"                                        # box2, its own home and keystore
@@ -434,6 +444,57 @@ def test_what_the_move_refuses_before_touching_anything(lab, monkeypatch):
     with pytest.raises(vault.VaultError, match="private key") as exc:
         vaultmove.parse_keys([f"box2={lab.paper[0]}"])
     assert lab.paper[0] not in str(exc.value)
+
+
+def test_one_key_never_stands_for_two_holders(lab):
+    two = [lab.age.keygen(n) for n in ("box2", "box3")]
+    cfg = lab.config({f"box{i}": {"kind": "device", "age": p} for i, (_, p) in enumerate(two, 2)})
+    assert lab.run(typed=[]) is False
+    k, mine = lab.age.keygen("k", pq=True)[1], vault.device()["public"]
+    for keys in ({"box2": k, "box3": k}, {"box2": mine}):
+        with pytest.raises(vault.VaultError, match="already holds this key"):
+            vaultmove.plan(cfg, keys, fake())
+
+
+def test_an_old_device_json_put_back_never_costs_the_declared_key(lab):
+    lab.config()
+    old = vault.device_file().read_text(encoding="utf-8")
+    assert lab.run() is True
+    secret = keystore.Memory.data["device"]
+    vault.device_file().write_text(old, encoding="utf-8")
+    with pytest.raises(vault.VaultError, match="last rotation is not finished"):
+        vault.device_init(config.load(lab.root), found=fake(), rotate=True)
+    assert keystore.Memory.data["device"] == secret
+
+
+def test_a_locked_file_is_its_own_error_and_clear_copies_are_swept(lab, brain_home, monkeypatch):
+    lab.fill(lab.config())
+    left = brain_home / "vault" / "tmp" / f"{rotation.CLEAR}killed"
+    left.mkdir(parents=True)
+    (left / "plain").write_text("clear", encoding="utf-8")
+    real = os.replace
+
+    def locked(src, dst):
+        if str(dst).endswith(".tar.gz.age"):
+            raise PermissionError(13, "used by another process")
+        return real(src, dst)
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", locked)
+        assert lab.run() is False
+    assert any("PermissionError" in s for s in lab.said) and "1 left as they were" in lab.said[-1]
+    assert not left.exists() and appsecrets.status(config.load(lab.root))["reseal"] == []
+    assert lab.run(typed=[]) is True
+
+
+def test_the_recovery_keys_command_follows_the_device_key_then_a_gpg_vault_is_no_mix(lab):
+    none = {"key_class": "", "device": {"adapter": "age", "public": lab.paper[1]}, "age_version": "1.3"}
+    assert vault.keygen_command(none) == "age-keygen -pq"
+    none.update(device={"adapter": "age", "public": lab.old["box1"][1]}, age_version="1.4")
+    assert vault.keygen_command(none) == "age-keygen -pq=false"
+    (lab.root / "k.asc").write_text("-----BEGIN PGP PUBLIC KEY BLOCK-----", encoding="utf-8")
+    cfg = lab.config({"recovery": {"kind": "recovery", "age": lab.paper[1], "gpg": "k.asc"},
+                      "heir": {"kind": "person", "gpg": "k.asc"}})
+    assert rotation.mixes(cfg) == []                                  # age is not the one that seals it
 
 
 def test_a_config_changed_meanwhile_is_not_overwritten(lab):

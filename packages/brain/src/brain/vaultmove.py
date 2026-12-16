@@ -110,7 +110,10 @@ class Move:
         return dev
 
     def _given(self) -> None:
+        held = {self.dev["public"]: self.dev["name"], **{r.age: n for n, r in self.recs.items()}}
         for n, key in self.keys.items():
+            if held.setdefault(key, n) != n:
+                raise VaultError(f"--key {n}: {held[key]} already holds this key: each recipient is a key of its own")
             r = self.recs.get(n)
             if r is None:
                 raise VaultError(f"--key {n}: config.json declares no such recipient")
@@ -154,6 +157,11 @@ class Move:
                 [f"secret {n}" for n in appsecrets.status(self.cfg)["reseal"]]
         return [f.name for f, _ in rotation.sealed_files()] + \
             [f"secret {appsecrets._name_of(f)}" for _, f in appsecrets._files(self.cfg)]
+
+
+def _print(key: str) -> str:
+    """A key's fingerprint, as brain vault status shows it: what the owner compares between two machines."""
+    return vault.Recipient("", "", key).fingerprint(Path())
 
 
 def _count(names: list[str]) -> str:
@@ -209,7 +217,7 @@ def apply(cfg: config.Config, keys: dict[str, str] | None = None, found: dict[st
         if others:
             say(f"2. waits on the key of {', '.join(others)}: nothing is declared yet. On each of these machines: {APPLY}, "
                 "which prints its public key. Then, on one machine, run this again with --key NAME=age1pq1... for each "
-                "other one. This machine's, to give there:")
+                f"other one. This machine's, to give there (fingerprint {_print(m.dev['public'])}: compare it at the end):")
             say(f"{m.dev['name']}={m.dev['public']}")
             return False
         papers = _papers(m, read, say)
@@ -218,7 +226,8 @@ def apply(cfg: config.Config, keys: dict[str, str] | None = None, found: dict[st
         _prove(m, new, papers)
         m.cfg = _declare(m, new)
         m = Move(m.cfg, None, m.found)
-        say(f"4. {m.cfg.file}: every key is post-quantum ({', '.join(m.recs)})")
+        say(f"4. {m.cfg.file}: every key is post-quantum ("
+            + ", ".join(f"{n} {_print(r.age)}" for n, r in m.recs.items()) + ")")
     else:
         papers = {}
     _proofs(m, papers, read, now, say)
