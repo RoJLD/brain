@@ -1107,6 +1107,16 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   --run` refuses to start there too. Without `merge.merger`, nothing changes. Override, the owner's:
   `BRAIN_GUARD_ALLOW=merges:merger`.
 
+- **A merge without a green merge-ready on the base as it is** (`merges:ready`; wi-brain-merge-queue-combined-ci,
+  optional, off by default: a refusal 0.13.0 adds): in a repo whose config.json entry says
+  `merge.repos.<owner/name>.ready_required: true`, the same gh calls are refused unless `brain merge-ready` is green for
+  that very head and its merged tree was tested on the base's commit of that moment
+  ([merge-driver.md](merge-driver.md), « The door of a merge »). It fails closed: a stamp, a config.json or an answer of
+  GitHub it cannot read, a repo, a number or a head it cannot read in the command, `--auto`, an internal error, its
+  deadline, and `guard.sh` when no Python can judge (there, any gh merge while some repo asks). GitHub is asked once, 10 s at
+  most. `guard.sh` starts the Python on `gh` in any case, with `.exe` or in quotes. Override, the owner's:
+  `BRAIN_GUARD_ALLOW=merges:ready`.
+
 ### How the guards read a diff
 
 The commit guards (secrets, conflict markers, the public check), `brain impact`, `brain check --public --history`,

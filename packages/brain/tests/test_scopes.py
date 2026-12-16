@@ -329,7 +329,7 @@ def test_deny_from_tree_adds_the_private_subtree_and_its_repos(brain):
                                       ("repos", "upstream"), ("paths", "E:/Work")]   # gamma (pro: no floor) is not
     assert config.check(brain.root) == [] and config.describe(cfg)["deny"]["repos"] == 4
     from brain import public
-    assert public.rules_hash(cfg) != public.rules_hash(_config(brain.root, repos=["someone/root"]))
+    assert public.terms_hash(cfg) != public.terms_hash(_config(brain.root, repos=["someone/root"]))
 
 
 def test_a_newly_placed_private_project_is_denied_without_a_hand_edit(brain):

@@ -170,8 +170,9 @@ def test_brain_merge_ready_with_exits_by_the_answer(prs, monkeypatch, capsys):
     assert cli.main([*base, "--with", "2,3"]) == 1
     text = capsys.readouterr().out
     assert "not ready; merge order: #1, #2, #3" in text and "then  #2" in text and text.count("stamp: ") == 2
-    assert cli.main([*base, "--test"]) == 2
-    assert "--test and --python go with --with" in capsys.readouterr().err
+    assert cli.main([*base, "--test"]) == 0   # one PR: its own merge onto the base (tests/test_mergedoor.py)
+    assert cli.main([*base, "--python", "py"]) == 2
+    assert "--python goes with --test" in capsys.readouterr().err
 
 
 def test_a_wait_on_a_later_prs_ci_gates_the_earlier_prs_again(prs, monkeypatch, make_repo):

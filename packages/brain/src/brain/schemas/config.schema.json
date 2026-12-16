@@ -537,12 +537,13 @@
         "ci_poll_seconds": {"type": "integer", "minimum": 1, "maximum": 600, "description": "While the merge gate awaits a running check (ci_wait_seconds), how often it reads the head's checks again with gh pr view. Default 20."},
         "repos": {
           "type": "object",
-          "description": "{owner/name: {ci, review_exempt}}, the repo named as its GitHub remote says (any case).",
+          "description": "{owner/name: {ci, review_exempt, ready_required}}, the repo named as its GitHub remote says (any case).",
           "additionalProperties": {
             "type": "object", "additionalProperties": false,
             "properties": {
               "ci": {"type": "boolean", "description": "false: the repo has no CI. A head that reports no check does not block the merge gate's ci check in brain ship: the merger's own local checks (the views regenerated or the store checked, the targeted tests, on the tree it merges) stand for it, and no CI is awaited after a catch-up. brain merge-ready alone still blocks it (it runs no local check). Default true."},
-              "review_exempt": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Globs (** any folders, * within one name) of the files that are no code: records, docs, views. A PR every file of which one covers needs no review stamp (the review-every-pr rule asks code PRs only); a PR with one file none covers needs one. Default none: every PR needs one."}
+              "review_exempt": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Globs (** any folders, * within one name) of the files that are no code: records, docs, views. A PR every file of which one covers needs no review stamp (the review-every-pr rule asks code PRs only); a PR with one file none covers needs one. Default none: every PR needs one."},
+              "ready_required": {"type": "boolean", "default": false, "description": "true: a pull request of this repo merges only with a green brain merge-ready of its head whose merged tree was tested on the base as it is at that moment (brain.mergedoor, docs/merge-driver.md, « The door of a merge »): the guard merges:ready refuses a session's gh pr merge, gh api PUT on a pull's /merge and graphql mergePullRequest without it, brain merge-ready blocks a PR behind its base until --test ran (merged-tree), brain ship and the night queue ask the same at their merge. What the guard cannot read is refused. BRAIN_GUARD_ALLOW=merges:ready lifts it, the owner's alone. Optional; default false: no check (a refusal 0.13.0 adds; an older engine's strict check refuses the key)."}
             }
           }
         }

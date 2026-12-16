@@ -28,7 +28,8 @@
 
 needs_python() {
   [ "$1" = "shell" ] || return 0
-  case "$2" in *'gh '*) return 0 ;; esac
+  # gh in any case, with its .exe, in quotes or before an escaped blank ("gh.exe" pr merge, GH pr merge, gh\tpr)
+  case "$2" in *[Gg][Hh]' '*|*[Gg][Hh].[Ee][Xx][Ee]*|*[Gg][Hh]'\'*|*[Gg][Hh]"'"*) return 0 ;; esac
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 redirect discard found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   # git that only reads is taken out of the text; any other git (another subcommand, -c, --git-dir, an alias) stays

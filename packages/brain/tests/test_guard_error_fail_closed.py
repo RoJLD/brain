@@ -40,7 +40,7 @@ CHECKS = [("check_production", "production"), ("check_shell_writes", "production
           ("check_config", "public"), ("check_secrets", "secrets"), ("check_markers", "markers"),
           ("check_public", "public"), ("check_public_commit", "public"), ("check_boundary", "public"),
           ("check_branches", "branches"),
-          ("check_merge_stale", "merges")]
+          ("check_merge_stale", "merges"), ("check_merge_ready", "merges")]
 
 
 @pytest.fixture
