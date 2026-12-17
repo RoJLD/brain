@@ -17,9 +17,10 @@
         "project": {"type": "string", "description": "The read project's name in the registry."},
         "state": {"enum": ["pinned", "unpinned", "unreadable"], "description": "pinned: its machines are below; unpinned: never pinned on this machine; unreadable: its configuration or its pinned copy is refused. In the last two it gives no machine, which is never the same as a project with none."},
         "reason": {"type": "string", "description": "Why it is not pinned; empty when it is."},
-        "pinned": {"type": ["object", "null"], "additionalProperties": false, "required": ["ref", "at"], "properties": {
+        "pinned": {"type": ["object", "null"], "additionalProperties": false, "required": ["ref", "committed", "at"], "properties": {
           "ref": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "The commit of the project the machines were read at."},
-          "at": {"type": ["string", "null"], "format": "date-time", "description": "When it was pinned: the age of everything it declares."}}},
+          "committed": {"type": ["string", "null"], "format": "date-time", "description": "When the project wrote that commit: the age of what it declares. An old commit pinned today is old."},
+          "at": {"type": ["string", "null"], "format": "date-time", "description": "When it was read: since then the project may have changed."}}},
         "machines": {"type": "integer", "minimum": 0, "description": "How many machines it gives."},
         "dropped": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}, "description": "By field, how many values of the file were left out: they look like an address, a path, a serial number, a port, a token or an account, or are not of the field's type. Never the values."}}}},
     "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}}
@@ -37,7 +38,7 @@
       "properties": {
         "name": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$", "description": "Its name in the project; one machine per name in a provider, whatever the case."},
         "provider": {"type": "string", "description": "The id of the provider that gives it."},
-        "aliases": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$"}, "description": "The other names of the same machine: what a reader joins on. Never another machine's name."},
+        "aliases": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$"}, "description": "The other names of the same machine: what a reader joins on. Never the name, nor an alias, of another machine of the same provider."},
         "family": {"$ref": "#/$defs/text", "description": "The project's own word."},
         "roles": {"$ref": "#/$defs/texts", "description": "What it is for, the main role first."},
         "model": {"$ref": "#/$defs/text", "description": "The make and model of its chassis."},

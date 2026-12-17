@@ -23,7 +23,6 @@ engine names no project and guesses no field.
 from __future__ import annotations
 
 import json
-import math
 import re
 import subprocess
 import unicodedata
@@ -31,14 +30,16 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import atlaspin, config, docjoin, machine, paths, schema
+from . import atlaspin, config, docjoin, graph, machine, paths, schema
 
 KIND = "machines"            # its schema and its contract
 V = 1
 FORMAT = f"{KIND}/v{V}"
 DIR = "inventory"            # under $BRAIN_HOME: one pinned copy per provider
+TIME = "%Y-%m-%dT%H:%M:%SZ"  # a time, in UTC
 PINNED, UNPINNED, UNREADABLE = "pinned", "unpinned", "unreadable"   # a provider's states
 VERBS = ("wake", "shutdown")   # what can be asked of a machine from afar; cutting its power is never one
+YES = ("true", "yes", "on", "1", "enabled")   # the texts that prove one of them can
 UNITS = {"B": 1, "MB": 10**6, "MiB": 2**20, "GB": 10**9, "GiB": 2**30, "TB": 10**12, "TiB": 2**40}
 PLATFORM = ("os", "distro", "version", "arch")   # the status document's inventory.platform
 # The names ``dropped`` counts by: the closed list, as the document and the configuration name it.
@@ -51,37 +52,58 @@ FIELDS = ("name", "aliases", "family", "roles", "model", "cpu.model", "cpu.cores
 MAX_TEXT = 80                # a longer text is prose, not a fact
 MAX_BYTES = 10**18           # past it, a size is a mistake of the unit
 MAX_CORES = 4096
+MAX_LIST = 64                # roles or aliases of one machine; a longer list is no description
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?\Z")   # a machine's name, an alias
-DAY = re.compile(r"\d{4}-\d\d-\d\d\Z")                       # the one text without a letter, a version apart
-CLOCK = re.compile(r"\s@\s\d+(?:\.\d+)?\s?[GM]Hz\b", re.I)   # « CPU @ 2.40GHz »: the one @ that is no account
-PUNCTUATION = frozenset(" ._+()-,®")   # no : / \ @ = ~ $ %: a path, a URL, an address with its port, a MAC, an account
+ANY = re.compile(r"")                                        # a version: it may be a number, and needs no letter
+DAY = re.compile(r"(?:19|20)\d\d(?:-\d\d){0,2}\Z")           # when something is planned: a year, a month, a day
+CLOCK = re.compile(r"\s@\s?\d+(?:\.\d+)?\s?[GM]Hz\b", re.I)   # « CPU @ 2.40GHz »: the one @ that is no account
+# the slashes that are no path: GNU/Linux, « w/ graphics », « A / B », two numbers of models or cores (6800/6900, 8C/16T)
+SLASH = re.compile(r"(?<=\bGNU)/(?=Linux\b)|(?<=\sw)/(?=\s)|(?<=\s)/(?=\s)"
+                   r"|(?<![\w./-])(\d{3,4}|\d{1,3}[A-Z])/(?=(?:\d{3,4}|\d{1,3}[A-Z])(?![\w./-]))", re.I)
+PUNCTUATION = frozenset(" ._+()[]-,®")   # no : / \ @ = ~ $ %: a path, a URL, an address with its port, a MAC, an account
+_CUT = r"[ ._,-]{1,3}"                    # what cuts an address into its parts, the same each time
 UNFIT = re.compile("|".join((
-    r"(?<!\d)\d{1,3}([ ._,-])\d{1,3}\1\d{1,3}\1\d{1,3}(?!\d)",              # an IPv4 address, whatever cuts it
-    r"(?<!\d)(?:192[ ._-]168|172[ ._-](?:1[6-9]|2\d|3[01])|169[ ._-]254)(?!\d)",   # the start of a private one
-    r"(?<![0-9a-z])[0-9a-f]{2}([ ._-])[0-9a-f]{2}(?:\2[0-9a-f]{2}){4}(?![0-9a-z])",   # a MAC by pairs
-    r"(?<![0-9a-z])[0-9a-f]{4}([ ._-])[0-9a-f]{4}\3[0-9a-f]{4}(?![0-9a-z])",   # by fours, or a cut IPv6 address
-    r"(?<![0-9a-z])(?=[0-9a-f]*\d)[0-9a-f]{12,}(?![0-9a-z])",               # a bare MAC, a digest, a UUID's end
+    rf"(?<!\d)\d{{1,3}}({_CUT})\d{{1,3}}\1\d{{1,3}}\1(?:\d{{1,3}}(?!\d)|x(?![a-z]))",   # an IPv4 address, its net
+    rf"(?<!\d)(?:192{_CUT}168|172{_CUT}(?:1[6-9]|2\d|3[01])|169{_CUT}254|100{_CUT}(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))"
+    r"(?!\d)",                                                              # the start of one never routed in public
+    rf"[0-9a-f]{{1,2}}({_CUT})[0-9a-f]{{1,2}}(?:\2[0-9a-f]{{1,2}}){{4}}(?![0-9a-z])",   # a MAC by pairs
+    r"(?<![0-9a-f])[0-9a-f]{4}([ ._-])[0-9a-f]{4}\3[0-9a-f]{4}(?![0-9a-f])",   # by fours, or a cut IPv6 address
+    r"(?<![0-9a-f])(?=[0-9a-f]*[ ._-]?[0-9a-f]*\d)[0-9a-f]{6}[ ._-][0-9a-f]{6}(?![0-9a-f])",   # by sixes
+    r"(?<![0-9a-f])(?=[0-9a-f]*\d)[0-9a-f]{12,}",                           # bare (enx02005e...), a digest, a UUID's end
     r"(?<![0-9a-z])(?=[a-z]*\d)(?=\d*[a-z])[0-9a-z]{16,}(?![0-9a-z])",      # a token, a long serial number
+    r"(?<![0-9a-z])(?=[0-9a-z-]*\d)[0-9a-z]{5}(?:-[0-9a-z]{5}){4}(?![0-9a-z])",   # a product key
     r"(?<!\d)\d{7,}(?!\d)",                                                 # a serial, an account or a phone number
-    r"(?<![\w.-])(?:\w(?:[\w-]*\w)?\.)+[a-z][\w-]*\w(?![\w-])",             # a host name with its domain, a file name
-    r"(?<![0-9a-z])(?:serial(?: ?(?:number|no))?|s\.?n|service tag|asset tag|port|token|passw(?:or)?d|secret|login"
-    r"|user(?:name)?|account)(?![0-9a-z])[ ._-]*[\w.-]*\d",                 # a value said by its label: port 22
+    r"(?<!\w)(?:\w(?:[\w-]*\w)?\.+)+[^\W\d_][\w-]*\w(?!\w)",                # a host name with its domain, a file name
+    r"(?<![0-9a-z])(?:passw(?:or)?ds?|passphrase|passcode|pwd|api ?key|user ?names?)(?![0-9a-z])[\W_]*\w",
+    r"(?<![0-9a-z])(?:logins?|users?|tokens?|secrets?|accounts?)[ ,(\[+]+\w",   # user ada; a role user-portal passes
+    r"(?<![0-9a-z])(?:serials?(?: ?(?:numbers?|nos?))?|s\.?n|service tags?|asset tags?|ports?)(?![0-9a-z])"
+    r"[ ._,(\[+-]*[\w.-]*\d",                                               # port 22, serial (QX7RT42)
 )), re.I)
+UNFIT_BUT_IN_A_VERSION = re.compile(r"(?<![\d.])10\.\d{1,3}\.\d{1,3}(?![\d.])")   # 10.0.0: a private net, or a version
 # A path of the file whose name says what it holds is refused in the configuration: a short serial number reads like
 # any other word, so its text alone does not give it away. What proves that a machine can be woken may be such a path
 # (``remote``): only whether it is there is read, never what it holds.
-UNFIT_PATH = frozenset(
-    "ip ips ipv4 ipv6 addr address addresses mac macs serial sn port ports token password passwd pass secret user "
-    "username login account key keys url endpoint ssh broadcast uuid".split())
+UNFIT_WORDS = frozenset(   # a whole word of the path, in the singular
+    "ip ipv4 ipv6 mac sn port pass user login account key url uri endpoint ssh broadcast gateway uuid guid fqdn psk pwd "
+    "pin credential".split())
+UNFIT_PARTS = ("serial", "addr", "passw", "passphrase", "token", "secret", "apikey", "username", "credential",
+               "servicetag", "assettag", "productkey")   # anywhere in a name of the path: hwaddr, service_tag
 
 
-def unfit(text: str) -> bool:
+def _plain(c: str) -> bool:
+    """A character of a plain word: an ASCII letter or digit, another Latin letter (Réseau), or :data:`PUNCTUATION`.
+    Letters that only look like a colon, a slash or a dot (U+02D0, U+01C0, U+A78F) have no case, and are none."""
+    return (c in PUNCTUATION or c.isascii() and c.isalnum()
+            or unicodedata.category(c) in ("Lu", "Ll") and unicodedata.name(c, "").startswith("LATIN "))
+
+
+def unfit(text: str, version: bool = False) -> bool:
     """Whether ``text`` may hold what never leaves the read project: an address (IPv4, IPv6, MAC, a host name with its
     domain, a URL), a path, a serial number, a port, a token or an account. It errs on the side of dropping: a model
-    written ``A.Standard.B2`` reads like a host name and is dropped."""
-    text = CLOCK.sub("", text)
-    plain = all(c in PUNCTUATION or c.isalpha() or c in "0123456789" for c in text)
-    return not plain or bool(UNFIT.search(text))
+    written ``A.Standard.B2`` reads like a host name and is dropped. In a ``version``, 10.0.0 is a version."""
+    text = SLASH.sub(lambda m: (m.group(1) or "") + " ", CLOCK.sub("", text))
+    return (not all(map(_plain, text)) or bool(UNFIT.search(text))
+            or not version and bool(UNFIT_BUT_IN_A_VERSION.search(text)))
 
 
 class _Reader:
@@ -90,19 +112,19 @@ class _Reader:
     def __init__(self, dropped: Counter):
         self.dropped = dropped
 
-    def text(self, value, field: str, number: bool = False) -> str | None:
-        """One line of text, or None. ``number``: a version, which YAML may give as a number (13, 24.04) and which
-        needs no letter; any other text needs one, a day (2026-12-01) apart: a number alone could be a port."""
+    def text(self, value, field: str, bare: re.Pattern | None = None) -> str | None:
+        """One line of text, or None. It needs a letter, since a number alone could be a port, unless it is what
+        ``bare`` matches: a version (:data:`ANY`) or a time (:data:`DAY`), which YAML may give as a number."""
         if value is None or value == "":
             return None
-        if number and isinstance(value, (int, float)) and not isinstance(value, bool):
-            value = str(value)
+        if bare and isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = getattr(value, "written", None) or str(value)
         if isinstance(value, str):
             text = " ".join(unicodedata.normalize("NFKC", value).split())
             if not text:
                 return None
-            says = number or any(c.isalpha() for c in text) or DAY.match(text)
-            if says and len(text) <= MAX_TEXT and not unfit(text):
+            says = any(c.isalpha() for c in text) or bare and bare.match(text)
+            if says and len(text) <= MAX_TEXT and not unfit(text, version=bare is ANY):
                 return text
         self.dropped[field] += 1
         return None
@@ -116,8 +138,9 @@ class _Reader:
 
     def texts(self, values, field: str, one=None) -> list[str]:
         """The values that pass, in their order, none twice."""
-        read, out = one or self.text, []
-        for v in values if isinstance(values, list) else [values]:
+        read, out, values = one or self.text, [], values if isinstance(values, list) else [values]
+        self.dropped[field] += max(0, len(values) - MAX_LIST)
+        for v in values[:MAX_LIST]:
             text = read(v, field)
             if text is not None and text not in out:
                 out.append(text)
@@ -132,7 +155,7 @@ class _Reader:
         return None
 
     def platform(self, value, field: str) -> dict:
-        return {k: self.text(_dict(value).get(k), f"{field}.{k}", number=k == "version") for k in PLATFORM}
+        return {k: self.text(_dict(value).get(k), f"{field}.{k}", ANY if k == "version" else None) for k in PLATFORM}
 
 
 def _dict(value) -> dict:
@@ -150,6 +173,7 @@ def closed(raw: dict, dropped: Counter) -> dict | None:
     r = _Reader(dropped)
     name = r.name(raw.get("name"), "name")
     if name is None:
+        dropped["name"] += raw.get("name") in (None, "")   # a machine without a name is left out, and said so
         return None
     inv, remote = _dict(raw.get("inventory")), raw.get("remote")
     cpu, memory = _dict(inv.get("cpu")), _dict(inv.get("memory"))
@@ -178,7 +202,7 @@ def closed(raw: dict, dropped: Counter) -> dict | None:
 
 def _target(raw: dict, r: _Reader) -> dict | None:
     """What the project plans for a machine; None when it plans nothing."""
-    out = {"name": r.name(raw.get("name"), "target.name"), "when": r.text(raw.get("when"), "target.when"),
+    out = {"name": r.name(raw.get("name"), "target.name"), "when": r.text(raw.get("when"), "target.when", DAY),
            "roles": r.texts(raw.get("roles"), "target.roles"),
            "platform": r.platform(raw.get("platform"), "target.platform")}
     return out if out["name"] or out["when"] or out["roles"] or any(out["platform"].values()) else None
@@ -195,11 +219,13 @@ def _paths(value) -> list[str]:
 
 
 def _values(node, path: str) -> list:
-    """The values at a dotted path of ``node`` (``hardware.disks[].size``: one per item of the list ``disks``)."""
+    """The values at a dotted path of ``node`` (``hardware.disks[].size``: one per item of the list ``disks``, or the
+    one of ``disks`` when it is written alone)."""
     found = [node]
     for part in path.split("."):
-        values = [v.get(part.removesuffix("[]")) for v in found if isinstance(v, dict)]
-        found = [x for v in values if isinstance(v, list) for x in v] if part.endswith("[]") else values
+        found = [v.get(part.removesuffix("[]")) for v in found if isinstance(v, dict)]
+        if part.endswith("[]"):
+            found = [x for v in found for x in (v if isinstance(v, list) else [v])]
     return [v for v in found if v is not None]
 
 
@@ -214,16 +240,22 @@ def _all(node, spec) -> list:
 
 
 def _size(value, unit: str):
-    """``value`` in ``unit`` as bytes; anything but a positive number as it is (:func:`closed` drops it)."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+    """``value`` in ``unit`` as bytes; anything but a size as it is (:func:`closed` drops it)."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value <= MAX_BYTES:
         return round(value * UNITS[unit])
     return value
 
 
 def _holds(value) -> bool:
-    """Whether a value says yes: not absent, false, zero, empty, nor a word for no."""
+    """Whether a value says yes. A text does only when it is one of :data:`YES`: « disabled », « unknown » or any other
+    word is no proof that a machine can be acted on. A list does when one of its items does, a mapping when it holds
+    something and does not say ``enabled: false``."""
     if isinstance(value, str):
-        return value.strip().lower() not in ("", "false", "no", "off", "none", "null", "0")
+        return value.strip().lower() in YES
+    if isinstance(value, list):
+        return any(_holds(v) for v in value)
+    if isinstance(value, dict):
+        return bool(value) and ("enabled" not in value or _holds(value["enabled"]))
     return bool(value)
 
 
@@ -252,6 +284,7 @@ def _extract(name, node: dict, spec: dict) -> dict:
             "memory": {"total_bytes": _size(_first(node, memory.get("total")), memory.get("unit", "B"))},
             "gpus": [{"vendor": _first(g, gpus.get("vendor")), "name": _first(g, gpus.get("name")),
                       "vram_bytes": _size(_first(g, gpus.get("vram")), gpus.get("unit", "B"))}
+                     if isinstance(g, dict) else {"name": g}   # a card written as a text is its name
                      for g in _all(node, gpus.get("each"))],
             "platform": _platform(node, f.get("platform"))},
         "disks": [{"total_bytes": _size(v, disks.get("unit", "B"))} for v in _all(node, disks.get("total"))],
@@ -269,9 +302,17 @@ def _mapped(fields, where: str) -> list[tuple[str, str]]:
     return [(where, p) for p in _paths(fields)]
 
 
-def _words(path: str) -> set[str]:
-    """The words of a path: ``hardware.serialNumber`` holds hardware, serial and number."""
-    return set(re.split(r"[^a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", path).lower()))
+def _unfit_path(path: str) -> bool:
+    """Whether a path names what never leaves the read project (:data:`UNFIT_WORDS`, :data:`UNFIT_PARTS`), however it
+    writes it: ``net.MACAddress``, ``hardware.serialnumber``, ``box.service_tag``, ``net.ips``."""
+    for name in path.split("."):
+        cut = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", name)).lower()
+        words = [w for w in re.split(r"[^a-z0-9]+", cut) if w]
+        if UNFIT_WORDS & {*words, *(w.removesuffix("s") for w in words)}:
+            return True
+        if any(part in "".join(words) for part in UNFIT_PARTS):
+            return True
+    return False
 
 
 def problems(pid: str, spec) -> list[str]:
@@ -282,11 +323,16 @@ def problems(pid: str, spec) -> list[str]:
     fields = _dict(spec).get("fields")
     read = _mapped(fields, "fields") + _mapped(_dict(spec).get("key"), "key")
     out = [f"{where}.{field}: {path!r} names what never leaves the read project (an address, a serial number, a port, "
-           "a key, an account)" for field, path in read if _words(path) & UNFIT_PATH]
+           "a key, an account)" for field, path in read if _unfit_path(path)]
     for name, size in (("memory", "total"), ("gpus", "vram"), ("disks", "total")):
         part = _dict(_dict(fields).get(name))
-        if part.get(size) and part.get("unit") not in UNITS:
+        if part.get(size) and not (isinstance(part.get("unit"), str) and part["unit"] in UNITS):
             out.append(f"{where}.fields.{name}: {size} needs its unit ({', '.join(UNITS)})")
+    if _dict(fields).get("gpus") and not _paths(_dict(_dict(fields)["gpus"]).get("each")):
+        out.append(f"{where}.fields.gpus: each, the path of the card or of the list of them, is missing")
+    file = _dict(spec).get("file")
+    if isinstance(file, str) and not file.strip("/\\ "):
+        out.append(f"{where}.file: a path in the project's repository is expected")
     return out
 
 
@@ -304,6 +350,16 @@ def providers(cfg_data: dict | None) -> dict[str, dict]:
     return {str(k): v for k, v in found.items()} if isinstance(found, dict) else {}
 
 
+def unread(cfg) -> str:
+    """Why the configuration says nothing of the providers, which is not that it declares none; "" when it is read."""
+    if cfg.error:
+        return cfg.error
+    inv = cfg.data.get("inventory", {})
+    if not isinstance(inv, dict) or not isinstance(inv.get("providers", {}), dict):
+        return f"{config.FILE}: inventory.providers: a mapping of providers by id is expected"
+    return ""
+
+
 def check(cfg) -> list[str]:
     """``brain config --check``'s lines on the providers: what the schema cannot say of them (:func:`problems`)."""
     return [f"{config.FILE}: {e}" for pid, spec in providers(cfg.data).items() for e in problems(pid, spec)]
@@ -312,17 +368,19 @@ def check(cfg) -> list[str]:
 # --- pinning ----------------------------------------------------------------------------------------------------------
 
 def _machines(doc, spec: dict, where: str) -> list[tuple[object, dict]]:
-    """(name, machine as written) of every machine of the file; :class:`ProviderError` on a version the provider does
-    not read, or a document without the list it names. No message holds a value of the file."""
+    """(name, machine as written) of every entry of the file's list, one with nothing under its name a machine that
+    declares nothing, any other that is no mapping without a name (:func:`closed` counts it left out);
+    :class:`ProviderError` on a version the provider does not read, or a document without the list it names. No message
+    holds a value of the file."""
     accepted, at = [str(v) for v in spec.get("versions") or []], spec.get("version_path") or "version"
     if accepted and str(machine._dotted(doc, at)) not in accepted:
         raise ProviderError(f"{where}: its {at} is not one this provider reads ({', '.join(accepted)})")
     at = spec.get("nodes") or "nodes"
     nodes, key = machine._dotted(doc, at), spec.get("key") or "name"
     if isinstance(nodes, dict):
-        return [(name, node) for name, node in nodes.items() if isinstance(node, dict)]
+        return [(name if isinstance(node, (dict, type(None))) else None, _dict(node)) for name, node in nodes.items()]
     if isinstance(nodes, list):
-        return [(node.get(key), node) for node in nodes if isinstance(node, dict)]
+        return [(_dict(node).get(key), _dict(node)) for node in nodes]
     raise ProviderError(f"{where}: no mapping nor list of machines at {at!r}")
 
 
@@ -354,47 +412,85 @@ def copy_file(pid: str) -> Path:
     return paths.brain_home() / DIR / f"{pid}.json"
 
 
-def _read(checkout: Path, ref: str, file: str, spec: dict) -> tuple[str, list[dict], dict[str, int], str]:
-    """(the commit, the machines, what was left out, "") of ``file`` at ``ref``, or (.., why it is refused)."""
+def _silent(found: list[tuple[object, dict]], spec: dict) -> list[str]:
+    """The fields of the mapping that no machine of the file declares: a path mistyped, or a field the project
+    renamed; by the configuration's names only."""
+    f, gpus = _dict(spec.get("fields")), _dict(_dict(spec.get("fields")).get("gpus"))
+    nodes = [node for _, node in found]
+    cards = [g for node in nodes for g in _all(node, gpus.get("each"))]
+    asked = [(x, nodes) for x in _mapped({k: v for k, v in f.items() if k != "gpus"}, "fields")]
+    asked += [(x, nodes if x[0].endswith(".each") else cards) for x in _mapped(gpus, "fields.gpus")]
+    heard = {field: False for (field, _), _ in asked}
+    for (field, path), among in asked:
+        heard[field] = heard[field] or any(_values(n, path) for n in among)
+    heard |= {f"remote.{verb}": any(_can(n, how) for n in nodes) for verb, how in _dict(spec.get("remote")).items()}
+    return [field for field, any_ in heard.items() if not any_]
+
+
+def _committed(checkout: Path, sha: str) -> str | None:
+    """When the project wrote the commit ``sha``, in UTC."""
+    said = atlaspin._git(checkout, "show", "-s", "--format=%ct", sha).stdout.decode("ascii", "replace").strip()
+    try:
+        return _stamp(datetime.fromtimestamp(int(said), timezone.utc))
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _stamp(at: datetime) -> str:
+    return at.strftime(TIME)
+
+
+def _read(checkout: Path, ref: str, file: str, spec: dict) -> tuple[dict, list[str]]:
+    """What a pinned copy holds of ``file`` at ``ref`` (``pinned`` without its ``at``, ``dropped``, ``nodes``) and the
+    fields no machine declares (:func:`_silent`); :class:`ProviderError` with why it is refused."""
     try:
         sha, why = atlaspin.commit_of(checkout, ref)
-        doc, why = atlaspin.yaml_at(checkout, sha, file, "machines file") if sha else (None, why)
+        doc, why = atlaspin.yaml_at(checkout, sha, file, "machines file", graph.load_yaml_written, quote=False) if sha else (None, why)
+        if why:
+            raise ProviderError(why)
+        committed = _committed(checkout, sha)
     except (OSError, subprocess.SubprocessError) as exc:
-        return "", [], {}, f"{checkout}: git could not read it ({type(exc).__name__})"
-    if why:
-        return sha, [], {}, why
-    where = f"{file} at {sha[:12]}"
-    try:
-        nodes, dropped = _judged([_extract(name, node, spec) for name, node in _machines(doc, spec, where)])
-    except ProviderError as exc:
-        return sha, [], {}, str(exc)
-    return sha, nodes, dropped, "" if nodes else f"{where}: no machine with a name that may be shown"
+        raise ProviderError(f"{checkout}: git could not read it ({type(exc).__name__})") from None
+    found = _machines(doc, spec, f"{file} at {sha[:12]}")
+    nodes, dropped = _judged([_extract(name, node, spec) for name, node in found])
+    if found and not nodes:
+        raise ProviderError(f"{file} at {sha[:12]}: none of its {len(found)} entries is a machine with a name that may "
+                            "be shown")
+    return ({"pinned": {"ref": sha, "committed": committed}, "dropped": dropped, "nodes": nodes},
+            _silent(found, spec) if found else [])
 
 
-def pin(root: Path, pid: str, checkout: Path, ref: str, now: datetime | None = None) -> tuple[dict | None, list[str]]:
+def pin(root: Path, pid: str, checkout: Path, ref: str,
+        now: datetime | None = None) -> tuple[dict | None, list[str], list[str]]:
     """Read the provider ``pid``'s file at ``ref`` from the clone ``checkout`` and write its machines, by the closed
-    list, to its copy: (the copy, []), or (None, why), the copy pinned before kept."""
-    known = providers(config.load(root).data)
+    list, to its copy: (the copy, [], notes), or (None, why, []), the copy pinned before kept."""
+    cfg = config.load(root)
+    known = providers(cfg.data)
     if pid not in known:
-        return None, [f"{pid!r} is not a provider of config.json inventory.providers "
-                      f"({', '.join(known) or 'none is declared'})"]
+        return None, [unread(cfg) or f"{pid!r} is not a provider of config.json inventory.providers "
+                      f"({', '.join(known) or 'none is declared'})"], []
     spec = known[pid]
     errors = _wrong(pid, spec)
     if errors:
-        return None, errors
+        return None, errors, []
     project, file = spec["project"], spec["file"].replace("\\", "/").lstrip("/")
     why = atlaspin.refused(root, project, checkout, ref, {"nodes": file})
     if why:
-        return None, [why]
-    sha, nodes, dropped, why = _read(checkout, ref, file, spec)
-    if why:
-        return None, [why]
-    stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    copy = {"v": V, "provider": pid, "project": project, "pinned": {"ref": sha, "at": stamp}, "dropped": dropped,
-            "nodes": nodes}
+        return None, [why], []
+    try:
+        read, silent = _read(checkout, ref, file, spec)
+    except ProviderError as exc:
+        return None, [str(exc)], []
+    read["pinned"]["at"] = _stamp(now or datetime.now(timezone.utc))
+    copy = {"v": V, "provider": pid, "project": project, **read}
     from . import stateio
-    stateio.write_atomic(copy_file(pid), json.dumps(copy, indent=1, ensure_ascii=False) + "\n")
-    return copy, []
+    try:
+        stateio.write_atomic(copy_file(pid), json.dumps(copy, indent=1, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        return None, [f"$BRAIN_HOME/{DIR}/{pid}.json: not written ({type(exc).__name__}: {exc.strerror}); the copy "
+                      "pinned before, if any, is as it was"], []
+    return copy, [], ([f"no machine declares what is mapped to {', '.join(silent)}: a path mistyped, or a field the "
+                       "project renamed?"] if silent else [])
 
 
 # --- the document -----------------------------------------------------------------------------------------------------
@@ -402,17 +498,18 @@ def pin(root: Path, pid: str, checkout: Path, ref: str, now: datetime | None = N
 def _load(pid: str, project: str) -> tuple[dict | None, str, str]:
     """(the provider's pinned copy or None, its state, why it is not read). No reason holds a path of this machine."""
     f, said = copy_file(pid), f"$BRAIN_HOME/{DIR}/{pid}.json"
-    if not f.is_file():
-        return None, UNPINNED, f"not pinned on this machine: brain machines pin {pid} --from <a clone> --ref <commit>"
     try:
         copy = json.loads(f.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return None, UNPINNED, f"not pinned on this machine: brain machines pin {pid} --from <a clone> --ref <commit>"
     except (OSError, ValueError, RecursionError) as exc:
         return None, UNREADABLE, f"{said}: not readable ({type(exc).__name__}): pin it again"
     v, pinned = _dict(copy).get("v"), _dict(_dict(copy).get("pinned"))
     if not isinstance(v, int) or isinstance(v, bool) or v > V:
         return None, UNREADABLE, f"{said}: its v is not one this engine reads ({V}): brain update, or pin it again"
-    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", str(pinned.get("ref"))) \
-            or not isinstance(copy.get("nodes"), list):
+    nodes = copy.get("nodes")
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", str(pinned.get("ref"))) or not isinstance(nodes, list) \
+            or any(closed(_dict(n), Counter()) is None for n in nodes):   # a pin writes no machine without its name
         return None, UNREADABLE, f"{said}: not a pinned copy: pin it again"
     if copy.get("project") != project:
         return None, UNREADABLE, f"{said}: pinned from another project than config.json names now: pin it again"
@@ -428,13 +525,19 @@ def _provider(pid: str, spec) -> tuple[dict, list[dict]]:
     if copy is None:
         return row, []
     before = {k: n for k, n in _dict(copy.get("dropped")).items()
-              if isinstance(n, int) and not isinstance(n, bool) and n > 0}
+              if isinstance(n, int) and not isinstance(n, bool) and 0 < n <= atlaspin.MAX_NODES}   # a count only
     nodes, dropped = _judged(_rows(copy["nodes"]), before)
-    at = str(copy["pinned"].get("at"))
-    row.update(pinned={"ref": copy["pinned"]["ref"],
-                       "at": at if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at) else None},
-               machines=len(nodes), dropped=dropped)
+    row.update(pinned={"ref": copy["pinned"]["ref"], "committed": _time(copy["pinned"].get("committed")),
+                       "at": _time(copy["pinned"].get("at"))}, machines=len(nodes), dropped=dropped)
     return row, [{"name": n["name"], "provider": pid, **n} for n in nodes]
+
+
+def _time(value) -> str | None:
+    """A time of a pinned copy as :func:`_stamp` writes one, None for anything else."""
+    try:
+        return _stamp(datetime.strptime(value, TIME))
+    except (TypeError, ValueError):
+        return None
 
 
 def document(cfg_data: dict | None) -> dict:
@@ -446,14 +549,16 @@ def document(cfg_data: dict | None) -> dict:
 
 # --- brain doctor and the text view -----------------------------------------------------------------------------------
 
-def doctor_block(cfg_data: dict | None, me: str) -> dict:
-    """``brain doctor``'s ``inventory``: the providers that answer, ``local`` first, the names of the machines they
-    give, this one first and once (its ``hosts.<name>.aliases`` are its other names in a project's file), and a note."""
-    doc = document(cfg_data)
+def doctor_block(cfg, me: str) -> dict:
+    """``brain doctor``'s ``inventory``, from the configuration ``cfg`` (brain.config.Config): the providers that
+    answer, ``local`` first, the names of the machines they give, this one first and once (its ``hosts.<name>.aliases``
+    are its other names in a project's file), and a note."""
+    doc = document(cfg.data)
     if not doc["providers"]:
-        return {"providers": ["local"], "nodes": [me],
-                "note": "this machine alone: no inventory provider is declared (wi-brain-inventory-providers)"}
-    other_names = _dict(machine.hosts(cfg_data).get(me)).get("aliases")
+        why = ("config.json does not say its inventory providers (brain config --check)" if unread(cfg) else
+               "no inventory provider is declared (wi-brain-inventory-providers)")
+        return {"providers": ["local"], "nodes": [me], "note": f"this machine alone: {why}"}
+    other_names = _dict(machine.hosts(cfg.data).get(me)).get("aliases")
     mine = {me.lower(), *(a.lower() for a in _paths(other_names))}
     others = [n["name"] for n in doc["nodes"] if not mine & {a.lower() for a in (n["name"], *n["aliases"])}]
     return {"providers": ["local", *(p["id"] for p in doc["providers"] if p["state"] == PINNED)],
@@ -464,8 +569,10 @@ def doctor_block(cfg_data: dict | None, me: str) -> dict:
 def _said(p: dict) -> str:
     if p["state"] != PINNED:
         return f"{p['id']}: {p['state']}, {p['reason']}"
-    when = f" on {p['pinned']['at'][:10]}" if p["pinned"]["at"] else ""
-    return f"{p['id']}: {p['machines']} machine(s) declared, pinned at {p['pinned']['ref'][:12]}{when}"
+    written, read = p["pinned"]["committed"], p["pinned"]["at"]
+    when = ", ".join(x for x in (written and f"written {written[:10]}", read and f"read {read[:10]}") if x)
+    return (f"{p['id']}: {p['machines']} machine(s) declared, pinned at {p['pinned']['ref'][:12]}"
+            + (f" ({when})" if when else ""))
 
 
 def _gib(n: int | None) -> str:
@@ -480,11 +587,14 @@ def _planned(target: dict) -> str:
 
 def _line(n: dict) -> str:
     """One machine as text: what its project declares of it, nothing said where it declares nothing."""
-    inv, platform = n["inventory"], n["inventory"]["platform"]
-    facts = [n["family"], n["model"], inv["cpu"]["model"],
+    inv, platform, total = n["inventory"], n["inventory"]["platform"], sum(d["total_bytes"] for d in n["disks"])
+    facts = [n["family"], " + ".join(n["roles"]), n["zone"] and f"zone {n['zone']}", n["model"], inv["cpu"]["model"],
+             inv["cpu"]["cores"] and f"{inv['cpu']['cores']} cores",
              inv["memory"]["total_bytes"] and f"{_gib(inv['memory']['total_bytes'])} of memory",
              *(f"{g['name'] or g['vendor'] or 'graphics card'} ({_gib(g['vram_bytes'])})" for g in inv["gpus"]),
-             " ".join(v for v in (platform["distro"] or platform["os"], platform["version"]) if v), n["lifecycle"],
+             total and f"{len(n['disks'])} disk(s), {total / 1e12:.3g} TB",
+             " ".join(v for v in (platform["distro"] or platform["os"], platform["version"], platform["arch"]) if v),
+             n["lifecycle"],
              n["target"] and _planned(n["target"]), n["remote"] and f"remote: {' and '.join(n['remote'])}"]
     return ", ".join(x for x in facts if x) or "nothing declared"
 

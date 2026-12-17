@@ -19,17 +19,21 @@ USAGE = """\
                  no machine: each provider with its state and its commit, then per machine its names, family, roles,
                  model, hardware, system, lifecycle, zone, what is planned for it and what can be asked of it from
                  afar; a closed list: an address, a MAC, a serial number, a port, a token, an account or a path never
-                 comes out; --json: the machines/v1 document (schemas/machines.schema.json, docs/machines.md)
+                 comes out; --json: the machines/v1 document (schemas/machines.schema.json, docs/machines.md);
+                 exit 1 when config.json cannot be read (what it declares is then unknown)
   brain machines pin PROVIDER --from CLONE --ref REF   read that provider's file from a local clone of its project at
                  a commit (git show only) and keep the closed list of it in $BRAIN_HOME/inventory/PROVIDER.json
-                 (atomic; nothing written on an error); says how many values it left out, never which
+                 (atomic; nothing written on an error); says how many values it left out, never which, and
+                 the mapped fields no machine declares
 """
 
 
 def _pin(args, root: Path) -> int:
-    copy, errors = machines.pin(root, args.provider, Path(args.source).resolve(), args.ref)
+    copy, errors, notes = machines.pin(root, args.provider, Path(args.source).resolve(), args.ref)
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
+    for n in notes:
+        print(f"note: {n}")
     if copy is None:
         return 1
     left = sum(copy["dropped"].values())
@@ -43,7 +47,12 @@ def _pin(args, root: Path) -> int:
 def run(args, root: Path) -> int:
     if getattr(args, "machines_cmd", None) == "pin":
         return _pin(args, root)
-    doc = machines.document(config.load(root).data)
+    cfg = config.load(root)
+    why = machines.unread(cfg)
+    if why:   # never « no provider »: what is declared is not known
+        print(f"brain machines: {why}", file=sys.stderr)
+        return 1
+    doc = machines.document(cfg.data)
     print(json.dumps(doc, ensure_ascii=False, indent=1) if args.json else "\n".join(machines.lines(doc)))
     return 0
 

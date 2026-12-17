@@ -78,7 +78,7 @@ def _plain(value, budget: list[int] | None = None):
     budget = budget if budget is not None else [MAX_NODES]
     budget[0] -= 1
     if budget[0] < 0:
-        raise PinError(f"more than {MAX_NODES} values once its aliases are expanded (an alias bomb, or not a registry)")
+        raise PinError(f"more than {MAX_NODES} values once its aliases are expanded")
     if isinstance(value, dict):
         return {str(k): _plain(v, budget) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -124,10 +124,13 @@ def commit_of(checkout: Path, ref: str) -> tuple[str, str]:
     return sha, ""
 
 
-def yaml_at(checkout: Path, sha: str, file: str, what: str = "registry") -> tuple[object, str]:
+def yaml_at(checkout: Path, sha: str, file: str, what: str = "registry", load=None,
+            quote: bool = True) -> tuple[object, str]:
     """(the YAML document at ``file`` in the commit ``sha``, as JSON holds it, ""), or (None, why it cannot be read):
     past :data:`MAX_BYTES` it is refused before its bytes are read, past :data:`MAX_NODES` once its aliases are
-    copied. Only git's read commands run in the clone; ``what`` names the file in the size's refusal."""
+    copied. Only git's read commands run in the clone. ``what`` names the file in a refusal; ``load`` replaces
+    brain.graph.load_yaml; without ``quote`` a refusal gives the error's name only, since a parser's message may hold
+    a piece of the file."""
     import yaml
 
     from . import graph
@@ -142,12 +145,14 @@ def yaml_at(checkout: Path, sha: str, file: str, what: str = "registry") -> tupl
     if shown.returncode:
         return None, f"{checkout}: no {file} at {sha[:12]}"
     try:
-        return _plain(graph.load_yaml(shown.stdout.decode("utf-8-sig"))), ""
+        return _plain((load or graph.load_yaml)(shown.stdout.decode("utf-8-sig"))), ""
     except PinError as exc:
-        return None, f"{where}: {exc}"
-    except (yaml.YAMLError, UnicodeDecodeError, RecursionError, ValueError, TypeError) as exc:
-        # ValueError: a scalar the resolver takes for a date that is none (2024-13-45)
-        return None, f"{where}: not a YAML document ({str(exc).splitlines()[0] if str(exc) else exc})"
+        return None, f"{where}: {exc} (an alias bomb, or not a {what})"
+    except (yaml.YAMLError, RecursionError, ValueError, TypeError, LookupError, AttributeError) as exc:
+        # ValueError: a scalar the resolver takes for a date that is none (2024-13-45), or bytes that are no UTF-8;
+        # LookupError, AttributeError: a scalar tagged as what it is not (!!bool maybe, !!timestamp x)
+        said = str(exc).splitlines()[0] if quote and str(exc) else type(exc).__name__
+        return None, f"{where}: not a YAML document ({said})"
 
 
 def _read(checkout: Path, sha: str, file: str, which: str) -> tuple[dict | None, list[str]]:
