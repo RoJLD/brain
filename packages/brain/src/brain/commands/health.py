@@ -43,8 +43,9 @@ USAGE = """\
                                   its state folder; exit 1 when a named one lacks a requirement
   brain health [STACK]... [--all] --json   the stacks' states as one versioned document (docs/formats.md, « Out: the
                                   stacks' health »): a row per stack, its id, project, state (OK, DOWN, STALE, OFF),
-                                  why and at (when it was read, UTC); a check that fails, times out or cannot be
-                                  read is never OK. Stacks only: the code index and the machine's own checks (vault,
+                                  known (false: its check gave no verdict, no answer in time, one that cannot be
+                                  read, a missing tool), why and at (when it was read, UTC); a check that does not
+                                  pass is never OK. Stacks only: the code index and the machine's own checks (vault,
                                   spool, session-archive, ipc, branches, adapters) are not run and not in it, nor in
                                   its exit code: 0 every stack OK or OFF, 1 one DOWN or STALE, 2 no document
 """

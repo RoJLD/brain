@@ -116,10 +116,16 @@ class Stack:
     open: object = None                        # the URL a person opens, as declared (judged by brain.hubentries)
 
 
+class Untold(str):
+    """Why a check did not pass, when it gave no verdict on its stack: it could not be made, or no answer came that
+    could be read. Read as any reason by the text; brain health --json says it apart (``known`` false)."""
+
+
 # Side effects, replaced by fakes in the tests.
 
 def _probe_url(url: str, timeout: float) -> str:
-    """'' when ``url`` answers below 400 within ``timeout``, else why not. No proxy: the stacks are local."""
+    """'' when ``url`` answers below 400 within ``timeout``, else why not: :class:`Untold` unless it answered an HTTP
+    error or refused the connection (nothing listens). No proxy: the stacks are local."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(url, timeout=timeout) as r:
@@ -128,7 +134,8 @@ def _probe_url(url: str, timeout: float) -> str:
         return f"HTTP {exc.code}"
     except (urllib.error.URLError, OSError, ValueError) as exc:
         reason = getattr(exc, "reason", exc)
-        return str(reason) or type(reason).__name__
+        why = str(reason) or type(reason).__name__
+        return why if isinstance(reason, ConnectionRefusedError) else Untold(why)
 
 
 def _no_window() -> int:
@@ -311,20 +318,20 @@ def _resolve(argv: list[str]) -> list[str] | None:
 
 
 def check(s: Stack, url_timeout: float = URL_TIMEOUT, cmd_timeout: float = CMD_TIMEOUT) -> str:
-    """'' when every health check of ``s`` passes, else the first failure."""
+    """'' when every health check of ``s`` passes, else the first failure (:class:`Untold`: no verdict)."""
     if not applied(s):
         return not_applied(s)
     for url in s.health_urls:
         why = _probe_url(url, url_timeout)
         if why:
-            return f"{url}: {why}"
+            return type(why)(f"{url}: {why}")
     if s.health_cmd:
         argv = _resolve(s.health_cmd)
         if not argv:
-            return f"{s.health_cmd[0]} not found"
+            return Untold(f"{s.health_cmd[0]} not found")
         code, out = _run(argv, s.cwd, cmd_timeout)
         if code is None:
-            return f"{' '.join(s.health_cmd)}: no answer in {cmd_timeout:g} s"
+            return Untold(f"{' '.join(s.health_cmd)}: no answer in {cmd_timeout:g} s")
         if code:
             return f"{' '.join(s.health_cmd)} exited {code}" + (f": {useful_line(out)}" if out.strip() else "")
     return ""
@@ -563,15 +570,16 @@ def state(s: Stack, off: str = "") -> tuple[str, str]:
     return _verdict(s, off)[:2]
 
 
-def _verdict(s: Stack, off: str = "", read=lambda f, s, lost: f(s)) -> tuple[str, str, str]:
-    """:func:`state`'s two, and what its line leaves out: of a stack OFF, why its check did not pass; of one OK, why
-    its containers could not be compared with its compose file. ``read`` calls each check: as it is, or
-    :func:`_kept`."""
-    why = read(check, s, str)
+def _verdict(s: Stack, off: str = "", read=lambda f, s, lost: f(s)) -> tuple[str, str, str, bool]:
+    """:func:`state`'s two, then what its line leaves out: of a stack OFF, why its check did not pass; of one OK, why
+    its containers could not be compared with its compose file; and whether its check gave a verdict (not
+    :class:`Untold`). ``read`` calls each check: as it is, or :func:`_kept`."""
+    why = read(check, s, Untold)
     if why:
-        return ("OFF", off, why) if off else ("DOWN", why, "")
+        known, why = not isinstance(why, Untold), str(why)
+        return ("OFF", off, why, known) if off else ("DOWN", why, "", known)
     stale, untold = read(drift, s, lambda why: ("", why))
-    return ("STALE", stale, "") if stale else ("OK", "", untold)
+    return ("STALE", stale, "", True) if stale else ("OK", "", untold, True)
 
 
 # brain health --json (the contract stack-health; docs/formats.md, « Out: the stacks' health »).
@@ -599,14 +607,15 @@ def _now() -> str:
 
 def row(s: Stack, off: str = "") -> dict:
     """One stack's row: :func:`state`'s verdict, its reason in words, and when its check began (an age counted from
-    it is never too young). ``why`` is one printable line, through the secret scan: it may quote a command's output."""
+    it is never too young). ``known`` is False when the check gave no verdict: DOWN or OFF, and whether it runs is not
+    known. ``why`` is one printable line, through the secret scan: it may quote a command's output."""
     from . import ready, secretscan
     at = _now()
-    st, why, more = _verdict(s, off, _kept)
+    st, why, more, known = _verdict(s, off, _kept)
     if more:
         why = f"{why}; its check did not pass: {more}" if st == "OFF" else f"not compared with its compose file: {more}"
-    return {"id": s.name, "project": s.project, "state": st, "why": secretscan.clean_text(ready.plain(why))[0],
-            "at": at}
+    return {"id": s.name, "project": s.project, "state": st, "known": known,
+            "why": secretscan.clean_text(ready.plain(why))[0], "at": at}
 
 
 SCOPES = ("all", "watched", "project", "named")   # what a document covers

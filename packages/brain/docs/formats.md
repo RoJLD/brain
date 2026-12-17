@@ -752,25 +752,33 @@ stdout:
  "machine": "workshop",
  "scope": "all",
  "stacks": [
-  {"id": "kettle", "project": "lab", "state": "OK", "why": "", "at": "2026-12-17T09:00:00Z"},
-  {"id": "oven", "project": "lab", "state": "DOWN", "why": "http://127.0.0.1:4173/: timed out", "at": "2026-12-17T09:00:00Z"},
-  {"id": "scale", "project": "garden", "state": "STALE", "why": "scale differs from the compose file; brain up scale applies it", "at": "2026-12-17T09:00:03Z"},
-  {"id": "grafana", "project": "garden", "state": "OFF", "why": "outside this machine's profile, default; brain profile set --with grafana adds it; its check did not pass: docker not found", "at": "2026-12-17T09:00:04Z"}
+  {"id": "kettle", "project": "lab", "state": "OK", "known": true, "why": "", "at": "2026-12-17T09:00:00Z"},
+  {"id": "oven", "project": "lab", "state": "DOWN", "known": false, "why": "http://127.0.0.1:4173/: timed out", "at": "2026-12-17T09:00:00Z"},
+  {"id": "scale", "project": "garden", "state": "STALE", "known": true, "why": "scale differs from the compose file; brain up scale applies it", "at": "2026-12-17T09:00:03Z"},
+  {"id": "grafana", "project": "garden", "state": "OFF", "known": false, "why": "outside this machine's profile, default; brain profile set --with grafana adds it; its check did not pass: docker not found", "at": "2026-12-17T09:00:04Z"}
  ],
  "left_out": [{"project": "far", "why": "its root is not on this machine: its stacks are not read"}]
 }
 ```
 
-`stacks` has one row per stack read: its `id` and its `project` in the registry, its `state`, `why` in words and `at`,
-the UTC time its check began (the age of the reading is counted from it). The states are the text's:
+`stacks` has one row per stack read: its `id` and its `project` in the registry, its `state`, `known` (whether its
+check gave a verdict), `why` in words and `at`, the UTC time its check began (the age of the reading is counted from
+it). The states are the text's:
 
 | `state` | It means | `why` |
 |---|---|---|
 | `OK` | its declared check passed: it answered | `''`, or why its containers could not be compared with its compose file (it runs; whether it is up to date is not known) |
 | `STALE` | it answered, and its containers differ from its compose file | which ones, and the command that applies the file |
-| `DOWN` | in this machine's profile, and its check did not pass | which way: refused, no answer in time, an error, an answer that is not HTTP, a check that could not run, a bundle not applied. It did not answer; that its process is stopped is not proven |
+| `DOWN` | in this machine's profile, and its check did not pass | which way: refused, no answer in time, an error, an answer that is not HTTP, a check that could not run, a bundle not applied |
 | `OFF` | its check did not pass, and it is outside this machine's profile (not a failure) | the profile, then why its check did not pass |
 
+- **Stopped, or not known: `known`.** `DOWN` is the text's word for both, and `known` tells them apart without reading
+  `why`. `true`: the check gave a verdict. It passed (always so for `OK` and `STALE`), the connection was refused
+  (nothing listens), the stack answered an HTTP error, the command ended with an error, or the bundle is not applied.
+  `false`: the check could not be made (its tool or its folder is missing, its address cannot be asked), or no answer
+  came that could be read (none in time, the connection closed, something else than HTTP). A reader draws a row whose
+  `known` is `false` as not known, neither running nor stopped. A command's error is taken at its word: a `health.cmd`
+  that also fails for another reason (a right it lacks) reads as `DOWN` and known.
 - **What is not known never reads as running.** A check that raises is `DOWN` with its reason, and so is one still
   waiting after a minute (`brain.stacks.READ_LIMIT`); the other stacks keep their rows. The text has no such net: there,
   an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
@@ -778,9 +786,9 @@ the UTC time its check began (the age of the reading is counted from it). The st
 - **What it covers.** `scope` says what was asked: `all` (`--all`), `watched` (no name), `project` (`--project P`),
   `named`. `left_out` names the projects that declare stacks of which none has a row, and why: their stacks file is in
   a root this `machine` does not hold, or the registry does not load their entry (`brain check --all` names its fault).
-  A stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the machine's own checks (`vault`, `spool`, `session-archive`, `ipc`,
-  `branches`, the graph adapters) are not stacks: they are not run, `--all` included, and one named with `--json` is
-  refused (exit 2).
+  A stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the
+  machine's own checks (`vault`, `spool`, `session-archive`, `ipc`, `branches`, the graph adapters) are not stacks:
+  they are not run, `--all` included, and one named with `--json` is refused (exit 2).
 - **Its exit codes** are the text's for the same stacks: 0 when every one is `OK` or `OFF`, 1 when one is `DOWN` or
   `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an unknown stack
   or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a traceback, or

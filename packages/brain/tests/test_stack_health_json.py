@@ -20,7 +20,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "stack-health" / "v1
 DOC = Path(__file__).resolve().parents[1] / "docs" / "formats.md"
 # The contract: what a reader finds in every document. Removing or renaming one is a new v.
 KEYS = {"v", "machine", "scope", "stacks", "left_out"}
-ROW_KEYS = {"id", "project", "state", "why", "at"}
+ROW_KEYS = {"id", "project", "state", "known", "why", "at"}
 
 
 def _load(name: str) -> dict:
@@ -47,6 +47,10 @@ def _json(capsys, *argv) -> tuple[int, dict]:
 
 def _states(doc: dict) -> dict:
     return {r["id"]: r["state"] for r in doc["stacks"]}
+
+
+def _known(doc: dict) -> dict:
+    return {r["id"]: r["known"] for r in doc["stacks"]}
 
 
 def _whys(doc: dict) -> dict:
@@ -88,7 +92,9 @@ def test_a_higher_v_is_refused():
 
 
 @pytest.mark.parametrize("change", [{"state": "UNKNOWN"}, {"state": "DOWN", "why": ""}, {"state": "OFF", "why": ""},
-                                    {"state": "STALE", "why": ""}, {"at": "this morning"}, {"id": "The Kettle"}])
+                                    {"state": "STALE", "why": ""}, {"known": False}, {"known": "no"},
+                                    {"state": "STALE", "why": "x", "known": False}, {"at": "this morning"},
+                                    {"id": "The Kettle"}])
 def test_a_row_without_its_state_or_its_reason_is_refused(change):
     doc = _load("older.json")
     doc["stacks"][0].update(change)
@@ -125,6 +131,7 @@ def test_the_document_gives_the_text_s_verdicts_and_its_exit_code(tmp_path, monk
     assert _states(doc) == want and rc == text_rc == (1 if {"DOWN", "STALE"} & set(want.values()) else 0)
     assert (doc["v"], doc["scope"], doc["left_out"]) == (1, "all", [])
     assert [r["project"] for r in doc["stacks"]] == ["infra", "app"]
+    assert all(_known(doc).values())   # refused, or ended with an error: a verdict
     for line, r in zip(lines, doc["stacks"], strict=True):   # the line's words open the row's reason
         head = f"{r['id']} {r['state']}"
         assert line == head or (line.startswith(f"{head}: ") and r["why"].startswith(line[len(head) + 2:]))
@@ -139,6 +146,8 @@ def test_a_stack_off_says_too_why_its_check_did_not_pass(tmp_path, monkeypatch, 
     rc, doc = _json(capsys, "docker")
     assert rc == 0 and _whys(doc) == {
         "docker": "outside this machine's profile; its check did not pass: docker not found"}
+    assert _known(doc) == {"docker": False}   # off, and whether it runs is not known
+    assert stacks.state(stacks.load()["docker"], "off") == ("OFF", "off")
 
 
 @pytest.mark.parametrize("config, ps, missing, why", [
@@ -154,7 +163,7 @@ def test_a_running_stack_not_compared_with_its_file_says_so(tmp_path, monkeypatc
     _registry(tmp_path, monkeypatch)
     Fake(monkeypatch, up={"docker", "gitnexus"}, fail={CONFIG: config, PS: ps}, missing=missing)
     rc, doc = _json(capsys, "gitnexus")
-    assert rc == 0 and _states(doc) == {"gitnexus": "OK"}
+    assert rc == 0 and _states(doc) == {"gitnexus": "OK"} and _known(doc) == {"gitnexus": True}
     assert _whys(doc) == {"gitnexus": f"not compared with its compose file: {why}"}
     assert stacks.state(stacks.load()["gitnexus"]) == ("OK", "")   # the text line stays as it was
 
@@ -198,14 +207,18 @@ def test_a_check_that_fails_is_never_a_running_stack_and_keeps_the_others_rows(t
         decl = [f"{n}: {{start: [a], health: {{urls: ['http://127.0.0.1:{port}/']}}}}" for n, port in urls.items()]
         decl += [f"exits: {{start: [a], health: {{cmd: ['{py}', -c, 'raise SystemExit(\"refused by the lab\")']}}}}",
                  f"nofolder: {{start: [a], cwd: gone, health: {{cmd: ['{py}', -c, pass]}}}}",
-                 "notool: {start: [a], health: {cmd: [no-such-tool-here, info]}}"]
+                 "notool: {start: [a], health: {cmd: [no-such-tool-here, info]}}",
+                 "noscheme: {start: [a], health: {urls: ['localhost:4173/health']}}"]
         _registry(tmp_path, monkeypatch, text=f"lab: {{root: '{tmp_path.as_posix()}', stacks: {{{', '.join(decl)}}}}}")
         rc, doc = _json(capsys, "--all")
     finally:
         for s in held:
             s.close()
     assert rc == 1
-    assert _states(doc) == {**{n: "DOWN" for n in (*urls, "exits", "nofolder", "notool")}, "fine": "OK"}
+    told = {"fine": "OK", "closed": "DOWN", "error": "DOWN", "exits": "DOWN"}   # each gave a verdict
+    untold = ("garbage", "empty", "silent", "nofolder", "notool", "noscheme")   # none did: not « stopped »
+    assert _states(doc) == told | dict.fromkeys(untold, "DOWN")
+    assert _known(doc) == dict.fromkeys(told, True) | dict.fromkeys(untold, False)
     why = _whys(doc)
     assert why["garbage"].startswith("could not be read (BadStatusLine") and why["fine"] == ""
     assert why["silent"].endswith("timed out") and why["error"].endswith("HTTP 503") and why["empty"] and why["closed"]
@@ -224,12 +237,24 @@ def test_a_check_that_never_ends_is_given_up_and_the_next_stack_is_read(tmp_path
     try:
         rc, doc = _json(capsys, "--all")
         assert rc == 1 and _states(doc) == {"docker": "DOWN", "gitnexus": "OK"}
+        assert _known(doc) == {"docker": False, "gitnexus": True}
         assert _whys(doc)["docker"] == "no answer in 0.2 s"
         monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout: release.wait(30) and (0, ""))
         rc, doc = _json(capsys, "gitnexus")   # it answered; only the comparison with its file never ended
         assert rc == 0 and _whys(doc) == {"gitnexus": "not compared with its compose file: no answer in 0.2 s"}
     finally:
         release.set()
+
+
+def test_a_command_out_of_time_is_not_known_and_a_bundle_not_applied_is(tmp_path, monkeypatch, capsys, brain_home):
+    _registry(tmp_path, monkeypatch, BUNDLE)
+    Fake(monkeypatch)
+    monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout: (None, ""))
+    _, doc = _json(capsys, "docker", "db")
+    assert _whys(doc)["docker"] == "docker info: no answer in 15 s" and "not applied" in _whys(doc)["db"]
+    assert _known(doc) == {"docker": False, "db": True}
+    why = stacks.state(stacks.load()["docker"])[1]
+    assert type(why) is str   # what the text, brain status and brain bundle carry stays a plain string
 
 
 def test_the_reason_holds_no_secret_and_no_escape_sequence(tmp_path, monkeypatch, capsys):
