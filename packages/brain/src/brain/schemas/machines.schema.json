@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/machines.schema.json",
+  "title": "The machines the read projects declare (machines/v1)",
+  "description": "What brain machines --json prints (brain.machines; docs/machines.md; wi-brain-inventory-providers): each provider config.json inventory.providers declares, with its state and the commit its machines were read at, then the machines, by a CLOSED list of fields. No key here may hold an address, a MAC, a serial number, a port, a token, an account or a path: a key joins the list by a decision of this engine only, never by the read project. Every key is always there, null or an empty list when the project declares nothing. All of it is declared by the project, nothing is measured. inventory's cpu, memory, gpus and platform carry the names the status document gives them (status.schema.json). Read tolerantly: a reader ignores a key it does not know; an additive key keeps v, a rename, a removal, a retype, a new state or a new verb bumps it. tests/fixtures/formats/machines/v1/ holds an older and a newer document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "format", "providers", "nodes"],
+  "properties": {
+    "v": {"const": 1, "description": "The format's version (brain.machines.V)."},
+    "format": {"const": "machines/v1"},
+    "providers": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "project", "state", "reason", "pinned", "machines", "dropped"],
+      "properties": {
+        "id": {"type": "string", "description": "The provider's id in config.json."},
+        "project": {"type": "string", "description": "The read project's name in the registry."},
+        "state": {"enum": ["pinned", "unpinned", "unreadable"], "description": "pinned: its machines are below; unpinned: never pinned on this machine; unreadable: its configuration or its pinned copy is refused. In the last two it gives no machine, which is never the same as a project with none."},
+        "reason": {"type": "string", "description": "Why it is not pinned; empty when it is."},
+        "pinned": {"type": ["object", "null"], "additionalProperties": false, "required": ["ref", "at"], "properties": {
+          "ref": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "The commit of the project the machines were read at."},
+          "at": {"type": ["string", "null"], "format": "date-time", "description": "When it was pinned: the age of everything it declares."}}},
+        "machines": {"type": "integer", "minimum": 0, "description": "How many machines it gives."},
+        "dropped": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}, "description": "By field, how many values of the file were left out: they look like an address, a path, a serial number, a port, a token or an account, or are not of the field's type. Never the values."}}}},
+    "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}}
+  },
+  "$defs": {
+    "text": {"type": ["string", "null"], "minLength": 1, "maxLength": 80},
+    "name": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$"},
+    "bytes": {"type": ["integer", "null"], "minimum": 1},
+    "texts": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 80}},
+    "platform": {"type": "object", "additionalProperties": false, "required": ["os", "distro", "version", "arch"], "properties": {
+      "os": {"$ref": "#/$defs/text"}, "distro": {"$ref": "#/$defs/text"}, "version": {"$ref": "#/$defs/text"}, "arch": {"$ref": "#/$defs/text"}}},
+    "node": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "provider", "aliases", "family", "roles", "model", "inventory", "disks", "lifecycle", "zone", "target", "remote"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$", "description": "Its name in the project; one machine per name in a provider, whatever the case."},
+        "provider": {"type": "string", "description": "The id of the provider that gives it."},
+        "aliases": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$"}, "description": "The other names of the same machine: what a reader joins on. Never another machine's name."},
+        "family": {"$ref": "#/$defs/text", "description": "The project's own word."},
+        "roles": {"$ref": "#/$defs/texts", "description": "What it is for, the main role first."},
+        "model": {"$ref": "#/$defs/text", "description": "The make and model of its chassis."},
+        "inventory": {
+          "type": "object", "additionalProperties": false, "required": ["cpu", "memory", "gpus", "platform"],
+          "description": "Its declared hardware and system, under the status document's names.",
+          "properties": {
+            "cpu": {"type": "object", "additionalProperties": false, "required": ["model", "cores"], "properties": {
+              "model": {"$ref": "#/$defs/text"}, "cores": {"type": ["integer", "null"], "minimum": 1, "description": "Logical processors."}}},
+            "memory": {"type": "object", "additionalProperties": false, "required": ["total_bytes"], "properties": {"total_bytes": {"$ref": "#/$defs/bytes"}}},
+            "gpus": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["vendor", "name", "vram_bytes"], "properties": {
+              "vendor": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/text"}, "vram_bytes": {"$ref": "#/$defs/bytes"}}}, "description": "Empty: none is declared, which does not say that there is none."},
+            "platform": {"$ref": "#/$defs/platform"}}},
+        "disks": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["total_bytes"], "properties": {"total_bytes": {"type": "integer", "minimum": 1}}}, "description": "One entry per declared disk: its size only."},
+        "lifecycle": {"$ref": "#/$defs/text", "description": "The project's own word (staging, say); null when it says nothing, which is not a state."},
+        "zone": {"$ref": "#/$defs/text", "description": "Its zone of trust, the project's own word; never an address."},
+        "target": {"type": ["object", "null"], "additionalProperties": false, "required": ["name", "when", "roles", "platform"], "description": "What the project plans for it; null when it plans nothing.", "properties": {
+          "name": {"$ref": "#/$defs/name"}, "when": {"$ref": "#/$defs/text"}, "roles": {"$ref": "#/$defs/texts"}, "platform": {"$ref": "#/$defs/platform"}}},
+        "remote": {"type": "array", "items": {"enum": ["wake", "shutdown"]}, "description": "What the project declares can be asked of it from afar, of its own service, whose refusals stay the last word; empty: nothing. Never how."}
+      }
+    }
+  }
+}

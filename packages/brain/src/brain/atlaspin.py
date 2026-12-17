@@ -18,6 +18,9 @@ mapping whose ``graphs`` list holds one entry per graph: ``id``, ``name``, ``pat
   freshness ``unknown`` as pinned (the read project's head is not read here). A lens ``projects`` the graph whose
   ``path`` is its ``source_path``; a graph whose freshness names ``derived_from_graph`` is ``derives``-d from it; a
   graph takes the ``family`` its lenses agree on.
+
+The read itself (:func:`refused`, :func:`commit_of`, :func:`yaml_at`) is the one door to a YAML file of a read project
+at a commit: brain.machines, which pins the machines such a project declares, goes through it too.
 """
 
 from __future__ import annotations
@@ -52,7 +55,7 @@ def pin_file(project: str) -> Path:
 
 # --- pinning ----------------------------------------------------------------------------------------------------------
 
-def _refused(root: Path, project: str, checkout: Path, ref: str, files: dict[str, str]) -> str:
+def refused(root: Path, project: str, checkout: Path, ref: str, files: dict[str, str]) -> str:
     """Why a pin is refused before git runs: "" when it may run."""
     if project not in projects.readonly(root):
         return f"{project!r} is not an access: read project of the registry (brain projects lists them)"
@@ -112,28 +115,46 @@ def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess:
     return docjoin._git(checkout, *args)
 
 
-def _read(checkout: Path, sha: str, file: str, which: str) -> tuple[dict | None, list[str]]:
+def commit_of(checkout: Path, ref: str) -> tuple[str, str]:
+    """(the commit ``ref`` names in the clone ``checkout``, ""), or ("", why it names none)."""
+    rev = _git(checkout, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    sha = rev.stdout.decode("ascii", "replace").strip()
+    if rev.returncode or not sha:
+        return "", f"{checkout}: {ref!r} is not a commit of this clone (git fetch it first)"
+    return sha, ""
+
+
+def yaml_at(checkout: Path, sha: str, file: str, what: str = "registry") -> tuple[object, str]:
+    """(the YAML document at ``file`` in the commit ``sha``, as JSON holds it, ""), or (None, why it cannot be read):
+    past :data:`MAX_BYTES` it is refused before its bytes are read, past :data:`MAX_NODES` once its aliases are
+    copied. Only git's read commands run in the clone; ``what`` names the file in the size's refusal."""
     import yaml
 
     from . import graph
     where = f"{file} at {sha[:12]}"
     size = _git(checkout, "cat-file", "-s", f"{sha}:{file}")   # the blob's size, before its bytes are read
     if size.returncode:
-        return None, [f"{checkout}: no {file} at {sha[:12]}"]
+        return None, f"{checkout}: no {file} at {sha[:12]}"
     if int(size.stdout.decode("ascii", "replace").strip() or 0) > MAX_BYTES:
-        return None, [f"{where}: {size.stdout.decode('ascii', 'replace').strip()} bytes, past the {MAX_BYTES} a "
-                      "registry may hold (not a registry?)"]
+        return None, (f"{where}: {size.stdout.decode('ascii', 'replace').strip()} bytes, past the {MAX_BYTES} a "
+                      f"{what} may hold (not a {what}?)")
     shown = _git(checkout, "show", f"{sha}:{file}")
     if shown.returncode:
-        return None, [f"{checkout}: no {file} at {sha[:12]}"]
+        return None, f"{checkout}: no {file} at {sha[:12]}"
     try:
-        doc = _plain(graph.load_yaml(shown.stdout.decode("utf-8-sig")))
+        return _plain(graph.load_yaml(shown.stdout.decode("utf-8-sig"))), ""
     except PinError as exc:
-        return None, [f"{where}: {exc}"]
+        return None, f"{where}: {exc}"
     except (yaml.YAMLError, UnicodeDecodeError, RecursionError, ValueError, TypeError) as exc:
         # ValueError: a scalar the resolver takes for a date that is none (2024-13-45)
-        return None, [f"{where}: not a YAML document ({str(exc).splitlines()[0] if str(exc) else exc})"]
-    errors = _shape(doc, which, where)
+        return None, f"{where}: not a YAML document ({str(exc).splitlines()[0] if str(exc) else exc})"
+
+
+def _read(checkout: Path, sha: str, file: str, which: str) -> tuple[dict | None, list[str]]:
+    doc, error = yaml_at(checkout, sha, file)
+    if error:
+        return None, [error]
+    errors = _shape(doc, which, f"{file} at {sha[:12]}")
     return (None if errors else doc), errors
 
 
@@ -142,14 +163,13 @@ def pin(root: Path, project: str, checkout: Path, ref: str, graphs: str = "", le
     """Read the registries at ``ref`` from the clone ``checkout`` of the read project ``project`` and write the
     pinned copy: (its path or None, the errors). Only git's read commands run in the clone (rev-parse, show)."""
     files = {k: v.replace("\\", "/").lstrip("/") for k, v in (("graphs", graphs), ("lenses", lenses))}
-    refused = _refused(root, project, checkout, ref, files)
-    if refused:
-        return None, [refused]
+    why = refused(root, project, checkout, ref, files)
+    if why:
+        return None, [why]
     try:
-        rev = _git(checkout, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-        sha = rev.stdout.decode("ascii", "replace").strip()
-        if rev.returncode or not sha:
-            return None, [f"{checkout}: {ref!r} is not a commit of this clone (git fetch it first)"]
+        sha, why = commit_of(checkout, ref)
+        if why:
+            return None, [why]
         read = {k: _read(checkout, sha, f, k) if f else (None, []) for k, f in files.items()}
     except (OSError, subprocess.SubprocessError) as exc:
         return None, [f"{checkout}: git could not read it ({exc})"]

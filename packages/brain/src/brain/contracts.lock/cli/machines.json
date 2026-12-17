@@ -1,0 +1,12 @@
+{
+ "machines": [
+  "--json",
+  "--project"
+ ],
+ "machines pin": [
+  "--from",
+  "--project",
+  "--ref",
+  "<provider>"
+ ]
+}

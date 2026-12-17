@@ -193,6 +193,9 @@ ENGINE_STORES = {
     "code-map": Known("$BRAIN_HOME/code-map", "sealed", "derived", "the code maps, one per project"),
     "atlas": Known("$BRAIN_HOME/atlas", "sealed", "truth-local",
                    "the graph and lens registries of the read projects, pinned at a commit (brain graphs pin)"),
+    "inventory": Known("$BRAIN_HOME/inventory", "sealed", "truth-local",
+                       "the machines the read projects declare, by the closed list of fields, pinned at a commit "
+                       "(brain machines pin)"),
     "views": Known("$BRAIN_HOME/views", "sealed", "derived",
                    "the renderings as of a point, never in a repo (brain reference --asof: reference/<project>/<point>)"),
     "public-check": Known("$BRAIN_HOME/public-check", "sealed", "derived",
