@@ -776,8 +776,11 @@ it). The states are the text's:
   `why`. `true`: the check gave a verdict. It passed (always so for `OK` and `STALE`), the connection was refused
   (nothing listens), the stack answered an HTTP error, the command ended with an error, or the bundle is not applied.
   `false`: the check could not be made (its tool or its folder is missing, its address cannot be asked), or no answer
-  came that could be read (none in time, the connection closed, something else than HTTP). A reader draws a row whose
-  `known` is `false` as not known, neither running nor stopped. A command's error is taken at its word: a `health.cmd`
+  came that could be read (none in time, the connection closed, something else than HTTP). A reader reads `known`
+  before `state`: whatever the state, a row whose `known` is `false` is shown as not known, never as stopped, as a
+  fault nor as running. An answer that does not come in time is `false` though the check ran: a stopped local service
+  refuses the connection at once, so a silence tells a slow, starting or stuck stack rather than a stopped one. A
+  command's error is taken at its word: a `health.cmd`
   that also fails for another reason (a right it lacks) reads as `DOWN` and known.
 - **What is not known never reads as running.** A check that raises is `DOWN` with its reason, and so is one still
   waiting after a minute (`brain.stacks.READ_LIMIT`); the other stacks keep their rows. The text has no such net: there,
