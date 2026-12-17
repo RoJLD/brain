@@ -14,6 +14,10 @@ step and whose it is:
 5. **install**: this machine's engine (the one running) at the version;
 6. **verified**: this machine's last ``brain release verify`` passed at that version.
 
+Then the **proof** (:func:`proof`): whether that last verify still speaks of what runs here. It is stale when the
+engine installed is no longer the one it checked, or when ``engine.pin`` moved since, whatever release is asked about;
+it is partial when it left a check out.
+
 The version is the one given, else the lowest live wave's release above the pin, else the pin's own. Every read
 is bounded and none writes; ``--offline`` reads no network (the version, tag and pin PR steps say unknown). One
 machine's install and verify are known here only: each machine runs ``brain release verify``.
@@ -21,23 +25,26 @@ machine's install and verify are known here only: each machine runs ``brain rele
 ``brain release verify`` runs the after-install checks in one call, each in its own process, its output in a log
 file under ``$BRAIN_HOME/release/`` and one line on screen: the engine against the pin (``brain --version`` of this
 interpreter), the dependency probes (``brain probes``), the store classes (``brain classes --check``) and the
-brain's own tests (``python -m pytest tests -q``, when the brain has a ``tests`` folder and this interpreter has
-pytest; ``--no-tests`` skips them). It writes ``$BRAIN_HOME/release/verified.json`` (derived: rebuilt by the next
-verify), which ``status`` reads. Exit 0 when every check passed, 1 when one failed.
+brain's own tests (``python -m pytest tests -q``, when the brain has a ``tests`` folder). Without pytest in this
+interpreter, or with ``--no-tests``, the tests are skipped and the verify is **partial**, said and recorded. It writes
+``$BRAIN_HOME/release/verified.json`` (derived: rebuilt by the next verify), which ``status`` reads. Exit 0 when every
+check run passed, 1 when one failed, 2 without a planning brain. ``--json`` prints the run as a ``lifecycle.report/v1``
+(brain.lifecycle; :func:`report_of`: the checks are its steps, the pin its ``desired``), its progress on stderr.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import __version__
+from . import __version__, lifecycle
 
 Runner = Callable[..., subprocess.CompletedProcess]
 V = 1                               # verified.json's version
@@ -47,6 +54,11 @@ TIMEOUT_S = 60                      # a read (gh, git) or a quick check
 TESTS_TIMEOUT_S = 3600              # the brain's own tests
 DONE, PENDING, UNKNOWN, NA = "done", "pending", "unknown", "n/a"
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)$")
+BRICK = "brain"                     # the engine's id in the hub's catalogue: its lifecycle reports' brick
+NO_PYTEST = "pytest is not installed in this interpreter (pip install pytest, or --no-tests)"
+NO_TESTS = "--no-tests"
+NO_ROOT = "no planning brain: --planning names it (or --root, or a personal brain)"
+NO_PROOF, STALE, FAILED, PARTIAL, FRESH = "none", "stale", "failed", "partial", "fresh"   # a proof's states
 
 
 class StatusError(ValueError):
@@ -274,21 +286,71 @@ def install_step(cfg, version: str, installed: str, owner: str) -> Step:
     return Step("install", PENDING, f"brain {installed} on this machine", owner, how)
 
 
-def verify_step(version: str, rec: dict, root: Path | None = None) -> Step:
-    if root is not None and rec.get("root") not in (None, str(root)):
-        rec = {}   # another planning brain's verify
+def _ours(rec: dict, root: Path | None) -> dict:
+    """``rec`` when it is this planning brain's verify, else {} (another brain's)."""
+    was = rec.get("root")
+    return rec if root is None or was is None or _spelled(was) == _spelled(root) else {}
+
+
+def _spelled(root) -> str:
+    """A root as it is compared: absolute, in the system's case (``e:/brain`` is ``E:\\brain`` on Windows)."""
+    return os.path.normcase(os.path.abspath(str(root)))
+
+
+def _rows(rec: dict, name: str) -> list[dict]:
+    """The rows of a record's list, a record of another shape read as none."""
+    rows = rec.get(name)
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def _left_out(rec: dict) -> str:
+    """What a partial verify left out and why, '' for a whole one."""
+    return "; ".join(f"{s.get('name')} not run: {s.get('why')}" for s in _rows(rec, "skipped"))
+
+
+def proof(rec: dict, installed: str, pin: str | None, root: Path | None = None) -> dict:
+    """{state, detail, version, pin, at}: does this machine's last verify still speak of what runs here? ``none``;
+    ``stale`` (it checked another engine than ``installed``, or against another pin than this checkout's); ``failed``;
+    ``partial`` (a check left out); ``fresh``."""
+    rec = _ours(rec, root)
+    version, was, at = rec.get("version"), rec.get("pin"), rec.get("at") or "at an unknown time"
+    out = {"state": NO_PROOF, "detail": "no verify on this machine", "version": version, "pin": was,
+           "at": rec.get("at")}
+    if not version:
+        return out
+    last = f"the last verify ({at}) checked brain {version}"
+    if version != installed:
+        return {**out, "state": STALE, "detail": f"{last}, this machine runs {installed}"}
+    if "pin" in rec and was != pin:
+        return {**out, "state": STALE, "detail": f"{last} against the pin {was or 'none'}, it is {pin or 'none'} now"}
+    if rec.get("ok") is not True:
+        return {**out, "state": FAILED, "detail": f"{last}: {_failed(rec)} failed"}
+    if _left_out(rec):
+        return {**out, "state": PARTIAL, "detail": f"{last}: {_left_out(rec)}"}
+    return {**out, "state": FRESH, "detail": last}
+
+
+def _failed(rec: dict) -> str:
+    return ", ".join(str(c.get("name")) for c in _rows(rec, "checks") if not c.get("ok"))
+
+
+def verify_step(version: str, rec: dict, root: Path | None = None, held: dict | None = None) -> Step:
+    """The last step; ``held``, the machine's :func:`proof`, says a stale one's why when it is not that version's."""
+    rec = _ours(rec, root)
     if rec.get("version") == version and rec.get("ok") is True:
-        return Step("verified", DONE, f"verified {rec.get('at', '')}")
+        left = _left_out(rec)
+        return Step("verified", DONE, f"verified {rec.get('at', '')}" + (f", partial: {left}" if left else ""))
     if rec.get("version") == version:
-        failed = [c.get("name") for c in rec.get("checks") or [] if isinstance(c, dict) and not c.get("ok")]
-        return Step("verified", PENDING, f"failed {rec.get('at', '')}: {', '.join(map(str, failed))}", "session",
+        return Step("verified", PENDING, f"failed {rec.get('at', '')}: {_failed(rec)}", "session",
                     "fix what failed (its log under $BRAIN_HOME/release), then brain release verify")
-    return Step("verified", PENDING, "not verified on this machine", "session", "brain release verify")
+    stale = f" (stale: {held['detail']})" if held and held["state"] == STALE else ""
+    return Step("verified", PENDING, f"not verified on this machine{stale}", "session", "brain release verify")
 
 
 def status(root: Path, version: str = "", *, store: Path | None = None, offline: bool = False,
            installed: str = __version__, runner: Runner = subprocess.run, rec: dict | None = None) -> dict:
-    """{version, steps, next}: the six steps of a release and the first pending one (:data:`DONE` all through: none)."""
+    """{version, steps, proof, next}: the six steps of a release, this machine's :func:`proof`, and the first pending
+    step (:data:`DONE` all through: the verify to run again when the proof is stale, failed or missing, else none)."""
     from . import config, update
     store = store or root / "notes" / "graph"
     cfg = config_of(root)
@@ -297,17 +359,24 @@ def status(root: Path, version: str = "", *, store: Path | None = None, offline:
     repo = engine_of(cfg).get("repo") or update.ENGINE_REPO
     owner = config.display_name(cfg) if cfg.data else "owner"
     tag, tagged = tag_step(root, version, repo, offline, owner, runner)
+    rec = last_verify() if rec is None else rec
+    held = proof(rec, installed, pins[1], root)
     steps = [wave_step(store, root, version), version_step(version, repo, tagged, offline, runner), tag,
              pin_step(root, version, pins, offline, runner), install_step(cfg, version, installed, owner),
-             verify_step(version, last_verify() if rec is None else rec, root)]
+             verify_step(version, rec, root, held)]
     nxt = next((s for s in steps if s.state == PENDING), None)
+    if nxt is None and held["state"] in (NO_PROOF, STALE, FAILED):   # an older release asked about, a pin that moved
+        nxt = Step("verified", PENDING, f"{held['state']}: {held['detail']}", "session", "brain release verify")
     return {"version": version, "repo": repo, "root": str(root), "steps": [asdict(s) for s in steps],
-            "next": asdict(nxt) if nxt else None}
+            "proof": held, "next": asdict(nxt) if nxt else None}
 
 
 def lines(rep: dict) -> list[str]:
     out = [f"release {rep['version']} ({rep['repo']})"]
     out += [f"  {s['name']:<9}{s['state']:<9}{s['detail']}" for s in rep["steps"]]
+    held = rep.get("proof")
+    if held:
+        out.append(f"proof    {held['state']}: {held['detail']}")
     n = rep["next"]
     out.append(f"next     {n['name']}: {n['next']} ({n['owner']})" if n else "next     none: the release is out here")
     return out
@@ -322,6 +391,16 @@ class Check:
     rc: int | None
     why: str
     log: str = ""
+
+
+def _skipped(root: Path, tests: bool, python: str, runner: Runner) -> list[dict]:
+    """The checks this verify covers and leaves out, {name, why} each: the brain's tests, asked away or without pytest
+    (a brain without a ``tests`` folder has none to leave out)."""
+    if not (root / "tests").is_dir():
+        return []
+    if not tests:
+        return [{"name": "tests", "why": NO_TESTS}]
+    return [] if _has_pytest(python, runner) else [{"name": "tests", "why": NO_PYTEST}]
 
 
 def checks(root: Path, *, tests: bool = True, python: str = sys.executable) -> list[tuple[str, list[str], Path, float]]:
@@ -355,8 +434,6 @@ def _check(name: str, argv: list[str], cwd: Path, timeout: float, folder: Path, 
            runner: Runner) -> Check:
     """One check run, its output written to <folder>/<name>.log (no log when it cannot be written); a pytest run
     gets its temp root out of a shared /tmp, as brain test's (brain.tempsweep.pytest_env; review of #465)."""
-    import os
-
     from .tempsweep import pytest_env
     env = pytest_env(os.environ, argv) if argv[1:3] == ["-m", "pytest"] else None
     rc, out, err = _run(runner, argv, cwd, timeout, env)
@@ -382,9 +459,15 @@ def _machine() -> str:
         return ""
 
 
-def verify(root: Path, *, tests: bool = True, python: str = sys.executable, runner: Runner = subprocess.run,
+def verify(root: Path, *, tests: bool = True, python: str = sys.executable, runner: Runner | None = None,
            now: datetime | None = None, say: Callable[[str], object] = lambda line: None) -> dict:
-    """Run the checks, each one's output into its log; the record, written to :func:`record_file`."""
+    """Run the checks, each one's output into its log; the record, written to :func:`record_file`: ``checks`` the ones
+    run, ``skipped`` the ones left out and why, ``partial`` when it passed without them (an engine before these two
+    keys ignores them and reads ``ok``). Each check's whole process tree stops at its deadline
+    (brain.engineclone.bounded, the default ``runner``): a child that outlives it would hold the installer."""
+    from . import engineclone
+    runner = runner or engineclone.bounded
+    started = lifecycle.stamp(now)
     folder = record_file().parent
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -392,20 +475,33 @@ def verify(root: Path, *, tests: bool = True, python: str = sys.executable, runn
         say(f"logs     {folder} cannot be created ({exc.__class__.__name__}): the checks run without logs")
     pin = engine_of(config_of(root)).get("pin")
     pin = pin if isinstance(pin, str) and pin else None
-    if tests and (root / "tests").is_dir() and not _has_pytest(python, runner):
-        say("tests    skipped: pytest is not installed in this interpreter (pip install pytest, or --no-tests)")
-        tests = False
+    left = _skipped(root, tests, python, runner)
+    for s in left:
+        say(f"{s['name']:<9}skipped: {s['why']}")
+    tests = tests and not left
     done = []
     for name, argv, cwd, timeout in checks(root, tests=tests, python=python):
         c = _check(name, argv, cwd, timeout, folder, pin, runner)
         done.append(c)
         say(f"{name:<9}{'OK' if c.ok else 'FAIL'}  {c.why or 'passed'}" + (f"  ({c.log})" if c.log and not c.ok
                                                                             else ""))
-    at = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rec = {"v": V, "version": __version__, "pin": pin, "at": at, "machine": _machine(), "root": str(root),
-           "ok": all(c.ok for c in done), "checks": [asdict(c) for c in done]}
+    ok = all(c.ok for c in done)
+    rec = {"v": V, "version": __version__, "pin": pin, "started": started, "at": lifecycle.stamp(now),
+           "machine": _machine(), "root": str(root), "ok": ok, "partial": ok and bool(left),
+           "checks": [asdict(c) for c in done], "skipped": left}
     _write(rec, say)
     return rec
+
+
+def report_of(rec: dict) -> dict:
+    """A verify's record as a ``lifecycle.report/v1``: its checks are the steps, those it left out with ``ok`` null,
+    its pin the desired version. The engine spells a version without its tag's « v », the pin's included."""
+    pin = rec["pin"]
+    steps = [lifecycle.step(c["name"], c["ok"], rc=c["rc"], why=c["why"], log=c["log"]) for c in rec["checks"]]
+    steps += [lifecycle.step(s["name"], None, why=s["why"]) for s in rec["skipped"]]
+    return lifecycle.report(BRICK, "verify", started=rec["started"], finished=rec["at"], steps=steps,
+                            machine=rec["machine"], from_=rec["version"], to=rec["version"],
+                            desired=pin.removeprefix("v") if pin else None)
 
 
 def _write(rec: dict, say: Callable[[str], object]) -> None:
@@ -428,7 +524,7 @@ def main_status(args) -> int:
     root = release.planning_root(args)
     try:
         if root is None:
-            raise StatusError("no planning brain: --planning names it (or --root, or a personal brain)")
+            raise StatusError(NO_ROOT)
         rep = status(root, args.version or "", store=Path(args.store) if args.store else None,
                      offline=args.offline)
     except StatusError as exc:
@@ -442,13 +538,18 @@ def main_verify(args) -> int:
     from . import release
     root = release.planning_root(args)
     if root is None:
-        print("brain release verify: no planning brain: --planning names it (or --root, or a personal brain)",
-              file=sys.stderr)
-        return 2
-    rec = verify(root, tests=args.tests, say=(lambda line: None) if args.json else print)
-    if args.json:
-        print(json.dumps(rec, indent=2))
-    else:
-        print(f"verify   {'passed' if rec['ok'] else 'FAILED'}: brain {rec['version']}, pin {rec['pin'] or 'none'}, "
-              f"recorded in {record_file()}")
-    return 0 if rec["ok"] else 1
+        print(f"brain release verify: {NO_ROOT}", file=sys.stderr)
+        if args.json:
+            at = lifecycle.stamp()
+            print(json.dumps(lifecycle.report(BRICK, "verify", started=at, finished=at, steps=[], machine=_machine(),
+                                              from_=__version__, to=__version__, refused=NO_ROOT), indent=2))
+        return lifecycle.REFUSED
+    if args.json:   # the progress on stderr: stdout holds the report alone
+        rep = report_of(verify(root, tests=args.tests, say=lambda line: print(line, file=sys.stderr)))
+        print(json.dumps(rep, indent=2))
+        return lifecycle.exit_code(rep)
+    rec = verify(root, tests=args.tests, say=print)
+    verdict = "FAILED" if not rec["ok"] else "passed, partial" if rec["partial"] else "passed"
+    left = f" ({_left_out(rec)})" if rec["partial"] else ""
+    print(f"verify   {verdict}{left}: brain {rec['version']}, pin {rec['pin'] or 'none'}, recorded in {record_file()}")
+    return lifecycle.DONE if rec["ok"] else lifecycle.FAILED

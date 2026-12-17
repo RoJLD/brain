@@ -68,7 +68,7 @@ _TICKS_RE = re.compile(r"`([^`\n]+)`")
 # install.ps1 named in a text without backquotes, with its parameters (install.ps1's param block: switches, and the
 # four that take a value): "3. .\install.ps1 -Apply. 4. brain permissions" -> .\install.ps1 -Apply
 _INSTALL_RE = re.compile(r"(?<![\w\\/.-])(?:\.[\\/])?install\.ps1(?:\s+(?:-(?:Ref|Claude|Python|Extras)\s+[^\s;,)]+"
-                         r"|-(?:Apply|ExportMemory|SkipCommand)\b))*", re.I)
+                         r"|-(?:Apply|ExportMemory|SkipCommand|NoTests)\b))*", re.I)
 _RUNNABLE_RE = re.compile(r"^(?:brain|(?:\.[\\/])?install\.ps1)$", re.I)
 _SECTION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")

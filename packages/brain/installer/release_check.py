@@ -113,6 +113,8 @@ SCHEMAS = {
     "sample-hour": (f"{SRC}/schemas/sample-hour.schema.json",),   # an hour of the machine's history (brain.sampletick)
     "msg": (f"{SRC}/schemas/msg.schema.json",),   # a brain.msg/v1 line of a machine's stream (brain.msg)
     "brain-api": (f"{SRC}/schemas/brain-api.schema.json",),   # an answer of brain serve (brain.readapi)
+    # what a lifecycle verb prints, brain release verify --json (brain.lifecycle)
+    "lifecycle-report": (f"{SRC}/schemas/lifecycle-report.schema.json",),
     # the workspace document, brain workspace explain --json and its cache (brain.workspace)
     "workspace": (f"{SRC}/schemas/workspace.schema.json",),
     "packs": (f"{SRC}/templates/generic/packs.yaml",),

@@ -307,3 +307,17 @@ def test_the_commands_it_runs_pass_the_real_parser(tmp_path):
 def test_installer_argv():
     assert releaseapply.installer_argv(Path("i.py"), ["-Apply"]) == [sys.executable, "i.py", "-Apply"]
     assert releaseapply.installer_argv(Path("install.ps1"), ["-Apply"])[-2:] == ["install.ps1", "-Apply"]
+
+
+@needs_git
+def test_the_apply_tells_the_installer_to_leave_the_verify_to_it(brain, monkeypatch):
+    """wi-brain-release-verify-freshness: the installer ends with brain release verify, the apply's own step; the
+    variable reaches the -Apply run alone, never the plan nor the verify after it."""
+    monkeypatch.delenv(releaseapply.APPLY_ENV, raising=False)
+    seen = []
+
+    def runner(argv, **kw):
+        seen.append((argv[-1], (kw.get("env") or {}).get(releaseapply.APPLY_ENV)))
+        return subprocess.run(argv, **{**kw, "capture_output": True})
+    assert releaseapply.main(args(brain), runner=runner, brain=brain.brain, refused="", sessions=list) == 0
+    assert [s for s in seen if s[1]] == [("-Apply", "1")] and str(brain.root) in [s[0] for s in seen]
