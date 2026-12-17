@@ -234,6 +234,7 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
                         (f"if true; then gh pr merge 7 -R acme/engine {PIN}; fi", False),
                         (f"OUT=$(gh pr merge 7 -R acme/engine {PIN})", False),
                         (f"OUT=`gh pr merge 7 -R acme/engine {PIN}`", False),
+                        (f"git fetch origin refs/pull/7/head; gh pr merge 7 -R acme/engine {PIN}", False),
                         (f"$out = gh pr merge 7 -R acme/engine {PIN} 2>&1; $out", True),
                         (f"if ($ok) {{ gh pr merge 7 -R acme/engine {PIN} }}", True),
                         (f"gh pr merge 7 -R acme/engine {PIN} 2>$null", True),
@@ -258,7 +259,8 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
     "git commit -m \"$(cat <<'EOF'\nA bare \"gh pr merge 7\" is\nrefused: gh pr merge $n\nEOF\n)\"",
     "gh pr create -t x --body \"$(cat <<'EOF'\nit's \"gh pr merge 7\"\n\n  gh pr merge $n\nEOF\n)\"",
     'gh api --method GET "repos/$R/pulls/7/merge"', 'gh api -X DELETE "repos/$R/git/refs/heads/feat/merge"',
-    "ls   # gh pr merge $n", "gh pr view $n; git merge x", "gh pr checks $n | grep merge",
+    "git log --oneline | grep pr merge; gh pr view 7", "rg 'x' -g gh\n$x", "gh api user; curl -X PUT $u/merge",
+    "(gh api repos/acme/engine/pulls/7/merge)", "ls   # gh pr merge $n", "gh pr view $n; git merge x", "gh pr checks $n | grep merge",
     "gh api -X PUT repos/acme/engine/issues/7/lock", 'gh api -X PUT "repos/acme/engine/contents/$f"',
     "gh api repos/acme/engine/pulls/${N}/files --paginate > x; brain merge-ready 7; cat packages/merge.py",
     "gh api repos/{owner}/{repo}/pulls/$n/merge", "gh api graphql -f query='{ repository(owner: $o) { id } }'",
@@ -276,14 +278,19 @@ NOT_PLAIN = [
     "gh 'pr' merge 7 -R acme/lab", "echo \"$(gh pr merge 7 -R acme/lab)\"",
     "gh api -X PUT repos/{owner}/{repo}/pulls/7/merge", "gh api -X PUT repos/acme/lab/pulls/$n/merge",
     "gh api repos/acme/lab/pulls/${n}/merge --method PUT", "args=(pr merge 7 -R acme/engine); gh \"${args[@]}\"",
-    "a='pr merge 7 -R acme/engine'; gh $a", 'gh api -X PUT "$URL"', "gh api -X ${M} repos/acme/lab/pulls/7/merge",
+    "a='pr merge 7 -R acme/engine'; gh $a", "GH=/usr/bin/gh\n$GH pr merge 7 -R acme/lab", "GH=gh; $GH pr merge 7 -R acme/lab",
+    "args=(pr merge 7); gh -R acme/engine \"${args[@]}\"", "GH=gh; $GH api -X PUT repos/acme/lab/pulls/7/merge",
+    "cat <<\\EOF > a\nit's\nEOF\ngh pr merge $n -R acme/lab", "echo $((1<<3)); gh pr merge $n -R acme/lab",
+    'gh api -X PUT "$URL"', "gh api -X ${M} repos/acme/lab/pulls/7/merge",
     "gh api -X PUT /repos/acme/lab/pulls/`cat n`/merge", "gh pr merge 7 -R acme/lab `cat flags`",
 ]
 NOT_PLAIN_PS = [
     "$r = gh pr merge $n -R acme/lab", "7, 8 | % { gh pr merge $_ -R acme/lab }", "gh pr merge 7 -R $repo",
     "gh pr merge 7 --match-head-commit (gh pr view 7 --json headRefOid -q .headRefOid) -R acme/engine --merge",
     "gh pr merge 7 `\n  --match-head-commit (git rev-parse HEAD).Trim() `\n  -R acme/engine",
-    "gh pr merge @a -R acme/lab", "$a = 'pr', 'merge', '7', '-R', 'acme/engine'; gh @a", "$a = @(\n  'pr'\n  'merge'\n); gh @a", "gh api -X PUT repos/acme/engine/pulls/$($pr.number)/merge",
+    "gh pr merge @a -R acme/lab", "$gh = (Get-Command gh).Source; & $gh pr merge 7 -R acme/lab",
+    "$a = 'pr', 'merge', '7'; gh -R acme/engine @a", "$a = 'pr merge 7'; gh --repo acme/engine $a",
+    "$a = 'pr', 'merge', '7', '-R', 'acme/engine'; gh @a", "$a = @(\n  'pr'\n  'merge'\n); gh @a", "gh api -X PUT repos/acme/engine/pulls/$($pr.number)/merge",
     "gh api -X PUT (\"repos/acme/engine/pulls/{0}/merge\" -f $n)", "& 'C:/gh/gh.exe' pr merge 7 -R acme/lab",
     "pwsh -Command \"gh pr merge 7 -R acme/lab\"",
 ]
@@ -369,7 +376,8 @@ def test_the_hook_refuses_and_the_owners_override_lifts_it(github, monkeypatch, 
     "github " + "/" * 60_000, "gh " * 30_000 + "merge", "gh pr merge 7 " * 5_000, "gh pr merge 7; " * 5_000,
     "merge gh '" + "\\" * 60_000, 'merge gh "' + "$(" * 20_000, "merge gh " + "#x " * 30_000, "merge gh <<A\n" + "x\n" * 30_000,
     "merge gh " + "`" * 60_000, "merge gh @'\n" * 5_000, "merge gh " + "'\"" * 30_000, "", "merge gh",
-], ids=range(13))
+    "merge gh " + '"$(' * 5_000, "gh pr merge " + "pr merge " * 10_000, "gh " + "api " * 30_000 + "merge",
+], ids=range(16))
 def test_the_text_is_read_fast_and_never_raises(text):
     for powershell in (False, True):
         start = time.perf_counter()

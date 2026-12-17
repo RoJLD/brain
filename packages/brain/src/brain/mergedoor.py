@@ -49,17 +49,19 @@ PULL_MERGE = re.compile(r"(?:^|/)repos/([^/]+/[^/]+)/pulls/([^/]+)/merge/?(?:\?.
 BLIND_PATH = re.compile(r"(?s)^[^/]*[$`%][^/]*$|/pulls/[^/]+/[^/]*[$`%][^/]*$")
 GRAPHQL = re.compile(r"(?i)\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\s*\(")   # its call
 # A gh statement in a call's masked text (_masked), and what its own text says of a merge
-GH = re.compile(r"(?i)(?<![^\s;|&(){}=`/\\])gh(?:\.exe)?(?=\s)")
+RUN = re.compile(r"(?i)(?<![^\s;|&(){}=`/\\])(?P<gh>gh)(?:\.exe)?(?=\s)|\bpr[ \t]+merge\b|\bapi(?=[ \t])")
 NAMES = re.compile(r"(?i)merge|enqueuePullRequest")   # no merge in a call that holds neither
-HELD = re.compile(r"(?i)\s+(?:pr\s+)?[\"']?[$@`%(]")   # gh's command in a variable, an array or a splat
+# gh's command in a variable, an array or a splat, its -R before it or not
+HELD = re.compile(r"(?i)(?:[ \t]+(?:(?:-R|--repo)[ \t=]*[^\s=]\S*|pr))*[ \t]+[\"']?[$@`%(]")
 PR_MERGE = re.compile(r"(?i)\bpr\W{1,40}merge\b")     # ... which the call fills: args=(pr merge 7), 'pr', 'merge'
 MOST = 200   # gh statements read in one call; more, and it is not read as plain
 ENDS = re.compile(r"[;|&\n]")
-MERGES = re.compile(r"/merge(?=[\s'\"?]|$)")
+MERGES = re.compile(r"/merge(?=[\s'\"?)}`]|$)")
 METHOD = re.compile(r"(?<!\S)(?:-[A-Za-z]*X|--method)[\s=]*[\"']?(?:(?i:PUT)\b|[$`%({])")   # PUT, or a variable
 PRINTERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls", "write-output",
             "write-host"}
 ADDERS = re.compile(r"(?i)\b(?:xargs|parallel)\b|-exec(?:dir)?\b|-ok\b")
+HEREDOC = re.compile(r"<<-?[ \t]*(?:(['\"])([^'\"\n]+)\1|\\?([A-Za-z_][\w.\-]*))")
 # A plain word: bare characters no shell changes, or quoted text with nothing to expand in it
 WORD = r"""(?:[\w./:=+,~^-][\w./:#=@+,~^-]*|'[^']*'|"[^"$`\\]*")(?:[\w./:#=@+,~^-]|'[^']*'|"[^"$`\\]*")*"""
 QUERY = ("query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr)"
@@ -250,20 +252,23 @@ def _masked(command: str, powershell: bool) -> str:
         here = re.compile(r"@(['\"])\r?\n.*?(?:\n\1@|$)", re.S).match(command, i) if powershell and c == "@" else None
         note = re.compile(r"<#.*?(?:#>|$)", re.S).match(command, i) if powershell and c == "<" else None
         copy = re.compile(r"[\d*]?>&[\d-]?|&>>?").match(command, i)
-        tag = re.compile(r"<<-?[ \t]*(['\"]?)([\w.\-]+)\1").match(command, i) if not powershell and c == "<" else None
+        tag = HEREDOC.match(command, i) if not powershell and c == "<" else None
         if here or note or copy:
             i = blank(i, (here or note or copy).end(), "\x01" if here else " ")
         elif not powershell and command.startswith("<<<", i):
             i += 3
         elif tag:
-            tags.append(tag[2])
+            tags.append(tag[2] or tag[3])
             i = blank(i, tag.end())
         elif c in "'\"":
             j = i + 1
             slash = c == '"' or (not powershell and command[i - 1:i] == "$")   # bash's $'it\'s' too
             while j < n and command[j] != c:
                 if c == '"' and not powershell and command.startswith("$(", j):   # its own quotes, heredocs included
-                    k = _subst_end(command, j)
+                    try:
+                        k = _subst_end(command, j)
+                    except RecursionError:   # nested by the hundred: the guards' reader raises, so refuses
+                        k = -1
                     j = k + 1 if k > 0 else n
                 else:
                     j += 2 if slash and command[j] == ("`" if powershell else "\\") else 1
@@ -286,41 +291,46 @@ def _masked(command: str, powershell: bool) -> str:
 
 
 def _statements(command: str, powershell: bool) -> list[tuple[str, list[str] | None]]:
-    """(its text, its words after ``gh``) of each gh statement of the call that names a merge, read in the call's own
-    text. The words are None unless it is written plainly: bare or quoted words, nothing the shell would change (a
-    variable, a substitution, an argument in brackets), no argument added by another program (xargs, find -exec)."""
+    """(its text, its words after ``gh``) of each statement of the call that names a merge, read in the call's own text.
+    The words are None unless it is written plainly: gh by its name, bare or quoted words, nothing the shell would
+    change (a variable, a substitution, an argument in brackets), no argument added by another program (xargs, find
+    -exec). Whatever else says « pr merge » in bare words, its program in a variable or an alias, is not plain either,
+    but the arguments of a program that prints or searches."""
     if not NAMES.search(command) or "gh" not in command.lower():
         return []
-    masked, out, opened, at, read = _masked(command, powershell), [], False, 0, 0
+    masked = _masked(command, powershell)
     blank = r"(?:[ \t\r]|`\r?\n)" if powershell else r"(?:[ \t\r]|\\\r?\n)"
     redirect = re.compile(rf"{blank}*(?:[\d*]?>&[\d-]?|(?:[\d*]?>{{1,2}}|&>{{1,2}}|<){blank}*"
                           rf"(?:\$null\b|{WORD}))", re.I)
-    word = re.compile(rf"{blank}+({WORD})")
-    for count, m in enumerate(GH.finditer(masked)):
+    word, blanks = re.compile(rf"{blank}+({WORD})"), re.compile(rf"{blank}*")
+    held = PR_MERGE.search(command)
+    out, opened, at, read = [], False, 0, 0
+    for count, m in enumerate(RUN.finditer(masked)):
         if count == MOST:
             return [(command, None)]
         opened ^= not powershell and masked.count("`", at, m.start()) % 2 == 1   # inside bash's ` ... `, which ends it
         at = m.start()
-        if at < read:   # an argument of the merge before it
+        if at < read:   # a word of the statement before it
             continue
         end = next((k.start() for k in [ENDS.search(masked, m.end())] if k), len(command))
-        bare, text = masked[m.start():end], command[m.start():end]
-        api = re.search(r"(?i)\bapi\b", bare)
-        held = HELD.match(command, m.end()) and PR_MERGE.search(command)
-        if not (held or re.search(r"(?i)\bpr\s+merge\b", bare) or
-                (api and (GRAPHQL.search(text) or (MERGES.search(text) and METHOD.search(text))))):
-            continue
-        before = masked[max(masked.rfind(c, 0, m.start()) for c in ";|&\n({`") + 1:m.start()]
+        before = masked[max(masked.rfind(c, 0, at) for c in ";|&\n({`") + 1:at]
         if before.split()[:1] and before.split()[0].lower() in PRINTERS:
+            read = end
+            continue
+        bare, text = masked[at:end], command[at:end]
+        api = re.search(r"(?i)\bapi(?=\s)", bare) and \
+            (GRAPHQL.search(text) or (MERGES.search(text) and METHOD.search(text)))
+        if not (api or re.search(r"(?i)\bpr\s+merge\b", bare) or (m["gh"] and held and HELD.match(command, m.end()))):
             continue
         words, i = [], m.end()
-        while hit := redirect.match(command, i) or word.match(command, i):
+        while m["gh"] and (hit := redirect.match(command, i) or word.match(command, i)):
             if hit.re is word:
                 words.append(re.sub(r"'([^']*)'|\"([^\"]*)\"", lambda q: q[1] or q[2] or "", hit[1]))
             i = hit.end()
-        read, rest = i, re.compile(rf"{blank}*").match(command, i).end()
-        plain = (rest == len(command) or command[rest] in ";|&)}\n" or (command[rest] == "#" and rest > i)
-                 or (command[rest] == "`" and opened)) and not ADDERS.search(before)
+        read, rest = max(i, end) if not m["gh"] else i, blanks.match(command, i).end()
+        plain = m["gh"] and not ADDERS.search(before) and (
+            rest == len(command) or command[rest] in ";|&)}\n" or (command[rest] == "#" and rest > i)
+            or (command[rest] == "`" and opened))
         out.append((text, words if plain else None))
     return out
 
