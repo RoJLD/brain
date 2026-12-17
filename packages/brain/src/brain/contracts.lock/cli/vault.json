@@ -44,6 +44,8 @@
  "vault reseal": [
   "--apply",
   "--identity",
+  "--key",
+  "--pq",
   "--project",
   "<stores>"
  ],

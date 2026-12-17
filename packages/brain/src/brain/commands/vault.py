@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from .. import config, keystore, rotation, vault
+from .. import config, keystore, rotation, vault, vaultmove
 
 ORDER = 250   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 290   # its usage lines' place in brain --help's epilog
@@ -40,6 +40,12 @@ USAGE = """\
                  sealed files that are not (a removed or replaced key, a new recipient): the plan, or --apply; opened
                  with this machine's device key (then its previous one) or the key given (--apply and --identity: the
                  owner's terminal only, refused in an agent session)
+  brain vault reseal --pq [--key NAME=age1pq1...]... [--apply]   the move of every key to post-quantum in one sitting,
+                 since age refuses classic and post-quantum keys in one file: the plan, or --apply (the owner's
+                 terminal only): this machine's new device key, the new paper recovery key typed from its paper,
+                 config.json with all of them at once, the canary and the drill, then every sealed file and app secret
+                 sealed again, the old copy kept until the new one opens; run again, it finishes a run cut short;
+                 --key: another machine's or holder's new public key
   brain vault device init [--name N] [--adapter age|gpg] [--rotate]   this machine's device key, created straight
                  into the OS keystore; prints its public half only; --rotate replaces it and keeps the previous one
                  until forget-previous (the owner's terminal only)
@@ -96,6 +102,11 @@ def cmd_vault(args, root: Path) -> int:
             print(json.dumps({args.name: entry}))
             print(f"written to {cfg.file}" if written else "plan only: run again with --write to add it")
             return 0
+        if args.vault_cmd == "reseal" and (args.pq or args.key):
+            if not args.pq or args.stores or args.identity:
+                raise vault.VaultError("--pq moves every key and every store: it takes no STORE and no --identity, and "
+                                       "--key goes with it")
+            return vaultmove.main(cfg, args.key, args.apply)
         if args.vault_cmd == "reseal":
             if args.identity or args.apply:   # it decrypts each sealed file (T05): never in an agent session
                 vault.human_only("brain vault reseal --identity" if args.identity else "brain vault reseal --apply")
@@ -120,7 +131,8 @@ def cmd_vault(args, root: Path) -> int:
             print(f"public: {facts['public']}")
             print(f"declare it (a PR): {facts['declare']}")
             if args.rotate:
-                print("then: brain vault reseal --apply, brain vault canary, brain vault device forget-previous")
+                print("then: brain vault reseal --apply, brain secrets reseal --apply, brain vault canary, brain vault "
+                      "device forget-previous")
             return 0
         if args.vault_cmd == "open":
             vault.human_only("brain vault open")
@@ -134,6 +146,9 @@ def cmd_vault(args, root: Path) -> int:
             res = vault.drill(cfg, args.recipient, args.identity or "-")
             print(f"{res['recipient']}: its canary opened and matched, drilled at {res['drilled_at']}")
             return 0
+    except OSError as exc:   # a full disk, a file another program holds: said, what was sealed stays as it was
+        print(f"brain vault {args.vault_cmd}: {type(exc).__name__}: {exc}; run it again once it is mended", file=sys.stderr)
+        return 2
     except (vault.VaultError, keystore.KeystoreError) as exc:
         print(f"brain vault {args.vault_cmd}: {exc}", file=sys.stderr)
         return 2
@@ -185,6 +200,10 @@ def register(sub, ctx) -> None:
                                                           "only)")
     vre.add_argument("--identity", help="a key file, or - to type or paste it, hidden (default: this machine's "
                                         "device key, then its previous one; the owner's terminal only)")
+    vre.add_argument("--pq", action="store_true", help="move every key to post-quantum together, then re-seal: the "
+                                                       "plan, or --apply (the owner's terminal only)")
+    vre.add_argument("--key", action="append", metavar="NAME=KEY", help="with --pq: the new public key (age1pq1...) "
+                                                                        "of another machine or holder (repeatable)")
     vd = va.add_parser("device", help="this machine's device key").add_subparsers(dest="device_cmd", required=True)
     vdi = vd.add_parser("init", help="create it straight into the OS keystore, print its public half (the "
                                      "owner's terminal only)")

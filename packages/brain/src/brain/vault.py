@@ -19,6 +19,10 @@ The keys, from config.json's ``vault`` (public keys only; ``brain vault recipien
   heirs (wi-brain-heirs); a recipient of everything sealed, proven by the yearly drill (``brain vault drill``).
 - **hardware**, **person**: a YubiKey (age-plugin-yubikey), a member's key.
 
+age refuses classic and post-quantum keys (``age1pq1...``) in one file, so a vault's keys are all of one class
+(:func:`mix` names the key to change before anything is written); ``brain vault reseal --pq`` moves them all at once
+(brain.vaultmove, wi-brain-vault-pq-recipients).
+
 A store (brain.classes) is sealed to the union of the root's recipients (those no scope node and no tenant names,
 filtered by their optional ``classes``) and the recipients the nodes of its scope chain add (``vault: {recipients}``
 in scopes.yaml, spec-brain-scope-tree §3.9); a ``tenant:<id>`` store to its tenant's recipients only. Every seal
@@ -52,6 +56,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import __version__, classes, config, faults, keystore, paths, stateio
+from .msgseal import post_quantum   # how the two classes of age keys are told apart, in one place
 
 CHECK = "vault"                          # brain health vault
 KINDS = ("device", "recovery", "hardware", "person")
@@ -69,8 +74,12 @@ VAULT_KEYS = {"adapter", "min_recipients", "canary_hours", "recipients", "tenant
 RECIPIENT_KEYS = {"kind", "age", "gpg", "host", "classes", "why"}
 AGENT_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "BRAIN_AGENT_SESSION")
 AGE_SECRET = re.compile(r"^AGE-(SECRET-KEY(-PQ)?|PLUGIN-[A-Z0-9-]+)-1[0-9A-Z]+$")   # an identity line, never stored
-KEY_PROMPT = ("the SECRET key, the AGE-SECRET-KEY-1... line (not the public age1... key), hidden as you paste or "
+KEY_PROMPT = ("the SECRET key, the AGE-SECRET-KEY-... line (not the public age1... key), hidden as you paste or "
               "type it, then Enter: ")
+PQ_AGE = (1, 3)           # the first age that seals to, and makes, post-quantum keys (age-keygen -pq)
+PQ_DEFAULT_AGE = (1, 4)   # the first age whose plain age-keygen makes post-quantum keys
+PQ_MOVE = "brain vault reseal --pq"       # the plan of the move of every key (brain.vaultmove)
+CLASSIC, PQ = "classic", "post-quantum"
 BOILERPLATE = re.compile(r"report unexpected or unhelpful errors")   # age's last line after any error: not the error
 NOT_ON_PATH = "not found on this terminal's PATH (a terminal opened before the install misses it: open a new one)"
 # the owner's steps, generic, at the tag of the engine that runs (main may be ahead of it)
@@ -93,18 +102,18 @@ def human_only(what: str) -> None:
         raise VaultError(f"{what} is a human act: run it in your own terminal, not in an agent session ({var} is set)")
 
 
-def ask_key(read=None) -> str:
+def ask_key(read=None, prompt: str = KEY_PROMPT) -> str:
     """The owner's age key, typed or pasted in their terminal and hidden (no echo, nothing in the scrollback, Enter
     ends it, the same in every terminal); checked for its shape, then handed to age on its stdin and never written. A
     stdin that is not a terminal (a pipe, a terminal Python cannot hide input in) gives its first line."""
     if read is None:
         read = getpass.getpass if sys.stdin is not None and sys.stdin.isatty() else _read_line
     try:
-        key = read(KEY_PROMPT).strip()
+        key = read(prompt).strip()
     except (EOFError, KeyboardInterrupt):
         raise VaultError("no key given: nothing opened") from None
     if key.startswith("age1"):
-        raise VaultError("that is the public key (age1...): give the secret line, AGE-SECRET-KEY-1...; nothing opened")
+        raise VaultError("that is the public key (age1...): give the secret line, AGE-SECRET-KEY-...; nothing opened")
     if not AGE_SECRET.match(key):
         raise VaultError("that is not an age secret key (a line that starts with AGE-SECRET-KEY-1 or "
                          "AGE-SECRET-KEY-PQ-1): nothing opened")
@@ -204,8 +213,9 @@ class Adapter:
         the key in the terminal (age: ``ask_key``, hidden; gpg reads its key block itself, ``paste_prompt``)."""
         raise NotImplementedError
 
-    def keygen(self, label: str) -> tuple[str, str]:
-        """(the keystore value, the public key: an age recipient or an armored gpg key)."""
+    def keygen(self, label: str, pq: bool | None = None) -> tuple[str, str]:
+        """(the keystore value, the public key: an age recipient or an armored gpg key). ``pq``: the class of an age
+        key, post-quantum or classic (None: whatever the tool makes)."""
         raise NotImplementedError
 
     def public_id(self, key: str) -> str:
@@ -224,11 +234,35 @@ class Age(Adapter):
     def found(self):
         return bool(self.cmd)
 
-    def seal(self, src, dst, keys):
+    def version(self) -> tuple[int, int] | None:
+        """age's (major, minor); None when it does not say (rage, a build without a version)."""
+        try:
+            r = _run([*self.cmd, "--version"], timeout=30) if self.cmd else None
+        except VaultError:
+            return None
+        m = re.match(r"v?(\d+)\.(\d+)", r.stdout.decode("utf-8", "replace").strip()) if r and not r.returncode else None
+        return (int(m[1]), int(m[2])) if m else None
+
+    def encrypt(self, keys: list[str], *args: str, stdin: bytes | None = None) -> None:
+        """``age -e`` to every key: the one door of the vault's seals. A mix of the two classes is refused before age
+        runs (the callers name the recipients first: :func:`mix`)."""
+        pq = [post_quantum(k) for k in keys]
+        if any(pq) and not all(pq):
+            raise VaultError("age refuses to mix post-quantum and classic keys in one file: nothing sealed (brain vault "
+                             "status names the key to change)")
         argv = [*self.cmd, "-e"]
         for k in keys:
             argv += ["-r", k]
-        _fail(_run([*argv, "-o", str(dst), str(src)]), "age: seal")
+        try:
+            _fail(_run([*argv, *args], stdin=stdin), "age: seal")
+        except VaultError as exc:
+            if any(pq):
+                raise VaultError(f"{exc}: a post-quantum key (age1pq1...) needs age {_dotted(PQ_AGE)} or later on this "
+                                 "machine (age --version)") from None
+            raise
+
+    def seal(self, src, dst, keys):
+        self.encrypt(keys, "-o", str(dst), str(src))
 
     def open(self, src, dst, ident=None, ident_file=None):
         if ident_file is not None:
@@ -238,19 +272,38 @@ class Age(Adapter):
             r = _run([*self.cmd, "-d", "-i", "-", "-o", str(dst), str(src)], stdin=key + "\n")
         _fail(r, "age: open")
 
-    def keygen(self, label):
+    def keygen(self, label, pq=None):
         if not self.keygen_cmd:
             raise VaultError("age-keygen not found")
-        r = _run(list(self.keygen_cmd))
+        r = _run([*self.keygen_cmd, *self._class_flag(pq)])
         _fail(r, "age-keygen")
         lines = r.stdout.decode("utf-8", "replace").splitlines()
         ident = next((ln.strip() for ln in lines if ln.startswith("AGE-SECRET-KEY-")), "")
         pub = next((ln.split(":", 1)[1].strip() for ln in lines if ln.lower().startswith("# public key:")), "")
         if not ident:
             raise VaultError("age-keygen printed no identity")
-        return ident, pub or self.derive(ident)
+        pub = pub or self.derive(ident)
+        if pq is not None and post_quantum(pub) != pq:
+            raise VaultError(f"age-keygen made a {key_class(pub)} key, not a {PQ if pq else CLASSIC} one: not kept")
+        return ident, pub
+
+    def _class_flag(self, pq: bool | None) -> list[str]:
+        """age-keygen's option for a class: ``-pq`` since age 1.3; ``-pq=false`` there for a classic key, since age
+        1.4 makes post-quantum ones by default (an older age-keygen has no such option and makes classic ones)."""
+        if pq is None:
+            return []
+        v = self.version()
+        if pq:
+            if v is not None and v < PQ_AGE:
+                raise VaultError(f"age {_dotted(v)} makes no post-quantum key: install age {_dotted(PQ_AGE)} or later "
+                                 "first")
+            return ["-pq"]
+        return ["-pq=false"] if v is not None and v >= PQ_AGE else []
 
     def derive(self, ident: str) -> str:
+        """The public key of an identity (``age-keygen -y``, the identity on its standard input)."""
+        if not self.keygen_cmd:
+            raise VaultError("age-keygen not found")
         r = _run([*self.keygen_cmd, "-y"], stdin=ident + "\n")
         _fail(r, "age-keygen -y")
         return r.stdout.decode().strip()
@@ -321,7 +374,7 @@ class Gpg(Adapter):
                           "--decrypt", str(src)], inherit=True)
             _fail(r, "gpg: open")
 
-    def keygen(self, label):
+    def keygen(self, label, pq=None):
         with self._home() as h:
             _fail(self._gpg(h, "--passphrase", "", "--pinentry-mode", "loopback", "--quick-gen-key",
                             f"brain vault {label}", "default", "default", "never"), "gpg: key generation")
@@ -369,6 +422,40 @@ class Recipient:
         if self.gpg and (root / self.gpg).is_file():
             h.update((root / self.gpg).read_bytes())
         return h.hexdigest()[:16]
+
+
+def _dotted(v: tuple[int, int]) -> str:
+    return ".".join(map(str, v))
+
+
+def key_class(key: str) -> str:
+    return PQ if post_quantum(key) else CLASSIC
+
+
+def mix(recs: list[Recipient]) -> str:
+    """Why age would refuse to seal to ``recs`` in one file: their age keys are not all of one class. It names each
+    class's recipients and the ones to change: those whose class is not the recovery key's (on paper, the hardest to
+    change), the classic ones when the recovery keys do not say. '' when they are of one class."""
+    by = {c: [r.name for r in recs if r.age and key_class(r.age) == c] for c in (PQ, CLASSIC)}
+    if not by[PQ] or not by[CLASSIC]:
+        return ""
+    other = {PQ: CLASSIC, CLASSIC: PQ}[recovery_class(recs) or PQ]
+    return (f"age refuses to mix post-quantum and classic keys in one file (post-quantum: {', '.join(by[PQ])}; classic: "
+            f"{', '.join(by[CLASSIC])}). To change: {', '.join(by[other])} (a device key: brain vault device init --rotate "
+            f"on its machine, then declare it), or every classic key together: {PQ_MOVE}")
+
+
+def recovery_class(recs: list[Recipient]) -> str:
+    """The class of the recovery keys; '' without one, or when they differ."""
+    found = {key_class(r.age) for r in recs if r.kind == "recovery" and r.age}
+    return found.pop() if len(found) == 1 else ""
+
+
+def vault_class(recs: list[Recipient]) -> str:
+    """The class a new key must have to seal beside the others: the recovery keys', else the one every key has; ''
+    when nothing says (no age key declared yet)."""
+    found = {key_class(r.age) for r in recs if r.age}
+    return recovery_class(recs) or (found.pop() if len(found) == 1 else "")
 
 
 def _block(cfg: config.Config) -> dict:
@@ -449,6 +536,8 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> list[st
         nodes = classes.scope_nodes(cfg)
     except classes.ClassError as exc:
         return errors + [str(exc)]
+    from . import rotation  # it builds on this module: imported when used
+    errors += rotation.mixes(cfg)
     recs = (_block(cfg).get("recipients") or {})
     for node, d in nodes.items():
         for n in ((d.get("vault") or {}) if isinstance(d.get("vault"), dict) else {}).get("recipients") or []:
@@ -489,7 +578,8 @@ def for_store(cfg: config.Config, store: classes.Store) -> list[Recipient]:
 
 def pick(cfg: config.Config, recs: list[Recipient], name: str | None = None,
          found: dict[str, Adapter] | None = None) -> Adapter:
-    """The adapter that can seal to every recipient: the one asked, else config's, else age, else gpg."""
+    """The adapter that can seal to every recipient: the one asked, else config's, else age, else gpg. age with keys of
+    both classes is a refusal that names them (:func:`mix`), never a silent fall back to gpg."""
     found = found if found is not None else adapters()
     pref = _block(cfg).get("adapter")
     order = [name] if name else ([pref] if pref in ADAPTERS else []) + [a for a in ADAPTERS if a != pref]
@@ -503,6 +593,8 @@ def pick(cfg: config.Config, recs: list[Recipient], name: str | None = None,
         if lacking:
             why.append(f"{a}: no {a} key for {', '.join(lacking)}")
             continue
+        if a == "age" and mix(recs):
+            raise VaultError(mix(recs))
         return ad
     raise VaultError("no adapter can seal to every recipient (" + "; ".join(why) + ")")
 
@@ -761,6 +853,18 @@ def _keys(cfg: config.Config, ad: Adapter, identity: str) -> list[tuple[str, str
     return keys
 
 
+def device_opens(cfg: config.Config, ad: Adapter, recs: list[Recipient]) -> str | None:
+    """This machine's current device key when it is one of ``recs``: what proves, before an old copy is replaced, that
+    the new one opens. None when this machine is not among them."""
+    dev = device()
+    if dev.get("adapter") != ad.name or not dev.get("public"):
+        return None
+    mine = next((r for r in recs if r.name == dev.get("name") and r.key(ad.name, cfg.root)), None)
+    if mine is None or ad.public_id(mine.key(ad.name, cfg.root)) != dev["public"]:
+        return None
+    return device_value(cfg)
+
+
 def _open_with(ad: Adapter, src: Path, dst: Path, keys: list[tuple[str, str]]) -> None:
     last: VaultError | None = None
     for how, value in keys:
@@ -785,11 +889,15 @@ def previous_key(cfg: config.Config) -> str:
 
 
 def device_init(cfg: config.Config, name: str | None = None, adapter: str | None = None, now: datetime | None = None,
-                found: dict[str, Adapter] | None = None, rotate: bool = False) -> dict:
+                found: dict[str, Adapter] | None = None, rotate: bool = False, pq: bool | None = None) -> dict:
     """Create this machine's device key straight into the keystore; return its public facts only. ``rotate``
     replaces an existing key: the old one moves to ``previous_key`` (still opening what was sealed to it) until
-    ``forget_previous``, once config.json declares the new key and ``reseal`` has run."""
+    ``forget_previous``, once config.json declares the new key and ``reseal`` has run. An age key is of the class of
+    the vault's other keys, whatever this machine's age makes by default, or of the one asked (``pq``)."""
     _refuse_newer_device()
+    found = found if found is not None else adapters()
+    if rotate:
+        _heal_cut_rotation(cfg, found)
     ks, current = _device_slot(cfg, rotate)
     old = device() if rotate else {}
     if rotate and name and old.get("name") and name != old["name"]:
@@ -798,8 +906,11 @@ def device_init(cfg: config.Config, name: str | None = None, adapter: str | None
     name = name or old.get("name") or host_name()
     if not NAME.match(name):
         raise VaultError(f"{name!r}: a kebab-case name")
-    ad = _first_found(found if found is not None else adapters(), adapter)
-    value, public = ad.keygen(f"device {name}")
+    ad = _first_found(found, adapter)
+    if pq is None and ad.name == "age":
+        cls = vault_class([r for r in recipients(cfg)[0].values() if r.name != name or r.kind == "recovery"])
+        pq = cls == PQ if cls else None
+    value, public = ad.keygen(f"device {name}", pq=pq)
     t = _iso(_now(now))
     facts = {"name": name, "adapter": ad.name, "keystore": ks.name, "created": t,
              **_public_facts(ad, name, public, old if rotate else None)}     # before the keystore is touched
@@ -823,6 +934,21 @@ def device_init(cfg: config.Config, name: str | None = None, adapter: str | None
     return facts
 
 
+def _heal_cut_rotation(cfg: config.Config, found: dict[str, Adapter]) -> None:
+    """A rotation killed between the keystore's writes and device.json's (a power cut: no exception to undo it): the
+    keystore holds a previous key device.json knows nothing of. When that key is the one device.json declares, it goes
+    back to its place and the new one is dropped, unless config.json declares it (an old device.json put back)."""
+    ks, dev, ad = keystore.backend(), device(), found.get("age")
+    prev = ks.get(previous_key(cfg)) if ks is not None else None
+    if not prev or not dev.get("public") or dev.get("previous") or dev.get("adapter") != "age" or not ad or not ad.found():
+        return
+    current = ks.get(keystore_key(cfg))
+    declared = {r.age for r in recipients(cfg)[0].values()}
+    if ad.derive(prev) == dev["public"] and (not current or current == prev or ad.derive(current) not in declared):
+        _keep(ks, keystore_key(cfg), prev, "the device key")
+        ks.delete(previous_key(cfg))
+
+
 def _undo(ks: keystore.Backend, cfg: config.Config, current: str | None) -> None:
     """A device init cut short: the keystore as it was (the old key back, no previous one; no key for a first one)."""
     try:
@@ -836,10 +962,13 @@ def _undo(ks: keystore.Backend, cfg: config.Config, current: str | None) -> None
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    stateio.write_atomic(path, text)
+
+
+def flush(path: Path) -> None:
+    """A file another program wrote, on the disk for good before it replaces the only old copy (a power cut)."""
+    with path.open("rb+") as fh:
+        os.fsync(fh.fileno())
 
 
 def _first_found(found: dict[str, Adapter], adapter: str | None) -> Adapter:
@@ -929,6 +1058,7 @@ def recipient_add(cfg: config.Config, name: str, kind: str, age: str = "", gpg: 
     if errs:
         raise VaultError(f"recipient {name}: " + "; ".join(errs))
     _distinct_key(cfg, name, entry.get("age", ""), Path(gpg).expanduser() if gpg else None)
+    _one_class(cfg, name, entry)
     if not write:
         return entry, False
     if gpg:  # a rotation lands on the same path: the file is copied whenever it differs, never kept as it was
@@ -951,6 +1081,19 @@ def _replace_rules(name: str, kind: str, old: dict | None, replace: bool) -> Non
     if replace and old.get("kind") != kind:
         raise VaultError(f"{name} is a {old.get('kind')} key: a rotation keeps its kind (recipient remove, then add "
                          "it under the new one)")
+
+
+def _one_class(cfg: config.Config, name: str, entry: dict) -> None:
+    """Refused: a key that would leave a store with keys of both classes, which no seal would pass any more."""
+    from . import rotation  # it builds on this module: imported when used
+    data = json.loads(json.dumps(cfg.data))
+    data.setdefault("vault", {}).setdefault("recipients", {})[name] = entry
+    before = set(rotation.mixes(cfg))
+    if before:   # mixed already: each change towards one class passes, the seals refuse until it is done
+        return
+    after = rotation.mixes(config.Config(cfg.file, cfg.root, data))
+    if after:
+        raise VaultError(f"{name}'s key is {key_class(entry.get('age', ''))}, and every seal would stop: {after[0]}")
 
 
 def _distinct_key(cfg: config.Config, name: str, age: str, gpg: Path | None) -> None:
@@ -1019,6 +1162,7 @@ def canary(cfg: config.Config, now: datetime | None = None, found: dict[str, Ada
     cdir = vault_dir() / "canary"
     cdir.mkdir(parents=True, exist_ok=True)
     ident: str | None = None
+    before = (dev.get("previous") or {}).get("public")   # config.json still declares it until the new one is merged
     results = {}
     for r in recs.values():
         avail = [a for a in ADAPTERS if r.key(a, cfg.root) and a in found and found[a].found()]
@@ -1036,11 +1180,14 @@ def canary(cfg: config.Config, now: datetime | None = None, found: dict[str, Ada
                     ad.seal(tmp / "nonce", tmp / "sealed", [r.key(ad.name, cfg.root)])
                     os.replace(tmp / "sealed", target)
                 entry.update(sealed_at=t, digest=hashlib.sha256(nonce).hexdigest())
-                if dev.get("adapter") == ad.name and dev.get("public") and dev["public"] == ad.public_id(
-                        r.key(ad.name, cfg.root)):
-                    ident = ident or device_value(cfg)
+                mine = ad.public_id(r.key(ad.name, cfg.root)) if dev.get("adapter") == ad.name else ""
+                if mine and mine in (dev.get("public"), before):
+                    if mine == before:
+                        key = keystore.backend().get(previous_key(cfg)) or ""
+                    else:
+                        key = ident = ident or device_value(cfg)
                     with _private_dir("c") as tmp:
-                        ad.open(target, tmp / "plain", ident=ident)
+                        ad.open(target, tmp / "plain", ident=key)
                         got = hashlib.sha256((tmp / "plain").read_bytes()).hexdigest()
                     if got != entry["digest"]:
                         raise VaultError("the opened canary does not match its digest")
@@ -1056,9 +1203,10 @@ def canary(cfg: config.Config, now: datetime | None = None, found: dict[str, Ada
 
 
 def drill(cfg: config.Config, name: str, identity: str = "-", now: datetime | None = None,
-          found: dict[str, Adapter] | None = None) -> dict:
-    """Open a recipient's canary with its key (a key file, or ``-``: typed into the tool) and record the proof: the
-    recovery key's yearly drill. The CLI refuses it in an agent session."""
+          found: dict[str, Adapter] | None = None, ident: str | None = None) -> dict:
+    """Open a recipient's canary with its key (a key file, or ``-``: typed into the tool; ``ident``: the key its owner
+    typed a moment ago, in the same run) and record the proof: the recovery key's yearly drill. The CLI refuses it in
+    an agent session."""
     st = load_state(write=True)
     entry = st["canary"].get(name)
     if not entry or not entry.get("digest"):
@@ -1069,7 +1217,7 @@ def drill(cfg: config.Config, name: str, identity: str = "-", now: datetime | No
     target = vault_dir() / "canary" / f"{name}{ad.suffix}"
     with _private_dir("d") as tmp:
         if identity == "-":
-            ad.open(target, tmp / "plain")
+            ad.open(target, tmp / "plain", ident=ident)
         else:
             ad.open(target, tmp / "plain", ident_file=Path(identity))
         got = hashlib.sha256((tmp / "plain").read_bytes()).hexdigest()
@@ -1095,7 +1243,10 @@ def status(cfg: config.Config, found: dict[str, Adapter] | None = None) -> dict:
             has_key = bool(ks.get(keystore_key(cfg)))
         except keystore.KeystoreError:
             has_key = False
+    version = found["age"].version() if "vault" in cfg.data and found["age"].found() else None
     return {"declared": "vault" in cfg.data, "adapters": {a: found[a].found() for a in ADAPTERS},
+            "age_version": _dotted(version) if version else "", "key_class": _class_of(list(recs.values())),
+            "mixed": rotation.mixes(cfg) if not errors else [],
             "keystore": ks.name if ks else None, "device": {**dev, "in_keystore": has_key} if dev else None,
             "min_recipients": min_recipients(cfg),
             "recipients": [{"name": r.name, "kind": r.kind, "keys": [a for a in ADAPTERS if r.key(a, cfg.root)],
@@ -1104,6 +1255,39 @@ def status(cfg: config.Config, found: dict[str, Adapter] | None = None) -> dict:
                             "drilled_at": drilled_at(st, r.name, r.fingerprint(cfg.root))}
                            for r in recs.values()],
             "seals": st["seals"], "stale": rotation.stale_seals(cfg) if not errors else [], "errors": errors}
+
+
+def _class_of(recs: list[Recipient]) -> str:
+    """The class of the vault's age keys: classic, post-quantum, mixed, or '' without one."""
+    found = {key_class(r.age) for r in recs if r.age}
+    return "mixed" if len(found) > 1 else found.pop() if found else ""
+
+
+def pq_warning(s: dict) -> str:
+    """What breaks next on this machine between its age and the vault's key class ('' when nothing does): age 1.4
+    makes post-quantum keys by default, which no seal of a classic vault takes; an age before 1.3 cannot seal to, or
+    open with, a post-quantum key."""
+    v = tuple(int(x) for x in s["age_version"].split(".")) if s.get("age_version") else None
+    if v is None:
+        return ""
+    if s["key_class"] == CLASSIC and v >= PQ_DEFAULT_AGE:
+        return (f"age {s['age_version']} makes post-quantum keys by default and this vault's keys are classic: one new "
+                f"key beside them would stop every seal; move them all together, in your own terminal: {PQ_MOVE}")
+    if s["key_class"] in (PQ, "mixed") and v < PQ_AGE:
+        return (f"age {s['age_version']} knows no post-quantum key and this vault has them: nothing is sealed or opened "
+                f"here until age {_dotted(PQ_AGE)} or later is installed")
+    return ""
+
+
+def keygen_command(s: dict) -> str:
+    """The age-keygen that makes a key of the vault's class here: age 1.4's default is post-quantum, older ones'
+    classic."""
+    v = tuple(int(x) for x in s["age_version"].split(".")) if s.get("age_version") else (0, 0)
+    dev = s.get("device") or {}   # a first vault: nothing declared yet, the device key says the class
+    cls = s.get("key_class") or (key_class(dev["public"]) if dev.get("adapter") == "age" and dev.get("public") else "")
+    if cls == PQ:
+        return "age-keygen -pq"
+    return "age-keygen -pq=false" if cls == CLASSIC and v >= PQ_DEFAULT_AGE else "age-keygen"
 
 
 def next_steps(s: dict) -> list[str]:
@@ -1116,8 +1300,9 @@ def next_steps(s: dict) -> list[str]:
     elif not any(r["kind"] == "device" and r["name"] == s["device"].get("name") for r in s["recipients"]):
         steps.append(f"declare it: {s['device'].get('declare', 'brain vault recipient add ...')}")
     if not any(r["kind"] == "recovery" for r in s["recipients"]):
-        steps.append("create the offline recovery key, in your own terminal, ideally offline: age-keygen ; copy the "
-                     "AGE-SECRET-KEY-1... line on paper (two copies, two places), note the age1... public key, then "
+        steps.append("create the offline recovery key, in your own terminal, ideally offline: "
+                     f"{keygen_command(s)} ; copy the "
+                     "AGE-SECRET-KEY-... line on paper (two copies, two places), note the age1... public key, then "
                      "Clear-Host (clear) and close the terminal; declare it: brain vault recipient add recovery "
                      "--kind recovery --age age1... --write")
     if s["recipients"] and not any(r["canary"].get("sealed_at") for r in s["recipients"]):
@@ -1128,11 +1313,25 @@ def next_steps(s: dict) -> list[str]:
     return steps + _rotation_steps(s)
 
 
+def moving(s: dict) -> bool:
+    """Whether the move to post-quantum stopped between this machine's new key and config.json's declaration."""
+    dev = s["device"] or {}
+    return bool(dev.get("previous")) and post_quantum(dev.get("public", "")) and s["key_class"] in (CLASSIC, "mixed")
+
+
 def _rotation_steps(s: dict) -> list[str]:
     dev, steps = s["device"] or {}, []
+    if moving(s):
+        steps.append(f"finish the move of every key to post-quantum: {PQ_MOVE} --apply, in your own terminal (the plan "
+                     "without --apply says what it waits for); until then the previous key opens what is sealed")
+        return steps
+    if pq_warning(s) and s["key_class"] == CLASSIC:
+        steps.append(f"move every key to post-quantum together, in one sitting: {PQ_MOVE} (the plan), then --apply in "
+                     "your own terminal")
     if dev.get("previous"):
         steps.append(f"finish the rotation of {dev.get('name')}: declare the new key ({dev.get('declare')}, a PR), "
-                     "brain vault reseal --apply, brain vault canary, then brain vault device forget-previous")
+                     "brain vault reseal --apply, brain secrets reseal --apply, brain vault canary, then brain vault "
+                     "device forget-previous")
     if s.get("stale"):
         steps.append(f"{len(s['stale'])} sealed file(s) are not sealed to their store's current recipients: brain "
                      "vault reseal (the plan), then --apply")
@@ -1190,6 +1389,9 @@ def health(cfg: config.Config, now: datetime | None = None, out=None,
                 warns.append(f"{r['name']}: never drilled (brain vault drill {r['name']})")
             elif t - d > timedelta(days=DRILL_DAYS):
                 warns.append(f"{r['name']}: drilled {_age(t - d)} ago")
+    fails += s["mixed"]
+    if pq_warning(s):
+        warns.append(pq_warning(s))
     revoked = [p for p in s["stale"] if p["gone"]]
     if revoked:  # a removed or replaced key still opens them
         fails.append(f"{len(revoked)} sealed file(s) still open with a key no longer declared (brain vault reseal)")
@@ -1223,7 +1425,9 @@ def _age(d: timedelta) -> str:
 
 
 def render_status(s: dict) -> list[str]:
-    lines = [f"adapters: " + ", ".join(f"{a} {'found' if ok else 'missing'}" for a, ok in s["adapters"].items()),
+    lines = [f"adapters: " + ", ".join(f"{a} {'found' if ok else 'missing'}" for a, ok in s["adapters"].items())
+             + (f" (age {s['age_version']}; the vault's keys are {s['key_class']})" if s["age_version"] and s["key_class"]
+                else ""),
              f"keystore: {s['keystore'] or 'none'}"]
     dev = s["device"]
     lines.append("device: " + (f"{dev['name']} ({dev['adapter']}, {'in' if dev['in_keystore'] else 'NOT in'} the "
@@ -1244,7 +1448,9 @@ def render_status(s: dict) -> list[str]:
         lines.append(f"to re-seal: {Path(p['file']).name} ({p['store']})" + (f": {p['why']}" if p["why"] else
                      (f", still opens with {', '.join(p['gone'])}" if p["gone"] else "")
                      + (f", not yet with {', '.join(p['new'])}" if p["new"] else "")))
-    lines += [f"error: {e}" for e in s["errors"]]
+    lines += [f"error: {e}" for e in [*s["errors"], *s["mixed"]]]
+    if pq_warning(s):
+        lines.append(f"warning: {pq_warning(s)}")
     steps = next_steps(s)
     if steps:
         lines.append("next (yours):")
