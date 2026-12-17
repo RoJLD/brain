@@ -6,9 +6,11 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import threading
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -203,9 +205,16 @@ def test_a_check_that_fails_is_never_a_running_stack_and_keeps_the_others_rows(t
         urls = {"garbage": _server(b"\x00\x01 not http\r\n\r\n", held), "empty": _server(b"", held),
                 "silent": _server(None, held), "closed": closed,
                 "error": _server(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n", held),
+                "login": _server(b"HTTP/1.1 401 Who\r\nContent-Length: 0\r\n\r\n", held),
+                "lost": _server(b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n", held),
+                "moved": _server(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/\r\n\r\n" % closed, held),
                 "fine": _server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", held)}
         decl = [f"{n}: {{start: [a], health: {{urls: ['http://127.0.0.1:{port}/']}}}}" for n, port in urls.items()]
-        decl += [f"exits: {{start: [a], health: {{cmd: ['{py}', -c, 'raise SystemExit(\"refused by the lab\")']}}}}",
+        decl += [f"both: {{start: [a], health: {{urls: ['http://127.0.0.1:{urls['fine']}/'], "
+                 f"cmd: ['{py}', -c, 'raise SystemExit(1)']}}}}",
+                 *(f"sh{n}: {{start: [a], health: {{cmd: ['{py}', -c, 'raise SystemExit({n})']}}}}"
+                   for n in (126, 127)),
+                 f"exits: {{start: [a], health: {{cmd: ['{py}', -c, 'raise SystemExit(\"refused by the lab\")']}}}}",
                  f"nofolder: {{start: [a], cwd: gone, health: {{cmd: ['{py}', -c, pass]}}}}",
                  "notool: {start: [a], health: {cmd: [no-such-tool-here, info]}}",
                  "noscheme: {start: [a], health: {urls: ['localhost:4173/health']}}"]
@@ -215,8 +224,8 @@ def test_a_check_that_fails_is_never_a_running_stack_and_keeps_the_others_rows(t
         for s in held:
             s.close()
     assert rc == 1
-    told = {"fine": "OK", "closed": "DOWN", "error": "DOWN", "exits": "DOWN"}   # each gave a verdict
-    untold = ("garbage", "empty", "silent", "nofolder", "notool", "noscheme")   # none did: not « stopped »
+    told = {"fine": "OK"} | dict.fromkeys(("closed", "error", "login", "lost", "moved", "exits", "both"), "DOWN")
+    untold = ("garbage", "empty", "silent", "nofolder", "notool", "noscheme", "sh126", "sh127")   # no verdict: no fault
     assert _states(doc) == told | dict.fromkeys(untold, "DOWN")
     assert _known(doc) == dict.fromkeys(told, True) | dict.fromkeys(untold, False)
     why = _whys(doc)
@@ -246,15 +255,52 @@ def test_a_check_that_never_ends_is_given_up_and_the_next_stack_is_read(tmp_path
         release.set()
 
 
-def test_a_command_out_of_time_is_not_known_and_a_bundle_not_applied_is(tmp_path, monkeypatch, capsys, brain_home):
+def test_a_command_out_of_time_and_a_bundle_not_applied_are_not_known(tmp_path, monkeypatch, capsys, brain_home):
     _registry(tmp_path, monkeypatch, BUNDLE)
     Fake(monkeypatch)
     monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout: (None, ""))
     _, doc = _json(capsys, "docker", "db")
     assert _whys(doc)["docker"] == "docker info: no answer in 15 s" and "not applied" in _whys(doc)["db"]
-    assert _known(doc) == {"docker": False, "db": True}
+    assert _known(doc) == {"docker": False, "db": False}   # no answer; nothing asked
     why = stacks.state(stacks.load()["docker"])[1]
     assert type(why) is str   # what the text, brain status and brain bundle carry stays a plain string
+
+
+@pytest.mark.parametrize("code, known", [
+    (1, True), (2, True), (125, True), (255, True),                  # the command's own error
+    (126, False), (127, False), (9009, False),                       # a shell that did not run its tool
+    (-9, False), (-11, False), (0xC0000005, False)])                 # killed, or crashed on Windows
+def test_a_command_s_error_is_a_verdict_unless_it_was_killed_or_never_ran(tmp_path, monkeypatch, capsys, code, known):
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch)
+    monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout: (code, "no"))
+    rc, doc = _json(capsys, "docker")
+    assert rc == 1 and (_states(doc), _known(doc)) == ({"docker": "DOWN"}, {"docker": known})
+    assert _whys(doc) == {"docker": f"docker info exited {code}: no"}   # the text's words, whatever the side
+
+
+@pytest.mark.parametrize("reason, known", [
+    (ConnectionRefusedError(111, "refused"), True), (TimeoutError("timed out"), False),
+    (ConnectionResetError(104, "reset"), False), (socket.gaierror(-2, "unknown name"), False),
+    (ssl.SSLError("bad certificate"), False), (OSError(113, "no route"), False), ("unknown url type: x", False)])
+def test_only_a_refusal_is_a_verdict_among_the_connection_errors(monkeypatch, reason, known):
+    class Opener:
+        def open(self, url, timeout):
+            raise urllib.error.URLError(reason)
+    monkeypatch.setattr(stacks.urllib.request, "build_opener", lambda *handlers: Opener())
+    why = stacks._probe_url("http://127.0.0.1:1/", 1)
+    assert why and isinstance(why, stacks.Untold) is not known
+
+
+def test_the_first_check_that_does_not_pass_decides(tmp_path, monkeypatch, capsys):
+    """As the text: the order declared, the rest not asked; a silence first is not known, though the next refuses."""
+    _registry(tmp_path, monkeypatch, text=f"lab: {{root: '{tmp_path.as_posix()}', stacks: {{"
+              "a: {start: [x], health: {urls: [s, r]}}, b: {start: [x], health: {urls: [r, s]}}}}")
+    asked = []
+    monkeypatch.setattr(stacks, "_probe_url", lambda url, timeout: asked.append(url) or (
+        stacks.Untold("timed out") if url == "s" else "refused"))
+    _, doc = _json(capsys, "--all")
+    assert asked == ["s", "r"] and _known(doc) == {"a": False, "b": True}
 
 
 def test_the_reason_holds_no_secret_and_no_escape_sequence(tmp_path, monkeypatch, capsys):

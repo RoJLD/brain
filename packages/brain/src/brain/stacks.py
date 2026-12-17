@@ -82,6 +82,9 @@ RESERVED = {"code-index"}  # brain health code-index checks the code index (brai
 NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 USEFUL = re.compile(r"error|fail|fatal|panic|exception|refused|denied|cannot|unable", re.I)
 URL_TIMEOUT, CMD_TIMEOUT, LOG_TIMEOUT = 3.0, 15.0, 15.0
+# URL_TIMEOUT stays above 2 s: Windows takes about that long to refuse a local port, and only a refusal tells a
+# stopped stack from one that could not be read (Untold)
+NOT_RUN = (126, 127, 9009)   # a shell's exit codes for a tool it cannot run or find (9009: cmd.exe's)
 HOOK_BUDGET, HOOK_URL_TIMEOUT, HOOK_CMD_TIMEOUT = 1.5, 0.5, 1.0
 POLL = 1.0
 READ_LIMIT = 60.0   # brain health --json: what one check may take in all, whatever it waits on
@@ -117,8 +120,8 @@ class Stack:
 
 
 class Untold(str):
-    """Why a check did not pass, when it gave no verdict on its stack: it could not be made, or no answer came that
-    could be read. Read as any reason by the text; brain health --json says it apart (``known`` false)."""
+    """Why a check did not pass, when it gave no verdict on its stack: nothing was asked, or no answer came that could
+    be read. Read as any reason by the text; brain health --json says it apart (``known`` false)."""
 
 
 # Side effects, replaced by fakes in the tests.
@@ -140,6 +143,12 @@ def _probe_url(url: str, timeout: float) -> str:
 
 def _no_window() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _told(code: int) -> bool:
+    """Whether a command's error is its own verdict: neither killed (a signal, below 0; an NTSTATUS on Windows) nor a
+    shell or a wrapper that did not run its tool (:data:`NOT_RUN`)."""
+    return 0 < code < 0xC0000000 and code not in NOT_RUN
 
 
 def _run(argv: list[str], cwd: Path | None, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
@@ -320,7 +329,7 @@ def _resolve(argv: list[str]) -> list[str] | None:
 def check(s: Stack, url_timeout: float = URL_TIMEOUT, cmd_timeout: float = CMD_TIMEOUT) -> str:
     """'' when every health check of ``s`` passes, else the first failure (:class:`Untold`: no verdict)."""
     if not applied(s):
-        return not_applied(s)
+        return Untold(not_applied(s))
     for url in s.health_urls:
         why = _probe_url(url, url_timeout)
         if why:
@@ -333,7 +342,8 @@ def check(s: Stack, url_timeout: float = URL_TIMEOUT, cmd_timeout: float = CMD_T
         if code is None:
             return Untold(f"{' '.join(s.health_cmd)}: no answer in {cmd_timeout:g} s")
         if code:
-            return f"{' '.join(s.health_cmd)} exited {code}" + (f": {useful_line(out)}" if out.strip() else "")
+            why = f"{' '.join(s.health_cmd)} exited {code}" + (f": {useful_line(out)}" if out.strip() else "")
+            return why if _told(code) else Untold(why)
     return ""
 
 
@@ -607,8 +617,8 @@ def _now() -> str:
 
 def row(s: Stack, off: str = "") -> dict:
     """One stack's row: :func:`state`'s verdict, its reason in words, and when its check began (an age counted from
-    it is never too young). ``known`` is False when the check gave no verdict: DOWN or OFF, and whether it runs is not
-    known. ``why`` is one printable line, through the secret scan: it may quote a command's output."""
+    it is never too young). ``known`` is False when the check gave no verdict: DOWN or OFF, and how the stack is, is
+    not known. ``why`` is one printable line, through the secret scan: it may quote a command's output."""
     from . import ready, secretscan
     at = _now()
     st, why, more, known = _verdict(s, off, _kept)

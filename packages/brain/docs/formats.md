@@ -769,19 +769,25 @@ it). The states are the text's:
 |---|---|---|
 | `OK` | its declared check passed: it answered | `''`, or why its containers could not be compared with its compose file (it runs; whether it is up to date is not known) |
 | `STALE` | it answered, and its containers differ from its compose file | which ones, and the command that applies the file |
-| `DOWN` | in this machine's profile, and its check did not pass | which way: refused, no answer in time, an error, an answer that is not HTTP, a check that could not run, a bundle not applied |
+| `DOWN` | in this machine's profile, and its check did not pass | which way: refused, no answer in time, an error, an answer that is not HTTP, a check that could not run, a bundle not applied; `known` says whether that is a fault |
 | `OFF` | its check did not pass, and it is outside this machine's profile (not a failure) | the profile, then why its check did not pass |
 
-- **Stopped, or not known: `known`.** `DOWN` is the text's word for both, and `known` tells them apart without reading
-  `why`. `true`: the check gave a verdict. It passed (always so for `OK` and `STALE`), the connection was refused
-  (nothing listens), the stack answered an HTTP error, the command ended with an error, or the bundle is not applied.
-  `false`: the check could not be made (its tool or its folder is missing, its address cannot be asked), or no answer
-  came that could be read (none in time, the connection closed, something else than HTTP). A reader reads `known`
-  before `state`: whatever the state, a row whose `known` is `false` is shown as not known, never as stopped, as a
-  fault nor as running. An answer that does not come in time is `false` though the check ran: a stopped local service
-  refuses the connection at once, so a silence tells a slow, starting or stuck stack rather than a stopped one. A
-  command's error is taken at its word: a `health.cmd`
-  that also fails for another reason (a right it lacks) reads as `DOWN` and known.
+- **In fault, or not known: `known`.** `DOWN` is the text's word for both, and `known` tells them apart without reading
+  `why`. A reader reads `known` before `state`: whatever the state, a row whose `known` is `false` is shown as not
+  known, never as stopped, as a fault nor as running. `DOWN` with `known` `true` is a fault: the stack is stopped, or
+  it runs and answers an error. The document does not say which of the two (`why` does, for a person), so a reader that
+  writes « stopped » alone is wrong about the second.
+
+  | `known` | The check ended so |
+  |---|---|
+  | `true` | it passed (always so for `OK` and `STALE`); the connection was refused, at its own address or at the one it redirects to; an HTTP error was answered; the command ended with an error of its own |
+  | `false` | nothing was asked: its tool or its folder is missing (a shell's 126 and 127 too), its address cannot be asked, its bundle is not applied; or no answer came that could be read: none in time, the connection closed or reset, something else than HTTP, a certificate refused, the command killed |
+
+  The first check that does not pass decides, in the order declared (the addresses, then the command), and the others are
+  not asked. No answer in time is `false` though the check ran: a stopped local service refuses the connection, at once
+  on Linux and after about two seconds on Windows, within the three an address is given, so a silence tells a slow or
+  stuck stack sooner than a stopped one. A command's own error is taken at its word: a `health.cmd` that also fails for
+  another reason (no right on Docker's socket) reads as a fault.
 - **What is not known never reads as running.** A check that raises is `DOWN` with its reason, and so is one still
   waiting after a minute (`brain.stacks.READ_LIMIT`); the other stacks keep their rows. The text has no such net: there,
   an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
