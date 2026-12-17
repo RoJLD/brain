@@ -549,7 +549,7 @@ def regated(g: Gate, waited: float) -> Gate:
 def lines(g: Gate) -> list[str]:
     """The answer in text; a ready one names the full head to merge, so that no later push is merged unchecked."""
     out = [f"merge-ready {g.slug}#{g.pr} at {g.head[:8]} onto {g.base}: "
-           + (f"READY: gh pr merge {g.pr} --merge --match-head-commit {g.head}" if g.ready else
+           + (f"READY: gh pr merge {g.pr} -R {g.slug} --merge --match-head-commit {g.head}" if g.ready else
               f"{len(g.blocks)} block(s)")]
     out += [f"  {'ok   ' if c['ok'] else 'BLOCK'} {c['check']:<11} {c['detail']}" for c in g.checks]
     return out

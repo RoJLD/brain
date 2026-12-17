@@ -124,7 +124,7 @@ clearing one is not enough. `brain ipc otel-headers` has no such lock (Claude Co
 `guards.refuse_token_read` the token's file. What neither sees: a session that clears every marker by a means the
 guard does not read (a script that rewrites its own environment; `sudo`, whose `env_reset` drops them, asks for
 the owner's password), a variable the call sets to several words (`x="install
---apply"; brain schedule $x`, PowerShell's `$a = 'install', '--apply'`),
+--apply"; brain schedule $x`, PowerShell's `$a = 'install', '--apply'`), `${x}` (the guards' reader splits a brace),
 PowerShell's parenthesised arguments (`brain schedule install ('--apply')`), an option the guard takes for one with a
 value (`brain usage --json $x`), the arguments `xargs`, `find -exec` or `parallel` add from their input, and code fed
 by a heredoc or stdin (`python - <<EOF`). Inline code is matched by its words, a heuristic: a flag's prefix (`--ap`) or a positional `True` in a call is not read, and a code that names a gesture's words only to read it (`help(usage.allow)`) is refused under the key; the command's own check holds against the first two.
@@ -1113,9 +1113,10 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   `merge.repos.<owner/name>.ready_required: true`, the same gh calls are refused unless `brain merge-ready` is green for
   that very head and its merged tree was tested on the base's commit of that moment
   ([merge-driver.md](merge-driver.md), « The door of a merge »). It fails closed: a stamp, a config.json or an answer of
-  GitHub it cannot read, a repo, a number or a head it cannot read in the command (the folder's remotes included: `-R
-  OWNER/NAME` names the repo), `--auto`, a second merge of that repo in the same call, an internal error, its
-  deadline, and `guard.sh` when no Python can judge (there, any gh merge while some repo asks). GitHub is asked once, 10 s at
+  GitHub it cannot read, `--auto`, a second merge of that repo in the same call, an internal error, its
+  deadline, and `guard.sh` when no Python can judge (there, any gh merge while some repo asks). While some repo asks, every gh merge is
+  written plainly and names its repo, in any repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not is refused
+  with that form. GitHub is asked once, 10 s at
   most. `guard.sh` starts the Python on `gh` in any case, with `.exe` or in quotes. Override, the owner's:
   `BRAIN_GUARD_ALLOW=merges:ready`.
 

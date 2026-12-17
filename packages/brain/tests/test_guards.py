@@ -225,44 +225,6 @@ def test_powershell_production_variable_refused(plat):
 
 # --- shell writes into production checkouts ----------------------------------------------------------------------
 
-def test_segments_keep_a_words_braces_and_open_backticks():
-    open_, close = guards.SUBSHELL
-    assert guards.segments("gh api repos/{owner}/{repo}/x ${n}/y --z; { git push; }; f() { ls; }") == [
-        ["gh", "api", "repos/{owner}/{repo}/x", "${n}/y", "--z"], ["git", "push"], ["f"], [open_], [close], ["ls"]]
-    segs = guards.segments("O=`git push \\`x\\``; echo \"`ls`\"")
-    assert ["git", "push", "`x`"] in segs and ["x"] in segs and ["ls"] in segs
-    assert guards.segments("echo it`s") == [["echo", "it`s"]]   # one backtick alone opens nothing
-    assert guards.segments("${a}b % { x }", powershell=True) == [["${a}b", "%"], ["x"]]
-
-
-@pytest.mark.parametrize("command,runs", [
-    ("$out = git push", ["git", "push"]), ("$out=git push", ["git", "push"]), ("$out= git push 2>&1", ["git", "push"]),
-    ("[string]$o += git push", ["git", "push"]), ("$a, $b = git push", ["git", "push"]),
-    ("return git push", ["git", "push"]), ("$env:X = git push", ["git", "push"]),
-    ("$r = & 'C:/Program Files/Git/bin/git.exe' push", ["C:/Program Files/Git/bin/git.exe", "push"]),
-])
-def test_a_command_whose_output_powershell_keeps_is_read(command, runs):
-    assert runs in [w for w, _ in guards.calls(command, ".", True)], command
-
-
-def test_a_powershell_value_is_still_a_value():
-    assert guards.calls("$n = 7; $d='x'; echo $n $d", ".", True) == [(["echo", "7", "x"], ".")]
-    assert guards.calls("$n = git tag -l; echo $n", ".", True)[-1][0] == ["echo", "$n"]
-    # a path kept through a command is still the one the guards know: a write under it stays refused
-    assert guards.calls("$d = 'E:/lab'; $d = Resolve-Path $d; git -C $d pull", ".", True)[-1][0] == [
-        "git", "-C", "E:/lab", "pull"]
-    assert guards.calls("$u = (gh pr create -f); echo $u", ".", True)[-1][0] == ["echo", "$u"]   # not an empty word
-
-
-@pytest.mark.parametrize("command", [
-    "$same = $a -eq $b", "return $a -eq $b", "$ok = $a -and $b", "$t = $a + 'x' + $b", "$t = 'git' + ' push'",
-    "$s = 'push' -replace 'a', 'b'", "$l = 1, 2, 3", "$h = -not $x", "$r = 1 .. 3", "return $true", "$x = [int] $y",
-])
-def test_a_powershell_value_expression_runs_nothing(command):
-    """Read as before: no call of it starts with one of its values (one was taken for an owner's gesture)."""
-    assert all(w[0].startswith("$") or w[0] == "return" for w, _ in guards.calls(command, ".", True)), command
-
-
 def test_segments_mark_redirections():
     r = guards.REDIRECT
     assert guards.segments("echo x > a 2>&1 >> b 2>err &>all >|c") == [

@@ -15,16 +15,14 @@ What the door asks, all of it (:func:`merge_refusal`; '' lets the merge through,
   the last of a set tested as one, and it holds once the base's tree is ``onto_tree``, the set's before it merged).
 
 Who passes by it: the guard ``merges:ready`` (brain.guards.check_merge_ready) for a session's ``gh pr merge``, ``gh
-api`` with ``PUT`` on a pull's ``/merge`` and ``gh api graphql``'s merging mutations, nested shells and wrappers
-included, one merge per call (the guard judges a call before it runs, and a merge moves the base under the next);
-``brain ship``'s one-by-one merges; the night queue's. The merge train proves its own merged trees, each compared
-with the one it proved (brain.mergetrain); the engine's own PRs of generated views and recorded answers (brain.views,
-brain.answers) do not ask. Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias, two calls at
-the same moment.
+api`` with ``PUT`` on a pull's ``/merge`` and ``gh api graphql``'s merging mutations; ``brain ship``'s one-by-one
+merges; the night queue's. The merge train proves its own merged trees, each compared with the one it proved
+(brain.mergetrain); the engine's own PRs of generated views and recorded answers (brain.views, brain.answers) do not
+ask. Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias, two calls at the same moment.
 
-:func:`merges` and :func:`asked` read one ``gh`` command into what it merges. The repo is the PR's URL's, else ``-R``'s,
-else any of ``GH_REPO``'s values and the checkout's remotes; one that cannot be read is refused while some repo asks for
-the door, never taken for another repo, the reason naming the form to write.
+A session's merge is **written plainly** while some repo asks, in whatever repo it merges (:func:`call_refusal`): bare
+or quoted words with nothing to expand, the repo named. The guard reads one form and refuses the others, rather than
+chase each way a shell has to spell a merge: a merge it misread would be taken for another repo's.
 """
 
 from __future__ import annotations
@@ -37,7 +35,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
-from . import config, merger, paths, public
+from . import config, paths, public
 from .mergeready import GateError
 
 KEY = "ready_required"
@@ -45,20 +43,21 @@ NOW_TIMEOUT = 10.0
 SHA = re.compile(r"[0-9a-f]{40}")
 SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 PR_URL = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
-GH_REPO = re.compile(r"\bGH_REPO[\"']?\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)")
-VARIABLE = re.compile(r"[$`%]")   # a variable or a substitution the guard did not resolve, in either shell
-# PowerShell's ( ... ) as an argument: the guards end the command there, so what follows it, a -R say, is not read
-PAREN_ARG = re.compile(r"\)(?:\.\w+|\(\))*\s+--?\w")
-PR_MERGE = re.compile(r"(?i)\bpr\s+merge\b")
-MERGE_TEXT = re.compile(r"(?i)\bpr\s+merge\b|\bapi\b(?=[^;\n]*/merge\b)")
-# a folder change the guards do not follow (a variable, a substitution, cd -, a wrapper's own folder option): the
-# checkout gh runs in is not known
-BLIND_CD = re.compile(r"(?i)(?<![\w.-])(?:(?:cd|chdir|pushd|sl|set-location|push-location)\s"
-                      r"(?:[^;&|\n]*[$`%(]|\s*-(?:\s|[;&|]|$))"
-                      r"|(?:env|sudo)\s(?:[^;&|\n]*\s)?(?:(?-i:-[CD])|--chdir)|start-process\s[^;&|\n]*\s-w)")
+VARIABLE = re.compile(r"[$`%]")   # a variable or a substitution the guards' reader left in a word
+PULL_MERGE = re.compile(r"(?:^|/)repos/([^/]+/[^/]+)/pulls/([^/]+)/merge/?(?:\?.*)?$")
 # a path that may be a pull's /merge: a variable alone, or one for what follows /pulls/N/
 BLIND_PATH = re.compile(r"(?s)^[^/]*[$`%][^/]*$|/pulls/[^/]+/[^/]*[$`%][^/]*$")
 GRAPHQL = re.compile(r"(?i)\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\s*\(")   # its call
+# A gh statement in a call's masked text (_masked), and what its own text says of a merge
+GH = re.compile(r"(?i)(?<![\w.-])(?:[^\s;|&(){}=\x01`]*[/\\])?gh(?:\.exe)?(?=\s)")
+ENDS = re.compile(r"[;|&\n]")
+MERGES = re.compile(r"/merge(?=[\s'\"?]|$)")
+METHOD = re.compile(r"(?<!\S)-[A-Za-z]*X|--method")
+PRINTERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls", "write-output",
+            "write-host"}
+ADDERS = re.compile(r"(?i)\b(?:xargs|parallel)\b|-exec(?:dir)?\b|-ok\b")
+# A plain word: bare characters no shell changes, or quoted text with nothing to expand in it
+WORD = r"""(?:[\w./:=+,~^-][\w./:#=@+,~^-]*|'[^']*'|"[^"$`\\]*")(?:[\w./:#=@+,~^-]|'[^']*'|"[^"$`\\]*")*"""
 QUERY = ("query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr)"
          "{headRefOid baseRefName baseRef{target{oid ... on Commit{tree{oid}}}}}}}")
 
@@ -230,20 +229,80 @@ def own_refusal(slug: str, pr: int, head: str, ask: Callable[[list[str]], tuple[
     return merge_refusal(slug, pr, head, now)
 
 
-# --- what a gh command merges ---
+# --- what a call merges ---
 
-@dataclass(frozen=True)
-class Merge:
-    """What a gh command merges: ``what`` names the command; ``slugs`` the repo (several: GH_REPO's values and the
-    checkout's remotes, one of which gh takes), empty when it cannot be read, ``unread`` saying why; ``blind``: the PR
-    is given by what may as well be another repo's URL (a variable, xargs' input)."""
-    what: str
-    slugs: tuple[str, ...] = ()
-    pr: int = 0
-    head: str = ""
-    auto: bool = False
-    unread: str = ""
-    blind: bool = False
+def _masked(command: str, powershell: bool) -> str:
+    """``command``, as long as it is, with what is no bare word of a command blanked: quoted text (\x01), a comment, a
+    heredoc's body, a line continuation and a descriptor copy (2>&1) (spaces)."""
+    out = list(command)
+    i, n, tags = 0, len(command), []
+
+    def blank(a: int, b: int, by: str = " ") -> int:
+        out[a:b] = by * (b - a)
+        return b
+    while i < n:
+        c = command[i]
+        here = re.compile(r"@(['\"])\r?\n.*?(?:\n\1@|$)", re.S).match(command, i) if powershell and c == "@" else None
+        note = re.compile(r"<#.*?(?:#>|$)", re.S).match(command, i) if powershell and c == "<" else None
+        copy = re.compile(r"\d?>&[\d-]?|&>>?").match(command, i)
+        tag = re.compile(r"<<-?[ \t]*(['\"]?)([\w.\-]+)\1").match(command, i) if not powershell and c == "<" else None
+        if here or note or copy:
+            i = blank(i, (here or note or copy).end(), "\x01" if here else " ")
+        elif not powershell and command.startswith("<<<", i):
+            i += 3
+        elif tag:
+            tags.append(tag[2])
+            i = blank(i, tag.end())
+        elif c in "'\"":
+            j = i + 1
+            while j < n and command[j] != c:
+                j += 2 if c == '"' and command[j] == ("`" if powershell else "\\") else 1
+            i = blank(i, min(j + 1, n), "\x01")
+        elif c == ("`" if powershell else "\\") and i + 1 < n:
+            end = i + (3 if command.startswith("\r\n", i + 1) else 2)
+            i = blank(i, end, " " if command[i + 1] in "\r\n" else "\x01")
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\r\n;|&("):
+            i = blank(i, command.find("\n", i) if "\n" in command[i:] else n)
+        elif c == "\n" and tags:
+            i += 1
+            for t in tags:
+                m = re.compile(r"^[ \t]*" + re.escape(t) + r"[ \t]*\r?$", re.M).search(command, i)
+                i = blank(i, m.end() if m else n)
+            tags = []
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _statements(command: str, powershell: bool) -> list[tuple[str, list[str] | None]]:
+    """(its text, its words after ``gh``) of each gh statement of the call that names a merge, read in the call's own
+    text. The words are None unless it is written plainly: bare or quoted words, nothing the shell would change (a
+    variable, a substitution, an argument in brackets), no argument added by another program (xargs, find -exec)."""
+    masked, out = _masked(command, powershell), []
+    blank = r"(?:[ \t\r]|`\r?\n)" if powershell else r"(?:[ \t\r]|\\\r?\n)"
+    redirect = re.compile(rf"{blank}*(?:\d?>&[\d-]?|(?:\d?>{{1,2}}|&>{{1,2}}|<){blank}*{WORD})")
+    word = re.compile(rf"{blank}+({WORD})")
+    for m in GH.finditer(masked):
+        end = next((k.start() for k in [ENDS.search(masked, m.end())] if k), len(command))
+        bare, text = masked[m.start():end], command[m.start():end]
+        api = re.search(r"(?i)\bapi\b", bare)
+        if not (re.search(r"(?i)\bpr\s+merge\b", bare) or
+                (api and (GRAPHQL.search(text) or (MERGES.search(text) and METHOD.search(text))))):
+            continue
+        before = re.split(r"[;|&\n({`]", masked[:m.start()])[-1]
+        if before.split()[:1] and before.split()[0].lower() in PRINTERS:
+            continue
+        opened = not powershell and masked[:m.start()].count("`") % 2 == 1   # inside bash's ` ... `, which ends it
+        words, i = [], m.end()
+        while hit := redirect.match(command, i) or word.match(command, i):
+            if hit.re is word:
+                words.append(re.sub(r"'([^']*)'|\"([^\"]*)\"", lambda q: q[1] or q[2] or "", hit[1]))
+            i = hit.end()
+        rest = re.compile(rf"{blank}*").match(command, i).end()
+        plain = (rest == len(command) or command[rest] in ";|&)}\n" or (command[rest] == "#" and rest > i)
+                 or (command[rest] == "`" and opened)) and not ADDERS.search(before)
+        out.append((text, words if plain else None))
+    return out
 
 
 def _options(args: list[str], values: dict[str, str]) -> tuple[list[str], dict[str, list[str]]]:
@@ -282,10 +341,10 @@ def _on(opts: dict[str, list[str]], *names: str) -> bool:
     return any(opts[n][-1].lower() not in ("false", "0", "f") for n in names if opts.get(n))
 
 
-def merges(args: list[str], wide: bool = False) -> str:
-    """What merges a pull request in a gh command's arguments, '' when nothing does: ``gh pr merge``, a ``gh api`` PUT
-    on a pull's ``/merge``, graphql's ``mergePullRequest``. ``wide``, for a repo that asks for the door: what merges
-    later (auto-merge, the merge queue) and what may merge (a method or a whole path held by a variable) too."""
+def merges(args: list[str]) -> str:
+    """What merges a pull request, now or later, in a gh command's arguments, '' when nothing does: ``gh pr merge``, a
+    ``gh api`` PUT on a pull's ``/merge``, a graphql mutation. What may be one counts as one: a method, or a whole path,
+    held by a variable."""
     pos, opts = _options(args, MERGE_VALUES)
     if pos[:2] == ["pr", "merge"]:
         return "" if _on(opts, "help", "h") else "gh pr merge"
@@ -293,134 +352,111 @@ def merges(args: list[str], wide: bool = False) -> str:
     if pos[:1] != ["api"] or _on(opts, "help", "h"):
         return ""
     if pos[1:2] == ["graphql"]:
-        name = next((m[1] for a in args for m in [GRAPHQL.search(a)] if m), "")
-        return f"gh api graphql {name}" if name and (wide or name.lower() == "mergepullrequest") else ""
+        return next((f"gh api graphql {m[1]}" for a in args for m in [GRAPHQL.search(a)] if m), "")
     method = (opts.get("method") or [""])[-1].strip()
-    put = method.upper() == "PUT" or (wide and bool(VARIABLE.search(method)))
+    put = method.upper() == "PUT" or bool(VARIABLE.search(method))
     return "gh api PUT .../pulls/N/merge" if put and any(
-        merger.MERGE_API.search(p) or (wide and BLIND_PATH.search(p)) for p in pos[1:]) else ""
+        PULL_MERGE.search(p) or BLIND_PATH.search(p) for p in pos[1:]) else ""
 
 
-def _before(command: str) -> str:
-    """The call up to its last merge: what may have changed the folder that merge runs in."""
-    ends = [m.start() for m in MERGE_TEXT.finditer(command)]
-    return command[:ends[-1]] if ends else command
+def names_merge(command: str, powershell: bool, runs: list[list[str]]) -> bool:
+    """Whether the call merges a pull request by gh, or may: a statement of its text says so, or one of ``runs`` (the
+    arguments of each gh it runs, as brain.guards reads them: nested shells, wrappers, quoted names too)."""
+    return bool(_statements(command, powershell)) or any(merges(r) for r in runs)
 
 
-def _hides_options(command: str) -> bool:
-    """Whether a PowerShell ``gh pr merge`` of the call has an argument in parentheses with an option after it, in that
-    same statement."""
-    for m in PR_MERGE.finditer(command):
-        depth = 0
-        for i in range(m.end(), len(command)):
-            c = command[i]
-            depth += (c == "(") - (c == ")")
-            if depth < 0 or (depth == 0 and c in ";|\n}"):
-                break
-            if c == ")" and depth == 0 and PAREN_ARG.match(command, i):
-                return True
-    return False
+@dataclass(frozen=True)
+class Merge:
+    """A merge written plainly: ``what`` names its command; ``slug`` its repo ('' when it names none), ``pr`` its number
+    (0: none), ``head`` the sha it pins."""
+    what: str
+    slug: str = ""
+    pr: int = 0
+    head: str = ""
+    auto: bool = False
 
 
 def _named(text: str) -> str:
-    """``owner/name`` of what ``-R`` or GH_REPO takes ([HOST/]OWNER/REPO, or a URL), '' when it cannot be read."""
-    text = text.strip().strip("\"'")
-    slug = public.repo_slug(text) or "/".join(text.split("/")[-2:])
+    """``owner/name`` of what ``-R`` takes ([HOST/]OWNER/REPO, or a URL), '' when it cannot be read."""
+    slug = public.repo_slug(text) or "/".join(text.strip().split("/")[-2:])
     return slug if SLUG.fullmatch(slug) else ""
 
 
-def _repo(opts: dict, command: str, remotes: Callable[[], list[str]]) -> tuple[tuple[str, ...], str]:
-    """(the repos gh may act on, why they cannot be read). ``-R`` alone decides when it is given. Else every GH_REPO of
-    the call and of the environment, and the checkout's remotes, all of them: which one this very command takes is not
-    told apart, and one that asks is enough."""
-    if opts.get("repo"):
-        slug = _named(opts["repo"][-1])
-        return ((slug,), "") if slug else ((), f"the repo {opts['repo'][-1]!r} is not written out")
-    env = [x for x in (os.environ.get("GH_REPO", ""), *GH_REPO.findall(command)) if x.strip("\"' ")]
-    named = [_named(x) for x in env]
-    if not all(named):
-        return (), f"the repo {env[named.index('')]!r} is not written out"
-    if BLIND_CD.search(_before(command)):
-        return (), "the folder it runs in cannot be followed"
-    here = remotes()
-    if not here and not named:
-        return (), "the repo of the folder it runs in cannot be read"
-    return tuple(dict.fromkeys([*named, *here])), ""
-
-
-def asked(what: str, args: list[str], command: str, remotes: Callable[[], list[str]],
-          powershell: bool = False) -> Merge | None:
-    """The merge the gh command ``args`` (its words after ``gh``) asks, ``what`` being :func:`merges`' name of it; None
-    when it merges nothing (``--disable-auto``). ``remotes``: the slugs of the checkout's remotes, none when they cannot
-    be read."""
-    if what.startswith("gh api graphql"):
-        return Merge(what, unread="a graphql merge names its PR by a node id")
+def asked(args: list[str]) -> Merge | None:
+    """The merge the plain gh command ``args`` (its words after ``gh``) asks, None when it merges nothing
+    (``--disable-auto``, ``--help``, a read)."""
+    what = merges(args)
+    if not what or what.startswith("gh api graphql"):
+        return Merge(what) if what else None
     if what == "gh pr merge":
         pos, opts = _options(args, MERGE_VALUES)
         if _on(opts, "disable-auto"):
             return None
         sel = pos[2] if len(pos) > 2 else ""
-        url = PR_URL.search(sel)
-        slugs, unread = ((url[1],), "") if url else _repo(opts, command, remotes)
-        if powershell and not url and "repo" not in opts and _hides_options(command):
-            slugs, unread = (), "an argument in parentheses hides what follows it"
-        number = url[2] if url else sel.lstrip("#")
+        url = PR_URL.search(sel)   # gh takes a URL's repo over -R's
+        slug, number = (url[1], url[2]) if url else (_named((opts.get("repo") or [""])[-1]), sel.lstrip("#"))
         head, auto = (opts.get("match-head-commit") or [""])[-1], _on(opts, "auto")
-        blind = not url and (sel == "." or bool(VARIABLE.search(sel)) or "{" in sel)   # ".": what xargs adds
     else:
         pos, opts = _options(args, API_VALUES)
-        path = next((m for p in pos[1:] for m in [merger.MERGE_API.search(p)] if m), None)
-        if path is None or VARIABLE.search(path[1]):
-            return Merge(what, unread="its path is not written out")
-        # not a repo's name: gh's {owner}/{repo}, the checkout's
-        slugs, unread = ((path[1],), "") if SLUG.fullmatch(path[1]) else _repo({}, command, remotes)
+        path = next((m for p in pos[1:] for m in [PULL_MERGE.search(p)] if m), None)
+        slug, number = (path[1], path[2]) if path else ("", "")
+        slug = slug if SLUG.fullmatch(slug) else ""
         fields = [f.partition("=") for k in ("raw-field", "field") for f in opts.get(k, [])]
-        number, head = path[2], next((v for k, _, v in fields if k == "sha"), "")
-        auto = blind = False
-    return Merge(what, slugs, int(number) if re.fullmatch(r"[0-9]{1,9}", number) else 0,
-                 head.strip().lower(), auto, unread, blind)
+        head, auto = next((v for k, _, v in fields if k == "sha"), ""), False
+    return Merge(what, slug, int(number) if re.fullmatch(r"[0-9]{1,9}", number) else 0, head.strip().lower(), auto)
 
 
-def asking(m: Merge, repos: set[str], command: str = "") -> str:
-    """The repo of ``repos`` (lowercased) the merge ``m`` is in, '' when it is in none of them: one of its slugs, or,
-    the PR given blind, one the call names as a repo (a GitHub URL, a ``-R``), whose PR's URL may be what is given."""
-    slug = next((s for s in m.slugs if s.lower() in repos), "")
-    return slug or (next((r for r in sorted(repos) if re.search(
-        rf"(?i)(?:github\.com[/:]|-R[\s=]*|--repo[\s=]+)[\"']?{re.escape(r)}(?![\w.-])", command)), "")
-        if m.blind else "")
-
-
-def command_refusal(m: Merge, repos: set[str], now: Callable[[str, int], Now] = pr_now, command: str = "") -> str:
-    """Why the merge ``m`` of the call ``command`` is refused, '' when it goes on: another repo than ``repos``
-    (lowercased), or one of them that passes the door at the head the command pins."""
-    slug = asking(m, repos, command)
-    if not slug and not m.unread:
+def call_refusal(command: str, powershell: bool, runs: list[list[str]],
+                 now: Callable[[str, int], Now] = pr_now) -> str:
+    """Why the call is refused for the merges it holds, '' when it goes on. While some repo asks for the door, each
+    merge is written plainly and names its repo (one that is not cannot be told from one of a repo that asks); one in
+    a repo that asks passes the door at the head it pins, one merge of that repo per call. ``runs`` as
+    :func:`names_merge` takes them: a merge they hold that no plain statement of the text shows (in quotes, in a nested
+    shell, fed to one) is not plain."""
+    try:
+        repos = required()
+    except DoorError as exc:
+        return f"gh pr merge refused: {exc}; fix it (brain config --check shows what is wrong)"
+    if not repos:
         return ""
-    asks = (f"config.json merge.repos.{slug or '<owner/name>'}.{KEY} asks a green brain merge-ready of the head on "
-            "the base as it is now")
-    n = str(m.pr) if m.pr else "N"
-    form = f"gh pr merge {n} -R {slug or 'OWNER/NAME'} --merge --match-head-commit <the full head sha>"
-    if m.unread:
-        return (f"{m.what} refused: {m.unread}, so the guard cannot tell which repo it merges in, and {asks}: write "
-                f"{form} (in a repo that does not ask, -R OWNER/NAME is enough)")
+    asks = f"config.json merge.repos.*.{KEY} asks a green brain merge-ready of {', '.join(sorted(repos))}"
+    plain = (f"{asks}, so a merge is written plainly, in any repo: gh pr merge N -R OWNER/NAME --merge (and "
+             "--match-head-commit <the full head sha> where it is asked), every word in clear: no variable, "
+             "substitution, bracket, loop value or nested shell")
+    found = _statements(command, powershell)
+    if any(words is None for _, words in found):
+        return f"gh pr merge refused: it is not written plainly; {plain}"
+    if sum(1 for r in runs if merges(r)) > len(found):
+        return f"gh pr merge refused: a merge is inside quotes or another shell; {plain}"
+    seen: set[str] = set()
+    for m in [m for _, words in found for m in [asked(words)] if m]:
+        if not m.slug:
+            return f"{m.what} refused: it does not name its repo; {plain}"
+        slug = next((r for r in repos if r == m.slug.lower()), "")
+        why = (f"this call merges twice in {slug}, and the first merge moves the base the second one was tested on: "
+               "one merge per call, brain merge-ready again before the next") if slug in seen else \
+            _asked_refusal(m, now) if slug else ""
+        if why:
+            return f"{m.what} refused: {why}" + (CHAIN_HINT if re.search(r"\bmerge-ready\b", command) else "")
+        seen |= {slug} - {""}
+    return ""
+
+
+CHAIN_HINT = (" (this call runs brain merge-ready too, but the guard judges the whole call before anything in it runs: "
+              "run the gate in one call and the merge in the next)")
+
+
+def _asked_refusal(m: Merge, now: Callable[[str, int], Now]) -> str:
+    """Why the merge ``m``, in a repo that asks, does not go on, '' when it passes the door."""
+    asks = f"config.json merge.repos.{m.slug}.{KEY} asks a green brain merge-ready of the head on the base as it is now"
+    form = f"gh pr merge {m.pr or 'N'} -R {m.slug} --merge --match-head-commit <the full head sha>"
     if not m.pr:
-        return f"{m.what} refused: {asks}, and the PR's number cannot be read: write {form}"
+        return f"{asks}, and it does not give the PR's number: write {form}"
     if m.auto:
-        return (f"{m.what} refused: {asks}, and --auto merges later, on a base nobody tested: merge it once it is "
-                f"ready ({form})")
-    if len({s.lower() for s in m.slugs}) > 1:
-        return f"{m.what} refused: it may merge in {' or '.join(m.slugs)}, and {asks}: name the repo, {form}"
+        return f"{asks}, and --auto merges later, on a base nobody tested: merge it once it is ready ({form})"
     if not SHA.fullmatch(m.head):
         pin = form if m.what == "gh pr merge" else "-f sha=<the full head sha>, or " + form
-        return f"{m.what} refused: {asks}, and the command does not pin that head: write {pin}"
-    why = merge_refusal(slug, m.pr, m.head, now)
-    return (f"{m.what} refused: {slug}#{m.pr}: {why}; {asks}: run brain merge-ready {m.pr} --test from a checkout of "
-            f"{slug}, then, in another call, the merge it prints") if why else ""
-
-
-def remotes_of(text: str) -> list[str]:
-    """``owner/name`` of each of ``git remote -v``'s lines, as their URLs end, whatever the host: an ssh host alias is
-    GitHub's too, and gh resolves it."""
-    tails = (re.split(r"[/:\\]", (line.split() + ["", ""])[1].rstrip("/"))[-2:] for line in text.splitlines())
-    return [s for t in tails if SLUG.fullmatch(s := "/".join(t).removesuffix(".git"))]
-
+        return f"{asks}, and it does not pin that head: write {pin}"
+    why = merge_refusal(m.slug, m.pr, m.head, now)
+    return (f"{m.slug}#{m.pr}: {why}; {asks}: run brain merge-ready {m.pr} --test from a checkout of {m.slug}, then, "
+            "in another call, the merge it prints") if why else ""

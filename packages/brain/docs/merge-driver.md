@@ -283,9 +283,19 @@ tested on the base **as it is at that moment**. The guard `merges:ready` asks it
 `PUT` on a pull's `/merge` and graphql's merging mutations, nested shells and wrappers included; `brain ship` (one by
 one) and the night queue ask the same at their own merge. It reads the head's stamp, then asks GitHub once (10 s at
 most) for the PR's head, its base branch and that branch's commit. Anything it cannot read refuses: no stamp, an older
-engine's, GitHub silent, a repo, a number or a head given by a variable, a folder whose remotes cannot be read (one
-made by the same call, say), a PowerShell argument in parentheses before the `-R`. In a brain where some repo asks, a merge in any repo therefore names its own when the
-guard cannot tell it: `-R OWNER/NAME`.
+engine's, GitHub silent.
+
+**Merges are written plainly** while some repo asks, in whatever repo they merge: the guard cannot tell a merge it
+misreads from one in a repo that asks, so it reads one form and refuses the rest, with the form to write:
+
+```bash
+gh pr merge 152 -R acme/engine --merge --match-head-commit <the full head sha>    # in a repo that asks
+gh pr merge 31 -R acme/notes --merge                                             # in any other: the repo named
+```
+
+Every word is bare or quoted text with nothing to expand. A variable, a substitution, a loop's value, an argument in
+brackets, `xargs`, a nested shell (`bash -c`, `ssh`, a heredoc fed to one) and a merge with no `-R` are refused. A
+line continuation, a wrapper (`timeout 60`), a redirection and `$out = gh pr merge ...` around a plain merge are fine.
 
 The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested`, the proofs of the merged tree:
 
@@ -297,7 +307,7 @@ The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested
 
 ```bash
 brain merge-ready 152 --test                              # in one call: READY, and the merge to run
-gh pr merge 152 --merge --match-head-commit <head sha>    # in the next: the guard judges a whole call before it runs
+gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in the next: a call is judged before it runs
 ```
 
 - A PR behind its base blocks (`merged-tree`) until `--test` ran. A proof is carried: the same head on the same base
@@ -313,8 +323,8 @@ gh pr merge 152 --merge --match-head-commit <head sha>    # in the next: the gua
   PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
   they hold no code.
 - Not covered: GitHub's own button, a program that is not `gh` (`curl`, another app's tool), a `gh` alias, a graphql
-  query read from a file or a variable, a PR named by a variable whose URL is nowhere in the call, and two calls made
-  at the same moment (each is judged before the other's merge lands).
+  query read from a file or a variable, PowerShell's `"$( ... )"` inside a string, and two calls made at the same
+  moment (each is judged before the other's merge lands).
 
 Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
