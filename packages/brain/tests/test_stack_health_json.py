@@ -1,0 +1,342 @@
+"""brain health --json, a declared contract (wi-brain-health-json; docs/formats.md, « Out: the stacks' health »): its v
+and keys, the same verdicts and exit codes as the text, a stack that could not be read never shown as running, one bad
+stack never costing the others their row, nothing started."""
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+from test_stacks import BUNDLE, CONFIG, PS, Fake, _registry
+
+from brain import cli, contracts, schema, stacks
+
+FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "stack-health" / "v1"
+DOC = Path(__file__).resolve().parents[1] / "docs" / "formats.md"
+# The contract: what a reader finds in every document. Removing or renaming one is a new v.
+KEYS = {"v", "machine", "scope", "stacks", "left_out"}
+ROW_KEYS = {"id", "project", "state", "why", "at"}
+
+
+def _load(name: str) -> dict:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def _closed(s, where="stack-health") -> list[str]:
+    """The places of a schema that refuse an unknown key."""
+    out = [where] if isinstance(s, dict) and s.get("additionalProperties") is False else []
+    if isinstance(s, dict):
+        for k, v in s.items():
+            out += _closed(v, f"{where}.{k}")
+    return out
+
+
+def _json(capsys, *argv) -> tuple[int, dict]:
+    """The exit code and the document of ``brain health ... --json``, which is all its stdout holds."""
+    rc = cli.main(["health", *argv, "--json"])
+    doc = json.loads(capsys.readouterr().out)
+    assert schema.validate("stack-health", doc, schema.STRICT) == ([], [])
+    assert set(doc) == KEYS and all(set(r) == ROW_KEYS for r in doc["stacks"])
+    return rc, doc
+
+
+def _states(doc: dict) -> dict:
+    return {r["id"]: r["state"] for r in doc["stacks"]}
+
+
+def _whys(doc: dict) -> dict:
+    return {r["id"]: r["why"] for r in doc["stacks"]}
+
+
+# The contract.
+
+def test_the_schema_declares_the_contract():
+    s = schema.load("stack-health")
+    assert schema.known_v("stack-health") == stacks.HEALTH_V == 1
+    assert set(s["required"]) == set(s["properties"]) == KEYS
+    stack = s["$defs"]["stack"]
+    assert set(stack["required"]) == set(stack["properties"]) == ROW_KEYS
+    assert stack["properties"]["state"]["enum"] == list(stacks.STATES) == ["OK", "DOWN", "STALE", "OFF"]
+    assert s["properties"]["scope"]["enum"] == list(stacks.SCOPES)
+    assert stack["properties"]["id"]["pattern"] == stacks.NAME.pattern
+    assert _closed(s) == []   # an unknown key is allowed at every level
+    entry = contracts.by_id()["stack-health"]
+    assert (entry.kind, entry.version(), entry.schema) == ("output", 1, "schemas/stack-health.schema.json")
+
+
+@pytest.mark.parametrize("name", ["older.json", "newer.json"])
+def test_the_fixtures_follow_the_schema_strict(name):
+    assert schema.validate("stack-health", _load(name), schema.STRICT) == ([], [])
+
+
+def test_a_reader_takes_the_keys_it_knows_and_ignores_the_others():
+    newer = _load("newer.json")
+    assert set(newer) - KEYS == {"engine"} and set(newer["stacks"][0]) - ROW_KEYS == {"answered_in_ms"}
+    known = {**{k: newer[k] for k in KEYS}, "stacks": [{k: r[k] for k in ROW_KEYS} for r in newer["stacks"]]}
+    assert schema.validate("stack-health", known, schema.STRICT) == ([], [])
+    assert _states(known) == {"kettle": "OK", "oven": "STALE"}
+
+
+def test_a_higher_v_is_refused():
+    errors, _ = schema.validate("stack-health", {**_load("older.json"), "v": 2})
+    assert len(errors) == 1 and "v2 is written by brain >" in errors[0]
+
+
+@pytest.mark.parametrize("change", [{"state": "UNKNOWN"}, {"state": "DOWN", "why": ""}, {"state": "OFF", "why": ""},
+                                    {"state": "STALE", "why": ""}, {"at": "this morning"}, {"id": "The Kettle"}])
+def test_a_row_without_its_state_or_its_reason_is_refused(change):
+    doc = _load("older.json")
+    doc["stacks"][0].update(change)
+    assert schema.validate("stack-health", doc)[0]
+
+
+def test_the_page_s_example_is_a_document_with_every_state():
+    section = DOC.read_text(encoding="utf-8").split("**Out: the stacks' health.**")[1].split("\n**Out")[0]
+    doc = json.loads(re.search(r"```json\n(.*?)```", section, re.S).group(1))
+    assert schema.validate("stack-health", doc, schema.STRICT) == ([], [])
+    assert all(f"| `{st}` |" in section for st in stacks.STATES)
+    assert all(f"`{key}`" in section for key in (KEYS | ROW_KEYS) - {"v"})
+
+
+# The same verdicts and exit codes as the text.
+
+@pytest.mark.parametrize("up, fail, off, want", [
+    ({"docker", "gitnexus"}, {CONFIG: (0, "gitnexus aaa\n"), PS: (0, "gitnexus aaa\n")}, {},
+     {"docker": "OK", "gitnexus": "OK"}),
+    ({"docker"}, {}, {}, {"docker": "OK", "gitnexus": "DOWN"}),
+    ({"docker", "gitnexus"}, {CONFIG: (0, "gitnexus aaa\n"), PS: (0, "gitnexus old\n")}, {},
+     {"docker": "OK", "gitnexus": "STALE"}),
+    ({"docker"}, {}, {"gitnexus": "outside this machine's profile"}, {"docker": "OK", "gitnexus": "OFF"}),
+    (set(), {}, {"gitnexus": "outside this machine's profile"}, {"docker": "DOWN", "gitnexus": "OFF"}),
+])
+def test_the_document_gives_the_text_s_verdicts_and_its_exit_code(tmp_path, monkeypatch, capsys, up, fail, off, want):
+    _registry(tmp_path, monkeypatch)
+    fake = Fake(monkeypatch, up=up, fail=fail)
+    monkeypatch.setattr(stacks, "profile_off", lambda reg, root=None: off)
+    text_rc = stacks.main("health", [], True)
+    lines = capsys.readouterr().out.splitlines()
+    fake.calls.clear()
+    rc, doc = _json(capsys, "--all")
+    assert _states(doc) == want and rc == text_rc == (1 if {"DOWN", "STALE"} & set(want.values()) else 0)
+    assert (doc["v"], doc["scope"], doc["left_out"]) == (1, "all", [])
+    assert [r["project"] for r in doc["stacks"]] == ["infra", "app"]
+    for line, r in zip(lines, doc["stacks"], strict=True):   # the line's words open the row's reason
+        head = f"{r['id']} {r['state']}"
+        assert line == head or (line.startswith(f"{head}: ") and r["why"].startswith(line[len(head) + 2:]))
+    started = [c for c in fake.calls if c[0] == "spawn" or c[1] not in (CONFIG, PS)]
+    assert started == []   # it only reads
+
+
+def test_a_stack_off_says_too_why_its_check_did_not_pass(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch, missing={"docker"})
+    monkeypatch.setattr(stacks, "profile_off", lambda reg, root=None: {"docker": "outside this machine's profile"})
+    rc, doc = _json(capsys, "docker")
+    assert rc == 0 and _whys(doc) == {
+        "docker": "outside this machine's profile; its check did not pass: docker not found"}
+
+
+@pytest.mark.parametrize("config, ps, missing, why", [
+    ((1, "no configuration file provided"), (0, ""), (),
+     "docker compose config exited 1: no configuration file provided"),
+    ((None, ""), (0, ""), (), "docker compose config: no answer in 15 s"),
+    ((0, "a word too many here\n"), (0, ""), (), "docker compose config gave no hash for its services"),
+    ((0, "gitnexus aaa\n"), (1, ""), (), "docker compose ps exited 1"),
+    ((0, "gitnexus aaa\n"), (0, "gitnexus aaa\n"), ("docker",), "docker not found"),
+])
+def test_a_running_stack_not_compared_with_its_file_says_so(tmp_path, monkeypatch, capsys, config, ps, missing, why):
+    """It answered, so it runs; whether it is up to date is not known, and an empty reason would say that it is."""
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch, up={"docker", "gitnexus"}, fail={CONFIG: config, PS: ps}, missing=missing)
+    rc, doc = _json(capsys, "gitnexus")
+    assert rc == 0 and _states(doc) == {"gitnexus": "OK"}
+    assert _whys(doc) == {"gitnexus": f"not compared with its compose file: {why}"}
+    assert stacks.state(stacks.load()["gitnexus"]) == ("OK", "")   # the text line stays as it was
+
+
+# A stack that could not be read.
+
+def _server(answer: bytes | None, held: list) -> int:
+    """A local port that accepts, then answers ``answer`` as it is, or stays silent (None)."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen()
+    held.append(s)
+
+    def serve():
+        while True:
+            try:
+                c, _ = s.accept()
+            except OSError:
+                return
+            held.append(c)
+            if answer is not None:
+                c.recv(4096)
+                c.sendall(answer)
+                c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    return s.getsockname()[1]
+
+
+def test_a_check_that_fails_is_never_a_running_stack_and_keeps_the_others_rows(tmp_path, monkeypatch, capsys):
+    """Real ports and real commands: each way a check fails gives its own row and its own reason."""
+    held: list = []
+    py = Path(sys.executable).as_posix()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed = s.getsockname()[1]
+    try:
+        urls = {"garbage": _server(b"\x00\x01 not http\r\n\r\n", held), "empty": _server(b"", held),
+                "silent": _server(None, held), "closed": closed,
+                "error": _server(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n", held),
+                "fine": _server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", held)}
+        decl = [f"{n}: {{start: [a], health: {{urls: ['http://127.0.0.1:{port}/']}}}}" for n, port in urls.items()]
+        decl += [f"exits: {{start: [a], health: {{cmd: ['{py}', -c, 'raise SystemExit(\"refused by the lab\")']}}}}",
+                 f"nofolder: {{start: [a], cwd: gone, health: {{cmd: ['{py}', -c, pass]}}}}",
+                 "notool: {start: [a], health: {cmd: [no-such-tool-here, info]}}"]
+        _registry(tmp_path, monkeypatch, text=f"lab: {{root: '{tmp_path.as_posix()}', stacks: {{{', '.join(decl)}}}}}")
+        rc, doc = _json(capsys, "--all")
+    finally:
+        for s in held:
+            s.close()
+    assert rc == 1
+    assert _states(doc) == {**{n: "DOWN" for n in (*urls, "exits", "nofolder", "notool")}, "fine": "OK"}
+    why = _whys(doc)
+    assert why["garbage"].startswith("could not be read (BadStatusLine") and why["fine"] == ""
+    assert why["silent"].endswith("timed out") and why["error"].endswith("HTTP 503") and why["empty"] and why["closed"]
+    assert why["exits"].endswith("exited 1: refused by the lab")
+    assert why["nofolder"].startswith("could not be read (") and why["notool"] == "no-such-tool-here not found"
+
+
+def test_a_check_that_never_ends_is_given_up_and_the_next_stack_is_read(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch)
+    fake = Fake(monkeypatch, up={"docker", "gitnexus"})
+    release = threading.Event()
+    monkeypatch.setattr(stacks, "READ_LIMIT", 0.2)
+    real = fake.run
+    monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout: release.wait(30) and (0, "")
+                        if argv[1:] == ["info"] else real(argv, cwd, timeout))
+    try:
+        rc, doc = _json(capsys, "--all")
+        assert rc == 1 and _states(doc) == {"docker": "DOWN", "gitnexus": "OK"}
+        assert _whys(doc)["docker"] == "no answer in 0.2 s"
+        monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout: release.wait(30) and (0, ""))
+        rc, doc = _json(capsys, "gitnexus")   # it answered; only the comparison with its file never ended
+        assert rc == 0 and _whys(doc) == {"gitnexus": "not compared with its compose file: no answer in 0.2 s"}
+    finally:
+        release.set()
+
+
+def test_the_reason_holds_no_secret_and_no_escape_sequence(tmp_path, monkeypatch, capsys):
+    key = "ghp_" + "a1B2" * 9
+    _registry(tmp_path, monkeypatch, text=f"lab: {{root: '{tmp_path.as_posix()}', stacks: {{"
+              "a: {start: [x], health: {cmd: [a]}}, b: {start: [x], health: {cmd: [b]}}, "
+              "c: {start: [x], health: {urls: ['http://ada:hunter2@127.0.0.1:1/']}}}}")   # invented, gitleaks:allow
+    Fake(monkeypatch)
+    monkeypatch.setattr(stacks, "_run", lambda argv, cwd, timeout: (
+        1, f"error: bad token {key}" if argv[0] == "a" else "\x1b[31merror\x1b[0m: no"))
+    _, doc = _json(capsys, "--all")
+    why = _whys(doc)
+    assert key not in why["a"] and "hunter2" not in why["c"] and all(why.values())
+    assert why["b"].isprintable() and why["b"].startswith("b exited 1:") and _states(doc)["a"] == "DOWN"
+
+
+def test_a_row_s_time_is_taken_before_its_check(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch)
+    fake = Fake(monkeypatch, up={"docker", "gitnexus"})
+    seen = []
+    times = iter(["2026-12-17T09:00:00Z", "2026-12-17T09:00:20Z"])
+    monkeypatch.setattr(stacks, "_now", lambda: seen.append("at") or next(times))
+    monkeypatch.setattr(stacks, "_probe_url", lambda url, timeout: seen.append("url") or fake.probe(url, timeout))
+    _, doc = _json(capsys, "--all")
+    assert [r["at"] for r in doc["stacks"]] == ["2026-12-17T09:00:00Z", "2026-12-17T09:00:20Z"]
+    assert seen == ["at", "at", "url", "url"]
+
+
+# What a document covers.
+
+def test_the_scope_says_what_was_asked(tmp_path, monkeypatch, capsys, brain_home):
+    _registry(tmp_path, monkeypatch, BUNDLE)
+    Fake(monkeypatch, up={"docker"})
+    monkeypatch.setattr(stacks, "profile_off", lambda reg, root=None: {})
+    assert _json(capsys) == (0, {"v": 1, "machine": stacks.reading({}, [], "watched")["machine"], "scope": "watched",
+                                 "stacks": [], "left_out": []})   # no watched stack: an empty document, not a sentence
+    got = {a: (d["scope"], [r["id"] for r in d["stacks"]]) for a in ("docker", "b", "--all")
+           for _, d in [_json(capsys, a)]}
+    assert got == {"docker": ("named", ["docker"]), "b": ("named", ["db", "ui"]),   # a bundle: its components
+                   "--all": ("all", ["docker", "gitnexus", "db", "ui"])}
+    _, doc = _json(capsys, "db")
+    assert _states(doc) == {"db": "DOWN"} and "bundle b not applied" in _whys(doc)["db"]
+
+
+def test_one_project_s_document_holds_its_stacks_alone(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch, "bare: {root: x}\n")
+    Fake(monkeypatch, up={"docker"})
+    rc, doc = _json(capsys, "--project", "infra")   # app's stack is down: not infra's exit code
+    assert rc == 0 and (doc["scope"], _states(doc)) == ("project", {"docker": "OK"})
+    rc, doc = _json(capsys, "--project", "app")
+    assert rc == 1 and _states(doc) == {"gitnexus": "DOWN"}
+    rc, doc = _json(capsys, "--project", "bare")
+    assert rc == 0 and (doc["scope"], doc["stacks"]) == ("project", [])
+
+
+def test_a_project_not_on_this_machine_is_left_out_by_name(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch, "far: {root: not-cloned, stacks: ops/stacks.yaml}\n")
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    rc, doc = _json(capsys, "--all")
+    assert rc == 0 and [p["project"] for p in doc["left_out"]] == ["far"] and doc["left_out"][0]["why"]
+    assert "far" not in {r["project"] for r in doc["stacks"]}
+
+
+# The command.
+
+def test_the_stacks_alone_the_machine_s_other_checks_not_run(tmp_path, monkeypatch, capsys):
+    from brain.commands import health
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+
+    def never(*args, **kw):
+        raise AssertionError("not a stack's check")
+    for mod in (*health.MACHINE_CHECKS, health.branches, health.graphadapters, health.codeindex):
+        monkeypatch.setattr(mod, "health", never)
+    assert _json(capsys, "--all")[0] == 0
+
+
+@pytest.mark.parametrize("argv, err", [
+    (["vault"], "--json gives the stacks' states only; vault"),
+    (["docker", "code-index", "jsonld"], "code-index, jsonld"),
+    (["nope"], "unknown stack(s) nope"),
+])
+def test_no_document_is_exit_2_and_an_empty_stdout(tmp_path, monkeypatch, capsys, argv, err):
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch)
+    assert cli.main(["health", *argv, "--json"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and err in out.err
+
+
+def test_a_registry_that_cannot_be_read_gives_no_document(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch, "bad: {root: x, stacks: {web: {start: [a]}}}\n")
+    assert cli.main(["health", "--all", "--json"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and "no health check" in out.err
+
+
+def test_the_installed_command_prints_the_document_alone_in_utf_8(tmp_path, brain_home):
+    """A process of its own, as a program runs it: stdout parses whole, in UTF-8, nothing written beside it."""
+    py = Path(sys.executable).as_posix()
+    reg = tmp_path / "projects.yaml"
+    reg.write_text(f"lab:\n  root: '{tmp_path.as_posix()}'\n  stacks:\n    web:\n      start: [a]\n"
+                   f"      health: {{cmd: ['{py}', -c, 'raise SystemExit(\"refusé\")']}}\n", encoding="utf-8")
+    env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PROJECTS=str(reg), PYTHONIOENCODING="utf-8")
+    p = subprocess.run([sys.executable, "-m", "brain", "health", "--all", "--json"], capture_output=True, env=env,
+                       cwd=tmp_path, timeout=60)
+    assert p.returncode == 1
+    doc = json.loads(p.stdout.decode("utf-8"))
+    assert doc["stacks"][0]["why"].endswith("exited 1: refusé")
+    assert sorted(f.name for f in tmp_path.iterdir() if f != brain_home) == ["projects.yaml"]

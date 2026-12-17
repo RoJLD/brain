@@ -41,6 +41,12 @@ USAGE = """\
                                   its declaration against this machine (brain.graphadapters, docs/tiers.md):
                                   each requirement met, missing or unknown, its fallback when one is missing,
                                   its state folder; exit 1 when a named one lacks a requirement
+  brain health [STACK]... [--all] --json   the stacks' states as one versioned document (docs/formats.md, « Out: the
+                                  stacks' health »): a row per stack, its id, project, state (OK, DOWN, STALE, OFF),
+                                  why and at (when it was read, UTC); a check that fails, times out or cannot be
+                                  read is never OK. Stacks only: the code index and the machine's own checks (vault,
+                                  spool, session-archive, ipc, branches, adapters) are not run and not in it, nor in
+                                  its exit code: 0 every stack OK or OFF, 1 one DOWN or STALE, 2 no document
 """
 
 # The machine's own checks, each named by its CHECK and run with --all: health(cfg, named=...) -> exit code.
@@ -54,10 +60,17 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     --all, the session archive's last run when session-archive is named or with --all, the local services'
     loopback and token when ipc is named or with --all, the unmerged idle branches (brain.branches) when branches is
     named or with --all, the graph adapters' declarations (brain.graphadapters) when one is named, adapters is
-    named, or with --all."""
+    named, or with --all. ``--json``: the stacks alone, as one document (brain.stacks.reading)."""
     adapters = [n for n in args.stacks if n in graphadapters.names(root)] if args.stacks else []
     names = [n for n in args.stacks if n not in (codeindex.CHECK, branches.CHECK,
                                                  *(m.CHECK for m in MACHINE_CHECKS), *adapters)]
+    if args.json:
+        other = [n for n in args.stacks if n not in names]
+        if other:
+            print(f"brain health: --json gives the stacks' states only; {', '.join(other)}: without --json",
+                  file=sys.stderr)
+            return 2
+        return stacks.main("health", names, args.all, root, project=project, as_json=True)
     rc = stacks.main("health", names, args.all, root, project=project) if names or not args.stacks else 0
     rc = max(rc, _machine(args, root, project))
     rc = max(rc, _adapters(args, root, adapters))
@@ -96,6 +109,7 @@ def register(sub, ctx) -> None:
                                        "code-index (or --all): STALE when a repo's branch moved past its indexed commit")
     sp.add_argument("stacks", nargs="*", metavar="STACK")
     sp.add_argument("--all", action="store_true", help="every declared stack, then the code index")
+    sp.add_argument("--json", action="store_true", help="the stacks' states as one versioned document (stacks only)")
     sp.add_argument("--hook", action="store_true", help="SessionStart hook: hook JSON on stdin, the watched "
                     "stacks that are down as context, silent when all is well")
 

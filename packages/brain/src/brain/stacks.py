@@ -43,6 +43,8 @@ every one with ``--all``, and starts nothing; a healthy Compose stack whose cont
 (the ``com.docker.compose.config-hash`` label of each container against ``docker compose config --hash '*'``, no
 network) is reported STALE; a stack outside this machine's profile (brain.tiers: brain profile) that is not up is
 reported OFF, never as a failure. Exit code 1 when a stack fails, is down or is stale, 2 for a registry error.
+``brain health --json`` prints the same verdicts as one versioned document (:func:`reading`, the contract
+``stack-health``; docs/formats.md, « Out: the stacks' health »), with the same exit codes.
 
 A bundle component (``bundle: sovereign``) is a service of a Compose bundle the engine ships (brain.bundles): its
 commands are ``docker compose up -d / stop / logs <its name>`` in ``<BRAIN_HOME>/stacks/<bundle>``, where ``brain bundle
@@ -59,10 +61,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import graph, paths, projects
@@ -80,6 +84,9 @@ USEFUL = re.compile(r"error|fail|fatal|panic|exception|refused|denied|cannot|una
 URL_TIMEOUT, CMD_TIMEOUT, LOG_TIMEOUT = 3.0, 15.0, 15.0
 HOOK_BUDGET, HOOK_URL_TIMEOUT, HOOK_CMD_TIMEOUT = 1.5, 0.5, 1.0
 POLL = 1.0
+READ_LIMIT = 60.0   # brain health --json: what one check may take in all, whatever it waits on
+HEALTH_V = 1   # brain health --json's v (schemas/stack-health.schema.json, the contract stack-health)
+STATES = ("OK", "DOWN", "STALE", "OFF")   # every state state() gives; a new one is a new HEALTH_V
 
 
 class StackError(Exception):
@@ -415,26 +422,40 @@ def _hashes(text: str) -> dict[str, str]:
     return dict(ln.split(None, 1) for ln in text.splitlines() if len(ln.split()) == 2)
 
 
-def drift(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> str:
-    """Why the containers of a Compose stack differ from its compose file, else '' (also when it is not a Compose
-    stack or Compose cannot tell)."""
+def _failed(what: str, code: int | None, out: str, cmd_timeout: float) -> str:
+    """Why a command that did not end with 0 gave nothing to read."""
+    if code is None:
+        return f"{what}: no answer in {cmd_timeout:g} s"
+    line = useful_line(out)
+    return f"{what} exited {code}" + (f": {line}" if line else "")
+
+
+def drift(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> tuple[str, str]:
+    """(why the containers of a Compose stack differ from its compose file, why that could not be told): the first is
+    '' when they match, when it is not a Compose stack and when Compose cannot tell, which the second says."""
     base = _compose(s)
-    argv = _resolve(base) if base else None
+    if not base:
+        return "", ""
+    argv = _resolve(base)
     if not argv:
-        return ""
+        return "", f"{base[0]} not found"
     code, out = _run([*argv, "config", "--hash", "*"], s.cwd, cmd_timeout)
-    want = _hashes(out) if code == 0 else {}
+    if code != 0:
+        return "", _failed("docker compose config", code, out, cmd_timeout)
+    want = _hashes(out)
     mine = [a for a in s.start[s.start.index("up", 2) + 1:] if not a.startswith("-")]
     if mine:  # a stack that names its services (a bundle component): the others are other stacks'
         want = {n: h for n, h in want.items() if n in mine}
+    if not want:
+        return "", "docker compose config gave no hash for its services"
     code, out = _run([*argv, "ps", "-a", "--format", '{{.Service}} {{.Label "com.docker.compose.config-hash"}}'],
                      s.cwd, cmd_timeout)
-    if not want or code != 0:
-        return ""
+    if code != 0:
+        return "", _failed("docker compose ps", code, out, cmd_timeout)
     have = _hashes(out)
     changed = sorted(n for n in want if have.get(n) != want[n])
     return (f"{', '.join(changed)} differ{'s' if len(changed) == 1 else ''} from the compose file; "
-            f"brain up {s.name} applies it") if changed else ""
+            f"brain up {s.name} applies it" if changed else ""), ""
 
 
 def _secs(t0: float) -> str:
@@ -508,13 +529,17 @@ def profile_off(reg: dict[str, Stack], root: Path | None = None) -> dict[str, st
     return tiers.outside(root, reg)
 
 
-def health(reg: dict[str, Stack], names: list[str], every: bool = False, out=None, root: Path | None = None) -> int:
-    out = out or sys.stdout
+def _chosen(reg: dict[str, Stack], names: list[str], every: bool) -> list[Stack]:
+    """The stacks a health check reads: the named ones, else the watched ones, or every one."""
     if names:
         plan(reg, names)  # unknown names are an error
-        chosen = [reg[n] for n in names]
-    else:
-        chosen = [s for s in reg.values() if every or s.watch]
+        return [reg[n] for n in names]
+    return [s for s in reg.values() if every or s.watch]
+
+
+def health(reg: dict[str, Stack], names: list[str], every: bool = False, out=None, root: Path | None = None) -> int:
+    out = out or sys.stdout
+    chosen = _chosen(reg, names, every)
     if not chosen:
         print(f"no watched stack; brain health --all checks the {len(reg)} declared"
               + (f" ({', '.join(reg)})" if reg else ""), file=out)
@@ -524,18 +549,89 @@ def health(reg: dict[str, Stack], names: list[str], every: bool = False, out=Non
     for s in chosen:
         st, why = state(s, off.get(s.name, ""))
         print(f"{s.name} {st}: {why}" if why else f"{s.name} {st}", file=out, flush=True)
-        rc = rc or (0 if st in ("OK", "OFF") else 1)
+        rc = rc or _rc(st)
     return rc
+
+
+def _rc(st: str) -> int:
+    return 0 if st in ("OK", "OFF") else 1
 
 
 def state(s: Stack, off: str = "") -> tuple[str, str]:
     """OK, DOWN, STALE (a Compose stack whose containers differ from its compose file) or OFF (not up, and outside
     this machine's profile: ``off`` says why), and why: the line brain health prints, which brain status reads too."""
-    why = check(s)
+    return _verdict(s, off)[:2]
+
+
+def _verdict(s: Stack, off: str = "", read=lambda f, s, lost: f(s)) -> tuple[str, str, str]:
+    """:func:`state`'s two, and what its line leaves out: of a stack OFF, why its check did not pass; of one OK, why
+    its containers could not be compared with its compose file. ``read`` calls each check: as it is, or
+    :func:`_kept`."""
+    why = read(check, s, str)
     if why:
-        return ("OFF", off) if off else ("DOWN", why)
-    stale = drift(s)
-    return ("STALE", stale) if stale else ("OK", "")
+        return ("OFF", off, why) if off else ("DOWN", why, "")
+    stale, untold = read(drift, s, lambda why: ("", why))
+    return ("STALE", stale, "") if stale else ("OK", "", untold)
+
+
+# brain health --json (the contract stack-health; docs/formats.md, « Out: the stacks' health »).
+
+def _kept(f, s: Stack, lost):
+    """``f(s)`` within :data:`READ_LIMIT`, else ``lost`` of the reason: a check that raises (a missing folder, an
+    answer that is not HTTP) or never ends (an answer fed byte by byte, a child that holds a stopped command's pipe on
+    Windows) costs its own row its verdict, never the others theirs. Its thread is left to end by itself."""
+    got = []
+
+    def run() -> None:
+        try:
+            got.append(f(s))
+        except Exception as exc:  # noqa: BLE001 - whatever it is, the stack was not read: said, never a running one
+            got.append(lost(f"could not be read ({type(exc).__name__}: {exc})"))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(READ_LIMIT)
+    return got[0] if got else lost(f"no answer in {READ_LIMIT:g} s")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def row(s: Stack, off: str = "") -> dict:
+    """One stack's row: :func:`state`'s verdict, its reason in words, and when its check began (an age counted from
+    it is never too young). ``why`` is one printable line, through the secret scan: it may quote a command's output."""
+    from . import ready, secretscan
+    at = _now()
+    st, why, more = _verdict(s, off, _kept)
+    if more:
+        why = f"{why}; its check did not pass: {more}" if st == "OFF" else f"not compared with its compose file: {more}"
+    return {"id": s.name, "project": s.project, "state": st, "why": secretscan.clean_text(ready.plain(why))[0],
+            "at": at}
+
+
+SCOPES = ("all", "watched", "project", "named")   # what a document covers
+
+
+def reading(reg: dict[str, Stack], names: list[str], scope: str, root: Path | None = None,
+            project: str | None = None) -> dict:
+    """The document ``brain health --json`` prints: a row per stack read, what was asked (``scope``, one of
+    :data:`SCOPES`) and the projects whose stacks are not read here, so that a stack without a row is never guessed.
+    ``names``: the stacks of a ``named`` or ``project`` scope."""
+    from . import machine
+    chosen = [] if scope == "project" and not names else _chosen(reg, names, scope == "all")
+    off = profile_off(reg, root) if chosen else {}
+    return {"v": HEALTH_V, "machine": machine.name(), "scope": scope,
+            "stacks": [row(s, off.get(s.name, "")) for s in chosen],
+            "left_out": [{"project": p, "why": "its root is not on this machine: its stacks are not read"}
+                         for p in uncloned(root) if project in (None, p)]}
+
+
+def health_json(reg: dict[str, Stack], names: list[str], scope: str, root: Path | None = None,
+                project: str | None = None, out=None) -> int:
+    """Print :func:`reading`; the exit code is the text's for the same stacks."""
+    doc = reading(reg, names, scope, root, project)
+    print(json.dumps(doc, ensure_ascii=False, indent=1), file=out or sys.stdout, flush=True)
+    return max((_rc(r["state"]) for r in doc["stacks"]), default=0)
 
 
 def expand(reg: dict[str, Stack], names: list[str]) -> list[str]:
@@ -557,21 +653,24 @@ def of_project(reg: dict[str, Stack], project: str, names: list[str]) -> list[st
 
 
 def main(cmd: str, names: list[str], every: bool = False, root: Path | None = None, force: bool = False,
-         project: str | None = None) -> int:
+         project: str | None = None, as_json: bool = False) -> int:
     """``brain up / down / health``; ``project`` (``--project``) narrows them to its stacks, every one of them when
-    none is named (their dependencies still start first)."""
+    none is named (their dependencies still start first); ``as_json``: health as one document (:func:`reading`)."""
     try:
         reg = load(root)
+        scope = "named" if names else "project" if project else "all" if every else "watched"
         names = expand(reg, names)
         if project:
             names = of_project(reg, project, names)
-            if not names:
+            if not names and not as_json:
                 print(f"no stack declared by {project}")
                 return 0
         if cmd == "up":
             return up(reg, names, force=force)
         if cmd == "down":
             return down(reg, names)
+        if as_json:
+            return health_json(reg, names, scope, root, project)
         return health(reg, names, every, root=root)
     except StackError as exc:
         print(f"brain {cmd}: {exc}", file=sys.stderr)

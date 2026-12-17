@@ -740,6 +740,56 @@ run writes exactly those keys. An additive key keeps `v` 1; a rename, a removal,
 meaning is `v` 2. A reader ignores a key it does not know and skips a row of `projects` whose `kind` it does not know
 (a container that adds up the rows below it may come); a count that is not known is null, never 0.
 
+**Out: the stacks' health.** `brain health --json` prints what `brain health` says of the stacks, as one document for a
+program that shows what runs (a map of a machine's software; `brain.stacks.reading`, wi-brain-health-json), published
+as `schemas/stack-health.schema.json` (registered in `SCHEMAS`, `stack-health`; the contract `stack-health`, an
+`output`). It starts nothing, and it is the only thing on stdout:
+
+```json
+{
+ "v": 1,
+ "machine": "workshop",
+ "scope": "all",
+ "stacks": [
+  {"id": "kettle", "project": "lab", "state": "OK", "why": "", "at": "2026-12-17T09:00:00Z"},
+  {"id": "oven", "project": "lab", "state": "DOWN", "why": "http://127.0.0.1:4173/: timed out", "at": "2026-12-17T09:00:00Z"},
+  {"id": "scale", "project": "garden", "state": "STALE", "why": "scale differs from the compose file; brain up scale applies it", "at": "2026-12-17T09:00:03Z"},
+  {"id": "grafana", "project": "garden", "state": "OFF", "why": "outside this machine's profile, default; brain profile set --with grafana adds it; its check did not pass: docker not found", "at": "2026-12-17T09:00:04Z"}
+ ],
+ "left_out": [{"project": "far", "why": "its root is not on this machine: its stacks are not read"}]
+}
+```
+
+`stacks` has one row per stack read: its `id` and its `project` in the registry, its `state`, `why` in words and `at`,
+the UTC time its check began (the age of the reading is counted from it). The states are the text's:
+
+| `state` | It means | `why` |
+|---|---|---|
+| `OK` | its declared check passed: it answered | `''`, or why its containers could not be compared with its compose file (it runs; whether it is up to date is not known) |
+| `STALE` | it answered, and its containers differ from its compose file | which ones, and the command that applies the file |
+| `DOWN` | in this machine's profile, and its check did not pass | which way: refused, no answer in time, an error, an answer that is not HTTP, a check that could not run, a bundle not applied. It did not answer; that its process is stopped is not proven |
+| `OFF` | its check did not pass, and it is outside this machine's profile (not a failure) | the profile, then why its check did not pass |
+
+- **What is not known never reads as running.** A check that raises is `DOWN` with its reason, and so is one still
+  waiting after a minute (`brain.stacks.READ_LIMIT`); the other stacks keep their rows. The text has no such net: there,
+  an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
+  a missing or cut document, a higher `v` and a row too old for it as not read, never as running nor as stopped.
+- **What it covers.** `scope` says what was asked: `all` (`--all`), `watched` (no name), `project` (`--project P`),
+  `named`. `left_out` names the projects whose stacks are declared in a root this `machine` does not hold: none of
+  their stacks has a row. The code index and the machine's own checks (`vault`, `spool`, `session-archive`, `ipc`,
+  `branches`, the graph adapters) are not stacks: they are not run, `--all` included, and one named with `--json` is
+  refused (exit 2).
+- **Its exit codes** are the text's for the same stacks: 0 when every one is `OK` or `OFF`, 1 when one is `DOWN` or
+  `STALE` (the document is there), 2 when there is no document (the registry cannot be read, an unknown stack): stdout
+  is then empty and stderr says why.
+- **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
+  line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
+
+An additive key keeps `v` 1; a rename, a removal, a retype, a new state or scope, or a new meaning is `v` 2. Its
+fixtures, `tests/fixtures/formats/stack-health/v1/`, are the engine's document (`older`) and a newer one with keys of
+its own (`newer`); `tests/test_stack_health_json.py` checks the real output of `brain health --json` against the schema
+and against the text. A brain holds no file of it (the upgrade test's `NOT_STORED`).
+
 **Out: the workspace document.** `brain workspace explain --json` prints what a session of a project gets
 (`brain.workspace.resolve`, wi-brain-workspace-explain; [typologies.md](typologies.md#the-workspace)), and
 `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` holds the same document for the SessionStart hook and, later,
