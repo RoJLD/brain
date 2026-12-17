@@ -235,7 +235,7 @@ brain merge-ready 152                      # from a checkout of the PR's repo: w
 brain merge-ready 152 --repo-dir ../brain --json    # the checks as JSON, and the stamp's path when ready
 brain merge-ready 152 --no-wait            # a CI check still running blocks at once (default: awaited)
 brain merge-ready 152 --test               # behind main: the tests of its merge onto main run too
-gh pr merge 152 --merge --match-head-commit <head sha>    # only the head it said READY for
+gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # only the head it said READY for
 ```
 
 ### PRs merged together: `brain merge-ready PR --with PR...`
@@ -323,7 +323,7 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
   PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
   they hold no code.
 - Not covered: GitHub's own button, a program that is not `gh` (`curl`, another app's tool), a `gh` alias, a graphql
-  query read from a file or a variable, PowerShell's `"$( ... )"` inside a string, and two calls made at the same
+  query read from a file or a variable, a `gh "$@"` whose words the call does not hold, PowerShell's `"$( ... )"` inside a string, and two calls made at the same
   moment (each is judged before the other's merge lands).
 
 Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.

@@ -6,6 +6,7 @@ and how brain merge-ready proves the merged tree. Two repos in the config, one a
 
 import json
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +15,7 @@ import test_nightqueue as night
 import test_ship as ships
 from brain import cli, config, guards, mergedoor, mergeready, mergetogether, nightgate, public, review, ship
 from conftest import git_init, run_git
-from test_guard_error_fail_closed import _bash_functions, _guard_sh
+from test_guard_error_fail_closed import _bash_functions, _decide, _guard_sh
 
 H, OTHER, BASE, MOVED, TREE = "a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40
 GREEN = [{"__typename": "CheckRun", "name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"}]
@@ -234,7 +235,12 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
                         (f"OUT=$(gh pr merge 7 -R acme/engine {PIN})", False),
                         (f"OUT=`gh pr merge 7 -R acme/engine {PIN}`", False),
                         (f"$out = gh pr merge 7 -R acme/engine {PIN} 2>&1; $out", True),
-                        (f"if ($ok) {{ gh pr merge 7 -R acme/engine {PIN} }}", True)):
+                        (f"if ($ok) {{ gh pr merge 7 -R acme/engine {PIN} }}", True),
+                        (f"gh pr merge 7 -R acme/engine {PIN} 2>$null", True),
+                        (f"gh pr merge 7 -R acme/engine {PIN} *> $null; $?", True),
+                        (f"gh pr merge 7 -R acme/engine {PIN} *>&1 | Out-String", True),
+                        (f"/usr/bin/gh pr merge 7 -R acme/engine {PIN} >/dev/null 2>&1", False),
+                        (f"git commit -m $'the guard\\'s door' && gh pr merge 7 -R acme/engine {PIN}", False)):
         assert _judge(command, powershell=ps) is None, command
         assert "does not pin" in (_judge(command.replace(PIN, ""), powershell=ps) or ""), command
 
@@ -248,6 +254,10 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
     "gh api repos/acme/engine/pulls/7/merge", "git merge origin/main", "echo gh pr merge 7 -R acme/engine",
     "grep -rn 'gh pr merge' docs", "grep -rn gh pr merge docs", "git commit -m 'gh pr merge $n is refused'",
     "git commit -m \"gh pr merge 7 is refused\"", "cat <<'EOF' > body.md\nthen gh pr merge $n\nEOF\ngh pr create -F body.md",
+    "git commit -F - <<'EOF'\nit's refused: gh pr merge $n\nEOF", "gh $sub; git merge x", 'gh pr "$what" 7',
+    "git commit -m \"$(cat <<'EOF'\nA bare \"gh pr merge 7\" is\nrefused: gh pr merge $n\nEOF\n)\"",
+    "gh pr create -t x --body \"$(cat <<'EOF'\nit's \"gh pr merge 7\"\n\n  gh pr merge $n\nEOF\n)\"",
+    'gh api --method GET "repos/$R/pulls/7/merge"', 'gh api -X DELETE "repos/$R/git/refs/heads/feat/merge"',
     "ls   # gh pr merge $n", "gh pr view $n; git merge x", "gh pr checks $n | grep merge",
     "gh api -X PUT repos/acme/engine/issues/7/lock", 'gh api -X PUT "repos/acme/engine/contents/$f"',
     "gh api repos/acme/engine/pulls/${N}/files --paginate > x; brain merge-ready 7; cat packages/merge.py",
@@ -265,14 +275,15 @@ NOT_PLAIN = [
     "echo https://github.com/acme/engine/pull/7 | xargs gh pr merge -R acme/lab", "\"gh\" pr merge 7 -R acme/lab",
     "gh 'pr' merge 7 -R acme/lab", "echo \"$(gh pr merge 7 -R acme/lab)\"",
     "gh api -X PUT repos/{owner}/{repo}/pulls/7/merge", "gh api -X PUT repos/acme/lab/pulls/$n/merge",
-    "gh api repos/acme/lab/pulls/${n}/merge -X PUT", 'gh api -X PUT "$URL"', "gh api -X ${M} repos/acme/lab/pulls/7/merge",
+    "gh api repos/acme/lab/pulls/${n}/merge --method PUT", "args=(pr merge 7 -R acme/engine); gh \"${args[@]}\"",
+    "a='pr merge 7 -R acme/engine'; gh $a", 'gh api -X PUT "$URL"', "gh api -X ${M} repos/acme/lab/pulls/7/merge",
     "gh api -X PUT /repos/acme/lab/pulls/`cat n`/merge", "gh pr merge 7 -R acme/lab `cat flags`",
 ]
 NOT_PLAIN_PS = [
     "$r = gh pr merge $n -R acme/lab", "7, 8 | % { gh pr merge $_ -R acme/lab }", "gh pr merge 7 -R $repo",
     "gh pr merge 7 --match-head-commit (gh pr view 7 --json headRefOid -q .headRefOid) -R acme/engine --merge",
     "gh pr merge 7 `\n  --match-head-commit (git rev-parse HEAD).Trim() `\n  -R acme/engine",
-    "gh pr merge @a -R acme/lab", "gh api -X PUT repos/acme/engine/pulls/$($pr.number)/merge",
+    "gh pr merge @a -R acme/lab", "$a = 'pr', 'merge', '7', '-R', 'acme/engine'; gh @a", "$a = @(\n  'pr'\n  'merge'\n); gh @a", "gh api -X PUT repos/acme/engine/pulls/$($pr.number)/merge",
     "gh api -X PUT (\"repos/acme/engine/pulls/{0}/merge\" -f $n)", "& 'C:/gh/gh.exe' pr merge 7 -R acme/lab",
     "pwsh -Command \"gh pr merge 7 -R acme/lab\"",
 ]
@@ -348,6 +359,23 @@ def test_the_hook_refuses_and_the_owners_override_lifts_it(github, monkeypatch, 
     assert [(g, c) for g, c, *_ in guards.refusals(p)] == [("merges", "ready")]
     p["tool_name"] = "PowerShell"
     assert [(g, c) for g, c, *_ in guards.refusals(p)] == [("merges", "ready")]
+    assert "merges:ready" in _decide(p)["permissionDecisionReason"]
+    for allow in ("merges", "merges:ready"):
+        monkeypatch.setenv(guards.ALLOW_ENV, allow)
+        assert _decide(p) is None, allow
+
+
+@pytest.mark.parametrize("text", [
+    "github " + "/" * 60_000, "gh " * 30_000 + "merge", "gh pr merge 7 " * 5_000, "gh pr merge 7; " * 5_000,
+    "merge gh '" + "\\" * 60_000, 'merge gh "' + "$(" * 20_000, "merge gh " + "#x " * 30_000, "merge gh <<A\n" + "x\n" * 30_000,
+    "merge gh " + "`" * 60_000, "merge gh @'\n" * 5_000, "merge gh " + "'\"" * 30_000, "", "merge gh",
+], ids=range(13))
+def test_the_text_is_read_fast_and_never_raises(text):
+    for powershell in (False, True):
+        start = time.perf_counter()
+        assert len(mergedoor._masked(text, powershell)) == len(text)
+        mergedoor._statements(text, powershell)
+        assert time.perf_counter() - start < 5, text[:20]   # 0.4 s at most on a quiet machine
 
 
 # --- every path decides alike when the guard cannot judge ---
