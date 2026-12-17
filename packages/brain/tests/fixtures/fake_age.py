@@ -1,6 +1,8 @@
 """A stand-in for age and age-keygen in the tests where age is not installed: the same command line (-e -r ... [-o],
--d -i FILE|- [-o], the input from a file or standard input, keygen [-pq] and keygen -y), no cryptography at all;
-like age 1.3 it refuses to mix post-quantum (age1pq1...) and classic recipients in one file. It checks the vault's
+-d -i FILE|- [-o], the input from a file or standard input, --version, keygen [-pq|-pq=false] and keygen -y), no
+cryptography at all. It is age 1.3.2 unless $FAKE_AGE_VERSION names another: like age 1.3 it refuses to mix
+post-quantum (age1pq1...) and classic recipients in one file; from 1.4 a plain keygen makes a post-quantum key; before
+1.3 it knows neither -pq nor a post-quantum key. It checks the vault's
 wiring: every recipient passed, the identity read from standard input, a key that is not a recipient refused. Real
 sealing is tested with gpg (and with age when it is installed)."""
 
@@ -17,6 +19,10 @@ PQ_IDENT = "AGE-SECRET-KEY-PQ-"   # age-keygen -pq's identities (ML-KEM-768 hybr
 PQ_PREFIXES = ("age1pq1", "age1tagpq1")
 
 
+def version() -> tuple[int, ...]:
+    return tuple(int(x) for x in os.environ.get("FAKE_AGE_VERSION", "1.3.2").split("."))
+
+
 def public(ident: str) -> str:
     head = "age1pq1fake" if ident.strip().startswith(PQ_IDENT) else "age1fake"
     return head + hashlib.sha256(ident.strip().encode()).hexdigest()[:40]
@@ -28,9 +34,18 @@ def identity_from(text: str) -> str:
 
 def keygen(args: list[str]) -> int:
     if "-y" in args:
-        print(public(identity_from(sys.stdin.read())))
+        ident = identity_from(sys.stdin.read())
+        if "FAKE" not in ident:   # a letter off: the real one's checksum
+            print("age-keygen: error: failed to parse input: malformed secret key: invalid checksum", file=sys.stderr)
+            return 1
+        print(public(ident))
         return 0
-    ident = ("AGE-SECRET-KEY-PQ-1FAKE" if "-pq" in args else "AGE-SECRET-KEY-1FAKE") + os.urandom(16).hex().upper()
+    asked = [a for a in args if a.startswith("-pq")]
+    if asked and version() < (1, 3):
+        print("flag provided but not defined: -pq", file=sys.stderr)
+        return 2
+    pq = asked[-1] != "-pq=false" if asked else version() >= (1, 4)
+    ident = ("AGE-SECRET-KEY-PQ-1FAKE" if pq else "AGE-SECRET-KEY-1FAKE") + os.urandom(16).hex().upper()
     print(f"# created: {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
     print(f"# public key: {public(ident)}")
     print(ident)
@@ -48,6 +63,9 @@ def mixed(recipients: list[str]) -> bool:
 
 
 def main(args: list[str]) -> int:
+    if args == ["--version"]:
+        print("v" + ".".join(map(str, version())))
+        return 0
     if args and args[0] == "keygen":
         return keygen(args[1:])
     opts, rest, i = {"-r": []}, [], 0
@@ -68,6 +86,9 @@ def main(args: list[str]) -> int:
     data = open(rest[0], "rb").read() if rest else sys.stdin.buffer.read()   # no input file: standard input
     if opts.get("mode") == "-e":
         if mixed(opts["-r"]):
+            return 1
+        if version() < (1, 3) and any(r.startswith(PQ_PREFIXES) for r in opts["-r"]):
+            print("age: error: malformed recipient: unknown recipient type", file=sys.stderr)
             return 1
         out = MAGIC + "\n".join(opts["-r"]).encode() + b"\n--\n" + base64.b64encode(data)
     else:

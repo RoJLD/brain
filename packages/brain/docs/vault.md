@@ -212,7 +212,9 @@ in clear is a false sense of safety.
    ```
    age-keygen
    ```
-   It prints a date, `# public key: age1...` and `AGE-SECRET-KEY-1...`. Copy the `AGE-SECRET-KEY-1...` line on paper,
+   `brain vault status` prints the command for your vault: `age-keygen -pq` when the device key is post-quantum,
+   `age-keygen -pq=false` when it is classic and your age (1.4 or later) makes the other class by default.
+   It prints a date, `# public key: age1...` and `AGE-SECRET-KEY-...`. Copy the `AGE-SECRET-KEY-...` line on paper,
    twice, kept in two places; note the `age1...` public key; then clear the screen and close the terminal. Never paste
    that line anywhere else, and never into an agent's chat.
 4. **Declare both** (public keys only), then commit `config.json` to your private repo:
@@ -220,7 +222,8 @@ in clear is a false sense of safety.
    brain vault recipient add <machine> --kind device --age age1... --host <machine> --write
    brain vault recipient add recovery --kind recovery --age age1... --write
    ```
-   Without `--write` it prints the entry it would add. A gpg key is declared with `--gpg FILE` (an armored public key,
+   Without `--write` it prints the entry it would add. The keys of a vault are all classic or all post-quantum: one of
+   the other class is refused ([below](#every-key-to-post-quantum-one-sitting)). A gpg key is declared with `--gpg FILE` (an armored public key,
    copied into `vault/keys/`). Declare the two together: with one recipient, `brain health vault` fails.
 5. **The first canary**, then the health:
    ```
@@ -304,6 +307,9 @@ its digest in `state.json`, then opens the one this machine's device key can ope
 | `vault FAIL (...): 1 recipient(s): a sealed store needs 2 at least` | declare the recovery key | 1 |
 | `vault warning: no device key on this machine` | step 2 not done here | 0 |
 | `vault warning: recovery: never drilled` | the yearly drill is due | 0 |
+| `vault FAIL (...): ...: age refuses to mix post-quantum and classic keys` | a key of the other class was declared: change the one it names, or move them all ([below](#every-key-to-post-quantum-one-sitting)) | 1 |
+| `vault warning: age 1.4 makes post-quantum keys by default ...` | a classic vault: plan the move before the next new key | 0 |
+| `vault warning: age 1.2 knows no post-quantum key ...` | a post-quantum vault: install age 1.3 or later here | 0 |
 
 `brain vault status` shows the adapters, the keystore, this machine's device, every recipient with its fingerprint and
 its last proof, the last seal of each store, and **next (yours)**: the steps above still to do, with their commands.
@@ -496,7 +502,8 @@ That this machine's key opens what is sealed to it is the daily canary's proof (
 2. Declare it in a PR: `brain vault recipient add <machine> --kind device --age age1... --host <machine> --write`;
    merge, pull on each machine.
 3. On a machine already enrolled, in your own terminal: `brain secrets reseal --apply` (it opens each shared secret and
-   seals it to the new set), then a PR with the re-sealed `secrets/` files.
+   seals it to the new set), then a PR with the re-sealed `secrets/` files. As for the sealed files, a secret keeps its
+   recovery key until the new one was drilled on this machine.
 4. On the new machine: `git pull`, `brain vault canary`, `brain secrets status`: every shared secret says `here`. Its
    machine secrets come from its own installers (the hub's bus: `bus\install.ps1 -Apply` draws its passwords).
 
@@ -517,7 +524,8 @@ brain: where each keeps its private half is its own business, and `brain vault s
 brain vault drill recovery
 ```
 
-Type or paste the secret `AGE-SECRET-KEY-1...` line from paper at the prompt (not the public `age1...` key), then
+Type or paste the secret `AGE-SECRET-KEY-...` line from the current paper (`AGE-SECRET-KEY-PQ-1...` once the keys are
+post-quantum, not the sheets marked old) at the prompt (not the public `age1...` key), then
 Enter. Nothing shows as you paste: the key is hidden, like a password, so it stays out of the screen and the
 terminal's scrollback.
 The recovery canary must open and match its digest; `state.json` records the date and the health warning goes away.
@@ -531,6 +539,9 @@ this machine keeps (`$BRAIN_HOME/vault/sealed/`) are sealed again to the new set
 brain vault reseal            # the plan: each file whose recipients are not its store's current ones
 brain vault reseal --apply    # open each with this machine's device key, seal it again, replace the old copy
 ```
+
+An old copy is replaced only once the new one has opened with this machine's key (when it is one of its recipients) to
+the same content.
 
 `--apply` decrypts each file: it is the owner's, in their own terminal, never an agent session's (T05).
 
@@ -551,10 +562,80 @@ recovery key of its store has been drilled.
    its line: `brain vault recipient add <name> --kind device --age age1... --host <name> --replace --write`.
 2. Declare it in a PR: `--replace` gives the name its new key (its kind, classes and why stay). Pull it on this
    machine. The name stays through a rotation: a new name would leave the old one declared, a key nobody holds.
-3. `brain vault reseal --apply` (the previous key opens, the new set seals), then `brain vault canary`.
+3. `brain vault reseal --apply` and `brain secrets reseal --apply` (the previous key opens, the new set seals), then
+   `brain vault canary`.
 4. `brain vault device forget-previous`: it deletes the previous key. It refuses while config.json still declares the
-   old key (under any name) or a sealed file waits on a re-seal. A rotation that fails midway puts the keystore back
-   as it was.
+   old key (under any name), or a sealed file or an app's secret waits on a re-seal (`brain secrets reseal --apply`). A
+   rotation that fails midway puts the keystore back as it was; one killed midway is put back by the next `--rotate`.
+
+## Every key to post-quantum: one sitting
+
+age has two classes of keys. **Classic** ones (`age1...`, 62 characters) are what age made before 1.4. **Post-quantum**
+ones (`age1pq1...`, about 1960 characters; the secret line starts with `AGE-SECRET-KEY-PQ-1`) come with age 1.3
+(`age-keygen -pq`) and are what a plain `age-keygen` makes since age 1.4: a file sealed today to a classic key could be
+opened one day by a quantum computer. age refuses the two classes in one file, so one new key beside the old ones would
+stop every seal. The brain therefore keeps a vault in one class:
+
+- `brain vault seal`, `brain secrets seal`, the spool and both re-seals refuse a mix before anything is written, and
+  name the key to change: the one whose class is not the recovery key's. `recipient add` refuses the key that would
+  make a mix, `brain check --all` a `config.json` that holds one;
+- `brain vault device init` (and `--rotate`) makes a key of the vault's class, whatever this machine's age does by
+  default;
+- `brain health vault` and `brain vault status` warn before it breaks: age 1.4 or later on a machine of a classic
+  vault, or an age before 1.3 in a post-quantum one.
+
+Every key moves together, the paper one included, and nothing is sealed twice. The plan is safe anywhere, it reads only:
+
+```
+brain vault reseal --pq
+```
+
+**Before you start** (allow half an hour):
+
+- age 1.3 or later on every machine of the vault (`age --version`), and the same release of the brain on each;
+- two sheets of paper and a pen;
+- a working copy of your brain's repo on a branch of its own (`git worktree add ../brain-pq -b vault-pq`), where the new
+  public keys will be written: open your terminal there. It must be your own terminal (on Windows, PowerShell rather
+  than Git Bash, which cannot hide what you type), never an agent's session.
+
+**The sitting**, with one machine:
+
+1. Run `brain vault reseal --pq --apply`. It puts this machine's new key in the keystore (the old one stays beside it),
+   then stops at a hidden prompt and waits for your paper key.
+2. Open a **second** terminal, offline if you can, and run `age-keygen -pq`. Write the line that starts with
+   `AGE-SECRET-KEY-PQ-1` on both sheets, with the date. Ignore the long public key: the brain computes it. Read your
+   paper against the screen once, then clear the screen and close that terminal.
+3. Back in the first terminal, type the line **from the paper** and press Enter. Nothing shows as you type. This is
+   the test of your paper: one wrong letter is refused, nothing has changed, and you run the same command again.
+4. The rest is automatic: a trial seal opened with the new keys, then `config.json` with all of them at once, the
+   canary, the recovery key's drill, then each sealed file and each app secret sealed again. An old copy is replaced
+   only once the new one has opened. The last line says that everything is sealed to the new keys.
+5. Have the branch merged by a pull request (`config.json`, and `secrets/` when you have shared secrets: public keys
+   and sealed files only), then `git pull` in your usual folder.
+6. In your usual folder, in your own terminal: `brain vault canary`, `brain health vault` (it must say OK), then
+   `brain vault device forget-previous`, which deletes this machine's old key. It refuses while anything still waits.
+7. Put the two new sheets in their two places. Write **old** on the old sheets and keep them: they still open what was
+   sealed before and lives elsewhere (a backup, a remote, the spool, git's history).
+
+**With several machines**, the new keys are gathered first, since they are declared together:
+
+1. On each machine but one, run `brain vault reseal --pq --apply`: it makes that machine's key, prints a line
+   `<machine>=age1pq1...` and stops there. That line is public: send it to yourself as you like. Note the short
+   fingerprint printed with it. Do the rest the same day: that machine goes on with its old key until then.
+2. On the last machine, run the sitting above with one `--key <machine>=age1pq1...` per other machine (a hardware key's
+   or a person's new public key is given the same way). Its step 4 prints each key's fingerprint: compare them with
+   your notes before the pull request. One that differs is not your machine's key: stop, and do not merge.
+3. Once the pull request is merged, on each other machine: `git pull`, then `brain vault reseal --pq --apply` again. It
+   asks for the new paper key (each machine records its own drill), seals again what that machine keeps, and finishes
+   with `brain vault device forget-previous`.
+
+**If it stops** (a power cut, a closed window, a typing error): run the same command again. It looks at what is done and
+goes on from there; the paper key is asked again when its step was not over. At every moment what is sealed still opens
+here: the old device key is never deleted by the move, and `config.json` never holds a mix.
+
+What it does not touch: the message keys (`brain msg key init`; a body is sealed by class, [messages.md](messages.md),
+« Post-quantum keys »), and the spool's files: the next `brain spool push` seals each store again, while an archive
+already waiting there keeps the keys it was sealed to.
 
 ## A lost or exposed key
 
@@ -564,7 +645,8 @@ recovery key of its store has been drilled.
   its key: the lost machine's disk encryption is what protects it.
 - **An exposed device key**: rotate it (above). On a machine that is gone, remove its recipient and delete its keystore
   entry (Windows: `cmdkey /delete:brain-vault/device`).
-- **The recovery key exposed or lost**: create a new one (step 3) and declare it (`recipient add recovery --kind
+- **The recovery key exposed or lost**: create a new one (step 3; `age-keygen -pq` when `brain vault status` says the
+  vault's keys are post-quantum, `age-keygen -pq=false` when they are classic and age is 1.4 or later) and declare it (`recipient add recovery --kind
   recovery --age age1... --replace --write`, a PR), then `brain vault canary` and drill it (`brain vault drill
   recovery`, with the new paper). Only then does `brain vault reseal --apply` move the copies off the old key: it
   refuses while the new one is not drilled, so a mistyped paper key never becomes the only way back.
@@ -598,4 +680,4 @@ as `/c/...` and needs a short path for its agent's sockets: the vault handles bo
 | `$BRAIN_HOME/vault/opens.jsonl` | one line per opening of an app secret: time, name, scope, for whom, agent or not; never a value |
 | `$BRAIN_HOME/vault/creds/` | the `systemd-creds` keystore's encrypted entries (Linux) |
 | the OS keystore, `brain-vault/device` | the device key itself: never on disk in clear, never printed |
-| the OS keystore, `brain-vault/device-previous` | during a rotation only: the replaced key, until `forget-previous` |
+| the OS keystore, `brain-vault/device-previous` | during a rotation or the move to post-quantum keys: the replaced key, until `forget-previous` |

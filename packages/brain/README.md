@@ -3471,6 +3471,7 @@ and indexed by session record (`brain session-archive run [--dry-run]`).
 ```
 brain classes [--check] [--suggest] [--matrix] [PATH...]
 brain vault status | seal STORE | canary [--due HH:MM] | recipient add NAME [--replace] | recipient remove NAME | reseal [--apply]
+brain vault reseal --pq [--key NAME=age1pq1...] [--apply]     # every key to post-quantum together, in one sitting
 brain vault device init [--rotate] | device forget-previous | open FILE | drill RECIPIENT
 brain health vault
 brain spool push [STORE...] [--dry-run] | status | verify
