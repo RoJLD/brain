@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/lifecycle-report.schema.json",
+  "title": "The lifecycle report (lifecycle.report/v1): one run of one lifecycle verb of one brick on one machine",
+  "description": "What a brick (the engine, an application of the hub, a plugin set) prints as its last and only document on stdout when one of its six lifecycle verbs is asked for JSON (brain.lifecycle; docs/lifecycle.md; wi-brain-lifecycle-report-format); the engine's first is brain release verify --json. Any program may write one. Every key this schema names is always there, null when there is nothing to say. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an additive key keeps v. A rename, a removal, a retype, a new verb, a new mode or a new meaning of a key bumps v, and a reader refuses a higher v by name. tests/fixtures/formats/lifecycle-report/v1/ holds an older and a newer document.",
+  "type": "object",
+  "required": ["v", "brick", "verb", "mode", "machine", "ring", "from", "to", "desired", "ok", "partial", "refused", "steps", "rolled_back", "started", "finished"],
+  "properties": {
+    "v": {"const": 1, "description": "The format's version (brain.lifecycle.V)."},
+    "brick": {"type": "string", "minLength": 1, "description": "The brick's id in the catalogue that declares its verbs; the engine's is brain."},
+    "verb": {"enum": ["status", "install", "update", "verify", "rollback", "uninstall"]},
+    "mode": {"enum": ["plan", "apply", null], "description": "plan: what an apply would do, nothing changed; apply: the change was run; null for status and verify, which change nothing."},
+    "machine": {"type": ["string", "null"], "description": "The machine's name ($BRAIN_MACHINE, else the host name; brain.machine.name); null when it could not be read."},
+    "ring": {"type": ["string", "null"], "description": "The machine's rollout ring; null when none is declared."},
+    "from": {"type": ["string", "null"], "description": "The version installed when the run started; null when none was. from, to and desired are spelled alike (0.12.0, never v0.12.0 beside it), so that a reader compares them as they are."},
+    "to": {"type": ["string", "null"], "description": "The version installed when the run ended (in a plan: the one an apply would install); from's for a verb that changes nothing; null when none is."},
+    "desired": {"type": ["string", "null"], "description": "The version this machine should run (the engine's: the pin); null when none is declared."},
+    "ok": {"type": "boolean", "description": "No step failed and nothing refused the run. Read partial beside it: ok does not say that every step ran."},
+    "partial": {"type": "boolean", "description": "true when the run is ok and left out a step it covers (a step whose ok is null: its why says the tool missing or the flag that skipped it); always false in a plan, in a failure and in a refusal."},
+    "refused": {"type": ["string", "null"], "description": "The gate that refused the run, in words (a minor without the owner, a checkout with uncommitted work, no configuration to judge against): nothing was changed; null otherwise."},
+    "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}, "description": "In the order they run."},
+    "rolled_back": {"type": "boolean", "description": "true when this run failed and put the version it started from back; never beside ok."},
+    "started": {"type": "string", "format": "date-time", "description": "UTC."},
+    "finished": {"type": "string", "format": "date-time", "description": "UTC."}
+  },
+  "allOf": [
+    {"if": {"properties": {"verb": {"enum": ["status", "verify"]}}}, "then": {"properties": {"mode": {"const": null}}}},
+    {"if": {"properties": {"verb": {"enum": ["install", "update", "rollback", "uninstall"]}}}, "then": {"properties": {"mode": {"enum": ["plan", "apply"]}}}},
+    {"if": {"properties": {"ok": {"const": true}}}, "then": {"properties": {"refused": {"const": null}, "rolled_back": {"const": false}}}},
+    {"if": {"properties": {"ok": {"const": false}}}, "then": {"properties": {"partial": {"const": false}}}},
+    {"if": {"properties": {"mode": {"const": "plan"}}}, "then": {"properties": {"partial": {"const": false}}}}
+  ],
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": ["name", "ok", "rc", "why", "log"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "description": "Stable from one run to the next (version, probes, tests)."},
+        "ok": {"type": ["boolean", "null"], "description": "true: it passed, or had nothing to do; false: it failed; null: it did not run (skipped, after a failed step, or only planned) and why says why. Never read null as passed."},
+        "rc": {"type": ["integer", "null"], "description": "Its process's exit code; null when there was none (not run, stopped at its deadline, no process)."},
+        "why": {"type": "string", "description": "The reason in words: required when ok is null; '' when there is nothing to say."},
+        "log": {"type": ["string", "null"], "description": "Its output's file on that machine; null when there is none."}
+      },
+      "allOf": [
+        {"if": {"properties": {"ok": {"const": null}}}, "then": {"properties": {"why": {"minLength": 1}}}}
+      ]
+    }
+  }
+}

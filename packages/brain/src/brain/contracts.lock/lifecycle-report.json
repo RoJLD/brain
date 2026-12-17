@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/lifecycle-report.schema.json",
+ "v": 1,
+ "where": "a brick's lifecycle report (lifecycle.report/v<N>): the one document a verb prints when asked for JSON; the engine's: brain release verify --json"
+}

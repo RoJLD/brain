@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "brick": "brain",
+  "verb": "verify",
+  "mode": null,
+  "machine": "workshop",
+  "ring": null,
+  "from": "0.13.0",
+  "to": "0.13.0",
+  "desired": "0.13.0",
+  "ok": true,
+  "partial": true,
+  "refused": null,
+  "steps": [
+    {
+      "name": "version",
+      "ok": true,
+      "rc": 0,
+      "why": "",
+      "log": "/srv/brain/release/version.log"
+    },
+    {
+      "name": "probes",
+      "ok": true,
+      "rc": 0,
+      "why": "",
+      "log": "/srv/brain/release/probes.log"
+    },
+    {
+      "name": "classes",
+      "ok": true,
+      "rc": 0,
+      "why": "",
+      "log": "/srv/brain/release/classes.log"
+    },
+    {
+      "name": "tests",
+      "ok": null,
+      "rc": null,
+      "why": "pytest is not installed in this interpreter (pip install pytest, or --no-tests)",
+      "log": null
+    }
+  ],
+  "rolled_back": false,
+  "started": "2026-12-16T09:00:00Z",
+  "finished": "2026-12-16T09:00:07Z"
+}

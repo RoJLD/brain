@@ -50,14 +50,15 @@ class Result:
 
 def bounded(argv: list[str], *, timeout: float = TIMEOUT_S, **kw) -> subprocess.CompletedProcess:
     """subprocess.run's contract, its whole process tree stopped at the deadline (git's https or ssh helper holds the
-    pipes after git itself is killed, on Windows): TimeoutExpired then."""
+    pipes after git itself is killed, on Windows): TimeoutExpired then. An interruption (Ctrl+C, which its own process
+    group does not receive) stops the tree too."""
     from .formats import _kill_tree
     kw.pop("capture_output", None)
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group, **kw)
     try:
         out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
         _kill_tree(proc)
         try:
             proc.communicate(timeout=5)

@@ -416,6 +416,8 @@ def _registry() -> tuple[Contract, ...]:
                  "realisations (its v)", _entries_v, _entries_surface),
         Contract("next-all", "output", "brain next --all --json and --scope REF --json: every project's row and the "
                  "open items in one order (next-all/v<N>)", _const_v("backlog", "FORMAT"), _next_all_surface),
+        _schema_contract("lifecycle-report", "format", "a brick's lifecycle report (lifecycle.report/v<N>): the one "
+                         "document a verb prints when asked for JSON; the engine's: brain release verify --json"),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above

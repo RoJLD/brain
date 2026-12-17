@@ -65,6 +65,13 @@
                    its history and stamped again, since the push guard refuses a stamp another engine made; a HEAD
                    already stamped is left, a checkout with uncommitted work skipped and named, a finding said (never
                    an install failure). A brain command older than the flag only says so
+      proof        last, with a personal brain and -Apply: brain release verify by the engine just installed, so that
+                   the machine's proof (<BRAIN_HOME>\release\verified.json) is never an older install's: the engine
+                   against the pin, the probes, the store classes, then the brain's own tests (minutes; -NoTests leaves
+                   them out, and without pytest in the venv they are skipped: the proof is then said partial). A check
+                   that fails is said and recorded, never an install failure: brain release status shows it. Left to
+                   brain release apply when that command runs this installer (its next steps verify). A brain command
+                   older than brain release verify only says so
     With a personal brain whose config.json has adapters.claude and rules:
       marketplace  adapters.claude.marketplace, cloned by Claude Code from GitHub adapters.claude.source (branch -Ref
                    when given), with background auto-update on (extraKnownMarketplaces.<marketplace>.autoUpdate in
@@ -111,6 +118,7 @@
     .\install.ps1                                 # the plan: the command alone, or the personal brain's whole setup
     .\install.ps1 -Apply                          # the command (and, with a personal brain, the rest)
     .\install.ps1 -Apply -Personal D:\me\brain    # set up this personal brain on this machine
+    .\install.ps1 -Apply -NoTests                 # the same, the proof at the end without the brain's own tests
     .\install.ps1 -Apply -Ref my-branch           # the marketplace from a branch, to try a PR; -Apply alone goes back
     .\install.ps1 -ExportMemory                   # copy the local memory notes into memory\ (then review, commit, push)
     .\install.ps1 -Apply -Python C:\Python312\python.exe   # the brain command's venv from that interpreter
@@ -126,6 +134,7 @@ param(
     [string]$Ref,
     [string]$Claude,
     [switch]$SkipCommand,
+    [switch]$NoTests,
     [string]$Python,
     [string]$Engine,
     [ValidateSet('tui')]
@@ -1130,6 +1139,47 @@ function Update-Stamps {
 }
 # --- end of the stamps step ---
 
+# --- the proof step (tests/test_release_status.py runs it alone) ---
+function Update-Proof {
+    # brain release verify by the engine just installed (wi-brain-release-verify-freshness): the machine's proof, always
+    # this install's. Its lines as they come; a failed check is said and recorded, never a failure of the install; a
+    # command older than the subcommand (argparse's exit 2) only says so.
+    if (-not (Test-Path $venv_python)) {
+        'proof    the after-install checks (brain release verify), once the command is installed (-Apply)'
+        return
+    }
+    if ($env:BRAIN_RELEASE_APPLY) {
+        'proof    left to brain release apply, which runs brain release verify after this installer'
+        return
+    }
+    $what = if ($NoTests) { 'brain release verify --no-tests' } else { 'brain release verify' }
+    if (-not $Apply) {
+        "proof    $what with -Apply: the engine against the pin, the probes, the store classes$(if (-not $NoTests) { ', the brain''s own tests (-NoTests leaves them out)' })"
+        return
+    }
+    "proof    $what$(if (-not $NoTests) { ' (the brain''s own tests take minutes; -NoTests leaves them out)' })"
+    $verify_args = @('-I', '-u', '-m', 'brain', 'release', 'verify', '--planning', $repo)
+    if ($NoTests) { $verify_args += '--no-tests' }
+    $ErrorActionPreference = 'Continue'
+    $console = [Console]::OutputEncoding
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false   # the brain command writes UTF-8 to a pipe
+    $old = $false
+    & $venv_python @verify_args 2>&1 | ForEach-Object {
+        $line = if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
+        if ($line -match "invalid choice: '(release|verify)'") { $old = $true }
+        $line
+    }
+    $code = $LASTEXITCODE
+    [Console]::OutputEncoding = $console
+    $global:LASTEXITCODE = 0   # the proof's verdict is not the install's: a caller that ends on it exits 0
+    $ErrorActionPreference = 'Stop'
+    if ($old) { 'proof    the installed brain command has no release verify yet (an older engine)'; return }
+    if ($code -ne 0) {
+        "proof    not passed (exit $code): the install stays; the lines above name what failed, its log is under <BRAIN_HOME>\release; then brain release verify again"
+    }
+}
+# --- end of the proof step ---
+
 $allow_file = Join-Path $engine_root 'src\brain\adapters\claude\allow-rules.txt'
 if ($repo) { Set-MergeDriver }
 if ($repo) { Set-Schedules }
@@ -1137,5 +1187,6 @@ if ($repo) { Show-Clones }
 if ($repo -and -not $SkipCommand) { Update-Stamps }
 if ($claude_steps) { Update-Permissions }
 if ($claude_steps) { Set-ClaudeTelemetry }
+if ($repo -and -not $SkipCommand) { Update-Proof }
 if (-not $repo -and -not $Apply) { 'next     brain init <folder> --owner <you> --apply (after -Apply installs the command), then .\install.ps1 -Personal <folder>' }
 if (-not $Apply) { '(plan only: run with -Apply to install)' }
