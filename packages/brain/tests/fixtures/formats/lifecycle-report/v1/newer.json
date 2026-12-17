@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "brick": "garden",
+  "verb": "update",
+  "mode": "apply",
+  "machine": "workshop",
+  "ring": "canary",
+  "from": "2.3.0",
+  "to": "2.3.0",
+  "desired": "2.4.0",
+  "ok": false,
+  "partial": false,
+  "refused": null,
+  "steps": [
+    {
+      "name": "fetch",
+      "ok": true,
+      "rc": 0,
+      "why": "",
+      "log": null,
+      "seconds": 1.4
+    },
+    {
+      "name": "build",
+      "ok": false,
+      "rc": 2,
+      "why": "exit 2",
+      "log": "C:\\apps\\garden\\logs\\build.log",
+      "seconds": 31.0
+    },
+    {
+      "name": "restart",
+      "ok": null,
+      "rc": null,
+      "why": "build failed",
+      "log": null,
+      "seconds": 0
+    }
+  ],
+  "rolled_back": true,
+  "started": "2026-12-16T09:00:00Z",
+  "finished": "2026-12-16T09:00:40Z",
+  "available": "2.5.0",
+  "host": {
+    "os": "windows"
+  }
+}

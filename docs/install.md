@@ -146,7 +146,9 @@ cannot push to production checkouts, publish a repo, commit a secret or do an ac
 in your queue instead (`brain queue`). After an engine upgrade, `brain sync` renders the plugin again.
 
 Optional: `install.ps1 -Personal "$HOME\my-brain"` (a plan; `-Apply` to do it) adds the engine's narrow allow rules
-for its own commands to your Claude Code settings and copies the brain's memory notes. Read its plan first.
+for its own commands to your Claude Code settings and copies the brain's memory notes. Read its plan first. Its
+`-Apply` ends with `brain release verify`, the brain's own tests included (minutes; `-NoTests` leaves them out); a check
+that fails is said and recorded, and the install stays.
 
 **Before the first session**, check three things. They are your user environment variables (System settings, or
 `[Environment]::SetEnvironmentVariable('NAME', 'value', 'User')` in PowerShell), set once; open a new window after.

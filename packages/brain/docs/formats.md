@@ -419,7 +419,7 @@ projects) keeps its `v` 1 unwritten, so that brain 0.2.5, which reads every key 
 | `handover/successions.json` | `v` 1 (`handoverclaim.V`; `notes`: a hand-over note's file name to its row, `from`, `task`, `successor`, `offered_at`, and `claim` with `host_id`, `session`, `machine`, `at` once a session took it) | `brain handover claim` gives no note and `write --successor-task` offers none (exit 2, the refusal said; a plain `write` still writes the note, then exits 2 since an earlier offer may stand), for a newer `v`, a record without `notes` or a claim that names no session as for a file that cannot be read, which is never set aside here: started afresh, it would give a note twice. An older engine does not read the file: it writes notes as before |
 | `night/digest-<run id>.json` | `v` 1 (the run id its start in UTC, `2026-12-12T010000Z`; written whole after each lot of the run, not through `brain.stateio`, every string through `brain.secretscan`; its Markdown beside it) | none: a digest is written once; `brain night digest` reads any `v` and prints the keys it knows |
 | `formats/<project>.json` | `v` 1 | `brain formats check` runs and reports as usual, and remembers no result: each check runs again next time |
-| `release/verified.json` | `v` 1 (derived: written whole by each verify, not through `brain.stateio`) | `brain release verify` runs and reports its checks, says it recorded nothing and removes the previous record, so `brain release status` reads no verify on this machine rather than an older pass |
+| `release/verified.json` | `v` 1 (derived: written whole by each verify, not through `brain.stateio`; `started`, `partial` and `skipped` added after 0.12.0, which that engine and those before it ignore: they read a partial verify as passed) | `brain release verify` runs and reports its checks, says it recorded nothing and removes the previous record, so `brain release status` reads no verify on this machine rather than an older pass |
 | `vault/device.json` | `v` 1 | `brain vault device init` (`--rotate` too) and `device forget-previous` refuse before the keystore is touched |
 | `sessions/<id>.json`, `<id>.state.json` | `v` 1 (the SR's schema, `capture.SR_V`; `STATS_V`) | the Stop hook writes neither (a newer brain's session) and logs nothing |
 | `sessions/<id>.report.json`, `<id>.plan.json` | `v` 1 | `sessions.write_report` returns None, the plan hook keeps the file |
@@ -802,6 +802,16 @@ a new node type, edge type or status is `docgraph/v2`, which `brain docgraph val
 Its fixtures, `tests/fixtures/formats/docgraph/v1/`, are a first producer's document (`older`) and another's with keys
 of its own, a need and a producer's own check (`newer`); `tests/test_docgraph.py` reads both clean. A brain holds no
 file of it (the upgrade test's `NOT_STORED`).
+
+**Out and in: the lifecycle report.** `lifecycle.report/v1` ([lifecycle.md](lifecycle.md),
+wi-brain-lifecycle-report-format) is what a brick's lifecycle verb prints when asked for JSON, the engine's first being
+`brain release verify --json`, published as `schemas/lifecycle-report.schema.json` (registered in `SCHEMAS`,
+`lifecycle-report`; the contract `lifecycle-report`). It has a top-level `v`; every key it names is always there, and it
+allows a key it does not name at every level. An additive key keeps `v`; a new verb, a new mode, a rename, a removal or a
+new meaning is `v` 2, which `brain.lifecycle.read` refuses by the format's name. Its fixtures, `tests/fixtures/formats/
+lifecycle-report/v1/`, are the engine's verify with its tests left out (`older`) and another brick's failed update,
+rolled back, with keys of its own (`newer`); `tests/test_lifecycle.py` reads both. A brain holds no file of it (the
+upgrade test's `NOT_STORED`).
 
 **Out: the read API.** `brain-api/v1` ([serve.md](serve.md), wi-brain-api-serve) is what `brain serve` answers on loopback, published as `schemas/brain-api.schema.json` (registered in `SCHEMAS`, `brain-api`; the contract
 `brain-api`, an `interface`): its paths (`$defs.paths`), the envelope `{v, generated_at, project, source_mtime, data}`

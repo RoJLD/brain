@@ -482,11 +482,27 @@ given, else the lowest live wave's release above the pin, else the pin's own. Si
 | tag | the tag is on the engine repo and signed by a releaser of `allowed_signers` (brain.tagsig, the tag fetched alone into a temporary folder) | the owner, named by their display name: « 3. The tag » |
 | pin | `engine.pin` on the planning brain's default branch is at the tag (read from the local refs: as of the last fetch); while not, an open PR whose title names « pin » and the version | the coordinator: `brain release pin vX.Y.Z --write` in a pin branch, its PR, the merge |
 | install | the engine running is at the version, on this machine | the owner: `brain release apply` (a brain with an installer of its own), else `brain update` |
-| verified | this machine's last `brain release verify` passed at the version | the session: `brain release verify` |
+| verified | this machine's last `brain release verify` passed at the version (a partial one says what it left out) | the session: `brain release verify` |
+
+Then the **proof** of this machine, whatever release is asked about: does its last verify still speak of what runs
+here?
+
+| Proof | When |
+|---|---|
+| `fresh` | it passed, whole, with the engine installed and the pin of this checkout |
+| `partial` | the same, with a check left out: the brain's tests, skipped by `--no-tests` or for want of pytest |
+| `failed` | a check failed |
+| `stale` | it checked another engine than the one installed, or the pin moved since: run `brain release verify` |
+| `none` | no verify on this machine for this brain |
+
+A stale, failed or missing proof is the next step when no other is pending.
 
 Every read is bounded (60 s) and none writes. A read that fails (gh or git missing, the network down) leaves its step
-`unknown` with why, never a « not started » it could not see (a tag whose signature could not be checked, a pin that could not be read); `--offline` reads no network (the version, tag and pin PR steps; the default branch from `origin/HEAD`, else `main`). `--json` prints the steps. The
-install and the verify are this machine's: each machine runs `brain release verify` after its install.
+`unknown` with why, never a « not started » it could not see (a tag whose signature could not be checked, a pin that could not be read); `--offline` reads no network (the version, tag and pin PR steps; the default branch from `origin/HEAD`, else `main`). `--json` prints the steps and the proof. The
+install and the verify are this machine's. The installer's `-Apply` ends with `brain release verify`, so each install
+renews its machine's proof: a check that fails is said and recorded, the install stays. `-NoTests` leaves the brain's
+own tests out (the proof is then partial). Under `brain release apply`, which verifies after the installer, the
+installer leaves it to it (`$BRAIN_RELEASE_APPLY`).
 
 `brain release verify` runs the after-install checks in one call, each with this interpreter (the engine installed),
 in its own process and with its own timeout, its output in `$BRAIN_HOME/release/<check>.log` and one line on screen:
@@ -494,8 +510,11 @@ in its own process and with its own timeout, its output in `$BRAIN_HOME/release/
 - **version**: `brain --version` against the planning brain's `engine.pin`;
 - **probes**: `brain probes`, this machine's dependency probes;
 - **classes**: `brain classes --check`, the store classes;
-- **tests**: `python -m pytest tests -q` in the planning brain, when it has a `tests` folder and this interpreter has
-  pytest (else said and skipped; `--no-tests` skips them), within an hour.
+- **tests**: `python -m pytest tests -q` in the planning brain, when it has a `tests` folder, within an hour. Without
+  pytest in this interpreter, or with `--no-tests`, they are skipped and the verify is **partial**: its last line says
+  « passed, partial » and why, and the record keeps it.
 
-It writes `$BRAIN_HOME/release/verified.json` (`v` 1, derived: the next verify rebuilds it; the store `release` of
-`packages/brain/docs/vault.md`), which `status` reads, and exits 0 when every check passed, 1 when one failed.
+It writes `$BRAIN_HOME/release/verified.json` (`v` 1, derived: the next verify rebuilds it, a partial one after a whole
+one included; the store `release` of `packages/brain/docs/vault.md`), which `status` reads, and exits 0 when every check
+that ran passed, 1 when one failed, 2 without a planning brain. `--json` prints the run as a `lifecycle.report/v1`
+document ([the lifecycle contract](../packages/brain/docs/lifecycle.md)), its progress on stderr.
