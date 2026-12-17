@@ -58,6 +58,8 @@ MOST = 200   # gh statements read in one call; more, and it is not read as plain
 ENDS = re.compile(r"[;|&\n]")
 MERGES = re.compile(r"/merge(?=[\s'\"?)}`]|$)")
 METHOD = re.compile(r"(?<!\S)(?:-[A-Za-z]*X|--method)[\s=]*[\"']?(?:(?i:PUT)\b|[$`%({])")   # PUT, or a variable
+CLOSES = re.compile(r"[;|&\n(){}`]")
+LEADS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}   # before a command, in bash
 PRINTERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls", "write-output",
             "write-host"}
 ADDERS = re.compile(r"(?i)\b(?:xargs|parallel)\b|-exec(?:dir)?\b|-ok\b")
@@ -314,8 +316,9 @@ def _statements(command: str, powershell: bool) -> list[tuple[str, list[str] | N
             continue
         end = next((k.start() for k in [ENDS.search(masked, m.end())] if k), len(command))
         before = masked[max(masked.rfind(c, 0, at) for c in ";|&\n({`") + 1:at]
-        if before.split()[:1] and before.split()[0].lower() in PRINTERS:
-            read = end
+        program = next((w.lower() for w in before.split() if w.lower() not in LEADS), "")
+        if program in PRINTERS:   # its arguments, to the bracket that closes it: if (sls x) { gh pr merge 7 } goes on
+            read = next((k.start() for k in [CLOSES.search(masked, at)] if k), end)
             continue
         bare, text = masked[at:end], command[at:end]
         api = re.search(r"(?i)\bapi(?=\s)", bare) and \
@@ -456,7 +459,7 @@ def call_refusal(command: str, powershell: bool, runs: list[list[str]],
     found = _statements(command, powershell)
     if any(words is None for _, words in found):
         return f"gh pr merge refused: it is not written plainly; {plain}"
-    if sum(1 for r in runs if merges(r)) > len(found):
+    if sum(1 for r in runs if merges(r)) > sum(1 for _, words in found if merges(words)):
         return f"gh pr merge refused: a merge is inside quotes or another shell; {plain}"
     seen: set[str] = set()
     for m in [m for _, words in found for m in [asked(words)] if m]:
