@@ -83,6 +83,19 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
         return 2
 
 
+def _document(args, root: Path | None) -> int:
+    """``--json``: whatever keeps the document from being printed (a registry that cannot be parsed, an unknown
+    project) is said on stderr and exits 2, so that 1 always comes with a document."""
+    try:
+        if args.project:
+            projects.get(args.project, root)
+        return cmd_health(args, root, args.project)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - no document, whatever the reason: said, never a verdict
+        why = " ".join(str(exc).split()).removeprefix("brain: ")
+        print(f"brain health: no document: {why or type(exc).__name__}", file=sys.stderr)
+        return 2
+
+
 def _adapters(args, root: Path | None, adapters: list[str]) -> int:
     """The graph adapters named (brain.graphadapters), then, under --all, every other one, silent where it can run."""
     rc = graphadapters.health(root, adapters) if adapters else 0
@@ -118,6 +131,8 @@ def early(args) -> int:
     if args.hook:  # a hook: never fails, silent when all is well
         return stacks.hook_main(["SessionStart"])
     root = root_of(args)
+    if args.json:
+        return _document(args, root)
     if args.project:  # stack and repo names are global: any project's registry
         projects.get(args.project, root)  # an unknown project stops here
     return cmd_health(args, root, args.project)

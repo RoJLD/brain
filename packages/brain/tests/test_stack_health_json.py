@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from test_stacks import BUNDLE, CONFIG, PS, Fake, _registry
 
-from brain import cli, contracts, schema, stacks
+from brain import cli, contracts, projects, schema, stacks
 
 FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "stack-health" / "v1"
 DOC = Path(__file__).resolve().parents[1] / "docs" / "formats.md"
@@ -264,8 +264,9 @@ def test_the_scope_says_what_was_asked(tmp_path, monkeypatch, capsys, brain_home
     _registry(tmp_path, monkeypatch, BUNDLE)
     Fake(monkeypatch, up={"docker"})
     monkeypatch.setattr(stacks, "profile_off", lambda reg, root=None: {})
-    assert _json(capsys) == (0, {"v": 1, "machine": stacks.reading({}, [], "watched")["machine"], "scope": "watched",
-                                 "stacks": [], "left_out": []})   # no watched stack: an empty document, not a sentence
+    monkeypatch.setenv("BRAIN_MACHINE", "Workshop")
+    assert _json(capsys) == (0, {"v": 1, "machine": "workshop", "scope": "watched", "stacks": [],
+                                 "left_out": []})   # no watched stack: an empty document, not a sentence
     got = {a: (d["scope"], [r["id"] for r in d["stacks"]]) for a in ("docker", "b", "--all")
            for _, d in [_json(capsys, a)]}
     assert got == {"docker": ("named", ["docker"]), "b": ("named", ["db", "ui"]),   # a bundle: its components
@@ -285,12 +286,47 @@ def test_one_project_s_document_holds_its_stacks_alone(tmp_path, monkeypatch, ca
     assert rc == 0 and (doc["scope"], doc["stacks"]) == ("project", [])
 
 
-def test_a_project_not_on_this_machine_is_left_out_by_name(tmp_path, monkeypatch, capsys):
-    _registry(tmp_path, monkeypatch, "far: {root: not-cloned, stacks: ops/stacks.yaml}\n")
+@pytest.mark.parametrize("argv, want", [
+    (["--all"], "all"), ([], "watched"), (["gitnexus"], "named"), (["--project", "app"], "project"),
+    (["--project", "app", "--all"], "project"), (["gitnexus", "--project", "app"], "named")])
+def test_the_scope_of_each_way_to_ask(tmp_path, monkeypatch, capsys, argv, want):
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    assert _json(capsys, *argv)[1]["scope"] == want
+
+
+def test_a_project_whose_stacks_are_not_read_is_left_out_by_name(tmp_path, monkeypatch, capsys):
+    """Not cloned here, a typo in its access, a root another project holds: named with its reason, never silent."""
+    web = "stacks: {NAME: {start: [a], health: {cmd: [b]}}}"
+    _registry(tmp_path, monkeypatch, "far: {root: not-cloned, stacks: ops/stacks.yaml}\n"
+              f"typo: {{root: t, access: raed, {web.replace('NAME', 'one')}}}\n"
+              f"twin: {{root: {tmp_path.as_posix()}/app, {web.replace('NAME', 'two')}}}\n"
+              "quiet: {root: q, access: raed}\n")
     Fake(monkeypatch, up={"docker", "gitnexus"})
     rc, doc = _json(capsys, "--all")
-    assert rc == 0 and [p["project"] for p in doc["left_out"]] == ["far"] and doc["left_out"][0]["why"]
-    assert "far" not in {r["project"] for r in doc["stacks"]}
+    left = {p["project"]: p["why"] for p in doc["left_out"]}
+    assert rc == 0 and list(left) == ["far", "typo", "twin"]   # quiet declares no stack: nothing is missing
+    assert "not on this machine" in left["far"] and "'raed'" in left["typo"] and "not loaded" in left["twin"]
+    assert _states(doc) == {"docker": "OK", "gitnexus": "OK"}
+    assert list({p["project"]: p for p in _json(capsys, "gitnexus")[1]["left_out"]}) == list(left)
+    assert _json(capsys, "--project", "app")[1]["left_out"] == []   # another project's gap is not app's
+    assert [p["project"] for p in _json(capsys, "--project", "far")[1]["left_out"]] == ["far"]
+
+
+def test_the_profile_is_the_asked_root_s(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch)
+    seen = []
+    monkeypatch.setattr(stacks, "profile_off", lambda reg, root=None: seen.append(root) or {})
+    assert cli.main(["--root", str(tmp_path), "health", "--all", "--json"]) == 1
+    assert seen == [tmp_path.resolve()]
+
+
+def test_a_time_is_utc_and_the_wait_for_one_check_is_the_minute_the_page_says():
+    from datetime import datetime, timedelta, timezone
+    at = datetime.strptime(stacks._now(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    assert abs(datetime.now(timezone.utc) - at) < timedelta(seconds=30)
+    assert stacks.READ_LIMIT == 60
 
 
 # The command.
@@ -320,11 +356,39 @@ def test_no_document_is_exit_2_and_an_empty_stdout(tmp_path, monkeypatch, capsys
     assert out.out == "" and err in out.err
 
 
-def test_a_registry_that_cannot_be_read_gives_no_document(tmp_path, monkeypatch, capsys):
-    _registry(tmp_path, monkeypatch, "bad: {root: x, stacks: {web: {start: [a]}}}\n")
+def _web(fault: str) -> str:
+    return f"bad: {{root: x, stacks: {{web: {{start: [a], health: {{cmd: [b]}}, {fault}}}}}}}\n"
+
+
+@pytest.mark.parametrize("text, err", [
+    ("bad: {root: x, stacks: {web: {start: [a]}}}\n", "no health check"),
+    ("bad: {root: x\n", "no document"),                       # not YAML
+    ("- bad\n", "not a mapping of projects"),
+    (_web("timeout: soon"), "no document"),
+    (_web("cwd: [x]"), "no document"),
+    (_web("depends_on: 5"), "no document"),
+    ("bad: {root: x, stacks: {web: {start: 'a \"b', health: {cmd: [b]}}}}\n", "no document"),
+    ("bad: {root: x, stacks: {web: {start: [a], health: {urls: 5}}}}\n", "no document"),
+])
+def test_a_registry_that_cannot_be_read_gives_no_document(tmp_path, monkeypatch, capsys, text, err):
+    """1 always comes with a document: whatever the fault, exit 2, its reason on one line of stderr."""
+    _registry(tmp_path, monkeypatch, text=text)
+    Fake(monkeypatch)
     assert cli.main(["health", "--all", "--json"]) == 2
     out = capsys.readouterr()
-    assert out.out == "" and "no health check" in out.err
+    assert out.out == "" and err in out.err and len(out.err.splitlines()) == 1
+
+
+def test_no_registry_and_an_unknown_project_give_no_document(tmp_path, monkeypatch, capsys):
+    _registry(tmp_path, monkeypatch)
+    Fake(monkeypatch)
+    assert cli.main(["health", "--project", "nope", "--json"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and "unknown project 'nope'" in out.err
+    projects.registry_file().unlink()
+    assert cli.main(["health", "--all", "--json"]) == 2   # never « no stack is declared »
+    out = capsys.readouterr()
+    assert out.out == "" and "no registry" in out.err
 
 
 def test_the_installed_command_prints_the_document_alone_in_utf_8(tmp_path, brain_home):

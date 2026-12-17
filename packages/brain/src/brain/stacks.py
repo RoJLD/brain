@@ -612,18 +612,44 @@ def row(s: Stack, off: str = "") -> dict:
 SCOPES = ("all", "watched", "project", "named")   # what a document covers
 
 
+def _registry(root: Path | None) -> dict:
+    """The registry's entries; :class:`StackError` where the text reads « nothing declared »: no registry, or one that
+    is not a mapping, is no reading at all, and a document without a row would say that no stack exists."""
+    f = projects.registry_file(root)
+    if not f or not f.is_file():
+        raise StackError(f"no registry to read the stacks from ({f or projects.REGISTRY} not found)")
+    data = graph.load_yaml_file(f)
+    if not isinstance({} if data is None else data, dict):
+        raise StackError(f"the registry {f} is not a mapping of projects")
+    return data or {}
+
+
+def left_out(root: Path | None = None, project: str | None = None) -> list[dict]:
+    """The projects (``project`` alone when given) that declare stacks of which none is read here, and why: a stacks
+    file in a root this machine does not hold (:func:`uncloned`), an entry the registry does not load."""
+    away, out = uncloned(root), []
+    for name, entry in _registry(root).items():
+        if project not in (None, str(name)) or not isinstance(entry, dict) or not projects.lifted(entry).get("stacks"):
+            continue
+        why = "its root is not on this machine: its stacks are not read" if name in away else \
+            projects.unloaded(name, root)
+        if why:
+            out.append({"project": str(name), "why": why})
+    return out
+
+
 def reading(reg: dict[str, Stack], names: list[str], scope: str, root: Path | None = None,
             project: str | None = None) -> dict:
     """The document ``brain health --json`` prints: a row per stack read, what was asked (``scope``, one of
     :data:`SCOPES`) and the projects whose stacks are not read here, so that a stack without a row is never guessed.
     ``names``: the stacks of a ``named`` or ``project`` scope."""
     from . import machine
+    left = left_out(root, project)
     chosen = [] if scope == "project" and not names else _chosen(reg, names, scope == "all")
     off = profile_off(reg, root) if chosen else {}
     return {"v": HEALTH_V, "machine": machine.name(), "scope": scope,
             "stacks": [row(s, off.get(s.name, "")) for s in chosen],
-            "left_out": [{"project": p, "why": "its root is not on this machine: its stacks are not read"}
-                         for p in uncloned(root) if project in (None, p)]}
+            "left_out": left}
 
 
 def health_json(reg: dict[str, Stack], names: list[str], scope: str, root: Path | None = None,

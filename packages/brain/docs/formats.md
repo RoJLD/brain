@@ -743,7 +743,8 @@ meaning is `v` 2. A reader ignores a key it does not know and skips a row of `pr
 **Out: the stacks' health.** `brain health --json` prints what `brain health` says of the stacks, as one document for a
 program that shows what runs (a map of a machine's software; `brain.stacks.reading`, wi-brain-health-json), published
 as `schemas/stack-health.schema.json` (registered in `SCHEMAS`, `stack-health`; the contract `stack-health`, an
-`output`). It starts nothing, and it is the only thing on stdout:
+`output` whose keys are held as those of « The contract registry »). It starts nothing, and it is the only thing on
+stdout:
 
 ```json
 {
@@ -775,13 +776,15 @@ the UTC time its check began (the age of the reading is counted from it). The st
   an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
   a missing or cut document, a higher `v` and a row too old for it as not read, never as running nor as stopped.
 - **What it covers.** `scope` says what was asked: `all` (`--all`), `watched` (no name), `project` (`--project P`),
-  `named`. `left_out` names the projects whose stacks are declared in a root this `machine` does not hold: none of
-  their stacks has a row. The code index and the machine's own checks (`vault`, `spool`, `session-archive`, `ipc`,
+  `named`. `left_out` names the projects that declare stacks of which none has a row, and why: their stacks file is in
+  a root this `machine` does not hold, or the registry does not load their entry (`brain check --all` names its fault).
+  A stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the machine's own checks (`vault`, `spool`, `session-archive`, `ipc`,
   `branches`, the graph adapters) are not stacks: they are not run, `--all` included, and one named with `--json` is
   refused (exit 2).
 - **Its exit codes** are the text's for the same stacks: 0 when every one is `OK` or `OFF`, 1 when one is `DOWN` or
-  `STALE` (the document is there), 2 when there is no document (the registry cannot be read, an unknown stack): stdout
-  is then empty and stderr says why.
+  `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an unknown stack
+  or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a traceback, or
+  reads a missing one as no stack declared, `--json` exits 2. An empty stdout is no reading, whatever the exit code.
 - **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
   line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
 
