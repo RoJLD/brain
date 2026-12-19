@@ -233,7 +233,8 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   (`git remote set-url origin https://github.com/OWNER/REPO.git`): git then uses the login `gh` holds.
 - **Tasks left in the crontab.** A run in a shell without your systemd manager (`su`, `sudo -iu`) may have put the
   schedules in your crontab. Once the manager answers, the `schedules` step is yours: it prints the line that takes
-  them out and keeps every other one, then the apply installs the timers.
+  them out and keeps every other one (your crontab as it was stays in `~/crontab.before`, and a step that fails leaves
+  the crontab alone), then the apply installs the timers.
 - **The quota** line shows the state of the account's windows as this machine last read it: a machine is not launched to
   relieve an account at its own limit.
 - **What is left** after an apply is kept in `<BRAIN_HOME>/launch/report.json`, and `brain queue`, on that machine, lists

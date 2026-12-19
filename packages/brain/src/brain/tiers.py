@@ -330,23 +330,25 @@ def machine_file() -> Path:
     return paths.brain_home() / MACHINE_FILE
 
 
-def _declared_tier(root: Path | None) -> tuple[dict | None, str]:
+def _declared_tier(root: Path | None, strict: bool = True) -> tuple[dict | None, str]:
     """(config.json's profile for this machine, where it comes from): its recipe's, ``hosts.<machine>.profile``
-    (brain.launch), else ``tier``, every machine's. TierError for a recipe's profile of another kind, never a guess."""
+    (brain.launch), else ``tier``, every machine's. TierError for a recipe's profile of another kind, never a guess;
+    without ``strict`` that profile is left out instead."""
     from . import launchrecipe, machine
     data = config.load(root).data
     host = machine.hosts(data).get(probe.machine())
     if isinstance(host, dict) and "profile" in host:
         why = launchrecipe.profile_error(host["profile"])
-        if why:
+        if not why:
+            return host["profile"], "recipe"
+        if strict:
             raise TierError(f"{config.FILE} hosts.{probe.machine()}.profile: {why}")
-        return host["profile"], "recipe"
     tier = data.get("tier")
     return (tier if isinstance(tier, dict) else None), "config"
 
 
-def _config_components(root: Path | None) -> dict:
-    tier, _ = _declared_tier(root)
+def _config_components(root: Path | None, strict: bool = True) -> dict:
+    tier, _ = _declared_tier(root, strict)
     comps = tier.get("components") if isinstance(tier, dict) else None
     return {str(k): bool(v) for k, v in comps.items()} if isinstance(comps, dict) else {}
 
@@ -371,9 +373,10 @@ def _groups(root: Path | None) -> dict[str, list[str]]:
         return {}
 
 
-def choice(root: Path | None) -> Choice:
+def choice(root: Path | None, strict: bool = True) -> Choice:
     """This machine's choice: $BRAIN_HOME/profile.json (written for this machine), else its recipe's profile
-    (config.json hosts.<machine>.profile), else config.json's tier, else the built-in base."""
+    (config.json hosts.<machine>.profile), else config.json's tier, else the built-in base. A recipe's profile of
+    another kind is a TierError, left out without ``strict``."""
     name = probe.machine()
     warnings = []
     f = machine_file()
@@ -393,13 +396,13 @@ def choice(root: Path | None) -> Choice:
                 # the machine's override merged key by key over config.json's components (a key it names wins;
                 # one it does not name keeps the brain's default, the infra-node switch say: R25)
                 own = {str(k): bool(v) for k, v in (data.get("components") or {}).items()}
-                inherited, groups = _config_components(root), _groups(root)
+                inherited, groups = _config_components(root, strict), _groups(root)
                 return Choice(data["base"], {**expand(inherited, groups), **expand(own, groups)}, "machine", name,
                               str(data.get("applied") or ""), data.get("computed_from") or {}, warnings, own,
                               inherited, groups)
-    tier, source = _declared_tier(root)
+    tier, source = _declared_tier(root, strict)
     if tier is not None and tier.get("base", BUILT_IN) in ("lite", "default"):
-        comps, groups = _config_components(root), _groups(root)
+        comps, groups = _config_components(root, strict), _groups(root)
         return Choice(tier.get("base", BUILT_IN), expand(comps, groups), source, name, warnings=warnings,
                       own={}, inherited=comps, groups=groups)
     return Choice(BUILT_IN, {}, "built-in", name, warnings=warnings, own={})
@@ -550,7 +553,7 @@ def outside(root: Path | None, reg: dict) -> dict[str, str]:
     DOWN. Never raises: on any error, every stack counts as in the profile (as before profiles)."""
     try:
         entries = stack_entries(reg)
-        ch = choice(root)
+        ch = choice(root, strict=False)   # a wrong recipe is for the commands that use it to say, not a false DOWN
         on, _ = active(entries, ch)
     except Exception:  # noqa: BLE001 - the profile never stops a health check
         return {}

@@ -781,6 +781,11 @@ def install(registry: Mapping[str, projects.Project], apply: bool = False, *, ru
             print(f"brain schedule: install --apply refused: {why}", file=sys.stderr)
             return 2
     here = here or machine()
+    try:
+        unread = absent(registry, here)
+    except ScheduleError as exc:
+        print(f"brain schedule: {exc}", file=sys.stderr)
+        return 2
     sys_ = system(run)
     rstate = record_state(write=apply)
     if apply and not rstate.writable:   # a newer brain's record: applying here would orphan or double its tasks
@@ -788,8 +793,8 @@ def install(registry: Mapping[str, projects.Project], apply: bool = False, *, ru
         print(f"brain schedule: install --apply refused: {rstate.refusal()}", file=sys.stderr)
         return 2
     record = rstate.data
-    steps = plan(schedules, here, sys_, record=record, unread=absent(registry, here))
-    rows = [{"action": st.action, "name": st.name, "line": st.line,
+    steps = plan(schedules, here, sys_, record=record, unread=unread)
+    rows =[{"action": st.action, "name": st.name, "line": st.line,
              "outcome": _apply(st, sys_, record) if apply and st.action != "note" else ""} for st in steps]
     unsaved = ""
     if apply and sys_ is not None:

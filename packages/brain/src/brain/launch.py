@@ -656,7 +656,11 @@ def _from_crontab(c: Ctx, registry: Mapping[str, projects.Project], there: list[
         lines = " ".join(f"-e '{schedule.CRON_TAG}{n}$'" for n in there)   # a name holds [a-z0-9-] alone
         return Step("schedules", OWNER, TODO, f"{', '.join(there)} in your crontab, put there from a shell without "
                     "systemd's user manager, which answers now: take these lines out, then brain launch --apply installs "
-                    "what should run here", [f"crontab -l | grep -v {lines} | crontab -"])
+                    "what should run here (your crontab as it was stays in ~/crontab.before)",
+                    # never a pipe into crontab: it would install what is left of a run that failed halfway, an empty
+                    # crontab. grep answers 1 when no other line is left, 2 on an error; -a: a line may not be UTF-8
+                    ["(umask 077; crontab -l > ~/crontab.before && { grep -av " + lines + " ~/crontab.before "
+                     "> ~/crontab.after; [ $? -le 1 ]; } && crontab ~/crontab.after)"])
 
     def apply() -> tuple[int, str]:
         schedule.forget(gone)

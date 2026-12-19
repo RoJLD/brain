@@ -890,7 +890,8 @@ def test_a_task_left_in_the_crontab_has_a_way_out(box):
     in_the_crontab(box, CRONTAB)
     _, s = run_apply(box)
     assert (s["schedules"].who, s["schedules"].state) == ("owner", "todo")
-    assert s["schedules"].commands == ["crontab -l | grep -v -e '# brain schedule alerts-pass$' | crontab -"]
+    (command,) = s["schedules"].commands
+    assert "-e '# brain schedule alerts-pass$'" in command and "| crontab" not in command
     assert box["sched"].tasks == {}   # never twice
     in_the_crontab(box, "0 1 * * * /usr/bin/mine\n")   # the owner's command done
     assert launch._schedules(ctx(box)).line == "move alerts-pass"
@@ -908,17 +909,32 @@ def test_a_crontab_that_does_not_read_is_never_taken_for_empty(box):
 
 
 @pytest.mark.skipif(_bash() is None, reason="no bash")
-def test_the_crontab_line_keeps_every_other_task(box, tmp_path):
+@pytest.mark.parametrize("case, ok, left", [
+    ("as printed", True, b"0 1 * * * /usr/bin/mine\n0 2 * * * /srv/sauvegard\xe9/run\n"),   # a line that is not UTF-8
+    ("only the brain's", True, b""),
+    ("crontab -l fails", False, None),          # nothing is installed: never an empty crontab
+    ("pasted on two lines", False, None),
+])
+def test_the_crontab_line_keeps_every_other_task(box, tmp_path, case, ok, left):
     declare(box, RECIPE)
     in_the_crontab(box, CRONTAB)
     c = ctx(box)
     launch._linger(c)
     (command,) = launch._schedules(c).commands
+    if case == "pasted on two lines":
+        head, tail = command.split("grep -av ")
+        command = head + "grep -av\n" + tail
+    ours = b"".join(ln for ln in CRONTAB.encode().splitlines(keepends=True) if b"brain schedule" in ln)
     old, new = tmp_path / "old", tmp_path / "new"
-    old.write_text(CRONTAB, encoding="utf-8", newline="\n")
-    fake = f'crontab() {{ if [ "$1" = -l ]; then cat "{old.as_posix()}"; else cat > "{new.as_posix()}"; fi; }}; '
-    subprocess.run([_bash(), "-c", fake + command], check=True, timeout=30)
-    assert new.read_text(encoding="utf-8") == "0 1 * * * /usr/bin/mine\n"
+    old.write_bytes(ours if case == "only the brain's" else CRONTAB.encode() + b"0 2 * * * /srv/sauvegard\xe9/run\n")
+    read = "return 1" if case == "crontab -l fails" else f'cat "{old.as_posix()}"'
+    fake = f'crontab() {{ if [ "$1" = -l ]; then {read}; else cat "$1" > "{new.as_posix()}"; fi; }}; '
+    r = subprocess.run([_bash(), "-c", fake + command], timeout=30, capture_output=True,
+                       env={**os.environ, "HOME": tmp_path.as_posix(), "LC_ALL": "C.UTF-8"})
+    assert (r.returncode == 0) is ok, r.stderr
+    assert (new.read_bytes() if new.exists() else None) == left
+    if ok:
+        assert (tmp_path / "crontab.before").read_bytes() == old.read_bytes()
 
 
 def test_a_task_kept_for_an_absent_project_is_shown(box):
@@ -1000,3 +1016,24 @@ def test_a_value_of_the_wrong_type_is_an_error_for_every_reader(box, entry, caps
             tiers.choice(None)
         assert cli.main(["profile", "render"]) == 2
         assert "hosts.box1.profile" in capsys.readouterr().err
+        assert tiers.choice(None, strict=False).base == tiers.BUILT_IN   # what a health check reads
+
+
+def test_a_wrong_recipe_profile_turns_no_stack_outside_the_profile_into_a_down(box, monkeypatch):
+    seen = []
+
+    def active(entries, ch):
+        seen.append(ch.base)
+        return set(), []
+    monkeypatch.setattr(tiers, "active", active)
+    monkeypatch.setattr(tiers, "stack_entries", lambda reg: {"big": type("E", (), {"declared": True})()})
+    declare(box, {"profile": "lite"})
+    assert list(tiers.outside(None, {})) == ["big"] and seen == [tiers.BUILT_IN]
+
+
+def test_a_wrong_schedules_value_is_said_when_the_only_schedules_are_in_an_absent_checkout(box, capsys):
+    f = box["repos"] / "reg" / "projects.yaml"
+    f.write_text("home:\n  root: .\nother:\n  root: ../nothere\n  schedules: ops/s.yaml\n", encoding="utf-8")
+    declare(box, {"schedules": "false"})
+    assert schedule.install(projects.load(None), False, here="box1") == 2
+    assert "schedules" in capsys.readouterr().err
