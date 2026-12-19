@@ -25,9 +25,11 @@ USAGE = """\
                  root and each repo (repos:) whose checkout is not here, relative to the registry's folder (the
                  installer's plan lists them; docs/partial-machine.md)
   brain projects clone [--apply] [--json]   the clone plan of this machine: each project's root and repo (or
-                 --project's), resolved against the machine's repos root (config.json hosts.<machine>.repos_root,
-                 else the folder the registry's checkout is in), here (left alone), to clone (its remote: the
-                 registry's origin with the folder's name) or skipped; production checkouts are not planned;
+                 --project's; when the machine's recipe names its projects, config.json hosts.<machine>.projects,
+                 those and the registry's own alone), resolved against the machine's repos root (config.json
+                 hosts.<machine>.repos_root, else the folder the registry's checkout is in), here (left alone), to
+                 clone (its remote: the registry's origin with the folder's name) or skipped; production checkouts
+                 are not planned;
                  --apply clones them, each a normal clone on its remote's default branch (exit 1 when one fails; 2
                  when the repos root is not usable or there is no registry, and with --apply when the registry's
                  checkout is not in the repos root)
@@ -155,6 +157,9 @@ def _clone_text(pc, plan, results: list[dict], applied: bool) -> None:
     if not plan.root.declared:
         print(f"         declare it in config.json: {pc.declare_line(plan)}")
     print(f"registry {plan.registry.as_posix()}" + (f", origin {pc.redact(plan.origin)}" if plan.origin else ", no origin"))
+    if plan.projects is not None:
+        names = ", ".join(["the registry's own", *plan.projects])
+        print(f"projects {names} (config.json hosts.{plan.machine}.projects)")
     if plan.misplaced:
         print(f"refused  {plan.misplaced}")
     for t in plan.targets:
@@ -208,7 +213,7 @@ def register(sub, ctx) -> None:
     cl.add_argument("--apply", action="store_true", help="clone what the plan lists (git clone, a normal clone on "
                                                          "the remote's default branch)")
     cl.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys: v, machine, repos_root, registry, origin, "
-                                                        "misplaced, targets, counts, applied, results")
+                                                        "misplaced, projects, targets, counts, applied, results")
 
 
 run = cmd_projects

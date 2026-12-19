@@ -36,6 +36,10 @@ its text falls in an ``OWNER_ONLY`` category), its id ``ask-...``, read from the
 days, live sessions and archived ones alike: an archived session's question is the one a queue must not lose. It is
 gone once the owner answers in the session (unarchived first when archived), or with ``brain queue done ID``.
 
+What the last ``brain launch --apply`` left of the owner's on this machine (wi-brain-launch-recipe, brain.launch.left:
+the lingering session, the GitHub token, the seat...) is an ``action`` of the personal brain's own project, its id
+``launch-<step>``, with the command in its ``how``: on this machine alone, gone at the next apply that finds it done.
+
 A message addressed to the owner (wi-brain-msg-owner-queue: a ``brain.msg/v1`` line whose ``to`` holds ``owner``,
 brain.msg) that no status line marks handled is a ``decision`` too (an ``action`` when its subject falls in an
 ``OWNER_ONLY`` category), its id ``msg-<the message's id>``, read from the inbox cache every ``brain msg`` command and
@@ -712,6 +716,29 @@ class Placer:
 
 
 MSG_PREFIX = "msg-"   # a message to the owner's entry: msg-<the message's id> (brain.msg, wi-brain-msg-owner-queue)
+LAUNCH_PREFIX = "launch-"   # a gesture the last brain launch --apply left on this machine: launch-<step> (brain.launch)
+
+
+def _launch_entries(project, g: Graph, today: date) -> list[dict]:
+    """The owner's gestures the last ``brain launch --apply`` left on this machine (brain.launch.left), in the project
+    at the personal brain's root; [] elsewhere, and when the report does not read."""
+    from . import launch
+    rep = launch.left()
+    cfg = config.load() if rep else None
+    if cfg is None or cfg.file is None or getattr(project, "shares_root_with", ""):
+        return []
+    here, brain = (paths.main_checkout(p) or p for p in (project.root, cfg.root))
+    if _norm(here) != _norm(brain):
+        return []
+    out = []
+    for s in rep["steps"]:
+        commands = [str(x) for x in s.get("commands") or []]
+        out.append(_entry("action", "launch", LAUNCH_PREFIX + s["name"], f"{rep['machine']}: {s['why']}",
+                          since=rep["at"], today=today, g=g, attached=[rep["item"]] if rep["item"] else (),
+                          category=owner_only(s["why"]) or "owner",
+                          how="on that machine, in your own terminal: " + ", then ".join([*commands,
+                                                                                          "brain launch --apply"])))
+    return out
 
 
 def owner_messages() -> list[tuple[str, dict]]:
@@ -1048,6 +1075,8 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
         guards = sum(1 for r in scanned["guards"] if place(str(r.get("cwd") or "")) == project.name)
         expired = sum(1 for x in scanned.get("expired") or []
                       if place(x["cwds"][0] if x["cwds"] else "") == project.name)
+    if "action" in kinds:   # what the last brain launch --apply left on this machine
+        entries += _launch_entries(project, g, today)
     if kinds:   # the messages to the owner (wi-brain-msg-owner-queue), from the inbox cache
         place = placer or Placer([project])
         cfg_data = _message_cfg()
@@ -1351,6 +1380,9 @@ def done(root: Path, ref: str, *, at: str, note: str = "", by: str = "") -> str:
         mid = ref[len(MSG_PREFIX):]
         raise QueueError(f"{ref} is a message: brain msg read {mid}, then brain msg reply {mid} or brain msg ack {mid} "
                          "(a status line every machine reads: it leaves the queue everywhere)")
+    if ref.startswith(LAUNCH_PREFIX):
+        raise QueueError(f"{ref} is a step of this machine's launch: once it is done, brain launch --apply reads the "
+                         "machine again and takes it off")
     if ref.startswith(("perm-", "guard-", "ask-", acks.DONE_PREFIX)):
         d = paths.ledger_dir()
         d.mkdir(parents=True, exist_ok=True)

@@ -216,7 +216,8 @@ def brain_settings(root: Path | None = None) -> list[Setting]:
 def _profile(root: Path | None) -> list[Setting]:
     from . import tiers
     ch = tiers.choice(root)
-    where = {"machine": str(tiers.machine_file()), "config": f"{config.FILE} tier", "built-in": "built-in"}[ch.source]
+    where = {"machine": str(tiers.machine_file()), "config": f"{config.FILE} tier",
+             "recipe": f"{config.FILE} hosts", "built-in": "built-in"}[ch.source]
     return [Setting("brain", "profile", tiers.label(ch), where,
                     "brain profile set lite|default|recommended (a plan, then --apply); brain mod enable|disable "
                     "MODULE for one module")]
