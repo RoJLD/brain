@@ -153,6 +153,12 @@ def main(argv: list[str] | None = None) -> int:
         # a signal stops the command once its current write is whole, its locks released (brain.shutdown)
         with shutdown.graceful(), selftime.run(selftime.command_task(args)), _yaml_cache(args):  # exec, error events
             return _dispatch(args)
+    except Exception as exc:
+        from .tiers import TierError   # here: read on a failure alone
+        if not isinstance(exc, TierError):
+            raise
+        print(f"brain: {exc}", file=sys.stderr)   # a profile config.json declares wrong, whatever command reads it
+        return 2
     except shutdown.Stopped as exc:
         print(f"brain: stopped by {exc.name}; the write in progress was finished or rolled back", file=sys.stderr)
         if real_run:   # the brain command itself, not a caller of main(): on POSIX it dies by the signal

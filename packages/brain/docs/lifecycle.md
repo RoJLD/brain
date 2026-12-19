@@ -101,5 +101,8 @@ it the brain's own tests run too, for minutes.
 The machine's last verify stays in `$BRAIN_HOME/release/verified.json`, the engine's own record and not this document:
 `brain release status` reads it, and says when it is stale.
 
+`brain launch --json` is the second: the brick is `machine`, the verb `install` (a plan, or `--apply`), and each step
+carries `state`, `who` and `commands` beside the format's keys ([launch.md](launch.md), « Stage 2 »).
+
 Nothing else emits the report yet: `status`, `update` and `rollback` of the engine, the applications of the hub and the
 log of the runs on a machine come with their own items.
