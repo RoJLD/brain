@@ -2,10 +2,13 @@
 the owner's (Ada's, the tests' owner) and logged; brain tui --detail."""
 
 import json
+import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
+from conftest import git_init, run_git
 
 from brain import cli, decisions, detail, paths, projects, queue, status
 
@@ -242,33 +245,107 @@ def test_argv_runs_the_installer_the_brain_declares(tmp_path, monkeypatch):
         detail.argv(["setup/other.ps1"], tmp_path)
 
 
-def test_an_installer_s_apply_has_the_time_its_verify_step_may_take(tmp_path, monkeypatch, brain_home):
-    """wi-brain-queue-apply-install-timeout: install.ps1 -Apply ends with brain release verify, whose own limits the
-    run adds to the installer's; any other command, the plan included, keeps the 15 minutes."""
-    from brain import releasestatus
-    (tmp_path / "install.ps1").write_text("", encoding="utf-8")
-    (tmp_path / "setup").mkdir()
-    (tmp_path / "setup" / "bootstrap.ps1").write_text("", encoding="utf-8")
-    (tmp_path / "config.json").write_text(json.dumps({"engine": {"installer": "setup/bootstrap.ps1"}}),
-                                          encoding="utf-8")
-    monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "config.json"))
-    (tmp_path / "tests").mkdir()
-    monkeypatch.setattr(releasestatus, "TESTS_TIMEOUT_S", 7200)   # the step's own limit, moved: the run's follows
-    quick = sum(limit for name, _, _, limit in releasestatus.checks(tmp_path) if name != "tests")
-    base = detail.TIMEOUT_S
+def _given(words, cwd) -> float:
+    """The seconds detail.run gives the command, its process faked."""
     given = []
 
     def runner(argv, **kw):
         given.append(kw["timeout"])
         return _done()
+    (res,) = detail.run(detail.Action("apply", "Apply", "demo", "ddr-x", cwd, steps=[words]), [words], runner=runner,
+                        env={})
+    assert res["exit"] == 0, res
+    return given[0]
+
+
+@pytest.fixture
+def ada(tmp_path, monkeypatch, brain_home):
+    """Ada's personal brain (its installer install.ps1 at its root, its own tests/), named by BRAIN_HOME's pointer, the
+    verify step's limit on the tests moved to two hours: SimpleNamespace(root, quick, full), ``quick`` the limit of a
+    run whose verify step has no tests to run, ``full`` with them."""
+    from brain import releasestatus
+    root = tmp_path / "ada brain"
+    (root / "tests").mkdir(parents=True)
+    (root / "install.ps1").write_text("", encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"engine": {"installer": "install.ps1"}}), encoding="utf-8")
+    brain_home.mkdir(exist_ok=True)
+    (brain_home / "personal.json").write_text(json.dumps({"root": root.as_posix()}), encoding="utf-8")
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    monkeypatch.setattr(detail, "HERE", root)
+    monkeypatch.setattr(releasestatus, "TESTS_TIMEOUT_S", 7200)
+    quick = detail.TIMEOUT_S + sum(t for name, _, _, t in releasestatus.checks(root) if name != "tests")
+    return SimpleNamespace(root=root, quick=quick, full=quick + 7200)
+
+
+def test_the_installer_s_apply_has_the_time_its_verify_step_may_take(ada):
+    """wi-brain-queue-apply-install-timeout: -Apply ends with brain release verify, whose own limits the run adds to
+    the 15 minutes, following them when they move; any other command, the plan included, keeps the 15 minutes."""
     for words, limit in [
-        (["install.ps1", "-Apply"], base + quick + 7200), ([".\\install.ps1", "-apply"], base + quick + 7200),
-        (["setup/bootstrap.ps1", "-Apply"], base + quick + 7200),
-        (["install.ps1", "-Apply", "-NoTests"], base + quick), (["install.ps1", "-Apply", "-SkipCommand"], base),
-        (["install.ps1"], base), (["brain", "sync"], base), (["brain", "x", "-Apply"], base)]:
-        a = detail.Action("apply", "Apply", "demo", "ddr-x", tmp_path, steps=[words])
-        detail.run(a, a.steps, runner=runner, env={})
-        assert given.pop() == limit, words
+            (["install.ps1", "-Apply"], ada.full), ([".\\install.ps1", "-apply"], ada.full),
+            (["install.ps1", "-Apply", "-NoTests"], ada.quick),
+            (["install.ps1", "-Apply", "-SkipCommand"], detail.TIMEOUT_S), (["install.ps1"], detail.TIMEOUT_S),
+            (["brain", "sync"], detail.TIMEOUT_S), (["brain", "x", "-Apply"], detail.TIMEOUT_S)]:
+        assert _given(words, ada.root) == limit, words
+
+
+def test_the_limit_is_the_verified_brain_s_not_the_folder_s(ada, tmp_path, monkeypatch):
+    """The installer verifies -Personal, else $BRAIN_PERSONAL, the pointer, the folder: whatever folder it runs in."""
+    plain = tmp_path / "lab"   # a project with neither install.ps1 nor tests/: the personal brain's installer runs
+    plain.mkdir()
+    assert _given(["install.ps1", "-Apply"], plain) == ada.full
+    engine = tmp_path / "engine" / "packages" / "brain"   # the engine's own installer, run from its folder
+    (engine / "installer").mkdir(parents=True)
+    (engine / "installer" / "install.ps1").write_text("", encoding="utf-8")
+    (engine / "src" / "brain").mkdir(parents=True)
+    (engine / "src" / "brain" / "__init__.py").write_text("", encoding="utf-8")
+    assert _given([".\\install.ps1", "-Apply"], engine / "installer") == ada.full
+    other = tmp_path / "other brain"   # one without tests/: -Personal, then the variable, name it
+    other.mkdir()
+    (other / "config.json").write_text("{}", encoding="utf-8")
+    for words in (["-Personal", str(other)], [f"-personal:{other}"], ["-Personal", "../../../../other brain"]):
+        assert _given(["install.ps1", "-Apply", *words], engine / "installer") == ada.quick, words
+    assert _given(["install.ps1", "-Apply", "-Personal", str(plain)], engine / "installer") == detail.TIMEOUT_S
+    monkeypatch.setenv("BRAIN_PERSONAL", str(other))
+    assert _given(["install.ps1", "-Apply"], engine / "installer") == ada.quick
+    assert _given(["install.ps1", "-Apply", "-Personal", str(ada.root)], engine / "installer") == ada.full
+
+
+def test_a_brain_s_installer_in_a_subfolder_has_its_brain_s_limit(ada):
+    (ada.root / "setup").mkdir()
+    (ada.root / "install.ps1").rename(ada.root / "setup" / "install.ps1")
+    (ada.root / "config.json").write_text(json.dumps({"engine": {"installer": "setup/install.ps1"}}),
+                                          encoding="utf-8")
+    assert _given(["setup/install.ps1", "-Apply"], ada.root) == ada.full
+    assert _given([".\\install.ps1", "-Apply"], ada.root / "setup") == ada.full
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git missing")
+def test_the_limit_of_a_worktree_is_its_main_checkout_s(ada, tmp_path):
+    """The installer verifies the main checkout: a worktree named by -Personal whose branch lacks tests/ has them."""
+    git_init(ada.root)
+    run_git(ada.root, "add", "config.json", "install.ps1")
+    run_git(ada.root, "commit", "-q", "-m", "a brain")
+    run_git(ada.root, "worktree", "add", "-q", str(tmp_path / "wt"), "-b", "pin")
+    assert not (tmp_path / "wt" / "tests").exists()
+    assert _given(["install.ps1", "-Apply"], tmp_path / "wt") == ada.full
+
+
+def test_a_project_s_own_installer_keeps_the_15_minutes(ada, tmp_path):
+    """Its install.ps1 runs no brain release verify."""
+    lab = tmp_path / "lab"
+    (lab / "tests").mkdir(parents=True)
+    (lab / "install.ps1").write_text("", encoding="utf-8")
+    assert _given(["install.ps1", "-Apply"], lab) == detail.TIMEOUT_S
+
+
+@pytest.mark.parametrize("error", [OSError("gone"), ValueError("bad"), RuntimeError("a bug")])
+def test_a_verify_step_that_cannot_be_read_keeps_the_15_minutes(ada, monkeypatch, error):
+    from brain import releasestatus
+
+    def broken(*a, **k):
+        raise error
+    monkeypatch.setattr(releasestatus, "checks", broken)
+    assert _given(["install.ps1", "-Apply"], ada.root) == detail.TIMEOUT_S   # run, not stopped
 
 
 def test_run_answers_a_decision_for_real(demo, monkeypatch):
