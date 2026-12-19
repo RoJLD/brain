@@ -203,7 +203,10 @@ def pull(clone: Path, runner: Runner = bounded) -> Result:
 
 
 def _ignored_overwritten(clone: Path, before: str, theirs: str, runner: Runner) -> list[str]:
-    """The files the fast-forward would bring that are here as files git ignores (git writes over them silently)."""
+    """The files the fast-forward would bring that are here as files git ignores (git writes over them silently), in
+    the whole repository: ``clone`` may be a folder of it, where ls-files names that folder's files alone, from it."""
+    code, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
+    clone = Path(top.splitlines()[-1]) if code == 0 and top else clone
     code, changed = _git(clone, ["diff", "--name-only", "--no-renames", before, theirs], runner)
     if code != 0 or not changed:
         return []

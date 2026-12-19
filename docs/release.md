@@ -380,7 +380,7 @@ steps for that version; in general:
   brain checkout holding the current folder, else the personal brain). It fast-forwards that checkout itself, so no
   `git pull` with a path comes first: only on its remote's default branch, clean and in no merge or rebase, never
   switched, reset or stashed (the engine clone's rule, below), before the y, since the plan shown is the pulled pin's;
-  any other state is said and left, and so is the checkout in an agent's session or with `--offline`. It checks the checkout's pin against the default branch's
+  any other state is said and left, and so is the checkout in an agent's session, with no terminal to answer the y (and no `--yes`), or with `--offline`. It checks the checkout's pin against the default branch's
   (`git fetch` first, unless `--offline`; refused when they differ: the installer reads the main checkout), runs the
   installer without arguments and shows its plan, asks one y (`--yes` in a script of yours), then in order, stopping at the first step that fails and
   saying which: `<installer> -Apply` (its output and prompts in your terminal), `brain --version` of the engine now

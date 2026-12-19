@@ -138,6 +138,25 @@ def test_an_unreachable_remote_is_said(clones):
 
 
 @needs_git
+def test_a_file_git_ignores_is_never_written_over_from_a_subfolder(clones):
+    """The folder pulled may be one of the repository (a brain kept in it): the whole repository is compared."""
+    (clones.clone / "brain").mkdir()
+    (clones.clone / ".git" / "info" / "exclude").write_text("*.local\n", encoding="utf-8")
+    for name in ("brain/x.local", "y.local"):
+        (clones.clone / name).write_text("mine\n", encoding="utf-8")
+    (clones.other / "brain").mkdir()
+    commit(clones.other, "brain/x.local", "theirs\n")
+    commit(clones.other, "y.local", "theirs\n")
+    git(clones.other, "push", "--quiet", "origin", "main")
+    res = engineclone.pull(clones.clone / "brain")
+    assert res.state == engineclone.SKIPPED, res.line
+    assert "would write over 2 file(s) git ignores here (brain/x.local, y.local)" in res.line
+    assert (clones.clone / "brain" / "x.local").read_text(encoding="utf-8") == "mine\n"
+    assert (clones.clone / "y.local").read_text(encoding="utf-8") == "mine\n"
+    assert git(clones.clone, "rev-parse", "HEAD") == clones.first
+
+
+@needs_git
 def test_a_file_git_ignores_here_is_never_written_over(clones):
     (clones.clone / ".gitignore").write_text("secret.cfg\n", encoding="utf-8")   # local only, untracked
     (clones.clone / "secret.cfg").write_text("mine\n", encoding="utf-8")

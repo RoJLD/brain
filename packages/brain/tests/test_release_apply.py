@@ -298,6 +298,32 @@ def test_neither_an_agent_session_nor_offline_pulls_the_planning_checkout(behind
 
 
 @needs_git
+@pytest.mark.parametrize("marker", gestures.AGENT_ENV)
+def test_any_agent_marker_leaves_the_planning_checkout(behind, capsys, monkeypatch, marker):
+    """The pull reads every marker of an agent's session, where the install's own refusal reads CLAUDECODE alone."""
+    monkeypatch.setenv(marker, "1")
+    code, out = run(behind, capsys, refused=None)
+    assert code == 1 and "pull     left to the owner's terminal" in out, out
+    assert git(behind.root, "rev-parse", "HEAD") == behind.head and logged(behind) == []
+    git(behind.root, "pull", "--quiet", "--ff-only")   # the pins agree: no new refusal of the install
+    code, out = run(behind, capsys, refused=None)
+    assert code == (1 if marker == "CLAUDECODE" else 0) and "pull     left to the owner's terminal" in out, out
+
+
+@needs_git
+def test_without_a_terminal_nor_yes_the_planning_checkout_is_left(behind, capsys, monkeypatch):
+    """Nobody can answer the y, so nothing moves; --yes pulls without a terminal."""
+    with open(__file__, encoding="utf-8") as no_terminal:
+        monkeypatch.setattr(sys, "stdin", no_terminal)
+        code = releaseapply.main(args(behind, yes=False), brain=behind.brain, refused="", sessions=list)
+        out = capsys.readouterr().out
+        assert code == 1 and "pull     no terminal to answer y: the planning checkout left as it is" in out
+        assert git(behind.root, "rev-parse", "HEAD") == behind.head and logged(behind) == []
+        code, out = run(behind, capsys)
+    assert code == 0 and git(behind.root, "rev-parse", "HEAD") == behind.main, out
+
+
+@needs_git
 def test_a_changed_checkout_at_the_default_branch_s_pin_still_installs(behind, capsys):
     """The pull is refused, the install is not: the pins agree, as before."""
     git(behind.root, "pull", "--quiet", "--ff-only")
@@ -315,7 +341,11 @@ def test_a_pulled_config_that_names_no_installer_is_said(behind, capsys, tmp_pat
     git(other, "commit", "--quiet", "-am", "no installer")
     git(other, "push", "--quiet", "origin", "main")
     code = releaseapply.main(args(behind), brain=behind.brain, refused="", sessions=list)
-    assert code == 2 and "no engine.installer" in capsys.readouterr().err and logged(behind) == []
+    err = capsys.readouterr().err
+    assert code == 2 and "no engine.installer" in err and logged(behind) == []
+    moved = git(behind.root, "rev-parse", "HEAD")
+    assert moved != behind.head   # and the error says so
+    assert f"the planning checkout was pulled first: main fast-forwarded {behind.head[:12]} -> {moved[:12]}" in err
 
 
 @needs_git
@@ -394,6 +424,14 @@ def test_the_commands_it_runs_pass_the_real_parser(tmp_path):
     assert ns.release_cmd == "verify" and ns.tests is False
     ns = parser.parse_args(["release", "apply", "--planning", str(tmp_path), "--yes", "--no-tests", "--offline"])
     assert ns.release_cmd == "apply" and ns.yes and not ns.tests and ns.offline
+
+
+def test_the_help_names_the_pull(capsys):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["release", "apply", "--help"])
+    said = " ".join(capsys.readouterr().out.split())
+    assert "the brain's checkout fast-forwarded" in said
+    assert "leave the brain's checkout and the engine clone as they are" in said
 
 
 def test_installer_argv():

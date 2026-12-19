@@ -7,7 +7,8 @@ and saying which:
 1. **plan**: this checkout fast-forwarded to its remote's default branch, by the engine clone's rule
    (brain.engineclone.pull: on that branch, clean and in no operation only; never a switch, a reset or a stash), before
    the y, since the plan shown is the pulled pin's; left as it is, and said, in any other state, in an agent's session
-   and with ``--offline``. Its pin checked against the one on the default branch (``git fetch``, then
+   (any marker of one, brain.gestures.agent_session), where nobody can answer the y (no terminal, no ``--yes``) and
+   with ``--offline``. Its pin checked against the one on the default branch (``git fetch``, then
    brain.releasestatus.pin_of; ``--offline``: as last fetched), refused when they differ (a checkout that could not be
    pulled, a pin branch's worktree: the installer reads the brain's main checkout); then the brain's own installer
    (config.json ``engine.installer``, from the brain's root) run without arguments: its plan, shown as it prints it
@@ -113,14 +114,17 @@ def plan(root: Path, *, brain: list[str] | None = None) -> ApplyPlan:
     return p
 
 
-def pull(p: ApplyPlan, runner: Runner, offline: bool, refusal: str) -> tuple[bool, str]:
+def pull(p: ApplyPlan, runner: Runner, offline: bool, refusal: str, unanswered: bool = False) -> tuple[bool, str]:
     """(moved, what to say): the planning checkout fast-forwarded by the engine clone's rule (brain.engineclone.pull),
-    in the owner's terminal alone; nothing else moves it, and pin_check refuses one left behind its pin."""
-    from . import engineclone
+    in the owner's terminal alone: not where the install is refused, in an agent's session by any of its markers, nor
+    when nobody can answer the y (``unanswered``). Left, it is judged by pin_check as before."""
+    from . import engineclone, gestures
     if offline:
         return False, "--offline: the planning checkout left as it is"
-    if refusal:
+    if refusal or gestures.agent_session():
         return False, "left to the owner's terminal: the planning checkout is not pulled here"
+    if unanswered:
+        return False, "no terminal to answer y: the planning checkout left as it is (--yes pulls it)"
     res = engineclone.pull(p.root, runner)
     return res.state == engineclone.PULLED, res.line
 
@@ -263,6 +267,11 @@ def run(p: ApplyPlan, *, runner: Runner = subprocess.run, capture: Runner | None
     return rows
 
 
+def _unanswered(args, ask) -> bool:
+    """Whether nobody can answer the y: no --yes and no terminal."""
+    return not args.yes and ask is None and not sys.stdin.isatty()
+
+
 def _owner_says_no(args, p: ApplyPlan, refusal: str, ask, out) -> int | None:
     """The exit code when nothing runs (an agent's session, no terminal and no --yes, a no), else None."""
     if refusal:
@@ -270,7 +279,7 @@ def _owner_says_no(args, p: ApplyPlan, refusal: str, ask, out) -> int | None:
         return 1
     if args.yes:
         return None
-    if ask is None and not sys.stdin.isatty():
+    if _unanswered(args, ask):
         out("brain release apply: no terminal to answer y; --yes runs it (nothing installed)")
         return 1
     if (ask or input)(f"Install {p.pin} on this machine now? [y/N] ").strip().lower() in ("y", "yes", "o", "oui"):
@@ -291,12 +300,14 @@ def main(args, *, runner: Runner = subprocess.run, capture: Runner | None = None
               file=sys.stderr)
         return 2
     refusal = detail.refused() if refused is None else refused
+    moved, pulled = False, ""
     try:
         p = plan(root, brain=brain)
-        moved, pulled = pull(p, capture, args.offline, refusal)
+        moved, pulled = pull(p, capture, args.offline, refusal, _unanswered(args, ask))
         p = plan(root, brain=brain) if moved else p   # the pulled checkout's pin and installer
     except ApplyError as exc:
-        print(f"brain release apply: {exc}", file=sys.stderr)
+        print(f"brain release apply: {exc}" + (f" (the planning checkout was pulled first: {pulled})" if moved else ""),
+              file=sys.stderr)
         return 2
     out(f"apply    engine.pin {p.pin} of {p.root} on this machine")
     out(f"pull     {pulled}")

@@ -109,13 +109,18 @@ def register(sub, ctx) -> None:
     tg.add_argument("--remote", default="origin", help="the engine's remote (default origin)")
     tg.add_argument("--yes", action="store_true", help="run it without the y/N question (the owner's own script)")
     tg.add_argument("--json", action="store_true", help="the plan as JSON; nothing run")
-    ap = rel.add_parser("apply", help="the install in one owner gesture: the installer's plan, -Apply, the version, "
-                                      "the engine clone, verify, the sessions to restart (brain.releaseapply)")
+    ap = rel.add_parser("apply", help="the install in one owner gesture: the brain's checkout fast-forwarded, the "
+                                      "installer's plan, -Apply, the version, the engine clone, verify, the sessions "
+                                      "to restart (brain.releaseapply)",
+                        description="The install in one owner gesture: the brain's checkout fast-forwarded (on its "
+                                    "default branch and clean only), the installer's plan, one y, then its -Apply, the "
+                                    "version, the engine clone fast-forwarded, the verify, the sessions to restart.")
     ap.add_argument("--planning", help="the brain whose pin is installed (default: --root, else the brain checkout "
                                        "holding this folder, else the personal brain)")
     ap.add_argument("--yes", action="store_true", help="run it without the y/N question (the owner's own script)")
     ap.add_argument("--no-tests", dest="tests", action="store_false", help="brain release verify --no-tests")
-    ap.add_argument("--offline", action="store_true", help="leave the engine clone as it is (no network read)")
+    ap.add_argument("--offline", action="store_true", help="leave the brain's checkout and the engine clone as they are (no "
+                                                              "network read)")
 
 
 def early(args) -> int:
