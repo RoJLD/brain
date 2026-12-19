@@ -284,7 +284,7 @@ function Invoke-MemoryNotes([string]$way) {
     # the import; the export then says it needs the command, exit 3). Its lines as they come, its exit code in
     # $script:notes_code ($null: no Python to run it).
     $script:notes_code = $null
-    $exe = if (Test-Path $venv_python) { $venv_python } else { (Find-Python $Python).path }
+    $exe = if (Test-Path -LiteralPath $venv_python -PathType Leaf) { $venv_python } else { (Find-Python $Python).path }
     if (-not $exe) { return }
     $notes_args = @('-I', '-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'memory_notes.py'), $way, '--personal', $repo)
     if ($Apply -and $way -eq 'import') { $notes_args += '--apply' }

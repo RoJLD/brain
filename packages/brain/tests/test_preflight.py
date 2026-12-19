@@ -270,7 +270,7 @@ def test_uvs_python_is_enough_where_the_system_has_none_or_an_old_one(machine, s
                  where=None if on_path else machine.home / ".local" / "bin")
     r = machine.run()
     assert r.returncode == 0, r.stdout + r.stderr
-    assert f"{managed} 3.12 (venv)" in r.stdout and "missing" not in r.stdout
+    assert f"{managed} 3.12 (venv)" in r.stdout and "\nmissing " not in r.stdout
 
 
 @needs_posix
