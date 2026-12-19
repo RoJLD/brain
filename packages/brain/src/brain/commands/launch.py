@@ -5,10 +5,10 @@ from __future__ import annotations
 
 from ._common import root_of
 
-ORDER = 258   # its place in brain --help's list of commands (brain.commands), after brain seat
+ORDER = 264   # its place in brain --help's list of commands (brain.commands)
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
-USAGE_ORDER = 298   # its usage lines' place in brain --help's epilog, after brain seat's
-NO_PROJECT = ("launch",)
+USAGE_ORDER = 303   # its usage lines' place in brain --help's epilog
+NO_PROJECT = {"launch"}   # its parsers that take no --project after them: the recipe is the machine's
 USAGE = """\
   brain launch [--apply] [--json]   settle the machine it runs on from its recipe (config.json hosts.<machine>: its
                  profile, projects, harnesses, schedules, GitHub credential, the projects' own install commands), step

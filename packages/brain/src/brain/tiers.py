@@ -226,11 +226,15 @@ def check(root: Path | None) -> list[str]:
             errs += _shape(name, s.tier, f"stack {name!r} ({s.project})", stack=True)
     except stacks.StackError:
         pass
-    tier = config.load(root).data.get("tier")
+    from . import machine
+    data = config.load(root).data
     groups = _groups(root)
-    for eid in (tier.get("components") or {}) if isinstance(tier, dict) else {}:
-        if eid not in reg and eid not in groups:
-            errs.append(f"{config.FILE}: tier.components names {eid!r}, no capability, stack or module of that name")
+    named = {"tier": data.get("tier"), **{f"hosts.{n}.profile": h.get("profile") for n, h in machine.hosts(data).items()
+                                          if isinstance(h, dict)}}
+    for where, tier in named.items():
+        comps = tier.get("components") if isinstance(tier, dict) else None
+        errs += [f"{config.FILE}: {where}.components names {eid!r}, no capability, stack or module of that name"
+                 for eid in (comps if isinstance(comps, dict) else {}) if eid not in reg and eid not in groups]
     return errs
 
 

@@ -50,6 +50,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -65,6 +66,8 @@ CLAUDE = "claude-code"
 ASK_S = 20.0          # a tool asked for its state (gh, git, loginctl)
 PLAN_S = 60.0         # a project's install command, its plan
 APPLY_S = 900.0       # the same, applied
+# typed in bash: the token is read with no echo, given to gh by a pipe (printf is the shell's own: no argument shows it)
+TYPE_TOKEN = 'read -rs T && printf %s "$T" | gh auth login --with-token && gh auth setup-git; unset T'
 SOON = timedelta(days=14)
 TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new"
 LINGER = Path("/var/lib/systemd/linger")      # systemd keeps a user's lingering as a file there
@@ -128,6 +131,8 @@ def _install(value, where: str) -> Install:
     more = _strings(value["apply"], f"{where}: apply") if "apply" in value else Install.apply
     if not argv or not more:
         raise RecipeError(f"{where}: argv and apply hold a word at least")
+    if all(w in argv for w in more):
+        raise RecipeError(f"{where}: argv is the plan, which changes nothing: it holds {' '.join(more)}, what applies it")
     if not isinstance(expect, str) or not expect:
         raise RecipeError(f"{where}: expect: what its plan prints once nothing is left (a regular expression)")
     try:
@@ -256,6 +261,7 @@ class Ctx:
     session: str = ""                   # why the owner's gestures do not run here: an agent's session
     applied: bool = False               # the reading after an apply: brain doctor may write its facts
     states: dict[str, Step] = field(default_factory=dict)   # the steps read so far, by name
+    manager: bool = True                # systemd's user manager answers (read by the linger step)
 
     @property
     def me(self) -> str:
@@ -288,13 +294,18 @@ class Ctx:
         return p.returncode, p.stdout or "", p.stderr or "", ""
 
     def which(self, name: str) -> str | None:
-        return shutil.which(name, path=self.env.get("PATH"))
+        """The program ``name`` on the PATH, else in ``~/.local/bin`` (stage 0's home installs), which a shell that is
+        no login shell may lack."""
+        own = Path.home() / ".local" / "bin" / name
+        return shutil.which(name, path=self.env.get("PATH")) or (
+            str(own) if os.name != "nt" and own.is_file() and os.access(own, os.X_OK) else None)
 
     def typed(self, words: list[str] | tuple[str, ...]) -> str:
         """``words`` as the owner types them in this machine's shell: POSIX quotes, PowerShell's on Windows."""
         if not self.windows:
             return shlex.join(words)
-        out = [w if re.fullmatch(r"[A-Za-z0-9_./:\\=+-]+", w) else "'" + w.replace("'", "''") + "'" for w in words]
+        quote = "(['\u2018\u2019\u201a\u201b])"   # each ends a single-quoted text there: written twice
+        out = [w if re.fullmatch(r"[A-Za-z0-9_./:\\=+-]+", w) else "'" + re.sub(quote, r"\1\1", w) + "'" for w in words]
         return ("& " if out[0].startswith("'") else "") + " ".join(out)
 
 
@@ -302,18 +313,29 @@ def context(root: Path | None = None, *, run: Runner | None = None, env: Mapping
             platform: str | None = None) -> Ctx:
     """The launch's context on this machine; :class:`RecipeError` when there is no personal brain, its config.json does
     not read or the recipe is wrong."""
-    from .detail import refused
     from .engineclone import bounded
     cfg = config.load(root)
     if cfg.file is None or cfg.error:
         raise RecipeError(cfg.error or "no personal brain on this machine: the engine's installer with -Personal FOLDER "
                                        "names it (docs/install.md)")
     env = os.environ if env is None else env
+    try:
+        projects.load(cfg.root)
+    except Exception as exc:  # noqa: BLE001 - whatever the YAML reader raises: every step would meet it
+        raise RecipeError(f"{projects.REGISTRY} does not read ({type(exc).__name__}): brain check says where") from None
     r = recipe(cfg.data, machine.name())
     wrong = [e for e in check(cfg) if e.startswith((f"config.json hosts.{r.machine}.", f"config.json hosts.{r.machine}:"))]
     if wrong:
         raise RecipeError("; ".join(wrong))
-    return Ctx(cfg.root, cfg, r, run or bounded, env, platform or sys.platform, refused(dict(env)))
+    return Ctx(cfg.root, cfg, r, run or bounded, env, platform or sys.platform, session_of(env))
+
+
+def session_of(env: Mapping[str, str]) -> str:
+    """Why the owner's gestures do not run here ('' when they do): any marker of an agent's session
+    (brain.gestures.MARKER_NAMES), set even empty, as for the night run: clearing one is not enough."""
+    from . import gestures
+    var = next((v for v in gestures.MARKER_NAMES if v in env), "")
+    return f"the apply is {config.name_of()}'s, not an agent's session's ({var} is set)" if var else ""
 
 
 # --- the owner's gestures ---
@@ -336,8 +358,11 @@ def _declared(c: Ctx) -> Step:
 
 
 def _clone_of_engine(c: Ctx) -> Path | None:
+    """The engine's clone: the one the brain names (brain.engineclone), else ``~/brain-engine``, where stage 0 puts it."""
     from . import engineclone
-    return engineclone.find(c.root, c.cfg)[0]
+    own = Path.home() / "brain-engine"
+    return engineclone.find(c.root, c.cfg)[0] or (
+        own if (own / "packages" / "brain" / "installer" / "install.ps1").is_file() else None)
 
 
 def _tools(c: Ctx) -> Step:
@@ -388,6 +413,12 @@ def _linger(c: Ctx) -> Step:
         return Step("linger", OWNER, UNKNOWN, why)
     if said not in ("yes", "no"):   # no logind session for this user (su -, ssh without one): systemd's own file
         said = "yes" if (LINGER / user).exists() else "no"
+    # entered by su - or sudo -iu, the user's manager does not answer: brain schedule would take the crontab instead
+    up, _, _, _ = c.ask(["systemctl", "--user", "show-environment"])
+    c.manager = up == 0
+    if said == "yes" and not c.manager:
+        return Step("linger", OWNER, TODO, f"lingering on for {user}, but systemd's user manager does not answer in this "
+                    f"shell: log in as {user} (ssh, not su nor sudo), then run brain launch again", rc=up)
     if said == "yes":
         return Step("linger", OWNER, DONE, f"lingering on for {user}: the timers run without a login session", rc=rc)
     root = getattr(os, "geteuid", lambda: 1)() == 0
@@ -431,11 +462,12 @@ def github_repos(c: Ctx) -> list[str]:
 def _github(c: Ctx) -> Step:
     want = c.recipe.github or ("login" if c.windows else "")
     token = want == "token" or (not want and not c.windows)
-    ends = "Ctrl-Z then Enter" if c.windows else "Ctrl-D"
     repos = ", ".join(github_repos(c)) or "this machine's repos"
-    how = ["gh auth login --with-token" if token else "gh auth login", "gh auth setup-git"]
+    # the token never shows as it is typed: read -s on POSIX, gh's own masked prompt on Windows
+    how = ([TYPE_TOKEN] if token and not c.windows else ["gh auth login", "gh auth setup-git"])
     make = (f"a fine-grained token you create at {TOKEN_PAGE}: an expiry, only {repos}, Contents and Pull requests "
-            f"read and write; typed by you into the first command ({ends} ends it)" if token else
+            "read and write; " + ("the line below waits, showing nothing: paste the token, Enter" if not c.windows else
+                                  "gh asks for it: « Paste an authentication token »") if token else
             "your GitHub login, typed by you")
 
     def todo(why: str) -> Step:
@@ -444,7 +476,10 @@ def _github(c: Ctx) -> Step:
     gh = c.which("gh")
     if gh is None:
         return Step("github", OWNER, TODO, "gh is not installed (stage 0 prints its install, no sudo); then " + make, how)
-    rc, out, err, why = c.ask([gh, "api", "-i", "rate_limit"])
+    with tempfile.TemporaryDirectory(prefix="brain-launch-", ignore_cleanup_errors=True) as state:
+        # gh writes a device id in its state folder at its first run: a plan leaves nothing in the home
+        rc, out, err, why = c.ask([gh, "api", "-i", "rate_limit"], env={
+            **c.env, "XDG_STATE_HOME": state, "GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1"})
     status, headers = _headers(out)
     if rc is None:
         return Step("github", OWNER, UNKNOWN, why)
@@ -469,10 +504,12 @@ def _github(c: Ctx) -> Step:
         line += f" ({max((expires - _now()).days, 0)} day(s) left: make the next one)"
     if not want:
         line += f" (hosts.{c.me}.github does not say which it should be; a limited token off your own PCs)"
-    helper, _, _, why = c.ask(["git", "config", "--get-urlmatch", "credential.helper", "https://github.com"])
+    helper, used, _, why = c.ask(["git", "config", "--get-urlmatch", "credential.helper", "https://github.com"])
     if helper is None:
         return Step("github", OWNER, UNKNOWN, f"{line}; {why}")
-    if helper != 0:
+    # gh's own helper, or on an owner's PC the system's (which holds its own login); store, cache... hold nothing of gh's
+    keeps = want != "token" and not c.linux and re.search(r"manager|osxkeychain", used)
+    if "auth git-credential" not in used and not keeps:
         return Step("github", OWNER, TODO, f"{line}; git does not use it yet", ["gh auth setup-git"])
     return Step("github", OWNER, DONE, line)
 
@@ -507,13 +544,21 @@ def _engine(c: Ctx) -> Step:
 
 
 def plugin(c: Ctx) -> Path | None:
-    """Where Claude Code holds the core plugin (its installed_plugins.json), None when it is not installed."""
+    """Where Claude Code holds the core plugin (its installed_plugins.json), None when it is not installed for the user
+    or is turned off (settings.json ``enabledPlugins``)."""
     names = config.claude(c.cfg)
-    f = paths.projects_dir().parent / "plugins" / "installed_plugins.json"
+    key = f"{names['plugin']}@{names['marketplace']}"
+    home = paths.projects_dir().parent
     try:
-        rows = json.loads(f.read_text(encoding="utf-8"))["plugins"][f"{names['plugin']}@{names['marketplace']}"]
-        where = [Path(r["installPath"]) for r in rows]
-    except (OSError, ValueError, KeyError, TypeError):
+        rows = json.loads((home / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))["plugins"][key]
+        where = [Path(r["installPath"]) for r in rows if r.get("scope", "user") == "user"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    try:
+        on = json.loads((home / "settings.json").read_text(encoding="utf-8-sig")).get("enabledPlugins")
+    except (OSError, ValueError, AttributeError):
+        on = None
+    if isinstance(on, dict) and on.get(key) is False:
         return None
     return next((p for p in where if (p / "hooks" / "inject-rules.sh").is_file()), None)
 
@@ -525,7 +570,7 @@ def _hooks(c: Ctx) -> Step:
     if plugin(c) is not None:
         return Step("hooks", OWNER, DONE, f"the plugin {names['plugin']} is installed with its hooks")
     lines = _installer(c)
-    return Step("hooks", OWNER, TODO, f"the plugin {names['plugin']} is not installed with its hooks: the installer's "
+    return Step("hooks", OWNER, TODO, f"the plugin {names['plugin']} is not installed, or turned off: the installer's "
                 f"plan, read, then its -Apply (it changes ~/.claude{'' if lines else '; docs/install.md'}); then restart "
                 "the sessions", lines)
 
@@ -546,6 +591,7 @@ def _identity(c: Ctx) -> Step:
 def _seats(c: Ctx) -> list[Step]:
     from . import seat
     have = seat.declared()
+    first = not have   # the first seat declared is the machine's default, the others never take it
     out = []
     for h in c.recipe.harnesses:
         mine = [s for s in have if s.harness == h]
@@ -553,7 +599,8 @@ def _seats(c: Ctx) -> list[Step]:
             out.append(Step(f"seat:{h}", OWNER, DONE, ", ".join(map(str, mine))))
             continue
         words = ["brain", "seat", "set", "ACCOUNT", *([] if h == CLAUDE else ["--harness", h]),
-                 *([] if have else ["--default"])]
+                 *(["--default"] if first else [])]
+        first = False
         out.append(Step(f"seat:{h}", OWNER, TODO, f"no seat for {h}: the account it works on, by an alias of yours in "
                         "place of ACCOUNT (never an e-mail address)", [c.typed(words), c.typed([*words, "--apply"])]))
     return out
@@ -571,7 +618,8 @@ def _set_names(c: Ctx, names: list[str]) -> tuple[set[str], str]:
     names = [n for n in names if ENV_NAME.fullmatch(n)]
     if c.windows:
         return {n for n in names if c.env.get(n) or _user_env(n)}, ""
-    script = 'for n in "$@"; do [ -z "${!n:-}" ] || printf "set:%s\\n" "$n"; done'
+    # printenv: what the timer's program gets, so a variable set without export is not one
+    script = 'for n in "$@"; do [ -z "$(printenv "$n")" ] || printf "set:%s\\n" "$n"; done'
     clean = {k: v for k, v in c.env.items() if k not in names}   # what the login shell itself sets, not this one
     rc, out, _, why = c.ask(["bash", "-lc", script, "brain", *names], env=clean)
     if rc != 0:
@@ -610,7 +658,8 @@ def _topic(c: Ctx) -> Step:
     if not lacking:
         return Step("topic", OWNER, DONE, "a notification channel has its variables set (never shown)")
     channel = next(n for n, ch in used.items() if set(ch.env_names()) & set(lacking))
-    where = "your user environment" if c.windows else f"{login_file().name} (what a timer's login shell reads)"
+    where = ("your user environment" if c.windows else
+             f"{login_file().name} (what a timer's login shell reads), with export")
     edit = [] if c.windows else [f"${{EDITOR:-nano}} {shlex.quote(str(login_file()))}"]
     return Step("topic", OWNER, TODO, f"{', '.join('$' + v for v in lacking)} not set: the alerts pass would send "
                 f"nothing; a value you add yourself to {where}, the first command says how",
@@ -629,7 +678,15 @@ def _profile(c: Ctx) -> Step:
     base = want.get("base", tiers.BUILT_IN)
     comps = tiers.expand({str(k): bool(v) for k, v in (want.get("components") or {}).items()}, now.groups)
     target = tiers.Choice(base, comps, "recipe", now.machine, groups=now.groups)
+    unknown = sorted(k for k in comps if k not in reg)
+    if unknown:
+        return Step("profile", BRAIN, FAILED, f"the recipe's profile names {', '.join(unknown)}: no capability, stack or "
+                    "module of that name (brain profile list)")
     if tiers.active(reg, now)[0] == tiers.active(reg, target)[0]:
+        lacks = sorted(_extras_missing(reg, tiers.active(reg, now)[0]))
+        if lacks:   # what the profile adds is the installer's to install
+            return Step("profile", OWNER, TODO, f"{tiers.label(now)}: {', '.join(lacks)} not installed yet: the "
+                        "installer's plan, read, then its -Apply", _installer(c))
         return Step("profile", BRAIN, DONE, tiers.label(now))
 
     def apply() -> tuple[int, str]:
@@ -645,9 +702,17 @@ def _profile(c: Ctx) -> Step:
                 [c.typed(words)], run=apply)
 
 
+def _extras_missing(reg: dict, on: set[str]) -> set[str]:
+    """The capabilities of ``on`` whose pip extra's module does not import here."""
+    from . import probe
+    return {e for e in on if reg[e].pip and not all(probe._module(r) for r in reg[e].requires if r in probe.MODULES)}
+
+
 def _clones(c: Ctx) -> Step:
     from . import projectclone as pc
-    plan_cmd = ["brain projects clone"]
+    # the same plan as this step's: with no projects in the recipe, brain projects clone alone plans the whole registry
+    own = sorted(_registry(c.root)[1])
+    plan_cmd = ["brain projects clone" + (f" --project {own[0]}" if pc.held(c.cfg.data, c.me) is None and own else "")]
     try:
         plan = pc.plan(c.root, cfg_data=c.cfg.data, names=list(c.recipe.projects))
     except pc.RootError as exc:
@@ -657,8 +722,12 @@ def _clones(c: Ctx) -> Step:
     if plan.misplaced:
         return Step("clones", BRAIN, FAILED, plan.misplaced, plan_cmd)
     todo = [t for t in plan.targets if t.state == pc.CLONE]
-    lost = [t for t in plan.targets if t.state == pc.SKIPPED]
-    said = f"; not planned: {', '.join(f'{t.rel} ({t.note})' for t in lost)}" if lost else ""
+    # a target that cannot be cloned and is not where the registry says: the machine does not hold what it should
+    lost = [t for t in plan.targets if t.state == pc.SKIPPED
+            and not (Path(t.path) if t.path else plan.registry / os.path.expanduser(t.rel)).exists()]
+    said = f"; cannot be cloned: {', '.join(f'{t.rel} ({t.note})' for t in lost)}" if lost else ""
+    if lost and not todo:
+        return Step("clones", BRAIN, FAILED, said[2:], plan_cmd)
     if not todo:
         return Step("clones", BRAIN, DONE, f"{plan.count(pc.HERE)} checkout(s) in {plan.root.path.as_posix()}{said}")
     line = f"to clone into {plan.root.path.as_posix()}: {', '.join(t.rel for t in todo)}{said}"
@@ -680,16 +749,20 @@ def _schedules(c: Ctx) -> Step:
         declared = schedule.declared(registry)
     except schedule.ScheduleError as exc:
         return Step("schedules", BRAIN, FAILED, str(exc), cmd)
+    if not c.manager and any(s.here(c.me) for s in declared):
+        return Step("schedules", BRAIN, WAITS, "systemd's user manager does not answer in this shell (the linger step)", cmd)
     sys_ = schedule.system()
-    steps = schedule.plan(declared, c.me, sys_)
-    todo = [s for s in steps if s.action in ("create", "update", "remove")]
-    notes = [s.line for s in steps if s.action == "note" and s.name]   # a note with no name is the lingering's
+    steps = schedule.plan(declared, c.me, sys_, unread=schedule.absent(registry))
+    known = schedule.installed()   # a task there and not recorded (a run cut before its record): recorded by the apply
+    todo = [s for s in steps if s.action in ("create", "update", "remove") or s.action == "same" and s.name not in known]
+    notes =[s.line for s in steps if s.action == "note" and s.name]   # a note with no name is the lingering's
     live = [s.name for s in declared if s.here(c.me)]
     if todo:
         def apply() -> tuple[int, str]:
             rc, text = _quiet(lambda: schedule.install(registry, True, here=c.me))
             return rc, text
-        return Step("schedules", BRAIN, TODO, "; ".join(f"{s.action} {s.name}" for s in todo), cmd, run=apply)
+        return Step("schedules", BRAIN, TODO, "; ".join(
+            f"{'record' if s.action == 'same' else s.action} {s.name}" for s in todo), cmd, run=apply)
     if notes:
         return Step("schedules", BRAIN, UNKNOWN, "; ".join(notes), cmd)
     off = "" if c.recipe.schedules else " (the recipe: schedules off)"
@@ -716,11 +789,6 @@ def _program(c: Ctx, argv: tuple[str, ...], cwd: Path) -> list[str]:
     return [c.which(head) or head, *argv[1:]]
 
 
-def _last(*texts: str) -> str:
-    lines = [CONTROL.sub("", ln).strip() for t in texts for ln in t.splitlines() if ln.strip()]
-    return " / ".join(lines[-2:])[:400] or "no output"
-
-
 def _installs(c: Ctx) -> list[Step]:
     registry = projects.load(c.root) if c.recipe.install else {}
     return [_one_install(c, i, registry) for i in c.recipe.install]
@@ -736,17 +804,20 @@ def _one_install(c: Ctx, i: Install, registry: Mapping[str, projects.Project]) -
     if c.session:
         return Step(name, BRAIN, UNKNOWN, f"not read from an agent's session{about}: {i.project}'s own command, whose "
                     "plan the first two lines print", shown)
-    rc, out, err, why = c.ask(_program(c, i.argv, root), timeout=PLAN_S, cwd=root)
+    # what the project's command prints is never shown nor kept: it may name a secret (an URL, a key)
+    rc, out, _, why = c.ask(_program(c, i.argv, root), timeout=PLAN_S, cwd=root)
     if rc is None or rc != 0:
-        return Step(name, BRAIN, FAILED, f"its plan did not run{about}: {why or f'exit {rc}: {_last(out, err)}'}", shown, rc)
+        return Step(name, BRAIN, FAILED, f"its plan did not run{about}: {why or f'exit {rc}'}; the lines below say why",
+                    shown, rc)
     if re.search(i.expect, out.replace("\r\n", "\n"), re.M):
         return Step(name, BRAIN, DONE, f"{i.project}: nothing to do{about}", rc=rc)
     if c.left("linger"):
         return Step(name, BRAIN, WAITS, f"{i.project}'s command{about} comes after the lingering session", shown)
 
     def apply() -> tuple[int, str]:
-        code, o, e, w = c.ask([*_program(c, i.argv, root), *i.apply], timeout=APPLY_S, cwd=root)
-        return (1, w) if code is None else (code, _last(o, e))
+        code, _, _, w = c.ask([*_program(c, i.argv, root), *i.apply], timeout=APPLY_S, cwd=root)
+        return (1, w) if code is None else (code, f"exit {code}" + (
+            f"; {c.typed([*i.argv, *i.apply])} in {root} says why" if code else ""))
 
     return Step(name, BRAIN, TODO, f"{i.project}'s command{about}; its plan, to read first", shown, rc, apply)
 
@@ -829,7 +900,11 @@ CHECKS = (_rules, _doctor)
 def _read(c: Ctx, readers) -> list[Step]:
     out: list[Step] = []
     for fn in readers:
-        got = fn(c)
+        try:
+            got = fn(c)
+        except Exception as exc:  # noqa: BLE001 - one step that breaks never takes the others, nor the report, with it
+            who = OWNER if fn in OWNERS else BRAIN if fn in BRAINS else CHECK
+            got = Step(fn.__name__.strip("_"), who, UNKNOWN, f"could not be read ({type(exc).__name__})")
         for s in got if isinstance(got, list) else [got]:
             c.states[s.name] = s
             out.append(s)
@@ -857,12 +932,17 @@ def apply(c: Ctx, say: Callable[[str], object] = lambda line: None) -> list[Step
     c.states.clear()
     _read(c, OWNERS)
     failed: dict[str, tuple[int, str]] = {}
+    ran: set[str] = set()
     for fn in BRAINS:
         for s in _read(c, (fn,)):
             if s.state != TODO or s.run is None:
                 continue
             say(f"{'run':<8} {s.name}: {s.line}")
-            rc, text = s.run()
+            ran.add(s.name)
+            try:
+                rc, text = s.run()
+            except Exception as exc:  # noqa: BLE001 - said on its step; the next one goes on
+                rc, text = 1, f"stopped by {type(exc).__name__}"
             say(f"{'done' if rc == 0 else 'failed':<8} {s.name}: {text}")
             if rc != 0:
                 failed[s.name] = (rc, text)
@@ -872,7 +952,7 @@ def apply(c: Ctx, say: Callable[[str], object] = lambda line: None) -> list[Step
         if s.name in failed and s.state != DONE:
             s.state, (s.rc, why) = FAILED, failed[s.name]
             s.line = f"{s.line}: {why}"
-        elif s.who == BRAIN and s.state == TODO:   # it ran, ended well, and is still to do
+        elif s.name in ran and s.who == BRAIN and s.state == TODO:   # it ran, ended well, and is still to do
             s.state, s.line = FAILED, f"applied, and still to do: {s.line}"
     return out
 

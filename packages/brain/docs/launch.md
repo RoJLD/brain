@@ -84,7 +84,8 @@ from any folder (`git -C` would otherwise read it inside the engine's clone).
 3. **The owner's gestures, in order**, each `[done]` or `[todo]` where the machine can tell:
    1. `sudo`: the root line.
    2. The GitHub login, a secret typed by you: `gh auth login` on your own PC; on a server or a container, a
-      fine-grained token limited to the machine's repos, with an expiry, then `gh auth login --with-token`.
+      fine-grained token limited to the machine's repos, with an expiry, pasted into a line that shows nothing
+      (`read -rs`) and hands it to `gh auth login --with-token`.
    3. The installer: the machine named first (`BRAIN_MACHINE` in the file a login shell reads: `~/.bash_profile`
       when it exists, as on Fedora, else `~/.profile`; before its first ledger line; a host name that is not a plain
       name asks for `--machine`), the
@@ -124,8 +125,7 @@ Yours, in order (each typed by you, on this machine)
   todo     linger: lingering off for ada: the timers would stop with your last session
            sudo loginctl enable-linger ada
   todo     github: the login here reaches the whole account, and the recipe asks for a limited token: a fine-grained token you create at ...
-           gh auth login --with-token
-           gh auth setup-git
+           read -rs T && printf %s "$T" | gh auth login --with-token && gh auth setup-git; unset T
   ...
 The brain's (brain launch --apply)
   waits    clones: to clone into /srv/code: lab; after the GitHub login
@@ -192,7 +192,9 @@ the project's command and how to tell it is done.
 
 `brain launch` runs the plan and says `done` or `todo`; `--apply` runs `argv` with `apply`, then the plan again: a
 command that ends well and is still to do is a failure. It comes after the clones, and on Linux it waits for the
-lingering session (a user timer stops with your last session until then). From an agent's session it is not run at
+lingering session (a user timer stops with your last session until then). What the command prints is never shown nor
+kept, since it may name a secret: on a failure the step says the exit code and the lines that say why. An `argv` that
+already holds the `apply` arguments is refused. From an agent's session it is not run at
 all, not even its plan (`unknown`): the owner guard cannot see what a declared command does.
 
 ### The steps
@@ -201,7 +203,7 @@ all, not even its plan (`unknown`): the owner guard cannot see what a declared c
 |---|---|---|
 | `recipe` | yours, a pull request | `config.json` names the machine; a doubt on its identity (`brain doctor`) stops the apply |
 | `tools` | yours | stage 0, run again from the engine's clone when there is one, misses nothing |
-| `linger` | yours, `sudo` | `loginctl` says lingering is on (or systemd's own file, without a login session); a crontab needs none; nothing to do when nothing is scheduled here, on Windows and on macOS |
+| `linger` | yours, `sudo` | `loginctl` says lingering is on (or systemd's own file) and your user manager answers: it does not in a shell entered by `su` or `sudo -iu`, where the timers wait; a crontab needs none; nothing to do when nothing is scheduled here, on Windows and on macOS |
 | `github` | yours, a secret | GitHub answers the login `gh` holds, it is the kind the recipe asks for, and git uses it |
 | `engine` | yours | the engine is not behind the brain's pin |
 | `hooks` | yours, the installer's `-Apply` | Claude Code holds the core plugin with its hooks |
@@ -217,8 +219,9 @@ tool slow, down or answering something else: never taken for done) or `failed`.
 
 - **Nothing is remembered.** Each run reads the machine, so a run cut between two steps is resumed by the next one,
   and on a settled machine a second run changes nothing.
-- **The GitHub token.** You type it into `gh auth login --with-token`, and `gh` keeps it: `brain launch` never reads,
-  stores, prints or passes it. It asks GitHub through `gh` (`gh api -i rate_limit`) and reads two headers of the answer:
+- **The GitHub token.** You paste it into the line the step prints, in bash: `read -rs` shows nothing as you do, the pipe
+  gives it to `gh auth login --with-token`, and `gh` keeps it (on Windows, `gh auth login` asks for it, masked).
+  `brain launch` never reads, stores, prints or passes it. It asks GitHub through `gh` (`gh api -i rate_limit`) and reads two headers of the answer:
   an account's login has scopes, a fine-grained token none; a token with an expiry says its date, and the plan says so
   14 days before. Make it for the repos the step names, with Contents and Pull requests read and write.
 - **The quota** line shows the state of the account's windows as this machine last read it: a machine is not launched to

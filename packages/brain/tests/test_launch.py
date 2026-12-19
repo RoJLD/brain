@@ -71,12 +71,14 @@ class Tools:
         self.preflight = (0, "ok       bash\n", "")
         self.slow: set[str] = set()
         self.garbage: set[str] = set()
-        self.apply_code = 0
+        self.apply_code = self.plan_code = self.manager = 0
+        self.envs: dict[str, dict] = {}
         self.rules = json.dumps({"hookSpecificOutput": {"additionalContext": "# the rules\nbe kind\n"}})
 
     def __call__(self, argv, *, timeout, cwd=None, env=None, **kw):
         self.calls.append(list(argv))
         name = Path(argv[0]).name
+        self.envs[name] = dict(env or {})
         if name in self.slow:
             raise subprocess.TimeoutExpired(argv, timeout)
         if name in self.garbage:
@@ -89,10 +91,13 @@ class Tools:
             return self.preflight
         if name == "loginctl":
             return (0, self.linger + "\n", "") if self.linger in ("yes", "no") else (1, "", "not logged in or lingering")
+        if name == "systemctl":
+            return self.manager, "", "" if self.manager == 0 else "Failed to connect to bus: No medium found\n"
         if name == "gh":
             return self.gh
         if name == "git" and "--get-urlmatch" in argv:
-            return (0, "!gh auth git-credential\n", "") if self.helper else (1, "", "")
+            return (0, "!/usr/bin/gh auth git-credential\n" if self.helper is True else f"{self.helper}\n",
+                    "") if self.helper else (1, "", "")
         if name == "git":
             return (0, "Ada\n", "") if self.identity else (1, "", "")
         if name == "bash" and argv[1] == "-lc":
@@ -102,8 +107,8 @@ class Tools:
         if name == "python3":
             if "--apply" in argv:
                 self.installed = self.apply_code == 0
-                return self.apply_code, "done\n", "" if self.installed else "no network\n"
-            return 0, "nothing to do\n" if self.installed else "plan only\n", ""
+                return self.apply_code, "done\n", "" if self.installed else f"401 for https://x/y?key={SECRET}\n"
+            return self.plan_code, "nothing to do\n" if self.installed else f"plan only {SECRET}\n", SECRET
         raise AssertionError(f"a call the test does not know: {argv}")
 
 
@@ -247,6 +252,7 @@ def test_the_whole_recipe_reads_and_keeps_a_newer_key_out():
     ({"install": [{**TIMER, "argv": []}]}, "argv and apply hold a word"),
     ({"install": [{**TIMER, "argv": ["a\nb"]}]}, "control character"),
     ({"install": [TIMER, TIMER]}, "capture-timer is declared twice"),
+    ({"install": [{**TIMER, "argv": [*TIMER["argv"], "--apply"]}]}, "argv is the plan, which changes nothing"),
     ([], "an object"),
 ])
 def test_a_recipe_of_another_shape_is_refused(entry, why):
@@ -293,7 +299,7 @@ def test_the_plan_names_each_gesture_in_order_with_its_command_and_changes_nothi
     mine = [x.name for x in steps if x.who == launch.OWNER and x.state == launch.TODO]
     assert mine == ["linger", "github", "hooks", "git", "seat:claude-code", "topic"]
     assert s["linger"].commands == ["sudo loginctl enable-linger ada"]
-    assert s["github"].commands == ["gh auth login --with-token", "gh auth setup-git"]
+    assert s["github"].commands == [launch.TYPE_TOKEN] and launch.TYPE_TOKEN.startswith("read -rs T && ")
     assert s["seat:claude-code"].commands == ["brain seat set ACCOUNT --default", "brain seat set ACCOUNT --default --apply"]
     assert s["topic"].commands[0] == "brain notify setup ntfy" and "BRAIN_NTFY_TOPIC" in s["topic"].line
     assert s["clones"].state == launch.TODO and "lab" in s["clones"].line and "other" not in s["clones"].line
@@ -340,10 +346,24 @@ def test_a_token_near_its_end_is_said(box):
     assert s.state == "done" and "(5 day(s) left: make the next one)" in s.line
 
 
-def test_git_not_using_the_login_is_the_one_command_left(box):
-    box["tools"].gh = (0, TOKEN, "")
+@pytest.mark.parametrize("helper", [False, "store", "cache", "manager"])
+def test_git_not_using_the_login_is_the_one_command_left(box, helper):
+    """Another helper (store, cache) holds nothing of gh's: the clones would fail."""
+    box["tools"].gh, box["tools"].helper = (0, TOKEN, ""), helper
     s = launch._github(ctx(box))
     assert s.state == "todo" and s.commands == ["gh auth setup-git"]
+
+
+def test_the_system_s_helper_serves_the_owner_s_pc(box):
+    box["tools"].gh, box["tools"].helper = (0, ACCOUNT, ""), "manager"
+    assert launch._github(ctx(box, {"github": "login"}, platform="win32")).state == "done"
+
+
+def test_asking_gh_leaves_nothing_in_the_home(box):
+    """gh writes a device id in its state folder at its first run: a folder of the plan's own, gone after it."""
+    launch._github(ctx(box))
+    env = box["tools"].envs["gh"]
+    assert env["GH_TELEMETRY"] == "0" and not Path(env["XDG_STATE_HOME"]).exists()
 
 
 def test_no_secret_a_tool_prints_is_ever_shown_or_passed(box):
@@ -374,6 +394,17 @@ def test_no_logind_session_reads_systemd_s_own_file(box):
     assert launch._linger(c).state == launch.TODO
     (launch.LINGER / "ada").write_text("", encoding="utf-8")
     assert launch._linger(c).state == launch.DONE
+
+
+def test_a_shell_without_the_user_s_manager_holds_the_timers(box):
+    """Entered by su or sudo -iu: systemd's user manager does not answer, and brain schedule would take the crontab."""
+    declare(box, RECIPE)
+    gestures_done(box)
+    box["tools"].manager = 1
+    _, s = run_apply(box)
+    assert s["linger"].state == "todo" and "log in as ada" in s["linger"].line
+    assert s["schedules"].state == "waits" and s["install:capture-timer"].state == "waits"
+    assert box["sched"].tasks == {} and not box["tools"].installed
 
 
 @pytest.mark.parametrize("entry, platform, lacks, systemd, state", [
@@ -479,10 +510,149 @@ def test_an_install_command_that_fails_is_said(box):
     gestures_done(box)
     box["tools"].apply_code = 3
     c, s = run_apply(box)
-    assert s["install:capture-timer"].state == "failed" and s["install:capture-timer"].rc == 3
-    assert "no network" in s["install:capture-timer"].line
+    step = s["install:capture-timer"]
+    assert step.state == "failed" and step.rc == 3
+    assert "exit 3; python3 tools/timer.py --apply in" in step.line   # how to read why, never what it printed
     rep = launch.report(c, list(s.values()), lifecycle.APPLY, lifecycle.stamp())
-    assert not rep["ok"] and lifecycle.exit_code(rep) == 1
+    assert not rep["ok"] and lifecycle.exit_code(rep) == 1 and SECRET not in json.dumps(rep)
+
+
+def test_what_a_project_s_command_prints_is_never_shown(box, capsys):
+    declare(box, RECIPE)
+    gestures_done(box)
+    box["tools"].apply_code = 1
+    assert launch.main(None, do=True, ctx=ctx(box)) == 1
+    box["tools"].plan_code = 2
+    c = ctx(box)
+    assert by_name(launch.read(c))["install:capture-timer"].line.startswith("its plan did not run")
+    assert launch.main(None, ctx=c) == 1
+    said = capsys.readouterr()
+    assert SECRET not in said.out + said.err + launch.report_file().read_text(encoding="utf-8")
+
+
+def test_a_step_that_only_waited_is_never_said_failed(box):
+    """Lingering read unknown, then on: the command was not run, so it is still to do."""
+    declare(box, RECIPE)
+    gestures_done(box)
+    box["tools"].slow = {"loginctl"}
+    real = schedule.install
+
+    def install(*a, **k):
+        box["tools"].slow = set()
+        return real(*a, **k)
+    box["monkeypatch"].setattr(schedule, "install", install)
+    _, s = run_apply(box)
+    assert s["install:capture-timer"].state == "todo" and not box["tools"].installed
+
+
+def test_a_step_that_breaks_takes_nothing_with_it(box):
+    declare(box, RECIPE)
+    gestures_done(box)
+    from brain import projectclone
+    box["monkeypatch"].setattr(projectclone, "plan", lambda *a, **k: (_ for _ in ()).throw(RuntimeError(SECRET)))
+    steps = by_name(launch.read(ctx(box)))
+    assert steps["clones"].state == "unknown" and steps["clones"].line == "could not be read (RuntimeError)"
+    assert steps["schedules"].state == "todo" and steps["linger"].state == "done"
+
+
+def test_a_task_there_and_not_recorded_is_recorded(box):
+    """A run cut before brain schedule wrote its record: the task is there, and nothing would watch or remove it."""
+    declare(box, RECIPE)
+    gestures_done(box)
+    run_apply(box)
+    schedule.record_file().unlink()
+    s = launch._schedules(ctx(box))
+    assert s.state == "todo" and s.line == "record alerts-pass"
+    run_apply(box)
+    assert list(schedule.installed()) == ["alerts-pass"]
+
+
+def test_a_project_not_held_here_never_stops_the_schedules(box):
+    """Its schedules: is a file of a checkout this machine has not: left out, and no task taken for an undeclared one."""
+    f = box["repos"] / "reg" / "projects.yaml"
+    f.write_text(REGISTRY.replace("  root: ../other\n", "  root: ../other\n  schedules: ops/schedules.yaml\n"), encoding="utf-8")
+    declare(box, RECIPE)
+    gestures_done(box)
+    _, s = run_apply(box)
+    assert s["schedules"].state == "done" and list(box["sched"].tasks) == ["alerts-pass"]
+    registry = projects.load(None)
+    assert schedule.absent(registry) == ["other"]
+    record = {"alerts-pass": {"system": "fake"}, "others-task": {"system": "fake"}}
+    steps = schedule.plan(schedule.declared(registry), "box1", box["sched"], record=record, unread=["other"])
+    assert [x.action for x in steps] == ["same", "note"] and "others-task kept" in steps[1].line
+
+
+def test_a_project_that_cannot_be_cloned_is_not_settled(box):
+    run_git(box["repos"] / "reg", "remote", "remove", "origin")
+    s = launch._clones(ctx(box))
+    assert s.state == "failed" and "lab (no remote" in s.line
+
+
+def test_the_clones_command_gives_the_step_s_own_plan(box, capsys):
+    s = launch._clones(ctx(box, {}))
+    assert s.state == "done" and s.commands == []
+    (box["repos"] / "reg" / "projects.yaml").write_text(
+        REGISTRY.replace("  root: .\n", "  root: .\n  repos: [., ../engine]\n"), encoding="utf-8")
+    s = launch._clones(ctx(box, {}))
+    assert s.commands == ["brain projects clone --project home"] and s.line.endswith(": engine")
+
+
+def test_a_registry_that_does_not_read_is_refused_with_a_report(box, capsys):
+    declare(box, RECIPE)
+    (box["repos"] / "reg" / "projects.yaml").write_text("home: {root: .\n<<<<<<< HEAD\n", encoding="utf-8")
+    assert launch.main(None, as_json=True) == 2
+    assert "projects.yaml does not read" in json.loads(capsys.readouterr().out)["refused"]
+
+
+def test_two_harnesses_have_one_default_seat(box):
+    c = ctx(box, {"harnesses": ["claude-code", "cursor"]})
+    first, second = launch._seats(c)
+    assert "--default" in first.commands[0] and "--default" not in second.commands[0]
+
+
+@pytest.mark.parametrize("settings, scope, there", [(None, "user", True), ({"enabledPlugins": {}}, "user", True),
+                                                    ("off", "user", False), (None, "project", False)])
+def test_a_plugin_turned_off_is_not_installed(box, settings, scope, there):
+    c = ctx(box)
+    plugin_installed(box)
+    names = config.claude(c.cfg)
+    key, home = f"{names['plugin']}@{names['marketplace']}", Path(os.environ["CLAUDE_CONFIG_DIR"])
+    f = home / "plugins" / "installed_plugins.json"
+    f.write_text(f.read_text(encoding="utf-8").replace('"user"', f'"{scope}"'), encoding="utf-8")
+    if settings is not None:
+        (home / "settings.json").write_text(json.dumps({"enabledPlugins": {key: False}} if settings == "off" else settings),
+                                            encoding="utf-8")
+    assert (launch.plugin(c) is not None) is there
+    assert launch._hooks(c).state == ("done" if there else "todo")
+
+
+def test_stage_0_s_own_clone_gives_the_installer_s_lines(box):
+    c = ctx(box)
+    inst = box["tmp"] / "home" / "brain-engine" / "packages" / "brain" / "installer"
+    inst.mkdir(parents=True)
+    for n in ("install.ps1", "preflight.sh"):
+        (inst / n).write_text("", encoding="utf-8")
+    box["monkeypatch"].setattr(Path, "home", lambda: box["tmp"] / "home")
+    assert launch._tools(c).state == "done"
+    plan, apply = launch._hooks(c).commands
+    assert plan.startswith("pwsh -NoProfile -File ") and "-Personal" in plan and apply == plan + " -Apply"
+
+
+def test_a_profile_s_extras_not_installed_stay_the_owner_s(box):
+    box["monkeypatch"].setattr(launch, "_extras_missing", lambda reg, on: {"tui"})
+    s = launch._profile(ctx(box, {"profile": {"base": "default"}}))
+    assert (s.who, s.state) == ("owner", "todo") and "tui not installed yet" in s.line
+
+
+def test_a_profile_s_unknown_component_is_refused(box):
+    s = launch._profile(ctx(box, {"profile": {"components": {"no-such-thing": True}}}))
+    assert s.state == "failed" and "no-such-thing" in s.line
+    assert any("hosts.box1.profile.components names 'no-such-thing'" in e for e in tiers.check(None))
+
+
+@pytest.mark.parametrize("marker", ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "BRAIN_AGENT_SESSION"])
+def test_any_marker_of_an_agent_s_session_refuses(marker):
+    assert marker in launch.session_of({marker: ""}) and launch.session_of({"PATH": "x"}) == ""
 
 
 def test_an_install_command_that_ends_well_and_did_nothing_is_failed(box):
@@ -641,6 +811,7 @@ def test_no_personal_brain_is_refused(tmp_path, monkeypatch, capsys):
     ("linux", ["x", "it's $HOME"], "x 'it'\"'\"'s $HOME'"),
     ("win32", ["python", "D:\\a b\\x.py", "it's", "%x%", "$y"], "python 'D:\\a b\\x.py' 'it''s' '%x%' '$y'"),
     ("win32", ["C:\\Program Files\\t.exe", "-a"], "& 'C:\\Program Files\\t.exe' -a"),
+    ("win32", ["cd", "C:\\x\u2019; calc; \u2019y"], "cd 'C:\\x\u2019\u2019; calc; \u2019\u2019y'"),
 ])
 def test_a_printed_command_is_quoted_for_its_shell(box, platform, words, want):
     assert ctx(box, platform=platform).typed(words) == want
@@ -676,7 +847,7 @@ def test_the_rules_are_read_from_the_plugin_s_real_hook(box):
 def test_a_login_shell_is_asked_for_names_never_for_values(box):
     from brain.engineclone import bounded
     home = box["tmp"] / "home"
-    (home / ".bash_profile").write_text(f"export BRAIN_NTFY_TOPIC={SECRET}\n", encoding="utf-8")
+    (home / ".bash_profile").write_text(f"export BRAIN_NTFY_TOPIC={SECRET}\nNOT_EXPORTED=x\n", encoding="utf-8")
     c = ctx(box)
     c.env = {**os.environ, "HOME": str(home), "OTHER_TOPIC": "set in this shell alone"}
     seen = []
@@ -686,5 +857,5 @@ def test_a_login_shell_is_asked_for_names_never_for_values(box):
         seen.append(p.stdout)
         return p
     c.run = run
-    assert launch._set_names(c, ["BRAIN_NTFY_TOPIC", "OTHER_TOPIC", "NOT_SET", "bad;name"]) == ({"BRAIN_NTFY_TOPIC"}, "")
+    assert launch._set_names(c, ["BRAIN_NTFY_TOPIC", "OTHER_TOPIC", "NOT_SET", "NOT_EXPORTED", "bad;name"]) == ({"BRAIN_NTFY_TOPIC"}, "")
     assert seen == ["set:BRAIN_NTFY_TOPIC\n"]

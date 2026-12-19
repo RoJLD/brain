@@ -152,6 +152,8 @@ def machine() -> str:
 def _entries(p: projects.Project) -> dict:
     value = getattr(p, "schedules", None)
     if isinstance(value, str):
+        if not p.root.is_dir():   # a project this machine does not hold (:func:`absent`): nothing to read, no error
+            return {}
         f = p.root / value
         if not f.is_file():
             raise ScheduleError(f"project {p.name}: schedules file {value} not found")
@@ -257,21 +259,31 @@ def _floor(conf: dict, every: float | None, where: str) -> float | None:
 
 
 def parse(p: projects.Project) -> list[Schedule]:
-    """The project's schedules; ScheduleError on a bad entry."""
-    return [_entry(p.name, str(name), conf) for name, conf in _entries(p).items()]
+    """The project's schedules, each with the machines that run none (:func:`machines_off`); ScheduleError on a bad
+    entry."""
+    out = [_entry(p.name, str(name), conf) for name, conf in _entries(p).items()]
+    off = machines_off() if out else frozenset()
+    for s in out:
+        s.off = off
+    return out
+
+
+def absent(registry: Mapping[str, projects.Project]) -> list[str]:
+    """The projects whose ``schedules:`` is a file of a checkout this machine does not hold: what they declare here is
+    not known, so a plan never takes one of their tasks for one no longer declared."""
+    return [p.name for p in registry.values() if isinstance(getattr(p, "schedules", None), str)
+            and not p.root.is_dir()]
 
 
 def declared(registry: Mapping[str, projects.Project]) -> list[Schedule]:
-    """Every project's schedules, names unique across them, each with the machines that run none
-    (:func:`machines_off`); ScheduleError on the first bad entry."""
-    out, seen, off = [], {}, machines_off()
+    """Every project's schedules, names unique across them; ScheduleError on the first bad entry."""
+    out, seen = [], {}
     for p in registry.values():
         for s in parse(p):
             if s.name in seen:
                 raise ScheduleError(f"schedule {s.name}: declared by {seen[s.name]} and {s.project} (names are "
                                     "global)")
             seen[s.name] = s.project
-            s.off = off
             out.append(s)
     return out
 
@@ -665,10 +677,17 @@ def _step(s: Schedule, sys_: System, python: Path) -> Step:
 
 
 def plan(schedules: list[Schedule], here: str, sys_: System | None, python: Path | None = None,
-         record: dict | None = None) -> list[Step]:
+         record: dict | None = None, unread: list[str] | None = None) -> list[Step]:
     """What brain schedule install would do on this machine: a step per schedule declared here, enabled: false or
-    recorded as installed and no longer declared."""
+    recorded as installed and no longer declared. ``unread``: the projects whose schedules file is not here
+    (:func:`absent`): a recorded task no project read declares may be theirs, and is kept."""
     record = installed() if record is None else record
+    known = {s.name for s in schedules}
+    if unread and here not in machines_off():
+        kept = [n for n in sorted(record) if n not in known]
+        record = {n: r for n, r in record.items() if n in known}
+    else:
+        kept = []
     live = [s for s in schedules if s.here(here)]
     if sys_ is None:
         return [Step("note", s.name, f"schedule {s.name}: {s.when()}: no scheduler supported here yet "
@@ -677,6 +696,8 @@ def plan(schedules: list[Schedule], here: str, sys_: System | None, python: Path
     steps = [_moved(s.name, elsewhere[s.name], sys_) if s.name in elsewhere else _step(s, sys_, python or interpreter())
              for s in live]
     steps += _removals(record, {s.name for s in live}, elsewhere, sys_)
+    steps += [Step("note", "", f"note     schedule {n} kept: no project read here declares it, and "
+                   f"{', '.join(unread or [])}'s schedules file is not on this machine") for n in kept]
     return steps + [Step("note", "", f"note     {n}") for n in sys_.notes(live)]
 
 
@@ -736,7 +757,7 @@ def install(registry: Mapping[str, projects.Project], apply: bool = False, *, ru
         print(f"brain schedule: install --apply refused: {rstate.refusal()}", file=sys.stderr)
         return 2
     record = rstate.data
-    steps = plan(schedules, here, sys_, record=record)
+    steps = plan(schedules, here, sys_, record=record, unread=absent(registry))
     rows = [{"action": st.action, "name": st.name, "line": st.line,
              "outcome": _apply(st, sys_, record) if apply and st.action != "note" else ""} for st in steps]
     unsaved = ""
