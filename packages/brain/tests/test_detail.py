@@ -242,6 +242,35 @@ def test_argv_runs_the_installer_the_brain_declares(tmp_path, monkeypatch):
         detail.argv(["setup/other.ps1"], tmp_path)
 
 
+def test_an_installer_s_apply_has_the_time_its_verify_step_may_take(tmp_path, monkeypatch, brain_home):
+    """wi-brain-queue-apply-install-timeout: install.ps1 -Apply ends with brain release verify, whose own limits the
+    run adds to the installer's; any other command, the plan included, keeps the 15 minutes."""
+    from brain import releasestatus
+    (tmp_path / "install.ps1").write_text("", encoding="utf-8")
+    (tmp_path / "setup").mkdir()
+    (tmp_path / "setup" / "bootstrap.ps1").write_text("", encoding="utf-8")
+    (tmp_path / "config.json").write_text(json.dumps({"engine": {"installer": "setup/bootstrap.ps1"}}),
+                                          encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "config.json"))
+    (tmp_path / "tests").mkdir()
+    monkeypatch.setattr(releasestatus, "TESTS_TIMEOUT_S", 7200)   # the step's own limit, moved: the run's follows
+    quick = sum(limit for name, _, _, limit in releasestatus.checks(tmp_path) if name != "tests")
+    base = detail.TIMEOUT_S
+    given = []
+
+    def runner(argv, **kw):
+        given.append(kw["timeout"])
+        return _done()
+    for words, limit in [
+        (["install.ps1", "-Apply"], base + quick + 7200), ([".\\install.ps1", "-apply"], base + quick + 7200),
+        (["setup/bootstrap.ps1", "-Apply"], base + quick + 7200),
+        (["install.ps1", "-Apply", "-NoTests"], base + quick), (["install.ps1", "-Apply", "-SkipCommand"], base),
+        (["install.ps1"], base), (["brain", "sync"], base), (["brain", "x", "-Apply"], base)]:
+        a = detail.Action("apply", "Apply", "demo", "ddr-x", tmp_path, steps=[words])
+        detail.run(a, a.steps, runner=runner, env={})
+        assert given.pop() == limit, words
+
+
 def test_run_answers_a_decision_for_real(demo, monkeypatch):
     p, ref = demo
     monkeypatch.delenv("CLAUDECODE", raising=False)

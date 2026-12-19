@@ -58,7 +58,7 @@ from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, 
 
 LOG = "cockpit"  # <BRAIN_HOME>/ledger/cockpit-<month>.jsonl
 OUTPUT_MAX = 4000  # the end of a command's output kept in the log
-TIMEOUT_S = 900.0
+TIMEOUT_S = 900.0  # a command the owner runs here; an installer's -Apply has its verify step's limits more (limit)
 # The personal brain (its install.ps1; the root of a denial outside every project): $BRAIN_PERSONAL or the installer's
 # pointer, else the checkout that holds this package
 HERE = paths.personal_root() or Path(__file__).resolve().parents[3]
@@ -778,6 +778,18 @@ def argv(words: list[str], cwd: Path | None) -> list[str]:
     raise ValueError(f"{head}: the cockpit runs brain, install.ps1 and the brain's declared installer only")
 
 
+def limit(words: list[str], cwd: Path | None) -> float:
+    """The seconds a command may take: TIMEOUT_S, and for an installer's ``-Apply``, which ends with brain release
+    verify (install.ps1's Update-Proof), the limits of that command's own checks too (brain.releasestatus.checks: a
+    brain's tests may take an hour), less the tests with ``-NoTests`` and the step with ``-SkipCommand``."""
+    flags = {w.lower() for w in words[1:]}
+    if words[0] == "brain" or "-apply" not in flags or "-skipcommand" in flags:
+        return TIMEOUT_S
+    from . import releasestatus
+    steps = releasestatus.checks(cwd or HERE, tests="-notests" not in flags)
+    return TIMEOUT_S + sum(seconds for _, _, _, seconds in steps)
+
+
 def log(row: dict) -> Path:
     d = paths.ledger_dir()
     d.mkdir(parents=True, exist_ok=True)
@@ -801,7 +813,8 @@ def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None)
         start, t0 = transcript.iso(datetime.now(timezone.utc)), time.monotonic()
         try:
             proc = runner(argv(words, a.cwd), cwd=str(a.cwd) if a.cwd else None, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, env=child)
+                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                          timeout=limit(words, a.cwd), env=child)
             code, text = proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             code, text = None, f"{type(exc).__name__}: {exc}"

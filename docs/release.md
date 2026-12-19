@@ -502,7 +502,8 @@ Every read is bounded (60 s) and none writes. A read that fails (gh or git missi
 install and the verify are this machine's. The installer's `-Apply` ends with `brain release verify`, so each install
 renews its machine's proof: a check that fails is said and recorded, the install stays. `-NoTests` leaves the brain's
 own tests out (the proof is then partial). Under `brain release apply`, which verifies after the installer, the
-installer leaves it to it (`$BRAIN_RELEASE_APPLY`).
+installer leaves it to it (`$BRAIN_RELEASE_APPLY`). Run from the queue (`brain queue apply`, the cockpit's Apply), an
+`-Apply` may take 15 minutes and that step's own limits (an hour for the tests).
 
 `brain release verify` runs the after-install checks in one call, each with this interpreter (the engine installed),
 in its own process and with its own timeout, its output in `$BRAIN_HOME/release/<check>.log` and one line on screen:
