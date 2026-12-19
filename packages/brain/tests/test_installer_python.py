@@ -1,0 +1,191 @@
+"""The Python install.ps1 builds the brain command's venv from (wi-brain-install-uv-python): the PATH's python, uv's,
+the py launcher's list, each asked its version; one older than 3.10 or that does not run is said and passed over,
+and the plan names the one it took and where it came from. Before, the first python on the PATH was taken whatever
+its version, and a machine whose only recent Python was uv's stopped the installer.
+
+The interpreters are stubs that answer the version probe; the installer runs whole, as a plan (never -Apply), on a PATH
+that holds only them."""
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+INSTALLER = ROOT / "packages" / "brain" / "installer" / "install.ps1"
+GUIDE = ROOT / "docs" / "install.md"
+PS = shutil.which("powershell.exe") or shutil.which("pwsh")
+WINDOWS = os.name == "nt"
+needs_ps = pytest.mark.skipif(not PS, reason="no PowerShell to run install.ps1")
+
+
+def stub(folder: Path, name: str, windows: str, posix: str) -> Path:
+    """A program of ``folder``: a .cmd on Windows, a shell script elsewhere."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (f"{name}.cmd" if WINDOWS else name)
+    path.write_text(f"@echo off\r\n{windows}\r\n" if WINDOWS else f"#!/bin/sh\n{posix}\n", encoding="utf-8", newline="")
+    path.chmod(0o755)
+    return path
+
+
+def python(folder: Path, version: str, name: str = "python") -> Path:
+    """An interpreter that answers the probe with ``version``; '' one that fails."""
+    if not version:
+        return stub(folder, name, "exit /b 3", "exit 3")
+    return stub(folder, name, f"echo {version.replace('.', ' ')}", f"echo {version.replace('.', ' ')}")
+
+
+def uv(folder: Path, answers: dict[str, Path]) -> Path:
+    """A uv whose « python find ... REQUEST » prints the path of ``answers``; it fails on another request."""
+    win = "\r\n".join([*(f'for %%a in (%*) do if "%%a"=="{r}" (echo {p}& exit /b 0)' for r, p in answers.items()),
+                       "exit /b 2"])
+    posix = "\n".join(['for last; do :; done', 'case "$last" in',
+                       *(f"{r}) echo '{p}'; exit 0 ;;" for r, p in answers.items()), "esac", "exit 2"])
+    return stub(folder, "uv", win, posix)
+
+
+def plan(tmp_path: Path, *args: str, path: tuple[Path, ...] = ()) -> subprocess.CompletedProcess:
+    """install.ps1's plan of the command alone (-Engine: no tag fetched), on an empty home and this PATH."""
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BRAIN_")}
+    system = [Path(os.environ["SystemRoot"]) / "System32"] if WINDOWS else []
+    if WINDOWS:   # Windows PowerShell builds $HOME from these two: never the real home's uv
+        env.update(zip(("HOMEDRIVE", "HOMEPATH"), os.path.splitdrive(home), strict=True))
+    env.update(BRAIN_HOME=str(tmp_path / "brain-home"), USERPROFILE=str(home), HOME=str(home),
+               PATH=os.pathsep.join(str(p) for p in (*path, *system)) or str(tmp_path / "none"))
+    return subprocess.run([PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(INSTALLER),
+                           "-Engine", str(tmp_path / "engine"), *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=120, cwd=home, env=env)
+
+
+def picked(r: subprocess.CompletedProcess) -> str:
+    assert r.returncode == 0, r.stdout + r.stderr
+    return next(line for line in r.stdout.splitlines() if line.startswith("create   venv"))
+
+
+def flat(r: subprocess.CompletedProcess) -> str:
+    """The output without its line breaks: PowerShell wraps an error at the console's width."""
+    return re.sub(r"\s+", " ", r.stdout + r.stderr)
+
+
+@needs_ps
+def test_the_paths_python_is_taken_first_and_named_with_its_version(tmp_path):
+    exe = python(tmp_path / "bin", "3.13.1")
+    uv(tmp_path / "uv", {"3": python(tmp_path / "managed", "3.14.0")})
+    line = picked(plan(tmp_path, path=(tmp_path / "bin", tmp_path / "uv")))
+    assert str(exe) in line and "3.13.1" in line and "PATH" in line, line
+
+
+@needs_ps
+def test_an_old_python_on_the_path_is_passed_over_for_uvs(tmp_path):
+    old = python(tmp_path / "bin", "3.8.10")
+    managed = python(tmp_path / "managed", "3.12.13")
+    uv(tmp_path / "uv", {"3": managed})
+    r = plan(tmp_path, path=(tmp_path / "bin", tmp_path / "uv"))
+    line = picked(r)
+    assert str(managed) in line and "3.12.13" in line and "uv" in line, line
+    assert re.search(rf"skip +{re.escape(str(old))}.*3\.8\.10", r.stdout), r.stdout
+
+
+@needs_ps
+def test_a_later_python_on_the_path_is_found_behind_an_old_one(tmp_path):
+    python(tmp_path / "first", "3.9.1")
+    exe = python(tmp_path / "second", "3.11.4")
+    assert str(exe) in picked(plan(tmp_path, path=(tmp_path / "first", tmp_path / "second")))
+
+
+@needs_ps
+def test_uvs_python_is_found_with_no_python_on_the_path(tmp_path):
+    managed = python(tmp_path / "managed", "3.12.13")
+    uv(tmp_path / "uv", {"3": managed})
+    assert str(managed) in picked(plan(tmp_path, path=(tmp_path / "uv",)))
+
+
+def functions(*names: str) -> str:
+    text = INSTALLER.read_text(encoding="utf-8-sig")
+    return "\n".join(re.search(rf"^function {name}\b.*?^}}", text, re.S | re.M).group(0) for name in names)
+
+
+@needs_ps
+@pytest.mark.skipif(not WINDOWS, reason="a console's old code page is Windows'")
+@pytest.mark.parametrize("search, name, line", [("Get-UvPythons", "uv", "{}"),
+                                                ("Get-LauncherPythons", "py", " -V:Astral/CPython3.12.13 {}")])
+def test_a_python_under_an_accented_folder_is_read_whole(tmp_path, search, name, line):
+    """uv and the py launcher write UTF-8 to a pipe; Windows PowerShell reads it in the console's code page (850 here)
+    unless told, and the garbled path did not run."""
+    exe = "D:\\Pythons\\H\u00e9l\u00e8ne\\python.exe"
+    said = tmp_path / "said.txt"
+    said.write_bytes((line.format(exe) + "\r\n").encode("utf-8"))
+    program = stub(tmp_path / "bin", name, f'type "{said}"', "")
+    script = (f"{functions('Read-Utf8', 'Get-PythonVersion', search)}\n"
+              "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)\n"
+              f"$found = @({search} '{program}')[0]\n"
+              "$codes = $found.ToCharArray() | ForEach-Object { [int]$_ }\n"
+              "\"$([Console]::OutputEncoding.CodePage) $($codes -join ' ')\"")
+    r = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
+                       timeout=120)
+    assert r.stdout.split() == ["850", *(str(ord(c)) for c in exe)], r.stdout + r.stderr   # the console's put back
+
+
+@needs_ps
+@pytest.mark.skipif(WINDOWS, reason="uv is uv.exe there, which no stub can be")
+def test_uv_is_found_off_the_path_where_its_own_installer_puts_it(tmp_path):
+    managed = python(tmp_path / "managed", "3.12.13")
+    uv(tmp_path / "home" / ".local" / "bin", {"3": managed})   # a session opened before has no ~/.local/bin on its PATH
+    assert str(managed) in picked(plan(tmp_path))
+
+
+@needs_ps
+def test_uv_whose_first_python_is_old_is_asked_for_a_later_one(tmp_path):
+    managed = python(tmp_path / "managed", "3.11.9")
+    uv(tmp_path / "uv", {"3": python(tmp_path / "old", "3.9.2"), "3.11": managed})
+    assert str(managed) in picked(plan(tmp_path, path=(tmp_path / "uv",)))
+
+
+@needs_ps
+@pytest.mark.skipif(not WINDOWS, reason="the py launcher is Windows'")
+def test_the_launchers_list_gives_uvs_registered_python(tmp_path):
+    """py -3.12 does not start a Python uv registered (its tag is Astral/CPython3.12.13), but the launcher lists it."""
+    managed = tmp_path / "with a space" / "python.exe"
+    managed.parent.mkdir()
+    managed.write_bytes(b"")
+    other = tmp_path / "old" / "python.exe"
+    listing = [f" -V:3.9 *        {other}", f" -V:Astral/CPython3.12.13 {managed}",
+               "  *               C:\\venv\\python.exe",      # an active venv's line has no tag: left out
+               " -3.8-64        C:\\Python38\\python.exe"]   # an older launcher's line
+    stub(tmp_path / "bin", "py", "\r\n".join(f"echo {line}" for line in listing), "")
+    func = functions("Read-Utf8", "Get-LauncherPythons")
+    r = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-Command",
+                        f"{func}\nGet-LauncherPythons '{tmp_path / 'bin' / 'py.cmd'}'"], capture_output=True, text=True,
+                       timeout=120)
+    assert r.stdout.splitlines() == [str(other), str(managed), "C:\\Python38\\python.exe"], r.stdout + r.stderr
+
+
+@needs_ps
+def test_none_recent_enough_stops_with_what_was_looked_at(tmp_path):
+    old = python(tmp_path / "bin", "3.8.10")
+    broken = python(tmp_path / "bin", "", "python3")
+    r = plan(tmp_path, path=(tmp_path / "bin",))
+    assert r.returncode != 0 and "Python 3.10 or later not found" in flat(r) and "uv python install" in flat(r), flat(r)
+    assert str(old) in r.stdout and str(broken) in r.stdout, r.stdout   # said before the stop
+
+
+@needs_ps
+def test_the_python_given_is_checked_too(tmp_path):
+    good = python(tmp_path / "good", "3.12.1")
+    python(tmp_path / "bin", "3.13.1")
+    line = picked(plan(tmp_path, "-Python", str(good), path=(tmp_path / "bin",)))
+    assert str(good) in line and "-Python" in line, line
+    for version, why in (("3.9.1", "3.9.1"), ("", "does not run")):
+        bad = python(tmp_path / f"bad{version}", version)
+        r = plan(tmp_path, "-Python", str(bad), path=(tmp_path / "bin",))
+        assert r.returncode != 0 and why in flat(r) and "3.10 or later" in flat(r), flat(r)
+
+
+def test_the_guide_names_uv_and_takes_no_python_by_the_launchers_default():
+    guide = GUIDE.read_text(encoding="utf-8")
+    need = guide[guide.index("### 1. What you need"):guide.index("### 2. The brain command")]
+    assert "uv python install" in need and "py -3 " not in guide

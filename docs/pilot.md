@@ -75,7 +75,8 @@ engine you run.)
 Send what you found to the person who invited you, by the channel you agreed on. For a bug, please give:
 
 - what you did (the command), what you expected, and what happened (the output, as text);
-- `brain --version`, your OS and Python version (`py -3 --version` or `python3 --version`);
+- `brain --version`, your OS and the brain's Python version (`& "$HOME\.brain\venv\Scripts\python.exe" --version`,
+  or `~/.brain/venv/bin/python --version`);
 - `brain check` and, if it is about the machine, `brain profile` (it shows your machine's name and hardware: remove
   what you would rather not share).
 

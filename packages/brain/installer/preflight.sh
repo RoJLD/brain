@@ -204,17 +204,38 @@ else
     line missing "git: your brain and the engine are git repos"; add_pkg git; missing=1
 fi
 
-py=''
+# the version PYTHON answers ("3.12"; 0.0 when it does not run): isolated (-I) and from /, so that no module of the
+# current folder, no PYTHON* variable and no user site runs
+py_version() { (cd / && "$1" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || echo 0.0; }
+recent() { [ "$(vnum "$1")" -ge "$(vnum "$python_min")" ]; }
+
+# uv's Python $python_min or later, as install.ps1 looks for it (uv on the PATH, else in ~/.local/bin or ~/.cargo/bin;
+# its first Python 3, else each minor version down to 3.10): its path, nothing when it has none. It downloads nothing
+# and leaves no cache.
+uv_python() {
+    _uv=''
+    for _c in uv "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do have "$_c" && { _uv=$_c; break; }; done
+    [ -n "$_uv" ] || return 0
+    for _r in 3 3.20 3.19 3.18 3.17 3.16 3.15 3.14 3.13 3.12 3.11 3.10; do
+        _p=$(cd / && UV_PYTHON_DOWNLOADS=never "$_uv" python find --no-cache --system --no-project "$_r" 2>/dev/null) || continue
+        if [ -n "$_p" ] && recent "$(py_version "$_p")"; then printf '%s' "$_p"; return 0; fi
+    done
+}
+
+py=''; pyv=0.0
 for _c in python3 python; do have "$_c" && { py=$_c; break; }; done
+[ -z "$py" ] || pyv=$(py_version "$py")
+if ! recent "$pyv"; then
+    _p=$(uv_python)
+    if [ -n "$_p" ]; then py=$_p; pyv=$(py_version "$py"); fi
+fi
 if [ -z "$py" ]; then
     line missing "python3 $python_min or later: the brain command's venv"; add_pkg "$(pkg python3)"
     _v=$(pkg venv); [ -n "$_v" ] && add_pkg "$_v"
     missing=1
 else
-    # isolated (-I) and from /: no module of the current folder, no PYTHON* variable, no user site runs
-    pyv=$(cd / && "$py" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo 0.0)
-    if [ "$(vnum "$pyv")" -lt "$(vnum "$python_min")" ]; then
-        line missing "python3 $python_min or later: $py is $pyv (a newer one from your distribution, or uv's)"
+    if ! recent "$pyv"; then
+        line missing "python3 $python_min or later: $py is $pyv (a newer one from your distribution, or uv's: uv python install 3.12)"
         missing=1
     elif (cd / && "$py" -I -c 'import venv, ensurepip') >/dev/null 2>&1; then
         line ok "$py $pyv (venv)"

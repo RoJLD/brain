@@ -18,16 +18,23 @@ that your tag does not have.
 
 | Tool | Why | Install |
 |---|---|---|
-| Python 3.10 or later | the `brain` command | `winget install Python.Python.3.12`, or python.org (tick *Add python.exe to PATH*) |
+| Python 3.10 or later | the `brain` command | `winget install Python.Python.3.12`, or python.org (tick *Add python.exe to PATH*), or uv's: `uv python install 3.12` |
 | Git for Windows | your brain is a git repo; its bash runs the Claude Code hooks | `winget install Git.Git` |
 | Claude Code (optional) | the rules injected into each session, the guards | see Anthropic's Claude Code docs |
 
 Open a new PowerShell window afterwards, and check:
 
 ```powershell
-py -3 --version        # Python 3.10 or later
+python --version       # Python 3.10 or later; with uv: uv python find 3.12
 git --version
 ```
+
+The installer asks each Python its version and takes the first that is 3.10 or later: `-Python <path>` when you give
+one, else the `python` and `python3` on the PATH, uv's (`uv python find`, uv itself on the PATH or in `~\.local\bin`),
+then those the `py` launcher lists. Its plan names the one it took and where it found it (`create   venv ... (from
+Python 3.12.13, uv: ...)`) and says each one it passed over (`skip ...`). A Python only uv installed is enough: it need
+not be on the PATH, and `py -3.12` need not start it (uv registers it under a tag of its own,
+`py -V:Astral/CPython3.12.13`). Keep it installed afterwards: the venv runs on it (`uv python uninstall` would break it).
 
 ### 2. The brain command
 
@@ -63,7 +70,7 @@ brain --version        # brain 0.12.0
 Without the installer, the same by hand (the venv must be `~/.brain\venv` for the hooks to find it):
 
 ```powershell
-py -3 -m venv "$HOME\.brain\venv"
+python -m venv "$HOME\.brain\venv"        # with uv's Python: & (uv python find 3.12) -m venv "$HOME\.brain\venv"
 & "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.0#subdirectory=packages/brain"
 & "$HOME\.brain\venv\Scripts\brain.exe" --version
 ```
@@ -146,9 +153,11 @@ cannot push to production checkouts, publish a repo, commit a secret or do an ac
 in your queue instead (`brain queue`). After an engine upgrade, `brain sync` renders the plugin again.
 
 Optional: `install.ps1 -Personal "$HOME\my-brain"` (a plan; `-Apply` to do it) adds the engine's narrow allow rules
-for its own commands to your Claude Code settings and copies the brain's memory notes. Read its plan first. Its
-`-Apply` ends with `brain release verify`, the brain's own tests included (minutes; `-NoTests` leaves them out); a check
-that fails is said and recorded, and the install stays.
+for its own commands to your Claude Code settings and copies the brain's memory notes into the project folders this
+machine has (`~/.claude/projects/<project>`; another machine's project is said, `skip     memory ...`, and no folder is
+created for it: the memory sync brings its notes once you open the project here, and `BRAIN_MEMORY_MAP` names a project
+whose folder differs). Read its plan first. Its `-Apply` ends with `brain release verify`, the brain's own tests
+included (minutes; `-NoTests` leaves them out); a check that fails is said and recorded, and the install stays.
 
 **Before the first session**, check three things. They are your user environment variables (System settings, or
 `[Environment]::SetEnvironmentVariable('NAME', 'value', 'User')` in PowerShell), set once; open a new window after.
@@ -193,6 +202,9 @@ Lite profile asks for Python, git and bash; `pwsh` only runs the installer, so i
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv git curl
 ```
+
+Where the system's Python is older than 3.10, or there is none, uv's is enough (`uv python install 3.12`): the
+installer looks for it as on Windows, uv itself on the PATH or in `~/.local/bin`.
 
 For the installer, PowerShell from Microsoft's repository (optional):
 
