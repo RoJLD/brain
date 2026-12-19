@@ -24,9 +24,10 @@ from __future__ import annotations
 import posixpath
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import graph, links, mergedriver
@@ -196,13 +197,14 @@ def changed(then: str | None, now: str | None) -> bool:
     return before is None or after is None or before != after
 
 
-def _hand_files(nodes_dir: Path) -> list[Path]:
-    return sorted(p for p in nodes_dir.glob("*.yaml") if not p.name.startswith("_generated"))
+def _hand_files(nodes_dir: Path, generated: bool = False) -> list[Path]:
+    """The store's hand files, or (``generated``) the ones its generators write."""
+    return sorted(p for p in nodes_dir.glob("*.yaml") if p.name.startswith("_generated") == generated)
 
 
-def entries_now(store: Path) -> dict[str, str]:
+def entries_now(store: Path, generated: bool = False) -> dict[str, str]:
     out: dict[str, str] = {}
-    for f in _hand_files(store / "nodes"):
+    for f in _hand_files(store / "nodes", generated):
         out.update(entries_of(f.read_text(encoding="utf-8")))
     return out
 
@@ -250,17 +252,17 @@ def _batch(top: Path, specs: list[str]) -> dict[str, str | None] | None:
     return out
 
 
-def _names_at(top: Path, nodes_dir: str, rev: str) -> list[str]:
-    """The store's hand node files at ``rev`` (a file since split or renamed included)."""
+def _names_at(top: Path, nodes_dir: str, rev: str, generated: bool = False) -> list[str]:
+    """The store's hand node files at ``rev`` (a file since split or renamed included), or its generated ones."""
     return [posixpath.basename(p) for p in _git(top, "ls-tree", "--name-only", rev, f"{nodes_dir}/").splitlines()
-            if p.endswith(".yaml") and not posixpath.basename(p).startswith("_generated")]
+            if p.endswith(".yaml") and posixpath.basename(p).startswith("_generated") == generated]
 
 
-def entries_at_revs(top: Path, prefix: str, revs: list[str]) -> dict[str, dict[str, str]]:
+def entries_at_revs(top: Path, prefix: str, revs: list[str], generated: bool = False) -> dict[str, dict[str, str]]:
     """The node entries of the store's hand files at each of ``revs`` (their names read at each rev, the files in one
     cat-file for all, a blob parsed once). A rev git cannot read is left out: nothing is judged against it."""
     nodes_dir = f"{prefix}/nodes" if prefix else "nodes"
-    specs = [f"{rev}:{nodes_dir}/{n}" for rev in revs for n in _names_at(top, nodes_dir, rev)]
+    specs = [f"{rev}:{nodes_dir}/{n}" for rev in revs for n in _names_at(top, nodes_dir, rev, generated)]
     texts = _batch(top, specs)
     if texts is None:
         return {}
@@ -276,9 +278,17 @@ def entries_at_revs(top: Path, prefix: str, revs: list[str]) -> dict[str, dict[s
     return out
 
 
-def entries_at(top: Path, prefix: str, rev: str) -> dict[str, str]:
-    """The node entries of the store's hand files at ``rev`` ({} when git cannot read it)."""
-    return entries_at_revs(top, prefix, [rev]).get(rev, {})
+def entries_at(top: Path, prefix: str, rev: str, generated: bool = False) -> dict[str, str]:
+    """The node entries of the store's hand files (or its generated ones) at ``rev`` ({} when git cannot read it)."""
+    return entries_at_revs(top, prefix, [rev], generated).get(rev, {})
+
+
+def with_taken_over(now: dict[str, str], before: set[str], generated: Callable[[], dict[str, str]]) -> dict[str, str]:
+    """``now``, the hand files' entries, with those of ``before`` that a generated file holds today: a node a generator
+    took over still exists. ``generated`` reads these files: called only when a node left the hand files."""
+    gone = before - set(now)
+    taken = generated() if gone else {}
+    return {**now, **{nid: taken[nid] for nid in gone if nid in taken}}
 
 
 def first_parents(top: Path) -> list[tuple[datetime, str]]:
@@ -387,17 +397,19 @@ def _read_files(cat: Catalogue, roots: dict[str, Path]) -> None:
 
 def mark_stale(cat: Catalogue, store: Path) -> None:
     """Set each hand-written, committed, unedited doc's stale sections: a cited node that changed (:func:`changed`)
-    since the store as of the doc's last commit (created or removed counts), a declared parent committed after it, or
+    since the store as of the doc's last commit (one created since counts), a declared parent committed after it, or
     being edited. A doc of the store's own repo is compared with the store at its own last commit (merged by a merge
     commit too); a doc of another repo with the store's last first-parent commit made before its last commit."""
     top, prefix = store_location(store)
-    now = entries_now(store)
     todo = [d for d in cat.docs.values() if not d.exempt and not d.dirty and d.last is not None]
     chain = first_parents(top) if any(d.top != top for d in todo) else []
     rev_of = {d.key: d.sha if d.top == top else rev_at(chain, d.last) for d in todo}
     at = entries_at_revs(top, prefix, sorted(set(rev_of.values()) - {""}))
+    now, generated = entries_now(store), cache(lambda: entries_now(store, generated=True))
     for d in todo:
-        _stale_sections(d, at.get(rev_of[d.key]), now, cat.nodes)
+        then = at.get(rev_of[d.key])
+        if then is not None:
+            _stale_sections(d, then, with_taken_over(now, set(then), generated))
         _stale_parents(cat, d)
 
 
@@ -411,14 +423,10 @@ def _stale_parents(cat: Catalogue, d: Doc) -> None:
             d.stale.append((sec, f"its declared parent {p.path} changed after its last commit"))
 
 
-def _stale_sections(d: Doc, then: dict[str, str] | None, now: dict[str, str], nodes: dict[str, dict]) -> None:
-    """The sections of ``d`` that cite a node that changed since ``then`` (the store at its last commit); one that left
-    the hand files ``now`` is removed only when ``nodes``, the whole store's, no longer has it (a generated one)."""
-    if then is None:
-        return
+def _stale_sections(d: Doc, then: dict[str, str], now: dict[str, str]) -> None:
+    """The sections of ``d`` that cite a node that :func:`changed` since ``then`` (the store at its last commit)."""
     for sec in d.sections:
-        hit = sorted(nid for nid in d.cites.get(sec, ()) if (nid in now or nid not in nodes)
-                     and changed(then.get(nid), now.get(nid)))
+        hit = sorted(nid for nid in d.cites.get(sec, ()) if changed(then.get(nid), now.get(nid)))
         if hit:
             more = f" (+{len(hit) - 5})" if len(hit) > 5 else ""
             d.stale.append((sec, f"cites {', '.join(hit[:5])}{more}, changed after its last commit "
@@ -497,8 +505,11 @@ def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: s
     before = entries_at(top, store_prefix, base_rev)
     if not before:   # git could not read the base's store (or it had none): nothing is judged against it
         return []
-    after = entries_at(top, store_prefix, new_rev) if new_rev else entries_now(top / store_prefix if store_prefix
-                                                                                  else top)
+    store = top / store_prefix if store_prefix else top
+
+    def read(generated: bool = False) -> dict[str, str]:
+        return entries_at(top, store_prefix, new_rev, generated) if new_rev else entries_now(store, generated)
+    after = with_taken_over(read(), set(before), lambda: read(generated=True))
     edited = {nid for nid in set(before) | set(after) if changed(before.get(nid), after.get(nid))}
     out = []
     for d in sorted(cat.docs.values(), key=lambda x: x.key):

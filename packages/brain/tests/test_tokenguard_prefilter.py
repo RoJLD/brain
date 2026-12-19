@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -23,17 +24,18 @@ def home() -> str:
     return os.environ["BRAIN_HOME"]
 
 
-def _starts(calls) -> list[bool]:
+def _starts(calls, raw: bool = False) -> list[bool]:
     """Whether the prefilter starts Python for each call, in this process's environment. The calls never spell the
-    words it looks for (a test's name, so its temporary folder's, included): the spelling alone is judged."""
+    words it looks for (a test's name, so its temporary folder's, included): the spelling alone is judged. ``raw``:
+    the JSON in UTF-8, as Claude Code writes it, not in json.dumps's \\u escapes."""
     sh = _bash()
     if not sh:
         pytest.skip("no bash")
-    lines = "\n".join(json.dumps(p) for p in calls) + "\n"
+    lines = "\n".join(json.dumps(p, ensure_ascii=not raw) for p in calls) + "\n"
     assert not any(w in lines.lower() for w in ("ipc", "token", ".brain"))
     script = (f'source "{(PLUGIN / "hooks" / "tokenguard.sh").as_posix()}"; '
               'while IFS= read -r l; do reads_token "$l" && echo 1 || echo 0; done')
-    out = subprocess.run([sh, "-c", script], input=lines.encode(), capture_output=True, timeout=60)
+    out = subprocess.run([sh, "-c", script], input=lines.encode("utf-8"), capture_output=True, timeout=60)
     assert out.returncode == 0 and not out.stderr, out.stderr
     got = [x == b"1" for x in out.stdout.split()]
     assert len(got) == len(calls)
@@ -70,7 +72,8 @@ def _spellings(path: str, beside: str) -> list[str]:
     if NT:
         out += [path.replace("\\", "/"), path.replace("\\", "/") + "/.", path.upper(), path + ".", path + " ",
                 path + "::$INDEX_ALLOCATION", path[2:], "\\\\?\\" + path, f"/mnt/{path[0].lower()}"
-                + path[2:].replace("\\", "/"), f"\\\\localhost\\{path[0]}$" + path[2:]]
+                + path[2:].replace("\\", "/"), f"/MNT/{path[0]}" + path[2:].replace("\\", "/"),
+                f"\\\\localhost\\{path[0]}$" + path[2:]]
     return out
 
 
@@ -115,6 +118,8 @@ def test_a_working_folder_that_is_a_link_to_the_home(folder):
     calls = [payload("Grep", junction, pattern="."), payload("Grep", junction, pattern=".", path="."),
              payload("Grep", junction, pattern=".", path="./"), payload("Grep", junction + os.sep, pattern="."),
              payload("Grep", junction, pattern=".", path="")]
+    if NT:
+        calls.append(payload("Grep", junction + "::$INDEX_ALLOCATION", pattern="."))
     assert all(_refused(calls))
     assert _leaks(calls) == []
 
@@ -199,22 +204,11 @@ def test_a_home_written_with_slashes_or_a_tilde(folder, monkeypatch, tmp_path):
         assert _leaks(calls) == [], h
 
 
-def test_the_whole_hook_refuses_a_gap_it_let_pass(folder, monkeypatch):
-    """The hook as Claude Code runs it: the call on its stdin, the refusal on its stdout."""
-    sh = _bash()
-    if not sh:
-        pytest.skip("no bash")
+def test_the_whole_hook_refuses_a_gap_it_let_pass(folder):
     junction = _link(Path(home()), folder / "innocent")
-    monkeypatch.setenv("BRAIN_PYTHON", sys.executable)
-    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
-    said = []
-    for where in (junction + os.sep + ".", str(folder)):
-        call = json.dumps(payload("Grep", folder, pattern=".", path=where))
-        out = subprocess.run([sh, str(PLUGIN / "hooks" / "tokenguard.sh")], input=call.encode(), capture_output=True,
-                             timeout=60)
-        assert out.returncode == 0
-        said.append(out.stdout.decode("utf-8"))
-    assert json.loads(said[0])["hookSpecificOutput"]["permissionDecision"] == "deny" and said[1] == ""
+    said = _whole_hook(payload("Grep", folder, pattern=".", path=junction + os.sep + "."))
+    assert json.loads(said)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert _whole_hook(payload("Grep", folder, pattern=".", path=str(folder))) == ""
 
 
 def test_the_default_home_by_a_link(folder, tmp_path, monkeypatch):
@@ -235,6 +229,85 @@ def test_a_call_without_a_cwd_is_read_from_the_hooks_own(folder, monkeypatch):
     assert (_refused([call]), _starts([call])) == ([False], [False])
     monkeypatch.chdir(home())
     assert (_refused([call]), _starts([call])) == ([True], [True])
+
+
+# --- the review's cases (2026-12-19) ---------------------------------------------------------------------------------
+
+def _whole_hook(call, **env) -> str:
+    """The hook's stdout for ``call``, run as Claude Code runs it, with ``env`` over this process's environment."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    base = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_ROOT"}
+    out = subprocess.run([sh, str(PLUGIN / "hooks" / "tokenguard.sh")], timeout=60, capture_output=True,
+                         input=json.dumps(call, ensure_ascii=False).encode("utf-8"),
+                         env={**base, "BRAIN_PYTHON": sys.executable, **env})
+    assert out.returncode == 0
+    return out.stdout.decode("utf-8")
+
+
+@pytest.mark.skipif(not NT, reason="Git Bash rewrites a /c/ variable for the Windows programs it starts")
+def test_a_variable_written_as_git_bash_writes_a_path(folder, key, monkeypatch):
+    def msys(path) -> str:
+        return f"/{str(path)[0].lower()}" + str(path)[2:].replace("\\", "/")
+    to_home = payload("Grep", folder, pattern=".", path=_link(Path(home()), folder / "innocent"))
+    to_key = payload("Grep", folder, pattern=".", path=str(key.parent))
+    assert "deny" in _whole_hook(to_home, BRAIN_HOME=msys(home()))
+    assert "deny" in _whole_hook(to_key, **{ipcauth.ENV: msys(key)})
+    monkeypatch.setenv("BRAIN_HOME", msys(home()))
+    monkeypatch.setenv(ipcauth.ENV, msys(key))
+    assert _starts([to_home, to_key, payload("Grep", folder, pattern=".")]) == [True, True, False]
+    monkeypatch.setenv(ipcauth.ENV, "/somewhere/svc-key")   # a mount of Git Bash: Python alone knows where
+    assert _starts([payload("Grep", folder, pattern=".")]) == [True]
+
+
+@pytest.mark.parametrize("locale", ["C.UTF-8", "fr_FR", "en_US.ISO-8859-1"])
+def test_a_name_outside_ascii_in_any_locale(folder, monkeypatch, locale):
+    (folder / "caf\u00e9").mkdir()
+    junction = _link(Path(home()), folder / "\u00e9t\u00e9")
+    monkeypatch.setenv("LC_ALL", locale)
+    calls = [payload("Grep", folder, pattern=".", path=junction + os.sep + "."), payload("Grep", junction, pattern="."),
+             payload("Grep", folder, pattern=".", path=str(folder / "caf\u00e9"))]
+    if not NT and locale != "C.UTF-8":   # a locale this machine may not have: bash says so on stderr
+        pytest.skip("a file's name is its bytes outside Windows")
+    assert _starts(calls, raw=True) == [True, True, False]
+
+
+def test_a_relative_or_oddly_ended_key(folder, monkeypatch):
+    f = Path(home()) / "vault" / "deep" / "svc-key"
+    f.parent.mkdir(parents=True)
+    f.write_text(TOKEN, encoding="utf-8")
+    vault = _link(f.parent.parent, folder / "one")
+    deep = _link(f.parent, folder / "two")
+    calls = [payload("Grep", folder, pattern=".", path=p) for p in (vault, deep)]
+    calls.append(payload("Read", folder, file_path=os.path.join(deep, f.name)))
+    for where, value in ((home(), "vault/deep/svc-key"), (f.parent.parent, "deep/svc-key"), (f.parent, "svc-key")):
+        monkeypatch.chdir(where)
+        monkeypatch.setenv(ipcauth.ENV, value)
+        assert all(_refused(calls)), value
+        assert _leaks(calls) == [], value
+    monkeypatch.chdir(folder)
+    for tail in (os.sep, os.sep + ".", os.sep + "." + os.sep) + ((".", " .", "::$DATA") if NT else ()):
+        monkeypatch.setenv(ipcauth.ENV, str(f) + tail)
+        assert any(_refused(calls)), tail
+        assert _leaks(calls) == [], tail
+
+
+def test_a_long_tail_of_separators_costs_nothing(folder):
+    """The hook has a deadline, and past it the call goes through: no spelling may spend it."""
+    junction = _link(Path(home()), folder / "innocent")
+    call = payload("Grep", folder, pattern=".", path=junction + "/" * 20000)
+    t0 = time.monotonic()
+    assert _starts([call]) == [True]
+    assert time.monotonic() - t0 < 10
+
+
+@pytest.mark.skipif(not NT, reason="a Windows path under a bash that does not say it runs on Windows")
+def test_an_inherited_ostype_does_not_turn_the_paths_into_posix_ones(folder, monkeypatch):
+    junction = _link(Path(home()), folder / "innocent")
+    monkeypatch.setenv("OSTYPE", "linux-gnu")
+    assert _starts([payload("Grep", folder, pattern=".", path=junction), payload("Grep", junction, pattern=".")]) == [
+        True, True]
 
 
 def test_an_ordinary_read_or_grep_starts_no_python(folder, key, monkeypatch):

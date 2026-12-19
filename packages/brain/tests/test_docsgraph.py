@@ -143,6 +143,27 @@ def test_a_cited_node_created_after_the_doc_or_moved_to_another_file(repo, make_
     assert _stale(_cat(repo), "docs/guide.md") == ["doc:me:docs/guide.md::usage"]   # created since
 
 
+def test_a_cited_node_that_a_generator_took_over_is_not_removed(repo, make_repo):
+    work, gen = "notes/graph/nodes/work.yaml", "notes/graph/nodes/_generated_projects.yaml"
+    only_a = "".join(x for x in WORK.splitlines(True) if "wi-b" not in x)
+    line_b = next(x for x in WORK.splitlines(True) if "wi-b" in x)
+    base = make_repo.commit(repo, {}, D1, "base")
+    new = make_repo.commit(repo, {work: only_a, gen: line_b}, D2)
+    cat = _cat(repo)
+    assert _stale(cat, "docs/guide.md") == []
+    assert docsgraph.reread(repo, "notes/graph", base, new, {work, gen}, cat) == []
+    assert docsgraph.reread(repo, "notes/graph", base, "", {work, gen}, cat) == []
+    make_repo.commit(repo, {"docs/other.md": FILES["docs/other.md"] + "\nwi-b\n",   # a doc written since cites it
+                            "notes/graph/edges/_generated_links.yaml": GEN_EDGES
+                            + '- {from: wi-b, to: "doc:me:docs/other.md", type: documented_in}\n'}, D2)
+    assert _stale(_cat(repo), "docs/other.md") == []
+    new = make_repo.commit(repo, {gen: line_b.replace("status: todo", "status: done")}, D3)
+    cat = _cat(repo)
+    assert any(d.path == "docs/guide.md" and "cites wi-b" in why for d in cat.docs.values() for _, why in d.stale)
+    assert [x["unit"] for x in docsgraph.reread(repo, "notes/graph", base, new, {work, gen}, cat)] == ["docs/guide.md",
+                                                                                                     "docs/other.md"]
+
+
 def test_an_entry_that_does_not_load_counts_as_changed_when_its_text_did():
     assert docsgraph.changed("- {id: a, status: [", "- {id: a, status: [x") is True
     assert docsgraph.changed("- {id: a, status: [", "- {id: a, status: [") is False

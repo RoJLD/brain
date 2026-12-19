@@ -1321,11 +1321,12 @@ On, it starts Python only when the call names `ipc`, `token`, `.brain` or `$BRAI
 `$BRAIN_IPC_TOKEN_FILE` names; when its path (a relative one read from the call's cwd; the cwd itself when there is
 none) is the token's file, its folder, the home or a folder of the home that holds the file under any other spelling
 (an 8.3 name, a link or a junction, a dot segment, a doubled separator: bash's `-ef` compares the files themselves,
-about 1 to 4 ms and no process); and when bash may not read the path as Python does (a JSON escape other than a
-backslash's, `~name`; on Windows a device path, an admin share, `C:x`, a `:` after the drive, a name that ends in a
-dot or a space; elsewhere a `..`). An ordinary Read or Grep starts none, in a project opened through a link or a short
-name too; but where the token's file, or `<BRAIN_HOME>/ipc`, is itself a link, every Grep of a folder starts Python
-(bash cannot read a link's target without a process). Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
+a few milliseconds and no process), or a link that leads nowhere yet; and when bash may not read the path as Python does
+(a JSON escape other than a backslash's, `~name`, more than 1024 characters; on Windows a device path, an admin share,
+`C:x`, a `:` after the drive, a name that ends in a dot or a space; elsewhere a `..`). Any other Read or Grep starts
+none, in a project opened through a link or a short name too. Three settings make it start for more: the token's file,
+or `<BRAIN_HOME>/ipc`, itself a link, and a relative `$BRAIN_IPC_TOKEN_FILE` (every Grep of a folder); `$BRAIN_HOME` or
+`$BRAIN_IPC_TOKEN_FILE` written as bash may not read it (every call). Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
 when the key is on (`common.sh`'s `floor_setting` reads it with awk, no Python), on `.brain`, `$BRAIN_HOME`, its
 folder's name, `$BRAIN_IPC_TOKEN_FILE` and the token file's name, in any case. A locked floor's managed hooks (`brain floor lock`) leave
 `tokenguard.sh` out, so a locked machine judges a Read or Grep for nothing; its shell calls and edits keep the check.

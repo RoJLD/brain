@@ -50,9 +50,10 @@ Its ends are checked like any edge's (`brain check`); one that does not join two
 A hand-written doc is stale when, after its last commit:
 
 - a node one of its sections cites changed: its status or its title differs from the store as of the doc's last
-  commit, or it was created or removed since. Nothing else of its entry counts (a priority, a progress note, its
-  layout, its comments, the file it is in): it changes nothing the doc says of it. An entry that is not valid YAML is
-  compared as text. Or
+  commit, or it was created since, or removed (named until the next `brain sync`, which drops a citation of a node the
+  store no longer has). Nothing else of its entry counts (a priority, a progress note, its layout, its comments, the
+  file it is in, a generator that took it over): it changes nothing the doc says of it. An entry that is not valid YAML
+  is compared as text. Or
 - a doc it declares to depend on was committed, or has uncommitted changes.
 
 A doc of the store's own repo is compared with the store at its own last commit, so a doc merged together with its
