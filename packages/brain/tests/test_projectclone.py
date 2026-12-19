@@ -149,12 +149,12 @@ def test_config_check_refuses_a_relative_repos_root(tmp_path, monkeypatch, value
 
 
 def test_an_older_engines_reading_a_newer_hosts_key_is_a_note_not_an_error(tmp_path, monkeypatch):
-    """The read mode (outside CI) keeps a key it does not know under hosts.<name>: the next field S4 adds there."""
+    """The read mode (outside CI) keeps a key it does not know under hosts.<name>: the next field added there."""
     monkeypatch.setenv("BRAIN_STRICT", "0")
-    _config(tmp_path, monkeypatch, {"box1": {"repos_root": "~/code", "harnesses": ["claude-code"]}})
+    _config(tmp_path, monkeypatch, {"box1": {"repos_root": "~/code", "a_newer_key": ["x"]}})
     notes: list[str] = []
     assert config.check_config(config.load(), notes) == []
-    assert any("harnesses" in n for n in notes)
+    assert any("a_newer_key" in n for n in notes)
 
 
 # --- the plan ---
@@ -292,8 +292,8 @@ def test_json_before_the_subcommand_is_kept_and_its_keys_are_stable(machine, cap
     capsys.readouterr()
     assert cli.main(["projects", "--json", "clone"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert sorted(out) == ["applied", "counts", "machine", "misplaced", "origin", "registry", "repos_root", "results",
-                           "targets", "v"]
+    assert sorted(out) == ["applied", "counts", "machine", "misplaced", "origin", "projects", "registry", "repos_root",
+                           "results", "targets", "v"]
     assert out["v"] == 1 and out["machine"] == "box1" and out["applied"] is False and out["misplaced"] == ""
     assert out["repos_root"] == {"path": machine["repos"].resolve().as_posix(), "declared": True,
                                  "source": "hosts.box1.repos_root"}

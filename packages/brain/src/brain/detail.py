@@ -58,7 +58,7 @@ from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, 
 
 LOG = "cockpit"  # <BRAIN_HOME>/ledger/cockpit-<month>.jsonl
 OUTPUT_MAX = 4000  # the end of a command's output kept in the log
-TIMEOUT_S = 900.0
+TIMEOUT_S = 900.0  # a command run here; a brain's installer -Apply has its verify step's limits more (limit)
 # The personal brain (its install.ps1; the root of a denial outside every project): $BRAIN_PERSONAL or the installer's
 # pointer, else the checkout that holds this package
 HERE = paths.personal_root() or Path(__file__).resolve().parents[3]
@@ -760,22 +760,81 @@ def script_argv(script: Path, args: list[str]) -> list[str]:
 
 
 def argv(words: list[str], cwd: Path | None) -> list[str]:
-    """The process a command's words start: brain with this interpreter (the TUI's own brain), the brain's declared
-    installer (config.json engine.installer, from the brain's root ``cwd``), install.ps1 with PowerShell from the
-    project's root (else this repo's)."""
-    head = words[0]
-    if head == "brain":
+    """The process a command's words start: brain with this interpreter (the TUI's own brain), else the script
+    :func:`script_of` finds, PowerShell running a .ps1."""
+    if words[0] == "brain":
         return [sys.executable, "-m", "brain", *words[1:]]
+    return script_argv(script_of(words[0], cwd), words[1:])
+
+
+def script_of(head: str, cwd: Path | None) -> Path:
+    """The installer a command's first word names: the brain's declared one (config.json engine.installer, from the
+    brain's root ``cwd``), else install.ps1 from the project's root (else the personal brain's); ValueError for
+    anything else."""
     declared = update.installer(cwd) if cwd else None
     if declared and (cwd / head).resolve() == declared.resolve():
-        return script_argv(declared, words[1:])
+        return declared
     if _RUNNABLE_RE.match(head):
         script = next((f for f in ((cwd / "install.ps1") if cwd else None, HERE / "install.ps1")
                        if f is not None and f.is_file()), None)
         if script is None:
             raise ValueError("install.ps1 not found in the project's root nor in the personal brain")
-        return script_argv(script, words[1:])
+        return script
     raise ValueError(f"{head}: the cockpit runs brain, install.ps1 and the brain's declared installer only")
+
+
+def limit(words: list[str], cwd: Path | None) -> float:
+    """The seconds :func:`run` gives a command: TIMEOUT_S, and for the ``-Apply`` of a brain's installer, which ends
+    with brain release verify (install.ps1's Update-Proof), the limits of that command's own checks more
+    (brain.releasestatus.checks: a brain's tests may take an hour), less the tests' with ``-NoTests``. Checks that
+    cannot be read leave TIMEOUT_S: the owner said y, the command runs."""
+    try:
+        root = _verified(words, cwd)
+        if root is None:
+            return TIMEOUT_S
+        from . import releasestatus
+        tests = "-notests" not in {w.lower() for w in words}
+        return TIMEOUT_S + sum(seconds for *_, seconds in releasestatus.checks(root, tests=tests))
+    except Exception:  # noqa: BLE001  (a config, a path or a check that raises: never the Apply's failure)
+        return TIMEOUT_S
+
+
+def _verified(words: list[str], cwd: Path | None) -> Path | None:
+    """The brain a command ends by verifying, None when it verifies none: only a brain's installer does (the one its
+    config.json declares, the personal brain's install.ps1, the engine's own), with -Apply and without -SkipCommand.
+    Found as the installer finds it: -Personal, else the brain it is the own installer of (its install.ps1 passes
+    itself as -Personal), $BRAIN_PERSONAL, the pointer, the folder it runs in; the first that holds a config.json, its
+    main checkout when that is a worktree."""
+    flags = {w.lower() for w in words[1:]}
+    if words[0] == "brain" or "-apply" not in flags or "-skipcommand" in flags:
+        return None
+    script, here = script_of(words[0], cwd).resolve(), cwd or Path.cwd()
+    declared = update.installer(here)
+    own = config.load(here).root if declared and declared.resolve() == script else \
+        HERE if (HERE / "install.ps1").resolve() == script else None
+    if own is None and not (script.parent.name == "installer"
+                            and (script.parents[1] / "src" / "brain" / "__init__.py").is_file()):
+        return None   # a project's own script
+    named = _value(words, "-personal")
+    env = os.environ.get("BRAIN_PERSONAL")
+    roots = [here / Path(named).expanduser()] if named else \
+        [own, Path(env).expanduser() if env else None, paths.pointer_root(), here]
+    root = next((r for r in roots if r is not None and (r / "config.json").is_file()), None)
+    if root is None:
+        return None   # no personal brain, or a -Personal the installer refuses
+    from . import actions
+    common = actions.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common).parent if common else root
+
+
+def _value(words: list[str], name: str) -> str:
+    """The value PowerShell gives the parameter ``name`` (lower case): ``-Personal X`` or ``-Personal:X``, else ''."""
+    for word, after in zip(words, [*words[1:], ""]):
+        if word.lower() == name:
+            return after
+        if word.lower().startswith(name + ":"):
+            return word[len(name) + 1:] or after
+    return ""
 
 
 def log(row: dict) -> Path:
@@ -801,7 +860,8 @@ def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None)
         start, t0 = transcript.iso(datetime.now(timezone.utc)), time.monotonic()
         try:
             proc = runner(argv(words, a.cwd), cwd=str(a.cwd) if a.cwd else None, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, env=child)
+                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                          timeout=limit(words, a.cwd), env=child)
             code, text = proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             code, text = None, f"{type(exc).__name__}: {exc}"
