@@ -212,7 +212,7 @@ CATALOGUE: tuple[Automation, ...] = (
                 "the owner's key: their passphrase where the key asks"),
                commands=("brain release tag",), note="its plan, then one y"),
     Automation("release-apply", "install a release (the installer's -Apply)", "terminal", "ask", "ask",
-               ("the pin PR merged (the checkout is fast-forwarded by the command)", "the installer's plan shown first"),
+               ("the pin PR merged (the command fast-forwards the checkout)", "the installer's plan shown first"),
                commands=("brain release apply",),
                note="auto would be an unattended patch install (wi-brain-engine-auto-update), not declared yet"),
     Automation("installer-apply", "apply the installer by hand", "terminal", "ask", "manual",

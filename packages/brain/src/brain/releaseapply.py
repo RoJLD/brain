@@ -144,7 +144,8 @@ def pin_check(p: ApplyPlan, runner: Runner, offline: bool) -> tuple[bool, str]:
         return True, f"pin      {p.pin} (the default branch's pin unknown: {why or 'not read'})"
     if main != p.pin:
         return False, (f"this checkout pins {p.pin}, the default branch {main}: bring the brain's main checkout to its "
-                       "default branch (or wait for the pin PR) and run it there; the installer reads the main checkout")
+                       "default branch (or wait for the pin PR) and run it there; the installer reads the main "
+                       "checkout")
     return True, f"pin      {p.pin}, as on the default branch"
 
 
