@@ -1,0 +1,27 @@
+{
+ "v": 1,
+ "machine": "workshop",
+ "scope": "project",
+ "stacks": [
+  {
+   "id": "kettle",
+   "project": "lab",
+   "state": "OK",
+   "known": true,
+   "why": "not compared with its compose file: docker compose ps: no answer in 15 s",
+   "at": "2027-03-02T09:00:00Z",
+   "answered_in_ms": 12
+  },
+  {
+   "id": "oven",
+   "project": "lab",
+   "state": "STALE",
+   "known": true,
+   "why": "oven differs from the compose file; brain up oven applies it",
+   "at": "2027-03-02T09:00:15Z",
+   "answered_in_ms": 41
+  }
+ ],
+ "left_out": [],
+ "engine": "1.4.0"
+}

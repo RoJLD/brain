@@ -41,6 +41,13 @@ USAGE = """\
                                   its declaration against this machine (brain.graphadapters, docs/tiers.md):
                                   each requirement met, missing or unknown, its fallback when one is missing,
                                   its state folder; exit 1 when a named one lacks a requirement
+  brain health [STACK]... [--all] --json   the stacks' states as one versioned document (docs/formats.md, « Out: the
+                                  stacks' health »): a row per stack, its id, project, state (OK, DOWN, STALE, OFF),
+                                  known (false: its check gave no verdict, no answer in time, one that cannot be
+                                  read, a missing tool), why and at (when it was read, UTC); a check that does not
+                                  pass is never OK. Stacks only: the code index and the machine's own checks (vault,
+                                  spool, session-archive, ipc, branches, adapters) are not run and not in it, nor in
+                                  its exit code: 0 every stack OK or OFF, 1 one DOWN or STALE, 2 no document
 """
 
 # The machine's own checks, each named by its CHECK and run with --all: health(cfg, named=...) -> exit code.
@@ -54,10 +61,17 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     --all, the session archive's last run when session-archive is named or with --all, the local services'
     loopback and token when ipc is named or with --all, the unmerged idle branches (brain.branches) when branches is
     named or with --all, the graph adapters' declarations (brain.graphadapters) when one is named, adapters is
-    named, or with --all."""
+    named, or with --all. ``--json``: the stacks alone, as one document (brain.stacks.reading)."""
     adapters = [n for n in args.stacks if n in graphadapters.names(root)] if args.stacks else []
     names = [n for n in args.stacks if n not in (codeindex.CHECK, branches.CHECK,
                                                  *(m.CHECK for m in MACHINE_CHECKS), *adapters)]
+    if args.json:
+        other = [n for n in args.stacks if n not in names]
+        if other:
+            print(f"brain health: --json gives the stacks' states only; {', '.join(other)}: without --json",
+                  file=sys.stderr)
+            return 2
+        return stacks.main("health", names, args.all, root, project=project, as_json=True)
     rc = stacks.main("health", names, args.all, root, project=project) if names or not args.stacks else 0
     rc = max(rc, _machine(args, root, project))
     rc = max(rc, _adapters(args, root, adapters))
@@ -67,6 +81,19 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
         return max(rc, codeindex.health(root, named=codeindex.CHECK in args.stacks, project=project))
     except codeindex.CodeIndexError as exc:
         print(f"brain health: {exc}", file=sys.stderr)
+        return 2
+
+
+def _document(args, root: Path | None) -> int:
+    """``--json``: whatever keeps the document from being printed (a registry that cannot be parsed, an unknown
+    project) is said on stderr and exits 2, so that 1 always comes with a document."""
+    try:
+        if args.project:
+            projects.get(args.project, root)
+        return cmd_health(args, root, args.project)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - no document, whatever the reason: said, never a verdict
+        why = " ".join(str(exc).split()).removeprefix("brain: ")
+        print(f"brain health: no document: {why or type(exc).__name__}", file=sys.stderr)
         return 2
 
 
@@ -96,6 +123,7 @@ def register(sub, ctx) -> None:
                                        "code-index (or --all): STALE when a repo's branch moved past its indexed commit")
     sp.add_argument("stacks", nargs="*", metavar="STACK")
     sp.add_argument("--all", action="store_true", help="every declared stack, then the code index")
+    sp.add_argument("--json", action="store_true", help="the stacks' states as one versioned document (stacks only)")
     sp.add_argument("--hook", action="store_true", help="SessionStart hook: hook JSON on stdin, the watched "
                     "stacks that are down as context, silent when all is well")
 
@@ -104,6 +132,8 @@ def early(args) -> int:
     if args.hook:  # a hook: never fails, silent when all is well
         return stacks.hook_main(["SessionStart"])
     root = root_of(args)
+    if args.json:
+        return _document(args, root)
     if args.project:  # stack and repo names are global: any project's registry
         projects.get(args.project, root)  # an unknown project stops here
     return cmd_health(args, root, args.project)

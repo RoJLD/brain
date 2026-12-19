@@ -1,0 +1,45 @@
+{
+ "v": 1,
+ "machine": "workshop",
+ "scope": "all",
+ "stacks": [
+  {
+   "id": "kettle",
+   "project": "lab",
+   "state": "OK",
+   "known": true,
+   "why": "",
+   "at": "2026-12-17T09:00:00Z"
+  },
+  {
+   "id": "oven",
+   "project": "lab",
+   "state": "DOWN",
+   "known": false,
+   "why": "http://127.0.0.1:4173/: timed out",
+   "at": "2026-12-17T09:00:00Z"
+  },
+  {
+   "id": "scale",
+   "project": "garden",
+   "state": "STALE",
+   "known": true,
+   "why": "scale differs from the compose file; brain up scale applies it",
+   "at": "2026-12-17T09:00:03Z"
+  },
+  {
+   "id": "grafana",
+   "project": "garden",
+   "state": "OFF",
+   "known": false,
+   "why": "outside this machine's profile, default; brain profile set --with grafana adds it; its check did not pass: docker not found",
+   "at": "2026-12-17T09:00:04Z"
+  }
+ ],
+ "left_out": [
+  {
+   "project": "far",
+   "why": "its root is not on this machine: its stacks are not read"
+  }
+ ]
+}
