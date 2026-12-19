@@ -28,8 +28,7 @@
 
 needs_python() {
   [ "$1" = "shell" ] || return 0
-  # gh in any case, with its .exe, in quotes or before an escaped blank ("gh.exe" pr merge, GH pr merge, gh\tpr)
-  case "$2" in *[Gg][Hh]' '*|*[Gg][Hh].[Ee][Xx][Ee]*|*[Gg][Hh]'\'*|*[Gg][Hh]"'"*) return 0 ;; esac
+  case "$2" in *'gh '*) return 0 ;; esac   # in any case, in quotes or with .exe: owner_power, on the command alone
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 redirect discard found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   # git that only reads is taken out of the text; any other git (another subcommand, -c, --git-dir, an alias) stays
@@ -61,7 +60,7 @@ needs_python() {
   # third-party guard's claude plugin and skills add (_kit_command; its downloaders and shells are in the lists
   # already): claude or skills, then plugin or add as a later word, whatever comes between (a quote after a quoted claude.exe, global
   # options such as --model opus, a line continuation).
-  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|new-service|set-service|remove-service|nssm|crontab|at|batch|atrm|systemctl|systemd-run|launchctl|reg|new-itemproperty|set-itemproperty|sp|install\.ps1|ssh-keygen|age-keygen|r?age|sops|get-secret|get-storedcredential|gpg2?|cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|security|secret-tool|docker|npm|pnpm|yarn|az|gcloud|aws|argocd|net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|setx|k3s|microk8s|kubectl|kubecolor|oc|helm|https?|xh|shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|stop-computer|restart-computer|init|telinit|loginctl|pmset|osascript|dbus-send|busctl|gdbus|rundll32|nircmd|wmic|invoke-cimmethod|invoke-wmimethod|bcdedit|efibootmgr|ipmitool|racadm|k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|sigma_node_power|forge_boot|pxe_router|telegram-send|tg|telegram|power|ssh|plink|start-process|saps|start|brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|--arm([^A-Za-z0-9_-]|$)|usage[^|;&]*allow([^A-Za-z0-9_-]|$)|handover([^A-Za-z0-9_-]|$)|midsession|auto_root|schedule[^|;&]*install([^A-Za-z0-9_-]|$)|night[^|;&]*run([^A-Za-z0-9_-]|$)|vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|secrets[^|;&]*(env|import|reseal)([^A-Za-z0-9_-]|$)|queue[^|;&]*apply([^A-Za-z0-9_-]|$)|release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|task[^|;&]*(add|done|defer)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|secrets|queue|handover|update|uninstall|ipc|release|task)([^A-Za-z0-9_-]|$)|claudecode|claude_code_entrypoint|brain_agent_session|win32shutdown|setsuspendstate|exitwindowsex|initiatesystemshutdown|win32_operatingsystem|'"$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
+  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|new-service|set-service|remove-service|nssm|crontab|at|batch|atrm|systemctl|systemd-run|launchctl|reg|new-itemproperty|set-itemproperty|sp|install\.ps1|ssh-keygen|age-keygen|r?age|sops|get-secret|get-storedcredential|gpg2?|cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|security|secret-tool|docker|npm|pnpm|yarn|az|gcloud|aws|argocd|net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|setx|k3s|microk8s|kubectl|kubecolor|oc|helm|https?|xh|shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|stop-computer|restart-computer|init|telinit|loginctl|pmset|osascript|dbus-send|busctl|gdbus|rundll32|nircmd|wmic|invoke-cimmethod|invoke-wmimethod|bcdedit|efibootmgr|ipmitool|racadm|k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|sigma_node_power|forge_boot|pxe_router|telegram-send|tg|telegram|power|ssh|plink|start-process|saps|start|brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|'"$before"'pr([^A-Za-z0-9_-]|\\[nrt])[^|;&]*merge([^A-Za-z0-9_-]|$)|--arm([^A-Za-z0-9_-]|$)|usage[^|;&]*allow([^A-Za-z0-9_-]|$)|handover([^A-Za-z0-9_-]|$)|midsession|auto_root|schedule[^|;&]*install([^A-Za-z0-9_-]|$)|night[^|;&]*run([^A-Za-z0-9_-]|$)|vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|secrets[^|;&]*(env|import|reseal)([^A-Za-z0-9_-]|$)|queue[^|;&]*apply([^A-Za-z0-9_-]|$)|release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|task[^|;&]*(add|done|defer)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|secrets|queue|handover|update|uninstall|ipc|release|task)([^A-Za-z0-9_-]|$)|claudecode|claude_code_entrypoint|brain_agent_session|win32shutdown|setsuspendstate|exitwindowsex|initiatesystemshutdown|win32_operatingsystem|'"$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
   # node-clis.txt: line 1 the alternation, line 2 its format (brain.guards.NODE_CLI_FORMAT; none before 0.3.2): with
   # another format the pre-filter cannot read the CLIs, so the guards read the command
   local clis='' form='' cache="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/cache/node-clis.txt"
@@ -175,17 +174,21 @@ scheduled_tool() {
   [[ $2 =~ $tool ]]
 }
 
-# gated_merge KIND JSON: whether a shell command merges a pull request with gh (gh pr merge, gh api on a pull's /merge,
-# the graphql mergePullRequest; any option between) while a repo of config.json asks for a green brain merge-ready
-# (merge.repos.*.ready_required): what brain/guards.py's check_merge_ready judges, refused when it cannot run. Wider
-# than the guards on purpose: the repo the call merges in is not read.
+# gated_merge KIND JSON: whether a shell command names gh and the words of a merge (pr and merge, a pull's /merge, a merging
+# mutation), in any order, any case, whatever quotes, escapes, tabs or line continuations are in or between them, while a
+# repo of config.json asks for a green brain merge-ready (merge.repos.*.ready_required): what brain/guards.py's
+# check_merge_ready judges, refused when it cannot run. Wider than the guards on purpose: the repo is not read, nor
+# whether the words are a command or a text (a PR's body that says merge). Words the call computes are not seen here.
 gated_merge() {
   [ "$1" = "shell" ] || return 1
-  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 found
+  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 found=1
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
-  local merges='(^|[^A-Za-z0-9_.-]|\\[nrt])gh(\.exe)?[^A-Za-z0-9_.-](.*[^A-Za-z0-9_-])?(pr[^A-Za-z0-9_-](.*[^A-Za-z0-9_-])?merge([^A-Za-z0-9_-]|$)|pulls/.*/merge|mergepullrequest|enablepullrequestautomerge|enqueuepullrequest)'
+  text=${text//'\\\n'/}; text=${text//'\"'/}; text=${text//'\\'/}
+  text=${text//"'"/}; text=${text//'`'/}; text=${text//^/}
+  local b='(^|[^A-Za-z0-9_-]|\\[nrt])' e='([^A-Za-z0-9_-]|$)'
   shopt -s nocasematch
-  [[ $text =~ $merges ]] && found=0 || found=1
+  [[ $text =~ ${b}gh$e && ( ( $text =~ ${b}pr$e && $text =~ ${b}merge$e ) || $text =~ pulls/.*/merge ||
+     $text =~ mergepullrequest|enablepullrequestautomerge|enqueuepullrequest ) ]] && found=0
   shopt -u nocasematch
   [ "$found" = 0 ] && ready_required_on
 }

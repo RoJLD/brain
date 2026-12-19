@@ -53,10 +53,11 @@ def _together(args, top: Path) -> int:
         t = mergetogether.check(top, prs, args.slug or "", args.remote or "", fetch=not args.no_fetch,
                                 test=args.test, python=args.python or "", project=getattr(args, "project", "") or "",
                                 wait=_wait(args))
-        mergetogether.prove_set(t, top, bool(t.gates) and t.gates[0].slug.lower() in mergedoor.required())
+        mergetogether.prove_set(t, top, bool(t.gates) and t.gates[0].slug.lower() in mergedoor.required(),
+                                getattr(args, "project", "") or "")
         for g in t.gates:
             mergeready.unstamp(g)
-    except (AuditError, mergeready.GateError) as exc:
+    except (AuditError, mergeready.GateError, mergedoor.DoorError) as exc:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
     try:
@@ -108,7 +109,7 @@ def early(args) -> int:
         mergetogether.prove(g, top, g.slug.lower() in mergedoor.required(), args.test, args.python or "",
                             getattr(args, "project", "") or "")
         mergeready.unstamp(g)
-    except (AuditError, mergeready.GateError) as exc:
+    except (AuditError, mergeready.GateError, mergedoor.DoorError) as exc:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
     out = g.to_json()

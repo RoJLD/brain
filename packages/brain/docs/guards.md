@@ -1114,11 +1114,12 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   that very head and its merged tree was tested on the base's commit of that moment
   ([merge-driver.md](merge-driver.md), « The door of a merge »). It fails closed: a stamp, a config.json or an answer of
   GitHub it cannot read, `--auto`, a second merge of that repo in the same call, an internal error, its
-  deadline, and `guard.sh` when no Python can judge (there, any gh merge while some repo asks). While some repo asks, every gh merge is
-  written plainly and names its repo, in any repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not is refused
-  with that form. GitHub is asked once, 10 s at
-  most. `guard.sh` starts the Python on `gh` in any case, with `.exe` or in quotes. Override, the owner's:
-  `BRAIN_GUARD_ALLOW=merges:ready`.
+  deadline, and `guard.sh` when no Python can judge (there, any call that names gh and the words of a merge while some
+  repo asks, a text that only says them included; not a word the call computes). While some repo asks, every gh merge is
+  written plainly and names its repo, in any repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not, or that
+  stands in a string the shell runs (a code span in `--body "..."`), is refused with that form. GitHub is asked once,
+  twice for the last PR of a set, 10 s at most each, within the guard's deadline. While no repo asks, a gh call costs the
+  reading of config.json. Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
 ### How the guards read a diff
 

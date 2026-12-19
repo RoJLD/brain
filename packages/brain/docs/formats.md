@@ -623,6 +623,24 @@ the PATH but fails stamps nothing (the check exits 1 and says so): its stamp wou
 stamps for the HEADs of the registry's public checkouts with the engine just installed; it never touches a stamp
 whose key is still valid and never stamps a checkout with tracked changes not committed.
 
+### The merge-ready stamp
+
+`<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json`, written by a green `brain merge-ready` (and `brain ship`) of
+that head, read by the door of a merge (`brain.mergedoor`: the guard `merges:ready`, `brain ship`, the night queue) in a
+repo that asks for it ([merge-driver.md](merge-driver.md), « The door of a merge »). A file of one machine, never
+committed.
+
+| Field | What |
+|---|---|
+| `v` | 2 (1 up to 0.12.0, which no engine read back) |
+| `pr`, `repo`, `head`, `base`, `base_sha` | the PR, its head, its base branch and that branch's commit when the gate ran |
+| `tested` | the proofs of the merged tree: `{how: head \| tests, onto}` (the base's commit) or `{how: together, onto_tree, merge_base}` (the base's tree, and where the head leaves the base) |
+| `at`, `checks`, `local`, `together` | when, the checks that passed, those a merger's local checks answered, the set it was checked with: for the owner |
+
+Another `v`, older or newer, a file that cannot be read and a proof that lacks a field count as no stamp: the merge is
+refused, and `brain merge-ready` writes a new one. A stamp is never upgraded in place; a later answer that blocks the head
+removes it.
+
 ## A project's own formats
 
 The rule holds for a project's own data too, in its own language (spec-brain-data-compat § 3, « Other projects »):

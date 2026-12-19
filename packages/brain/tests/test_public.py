@@ -243,11 +243,12 @@ def test_a_stamp_under_other_deny_rules_is_refused(pub, monkeypatch):
     assert not _push(pub)
     # a change to allow, patterns, refuse or the public names a term may lie in counts too
     for key, value in (("allow", {"NOTICE": "x"}), ("patterns", {"p": "x"}), ("refuse", {"x/**": "x"}),
-                       ("public_names", {"zebra-tool": "public"})):
+                       ("public_names", {"zebra-tool": "public"}), ("repos", None)):
         other = json.loads(json.dumps(PUBLIC))
-        other["public"][key] = {**other["public"].get(key, {}), **value}
+        other["public"][key] = {**other["public"].get(key, {}), **value} if value else \
+            [*other["public"][key], "acme/zebra-tools"]
         cfg_file.write_text(json.dumps(other), encoding="utf-8")
-        assert any("stamped under other rules" in r for _, r in _push(pub)), key
+        assert any("stamped under other rules" in r and key in r for _, r in _push(pub)), key
 
 
 def test_the_same_terms_listed_another_way_are_the_same_key():
@@ -258,6 +259,15 @@ def test_the_same_terms_listed_another_way_are_the_same_key():
     assert key({"people": ["two", "ada"], "repos": ["box_one"]}) == one
     assert key({"hosts": ["Box-One", "two", "three"], "people": ["Ada"]}) != one
     assert key({"hosts": ["-Box-One", "two"], "people": ["Ada"]}) != one   # a separator at an end is literal
+    assert key({"hosts": ["i\u0307zmir"]}) != key({"hosts": ["\u0130zmir"]})   # one lower(), two matches
+
+
+def test_a_base_that_is_no_commit_is_an_error_not_an_empty_history(pub, monkeypatch):
+    monkeypatch.setattr(public, "gitleaks_exe", lambda: None)
+    for base in ("f" * 40, "nosuchref"):
+        with pytest.raises(public.PublicError, match="is no commit of"):
+            public.check(pub, config.load(), history=True, pr_body="", base=base)
+    assert public.check(pub, config.load(), history=True, pr_body="", base="HEAD")["commits"] == 0
 
 
 def test_a_stamp_with_or_without_gitleaks_is_refused_when_that_changed(pub, monkeypatch):

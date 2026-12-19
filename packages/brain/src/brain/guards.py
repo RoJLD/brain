@@ -4858,45 +4858,47 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
 
 # --- a merge through the door: a green merge-ready of the head on the base as it is (brain.mergedoor) -------------
 
-def _gh_runs(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> list[list[str]]:
-    """The arguments of each gh the call runs, or a command it runs (bash -c, a wrapper, ssh: :func:`actions`)."""
-    if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
-        return []   # the cheap test first: the nested reading only for a call that names gh
-    return [words[1:] for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command)
+def _gh_merges(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> list | None:
+    """The arguments of each gh the call runs, or a command it runs (bash -c, a wrapper, ssh: :func:`actions`), when the
+    call merges a pull request by gh, or may, while some repo of config.json asks for a merge-ready (or may: it cannot
+    be read); None for any other call. The cheap tests first: the text, then the config, then the whole reading."""
+    from . import mergedoor, mergewords
+    if not mergewords.may_merge(command):
+        return None
+    try:
+        if not mergedoor.required():
+            return None
+    except mergedoor.DoorError:
+        pass   # which repos ask is unknown: a merge is refused
+    runs = [words[1:] for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command)
             if _prog(words[0]) == "gh"]
+    return runs if mergedoor.names_merge(command, powershell, runs) else None
 
 
 def check_merge_ready(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
     """A pull request merged by gh while a repo of config.json asks for a green brain merge-ready
     (``merge.repos.<owner/name>.ready_required``): refused unless it is written plainly, its repo named, and, in a repo
     that asks, unless it passes the door (brain.mergedoor.call_refusal: the stamp, then one bounded question to
-    GitHub). An error of the check itself refuses too (:func:`protected` names the call)."""
-    if "gh" not in command.lower():
+    GitHub, a second one for the last PR of a set). An error of the check itself refuses too (:func:`protected` names
+    the call)."""
+    runs = _gh_merges(cmds, powershell, command)
+    if runs is None:
         return None
     from . import mergedoor
-    runs = _gh_runs(cmds, powershell, command)
-    if not mergedoor.names_merge(command, powershell, runs):
-        return None
-    budget = min(mergedoor.NOW_TIMEOUT, max(1.0, _time_left() - MERGE_RESERVE_S))
+
+    def budget() -> float:   # at each question: the second one has what the first left
+        return min(mergedoor.NOW_TIMEOUT, max(1.0, _time_left() - MERGE_RESERVE_S))
     return mergedoor.call_refusal(command, powershell, runs,
-                                  lambda slug, pr: mergedoor.pr_now(slug, pr, budget)) or None
+                                  lambda slug, pr: mergedoor.pr_now(slug, pr, budget()),
+                                  lambda slug, base, head: mergedoor.fork_now(slug, base, head, budget())) or None
 
 
 MERGE_RESERVE_S = 4.0   # what GitHub's answer leaves of the deadline to the checks after this one
 
 
 def _asked_merge(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> bool:
-    """Whether the call merges a pull request by gh while some repo asks for a merge-ready (or may: config.json cannot
-    be read)."""
-    if "gh" not in command.lower():
-        return False
-    from . import mergedoor
-    if not mergedoor.names_merge(command, powershell, _gh_runs(cmds, powershell, command)):
-        return False
-    try:
-        return bool(mergedoor.required())
-    except mergedoor.DoorError:
-        return True
+    """Whether the call merges a pull request by gh while some repo asks for a merge-ready, or may (:func:`_gh_merges`)."""
+    return _gh_merges(cmds, powershell, command) is not None
 
 
 # --- a merge resolution made against a stale main (wi-brain-merge-stale-main-2) ----------------------------------

@@ -679,6 +679,10 @@ class Merger:
         blocks = [c for c in g.blocks if c["check"] not in WAIVED and not c.get(mergeready.LOCAL)]
         if blocks or not g.checks:
             why = "; ".join(f"{c['check']}: {c['detail']}" for c in blocks) or "the gate ran no check"
+            try:
+                mergeready.unstamp(g)   # an earlier green answer is none for the merge guard either
+            except mergeready.GateError as exc:
+                why += f"; {exc}"
             return self._done(e, "refused", f"the merge gate: {why}")
         why = self._push_refusal(self._pr_data.get(_key(str(e["repo"]), int(e["pr"])), {}), g.base, top, remote)
         return self._done(e, "refused", why) if why else g

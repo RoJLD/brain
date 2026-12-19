@@ -192,8 +192,9 @@ def terms_hash(cfg: config.Config) -> str:
     """sha256 of the terms a check denies: config.json's public.deny, the scope tree's and those brain.denylist derives
     from the registries, each as its regex matches (boundary.term_body: one for every spelling of its separators, any
     case), once, sorted. What gives the same matches gives the same hash, whatever registry, category or order the
-    terms come from."""
-    return _sha(sorted({boundary.term_body(t.lower()) for _, t in config.deny_terms(cfg)}))
+    terms come from. A term that is not ASCII is hashed as it is written: lower() and the regex's (?i) differ on some
+    letters (İ), and one hash for two matches would keep a stamp it should not."""
+    return _sha(sorted({boundary.term_body(t.lower() if t.isascii() else t) for _, t in config.deny_terms(cfg)}))
 
 
 def rules_hash(cfg: config.Config) -> str:
@@ -251,8 +252,8 @@ def _stamp_refusal(slug: str, sha: str, cfg: config.Config) -> str:
                 "public.deny_from_tree reads, or a registry public.derive reads: a new machine, project, person, spec "
                 "or module)")
     if key.get("rules") != now["rules"]:
-        return ("was stamped under other rules (config.json public.allow, patterns, refuse or public_names changed "
-                "since)")
+        return ("was stamped under other rules (config.json public.allow, patterns, refuse, public_names or repos "
+                "changed since)")
     if key.get("gitleaks") is not now["gitleaks"]:
         return ("was stamped without gitleaks, which is now on the PATH (if the check says gitleaks failed, fix it "
                 "or take it off the PATH)" if now["gitleaks"] else
@@ -635,6 +636,8 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
     if history and not engine and head:
+        if base and not _out(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").strip():
+            raise PublicError(f"{base} is no commit of {repo}: which commits to read is unknown")
         rev_range = ["HEAD", "--not", base] if base else ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
         hist, commits = scan_history(repo, rev_range, r)
         found += hist

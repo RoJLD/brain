@@ -281,9 +281,9 @@ above says a PR behind main on other files is fresh, and nobody is made to run i
 A pull request of that repo then merges only with a green `brain merge-ready` of its head, whose merged tree was
 tested on the base **as it is at that moment**. The guard `merges:ready` asks it of a session's `gh pr merge`, `gh api`
 `PUT` on a pull's `/merge` and graphql's merging mutations, nested shells and wrappers included; `brain ship` (one by
-one) and the night queue ask the same at their own merge. It reads the head's stamp, then asks GitHub once (10 s at
-most) for the PR's head, its base branch and that branch's commit. Anything it cannot read refuses: no stamp, an older
-engine's, GitHub silent.
+one) and the night queue ask the same at their own merge. It reads the head's stamp, then asks GitHub (10 s at most)
+for the PR's head, its base branch and that branch's commit, and, for the last PR of a set, where its head leaves that
+commit. Anything it cannot read refuses: no stamp, an older engine's, GitHub silent.
 
 **Merges are written plainly** while some repo asks, in whatever repo they merge: the guard cannot tell a merge it
 misreads from one in a repo that asks, so it reads one form and refuses the rest, with the form to write:
@@ -295,7 +295,22 @@ gh pr merge 31 -R acme/notes --merge                                            
 
 Every word is bare or quoted text with nothing to expand. A variable, a substitution, a loop's value, an argument in
 brackets, `xargs`, a nested shell (`bash -c`, `ssh`, a heredoc fed to one) and a merge with no `-R` are refused. A
-line continuation, a wrapper (`timeout 60`), a redirection and `$out = gh pr merge ...` around a plain merge are fine.
+line continuation, a wrapper (`timeout 60`), a redirection, a heredoc or a `@'...'@` for the body, and `$out = gh pr
+merge ...` around a plain merge are fine.
+
+The guard reads the call as its shell does (`brain.shelltext`, `brain.mergewords`), so it knows what runs from what
+only names a merge. Four refusals surprise:
+
+- **A merge in a double-quoted string runs.** Bash runs the backticks and the `$( )` of `"..."` and of a heredoc whose
+  tag is not quoted, PowerShell the `$( )` of `"..."` and of `@"..."@`. A Markdown code span in `--body "..."` or `-m
+  "..."` is such a merge: write the text in single quotes, or after `<<'EOF'`.
+- **gh's own subcommand is written in clear**: `gh $sub`, `gh pr "$what"` and `gh @args` are refused, whatever they
+  hold.
+- **A call whose quotes cannot be followed** (a quote or a heredoc never closed, a `case` inside `$( )`, PowerShell's
+  `--%`) is refused when its text names gh and a merge, or may.
+- **In PowerShell**, an argument that Windows PowerShell 5.1 hands over as other words is not plain: an empty one
+  (`--subject ''` is dropped, and the next option becomes the subject), a `"` inside one, a `\` before its closing quote,
+  text glued to a closing quote (`'x'--repo=...`), `-Racme/a.b`.
 
 The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested`, the proofs of the merged tree:
 
@@ -303,7 +318,7 @@ The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested
 |---|---|---|
 | `head` | the head holds the base's tip: its own CI ran on the merged tree | the base is at the commit `onto` |
 | `tests` | `brain merge-ready N --test`: the tests `brain impact` chooses for the PR's merge, run on the commit GitHub's merge makes | the base is at the commit `onto` |
-| `together` | `--with ... --test`, for the last PR of the set only | the base's tree is `onto_tree`, the one the PRs before it leave, whatever the merge method |
+| `together` | `--with ... --test`, for the last PR of the set only | the base's tree is `onto_tree`, the one the PRs before it leave, and the PR's head leaves the base at `merge_base`, as in the set |
 
 ```bash
 brain merge-ready 152 --test                              # in one call: READY, and the merge to run
@@ -314,17 +329,24 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
   is not tested twice. Main moved since: run it again.
 - In a set, the tests prove the last PR once the others merged. A PR before it that does not hold main's tip was not
   tested alone: `brain merge-ready N --test` for that one first.
-- No test chosen proves nothing, and blocks, unless the change is prose alone (`.md`, `.rst`, `.txt`). The way out is
-  to merge the base into the PR: its CI then runs on the merged tree.
+- The merge method of the PRs before it matters for a **stacked** PR (one made on another PR's branch), and for it only.
+  A merge commit keeps the commits both share, and the set's proof holds. A squash or a rebase does not: GitHub then
+  merges the stacked PR from further back, into a tree the set never had, although main's files are the very ones it was
+  tested on. The proof no longer holds: `brain merge-ready N --test` again.
+- No test chosen proves nothing, and blocks, unless the change is prose alone (`.md`, `.rst`; a `.txt` may be
+  `requirements.txt` or data). In a set, the last PR's own change needs a test of its own: another PR's prove nothing of
+  it. The way out is to merge the base into the PR: its CI then runs on the merged tree.
 - One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
 - `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
   base nobody tested); `--disable-auto` merges nothing and passes.
 - The merge train is its own proof: each car's merged tree is compared with the one the train tested. The engine's own
   PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
   they hold no code.
-- Not covered: GitHub's own button, a program that is not `gh` (`curl`, another app's tool), a `gh` alias, a graphql
-  query read from a file or a variable, a `gh "$@"` whose words the call does not hold, PowerShell's `"$( ... )"` inside a string, and two calls made at the same
-  moment (each is judged before the other's merge lands).
+- Not covered: GitHub's own button; a program that is not `gh` (`curl`, another app's tool); a script, or an
+  interpreter's code (`python -c`), that runs gh itself; a `gh` alias; a graphql query in a file, or in a variable the
+  call does not set; a name for gh that the call computes whole (`$TOOL` from the environment before words that do not
+  say `pr merge`); a branch merged with no pull request; and two calls made at the same moment (each is judged before
+  the other's merge lands).
 
 Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
