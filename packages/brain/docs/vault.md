@@ -113,6 +113,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `atlas` | `$BRAIN_HOME/atlas` | sealed | truth-local | the read projects' graph and lens registries, pinned at a commit (`brain graphs pin`) |
 | `views` | `$BRAIN_HOME/views` | sealed | derived | the renderings as of a point, never in a repo (`brain reference --asof`: `reference/<project>/<point>/`) |
 | `public-check` | `$BRAIN_HOME/public-check` | sealed | derived | the public check's stamps |
+| `launch` | `$BRAIN_HOME/launch` | sealed | derived | the last `brain launch --apply`'s report (`report.json`), whose gestures left `brain queue` lists |
 | `reviews` | `$BRAIN_HOME/reviews` | sealed | truth-local | the reviews' findings and stamps |
 | `ship` | `$BRAIN_HOME/ship` | sealed | truth-local | the local merge queue: the PRs queued per repo, their state and reason (`brain ship`, `queue.json`) |
 | `claims` | `$BRAIN_HOME/claims` | sealed | truth-local | the claims this machine took and has not released, for the Stop hook's renewal (`brain claim`, `held.json`; the remote's `refs/claims` hold the truth) |

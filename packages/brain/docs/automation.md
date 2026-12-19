@@ -182,6 +182,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `remote-control` | harness | manual | manual | security-settings | |
 | `permission-mode` | harness | manual | manual | security-settings | |
 | `schedule-install` | terminal | manual | manual | scheduled | `brain schedule install --apply` |
+| `launch-apply` | terminal | manual | manual | scheduled | `brain launch --apply` |
 | `otel-headers` | harness | manual | manual | keys | `brain ipc otel-headers` |
 | `vault-open` | terminal | manual | manual | keys | `brain vault open` |
 | `vault-drill` | terminal | manual | manual | keys | `brain vault drill` |

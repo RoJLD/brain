@@ -329,8 +329,9 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
             if who != ident["owner"]:
                 errors.append(f"{FILE}: identity.owner {ident['owner']!r}, but {store}/schema.yaml says owner: {who}")
     # what the schema cannot say of a probe: each kind's keys, durations, the program
-    from . import automation, depprobes, runmodes, typologies
+    from . import automation, depprobes, launch, runmodes, typologies
     errors += depprobes.check(cfg)
+    errors += launch.check(cfg)   # the machines' recipes: the projects and the install commands they name
     errors += typologies.check(cfg)   # a brain's labels and own ids of the typology catalog
     errors += automation.check(cfg)   # the automation levels: the floor, an id or level this engine does not know
     errors += runmodes.check(cfg)   # a run mode's session cap above the usage guard's
