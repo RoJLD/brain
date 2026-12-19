@@ -226,6 +226,98 @@ def test_a_checkout_whose_pin_is_not_the_default_branch_s_is_refused(brain, caps
     assert "pin      v1.1.0, as on the default branch" in out
 
 
+@pytest.fixture
+def behind(brain, tmp_path):
+    """The planning brain's checkout one pin PR behind its remote: v1.1.0 here, v1.2.0 and an installer whose
+    plan says so on the remote's main. ``head``: the checkout's commit; ``main``: the remote's."""
+    origin, other = tmp_path / "brain.git", tmp_path / "brain-other"
+    git(tmp_path, "init", "--quiet", "--bare", str(origin))
+    git(brain.root, "init", "--quiet")
+    git(brain.root, "remote", "add", "origin", str(origin))
+    _pin(brain.root, "v1.1.0")
+    git(brain.root, "add", "config.json", "install.py")
+    git(brain.root, "commit", "--quiet", "-m", "pin v1.1.0")
+    git(brain.root, "push", "--quiet", "-u", "origin", "main")
+    git(tmp_path, "clone", "--quiet", str(origin), str(other))
+    _pin(other, "v1.2.0")
+    (other / "install.py").write_text(INSTALLER.replace("plan: install", "the pulled plan:"), encoding="utf-8")
+    git(other, "commit", "--quiet", "-am", "pin v1.2.0")
+    git(other, "push", "--quiet", "origin", "main")
+    brain.head, brain.main = git(brain.root, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD")
+    return brain
+
+
+def _pin(root: Path, pin: str) -> None:
+    cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
+    cfg["engine"]["pin"] = pin
+    (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+
+@needs_git
+def test_a_planning_checkout_behind_is_fast_forwarded_then_installed(behind, capsys):
+    """wi-brain-release-apply-pulls: no git pull by hand; the pin and the installer are the pulled checkout's."""
+    code, out = run(behind, capsys)
+    assert code == 0, out
+    assert git(behind.root, "rev-parse", "HEAD") == behind.main
+    assert f"pull     main fast-forwarded {behind.head[:12]} -> {behind.main[:12]}" in out
+    assert "apply    engine.pin v1.2.0 of" in out and "pin      v1.2.0, as on the default branch" in out
+    assert "the pulled plan: brain v1.2.0" in out and "version  done    brain 1.2.0 = engine.pin v1.2.0" in out
+    code, out = run(behind, capsys)   # once more: nothing to pull
+    assert code == 0 and f"pull     main up to date at {behind.main[:12]}" in out
+
+
+@needs_git
+@pytest.mark.parametrize("state, said", [
+    ("changed", "1 tracked file(s) changed: left as it is"),
+    ("branch", "on feat/mine, not main: left as it is (never switched)"),
+    ("diverged", "git merge --ff-only did not move it"),
+])
+def test_a_planning_checkout_that_cannot_move_is_left_and_the_apply_refused(behind, capsys, state, said):
+    if state == "changed":
+        (behind.root / "install.py").write_text(INSTALLER + "# mine\n", encoding="utf-8")
+    elif state == "branch":
+        git(behind.root, "switch", "--quiet", "-c", "feat/mine")
+    else:
+        git(behind.root, "commit", "--quiet", "--allow-empty", "-m", "mine")
+    head = git(behind.root, "rev-parse", "HEAD")
+    status = git(behind.root, "status", "--porcelain")
+    code, out = run(behind, capsys)
+    assert code == 1 and logged(behind) == [], out
+    assert f"pull     {said}" in out and "this checkout pins v1.1.0, the default branch v1.2.0" in out
+    assert git(behind.root, "rev-parse", "HEAD") == head and git(behind.root, "status", "--porcelain") == status
+
+
+@needs_git
+def test_neither_an_agent_session_nor_offline_pulls_the_planning_checkout(behind, capsys):
+    code, out = run(behind, capsys, refused="an owner gesture")
+    assert code == 1 and "pull     left to the owner's terminal" in out
+    assert "this checkout pins v1.1.0, the default branch v1.2.0" in out
+    code, out = run(behind, capsys, offline=True)   # nothing fetched since: both read v1.2.0 from the last fetch
+    assert code == 1 and "pull     --offline: the planning checkout left as it is" in out
+    assert git(behind.root, "rev-parse", "HEAD") == behind.head and logged(behind) == []
+
+
+@needs_git
+def test_a_changed_checkout_at_the_default_branch_s_pin_still_installs(behind, capsys):
+    """The pull is refused, the install is not: the pins agree, as before."""
+    git(behind.root, "pull", "--quiet", "--ff-only")
+    (behind.root / "install.py").write_text(INSTALLER + "# mine\n", encoding="utf-8")
+    code, out = run(behind, capsys)
+    assert code == 0 and "pull     1 tracked file(s) changed: left as it is" in out, out
+
+
+@needs_git
+def test_a_pulled_config_that_names_no_installer_is_said(behind, capsys, tmp_path):
+    other = tmp_path / "brain-other"
+    cfg = json.loads((other / "config.json").read_text(encoding="utf-8"))
+    del cfg["engine"]["installer"]
+    (other / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    git(other, "commit", "--quiet", "-am", "no installer")
+    git(other, "push", "--quiet", "origin", "main")
+    code = releaseapply.main(args(behind), brain=behind.brain, refused="", sessions=list)
+    assert code == 2 and "no engine.installer" in capsys.readouterr().err and logged(behind) == []
+
+
 @needs_git
 def test_a_plan_that_hangs_is_stopped_before_the_y(brain, capsys, monkeypatch):
     monkeypatch.setenv("FAKE_PLAN_SLEEP", "30")

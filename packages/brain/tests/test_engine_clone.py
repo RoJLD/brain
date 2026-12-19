@@ -121,6 +121,16 @@ def test_a_main_with_commits_of_its_own_is_not_moved(clones):
 
 
 @needs_git
+def test_a_main_ahead_of_its_remote_is_not_said_fast_forwarded(clones):
+    engineclone.pull(clones.clone)
+    mine = commit(clones.clone, "local.txt")
+    res = engineclone.pull(clones.clone)
+    assert res.state == engineclone.SAME and res.line == (f"main up to date at {mine[:12]}, with commits of its own "
+                                                          "(not pushed)")
+    assert git(clones.clone, "rev-parse", "HEAD") == mine
+
+
+@needs_git
 def test_an_unreachable_remote_is_said(clones):
     git(clones.clone, "remote", "set-url", "origin", str(clones.remote.parent / "gone.git"))
     res = engineclone.pull(clones.clone)

@@ -185,6 +185,10 @@ def pull(clone: Path, runner: Runner = bounded) -> Result:
     if theirs == before:
         res.state, res.line = SAME, f"{main} up to date at {before[:12]}"
         return res
+    code, _ = _git(clone, ["merge-base", "--is-ancestor", theirs, before], runner)
+    if code == 0:
+        res.state, res.line = SAME, f"{main} up to date at {before[:12]}, with commits of its own (not pushed)"
+        return res
     over = _ignored_overwritten(clone, before, theirs, runner)
     if over:
         res.line = (f"the fast-forward would write over {len(over)} file(s) git ignores here ({', '.join(over[:3])}): "
