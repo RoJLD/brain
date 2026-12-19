@@ -14,7 +14,7 @@
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python
 
 # The spellings Windows reads and bash's file tests do not, or not alike: ~name, a device path (\\?\C:\x), an admin
-# share (\\host\C$\x), a drive's relative path (C:x), a stream (x::$DATA), a segment that ends in a dot or a space.
+# share (\\host\C$\x), a drive's relative path (C:x), a stream (x:name), a segment that ends in a dot or a space.
 odd='^~[^\\/]|^[\\/]{2}[?.][\\/]|[\\/][A-Za-z]\$([\\/]|$)|^[A-Za-z]:([^\\/]|$)|^..[^:]*:|([^\\/.]|\.\.)[. ]+([\\/]|$)'
 
 # token_at PATH HOME FILE: whether PATH (no separator at its end) is the token's file (HOME/ipc/token, or FILE,
@@ -40,7 +40,8 @@ token_at() {
 # reads_token JSON: whether the Read or Grep call may reach the token (0) or surely not (1).
 reads_token() {
   local str='[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' grep='"tool_name"[[:space:]]*:[[:space:]]*"Grep"'
-  local home=${BRAIN_HOME:-} tok=${BRAIN_IPC_TOKEN_FILE:-} user=${USERPROFILE:-$HOME} key=file_path re name p= d= given
+  local home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
+  local tok=${BRAIN_IPC_TOKEN_FILE:-} user=${USERPROFILE:-$HOME} key=file_path re name p= d= given
   tok=${tok#"${tok%%[![:space:]]*}"}; tok=${tok%"${tok##*[![:space:]]}"}; tok=${tok%[\\/]}
   name=${home%[\\/]}; name=${name##*[\\/]}; given=${tok##*[\\/]}
   shopt -s nocasematch
@@ -74,7 +75,7 @@ reads_token() {
   [ -n "$given" ] && [ -L "$p" ] && return 0
   [[ $home == '~'[\\/]* ]] && home=$user${home:1}
   [[ $tok == '~'[\\/]* ]] && tok=$user${tok:1}
-  token_at "$p" "${home:-$user/.brain}" "$tok"
+  token_at "$p" "$home" "$tok"
 }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
