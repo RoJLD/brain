@@ -208,8 +208,10 @@ fi
 # current folder, no PYTHON* variable and no user site runs
 py_version() { (cd / && "$1" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || echo 0.0; }
 recent() { [ "$(vnum "$1")" -ge "$(vnum "$python_min")" ]; }
+# PYTHON can make a venv (Debian's and Ubuntu's python3 has no ensurepip without python3-venv)
+makes_venv() { (cd / && "$1" -I -c 'import venv, ensurepip') >/dev/null 2>&1; }
 
-# uv's Python $python_min or later, as install.ps1 looks for it (uv on the PATH, else in ~/.local/bin or ~/.cargo/bin;
+# uv's Python $python_min or later that makes a venv, as install.ps1 looks for it (uv on the PATH, else in ~/.local/bin or ~/.cargo/bin;
 # its first Python 3, else each minor version down to 3.10): its path, nothing when it has none. It downloads nothing
 # and leaves no cache.
 uv_python() {
@@ -218,14 +220,14 @@ uv_python() {
     [ -n "$_uv" ] || return 0
     for _r in 3 3.20 3.19 3.18 3.17 3.16 3.15 3.14 3.13 3.12 3.11 3.10; do
         _p=$(cd / && UV_PYTHON_DOWNLOADS=never "$_uv" python find --no-cache --system --no-project "$_r" 2>/dev/null) || continue
-        if [ -n "$_p" ] && recent "$(py_version "$_p")"; then printf '%s' "$_p"; return 0; fi
+        if [ -n "$_p" ] && recent "$(py_version "$_p")" && makes_venv "$_p"; then printf '%s' "$_p"; return 0; fi
     done
 }
 
 py=''; pyv=0.0
 for _c in python3 python; do have "$_c" && { py=$_c; break; }; done
 [ -z "$py" ] || pyv=$(py_version "$py")
-if ! recent "$pyv"; then
+if ! recent "$pyv" || ! makes_venv "$py"; then
     _p=$(uv_python)
     if [ -n "$_p" ]; then py=$_p; pyv=$(py_version "$py"); fi
 fi
@@ -237,7 +239,7 @@ else
     if ! recent "$pyv"; then
         line missing "python3 $python_min or later: $py is $pyv (a newer one from your distribution, or uv's: uv python install 3.12)"
         missing=1
-    elif (cd / && "$py" -I -c 'import venv, ensurepip') >/dev/null 2>&1; then
+    elif makes_venv "$py"; then
         line ok "$py $pyv (venv)"
     else
         _v=$(pkg venv)
