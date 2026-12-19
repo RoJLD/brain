@@ -29,7 +29,9 @@ USAGE = """\
                         views regenerated once and brain check (then put back as main has them: the PR carries
                         none), merge-check, the targeted tests (--strict); a
                         caught-up head gets the public check before its push, its CI awaited (none for a no-CI repo)
-                        and the gate again with nothing waived; gh pr merge --match-head-commit, the PR read back. A
+                        and the gate again with nothing waived; in a repo of config.json
+                        merge.repos.<owner/name>.ready_required, main still the one tested (else it fails: queue it
+                        again); gh pr merge --match-head-commit, the PR read back. A
                         PR that fails is marked and the next goes on; every N merged per repo and base (5), the full
                         suite once, a confirmed bisection naming the culprit when it fails, the base marked red (its
                         PRs wait; --force ships them) and the run stops. Once its merges are done, brain views --pr

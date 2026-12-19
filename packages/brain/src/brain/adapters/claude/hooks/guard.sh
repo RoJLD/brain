@@ -28,7 +28,8 @@
 
 needs_python() {
   [ "$1" = "shell" ] || return 0
-  case "$2" in *'gh '*) return 0 ;; esac
+  # gh in any case, with its .exe, in quotes or before an escaped blank ("gh.exe" pr merge, GH pr merge, gh\tpr)
+  case "$2" in *[Gg][Hh]' '*|*[Gg][Hh].[Ee][Xx][Ee]*|*[Gg][Hh]'\'*|*[Gg][Hh]"'"*) return 0 ;; esac
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 redirect discard found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   # git that only reads is taken out of the text; any other git (another subcommand, -c, --git-dir, an alias) stays
@@ -174,6 +175,44 @@ scheduled_tool() {
   [[ $2 =~ $tool ]]
 }
 
+# gated_merge KIND JSON: whether a shell command merges a pull request with gh (gh pr merge, gh api on a pull's /merge,
+# the graphql mergePullRequest; any option between) while a repo of config.json asks for a green brain merge-ready
+# (merge.repos.*.ready_required): what brain/guards.py's check_merge_ready judges, refused when it cannot run. Wider
+# than the guards on purpose: the repo the call merges in is not read.
+gated_merge() {
+  [ "$1" = "shell" ] || return 1
+  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 found
+  [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
+  local merges='(^|[^A-Za-z0-9_.-]|\\[nrt])gh(\.exe)?[^A-Za-z0-9_.-](.*[^A-Za-z0-9_-])?(pr[^A-Za-z0-9_-](.*[^A-Za-z0-9_-])?merge([^A-Za-z0-9_-]|$)|pulls/.*/merge|mergepullrequest|enablepullrequestautomerge|enqueuepullrequest)'
+  shopt -s nocasematch
+  [[ $text =~ $merges ]] && found=0 || found=1
+  shopt -u nocasematch
+  [ "$found" = 0 ] && ready_required_on
+}
+
+# ready_required_on: whether a repo of config.json's merge.repos sets ready_required to anything but false, read once
+# (a subshell for the file's path) and kept; a config.json that cannot be read, or a personal brain that is named and
+# holds none, counts as one that does.
+ready_required=
+ready_required_on() {
+  if [ -z "$ready_required" ]; then
+    local c= json= key='"ready_required"[[:space:]]*:[[:space:]]*([^[:space:],}]+)'
+    ready_required=0
+    declare -F brain_config >/dev/null && c=$(brain_config "${root:-}")
+    if [ -n "$c" ]; then
+      [ -r "$c" ] && IFS= read -r -d '' json < "$c"
+      [ -n "$json" ] || ready_required=1
+      while [[ $json =~ $key ]]; do
+        [[ ${BASH_REMATCH[1]} == false* || ${BASH_REMATCH[1]} == null* ]] || ready_required=1
+        json=${json#*"${BASH_REMATCH[0]}"}
+      done
+    elif [ -n "${BRAIN_PERSONAL:-}" ] || [ -f "${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/personal.json" ]; then
+      ready_required=1
+    fi
+  fi
+  [ "$ready_required" = 1 ]
+}
+
 # refuse_cannot_run WHY: the refusal of a commit or push while the guards cannot run, one JSON line on stdout.
 refuse_cannot_run() {
   local why=${1//\\/\\\\}
@@ -210,7 +249,8 @@ session_tool() {
 # out_of_time KIND JSON SECONDS: the backstop's decision when guard.py did not finish in time (run_guard), the fail
 # modes of brain/guards.py's soft deadlines (DEADLINE_FAIL): while the locked floor is
 # on (floor_on), every call is refused; a session's Remote Control and permission mode, the scheduled-tasks tool, and a
-# shell command that names git and commit or push (commits_or_pushes) or an owner's gesture (owner_gesture, T29) are
+# shell command that names git and commit or push (commits_or_pushes), an owner's gesture (owner_gesture, T29) or a
+# merge that asks for a green merge-ready (gated_merge) are
 # refused (out of time, retry); archive_session asks the owner's card;
 # any other call gets nothing and goes through, as a harness kill lets it. config.json guards.deadline_fail is not
 # read here (bash reads no config but the floor's): a category it tightens fails closed at the Python's deadline only.
@@ -228,20 +268,22 @@ out_of_time() {
   elif [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
   elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || scheduled_tool "$1" "$2" || commits_or_pushes "$1" "$2" ||
-       owner_gesture "$1" "$2"; then
-    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
+       owner_gesture "$1" "$2" || gated_merge "$1" "$2"; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, a merge that asks for a green brain merge-ready, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
   fi
   return 0
 }
 
 # prime_decision KIND: out_of_time's reads started ahead, beside the Python, in a process substitution on run_guard's
 # $pf: the locked floor (floor_on) and, for a shell call, guards.owner_strict (owner_strict_on), each a subshell and
-# awk that a loaded Windows machine takes seconds to fork (3.5 s seen). One line, "FLOOR STRICT" (0 or 1 each).
+# awk that a loaded Windows machine takes seconds to fork (3.5 s seen), and ready_required_on. One line,
+# "FLOOR STRICT MERGES" (0 or 1 each).
 prime_decision() {
-  exec {pf}< <(exec 2>/dev/null; f=0 s=0
+  exec {pf}< <(exec 2>/dev/null; f=0 s=0 m=0
     if declare -F floor_on >/dev/null && floor_on; then f=1; fi
     if [ "$1" = "shell" ] && owner_strict_on; then s=1; fi
-    printf '%s %s\n' "$f" "$s") || pf=
+    if [ "$1" = "shell" ] && ready_required_on; then m=1; fi
+    printf '%s %s %s\n' "$f" "$s" "$m") || pf=
 }
 
 # primed: prime_decision's answer kept (floor, owner_strict), waited for until DECIDE_BY seconds after this script's
@@ -250,14 +292,15 @@ prime_decision() {
 # lets the call through unjudged).
 DECIDE_BY=29
 primed() {
-  local f= s= left t
+  local f= s= m= left t
   [ -n "${pf:-}" ] || return 0
   left=${EPOCHREALTIME//[.,]/}
   left=$((DECIDE_BY * 1000000 - (10#$left - 10#${brain_t0//[.,]/})))
   [ "$left" -gt 1000 ] || left=1000
   printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
-  IFS=' ' read -r -t "$t" -u "$pf" f s
-  if [[ $f == [01] && $s == [01] ]]; then floor=$f owner_strict=$s; else floor=unknown owner_strict=1; fi
+  IFS=' ' read -r -t "$t" -u "$pf" f s m
+  if [[ $f == [01] && $s == [01] && $m == [01] ]]; then floor=$f owner_strict=$s ready_required=$m
+  else floor=unknown owner_strict=1 ready_required=1; fi
   exec {pf}<&-
   pf=
 }
@@ -371,6 +414,11 @@ selftime_bash "hook guard ${1:-} [cannot run]" "$rc" cannot-run
 if floor_on; then refuse_floor "$why"; exit 0; fi
 session_tool "${1:-}" "$input" "$why" && exit 0
 commits_or_pushes "${1:-}" "$input" && { refuse_cannot_run "$why"; exit 0; }
+if gated_merge "${1:-}" "$input"; then
+  why=${why//\\/\\\\}; why=${why//\"/\\\"}
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so a merge is refused while config.json asks for a green brain merge-ready (merge.repos.*.ready_required): run brain update (or the installer, install.ps1 -Apply), then retry."}}\n' "$why"
+  exit 0
+fi
 if owner_gesture "${1:-}" "$input" || scheduled_tool "${1:-}" "$input"; then   # T29: the owner's, never unjudged
   why=${why//\\/\\\\}; why=${why//\"/\\\"}
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so an owner'"'"'s gesture or a scheduled task is refused: run brain update (or the installer, install.ps1 -Apply), then retry, or run it in your own terminal."}}\n' "$why"

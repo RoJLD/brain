@@ -603,14 +603,19 @@ N2). It is a cache, so it carries every input it depends on:
 
 | Field | What |
 |---|---|
-| `v` | 2 (0.2.5 and older wrote none) |
+| `v` | 3 (2 up to 0.12.0, the terms inside `key.rules`; 0.2.5 and older wrote none) |
 | `key.engine` | the engine version that checked |
-| `key.rules` | sha256 of config.json's `public.deny` (as brain.config reads it, the terms `public.deny_from_tree` generates from the scope tree and those `public.derive` derives from the registries included), `allow`, `patterns` and `refuse`, in a canonical form: key order and spacing do not count |
+| `key.terms` | sha256 of the denied terms as they match: config.json's `public.deny`, those `public.deny_from_tree` generates from the scope tree and those `public.derive` derives from the registries, each once whatever its case, the spelling of its separators, its category and its order (wi-brain-public-stamp-derived-hash) |
+| `key.rules` | sha256 of config.json's `public.allow`, `patterns`, `refuse` and the public names a term may lie in (`public.public_names`, the names of `public.repos`), in a canonical form: key order and spacing do not count |
 | `key.gitleaks` | whether gitleaks read the history (with no commit to read: whether it was on the PATH) |
 | `at`, `repo`, `remote`, `files`, `commits`, `gitleaks` | what the check read, for the owner |
 
-The guard computes the key now and refuses the push when the stamp's differs: another engine version, other rules,
-gitleaks then and not now or the other way round. A stamp without `v` 2 and a `key` (0.2.5's), an unreadable one,
+A registry that gains a spec, a module or a machine and no new term keeps every stamp; one that gains a term voids
+them, since the term may be in what was checked. `brain merge-ready` then checks such a head again itself
+([merge-driver.md](merge-driver.md), « The merge gate »).
+
+The guard computes the key now and refuses the push when the stamp's differs: another engine version, other terms or
+rules, gitleaks then and not now or the other way round. A stamp without `v` 3 and a `key` (an older engine's), an unreadable one,
 and one a newer brain wrote are refused the same way, never a crash; each refusal ends with the fix, « rerun brain
 check --public --history ». A stamp is never upgraded in place: the check writes a new one. A gitleaks that is on
 the PATH but fails stamps nothing (the check exits 1 and says so): its stamp would be refused at every push.

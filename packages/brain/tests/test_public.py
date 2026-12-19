@@ -213,9 +213,10 @@ def _stamp_head(pub, monkeypatch, gitleaks=False):
 def test_a_fresh_stamp_carries_its_key_and_passes(pub, monkeypatch):
     head = _stamp_head(pub, monkeypatch)
     data = json.loads(public.stamp_path("acme/engine", head).read_text(encoding="utf-8"))
-    assert data["v"] == public.STAMP_V == 2
+    assert data["v"] == public.STAMP_V == 3
     assert data["key"] == public.stamp_key(config.load(), False)
-    assert set(data["key"]) == {"engine", "rules", "gitleaks"} and len(data["key"]["rules"]) == 64
+    assert set(data["key"]) == {"engine", "terms", "rules", "gitleaks"}
+    assert len(data["key"]["rules"]) == len(data["key"]["terms"]) == 64
     assert public.stamp_refusal("acme/engine", head, config.load()) == ""
     assert not _push(pub)
 
@@ -236,16 +237,27 @@ def test_a_stamp_under_other_deny_rules_is_refused(pub, monkeypatch):
     changed["public"]["deny"]["hosts"].append("box2")
     cfg_file.write_text(json.dumps(changed), encoding="utf-8")
     (reason,) = [r for _, r in _push(pub)]
-    assert "stamped under other rules" in reason and "rerun brain check --public --history" in reason
+    assert "stamped under other denied terms" in reason and "rerun brain check --public --history" in reason
     # the same rules written another way are the same rules
     cfg_file.write_text(json.dumps(PUBLIC, indent=2, sort_keys=True), encoding="utf-8")
     assert not _push(pub)
-    # a change to allow, patterns or refuse counts too
-    for key, value in (("allow", {"NOTICE": "x"}), ("patterns", {"p": "x"}), ("refuse", {"x/**": "x"})):
+    # a change to allow, patterns, refuse or the public names a term may lie in counts too
+    for key, value in (("allow", {"NOTICE": "x"}), ("patterns", {"p": "x"}), ("refuse", {"x/**": "x"}),
+                       ("public_names", {"zebra-tool": "public"})):
         other = json.loads(json.dumps(PUBLIC))
-        other["public"][key] = {**other["public"][key], **value}
+        other["public"][key] = {**other["public"].get(key, {}), **value}
         cfg_file.write_text(json.dumps(other), encoding="utf-8")
-        assert _push(pub), key
+        assert any("stamped under other rules" in r for _, r in _push(pub)), key
+
+
+def test_the_same_terms_listed_another_way_are_the_same_key():
+    """Order, category, case and the spelling of the separators change no match, so no key; a term more does."""
+    def key(deny):
+        return public.terms_hash(config.Config(None, Path("."), {"public": {"deny": deny, "derive": []}}))
+    one = key({"hosts": ["Box-One", "two"], "people": ["Ada"]})
+    assert key({"people": ["two", "ada"], "repos": ["box_one"]}) == one
+    assert key({"hosts": ["Box-One", "two", "three"], "people": ["Ada"]}) != one
+    assert key({"hosts": ["-Box-One", "two"], "people": ["Ada"]}) != one   # a separator at an end is literal
 
 
 def test_a_stamp_with_or_without_gitleaks_is_refused_when_that_changed(pub, monkeypatch):
@@ -280,8 +292,12 @@ def test_an_old_format_or_unreadable_stamp_is_refused_with_the_fix(pub, monkeypa
                              "remote": "origin", "repo": str(pub)}) + "\n", encoding="utf-8")
     assert public.stamped("acme/engine", head)
     (reason,) = [r for _, r in _push(pub)]
-    assert "a stamp of an older format (no ruleset key)" in reason
+    assert "a stamp of an older format (no ruleset key" in reason
     assert "rerun brain check --public --history" in reason
+    # what brain 0.12.0 wrote: the terms inside the rules' hash. Read as older, never as green
+    f.write_text(json.dumps({"v": 2, "key": {**public.stamp_key(config.load(), False)}}), encoding="utf-8")
+    (reason,) = [r for _, r in _push(pub)]
+    assert "an older format (v 2, this engine writes v 3)" in reason
     for text in ("{not json", "[1, 2]", '{"v": 2, "key": "x"}', '{"v": 3, "key": {}}', "\xff"):
         f.write_bytes(text.encode("latin-1"))
         (reason,) = [r for _, r in _push(pub)]
@@ -305,8 +321,8 @@ def test_a_newer_or_pathological_stamp_is_refused_never_raised(pub):
     head = run_git(pub, "rev-parse", "HEAD").strip()
     f = public.stamp_path("acme/engine", head)
     f.parent.mkdir(parents=True)
-    f.write_text(json.dumps({"v": 3, "key": {}}), encoding="utf-8")
-    assert "written by a newer brain (v 3" in public.stamp_refusal("acme/engine", head, config.load())
+    f.write_text(json.dumps({"v": 4, "key": {}}), encoding="utf-8")
+    assert "written by a newer brain (v 4" in public.stamp_refusal("acme/engine", head, config.load())
     f.write_text("[" * 200000 + "]" * 200000, encoding="utf-8")  # json.loads raises RecursionError
     assert "unreadable stamp" in public.stamp_refusal("acme/engine", head, config.load())
     (reason,) = [r for _, r in _push(pub)]

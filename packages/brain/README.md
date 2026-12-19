@@ -1562,7 +1562,12 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   ([`docs/merge-driver.md`](docs/merge-driver.md)). `--with PR...` checks PRs merged together: each through the gate,
   then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
   will see conflicting said, the tests `brain impact` chooses for the set (run by `--test` in a scratch worktree),
-  and a stamp per head naming the set.
+  and a stamp per head naming the set. `--test` without `--with` tests one PR's merge onto the base. In a repo whose
+  config.json entry says `merge.repos.<owner/name>.ready_required: true` (off by default), a PR behind its base blocks
+  until then, and the guard `merges:ready` refuses a session's merge without a green merge-ready of that head on the
+  base as it is at that moment, and any gh merge, in any repo, that is not written plainly with its `-R OWNER/NAME`;
+  `brain ship` and the night queue ask the same (« The door of a merge »). A head whose
+  public stamp's inputs moved (a denied term more, another engine) is checked again by the gate itself.
 - **`brain ship PR`** (brain.ship): the local merge queue. The session queues its PR (`<BRAIN_HOME>/ship/queue.json`,
   once per repo and number, its place said) and stops; `brain ship --run`, the merger, takes the lock
   `<BRAIN_HOME>/locks/ship.lock` (one merger per machine: exit 1 and the holder when another runs; a lock whose pid is

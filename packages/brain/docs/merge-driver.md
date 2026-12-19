@@ -202,7 +202,14 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
   machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad
   `public.patterns`) block too. For a private repo, a secret alone blocks: its PR may name its owner, its projects and
-  its hosts.
+  its hosts;
+- **merged-tree**: only in a repo that asks for it (`merge.repos.<owner/name>.ready_required`), or under `--test`: the
+  PR's merge onto the base was tested (« The door of a merge », below).
+
+The **public** check redoes itself (wi-brain-public-stamp-derived-hash): for a head that was stamped once and whose
+stamp no longer holds because an input moved (a denied term more in the registries, another engine, gitleaks), the
+gate runs the whole public check again in a scratch worktree of the head, its files and every commit the base lacks,
+pushed or not, and stamps it anew when it is green. A head never stamped, or whose stamp cannot be read, still blocks.
 
 The repo's merge settings are `config.json`'s `merge.repos`, keyed by `owner/name` (any case); a repo it does not
 name has a CI and every PR of it needs a review stamp:
@@ -220,13 +227,15 @@ config set`.
 
 The repo is `--slug OWNER/NAME`, else the remote's GitHub URL, else the PR's own URL (gh runs in the checkout). A
 green answer writes `<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json` and names the head it checked: merge
-with `--match-head-commit`, so that a push made since (a new head, unchecked) makes `gh pr merge` refuse.
+with `--match-head-commit`, so that a push made since (a new head, unchecked) makes `gh pr merge` refuse. A later
+answer that blocks the same head removes that stamp.
 
 ```bash
 brain merge-ready 152                      # from a checkout of the PR's repo: what blocks, or READY and the head
 brain merge-ready 152 --repo-dir ../brain --json    # the checks as JSON, and the stamp's path when ready
 brain merge-ready 152 --no-wait            # a CI check still running blocks at once (default: awaited)
-gh pr merge 152 --merge --match-head-commit <head sha>    # only the head it said READY for
+brain merge-ready 152 --test               # behind main: the tests of its merge onto main run too
+gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # only the head it said READY for
 ```
 
 ### PRs merged together: `brain merge-ready PR --with PR...`
@@ -252,12 +261,72 @@ coordinator who merges several at once used to integrate them by hand in a scrat
 - ready means every PR ready alone, every head merged as it is and the tests green when they ran. Each head ready
   as it is gets its stamp, even in a set not ready (the first PRs may merge while a later one gets its new head),
   whose `together` names the PRs it was checked with, the merge order, the integrated commit and the tests. Exit 0
-  when the set is ready, 1 when not, 2 when gh or git fails (or `--test` without `--with`); `--json` gives it all.
+  when the set is ready, 1 when not, 2 when gh or git fails (or `--python` without `--test`); `--json` gives it all.
 
 ```bash
 brain merge-ready 12 --with 14,15            # the order said, what blocks, the tests to run
 brain merge-ready 12 --with 14,15 --test     # and the tests run on the three merged together
 ```
+
+### The door of a merge: `ready_required`
+
+Two PRs green alone can break main together with no file in common: each CI ran without the other's change. The gate
+above says a PR behind main on other files is fresh, and nobody is made to run it. A repo can ask for both
+(wi-brain-merge-queue-combined-ci, `brain.mergedoor`), off by default:
+
+```json
+"merge": {"repos": {"acme/engine": {"ready_required": true}}}
+```
+
+A pull request of that repo then merges only with a green `brain merge-ready` of its head, whose merged tree was
+tested on the base **as it is at that moment**. The guard `merges:ready` asks it of a session's `gh pr merge`, `gh api`
+`PUT` on a pull's `/merge` and graphql's merging mutations, nested shells and wrappers included; `brain ship` (one by
+one) and the night queue ask the same at their own merge. It reads the head's stamp, then asks GitHub once (10 s at
+most) for the PR's head, its base branch and that branch's commit. Anything it cannot read refuses: no stamp, an older
+engine's, GitHub silent.
+
+**Merges are written plainly** while some repo asks, in whatever repo they merge: the guard cannot tell a merge it
+misreads from one in a repo that asks, so it reads one form and refuses the rest, with the form to write:
+
+```bash
+gh pr merge 152 -R acme/engine --merge --match-head-commit <the full head sha>    # in a repo that asks
+gh pr merge 31 -R acme/notes --merge                                             # in any other: the repo named
+```
+
+Every word is bare or quoted text with nothing to expand. A variable, a substitution, a loop's value, an argument in
+brackets, `xargs`, a nested shell (`bash -c`, `ssh`, a heredoc fed to one) and a merge with no `-R` are refused. A
+line continuation, a wrapper (`timeout 60`), a redirection and `$out = gh pr merge ...` around a plain merge are fine.
+
+The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested`, the proofs of the merged tree:
+
+| `how` | What was tested | Holds while |
+|---|---|---|
+| `head` | the head holds the base's tip: its own CI ran on the merged tree | the base is at the commit `onto` |
+| `tests` | `brain merge-ready N --test`: the tests `brain impact` chooses for the PR's merge, run on the commit GitHub's merge makes | the base is at the commit `onto` |
+| `together` | `--with ... --test`, for the last PR of the set only | the base's tree is `onto_tree`, the one the PRs before it leave, whatever the merge method |
+
+```bash
+brain merge-ready 152 --test                              # in one call: READY, and the merge to run
+gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in the next: a call is judged before it runs
+```
+
+- A PR behind its base blocks (`merged-tree`) until `--test` ran. A proof is carried: the same head on the same base
+  is not tested twice. Main moved since: run it again.
+- In a set, the tests prove the last PR once the others merged. A PR before it that does not hold main's tip was not
+  tested alone: `brain merge-ready N --test` for that one first.
+- No test chosen proves nothing, and blocks, unless the change is prose alone (`.md`, `.rst`, `.txt`). The way out is
+  to merge the base into the PR: its CI then runs on the merged tree.
+- One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
+- `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
+  base nobody tested); `--disable-auto` merges nothing and passes.
+- The merge train is its own proof: each car's merged tree is compared with the one the train tested. The engine's own
+  PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
+  they hold no code.
+- Not covered: GitHub's own button, a program that is not `gh` (`curl`, another app's tool), a `gh` alias, a graphql
+  query read from a file or a variable, a `gh "$@"` whose words the call does not hold, PowerShell's `"$( ... )"` inside a string, and two calls made at the same
+  moment (each is judged before the other's merge lands).
+
+Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
 ### The merge queue: `brain ship <pr>`
 
@@ -317,7 +386,8 @@ order (never a `running` one a live merger holds):
    repo's local `ci`. Its review stamp is the reviewed head's only when the new head is git's own merge of main
    into it (the gate's narrow rule above): regenerated views, or a conflict resolved, need a new stamp (`brain
    review stamp`), and the PR fails asking for it;
-5. the gate's stamp written for the head merged, then `gh pr merge N --match-head-commit <head>` with the merge
+5. the gate's stamp written for the head merged, the door asked in a repo that asks for it (`ready_required`: main
+   moved while the CI ran fails the PR, queue it again), then `gh pr merge N --match-head-commit <head>` with the merge
    method the repo allows (merge commit, else squash, else rebase), and the PR read back: merged at that head (its
    merge commit kept for the batch), failed while it is still open (a GitHub merge queue or auto-merge that only
    queued it), and any other answer (gh slow after GitHub merged, an unreadable PR) stops the run: check it by hand.
