@@ -81,48 +81,49 @@ def shared_keys(brain: Path) -> set[str]:
     return {d.name for d in root.iterdir() if d.is_dir() and shared_notes(d)} if root.is_dir() else set()
 
 
+def export_note(k: str, file: Path, root: Path, entry: dict) -> bool:
+    """One note into the brain's checkout, as the sync decides it; False when the secret scan holds it here."""
+    from brain import memory, secretscan
+
+    data, to = memory.normalize(file.read_bytes()), root / k
+    main = memory.blob_id(memory.normalize(to.read_bytes())) if to.is_file() else None
+    action, _ = memory.decide(memory.blob_id(data), main, entry, set())
+    if action not in ("export", "conflict"):
+        if action != "same":
+            say("keep", f"{to}: the brain's is the later one")
+        return True
+    hits = secretscan.scan_lines(data.decode("utf-8", "replace"))
+    if hits:
+        where = ", ".join(f"{k}:{line} {pattern}" for line, pattern in hits)
+        say("held", f"{where}: a secret pattern, the note stays on this machine")
+        return False
+    if action == "conflict":
+        to = to.with_name(f"{to.stem}.conflict-{memory.machine()}.md")
+    to.parent.mkdir(parents=True, exist_ok=True)
+    to.write_bytes(data)
+    say("exported" if action == "export" else "conflict",
+        f"{file} -> {to}" + ("" if action == "export" else " (merge it into the brain's note, then delete it)"))
+    return True
+
+
 def export_notes(brain: Path) -> int:
     try:
-        from brain import memory, secretscan
+        from brain import memory
     except ImportError as exc:
         say("failed", f"nothing exported: {exc}; the export runs on the brain command's Python (install.ps1 -Apply "
                       "installs it)")
         return 3
-    root = brain / "memory"
     os.environ["BRAIN_PERSONAL"] = str(brain)   # the registry read for the recognized keys: this brain's
     notes = memorykeys.local_notes()
-    known = memorykeys.recognized_keys({k.split("/", 1)[0] for k in notes}, shared_keys(brain))
+    keys = [k.split("/", 1)[0] for k in notes]
+    known = memorykeys.recognized_keys(set(keys), shared_keys(brain))
     entries = memory.load_state().get("notes") or {}
-    stray: dict[str, int] = {}
-    held = 0
-    for k, file in sorted(notes.items()):
-        key, name = k.split("/", 1)
-        if key not in known:
-            stray[key] = stray.get(key, 0) + 1
-            continue
-        data, to = memory.normalize(file.read_bytes()), root / key / name
-        main = memory.blob_id(memory.normalize(to.read_bytes())) if to.is_file() else None
-        action, _ = memory.decide(memory.blob_id(data), main, entries.get(k) or {}, set())
-        if action not in ("export", "conflict"):
-            if action != "same":
-                say("keep", f"{to}: the brain's is the later one")
-            continue
-        hits = secretscan.scan_lines(data.decode("utf-8", "replace"))
-        if hits:
-            held += 1
-            say("held", f"{', '.join(f'{k}:{line} {pattern}' for line, pattern in hits)}: a secret pattern, the note "
-                        "stays on this machine")
-            continue
-        if action == "conflict":
-            to = to.with_name(f"{to.stem}.conflict-{memory.machine()}.md")
-        to.parent.mkdir(parents=True, exist_ok=True)
-        to.write_bytes(data)
-        say("exported" if action == "export" else "conflict",
-            f"{file} -> {to}" + ("" if action == "export" else " (merge it into the brain's note, then delete it)"))
-    for key, n in sorted(stray.items()):
-        say("skip", f"memory {key}: {n} note(s) of a folder no project of the brain claims, kept on this machine "
-                    "(register the project, or map the key in BRAIN_MEMORY_MAP)")
-    return 1 if held else 0
+    sent = [export_note(k, file, brain / "memory", entries.get(k) or {}) for k, file in sorted(notes.items())
+            if k.split("/", 1)[0] in known]
+    for key in sorted(set(keys) - known):
+        say("skip", f"memory {key}: {keys.count(key)} note(s) of a folder no project of the brain claims, kept on this "
+                    "machine (register the project, or map the key in BRAIN_MEMORY_MAP)")
+    return 0 if all(sent) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
