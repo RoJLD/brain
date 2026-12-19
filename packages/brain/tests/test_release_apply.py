@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_engine_clone import CLASHES, clash, finish, half_way, merge_that
+from test_engine_clone import CLASHES, clash, half_way, merge_that, put_aside
 
 from brain import cli, engineclone, gestures, releaseapply
 
@@ -322,25 +322,40 @@ def test_a_file_git_ignores_in_the_planning_checkout_is_never_written_over(brain
 
 
 @needs_git
+@pytest.mark.parametrize("folder", ["", "brain"])
 @pytest.mark.parametrize("how", ["held", "exit", "timeout"])
-def test_a_pull_stopped_half_way_installs_nothing_then_nor_at_the_next_run(behind, capsys, how):
+def test_a_pull_stopped_half_way_installs_nothing_then_nor_at_the_next_run(brain, tmp_path, capsys, how, folder):
     """config.json holds the new pin and install.py the old text: the pins would agree on a mixed checkout."""
-    b = behind
+    b = _behind(brain, tmp_path, folder)
+    written = f"{folder}/config.json" if folder else "config.json"
     if how == "held" and os.name != "nt":
         pytest.skip("another system replaces a file that is open")
-    stopped = engineclone.bounded if how == "held" else half_way("config.json", how=how)
+    stopped = engineclone.bounded if how == "held" else half_way(written, how=how)
     with open(b.root / "install.py", encoding="utf-8") if how == "held" else contextlib.nullcontext():
         code = releaseapply.main(args(b), brain=b.brain, refused="", sessions=list, capture=stopped)
     first = capsys.readouterr().out
     assert code == 1 and logged(b) == [], first
-    assert "git stopped half way" in first and "wrote 1 path(s) (config.json)" in first and "left as it is" not in first
+    assert f"1 path(s) differ from it ({written})" in first and "left as it is" not in first
     assert "stopped  at plan: the planning checkout is not as it was" in first and "nothing installed" in first
     code, out = run(b, capsys)   # the file released
     assert code == 1 and logged(b) == [] and not ran(out, "install"), out
     assert "config.json pins v1.2.0 here, an uncommitted change: HEAD pins v1.1.0" in out
-    finish(first)   # what the first run said to do
+    put_aside(out)   # the refusal gives the way out again
     code, out = run(b, capsys)
     assert code == 0 and "the pulled plan: brain v1.2.0" in out and git(b.root, "rev-parse", "HEAD") == b.main, out
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "nt", reason="another system replaces a file that is open")
+@pytest.mark.parametrize("folder", ["", "brain"])
+def test_a_held_config_json_installs_nothing_at_the_next_run(brain, tmp_path, capsys, folder):
+    """The other way round, the old pin beside the new installer: the default branch's pin is read in the brain's
+    folder, a subfolder of its repository included."""
+    b = _behind(brain, tmp_path, folder)
+    with open(b.root / "config.json", encoding="utf-8"):
+        assert run(b, capsys)[0] == 1
+    code, out = run(b, capsys)
+    assert code == 1 and logged(b) == [] and "this checkout pins v1.1.0, the default branch v1.2.0" in out, out
 
 
 @needs_git

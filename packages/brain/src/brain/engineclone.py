@@ -16,8 +16,9 @@ path's refresh) and ``brain release apply`` (after an install, brain.releaseappl
 - **never** a switch, a commit, a reset, a stash or a checkout of a file: any other state is said in one line, and
   the clone is left as it was;
 - **what is said follows HEAD and the tree**, read again when git fails or runs out of time: git writes the files
-  first and moves HEAD last, so a file another program holds open stops it half way. The line then counts the paths it
-  wrote and gives the command that finishes the move, for the owner to run (``Result.half``).
+  first and moves HEAD last, so a file another program holds open stops it half way. The line then counts the paths
+  that differ from HEAD (git's, or saved by the owner since: nothing tells them apart) and gives the command that puts
+  them all aside, losing none, for the owner to run (``Result.half``, :func:`aside`).
 
 Every git call is bounded (:data:`TIMEOUT_S`; its whole process tree stopped at the deadline, git's helpers included)
 and runs with no terminal prompt. Standard library and the engine's own modules only; it never raises: a failure is a
@@ -27,6 +28,7 @@ line.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +38,8 @@ TIMEOUT_S = 60
 PULLED, SAME, SKIPPED, FAILED = "pulled", "same", "skipped", "failed"
 IN_PROGRESS = {"MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert",
                "rebase-merge": "rebase", "rebase-apply": "rebase"}   # the files git keeps while one is in progress
+DIFF = ["diff", "--name-only", "--no-renames", "--no-relative", "-z"]   # whole, whatever diff.* the owner set
+REFUSED = re.compile(r"would be overwritten by merge|would lose untracked files")   # git's own words, in English
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -74,8 +78,8 @@ def bounded(argv: list[str], *, timeout: float = TIMEOUT_S, **kw) -> subprocess.
 
 def _git(repo: Path, args: list[str], runner: Runner) -> tuple[int, str]:
     """(exit code, stdout) when git succeeds, (exit code, stdout and stderr) when it fails; 124 on the deadline, 127
-    when it could not run."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    when it could not run. In English (LC_ALL), stripped but for a ``-z`` list, whose names may hold spaces."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "LC_ALL": "C"}
     try:
         r = runner(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                    errors="replace", timeout=TIMEOUT_S, stdin=subprocess.DEVNULL, env=env)
@@ -84,7 +88,7 @@ def _git(repo: Path, args: list[str], runner: Runner) -> tuple[int, str]:
     except (OSError, subprocess.SubprocessError) as exc:
         return 127, f"git could not run ({exc.__class__.__name__})"
     if r.returncode == 0:
-        return 0, (r.stdout or "").strip()
+        return 0, (r.stdout or "") if "-z" in args else (r.stdout or "").strip()
     return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
 
 
@@ -193,65 +197,80 @@ def pull(clone: Path, runner: Runner = bounded) -> Result:
     if code == 0:
         res.state, res.line = SAME, f"{main} up to date at {before[:12]}, with commits of its own (not pushed)"
         return res
-    brought = _brought(clone, before, theirs, runner)   # what was here before the merge is never git's
+    brought = _brought(clone, before, theirs, runner)
     code, out = _git(clone, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", theirs], runner)
-    over = [ln.strip() for ln in out.splitlines() if ln.startswith("\t")] if code != 0 else []   # git lists them so
-    if over:
-        res.line = (f"the fast-forward would write over {len(over)} local path(s) here ({', '.join(over[:3])}): left as "
-                    "it is; move them aside yourself")
-        return res
     _, now = _git(clone, ["rev-parse", "--verify", "HEAD"], runner)
     if now == theirs:   # a hook that failed or outlasted the deadline included
         after = f" (then git failed: {_last(out)})" if code != 0 else ""
         res.state, res.line = PULLED, f"{main} fast-forwarded {before[:12]} -> {theirs[:12]}{after}"
         return res
     res.state = FAILED
-    wrote = _written(clone, brought, runner) if now == before else None
-    if wrote == []:
+    # the paths git lists when it refuses to write over them (tab-indented, under its own words)
+    over = [ln.strip() for ln in out.splitlines() if ln.startswith("\t")] if REFUSED.search(out) else []
+    differ = _differ(clone, brought, runner) if now == before else None
+    if differ == [] and over:
+        res.state = SKIPPED
+        res.line = (f"the fast-forward would write over {len(over)} local path(s) here ({_named(over)}): left as it "
+                    "is; move them aside yourself")
+    elif differ == []:
         res.line = f"git merge --ff-only did not move it ({_last(out)}): left as it is"
-        return res
-    res.half = True
-    if wrote is None:
+    elif differ is None:
+        res.half = True
         res.line = (f"git merge --ff-only did not move it to {theirs[:12]} ({_last(out)}), and it could not be read "
                     f"again, or HEAD is neither there nor at {before[:12]}: look at it (git status) before anything "
                     "else")
-        return res
-    res.line = _way_out(clone, main, before, theirs, wrote, _last(out), runner)
+    else:
+        res.half = True
+        res.line = (f"git did not finish ({_last(out)}): HEAD is still {before[:12]}, and {len(differ)} path(s) differ "
+                    f"from it ({_named(differ)}), written by git or by you since. Once what stopped it is gone (a "
+                    f"program that holds a file, a .lock file a stopped git left), {aside(clone, runner)}; the next "
+                    "pull then starts clean")
     return res
 
 
-def _brought(clone: Path, before: str, theirs: str, runner: Runner) -> list[Path] | None:
-    """The files ``theirs`` adds whose path is free here, read before the merge: one of them here after it is git's,
-    where a file that was here already (git refuses to write over it) is the owner's. None when git cannot say."""
+def _named(names: list[str]) -> str:
+    """The first three, and how many more."""
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def aside(clone: Path, runner: Runner = bounded) -> str:
+    """The owner's command that puts every change of a checkout aside and loses none (a stash: never a reset, which
+    would drop what they saved since), quoted for PowerShell and bash alike, and how to read it back; the files marked
+    assume-unchanged named first, which a stash resets without saving them."""
+    code, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
+    top = top if code == 0 and top else str(clone)
+    quote = '"' if "'" in top else "'"
+    code, tags = _git(Path(top), ["ls-files", "-v"], runner)
+    blind = [ln[2:] for ln in tags.splitlines() if ln[:1].islower()] if code == 0 else []
+    return (f"git -C {quote}{top}{quote} stash --include-untracked puts them all aside, losing none (git stash show -p "
+            "--include-untracked shows them)"
+            + (f"; copy {_named(blind)} first: git does not see your changes there (assume-unchanged) and would drop them"
+               if blind else ""))
+
+
+def _brought(clone: Path, before: str, theirs: str, runner: Runner) -> tuple[Path, list[str]] | None:
+    """(the repository's top, the files ``theirs`` adds where no file is here), read before the merge: one that is
+    here after it was written since. None when git cannot say."""
     code, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
     if code != 0:
         return None
-    code, added = _git(clone, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", before, theirs], runner)
-    return [Path(top) / p for p in added.split("\0") if p and not os.path.lexists(Path(top) / p)] if code == 0 else None
+    code, added = _git(clone, [*DIFF, "--diff-filter=A", before, theirs], runner)
+    return (Path(top), [p for p in added.split("\0") if p and not _is_file(Path(top) / p)]) if code == 0 else None
 
 
-def _written(clone: Path, brought: list[Path] | None, runner: Runner) -> list[str] | None:
-    """The paths a merge that did not move HEAD wrote: the tracked ones that differ from HEAD (none did when it
-    started), and those of :func:`_brought` that are here now. None when git cannot say."""
-    code, changed = _git(clone, ["diff", "--name-only", "--no-renames", "-z", "HEAD"], runner)
-    at, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
-    if code != 0 or at != 0 or brought is None:
+def _differ(clone: Path, brought: tuple[Path, list[str]] | None, runner: Runner) -> list[str] | None:
+    """The paths that differ from HEAD after a merge that did not move it: the tracked ones, and those of
+    :func:`_brought` that are here now. None when git cannot say."""
+    code, changed = _git(clone, [*DIFF, "HEAD"], runner)
+    if code != 0 or brought is None:
         return None
-    new = {p.relative_to(top).as_posix() for p in brought if os.path.lexists(p)}
-    return sorted(new | {p for p in changed.split("\0") if p})
+    top, names = brought
+    return sorted({p for p in changed.split("\0") if p} | {p for p in names if _is_file(top / p)})
 
 
-def _way_out(clone: Path, main: str, before: str, theirs: str, wrote: list[str], why: str, runner: Runner) -> str:
-    """What is said of a clone git left half way, and the owner's command. It finishes the move: going back to
-    ``before`` would leave the files ``theirs`` adds, which the next pull would refuse to write over."""
-    _, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
-    code, folder = _git(clone, ["rev-parse", "--absolute-git-dir"], runner)
-    lock = Path(folder) / "index.lock" if code == 0 else None
-    more = f" and {len(wrote) - 3} more" if len(wrote) > 3 else ""
-    return (f"git stopped half way ({why}): HEAD is still {before[:12]}, and it wrote {len(wrote)} path(s) "
-            f"({', '.join(wrote[:3])}{more}) of {main}'s {theirs[:12]}. Nothing was changed here before, so they are "
-            f"all git's: once no program holds them, git -C \"{top}\" reset --hard {theirs[:12]} finishes the move"
-            + (f" (remove {lock} first, no git running)" if lock and lock.exists() else ""))
+def _is_file(path: Path) -> bool:
+    """Whether something other than a folder is there, a link to one or a broken one included."""
+    return os.path.lexists(path) and (os.path.islink(path) or not os.path.isdir(path))
 
 
 GESTURE = "engine-clone-pull"   # its gesture in the automation catalogue (brain.gestures.CATALOGUE)

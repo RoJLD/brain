@@ -200,30 +200,84 @@ def half_way(*written, how: str = "exit"):
     return merge_that(fails)
 
 
-def finish(line: str) -> None:
-    """The command the line gives, run as the owner would."""
-    top, sha = re.search(r'git -C "([^"]+)" reset --hard ([0-9a-f]+)', line).groups()
-    git(Path(top), "reset", "--hard", "--quiet", sha)
+def put_aside(line: str) -> Path:
+    """The command the line gives, run as the owner would; the repository's top."""
+    top, rest = re.search(r"git -C '([^']+)' (stash --include-untracked)", line).groups()
+    git(Path(top), *rest.split())
+    return Path(top)
 
 
 @needs_git
 @pytest.mark.parametrize("how", ["exit", "timeout"])
-def test_a_merge_stopped_half_way_is_said_with_the_way_out(clones, how):
-    """Never « left as it is » when git wrote files before it failed: how many, which, and a command that works."""
+def test_a_merge_stopped_half_way_is_said_with_a_way_out_that_loses_nothing(clones, how):
+    """Never « left as it is » of a changed tree; what the owner saved meanwhile is neither lost nor said to be
+    git's, and the next pull goes through."""
     commit(clones.other, "a.txt", "new\n")
     last = commit(clones.other, "c.txt", "c\n")
     git(clones.other, "push", "--quiet", "origin", "main")
-    (clones.clone / "notes.txt").write_text("mine\n", encoding="utf-8")   # here before: not git's
+    (clones.clone / "notes.txt").write_text("mine\n", encoding="utf-8")   # here before
     res = engineclone.pull(clones.clone, half_way("a.txt", "b.txt", how=how))
     assert res.state == engineclone.FAILED and res.half, res.line
-    assert "left as it is" not in res.line and "git stopped half way" in res.line
-    assert f"HEAD is still {clones.first[:12]}" in res.line and "wrote 2 path(s) (a.txt, b.txt)" in res.line
-    assert git(clones.clone, "rev-parse", "HEAD") == clones.first   # never put back by the pull itself
-    assert (clones.clone / "a.txt").read_text(encoding="utf-8") == "new\n"
-    finish(res.line)
-    assert git(clones.clone, "rev-parse", "HEAD") == last
-    assert git(clones.clone, "status", "--porcelain") == "?? notes.txt"
-    assert engineclone.pull(clones.clone).state == engineclone.SAME
+    assert "left as it is" not in res.line and "git did not finish" in res.line and "reset" not in res.line
+    assert f"HEAD is still {clones.first[:12]}" in res.line and "2 path(s) differ from it (a.txt, b.txt)" in res.line
+    assert git(clones.clone, "rev-parse", "HEAD") == clones.first   # the pull itself puts nothing back
+    (clones.clone / "c.txt").write_text("saved since, where the remote adds a file\n", encoding="utf-8")
+    top = put_aside(res.line)
+    assert git(top, "status", "--porcelain") == "" and engineclone.pull(clones.clone).state == engineclone.PULLED
+    assert git(top, "rev-parse", "HEAD") == last
+    kept = git(top, "show", "stash@{0}^3:c.txt"), git(top, "show", "stash@{0}^3:notes.txt")
+    assert kept == ("saved since, where the remote adds a file", "mine")
+
+
+@needs_git
+def test_what_the_owner_saves_while_it_fetches_is_kept(clones):
+    """The tree is read clean before the fetch: a file saved meanwhile may be the only one that differs."""
+    def runner(argv, **kw):
+        done = half_way("b.txt")(argv, **kw)
+        if argv[3] == "fetch":
+            (clones.clone / "a.txt").write_text("an hour of work\n", encoding="utf-8")
+        return done
+    res = engineclone.pull(clones.clone, runner)
+    assert res.half and "2 path(s) differ from it (a.txt, b.txt), written by git or by you since" in res.line
+    top = put_aside(res.line)
+    assert engineclone.pull(clones.clone).state == engineclone.PULLED
+    assert git(top, "show", "stash@{0}:a.txt") == "an hour of work"
+
+
+@needs_git
+def test_the_way_out_names_what_git_would_drop(clones):
+    """git stash resets a file marked assume-unchanged without saving it: named, to copy first; one marked
+    skip-worktree is left alone."""
+    assert "copy" not in engineclone.aside(clones.clone)
+    git(clones.clone, "update-index", "--skip-worktree", "a.txt")
+    assert "copy" not in engineclone.aside(clones.clone)
+    git(clones.clone, "update-index", "--no-skip-worktree", "a.txt")
+    git(clones.clone, "update-index", "--assume-unchanged", "a.txt")
+    said = engineclone.aside(clones.clone)
+    assert "copy a.txt first: git does not see your changes there (assume-unchanged) and would drop them" in said
+    res = engineclone.pull(clones.clone, half_way("b.txt"))
+    assert "copy a.txt first" in res.line
+
+
+@needs_git
+def test_the_tree_is_read_whatever_git_prints_or_is_told(clones):
+    """A line of a filter or a hook that starts with a tab is no path in the way; diff.relative, a folder replaced by
+    a file and a name that starts with a space hide nothing."""
+    (clones.clone / "brain").mkdir()
+    (clones.clone / "data").mkdir()
+    git(clones.clone, "config", "diff.relative", "true")
+    for name in (" lead.txt", "data"):
+        commit(clones.other, name)
+    git(clones.other, "push", "--quiet", "origin", "main")
+
+    def fails(argv, kw):
+        (clones.clone / "data").rmdir()
+        for name in (" lead.txt", "data"):
+            (clones.clone / name).write_text("x\n", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 1, "", "main.main()\n\t/src/lfs/main.go:42\nfatal: filter failed\n")
+    res = engineclone.pull(clones.clone / "brain", merge_that(fails))
+    assert res.half and "2 path(s) differ from it ( lead.txt, data)" in res.line, res.line
+    assert "fatal: filter failed" in res.line and "would write over" not in res.line
 
 
 @needs_git
@@ -238,8 +292,11 @@ def test_a_file_held_open_stops_the_merge_half_way(clones):
     git(clones.other, "push", "--quiet", "origin", "main")
     with open(clones.clone / "m.txt", encoding="utf-8"):
         res = engineclone.pull(clones.clone)
-    assert res.half and "wrote 2 path(s) (a.txt, z.txt)" in res.line, res.line
-    finish(res.line)
+    assert res.half and "2 path(s) differ from it (a.txt, z.txt)" in res.line, res.line
+    (clones.clone / "m.txt").write_text("saved by the program that held it\n", encoding="utf-8")
+    top = put_aside(res.line)
+    assert git(top, "show", "stash@{0}:m.txt") == "saved by the program that held it"
+    assert engineclone.pull(clones.clone).state == engineclone.PULLED
     assert (clones.clone / "m.txt").read_text(encoding="utf-8") == "two\n"
 
 
@@ -263,7 +320,7 @@ def test_a_merge_that_fails_once_head_has_moved_is_a_fast_forward(clones, how):
 def test_a_merge_that_succeeds_without_moving_head_is_no_fast_forward(clones):
     git(clones.clone, "config", "branch.main.mergeOptions", "--squash")
     res = engineclone.pull(clones.clone)
-    assert res.state == engineclone.FAILED and res.half and "wrote 1 path(s) (b.txt)" in res.line
+    assert res.state == engineclone.FAILED and res.half and "1 path(s) differ from it (b.txt)" in res.line
     assert git(clones.clone, "rev-parse", "HEAD") == clones.first
 
 
@@ -286,8 +343,8 @@ def test_a_tree_that_cannot_be_read_after_a_failed_merge_is_not_said_untouched(c
                                     "diff", "merge"])
 @pytest.mark.parametrize("how", ["exit", "timeout"])
 def test_a_git_call_that_fails_never_loses_a_file(clones, failed, how):
-    """Any of the pull's git calls failing or out of time leaves the local file, and the clone where it was; the file
-    is never taken for one git wrote, which the owner would be told to write over."""
+    """Any of the pull's git calls failing or out of time leaves the local file, and the clone where it was; « left as
+    it is » is said unless the tree could not be read again."""
     mine, _ = clash(clones.clone, clones.other, "the same path")
 
     def runner(argv, **kw):
@@ -297,7 +354,8 @@ def test_a_git_call_that_fails_never_loses_a_file(clones, failed, how):
             return subprocess.CompletedProcess(argv, 128, "", "fatal: no")
         return engineclone.bounded(argv, **kw)
     res = engineclone.pull(clones.clone, runner)
-    assert res.state in (engineclone.SKIPPED, engineclone.FAILED) and "left as it is" in res.line
+    assert res.state in (engineclone.SKIPPED, engineclone.FAILED) and ("left as it is" in res.line) != res.half
+    assert res.half == (failed == "diff"), res.line
     assert mine.read_text(encoding="utf-8") == "mine\n" and git(clones.clone, "rev-parse", "HEAD") == clones.first
 
 

@@ -138,7 +138,7 @@ def pin_check(p: ApplyPlan, runner: Runner, offline: bool) -> tuple[bool, str]:
     """(ok, what to say): this checkout's pin against the default branch's, fetched first unless ``offline``; a pin
     that cannot be read on the default branch is said, not refused. Refused too when config.json's pin is not HEAD's:
     an uncommitted change of it may be a pull stopped half way, the rest of the checkout older than its pin."""
-    from . import releasestatus
+    from . import engineclone, releasestatus
     if not offline:
         try:
             runner(["git", "-C", str(p.root), "fetch", "--quiet", "origin"], capture_output=True, text=True,
@@ -149,8 +149,8 @@ def pin_check(p: ApplyPlan, runner: Runner, offline: bool) -> tuple[bool, str]:
     here = _head_pin(p.root, runner) if main in (None, p.pin) else p.pin   # else refused below
     if here != p.pin and here is not None:
         return False, (f"config.json pins {p.pin} here, an uncommitted change: HEAD pins {here or 'none'}; a pull "
-                       "stopped half way leaves one, the other files older than the pin (run the command it gave); "
-                       "else put it back, or commit it by the pin PR")
+                       "stopped half way leaves one, the other files older than the pin. "
+                       f"{engineclone.aside(p.root, runner)}; run it again then")
     if main is None:
         return True, f"pin      {p.pin} (the default branch's pin unknown: {why or 'not read'})"
     if main != p.pin:
