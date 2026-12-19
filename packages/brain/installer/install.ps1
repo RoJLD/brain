@@ -1308,5 +1308,6 @@ if ($repo -and -not $SkipCommand) { Update-Stamps }
 if ($claude_steps) { Update-Permissions }
 if ($claude_steps) { Set-ClaudeTelemetry }
 if ($repo -and -not $SkipCommand) { Update-Proof }
+if ($repo -and $Apply -and -not $SkipCommand) { 'next     brain launch: what is left to settle this machine (your gestures, the clones, the schedules), a plan that changes nothing' }
 if (-not $repo -and -not $Apply) { 'next     brain init <folder> --owner <you> --apply (after -Apply installs the command), then .\install.ps1 -Personal <folder>' }
 if (-not $Apply) { '(plan only: run with -Apply to install)' }
