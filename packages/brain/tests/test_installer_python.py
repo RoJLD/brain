@@ -1,7 +1,7 @@
 """The Python install.ps1 builds the brain command's venv from (wi-brain-install-uv-python): the PATH's python, uv's,
-the py launcher's list, each asked its version; one older than 3.10 or that does not run is said and passed over, and
-the plan names the one it took and where it came from. Before, the first python on the PATH was taken whatever its version,
-and a machine whose only recent Python was uv's stopped the installer.
+the py launcher's list, each asked its version; one older than 3.10 or that does not run is said and passed over,
+and the plan names the one it took and where it came from. Before, the first python on the PATH was taken whatever
+its version, and a machine whose only recent Python was uv's stopped the installer.
 
 The interpreters are stubs that answer the version probe; the installer runs whole, as a plan (never -Apply), on a PATH
 that holds only them."""
@@ -52,6 +52,8 @@ def plan(tmp_path: Path, *args: str, path: tuple[Path, ...] = ()) -> subprocess.
     home.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("BRAIN_")}
     system = [Path(os.environ["SystemRoot"]) / "System32"] if WINDOWS else []
+    if WINDOWS:   # Windows PowerShell builds $HOME from these two: never the real home's uv
+        env.update(zip(("HOMEDRIVE", "HOMEPATH"), os.path.splitdrive(home), strict=True))
     env.update(BRAIN_HOME=str(tmp_path / "brain-home"), USERPROFILE=str(home), HOME=str(home),
                PATH=os.pathsep.join(str(p) for p in (*path, *system)) or str(tmp_path / "none"))
     return subprocess.run([PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(INSTALLER),
@@ -102,6 +104,32 @@ def test_uvs_python_is_found_with_no_python_on_the_path(tmp_path):
     assert str(managed) in picked(plan(tmp_path, path=(tmp_path / "uv",)))
 
 
+def functions(*names: str) -> str:
+    text = INSTALLER.read_text(encoding="utf-8-sig")
+    return "\n".join(re.search(rf"^function {name}\b.*?^}}", text, re.S | re.M).group(0) for name in names)
+
+
+@needs_ps
+@pytest.mark.skipif(not WINDOWS, reason="a console's old code page is Windows'")
+@pytest.mark.parametrize("search, name, line", [("Get-UvPythons", "uv", "{}"),
+                                                ("Get-LauncherPythons", "py", " -V:Astral/CPython3.12.13 {}")])
+def test_a_python_under_an_accented_folder_is_read_whole(tmp_path, search, name, line):
+    """uv and the py launcher write UTF-8 to a pipe; Windows PowerShell reads it in the console's code page (850 here)
+    unless told, and the garbled path did not run."""
+    exe = "D:\\Pythons\\H\u00e9l\u00e8ne\\python.exe"
+    said = tmp_path / "said.txt"
+    said.write_bytes((line.format(exe) + "\r\n").encode("utf-8"))
+    program = stub(tmp_path / "bin", name, f'type "{said}"', "")
+    script = (f"{functions('Read-Utf8', 'Get-PythonVersion', search)}\n"
+              "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)\n"
+              f"$found = @({search} '{program}')[0]\n"
+              "$codes = $found.ToCharArray() | ForEach-Object { [int]$_ }\n"
+              "\"$([Console]::OutputEncoding.CodePage) $($codes -join ' ')\"")
+    r = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
+                       timeout=120)
+    assert r.stdout.split() == ["850", *(str(ord(c)) for c in exe)], r.stdout + r.stderr   # the console's put back
+
+
 @needs_ps
 @pytest.mark.skipif(WINDOWS, reason="uv is uv.exe there, which no stub can be")
 def test_uv_is_found_off_the_path_where_its_own_installer_puts_it(tmp_path):
@@ -129,8 +157,7 @@ def test_the_launchers_list_gives_uvs_registered_python(tmp_path):
                "  *               C:\\venv\\python.exe",      # an active venv's line has no tag: left out
                " -3.8-64        C:\\Python38\\python.exe"]   # an older launcher's line
     stub(tmp_path / "bin", "py", "\r\n".join(f"echo {line}" for line in listing), "")
-    text = INSTALLER.read_text(encoding="utf-8-sig")
-    func = re.search(r"^function Get-LauncherPythons\b.*?^}", text, re.S | re.M).group(0)
+    func = functions("Read-Utf8", "Get-LauncherPythons")
     r = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-Command",
                         f"{func}\nGet-LauncherPythons '{tmp_path / 'bin' / 'py.cmd'}'"], capture_output=True, text=True,
                        timeout=120)

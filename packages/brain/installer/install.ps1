@@ -109,7 +109,8 @@
                    is said (skip), never created; BRAIN_MEMORY_MAP names a project's key here. The core plugin's
                    SessionEnd hook then keeps the notes in sync both ways by a reviewed PR (brain memory status /
                    sync); -ExportMemory is the manual fallback: it copies them back into the personal brain for a PR
-                   by hand, by the sync's rules (installer/memory_notes.py): the projects the brain knows only, each
+                   by hand, by the sync's rules (installer/memory_notes.py), once the brain command is installed (it
+                   runs on its Python; exit 3 without it): the projects the brain knows only, each
                    note after the secret scan (one with a hit stays here: exit 1), a note of the brain this machine
                    did not alone change never replaced (this one goes beside it, <name>.conflict-<machine>.md)
     ~/.claude is $env:CLAUDE_CONFIG_DIR when set. The Claude steps need the Claude Code CLI (on PATH, in the Claude
@@ -162,6 +163,8 @@ $default_engine = 'RoJLD/brain'   # where this package is published (brain.init.
 function Get-MainCheckout([string]$dir) {
     # The main checkout of the git repo $dir is in, so that the pointer never names a worktree; $dir outside git.
     $ErrorActionPreference = 'Continue'
+    # no trailing separator: Windows PowerShell quotes 'D:\my brain\' so that a program reads the next argument in it
+    if ($dir.Length -gt 3) { $dir = $dir.TrimEnd('\', '/') }
     $common = & git -C $dir rev-parse --path-format=absolute --git-common-dir 2>$null
     if ($LASTEXITCODE -eq 0 -and $common) { return (Split-Path -Parent ($common -replace '/', '\')) }
     return (Resolve-Path $dir).Path
@@ -192,6 +195,16 @@ function Get-PythonVersion([string]$exe) {
     $null
 }
 
+function Read-Utf8([scriptblock]$run) {
+    # What a program writes to a pipe in UTF-8 (uv, the py launcher), read so: the console's old code page garbles an
+    # accented path.
+    $console = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+        & $run
+    } finally { [Console]::OutputEncoding = $console }
+}
+
 function Find-Uv {
     # uv on the PATH, else where its own installer (~/.local/bin) or cargo puts it: a shell opened before has neither.
     $on_path = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -212,7 +225,7 @@ function Get-UvPythons([string]$uv) {
     $env:UV_PYTHON_DOWNLOADS = 'never'
     try {
         foreach ($request in @('3') + @(20..10 | ForEach-Object { "3.$_" })) {
-            $exe = try { "$(& $uv python find --system --no-project $request 2>$null)".Trim() } catch { '' }
+            $exe = try { "$(Read-Utf8 { & $uv python find --system --no-project $request 2>$null })".Trim() } catch { '' }
             if ($LASTEXITCODE -ne 0 -or -not $exe) { continue }
             $exe
             if ((Get-PythonVersion $exe) -ge [version]'3.10') { return }
@@ -225,7 +238,7 @@ function Get-LauncherPythons([string]$py) {
     # ' -V:Astral/CPython3.12.13  C:\...\python.exe' (py -3.12 does not start that one), ' -3.9-64  C:\...' from an
     # older launcher. An active venv's line has no tag and is left out.
     $ErrorActionPreference = 'Continue'
-    try { $lines = @(& $py --list-paths 2>$null) } catch { return }
+    try { $lines = @(Read-Utf8 { & $py --list-paths 2>$null }) } catch { return }
     foreach ($line in $lines) {
         if ("$line" -match '^\s*-\S+\s+(?:\*\s+)?([A-Za-z]:\\.*\.exe)\s*$') { $Matches[1] }
     }
@@ -267,8 +280,9 @@ function Find-Python([string]$given) {
 # --- the memory step (tests/test_installer_memory.py) ---
 function Invoke-MemoryNotes([string]$way) {
     # The notes of the personal brain and this machine's, by the memory sync's own rules: installer/memory_notes.py on
-    # this installer's engine, run by the brain command's Python or the one its venv would be built from. Its lines as
-    # they come, its exit code in $script:notes_code ($null: no Python to run it).
+    # this installer's engine, run by the brain command's Python or the one its venv would be built from (enough for
+    # the import; the export then says it needs the command, exit 3). Its lines as they come, its exit code in
+    # $script:notes_code ($null: no Python to run it).
     $script:notes_code = $null
     $exe = if (Test-Path $venv_python) { $venv_python } else { (Find-Python $Python).path }
     if (-not $exe) { return }

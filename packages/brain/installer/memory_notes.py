@@ -13,20 +13,27 @@ never a copy of them:
   sync recognizes, each after the secret scan (a note with a hit stays here, its line and pattern named, never its
   text). A note of the brain is replaced only when this machine's last sync says that it alone changed it; otherwise
   this machine's version goes beside it as ``<name>.conflict-<machine>.md``, and a newer one in the brain is kept.
+  The checkout's file is the brain's note, an edit not committed included: an earlier export not committed yet counts
+  as one, and a note edited again since goes beside it.
 
-Exit: 0, 1 when a note was held by the secret scan.
+The import needs the standard library alone (a first plan runs before the brain command's venv exists); the export
+needs the engine's dependencies.
+
+Exit: 0; 1 when a note was held by the secret scan; 2 on a usage error; 3 when this Python has not what the export
+needs.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))   # this installer's own engine
 
-from brain import memory, memorykeys, secretscan  # noqa: E402
+from brain import memorykeys  # noqa: E402
 
 
 def say(what: str, text: str) -> None:
@@ -59,12 +66,32 @@ def import_notes(brain: Path, apply: bool) -> int:
     return 0
 
 
+def shared_keys(brain: Path) -> set[str]:
+    """The keys with a note committed in the brain, as the sync counts main's (a folder an earlier installer's export
+    left there uncommitted is none); without a commit to read, the folders that hold a note."""
+    try:
+        p = subprocess.run(["git", "-C", str(brain), "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "memory/"],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        p = None
+    if p and p.returncode == 0:
+        paths = [f.split("/") for f in p.stdout.decode("utf-8", "replace").split("\0")]
+        return {parts[1] for parts in paths if len(parts) == 3 and parts[2].endswith(".md")}
+    root = brain / "memory"
+    return {d.name for d in root.iterdir() if d.is_dir() and shared_notes(d)} if root.is_dir() else set()
+
+
 def export_notes(brain: Path) -> int:
+    try:
+        from brain import memory, secretscan
+    except ImportError as exc:
+        say("failed", f"nothing exported: {exc}; the export runs on the brain command's Python (install.ps1 -Apply "
+                      "installs it)")
+        return 3
     root = brain / "memory"
     os.environ["BRAIN_PERSONAL"] = str(brain)   # the registry read for the recognized keys: this brain's
     notes = memorykeys.local_notes()
-    shared = {p.name for p in root.iterdir() if p.is_dir()} if root.is_dir() else set()
-    known = memorykeys.recognized_keys({k.split("/", 1)[0] for k in notes}, shared)
+    known = memorykeys.recognized_keys({k.split("/", 1)[0] for k in notes}, shared_keys(brain))
     entries = memory.load_state().get("notes") or {}
     stray: dict[str, int] = {}
     held = 0
@@ -104,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--personal", required=True, type=Path, help="the personal brain's folder")
     ap.add_argument("--apply", action="store_true", help="import: write the notes (a plan without it)")
     args = ap.parse_args(argv)
+    if not (args.personal / "config.json").is_file():
+        ap.error(f"--personal {args.personal}: no config.json there")
     return import_notes(args.personal, args.apply) if args.way == "import" else export_notes(args.personal)
 
 

@@ -32,7 +32,7 @@ class World:
         self.claude = tmp_path / "claude"
         self.home = tmp_path / "brain-home"
         (self.claude / "projects" / "here").mkdir(parents=True)
-        self.brain.mkdir()
+        self.brain.mkdir(parents=True)
         (self.brain / "config.json").write_text(json.dumps({"identity": {"owner": "Ada"}}), encoding="utf-8")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("BRAIN_", "CLAUDE"))}
         self.env.update(BRAIN_HOME=str(self.home), CLAUDE_CONFIG_DIR=str(self.claude), BRAIN_MACHINE="laptop")
@@ -54,12 +54,13 @@ class World:
         state = {"v": 1, "notes": {note: {"base": memory.blob_id(text.encode())}}}
         self._write(self.home / "memory-sync" / "state.json", json.dumps(state))
 
-    def install(self, *args: str) -> subprocess.CompletedProcess:
+    def install(self, *args: str, personal: str = "") -> subprocess.CompletedProcess:
         return self._run([PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(INSTALLER),
-                          "-Personal", str(self.brain), "-Python", sys.executable, *args])
+                          "-Personal", personal or str(self.brain), "-Python", sys.executable, *args])
 
-    def script(self, *args: str) -> subprocess.CompletedProcess:
-        return self._run([sys.executable, "-I", "-X", "utf8", str(SCRIPT), *args, "--personal", str(self.brain)])
+    def script(self, *args: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+        return self._run([sys.executable, "-I", *flags, "-X", "utf8", str(SCRIPT), *args, "--personal",
+                          str(self.brain)])
 
     def _run(self, argv: list[str]) -> subprocess.CompletedProcess:
         return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
@@ -113,6 +114,32 @@ def test_the_import_follows_the_memory_map(world):
     assert world.projects() == ["here"]
 
 
+def test_the_import_runs_on_a_bare_python_and_the_export_says_what_it_needs(world):
+    """A first plan runs before the brain command's venv exists: no dependency of the engine is there (-S: no
+    site-packages)."""
+    world.shared("here", "a.md")
+    world.local("here", "new.md")
+    r = world.script("import", flags=("-S",))
+    assert r.returncode == 0 and "a.md" in r.stdout, r.stdout + r.stderr
+    r = world.script("export", flags=("-S",))
+    assert r.returncode == 3 and "Traceback" not in r.stderr and "brain command" in r.stdout, r.stdout + r.stderr
+    assert not (world.brain / "memory" / "here" / "new.md").exists()
+
+
+@needs_ps
+def test_a_folder_given_with_a_space_and_a_trailing_separator_is_read(tmp_path):
+    world = World(tmp_path / "a space")
+    world.shared("here", "a.md")
+    r = world.install("-SkipCommand", personal=f"{world.brain}{os.sep}")
+    assert r.returncode == 0 and "a.md" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_folder_that_is_no_brain_is_refused(world):
+    (world.brain / "config.json").unlink()
+    r = world.script("import")
+    assert r.returncode == 2 and "config.json" in r.stderr, r.stdout + r.stderr
+
+
 def test_the_plan_of_the_import_writes_nothing(world):
     world.shared("here", "a.md")
     r = world.script("import")
@@ -141,6 +168,21 @@ def test_the_export_leaves_a_folder_no_project_claims(world):
     assert r.returncode == 0, r.stdout + r.stderr
     assert sorted(p.name for p in (world.brain / "memory").iterdir()) == ["here"]
     assert "C--somewhere-else" in r.stdout
+
+
+def test_a_folder_an_earlier_export_left_uncommitted_recognizes_no_key(world):
+    """The earlier -ExportMemory made memory/<key> for every folder: only a key with committed notes counts."""
+    world.shared("here", "old.md")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(world.brain)]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "brain"]):
+        subprocess.run([*git, *args], check=True, capture_output=True, timeout=60)
+    world.shared("C--somewhere-else", "left.md")
+    world.local("C--somewhere-else", "private.md")
+    world.local("here", "new.md")
+    r = world.script("export")
+    assert r.returncode == 0 and "C--somewhere-else" in r.stdout, r.stdout + r.stderr
+    assert not (world.brain / "memory" / "C--somewhere-else" / "private.md").exists()
+    assert (world.brain / "memory" / "here" / "new.md").is_file()
 
 
 @needs_ps
