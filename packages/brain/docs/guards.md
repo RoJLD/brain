@@ -1317,9 +1317,19 @@ is queued: the owner reads their own token in their own terminal.
 
 **Its cost.** Read and Grep reach it through their own hook, `tokenguard.sh`, which `brain render --target claude`
 (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`): off, no Read or Grep pays anything.
-On, it starts Python only when the call names `ipc`, `token`, `.brain` or `$BRAIN_HOME`'s folder or the file
-`$BRAIN_IPC_TOKEN_FILE` names, or its path (a relative one read from the call's cwd, a trailing separator dropped) is
-a link. Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
+On, whatever the check refuses starts Python, an ordinary `Read` or `Grep` none (`tests/test_tokenguard.py` judges
+both ways each spelling of the folders below). The pre-filter, bash builtins alone, starts it when:
+
+- the call names `ipc`, `token`, `.brain`, `$BRAIN_HOME`'s folder or the file `$BRAIN_IPC_TOKEN_FILE` names;
+- its path (a `Grep` without one: its cwd) is the token's file, its folder or a folder of `<BRAIN_HOME>` that holds it,
+  as the file system resolves them (`test -ef`): an 8.3 name, a junction, a link, a `\.` or a doubled separator after
+  it hide nothing;
+- its path is a link;
+- only Python reads its spelling as the file system does: `~name`, a device path (`\\?\C:\x`), an admin share, `C:x`,
+  a stream, a segment that ends in a dot or a space, a path that ends in `..` (outside Windows, one that holds `..`), a
+  JSON escape but `\\`.
+
+Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
 when the key is on (`common.sh`'s `floor_setting` reads it with awk, no Python), on `.brain`, `$BRAIN_HOME`, its
 folder's name, `$BRAIN_IPC_TOKEN_FILE` and the token file's name, in any case. A locked floor's managed hooks (`brain floor lock`) leave
 `tokenguard.sh` out, so a locked machine judges a Read or Grep for nothing; its shell calls and edits keep the check.
@@ -1332,9 +1342,10 @@ as a spec); its real protection is that every answer has the token's value redac
 **What it does not see** (the token is readable by the owner's account, which a session shares: this guard is the
 lock, and it is advisory): a script file that reads the token (`python leak.py`), a path built at run time from
 pieces the guard cannot read (base64, character codes, `os.sep` joins, a variable set by an earlier call), a
-recursive read of a folder above `<BRAIN_HOME>` (`grep -r x ~`), a link made earlier by a script, a working folder
-that is itself a link, a glob through a junction made earlier, and a glob that spells neither `ipc`, `token` nor the
-brain's home (`~/.br?in/ip?/*`), which the pre-filter lets through without starting Python. A pipe that carries `ls`
+recursive read of a folder above `<BRAIN_HOME>` (`grep -r x ~`; a `Grep` of the home's parent, with or without a
+`glob`), and, in a shell call (`Read` and `Grep` resolve their path and their cwd), a link made earlier by a script, a
+working folder that is itself a link, a glob through a junction made earlier, and a glob that spells neither `ipc`,
+`token` nor the brain's home (`~/.br?in/ip?/*`), which the pre-filter lets through without starting Python. A pipe that carries `ls`
 of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc -l`).
 
 ## Text copied from a private repo
