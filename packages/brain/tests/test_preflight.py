@@ -256,12 +256,15 @@ def test_an_old_python_is_said_and_not_patched_by_a_package(machine):
 
 
 @needs_posix
-@pytest.mark.parametrize("system", ["3.8", ""])
+@pytest.mark.parametrize("system", ["3.8", "", "3.12 without venv"])
 @pytest.mark.parametrize("on_path", [True, False])
 def test_uvs_python_is_enough_where_the_system_has_none_or_an_old_one(machine, system, on_path):
     """wi-brain-install-uv-python: install.ps1 builds the venv from uv's Python, so the preflight calls it ready."""
     machine.complete()
-    machine.python(system) if system else (machine.bin / "python3").unlink()
+    if system:
+        machine.python(system.split()[0], ensurepip="without" not in system)
+    else:
+        (machine.bin / "python3").unlink()
     managed = machine.stub("python3.12", 'case "$*" in *version_info*) echo 3.12 ;; esac',
                            where=machine.tmp / "managed")
     # uv's first Python 3 may be the old one: the later request answers; it is told never to download
