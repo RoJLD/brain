@@ -1321,12 +1321,14 @@ On, whatever the check refuses starts Python, an ordinary `Read` or `Grep` none 
 both ways each spelling of the folders below). The pre-filter, bash builtins alone, starts it when:
 
 - the call names `ipc`, `token`, `.brain`, `$BRAIN_HOME`'s folder or the file `$BRAIN_IPC_TOKEN_FILE` names;
-- its path (a `Grep` without one: its cwd) is the token's file, its folder or a folder of `<BRAIN_HOME>` that holds it,
+- its path (a `Grep` without one: its cwd) is the token's file, its folder, `<BRAIN_HOME>`, or, when
+  `$BRAIN_IPC_TOKEN_FILE` names a file, any folder of `<BRAIN_HOME>`,
   as the file system resolves them (`test -ef`): an 8.3 name, a junction, a link, a `\.` or a doubled separator after
   it hide nothing;
 - its path is a link;
 - only Python reads its spelling as the file system does: `~name`, a device path (`\\?\C:\x`), an admin share, `C:x`,
-  a stream, a segment that ends in a dot or a space, a path that ends in `..` (outside Windows, one that holds `..`), a
+  a stream, a segment that ends in a space or in a dot (but `.` and `..`),
+  a path that ends in `..` (outside Windows, one that holds `..`), a
   JSON escape but `\\`.
 
 Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
@@ -1343,10 +1345,12 @@ as a spec); its real protection is that every answer has the token's value redac
 lock, and it is advisory): a script file that reads the token (`python leak.py`), a path built at run time from
 pieces the guard cannot read (base64, character codes, `os.sep` joins, a variable set by an earlier call), a
 recursive read of a folder above `<BRAIN_HOME>` (`grep -r x ~`; a `Grep` of the home's parent, with or without a
-`glob`), and, in a shell call (`Read` and `Grep` resolve their path and their cwd), a link made earlier by a script, a
+`glob`), a hard link to the token's file made earlier (another name of the same file, which no path tells from a file of
+its own: `Read` and `Grep` pass it too), and, in a shell call (`Read` and `Grep` resolve their path and their cwd), a
+junction or a symbolic link made earlier by a script, a
 working folder that is itself a link, a glob through a junction made earlier, and a glob that spells neither `ipc`,
-`token` nor the brain's home (`~/.br?in/ip?/*`), which the pre-filter lets through without starting Python. A pipe that carries `ls`
-of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc -l`).
+`token` nor the brain's home (`~/.br?in/ip?/*`), which the pre-filter lets through without starting Python.
+A pipe that carries `ls` of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc -l`).
 
 ## Text copied from a private repo
 

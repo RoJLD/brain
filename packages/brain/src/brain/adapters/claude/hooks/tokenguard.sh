@@ -14,27 +14,30 @@
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python
 
 # The spellings Windows reads and bash's file tests do not, or not alike: ~name, a device path (\\?\C:\x), an admin
-# share (\\host\C$\x), a drive's relative path (C:x), a stream (x:name), a segment that ends in a dot or a space.
-odd='^~[^\\/]|^[\\/]{2}[?.][\\/]|[\\/][A-Za-z]\$([\\/]|$)|^[A-Za-z]:([^\\/]|$)|^..[^:]*:|([^\\/.]|\.\.)[. ]+([\\/]|$)'
+# share (\\host\C$\x), a drive's relative path (C:x), a stream (x:name), a segment that ends in a
+# space, or in a dot but . and ..
+odd='^~[^\\/]|^[\\/]{2}[?.][\\/]|[\\/][A-Za-z]\$([\\/]|$)|^[A-Za-z]:([^\\/]|$)|^..[^:]*:'
+odd+='| ([\\/]|$)|([^\\/.]|\.\.)\.+([\\/]|$)'
 
 # token_at PATH HOME FILE: whether PATH (no separator at its end) is the token's file (HOME/ipc/token, or FILE,
-# $BRAIN_IPC_TOKEN_FILE's), its folder, or a folder of HOME that holds it (0). test -ef compares what the file system
+# $BRAIN_IPC_TOKEN_FILE's), its folder, or a folder of HOME that may hold it (0). test -ef compares what the file system
 # finds: a junction, a symbolic link, an 8.3 name, a dot segment or a doubled separator hides nothing.
 token_at() {
-  local d within=
+  local d was=$PWD
   [ "$1/" -ef "$2" ] || [ "$1/" -ef "$2/ipc" ] || [ "$1" -ef "$2/ipc/token" ] && return 0
   [ -n "$3" ] || return 1
   d=$3
   [[ $d == *[\\/]* ]] || d=./$d
-  [ "$1" -ef "$d" ] && return 0
-  d=${d%[\\/]*}
-  [ "$1/" -ef "$d/" ] && return 0
-  while [[ $d == *[\\/]* ]]; do  # the folders above FILE's count in HOME alone
-    d=${d%[\\/]*}
-    [ "$1/" -ef "$d/" ] && within=1
-    [ -n "$within" ] && [ "$d/" -ef "$2" ] && return 0
+  [ "$1" -ef "$d" ] || [ "$1/" -ef "${d%[\\/]*}/" ] && return 0
+  # FILE may be anywhere in HOME, by a link too: any folder of HOME goes to Python, found from where PATH really is
+  [ -d "$1" ] || return 1
+  cd -P -- "$1" 2>/dev/null || return 0
+  d=$PWD
+  cd -- "$was" 2>/dev/null
+  until [ "$d/" -ef "$2" ]; do
+    [[ $d == */* ]] || return 1
+    d=${d%/*}
   done
-  return 1
 }
 
 # reads_token JSON: whether the Read or Grep call may reach the token (0) or surely not (1).
