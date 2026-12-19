@@ -223,8 +223,9 @@ def test_the_default_home_by_a_link(folder, tmp_path, monkeypatch):
     junction = _link(tmp_path / ".brain", folder / "innocent")
     monkeypatch.setenv("USERPROFILE" if NT else "HOME", str(tmp_path))
     monkeypatch.delenv("BRAIN_HOME")
-    assert _starts([payload("Grep", folder, pattern=".", path=junction + os.sep + "."),
-                    payload("Grep", junction, pattern="."), payload("Grep", folder, pattern=".")]) == [True, True, False]
+    calls = [payload("Grep", folder, pattern=".", path=junction + os.sep + "."), payload("Grep", junction, pattern="."),
+             payload("Grep", folder, pattern=".")]
+    assert _starts(calls) == [True, True, False]
 
 
 def test_a_call_without_a_cwd_is_read_from_the_hooks_own(folder, monkeypatch):
