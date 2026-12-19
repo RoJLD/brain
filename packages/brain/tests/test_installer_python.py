@@ -30,11 +30,16 @@ def stub(folder: Path, name: str, windows: str, posix: str) -> Path:
     return path
 
 
-def python(folder: Path, version: str, name: str = "python") -> Path:
-    """An interpreter that answers the probe with ``version``; '' one that fails."""
+def python(folder: Path, version: str, name: str = "python", venv: bool = True) -> Path:
+    """An interpreter that answers the probe with ``version``; '' one that fails; without ``venv``, one that has no
+    ensurepip (Debian's and Ubuntu's python3 without python3-venv)."""
     if not version:
         return stub(folder, name, "exit /b 3", "exit 3")
-    return stub(folder, name, f"echo {version.replace('.', ' ')}", f"echo {version.replace('.', ' ')}")
+    said = f"echo {version.replace('.', ' ')}"
+    if venv:
+        return stub(folder, name, said, said)
+    return stub(folder, name, f"echo %* | findstr ensurepip >nul && exit /b 1\r\n{said}",
+                f'case "$*" in *ensurepip*) exit 1 ;; esac\n{said}')
 
 
 def uv(folder: Path, answers: dict[str, Path]) -> Path:
@@ -88,6 +93,26 @@ def test_an_old_python_on_the_path_is_passed_over_for_uvs(tmp_path):
     line = picked(r)
     assert str(managed) in line and "3.12.13" in line and "uv" in line, line
     assert re.search(rf"skip +{re.escape(str(old))}.*3\.8\.10", r.stdout), r.stdout
+
+
+@needs_ps
+def test_a_python_that_cannot_make_a_venv_is_passed_over_for_uvs(tmp_path):
+    """wi-brain-installer-python-without-venv: recent enough, it was taken, and -m venv failed."""
+    bare = python(tmp_path / "bin", "3.12.3", "python3", venv=False)
+    managed = python(tmp_path / "managed", "3.12.16")
+    # uv too may name the bare one first (UV_PYTHON_PREFERENCE=system): it is asked again
+    uv(tmp_path / "uv", {"3": bare, "3.12": managed})
+    r = plan(tmp_path, path=(tmp_path / "bin", tmp_path / "uv"))
+    assert str(managed) in picked(r), r.stdout
+    assert re.search(rf"skip +{re.escape(str(bare))}.*3\.12\.3.*venv", r.stdout), r.stdout
+
+
+@needs_ps
+def test_a_python_without_venv_alone_or_given_stops_and_names_the_package(tmp_path):
+    bare = python(tmp_path / "bin", "3.12.3", venv=False)
+    for args in ((), ("-Python", str(bare))):
+        r = plan(tmp_path, *args, path=(tmp_path / "bin",))
+        assert r.returncode != 0 and "python3-venv" in flat(r) and "create   venv" not in r.stdout, flat(r)
 
 
 @needs_ps
