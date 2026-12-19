@@ -29,7 +29,7 @@ python --version       # Python 3.10 or later; with uv: uv python find 3.12
 git --version
 ```
 
-The installer asks each Python its version and takes the first that is 3.10 or later: `-Python <path>` when you give
+The installer asks each Python its version and takes the first that is 3.10 or later and can make a venv: `-Python <path>` when you give
 one, else the `python` and `python3` on the PATH, uv's (`uv python find`, uv itself on the PATH or in `~\.local\bin`),
 then those the `py` launcher lists. Its plan names the one it took and where it found it (`create   venv ... (from
 Python 3.12.13, uv: ...)`) and says each one it passed over (`skip ...`). A Python only uv installed is enough: it need
@@ -203,8 +203,8 @@ sudo apt-get update
 sudo apt-get install -y python3 python3-venv git curl
 ```
 
-Where the system's Python is older than 3.10, or there is none, uv's is enough (`uv python install 3.12`): the
-installer looks for it as on Windows, uv itself on the PATH or in `~/.local/bin`.
+Where the system's Python is older than 3.10, has no `python3-venv`, or is not there, uv's is enough
+(`uv python install 3.12`): the installer looks for it as on Windows, uv itself on the PATH or in `~/.local/bin`.
 
 For the installer, PowerShell from Microsoft's repository (optional):
 
