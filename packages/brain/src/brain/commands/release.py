@@ -50,7 +50,8 @@ USAGE = """\
   brain release apply [--planning ROOT] [--yes] [--no-tests] [--offline]   the install in one owner gesture, once
                  the pin PR merged: the brain's checkout fast-forwarded when on its default branch and clean (never
                  switched, reset or stashed; --offline leaves it), its pin checked against the default branch's
-                 (refused when they differ), the brain's installer (config.json engine.installer) shows its plan,
+                 (refused when they differ, or when config.json's is an uncommitted change), the brain's
+                 installer (config.json engine.installer) shows its plan,
                  one y, then in
                  order its -Apply (in your terminal), brain --version of <BRAIN_HOME>/venv's engine against
                  engine.pin, the engine clone fast-forwarded when on its default branch and clean (never switched,

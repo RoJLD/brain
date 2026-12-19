@@ -3,6 +3,8 @@ only): brain refresh fast-forwards it when it is on main, clean and in no operat
 leaves it exactly as it was (never a switch, a commit, a reset or a stash). On a throwaway remote and clones."""
 
 import json
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -178,11 +180,114 @@ def test_a_file_git_ignores_is_never_written_over(clones, case, folder):
     assert git(clones.clone, "rev-parse", "HEAD") == clones.first
 
 
+def merge_that(fails):
+    """A runner whose git merge ends as ``fails(argv, kw)`` says, every other call run for real."""
+    def runner(argv, **kw):
+        return fails(argv, kw) if argv[0] == "git" and argv[3] == "merge" else engineclone.bounded(argv, **kw)
+    return runner
+
+
+def half_way(*written, how: str = "exit"):
+    """A git merge stopped in its checkout: it wrote ``written`` (the remote's text) and moved neither the index nor
+    HEAD, as git does when a later file is held open on Windows, or when it is killed at the deadline."""
+    def fails(argv, kw):
+        top = Path(git(Path(argv[2]), "rev-parse", "--show-toplevel"))
+        for name in written:
+            (top / name).write_text(git(top, "show", f"{argv[-1]}:{name}") + "\n", encoding="utf-8", newline="\n")
+        if how == "timeout":
+            raise subprocess.TimeoutExpired(argv, 60)
+        return subprocess.CompletedProcess(argv, 1, "", "error: unable to unlink old 'z.txt': Invalid argument\n")
+    return merge_that(fails)
+
+
+def finish(line: str) -> None:
+    """The command the line gives, run as the owner would."""
+    top, sha = re.search(r'git -C "([^"]+)" reset --hard ([0-9a-f]+)', line).groups()
+    git(Path(top), "reset", "--hard", "--quiet", sha)
+
+
 @needs_git
-@pytest.mark.parametrize("failed", ["rev-parse", "branch", "status", "fetch", "merge-base", "merge", "diff", "ls-files"])
+@pytest.mark.parametrize("how", ["exit", "timeout"])
+def test_a_merge_stopped_half_way_is_said_with_the_way_out(clones, how):
+    """Never « left as it is » when git wrote files before it failed: how many, which, and a command that works."""
+    commit(clones.other, "a.txt", "new\n")
+    last = commit(clones.other, "c.txt", "c\n")
+    git(clones.other, "push", "--quiet", "origin", "main")
+    (clones.clone / "notes.txt").write_text("mine\n", encoding="utf-8")   # here before: not git's
+    res = engineclone.pull(clones.clone, half_way("a.txt", "b.txt", how=how))
+    assert res.state == engineclone.FAILED and res.half, res.line
+    assert "left as it is" not in res.line and "git stopped half way" in res.line
+    assert f"HEAD is still {clones.first[:12]}" in res.line and "wrote 2 path(s) (a.txt, b.txt)" in res.line
+    assert git(clones.clone, "rev-parse", "HEAD") == clones.first   # never put back by the pull itself
+    assert (clones.clone / "a.txt").read_text(encoding="utf-8") == "new\n"
+    finish(res.line)
+    assert git(clones.clone, "rev-parse", "HEAD") == last
+    assert git(clones.clone, "status", "--porcelain") == "?? notes.txt"
+    assert engineclone.pull(clones.clone).state == engineclone.SAME
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "nt", reason="another system replaces a file that is open")
+def test_a_file_held_open_stops_the_merge_half_way(clones):
+    for name in ("a.txt", "m.txt", "z.txt"):
+        commit(clones.other, name, "one\n")
+    git(clones.other, "push", "--quiet", "origin", "main")
+    assert engineclone.pull(clones.clone).state == engineclone.PULLED
+    for name in ("a.txt", "m.txt", "z.txt"):
+        commit(clones.other, name, "two\n")
+    git(clones.other, "push", "--quiet", "origin", "main")
+    with open(clones.clone / "m.txt", encoding="utf-8"):
+        res = engineclone.pull(clones.clone)
+    assert res.half and "wrote 2 path(s) (a.txt, z.txt)" in res.line, res.line
+    finish(res.line)
+    assert (clones.clone / "m.txt").read_text(encoding="utf-8") == "two\n"
+
+
+@needs_git
+@pytest.mark.parametrize("how", ["exit", "timeout"])
+def test_a_merge_that_fails_once_head_has_moved_is_a_fast_forward(clones, how):
+    """A post-merge hook that fails or outlasts the deadline: the line follows HEAD, not git's exit code."""
+    def fails(argv, kw):
+        engineclone.bounded(argv, **kw)
+        if how == "timeout":
+            raise subprocess.TimeoutExpired(argv, 60)
+        return subprocess.CompletedProcess(argv, 1, "", "hook: no")
+    res = engineclone.pull(clones.clone, merge_that(fails))
+    assert res.state == engineclone.PULLED and not res.half
+    assert f"main fast-forwarded {clones.first[:12]} -> {clones.last[:12]}" in res.line
+    assert ("timed out" if how == "timeout" else "hook: no") in res.line
+    assert git(clones.clone, "rev-parse", "HEAD") == clones.last
+
+
+@needs_git
+def test_a_merge_that_succeeds_without_moving_head_is_no_fast_forward(clones):
+    git(clones.clone, "config", "branch.main.mergeOptions", "--squash")
+    res = engineclone.pull(clones.clone)
+    assert res.state == engineclone.FAILED and res.half and "wrote 1 path(s) (b.txt)" in res.line
+    assert git(clones.clone, "rev-parse", "HEAD") == clones.first
+
+
+@needs_git
+@pytest.mark.parametrize("unread", ["--name-only", "HEAD"])   # every diff, the one after the merge
+def test_a_tree_that_cannot_be_read_after_a_failed_merge_is_not_said_untouched(clones, unread):
+    stopped = half_way("b.txt")
+
+    def runner(argv, **kw):
+        if argv[3] == "diff" and unread in argv:
+            raise subprocess.TimeoutExpired(argv, 60)
+        return stopped(argv, **kw)
+    res = engineclone.pull(clones.clone, runner)
+    assert res.state == engineclone.FAILED and res.half and "left as it is" not in res.line
+    assert "could not be read again" in res.line
+
+
+@needs_git
+@pytest.mark.parametrize("failed", ["rev-parse", "symbolic-ref", "branch", "status", "fetch", "merge-base",
+                                    "diff", "merge"])
 @pytest.mark.parametrize("how", ["exit", "timeout"])
 def test_a_git_call_that_fails_never_loses_a_file(clones, failed, how):
-    """Any of the pull's git calls failing or out of time leaves the local file, and the clone where it was."""
+    """Any of the pull's git calls failing or out of time leaves the local file, and the clone where it was; the file
+    is never taken for one git wrote, which the owner would be told to write over."""
     mine, _ = clash(clones.clone, clones.other, "the same path")
 
     def runner(argv, **kw):

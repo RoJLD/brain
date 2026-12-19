@@ -10,3 +10,8 @@ section: Changes
 - Neither fast-forward writes over a local file any more: git itself refuses it (`--no-overwrite-ignore`), one it
   ignores included, whatever the kind or the case of the path the remote brings, and from a brain kept in a folder of
   its repository; the paths are named and the checkout left as it is.
+- A fast-forward that git stops half way (a file another program holds open, on Windows; the deadline) is said as it
+  is, HEAD and the files read again: how many paths were written, and the command that finishes the move. `brain
+  release apply` then installs nothing.
+- `brain release apply` refuses a pin that `config.json` holds as an uncommitted change (HEAD pins another): the rest
+  of the checkout may be older than it. Any other changed file still stops nothing.

@@ -4,7 +4,9 @@ installer's plan, one y, -Apply, the version against the pin, the engine clone f
 release verify, the open sessions named. Each step stops the rest when it fails and says which; the command refuses an
 agent's session."""
 
+import contextlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,9 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_engine_clone import CLASHES, clash
+from test_engine_clone import CLASHES, clash, finish, half_way, merge_that
 
-from brain import cli, gestures, releaseapply
+from brain import cli, engineclone, gestures, releaseapply
 
 needs_git = pytest.mark.skipif(not shutil.which("git"), reason="git missing")
 INSTALLER = '''import os, sys
@@ -317,6 +319,48 @@ def test_a_file_git_ignores_in_the_planning_checkout_is_never_written_over(brain
     _, out = run(b, capsys)
     assert f"pull     the fast-forward would write over 1 local path(s) here ({named})" in out, out
     assert mine.read_text(encoding="utf-8") == "mine\n" and git(top, "rev-parse", "HEAD") == b.head
+
+
+@needs_git
+@pytest.mark.parametrize("how", ["held", "exit", "timeout"])
+def test_a_pull_stopped_half_way_installs_nothing_then_nor_at_the_next_run(behind, capsys, how):
+    """config.json holds the new pin and install.py the old text: the pins would agree on a mixed checkout."""
+    b = behind
+    if how == "held" and os.name != "nt":
+        pytest.skip("another system replaces a file that is open")
+    stopped = engineclone.bounded if how == "held" else half_way("config.json", how=how)
+    with open(b.root / "install.py", encoding="utf-8") if how == "held" else contextlib.nullcontext():
+        code = releaseapply.main(args(b), brain=b.brain, refused="", sessions=list, capture=stopped)
+    first = capsys.readouterr().out
+    assert code == 1 and logged(b) == [], first
+    assert "git stopped half way" in first and "wrote 1 path(s) (config.json)" in first and "left as it is" not in first
+    assert "stopped  at plan: the planning checkout is not as it was" in first and "nothing installed" in first
+    code, out = run(b, capsys)   # the file released
+    assert code == 1 and logged(b) == [] and not ran(out, "install"), out
+    assert "config.json pins v1.2.0 here, an uncommitted change: HEAD pins v1.1.0" in out
+    finish(first)   # what the first run said to do
+    code, out = run(b, capsys)
+    assert code == 0 and "the pulled plan: brain v1.2.0" in out and git(b.root, "rev-parse", "HEAD") == b.main, out
+
+
+@needs_git
+def test_a_pull_that_fails_once_head_has_moved_installs_the_pulled_pin(behind, capsys):
+    def fails(argv, kw):
+        engineclone.bounded(argv, **kw)
+        raise subprocess.TimeoutExpired(argv, 60)
+    code = releaseapply.main(args(behind), brain=behind.brain, refused="", sessions=list, capture=merge_that(fails))
+    out = capsys.readouterr().out
+    assert code == 0 and "main fast-forwarded" in out and "the pulled plan: brain v1.2.0" in out, out
+
+
+@needs_git
+@pytest.mark.parametrize("offline", [False, True])
+def test_a_pin_changed_here_and_not_committed_is_refused(behind, capsys, offline):
+    git(behind.root, "fetch", "--quiet")
+    _pin(behind.root, "v1.2.0")   # the default branch's pin, by hand
+    code, out = run(behind, capsys, offline=offline)
+    assert code == 1 and logged(behind) == [], out
+    assert "config.json pins v1.2.0 here, an uncommitted change: HEAD pins v1.1.0" in out
 
 
 @needs_git
