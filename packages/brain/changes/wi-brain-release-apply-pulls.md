@@ -6,5 +6,7 @@ section: Changes
   left, and the install refused when its pin is not the default branch's; an agent's session, a run
   with no terminal nor `--yes`, and `--offline` pull nothing (`wi-brain-release-apply-pulls`).
 - An engine clone ahead of its remote is said up to date « with commits of its own », no longer « fast-forwarded » to
-  an older commit (`brain refresh`, `brain release apply`); and one named by a folder inside its repository is compared
-  whole, so that a fast-forward never writes over a file git ignores there.
+  an older commit (`brain refresh`, `brain release apply`).
+- Neither fast-forward writes over a local file any more: git itself refuses it (`--no-overwrite-ignore`), one it
+  ignores included, whatever the kind or the case of the path the remote brings, and from a brain kept in a folder of
+  its repository; the paths are named and the checkout left as it is.

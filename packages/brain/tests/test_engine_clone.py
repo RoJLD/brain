@@ -137,35 +137,63 @@ def test_an_unreachable_remote_is_said(clones):
     assert res.state == engineclone.FAILED and git(clones.clone, "rev-parse", "HEAD") == clones.first
 
 
+# what is here and git ignores (its path, the pattern), what the remote starts tracking, what is named as written over
+CLASHES = {
+    "the same path": ("x.local", "*.local", "x.local", "x.local"),
+    "in a folder": ("brain/x.local", "*.local", "brain/x.local", "brain/x.local"),
+    "a file, a folder there": ("data", "data", "data/x.txt", "data"),
+    "a folder, a file there": ("data/mine.txt", "data/", "data", "data"),
+    "another case": ("Secret.cfg", "*.cfg", "secret.cfg", "secret.cfg"),
+}
+
+
+def clash(here: Path, other: Path, case: str) -> tuple[Path, str]:
+    """``case`` of :data:`CLASHES` made in a checkout and in the clone that pushes to its remote: (the local file, the
+    name the refusal gives)."""
+    mine, ignored, theirs, named = CLASHES[case]
+    if case == "another case" and not (here / ".GIT").exists():
+        pytest.skip("this file system tells the cases apart: nothing is written over")
+    (here / ".git" / "info" / "exclude").write_text(ignored + "\n", encoding="utf-8")
+    for root, name, text in ((here, mine, "mine\n"), (other, theirs, "theirs\n")):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    git(other, "add", "--force", theirs)
+    git(other, "commit", "--quiet", "-m", f"track {theirs}")
+    git(other, "push", "--quiet", "origin", "main")
+    return here / mine, named
+
+
 @needs_git
-def test_a_file_git_ignores_is_never_written_over_from_a_subfolder(clones):
-    """The folder pulled may be one of the repository (a brain kept in it): the whole repository is compared."""
+@pytest.mark.parametrize("folder", ["", "brain"])
+@pytest.mark.parametrize("case", CLASHES)
+def test_a_file_git_ignores_is_never_written_over(clones, case, folder):
+    """git itself refuses the fast-forward (--no-overwrite-ignore), from the repository's top or a folder of it (a
+    brain kept in it), whatever the kind or the case of the path the remote brings."""
     (clones.clone / "brain").mkdir()
-    (clones.clone / ".git" / "info" / "exclude").write_text("*.local\n", encoding="utf-8")
-    for name in ("brain/x.local", "y.local"):
-        (clones.clone / name).write_text("mine\n", encoding="utf-8")
-    (clones.other / "brain").mkdir()
-    commit(clones.other, "brain/x.local", "theirs\n")
-    commit(clones.other, "y.local", "theirs\n")
-    git(clones.other, "push", "--quiet", "origin", "main")
-    res = engineclone.pull(clones.clone / "brain")
+    mine, named = clash(clones.clone, clones.other, case)
+    res = engineclone.pull(clones.clone / folder)
     assert res.state == engineclone.SKIPPED, res.line
-    assert "would write over 2 file(s) git ignores here (brain/x.local, y.local)" in res.line
-    assert (clones.clone / "brain" / "x.local").read_text(encoding="utf-8") == "mine\n"
-    assert (clones.clone / "y.local").read_text(encoding="utf-8") == "mine\n"
+    assert f"the fast-forward would write over 1 local path(s) here ({named})" in res.line and "left as it is" in res.line
+    assert mine.read_text(encoding="utf-8") == "mine\n"
     assert git(clones.clone, "rev-parse", "HEAD") == clones.first
 
 
 @needs_git
-def test_a_file_git_ignores_here_is_never_written_over(clones):
-    (clones.clone / ".gitignore").write_text("secret.cfg\n", encoding="utf-8")   # local only, untracked
-    (clones.clone / "secret.cfg").write_text("mine\n", encoding="utf-8")
-    commit(clones.other, "secret.cfg", "upstream\n")
-    git(clones.other, "push", "--quiet", "origin", "main")
-    res = engineclone.pull(clones.clone)
-    assert res.state == engineclone.SKIPPED and "would write over 1 file(s) git ignores here (secret.cfg)" in res.line
-    assert (clones.clone / "secret.cfg").read_text(encoding="utf-8") == "mine\n"
-    assert git(clones.clone, "rev-parse", "HEAD") == clones.first
+@pytest.mark.parametrize("failed", ["rev-parse", "branch", "status", "fetch", "merge-base", "merge", "diff", "ls-files"])
+@pytest.mark.parametrize("how", ["exit", "timeout"])
+def test_a_git_call_that_fails_never_loses_a_file(clones, failed, how):
+    """Any of the pull's git calls failing or out of time leaves the local file, and the clone where it was."""
+    mine, _ = clash(clones.clone, clones.other, "the same path")
+
+    def runner(argv, **kw):
+        if argv[3] == failed:
+            if how == "timeout":
+                raise subprocess.TimeoutExpired(argv, 60)
+            return subprocess.CompletedProcess(argv, 128, "", "fatal: no")
+        return engineclone.bounded(argv, **kw)
+    res = engineclone.pull(clones.clone, runner)
+    assert res.state in (engineclone.SKIPPED, engineclone.FAILED) and "left as it is" in res.line
+    assert mine.read_text(encoding="utf-8") == "mine\n" and git(clones.clone, "rev-parse", "HEAD") == clones.first
 
 
 @needs_git

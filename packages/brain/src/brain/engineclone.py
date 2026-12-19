@@ -11,8 +11,8 @@ path's refresh) and ``brain release apply`` (after an install, brain.releaseappl
   none found: nothing is said, nothing done;
 - **only when** it is on its remote's default branch (``origin/HEAD``, else ``main``), no tracked file has a change
   and no merge, rebase, cherry-pick or revert is in progress: then ``git fetch origin <branch>`` and ``git merge
-  --ff-only`` of what was fetched, which moves nothing when the branch has commits of its own; refused before the
-  merge when it would write over a file git ignores here (a local file the remote starts tracking);
+  --ff-only --no-overwrite-ignore`` of what was fetched, which moves nothing when the branch has commits of its own,
+  nor when it would write over a file that is here alone, one git ignores included (the remote starts tracking it);
 - **never** a switch, a commit, a reset, a stash or a checkout of a file: any other state is said in one line, and
   the clone is left as it was.
 
@@ -189,31 +189,17 @@ def pull(clone: Path, runner: Runner = bounded) -> Result:
     if code == 0:
         res.state, res.line = SAME, f"{main} up to date at {before[:12]}, with commits of its own (not pushed)"
         return res
-    over = _ignored_overwritten(clone, before, theirs, runner)
+    code, out = _git(clone, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", theirs], runner)
+    over = [ln.strip() for ln in out.splitlines() if ln.startswith("\t")] if code != 0 else []   # git lists them so
     if over:
-        res.line = (f"the fast-forward would write over {len(over)} file(s) git ignores here ({', '.join(over[:3])}): "
-                    "left as it is; move them aside yourself")
+        res.line = (f"the fast-forward would write over {len(over)} local path(s) here ({', '.join(over[:3])}): left as "
+                    "it is; move them aside yourself")
         return res
-    code, out = _git(clone, ["merge", "--ff-only", "--quiet", theirs], runner)
     if code != 0:
         res.state, res.line = FAILED, f"git merge --ff-only did not move it ({_last(out)}): left as it is"
         return res
     res.state, res.line = PULLED, f"{main} fast-forwarded {before[:12]} -> {theirs[:12]}"
     return res
-
-
-def _ignored_overwritten(clone: Path, before: str, theirs: str, runner: Runner) -> list[str]:
-    """The files the fast-forward would bring that are here as files git ignores (git writes over them silently), in
-    the whole repository: ``clone`` may be a folder of it, where ls-files names that folder's files alone, from it."""
-    code, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
-    clone = Path(top.splitlines()[-1]) if code == 0 and top else clone
-    code, changed = _git(clone, ["diff", "--name-only", "--no-renames", before, theirs], runner)
-    if code != 0 or not changed:
-        return []
-    code, ignored = _git(clone, ["ls-files", "--others", "--ignored", "--exclude-standard"], runner)
-    if code != 0 or not ignored:
-        return []
-    return sorted(set(changed.splitlines()) & set(ignored.splitlines()))
 
 
 GESTURE = "engine-clone-pull"   # its gesture in the automation catalogue (brain.gestures.CATALOGUE)

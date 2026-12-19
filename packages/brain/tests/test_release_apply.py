@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from test_engine_clone import CLASHES, clash
+
 from brain import cli, gestures, releaseapply
 
 needs_git = pytest.mark.skipif(not shutil.which("git"), reason="git missing")
@@ -230,17 +232,25 @@ def test_a_checkout_whose_pin_is_not_the_default_branch_s_is_refused(brain, caps
 def behind(brain, tmp_path):
     """The planning brain's checkout one pin PR behind its remote: v1.1.0 here, v1.2.0 and an installer whose
     plan says so on the remote's main. ``head``: the checkout's commit; ``main``: the remote's."""
+    return _behind(brain, tmp_path)
+
+
+def _behind(brain, tmp_path, folder: str = ""):
+    """:func:`behind`'s checkout and remote; ``folder``: the brain kept in that folder of its repository."""
     origin, other = tmp_path / "brain.git", tmp_path / "brain-other"
+    if folder:
+        (tmp_path / "mono").mkdir()
+        brain.root = brain.root.rename(tmp_path / "mono" / folder)
     git(tmp_path, "init", "--quiet", "--bare", str(origin))
-    git(brain.root, "init", "--quiet")
+    git(tmp_path / "mono" if folder else brain.root, "init", "--quiet")
     git(brain.root, "remote", "add", "origin", str(origin))
     _pin(brain.root, "v1.1.0")
     git(brain.root, "add", "config.json", "install.py")
     git(brain.root, "commit", "--quiet", "-m", "pin v1.1.0")
     git(brain.root, "push", "--quiet", "-u", "origin", "main")
     git(tmp_path, "clone", "--quiet", str(origin), str(other))
-    _pin(other, "v1.2.0")
-    (other / "install.py").write_text(INSTALLER.replace("plan: install", "the pulled plan:"), encoding="utf-8")
+    _pin(other / folder, "v1.2.0")
+    (other / folder / "install.py").write_text(INSTALLER.replace("plan: install", "the pulled plan:"), encoding="utf-8")
     git(other, "commit", "--quiet", "-am", "pin v1.2.0")
     git(other, "push", "--quiet", "origin", "main")
     brain.head, brain.main = git(brain.root, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD")
@@ -295,6 +305,18 @@ def test_neither_an_agent_session_nor_offline_pulls_the_planning_checkout(behind
     code, out = run(behind, capsys, offline=True)   # nothing fetched since: both read v1.2.0 from the last fetch
     assert code == 1 and "pull     --offline: the planning checkout left as it is" in out
     assert git(behind.root, "rev-parse", "HEAD") == behind.head and logged(behind) == []
+
+
+@needs_git
+@pytest.mark.parametrize("folder", ["", "brain"])
+@pytest.mark.parametrize("case", CLASHES)
+def test_a_file_git_ignores_in_the_planning_checkout_is_never_written_over(brain, tmp_path, capsys, case, folder):
+    b = _behind(brain, tmp_path, folder)
+    top = tmp_path / "mono" if folder else b.root
+    mine, named = clash(top, tmp_path / "brain-other", case)
+    _, out = run(b, capsys)
+    assert f"pull     the fast-forward would write over 1 local path(s) here ({named})" in out, out
+    assert mine.read_text(encoding="utf-8") == "mine\n" and git(top, "rev-parse", "HEAD") == b.head
 
 
 @needs_git
