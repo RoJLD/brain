@@ -12,7 +12,8 @@
     GitHub repo they are cloned from (adapters.claude), the global rules (rules).
       command      the brain command: its own venv (<BRAIN_HOME>\venv, default ~/.brain) from a Python 3.10 or later:
                    -Python, else the first of the python and python3 on PATH, uv's (uv python find) and the py
-                   launcher's list (py --list-paths) that answers such a version; the create line names the one taken,
+                   launcher's list (py --list-paths) that answers such a version and can make a venv (Debian's and
+                   Ubuntu's python3 cannot without python3-venv); the create line names the one taken,
                    its version and where it was found, a skip line each one passed over. brain is installed there
                    at the tag config.json engine.pin names, from engine.repo
                    (pip install "brain @ git+https://github.com/<repo>.git@<pin>#subdirectory=packages/brain", which
@@ -195,6 +196,17 @@ function Get-PythonVersion([string]$exe) {
     $null
 }
 
+function Get-PythonFault([string]$exe, $version) {
+    # Why the venv cannot be built from $exe, which answers $version; '' when it can. Debian and Ubuntu ship a python3
+    # without ensurepip: -m venv fails there until python3-venv is installed (wi-brain-installer-python-without-venv).
+    if (-not $version) { return 'it does not run; the brain command needs Python 3.10 or later' }
+    if ($version -lt [version]'3.10') { return "Python $version; the brain command needs 3.10 or later" }
+    $ErrorActionPreference = 'Continue'
+    try { & $exe -I -c 'import venv, ensurepip' 2>$null | Out-Null } catch { return 'it does not run' }
+    if ($LASTEXITCODE -ne 0) { return "Python $version cannot make a venv: ensurepip is missing (the python3-venv package on Debian and Ubuntu)" }
+    ''
+}
+
 function Read-Utf8([scriptblock]$run) {
     # What a program writes to a pipe in UTF-8 (uv, the py launcher), read so: the console's old code page garbles an
     # accented path.
@@ -218,7 +230,7 @@ function Find-Uv {
 
 function Get-UvPythons([string]$uv) {
     # uv python find: its own installs first, then the machine's; --system leaves out an active venv and the current
-    # folder's .venv. Its first Python 3, then, when that one is too old, each minor version down to 3.10. One request
+    # folder's .venv. Its first Python 3, then, when that one will not do, each minor version down to 3.10. One request
     # a version, never '>=3.10': a uv behind a .cmd shim would read it as a redirection. Never a download.
     $ErrorActionPreference = 'Continue'
     $downloads = $env:UV_PYTHON_DOWNLOADS
@@ -228,7 +240,7 @@ function Get-UvPythons([string]$uv) {
             $exe = try { "$(Read-Utf8 { & $uv python find --system --no-project $request 2>$null })".Trim() } catch { '' }
             if ($LASTEXITCODE -ne 0 -or -not $exe) { continue }
             $exe
-            if ((Get-PythonVersion $exe) -ge [version]'3.10') { return }
+            if (-not (Get-PythonFault $exe (Get-PythonVersion $exe))) { return }
         }
     } finally { $env:UV_PYTHON_DOWNLOADS = $downloads }
 }
@@ -245,7 +257,7 @@ function Get-LauncherPythons([string]$py) {
 }
 
 function Find-Python([string]$given) {
-    # The Python 3.10 or later the venv is built from: -Python, else the first that answers such a version among the
+    # The Python the venv is built from: -Python, else the first 3.10 or later that can make one among the
     # PATH's, uv's and the py launcher's (wi-brain-install-uv-python). path is $null when there is none; skipped holds
     # a line for each one passed over. uv and the launcher are asked only when nothing before them will do.
     $result = [pscustomobject]@{ path = $null; version = $null; from = ''; skipped = @() }
@@ -263,14 +275,14 @@ function Find-Python([string]$given) {
             if ($seen.ContainsKey($exe)) { continue }
             $seen[$exe] = $true
             $version = Get-PythonVersion $exe
-            if ($version -and $version -ge [version]'3.10') {
+            $fault = Get-PythonFault $exe $version
+            if (-not $fault) {
                 $result.path = $exe
                 $result.version = $version
                 $result.from = $source.from
                 return $result
             }
-            $why = if ($version) { "Python $version" } else { 'it does not run' }
-            $result.skipped += "$exe ($($source.from)): $why; the brain command needs 3.10 or later"
+            $result.skipped += "$exe ($($source.from)): $fault"
         }
     }
     $result
@@ -949,8 +961,8 @@ if (-not $SkipCommand) {
         $base = Find-Python $Python
         $base.skipped | ForEach-Object { "skip     $_" }
         if (-not $base.path) {
-            if ($Python) { throw "-Python ${Python}: not a Python 3.10 or later that runs" }
-            throw 'Python 3.10 or later not found for the brain command (the PATH, uv and the py launcher looked at): install it (python.org, or uv python install 3.12), or pass -Python <path>'
+            if ($Python) { throw "-Python ${Python}: not a Python 3.10 or later that can make a venv (the skip line above says why)" }
+            throw 'Python 3.10 or later not found for the brain command, or none that can make a venv (the PATH, uv and the py launcher looked at; the skip lines say why): install it (python.org, or uv python install 3.12), or pass -Python <path>'
         }
         "create   venv $venv (from Python $($base.version), $($base.from): $($base.path))"
         if ($Apply) {
