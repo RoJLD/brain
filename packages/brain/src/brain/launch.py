@@ -57,12 +57,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import __version__, config, lifecycle, machine, paths, projects
+from .launchrecipe import CLAUDE, Install, Recipe, RecipeError, _registry, check, recipe
 
 BRICK, VERB = "machine", "install"
 DONE, SKIPPED, TODO, WAITS, UNKNOWN, FAILED = "done", "skipped", "todo", "waits", "unknown", "failed"
 OK = {DONE: True, SKIPPED: True, FAILED: False, TODO: None, WAITS: None, UNKNOWN: None}   # a step's ok in the report
 OWNER, BRAIN, CHECK = "owner", "brain", "check"
-CLAUDE = "claude-code"
 ASK_S = 20.0          # a tool asked for its state (gh, git, loginctl)
 PLAN_S = 60.0         # a project's install command, its plan
 APPLY_S = 900.0       # the same, applied
@@ -72,162 +72,9 @@ SOON = timedelta(days=14)
 TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new"
 LINGER = Path("/var/lib/systemd/linger")      # systemd keeps a user's lingering as a file there
 SYSTEMD = Path("/run/systemd/system")         # there when systemd is the init
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _GITHUB = re.compile(r"^(?:https?://github\.com/|(?:ssh://)?git@github\.com[:/])(?P<slug>[^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 Runner = Callable[..., subprocess.CompletedProcess]
-
-
-class RecipeError(ValueError):
-    """A recipe that cannot be read: brain config --check says the same (exit 2)."""
-
-
-# --- the recipe ---
-
-@dataclass(frozen=True)
-class Install:
-    """A project's own install command: ``argv`` changes nothing, ``argv`` and ``apply`` does it, and ``expect`` is
-    what the first prints once nothing is left."""
-    name: str
-    project: str
-    argv: tuple[str, ...]
-    expect: str
-    apply: tuple[str, ...] = ("--apply",)
-    about: str = ""
-
-
-@dataclass(frozen=True)
-class Recipe:
-    machine: str
-    declared: bool = False                  # an entry of hosts names this machine
-    profile: dict | None = None
-    projects: tuple[str, ...] = ()          # beside the registry's own
-    harnesses: tuple[str, ...] = (CLAUDE,)
-    schedules: bool = True
-    github: str = ""                        # login, token, or '': any working one
-    item: str = ""
-    install: tuple[Install, ...] = ()
-
-
-def _strings(value, where: str) -> tuple[str, ...]:
-    if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
-        raise RecipeError(f"{where}: a list of texts")
-    bad = next((v for v in value if CONTROL.search(v)), None)
-    if bad is not None:
-        raise RecipeError(f"{where}: {bad!r} holds a control character (a newline, a tab)")
-    return tuple(value)
-
-
-def _install(value, where: str) -> Install:
-    if not isinstance(value, dict):
-        raise RecipeError(f"{where}: an object (name, project, argv, expect)")
-    name, project, expect = (value.get(k) for k in ("name", "project", "expect"))
-    if not isinstance(name, str) or not NAME.fullmatch(name):
-        raise RecipeError(f"{where}: name: lowercase letters, digits and dashes")
-    if not isinstance(project, str) or not project:
-        raise RecipeError(f"{where}: project: a project of the registry")
-    argv = _strings(value.get("argv"), f"{where}: argv")
-    more = _strings(value["apply"], f"{where}: apply") if "apply" in value else Install.apply
-    if not argv or not more:
-        raise RecipeError(f"{where}: argv and apply hold a word at least")
-    if all(w in argv for w in more):
-        raise RecipeError(f"{where}: argv is the plan, which changes nothing: it holds {' '.join(more)}, what applies it")
-    if not isinstance(expect, str) or not expect:
-        raise RecipeError(f"{where}: expect: what its plan prints once nothing is left (a regular expression)")
-    try:
-        re.compile(expect, re.M)
-    except re.error as exc:
-        raise RecipeError(f"{where}: expect: {exc}") from None
-    return Install(name, project, argv, expect, more, " ".join(str(value.get("about") or "").split()))
-
-
-def recipe(data: dict | None, me: str) -> Recipe:
-    """The recipe of the machine ``me`` in config.json's ``data``, each key it does not give at its default;
-    :class:`RecipeError` for a value of another kind. A key this engine does not know is a newer brain's: ignored."""
-    where = f"config.json hosts.{me}"
-    hosts = machine.hosts(data)
-    if me not in hosts:
-        return Recipe(me)
-    entry = hosts[me]
-    if not isinstance(entry, dict):
-        raise RecipeError(f"{where}: an object")
-    out: dict = {"declared": True}
-    if "profile" in entry:
-        prof = entry["profile"]
-        comps = prof.get("components", {}) if isinstance(prof, dict) else None
-        if not isinstance(comps, dict) or prof.get("base", "default") not in ("lite", "default"):
-            raise RecipeError(f"{where}.profile: base (lite or default) and components (true or false by name)")
-        out["profile"] = prof
-    for key in ("projects", "harnesses"):
-        if key in entry:
-            out[key] = tuple(dict.fromkeys(_strings(entry[key], f"{where}.{key}")))
-    if "harnesses" in out and (not out["harnesses"] or not all(NAME.fullmatch(h) for h in out["harnesses"])):
-        raise RecipeError(f"{where}.harnesses: one at least, each lowercase letters, digits and dashes")
-    if "schedules" in entry:
-        if not isinstance(entry["schedules"], bool):
-            raise RecipeError(f"{where}.schedules: true or false")
-        out["schedules"] = entry["schedules"]
-    if "github" in entry:
-        if entry["github"] not in ("login", "token"):
-            raise RecipeError(f"{where}.github: login or token (the kind of credential, never one)")
-        out["github"] = entry["github"]
-    if "item" in entry:
-        if not isinstance(entry["item"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", entry["item"]):
-            raise RecipeError(f"{where}.item: a work item's id")
-        out["item"] = entry["item"]
-    if "install" in entry:
-        if not isinstance(entry["install"], list):
-            raise RecipeError(f"{where}.install: a list")
-        out["install"] = tuple(_install(v, f"{where}.install[{i}]") for i, v in enumerate(entry["install"]))
-        names = [i.name for i in out["install"]]
-        twice = next((n for n in names if names.count(n) > 1), "")
-        if twice:
-            raise RecipeError(f"{where}.install: {twice} is declared twice")
-    return Recipe(me, **out)
-
-
-def check(cfg: config.Config) -> list[str]:
-    """What is wrong in the machines' recipes that the schema does not say (brain config --check, brain check): a
-    value the reader refuses, a project the registry does not load, an install command of a project the machine does
-    not hold."""
-    errors: list[str] = []
-    known = own = None
-    for me in machine.hosts(cfg.data):
-        try:
-            r = recipe(cfg.data, me)
-        except RecipeError as exc:
-            errors.append(str(exc))
-            continue
-        if not (r.projects or r.install):
-            continue
-        if known is None:
-            known, own = _registry(cfg.root)
-        if known is None:   # no registry to judge against
-            continue
-        where = f"config.json hosts.{me}"
-        errors += [f"{where}.projects: {n!r} is no project the registry loads (brain projects lists them)"
-                   for n in r.projects if n not in known]
-        errors += [f"{where}.install {i.name}: its project {i.project!r} is not one this machine holds: add it to "
-                   f"{where}.projects" for i in r.install if i.project not in r.projects and i.project not in own]
-    return errors
-
-
-def _registry(root: Path | None) -> tuple[dict | None, set[str]]:
-    """(the registry's projects, the names of those at the registry's own root); (None, {}) when it does not read."""
-    f = projects.registry_file(root)
-    if f is None or not f.is_file():
-        return None, set()
-    try:
-        loaded = projects.load(root)
-    except Exception:  # noqa: BLE001 - a broken registry is its own check's to say
-        return None, set()
-    here = _real(f.parent)
-    return loaded, {n for n, p in loaded.items() if _real(p.root) == here}
-
-
-def _real(p) -> str:
-    return os.path.normcase(os.path.realpath(str(p)))
 
 
 # --- the machine, asked ---
@@ -470,40 +317,11 @@ def _github(c: Ctx) -> Step:
                                   "gh asks for it: « Paste an authentication token »") if token else
             "your GitHub login, typed by you")
 
-    def todo(why: str) -> Step:
-        return Step("github", OWNER, TODO, f"{why}: {make}", how)
-
-    gh = c.which("gh")
-    if gh is None:
-        return Step("github", OWNER, TODO, "gh is not installed (stage 0 prints its install, no sudo); then " + make, how)
-    with tempfile.TemporaryDirectory(prefix="brain-launch-", ignore_cleanup_errors=True) as state:
-        # gh writes a device id in its state folder at its first run: a plan leaves nothing in the home
-        rc, out, err, why = c.ask([gh, "api", "-i", "rate_limit"], env={
-            **c.env, "XDG_STATE_HOME": state, "GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1"})
-    status, headers = _headers(out)
-    if rc is None:
-        return Step("github", OWNER, UNKNOWN, why)
-    if status == 401 or "HTTP 401" in err:
-        return todo("GitHub refuses the login here (401: expired or revoked)")
-    if status is None and (rc == 4 or "gh auth login" in err):
-        return todo("no GitHub login here")
-    if status != 200 or rc != 0:   # nothing of the answer is shown: it is another program's text
-        return Step("github", OWNER, UNKNOWN, f"gh did not say whether the login works (exit {rc}"
-                    + (f", HTTP {status}" if status else "") + ")", ["gh auth status"], rc)
-    scoped = "x-oauth-scopes" in headers   # an account's login or a classic token; a fine-grained one has no scopes
-    raw = headers.get("github-authentication-token-expiration", "")
-    expires = _when(raw)
-    if token and scoped and want:
-        return todo("the login here reaches the whole account, and the recipe asks for a limited token")
-    if token and not raw and want:
-        return todo("the token here has no expiry, and the recipe asks for one")
-    kind = "the account's login" if scoped else "a limited token"
-    line = kind + (f", until {expires.astimezone(timezone.utc):%Y-%m-%d}" if expires else
-                   ", with an expiry this engine does not read" if raw else "" if scoped else ", with no expiry")
-    if expires and expires - _now() <= SOON:
-        line += f" ({max((expires - _now()).days, 0)} day(s) left: make the next one)"
-    if not want:
-        line += f" (hosts.{c.me}.github does not say which it should be; a limited token off your own PCs)"
+    state, line, rc = _login(c, want, token)
+    if state == TODO:
+        return Step("github", OWNER, TODO, f"{line}: {make}", how)
+    if state == UNKNOWN:
+        return Step("github", OWNER, UNKNOWN, line, ["gh auth status"], rc)
     helper, used, _, why = c.ask(["git", "config", "--get-urlmatch", "credential.helper", "https://github.com"])
     if helper is None:
         return Step("github", OWNER, UNKNOWN, f"{line}; {why}")
@@ -512,6 +330,48 @@ def _github(c: Ctx) -> Step:
     if "auth git-credential" not in used and not keeps:
         return Step("github", OWNER, TODO, f"{line}; git does not use it yet", ["gh auth setup-git"])
     return Step("github", OWNER, DONE, line)
+
+
+def _login(c: Ctx, want: str, token: bool) -> tuple[str, str, int | None]:
+    """(done, todo or unknown; what is said of it; gh's exit code) of the login gh holds here, asked of GitHub itself:
+    only its status and two headers are read, never a credential."""
+    gh = c.which("gh")
+    if gh is None:
+        return TODO, "gh is not installed (stage 0 prints its install, no sudo), then", None
+    with tempfile.TemporaryDirectory(prefix="brain-launch-", ignore_cleanup_errors=True) as state:
+        # gh writes a device id in its state folder at its first run: a plan leaves nothing in the home
+        rc, out, err, why = c.ask([gh, "api", "-i", "rate_limit"], env={
+            **c.env, "XDG_STATE_HOME": state, "GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1"})
+    status, headers = _headers(out)
+    if rc is None:
+        return UNKNOWN, why, None
+    if status == 401 or "HTTP 401" in err:
+        return TODO, "GitHub refuses the login here (401: expired or revoked)", rc
+    if status is None and (rc == 4 or "gh auth login" in err):
+        return TODO, "no GitHub login here", rc
+    if status != 200 or rc != 0:   # nothing of the answer is shown: it is another program's text
+        return UNKNOWN, (f"gh did not say whether the login works (exit {rc}"
+                         + (f", HTTP {status}" if status else "") + ")"), rc
+    scoped = "x-oauth-scopes" in headers   # an account's login or a classic token; a fine-grained one has no scopes
+    raw = headers.get("github-authentication-token-expiration", "")
+    if token and scoped and want:
+        return TODO, "the login here reaches the whole account, and the recipe asks for a limited token", rc
+    if token and not raw and want:
+        return TODO, "the token here has no expiry, and the recipe asks for one", rc
+    return DONE, _said_of_login(c, scoped, raw, want), rc
+
+
+def _said_of_login(c: Ctx, scoped: bool, raw: str, want: str) -> str:
+    """What a working login is: its kind, its expiry (``raw``, GitHub's header), and the next one to make when near."""
+    expires = _when(raw)
+    kind = "the account's login" if scoped else "a limited token"
+    line = kind + (f", until {expires.astimezone(timezone.utc):%Y-%m-%d}" if expires else
+                   ", with an expiry this engine does not read" if raw else "" if scoped else ", with no expiry")
+    if expires and expires - _now() <= SOON:
+        line += f" ({max((expires - _now()).days, 0)} day(s) left: make the next one)"
+    if not want:
+        line += f" (hosts.{c.me}.github does not say which it should be; a limited token off your own PCs)"
+    return line
 
 
 def _now() -> datetime:
