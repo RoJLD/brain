@@ -1355,6 +1355,10 @@ add, their messages, and the PR's title and body (the branch's open PR, or `--pr
   line breaks hide nothing. Their code is not compared, nor a subject shorter than 8 words.
 - **Not read**: a file of `public.allow`, a line marked `public-check:allow`, a frozen store fixture, and a passage the
   remote's default branch holds already (a template or a licence the private repo took from the public one).
+- **The engine's own lines** are not a copy: the banner `brain docs render` writes on a README's first line, and the
+  legend and the domain table's head of a `FEATURES.md`, are the same in every repo, so the first push of a generated
+  file would be refused. Only a line that is exactly one of them is left out, in any file, and only from this check:
+  the others (denied terms, secrets, patterns, graph ids) read it, and a word added to it has it compared again.
 - **Nothing is written**: no index, hash or text; a finding names the place and the private repo, never the passage.
 - **A merge commit** is read for what its resolution wrote, its other lines being its parents'.
 - **It fails closed**: a private repo git cannot read stops the check (exit 2), never a shorter list.
