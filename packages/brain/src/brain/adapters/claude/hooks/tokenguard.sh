@@ -25,11 +25,15 @@ odd+='| ([\\/]|$)|([^\\/.]|\.\.)\.+([\\/]|$)'
 token_at() {
   local d was=$PWD
   [ "$1/" -ef "$2" ] || [ "$1/" -ef "$2/ipc" ] || [ "$1" -ef "$2/ipc/token" ] && return 0
-  [ -n "$3" ] || return 1
-  d=$3
-  [[ $d == *[\\/]* ]] || d=./$d
-  [ "$1" -ef "$d" ] || [ "$1/" -ef "${d%[\\/]*}/" ] && return 0
-  # FILE may be anywhere in HOME, by a link too: any folder of HOME goes to Python, found from where PATH really is
+  if [ -n "$3" ]; then
+    d=$3
+    [[ $d == *[\\/]* ]] || d=./$d
+    [ "$1" -ef "$d" ] || [ "$1/" -ef "${d%[\\/]*}/" ] && return 0
+  else
+    [ -L "$2/ipc" ] || [ -L "$2/ipc/token" ] || return 1
+  fi
+  # FILE, or what a linked HOME/ipc names, may be anywhere in HOME: any folder of HOME goes to Python, found from where
+  # PATH really is
   [ -d "$1" ] || return 1
   cd -P -- "$1" 2>/dev/null || return 0
   d=$PWD

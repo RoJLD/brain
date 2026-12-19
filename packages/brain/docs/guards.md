@@ -1322,7 +1322,7 @@ both ways each spelling of the folders below). The pre-filter, bash builtins alo
 
 - the call names `ipc`, `token`, `.brain`, `$BRAIN_HOME`'s folder or the file `$BRAIN_IPC_TOKEN_FILE` names;
 - its path (a `Grep` without one: its cwd) is the token's file, its folder, `<BRAIN_HOME>`, or, when
-  `$BRAIN_IPC_TOKEN_FILE` names a file, any folder of `<BRAIN_HOME>`,
+  `$BRAIN_IPC_TOKEN_FILE` names a file or `<BRAIN_HOME>/ipc` is a link, any folder of `<BRAIN_HOME>`,
   as the file system resolves them (`test -ef`): an 8.3 name, a junction, a link, a `\.` or a doubled separator after
   it hide nothing;
 - its path is a link;
