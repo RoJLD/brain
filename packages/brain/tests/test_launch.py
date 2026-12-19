@@ -171,6 +171,7 @@ def box(tmp_path, monkeypatch, brain_home, made):
     monkeypatch.setattr(launch, "_now", lambda: datetime(2026, 12, 20, tzinfo=timezone.utc))
     monkeypatch.setattr(launch.Ctx, "which", lambda self, n: None if n in self.env.get("LACKS", "").split() else f"/usr/bin/{n}")
     monkeypatch.setattr(schedule, "system", lambda *a, **k: sched)
+    monkeypatch.setattr(machine, "anchor", lambda: ("a" * 64, "/etc/machine-id"))   # a bare container has no machine-id
     return {"tmp": tmp_path, "repos": repos, "remotes": remotes, "tools": tools, "sched": sched, "home": brain_home,
             "monkeypatch": monkeypatch}
 
