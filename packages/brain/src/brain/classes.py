@@ -197,6 +197,8 @@ ENGINE_STORES = {
                    "the renderings as of a point, never in a repo (brain reference --asof: reference/<project>/<point>)"),
     "public-check": Known("$BRAIN_HOME/public-check", "sealed", "derived",
                           "the public check's stamps, per repo and commit"),
+    "launch": Known("$BRAIN_HOME/launch", "sealed", "derived",
+                    "the last brain launch --apply's report (report.json), whose gestures left brain queue lists"),
     "reviews": Known("$BRAIN_HOME/reviews", "sealed", "truth-local", "the reviews' findings and stamps"),
     "ship": Known("$BRAIN_HOME/ship", "sealed", "truth-local",
                   "the local merge queue: the PRs queued per repo, their state and reason (brain ship, queue.json)"),

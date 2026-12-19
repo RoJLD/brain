@@ -14,7 +14,8 @@ A project's ``schedules:`` entry, inline or a YAML file relative to its root, on
   every     a cadence (1m to 1d: 15m, 1h, 1d); at   a daily time HH:MM; at_logon  true: also at logon (one of the
             three at least)
   days      the days ``at`` runs on instead of every day: mon to sun (a name or a list: ``days: [mon]`` is weekly)
-  machines  the machines it runs on ($BRAIN_MACHINE, else the host name, lowercase; default every machine)
+  machines  the machines it runs on ($BRAIN_MACHINE, else the host name, lowercase; default every machine); a machine
+            whose recipe says ``schedules: false`` (config.json hosts, brain.launch) runs none
   timeout   how long a run may last before the scheduler stops it (default 10m)
   enabled   false: removed from this machine (and never installed)
   visible   true: the task opens a console window (python.exe on Windows); default hidden (pythonw.exe)
@@ -102,9 +103,10 @@ class Schedule:
     days: list[str] = field(default_factory=list)   # the days at runs on, in the week's order; none: every day
     visible: bool = False          # a console window (python.exe); default hidden (pythonw.exe)
     floor: float | None = None     # a collector: the slowest cadence its every may take (seconds)
+    off: frozenset = frozenset()   # the machines whose recipe runs no schedule (:func:`machines_off`)
 
     def here(self, machine: str) -> bool:
-        return self.enabled and (not self.machines or machine in self.machines)
+        return self.enabled and machine not in self.off and (not self.machines or machine in self.machines)
 
     def when(self) -> str:
         on = ", ".join(self.days) if self.days else "daily"
@@ -260,16 +262,27 @@ def parse(p: projects.Project) -> list[Schedule]:
 
 
 def declared(registry: Mapping[str, projects.Project]) -> list[Schedule]:
-    """Every project's schedules, names unique across them; ScheduleError on the first bad entry."""
-    out, seen = [], {}
+    """Every project's schedules, names unique across them, each with the machines that run none
+    (:func:`machines_off`); ScheduleError on the first bad entry."""
+    out, seen, off = [], {}, machines_off()
     for p in registry.values():
         for s in parse(p):
             if s.name in seen:
                 raise ScheduleError(f"schedule {s.name}: declared by {seen[s.name]} and {s.project} (names are "
                                     "global)")
             seen[s.name] = s.project
+            s.off = off
             out.append(s)
     return out
+
+
+def machines_off(cfg_data: dict | None = None) -> frozenset:
+    """The machines whose recipe runs no schedule: config.json ``hosts.<machine>.schedules: false`` (brain.launch).
+    The next apply on one removes what it installed there."""
+    from . import config
+    from .machine import hosts, normalize
+    data = cfg_data if cfg_data is not None else config.load().data
+    return frozenset(normalize(n) for n, h in hosts(data).items() if isinstance(h, dict) and h.get("schedules") is False)
 
 
 def check(registry: Mapping[str, projects.Project]) -> list[str]:

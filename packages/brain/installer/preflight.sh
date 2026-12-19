@@ -516,6 +516,7 @@ fi
 say "then the installer's -Apply again installs the schedule; brain schedule list shows it"
 
 echo
+echo "then     stage 2, once the engine is installed: brain launch says which of these are left (docs/launch.md)"
 if [ "$missing" = 0 ]; then
     echo "ready    nothing required is missing; the gestures above are left"
 else

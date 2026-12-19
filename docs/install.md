@@ -310,6 +310,22 @@ loginctl enable-linger "$USER"
 brain schedule list        # every scheduled task, declared or found, and the alerts pass's last run (SILENT after two cadences)
 ```
 
+### 6. What is left on this machine: `brain launch`
+
+Sections 3 to 5 hold gestures that are easy to miss on a second machine. `brain launch` reads the machine and says
+which are done and which are left, with the exact command of each: the lingering session, the GitHub login or token,
+git's identity, the seat, the notification topic; then what it does itself with `--apply`, in your own terminal: the
+sibling clones, the schedules, the projects' own install commands.
+
+```bash
+brain launch               # the plan: changes nothing
+brain launch --apply       # yours: does the brain's steps, then reads everything again
+```
+
+What the machine should be is its entry in your `config.json`, `hosts.<machine>`: the projects it holds, its
+harnesses, whether it runs schedules, the kind of GitHub credential, the install commands
+([packages/brain/docs/launch.md](../packages/brain/docs/launch.md), « Stage 2 »). It runs on Windows too.
+
 ### macOS
 
 Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and sections 3 to 4, git's identity included.

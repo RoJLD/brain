@@ -1,11 +1,20 @@
-# Launching a machine: stage 0, the preflight
+# Launching a machine: the preflight, the installer, `brain launch`
+
+Launching a workspace on a machine (a server, an SSH host, a container to work in, a second PC) goes in three stages,
+each a plan first, each run on the machine it launches:
+
+| Stage | Command | What it does |
+|---|---|---|
+| 0 | `sh packages/brain/installer/preflight.sh` | what the machine lacks, with the command for each, and the owner's gestures; changes nothing (below) |
+| 1 | `packages/brain/installer/install.ps1`, or your brain's own installer | the `brain` command, the plugin and its hooks: the plan, then `-Apply` ([docs/install.md](../../../docs/install.md)) |
+| 2 | `brain launch` | settles the machine from its recipe: the gestures left, the clones, the schedules, the projects' own installs, the checks: the plan, then `--apply` (« Stage 2 » below) |
+
+## Stage 0, the preflight
 
 (`wi-brain-launch-preflight`; the script is `installer/preflight.sh`, its tests `tests/test_preflight.py` and
 `tests/preflight_containers.sh`.)
 
-Launching a workspace on a machine (a server, an SSH host, a container to work in) goes in three stages. Stage 1 is
-the installer (`installer/install.ps1`: a plan, then `-Apply`), which exists; stage 2, declaring the machine and its
-seat and cloning what its role needs, is to come. Stage 0 comes first because it cannot rely on the engine it
+Stage 0 comes first because it cannot rely on the engine it
 prepares: a POSIX script that needs nothing but a shell. It says what the machine lacks with the command for each,
 prints the owner's gestures in the order they are done, and **changes nothing**: it never runs `sudo`, never
 downloads, never writes a file. Run it on the machine it checks, as the user who will work there.
@@ -92,6 +101,143 @@ It never prints a secret: a token, a topic or git's email are said set or not, n
 carry no trailing comment and no `<placeholder>` (a pasted `<x>` is a redirection, a `#` in zsh an argument): what to
 replace is in capitals (`ACCOUNT`, `OWNER/REPO`).
 
+## Stage 2: `brain launch`
+
+(`wi-brain-launch-recipe`; the code is `brain/launch.py`, its tests `tests/test_launch.py`.)
+
+Once the engine is installed, `brain launch` settles the machine it runs on: it reads what the machine should be (its
+recipe), then the machine itself, and says step by step what is done, what is left and who does it.
+
+```bash
+brain launch                 # the plan: reads, changes nothing
+brain launch --apply         # yours, in your own terminal: does the brain's steps, then reads everything again
+brain launch --json          # the same as a lifecycle.report/v1 document
+```
+
+```text
+machine  box1: engine 0.13.0, personal brain /srv/code/brain
+quota    week 41 % (resets 2026-12-24 22:00 UTC)
+
+Yours, in order (each typed by you, on this machine)
+  done     recipe: config.json hosts.box1: projects the registry's own, lab; harnesses claude-code; schedules on; GitHub token; installs lab-timer
+  done     tools: stage 0: nothing required is missing
+  todo     linger: lingering off for ada: the timers would stop with your last session
+           sudo loginctl enable-linger ada
+  todo     github: the login here reaches the whole account, and the recipe asks for a limited token: a fine-grained token you create at ...
+           gh auth login --with-token
+           gh auth setup-git
+  ...
+The brain's (brain launch --apply)
+  waits    clones: to clone into /srv/code: lab; after the GitHub login
+  todo     schedules: create alerts-pass
+  waits    install:lab-timer: lab's checkout is not here yet (the hourly reading)
+
+Checked
+  done     rules: a session starts with the rules (7217 characters)
+  done     doctor: brain doctor: no error
+
+left     2 of yours, 3 of the brain's, 0 check(s); nothing was changed
+next     your gestures above, then brain launch --apply in your own terminal
+```
+
+### The recipe: `hosts.<machine>` in `config.json`
+
+The machine's name is the one `brain doctor` prints (`$BRAIN_MACHINE`, else the host name). Every key is optional; a
+machine with no entry gets the smallest recipe (the registry's own project, Claude Code, every schedule).
+
+```json
+"hosts": {
+  "box1": {
+    "repos_root": "~/code",
+    "projects": ["lab"],
+    "harnesses": ["claude-code"],
+    "schedules": true,
+    "github": "token",
+    "profile": {"base": "default"},
+    "item": "wi-box1-launch",
+    "install": [
+      {"name": "lab-timer", "project": "lab", "about": "the hourly reading",
+       "argv": ["python3", "tools/timer.py"], "apply": ["--apply"], "expect": "^nothing to do$"}
+    ]
+  }
+}
+```
+
+| Key | What it says | Read by |
+|---|---|---|
+| `repos_root` | the folder that keeps the registry's checkouts ([partial-machine.md](partial-machine.md)) | `brain projects clone`, `brain launch` |
+| `projects` | the registry's projects this machine holds, beside the registry's own (always held) | the same: `brain projects clone` then plans these alone (`--project P` still names any); undeclared, it plans the whole registry, and `brain launch` the registry's own |
+| `harnesses` | the agent harnesses that work here, each with a seat; default `claude-code`, the one whose plugin and rules are checked | `brain launch` |
+| `schedules` | whether the registry's `schedules:` run here; default `true`. `false`: none, and the next install removes those it installed | `brain schedule`, `brain launch` |
+| `github` | `login` (your own PC) or `token` (a fine-grained token limited to the machine's repos, with an expiry: a server, a container). The kind, never a credential. Undeclared: any working login passes, its kind said | `brain launch` |
+| `profile` | `{base, components}`, the profile this machine runs in place of `tier`; its own `profile.json` (`brain profile set`) still wins until `brain launch --apply` writes the recipe's | `brain profile`, the installer, `brain launch` |
+| `item` | the work item of this machine's launch: `brain launch` prints the `brain item set` line that records on it what is left | `brain launch` |
+| `install` | the projects' own install commands this machine needs (below) | `brain launch` |
+
+The entry is closed: `brain check` and `brain config --check` refuse a key or a value the schema does not know, a
+project the registry does not load, and an install command of a project the machine does not hold. **An engine older
+than a key refuses it in CI** (a note elsewhere): write one only once every machine, and your brain's CI, run an
+engine that knows it.
+
+### A project's own install command
+
+A project may need something of its own on the machine, a timer say. The brain does not know what: the recipe names
+the project's command and how to tell it is done.
+
+- `argv` is its **plan**: the program and its arguments, run in the project's root, never through a shell. It must
+  change nothing. It is printed, so it holds no secret.
+- `expect` is a regular expression, read line by line (`^` and `$` are a line's), that the plan's output matches once
+  nothing is left, with exit code 0.
+- `apply` is what is added to `argv` to do it, by default `--apply`.
+
+`brain launch` runs the plan and says `done` or `todo`; `--apply` runs `argv` with `apply`, then the plan again: a
+command that ends well and is still to do is a failure. It comes after the clones, and on Linux it waits for the
+lingering session (a user timer stops with your last session until then). From an agent's session it is not run at
+all, not even its plan (`unknown`): the owner guard cannot see what a declared command does.
+
+### The steps
+
+| Step | Whose | Done when |
+|---|---|---|
+| `recipe` | yours, a pull request | `config.json` names the machine; a doubt on its identity (`brain doctor`) stops the apply |
+| `tools` | yours | stage 0, run again from the engine's clone when there is one, misses nothing |
+| `linger` | yours, `sudo` | `loginctl` says lingering is on (or systemd's own file, without a login session); a crontab needs none; nothing to do when nothing is scheduled here, on Windows and on macOS |
+| `github` | yours, a secret | GitHub answers the login `gh` holds, it is the kind the recipe asks for, and git uses it |
+| `engine` | yours | the engine is not behind the brain's pin |
+| `hooks` | yours, the installer's `-Apply` | Claude Code holds the core plugin with its hooks |
+| `git` | yours | `user.name` and `user.email` are set |
+| `seat:<harness>` | yours, an account | `brain seat` declares one for the harness |
+| `topic` | yours, a key | a login shell, which is what a timer starts, finds the notification channel's variables set |
+| `profile`, `clones`, `schedules`, `install:<name>` | the brain's, `--apply` | the machine is as the recipe says |
+| `rules` | checked | the installed plugin's own SessionStart hook, run as Claude Code runs it, gives the brain's rules |
+| `doctor` | checked | `brain doctor` has no error |
+
+A step is `done`, `skipped` (nothing of the kind here), `todo`, `waits` (after another one still to do), `unknown` (a
+tool slow, down or answering something else: never taken for done) or `failed`.
+
+- **Nothing is remembered.** Each run reads the machine, so a run cut between two steps is resumed by the next one,
+  and on a settled machine a second run changes nothing.
+- **The GitHub token.** You type it into `gh auth login --with-token`, and `gh` keeps it: `brain launch` never reads,
+  stores, prints or passes it. It asks GitHub through `gh` (`gh api -i rate_limit`) and reads two headers of the answer:
+  an account's login has scopes, a fine-grained token none; a token with an expiry says its date, and the plan says so
+  14 days before. Make it for the repos the step names, with Contents and Pull requests read and write.
+- **The quota** line shows the state of the account's windows as this machine last read it: a machine is not launched to
+  relieve an account at its own limit.
+- **What is left** after an apply is kept in `<BRAIN_HOME>/launch/report.json`, and `brain queue`, on that machine, lists
+  your gestures (`launch-<step>`) until an apply finds them done. With `item` in the recipe, the plan also prints the
+  `brain item set` line that records them where every machine reads them, for a pull request of your brain.
+- **Exit codes**: 0 done or nothing to do (gestures may be left: the report's `partial`), 1 when a step failed, 2 when
+  refused, nothing changed: a recipe that does not read, no personal brain, or `--apply` from an agent's session or on a
+  machine whose identity is in doubt.
+
+The report is a `lifecycle.report/v1` document ([lifecycle.md](lifecycle.md)): the brick `machine`, its verb `install`,
+`from` and `to` the engine, `desired` the pin. Each step carries three keys more, `state`, `who` (`owner`, `brain`,
+`check`) and `commands`, and the document one, `item`: a reader of the format ignores them.
+
+`brain launch` runs no `sudo`, opens no connection to another machine and starts no service that the recipe, or the
+registry's `schedules:`, does not name. What it does not settle yet: a local telemetry collector on a machine without
+a container runtime, the machine's roles and which machine owns a job.
+
 ## Moving a pin
 
 A new PowerShell or `gh` is a PR that changes the version and the sha256 of each archive the script names, read from
@@ -120,6 +266,8 @@ the musl archive).
 
 - Linux first. On macOS it checks, and names Homebrew's line; there is no home archive there, and it says that
   `brain schedule` has no macOS scheduler yet.
-- The output is for a person. If a program reads it one day, it gets a versioned document (`launch.report/v1`,
-  additive only), not this text.
-- It does not know the machine's recipe (its role, its repos, its harnesses): that is stage 2's, with the clone plan.
+- The preflight's output is for a person. If a program reads it one day, it gets a versioned document
+  (`lifecycle.report/v1`, as stage 2's), not this text.
+- The preflight does not know the machine's recipe (its repos, its harnesses): stage 2 does.
+- Stage 2 was tested with the expiry header GitHub documents for a fine-grained token, not yet with a real one. On
+  Windows and macOS there is no lingering session: the tasks run while you are logged on.

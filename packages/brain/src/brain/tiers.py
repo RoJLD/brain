@@ -85,7 +85,7 @@ class Entry:
 class Choice:
     base: str
     components: dict = field(default_factory=dict)
-    source: str = "built-in"   # machine ($BRAIN_HOME/profile.json), config (config.json tier), built-in
+    source: str = "built-in"   # machine ($BRAIN_HOME/profile.json), recipe (config.json hosts), config (tier), built-in
     machine: str = ""
     applied: str = ""
     computed_from: dict = field(default_factory=dict)
@@ -326,8 +326,21 @@ def machine_file() -> Path:
     return paths.brain_home() / MACHINE_FILE
 
 
+def _declared_tier(root: Path | None) -> tuple[dict | None, str]:
+    """(config.json's profile for this machine, where it comes from): its recipe's, ``hosts.<machine>.profile``
+    (brain.launch), else ``tier``, every machine's."""
+    from . import machine
+    data = config.load(root).data
+    host = machine.hosts(data).get(probe.machine())
+    own = host.get("profile") if isinstance(host, dict) else None
+    if isinstance(own, dict):
+        return own, "recipe"
+    tier = data.get("tier")
+    return (tier if isinstance(tier, dict) else None), "config"
+
+
 def _config_components(root: Path | None) -> dict:
-    tier = config.load(root).data.get("tier")
+    tier, _ = _declared_tier(root)
     comps = tier.get("components") if isinstance(tier, dict) else None
     return {str(k): bool(v) for k, v in comps.items()} if isinstance(comps, dict) else {}
 
@@ -353,8 +366,8 @@ def _groups(root: Path | None) -> dict[str, list[str]]:
 
 
 def choice(root: Path | None) -> Choice:
-    """This machine's choice: $BRAIN_HOME/profile.json (written for this machine), else config.json's tier, else the
-    built-in base."""
+    """This machine's choice: $BRAIN_HOME/profile.json (written for this machine), else its recipe's profile
+    (config.json hosts.<machine>.profile), else config.json's tier, else the built-in base."""
     name = probe.machine()
     warnings = []
     f = machine_file()
@@ -378,10 +391,10 @@ def choice(root: Path | None) -> Choice:
                 return Choice(data["base"], {**expand(inherited, groups), **expand(own, groups)}, "machine", name,
                               str(data.get("applied") or ""), data.get("computed_from") or {}, warnings, own,
                               inherited, groups)
-    tier = config.load(root).data.get("tier")
-    if isinstance(tier, dict) and tier.get("base", BUILT_IN) in ("lite", "default"):
+    tier, source = _declared_tier(root)
+    if tier is not None and tier.get("base", BUILT_IN) in ("lite", "default"):
         comps, groups = _config_components(root), _groups(root)
-        return Choice(tier.get("base", BUILT_IN), expand(comps, groups), "config", name, warnings=warnings,
+        return Choice(tier.get("base", BUILT_IN), expand(comps, groups), source, name, warnings=warnings,
                       own={}, inherited=comps, groups=groups)
     return Choice(BUILT_IN, {}, "built-in", name, warnings=warnings, own={})
 
@@ -501,7 +514,8 @@ def write(ch: Choice) -> tuple[Path, bool]:
 
 def label(ch: Choice) -> str:
     """'default (Défaut, built-in)' and its overrides: '+gitnexus -tui'."""
-    src = {"machine": f"{MACHINE_FILE}", "config": f"{config.FILE} tier", "built-in": "built-in"}[ch.source]
+    src = {"machine": f"{MACHINE_FILE}", "config": f"{config.FILE} tier", "recipe": f"{config.FILE} hosts",
+           "built-in": "built-in"}[ch.source]
     over = " ".join(("+" if v else "-") + k for k, v in sorted(ch.components.items()))
     return f"{ch.base} ({NAMES[ch.base]}, {src})" + (f" {over}" if over else "")
 
