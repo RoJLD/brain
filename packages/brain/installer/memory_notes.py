@@ -1,0 +1,111 @@
+"""install.ps1's memory step: the personal brain's notes into this machine's project folders, and back (-ExportMemory).
+
+    python -I memory_notes.py import --personal DIR [--apply]
+    python -I memory_notes.py export --personal DIR
+
+Both follow the memory sync's own rules (brain.memory, brain.memorykeys, of the engine this installer ships with),
+never a copy of them:
+
+- ``import`` copies a note of ``memory/<key>`` this machine lacks into the project folder of that key when the folder
+  exists here (``BRAIN_MEMORY_MAP`` read); another machine's key creates nothing and is said. A local note is never
+  overwritten. A plan without ``--apply``.
+- ``export`` writes this machine's notes into the personal brain's checkout, for a PR by hand: only those of a key the
+  sync recognizes, each after the secret scan (a note with a hit stays here, its line and pattern named, never its
+  text). A note of the brain is replaced only when this machine's last sync says that it alone changed it; otherwise
+  this machine's version goes beside it as ``<name>.conflict-<machine>.md``, and a newer one in the brain is kept.
+
+Exit: 0, 1 when a note was held by the secret scan.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))   # this installer's own engine
+
+from brain import memory, memorykeys, secretscan  # noqa: E402
+
+
+def say(what: str, text: str) -> None:
+    print(f"{what:<8} {text}")
+
+
+def shared_notes(folder: Path) -> list[Path]:
+    """A key's notes in the personal brain, the conflict copies left out (the PR's reviewer merges them)."""
+    return [f for f in sorted(folder.glob("*.md")) if f.is_file() and not memorykeys.CONFLICT_RX.search(f.name)]
+
+
+def import_notes(brain: Path, apply: bool) -> int:
+    root = brain / "memory"
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+        notes = shared_notes(folder)
+        here = memorykeys.local_dir(folder.name)
+        if here is None:
+            if notes:
+                say("skip", f"memory {folder.name}: {len(notes)} note(s), no such project folder on this machine (the "
+                            "memory sync brings them once it exists; BRAIN_MEMORY_MAP names a project's key here)")
+            continue
+        for note in notes:
+            to = here / note.name
+            if to.exists():
+                continue
+            say("memory", str(to))
+            if apply:
+                here.mkdir(parents=True, exist_ok=True)
+                to.write_bytes(note.read_bytes())
+    return 0
+
+
+def export_notes(brain: Path) -> int:
+    root = brain / "memory"
+    os.environ["BRAIN_PERSONAL"] = str(brain)   # the registry read for the recognized keys: this brain's
+    notes = memorykeys.local_notes()
+    shared = {p.name for p in root.iterdir() if p.is_dir()} if root.is_dir() else set()
+    known = memorykeys.recognized_keys({k.split("/", 1)[0] for k in notes}, shared)
+    entries = memory.load_state().get("notes") or {}
+    stray: dict[str, int] = {}
+    held = 0
+    for k, file in sorted(notes.items()):
+        key, name = k.split("/", 1)
+        if key not in known:
+            stray[key] = stray.get(key, 0) + 1
+            continue
+        data, to = memory.normalize(file.read_bytes()), root / key / name
+        main = memory.blob_id(memory.normalize(to.read_bytes())) if to.is_file() else None
+        action, _ = memory.decide(memory.blob_id(data), main, entries.get(k) or {}, set())
+        if action not in ("export", "conflict"):
+            if action != "same":
+                say("keep", f"{to}: the brain's is the later one")
+            continue
+        hits = secretscan.scan_lines(data.decode("utf-8", "replace"))
+        if hits:
+            held += 1
+            say("held", f"{', '.join(f'{k}:{line} {pattern}' for line, pattern in hits)}: a secret pattern, the note "
+                        "stays on this machine")
+            continue
+        if action == "conflict":
+            to = to.with_name(f"{to.stem}.conflict-{memory.machine()}.md")
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.write_bytes(data)
+        say("exported" if action == "export" else "conflict",
+            f"{file} -> {to}" + ("" if action == "export" else " (merge it into the brain's note, then delete it)"))
+    for key, n in sorted(stray.items()):
+        say("skip", f"memory {key}: {n} note(s) of a folder no project of the brain claims, kept on this machine "
+                    "(register the project, or map the key in BRAIN_MEMORY_MAP)")
+    return 1 if held else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="memory_notes.py", description=__doc__.split("\n", 1)[0])
+    ap.add_argument("way", choices=("import", "export"))
+    ap.add_argument("--personal", required=True, type=Path, help="the personal brain's folder")
+    ap.add_argument("--apply", action="store_true", help="import: write the notes (a plan without it)")
+    args = ap.parse_args(argv)
+    return import_notes(args.personal, args.apply) if args.way == "import" else export_notes(args.personal)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
