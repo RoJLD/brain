@@ -53,7 +53,7 @@ Run it again after each step: what is done turns `ok` and `[done]`.
 |---|---|---|
 | `bash` | yes: the Claude Code hooks run under it | the root line |
 | `git` | yes | the root line |
-| `python3` 3.10 or later, with `venv` and `ensurepip` | yes: the command's venv | the root line (`python3-venv` on Debian and Ubuntu); an older Python is said, not patched |
+| `python3` 3.10 or later, with `venv` and `ensurepip` | yes: the command's venv | the root line (`python3-venv` on Debian and Ubuntu); an older Python is said, not patched; uv's Python (`uv python install 3.12`) is enough |
 | `pwsh` | yes: the installer's language | PowerShell in your home, no sudo (x86_64, arm64; musl on Alpine) |
 | ICU (`libicuuc`) | yes, for `pwsh`: it does not start without it | the root line (`libicu-dev` on Debian and Ubuntu, `libicu` on Fedora and openSUSE, `icu-libs` on Alpine, `icu` on Arch) |
 | `gh` | no: the GitHub login and the PRs | `gh` in your home, no sudo |
@@ -66,8 +66,9 @@ The package names follow the package manager it finds: `apt-get`, `dnf` or `yum`
 none of them it lists the packages in a sentence, not a command. As root the line runs as is; otherwise through
 `sudo`, else `su -c`.
 
-It starts none of the tools it looks at but `git` (`--version`, `config --global`) and `python3` (isolated, `-I`, from
-`/`: no module of the current folder runs). `pwsh` and `gh` are never started, because both write into the home at
+It starts none of the tools it looks at but `git` (`--version`, `config --global`), `python3` (isolated, `-I`, from
+`/`: no module of the current folder runs) and, when no such `python3` is there, `uv python find` (no download, no
+cache) and the Python it names. `pwsh` and `gh` are never started, because both write into the home at
 their first run (PowerShell its caches and a report of its start to its vendor, `gh` a device id): their versions
 are read from the folders they are installed in, the GitHub login from `gh`'s `hosts.yml` (or a token in the
 environment). A relative `--personal` or `--engine-dir` is made absolute, so that the printed lines mean the same
