@@ -21,7 +21,8 @@ by the command that exists already, and **the checks** (the rules a session star
 **What it never does.** It runs on the machine it settles and reaches no other one. It runs no ``sudo``. The GitHub
 token is typed by the owner into ``gh auth login --with-token``: this module never reads, stores, prints or passes
 one. It reads the login's state from the headers GitHub answers ``gh api rate_limit`` with (its scopes: an account's
-login has some, a fine-grained token none; its expiry), and prints no other word of that answer. A notification topic
+login has some, a fine-grained token none; its expiry), and prints no other word of that answer. A credential written
+in the registry's ``origin`` URL is another matter: the clones keep that URL (brain.projectclone; docs/launch.md). A notification topic
 is said set or not, never shown.
 
 **A project's install command** (``install``) belongs to the project: the brain knows its name, its project, the
@@ -212,15 +213,20 @@ def _clone_of_engine(c: Ctx) -> Path | None:
         own if (own / "packages" / "brain" / "installer" / "install.ps1").is_file() else None)
 
 
+def _stage0(c: Ctx) -> list[str]:
+    """The command that runs stage 0 (installer/preflight.sh) from the engine's clone; [] without one."""
+    clone = None if c.windows else _clone_of_engine(c)
+    script = clone / "packages" / "brain" / "installer" / "preflight.sh" if clone else None
+    return ["sh", str(script), "--personal", str(c.root)] if script is not None and script.is_file() else []
+
+
 def _tools(c: Ctx) -> Step:
     """Stage 0 again (installer/preflight.sh, which only prints): what the machine still lacks."""
     if c.windows:
         return Step("tools", OWNER, SKIPPED, "stage 0 is for Linux and macOS")
-    clone = _clone_of_engine(c)
-    script = clone / "packages" / "brain" / "installer" / "preflight.sh" if clone else None
-    if script is None or not script.is_file():
+    argv = _stage0(c)
+    if not argv:
         return Step("tools", OWNER, SKIPPED, "stage 0 not read again: no clone of the engine on this machine")
-    argv = ["sh", str(script), "--personal", str(c.root)]
     rc, out, _, why = c.ask(argv, timeout=PLAN_S)
     if rc == 0:
         return Step("tools", OWNER, DONE, "stage 0: nothing required is missing", rc=0)
@@ -254,15 +260,15 @@ def _linger(c: Ctx) -> Step:
         return Step("linger", OWNER, TODO, "neither systemd nor a crontab here: install cron with your package "
                     "manager (stage 0 prints the line)")
     user = _user(c)
+    # entered by su - or sudo -iu, the user's manager does not answer: brain schedule would take the crontab instead
+    up, _, _, _ = c.ask(["systemctl", "--user", "show-environment"])
+    c.manager = up == 0
     rc, out, _, why = c.ask(["loginctl", "show-user", user, "-p", "Linger", "--value"])
     said = out.strip().lower()
     if rc is None:
         return Step("linger", OWNER, UNKNOWN, why)
     if said not in ("yes", "no"):   # no logind session for this user (su -, ssh without one): systemd's own file
         said = "yes" if (LINGER / user).exists() else "no"
-    # entered by su - or sudo -iu, the user's manager does not answer: brain schedule would take the crontab instead
-    up, _, _, _ = c.ask(["systemctl", "--user", "show-environment"])
-    c.manager = up == 0
     if said == "yes" and not c.manager:
         return Step("linger", OWNER, TODO, f"lingering on for {user}, but systemd's user manager does not answer in this "
                     f"shell: log in as {user} (ssh, not su nor sudo), then run brain launch again", rc=up)
@@ -318,6 +324,9 @@ def _github(c: Ctx) -> Step:
             "your GitHub login, typed by you")
 
     state, line, rc = _login(c, want, token)
+    if c.which("gh") is None:   # its install first: stage 0 prints it, an optional tool missing being no error there
+        stage0 = _stage0(c)
+        how = [*([c.typed(stage0)] if stage0 else []), *how]
     if state == TODO:
         return Step("github", OWNER, TODO, f"{line}: {make}", how)
     if state == UNKNOWN:
@@ -337,7 +346,8 @@ def _login(c: Ctx, want: str, token: bool) -> tuple[str, str, int | None]:
     only its status and two headers are read, never a credential."""
     gh = c.which("gh")
     if gh is None:
-        return TODO, "gh is not installed (stage 0 prints its install, no sudo), then", None
+        return TODO, ("gh is not installed (" + ("cli.github.com" if c.windows else "stage 0 prints its install, no sudo: "
+                                                 "docs/launch.md") + "); install it first, then"), None
     with tempfile.TemporaryDirectory(prefix="brain-launch-", ignore_cleanup_errors=True) as state:
         # gh writes a device id in its state folder at its first run: a plan leaves nothing in the home
         rc, out, err, why = c.ask([gh, "api", "-i", "rate_limit"], env={
@@ -609,14 +619,22 @@ def _schedules(c: Ctx) -> Step:
         declared = schedule.declared(registry)
     except schedule.ScheduleError as exc:
         return Step("schedules", BRAIN, FAILED, str(exc), cmd)
-    if not c.manager and any(s.here(c.me) for s in declared):
-        return Step("schedules", BRAIN, WAITS, "systemd's user manager does not answer in this shell (the linger step)", cmd)
+    live = [s.name for s in declared if s.here(c.me)]
+    linger = c.states.get("linger")
+    if live and (not c.manager or linger is not None and linger.state == UNKNOWN):
+        return Step("schedules", BRAIN, WAITS, "the lingering session or systemd's user manager could not be read in this "
+                    "shell (the linger step)", cmd)
     sys_ = schedule.system()
-    steps = schedule.plan(declared, c.me, sys_, unread=schedule.absent(registry))
+    there, gone = schedule.stranded(sys_)
+    if there or gone:
+        return _from_crontab(c, registry, there, gone)
+    steps = schedule.plan(declared, c.me, sys_, unread=schedule.absent(registry, c.me))
     known = schedule.installed()   # a task there and not recorded (a run cut before its record): recorded by the apply
     todo = [s for s in steps if s.action in ("create", "update", "remove") or s.action == "same" and s.name not in known]
-    notes =[s.line for s in steps if s.action == "note" and s.name]   # a note with no name is the lingering's
-    live = [s.name for s in declared if s.here(c.me)]
+    notes = [s.line for s in steps if s.action == "note" and s.name]   # a note with no name is the lingering's
+    left = [n for n in sorted(known) if n not in live] if sys_ is None else []
+    if left:   # nothing can remove them from here
+        notes.append(f"no scheduler answers in this shell: {', '.join(left)} still installed, and not to run here")
     if todo:
         def apply() -> tuple[int, str]:
             rc, text = _quiet(lambda: schedule.install(registry, True, here=c.me))
@@ -627,6 +645,24 @@ def _schedules(c: Ctx) -> Step:
         return Step("schedules", BRAIN, UNKNOWN, "; ".join(notes), cmd)
     off = "" if c.recipe.schedules else " (the recipe: schedules off)"
     return Step("schedules", BRAIN, DONE, (", ".join(live) or "none declared for this machine") + off)
+
+
+def _from_crontab(c: Ctx, registry: Mapping[str, projects.Project], there: list[str], gone: list[str]) -> Step:
+    """Tasks a run in a shell without systemd's user manager put in the crontab, while the manager answers now: their
+    lines are the owner's to take out (the crontab is theirs), then the apply forgets them and installs the timers.
+    Never both at once, so that no task runs twice."""
+    from . import schedule
+    if there:
+        lines = " ".join(f"-e '{schedule.CRON_TAG}{n}$'" for n in there)   # a name holds [a-z0-9-] alone
+        return Step("schedules", OWNER, TODO, f"{', '.join(there)} in your crontab, put there from a shell without "
+                    "systemd's user manager, which answers now: take these lines out, then brain launch --apply installs "
+                    "what should run here", [f"crontab -l | grep -v {lines} | crontab -"])
+
+    def apply() -> tuple[int, str]:
+        schedule.forget(gone)
+        return _quiet(lambda: schedule.install(registry, True, here=c.me))
+
+    return Step("schedules", BRAIN, TODO, "; ".join(f"move {n}" for n in gone), ["brain schedule install"], run=apply)
 
 
 def _quiet(fn: Callable[[], int]) -> tuple[int, str]:
@@ -666,6 +702,9 @@ def _one_install(c: Ctx, i: Install, registry: Mapping[str, projects.Project]) -
                     "plan the first two lines print", shown)
     # what the project's command prints is never shown nor kept: it may name a secret (an URL, a key)
     rc, out, _, why = c.ask(_program(c, i.argv, root), timeout=PLAN_S, cwd=root)
+    if rc and c.left("linger"):   # a plan may refuse for want of the lingering session: the step before it says so
+        return Step(name, BRAIN, WAITS, f"{i.project}'s command{about} comes after the lingering session (its plan: exit "
+                    f"{rc})", shown, rc)
     if rc is None or rc != 0:
         return Step(name, BRAIN, FAILED, f"its plan did not run{about}: {why or f'exit {rc}'}; the lines below say why",
                     shown, rc)

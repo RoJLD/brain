@@ -8,7 +8,9 @@ section: Added
   with, `brain doctor`). `--apply` is yours, in your own terminal (refused in an agent's session, a floor gesture of the
   automation catalogue): it does the brain's steps, then reads everything again. A cut run is resumed by the next one, a
   second run changes nothing. `--json` is a `lifecycle.report/v1` document; `brain queue`, on that machine, lists the
-  gestures the last apply left. The GitHub token is typed into `gh`: the command never reads, stores, prints or passes it.
+  gestures the last apply left. The GitHub token is typed into `gh`, and the command does not read, store or print
+  it; a credential written in the registry's `origin` URL is still copied into each clone's, as `brain projects clone`
+  does (docs/launch.md says how to take it out first).
 - The recipe, in `config.json` `hosts.<machine>` beside `repos_root`: `profile`, `projects`, `harnesses`, `schedules`,
   `github`, `item` and `install` (a project's own command, its plan and what it prints once done), each optional, checked
   by `brain config --check`. `projects` narrows `brain projects clone` to what the machine holds; `schedules: false` takes

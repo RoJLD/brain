@@ -17,6 +17,7 @@ from . import config, machine, projects
 CLAUDE = "claude-code"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+KEYS = {"profile", "projects", "harnesses", "schedules", "github", "item", "install"}   # the recipe's, in the entry
 
 
 class RecipeError(ValueError):
@@ -82,6 +83,15 @@ def _install(value, where: str) -> Install:
     return Install(name, project, argv, expect, more, " ".join(str(value.get("about") or "").split()))
 
 
+def profile_error(prof) -> str:
+    """Why ``prof`` is no recipe's profile ('' when it is one): brain.tiers asks the same."""
+    comps = prof.get("components", {}) if isinstance(prof, dict) else None
+    if not isinstance(comps, dict) or prof.get("base", "default") not in ("lite", "default") \
+            or not all(isinstance(v, bool) for v in comps.values()):
+        return "base (lite or default) and components (true or false by name)"
+    return ""
+
+
 def recipe(data: dict | None, me: str) -> Recipe:
     """The recipe of the machine ``me`` in config.json's ``data``, each key it does not give at its default;
     :class:`RecipeError` for a value of another kind. A key this engine does not know is a newer brain's: ignored."""
@@ -95,9 +105,9 @@ def recipe(data: dict | None, me: str) -> Recipe:
     out: dict = {"declared": True}
     if "profile" in entry:
         prof = entry["profile"]
-        comps = prof.get("components", {}) if isinstance(prof, dict) else None
-        if not isinstance(comps, dict) or prof.get("base", "default") not in ("lite", "default"):
-            raise RecipeError(f"{where}.profile: base (lite or default) and components (true or false by name)")
+        why = profile_error(prof)
+        if why:
+            raise RecipeError(f"{where}.profile: {why}")
         out["profile"] = prof
     for key in ("projects", "harnesses"):
         if key in entry:
@@ -133,7 +143,10 @@ def check(cfg: config.Config) -> list[str]:
     not hold."""
     errors: list[str] = []
     known = own = None
-    for me in machine.hosts(cfg.data):
+    for me, entry in machine.hosts(cfg.data).items():
+        if me != machine.normalize(me) and isinstance(entry, dict) and KEYS & set(entry):
+            errors.append(f"config.json hosts.{me}: holds a recipe, and no machine has that name: write it "
+                          f"{machine.normalize(me)!r}, as brain doctor prints it")
         try:
             r = recipe(cfg.data, me)
         except RecipeError as exc:

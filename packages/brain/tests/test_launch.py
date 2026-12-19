@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from conftest import GIT_ENV, run_git
+from conftest import BRAIN, GIT_ENV, run_git
 from test_capture import _bash
 from test_projectclone import _config, _remote
 
@@ -535,14 +535,10 @@ def test_a_step_that_only_waited_is_never_said_failed(box):
     declare(box, RECIPE)
     gestures_done(box)
     box["tools"].slow = {"loginctl"}
-    real = schedule.install
-
-    def install(*a, **k):
-        box["tools"].slow = set()
-        return real(*a, **k)
-    box["monkeypatch"].setattr(schedule, "install", install)
+    read = launch.read   # loginctl answers at the reading after the apply
+    box["monkeypatch"].setattr(launch, "read", lambda c: (box["tools"].slow.clear(), read(c))[1])
     _, s = run_apply(box)
-    assert s["install:capture-timer"].state == "todo" and not box["tools"].installed
+    assert s["schedules"].state == s["install:capture-timer"].state == "todo" and not box["tools"].installed
 
 
 def test_a_step_that_breaks_takes_nothing_with_it(box):
@@ -859,3 +855,148 @@ def test_a_login_shell_is_asked_for_names_never_for_values(box):
     c.run = run
     assert launch._set_names(c, ["BRAIN_NTFY_TOPIC", "OTHER_TOPIC", "NOT_SET", "NOT_EXPORTED", "bad;name"]) == ({"BRAIN_NTFY_TOPIC"}, "")
     assert seen == ["set:BRAIN_NTFY_TOPIC\n"]
+
+
+# --- round 2 of the review: states with no way out, and one reading of the recipe ---
+
+CRONTAB = "0 1 * * * /usr/bin/mine\n*/15 * * * * /bin/bash -lc 'x' # brain schedule alerts-pass\n"
+
+
+class UserTimers(Scheduler):
+    label = schedule.Systemd.label
+
+
+def in_the_crontab(box, text: str | None) -> None:
+    """alerts-pass recorded by a run in a shell without the user's manager, which answers now; the crontab holds
+    ``text`` (None: it does not read)."""
+    sched = box["sched"] = UserTimers()
+    box["monkeypatch"].setattr(schedule, "system", lambda *a, **k: sched)
+    code = (1, "", "denied") if text is None else (0, text, "")
+    box["monkeypatch"].setattr(schedule.Cron, "_lines", lambda self: None if code[0] else text.splitlines())
+    schedule._record({"alerts-pass": {"system": schedule.Cron.label, "where": "crontab"}})
+
+
+def test_schedules_wait_when_the_lingering_does_not_read(box):
+    declare(box, RECIPE)
+    gestures_done(box)
+    box["tools"].slow, box["tools"].manager = {"loginctl"}, 1
+    _, s = run_apply(box)
+    assert s["linger"].state == "unknown" and s["schedules"].state == "waits" and box["sched"].tasks == {}
+
+
+def test_a_task_left_in_the_crontab_has_a_way_out(box):
+    declare(box, RECIPE)
+    gestures_done(box)
+    in_the_crontab(box, CRONTAB)
+    _, s = run_apply(box)
+    assert (s["schedules"].who, s["schedules"].state) == ("owner", "todo")
+    assert s["schedules"].commands == ["crontab -l | grep -v -e '# brain schedule alerts-pass$' | crontab -"]
+    assert box["sched"].tasks == {}   # never twice
+    in_the_crontab(box, "0 1 * * * /usr/bin/mine\n")   # the owner's command done
+    assert launch._schedules(ctx(box)).line == "move alerts-pass"
+    _, s = run_apply(box)
+    assert s["schedules"].state == "done" and list(box["sched"].tasks) == ["alerts-pass"]
+    assert schedule.installed()["alerts-pass"]["system"] == schedule.Systemd.label
+
+
+def test_a_crontab_that_does_not_read_is_never_taken_for_empty(box):
+    declare(box, RECIPE)
+    gestures_done(box)
+    in_the_crontab(box, None)
+    _, s = run_apply(box)
+    assert s["schedules"].state == "unknown" and box["sched"].tasks == {}
+
+
+@pytest.mark.skipif(_bash() is None, reason="no bash")
+def test_the_crontab_line_keeps_every_other_task(box, tmp_path):
+    declare(box, RECIPE)
+    in_the_crontab(box, CRONTAB)
+    c = ctx(box)
+    launch._linger(c)
+    (command,) = launch._schedules(c).commands
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.write_text(CRONTAB, encoding="utf-8", newline="\n")
+    fake = f'crontab() {{ if [ "$1" = -l ]; then cat "{old.as_posix()}"; else cat > "{new.as_posix()}"; fi; }}; '
+    subprocess.run([_bash(), "-c", fake + command], check=True, timeout=30)
+    assert new.read_text(encoding="utf-8") == "0 1 * * * /usr/bin/mine\n"
+
+
+def test_a_task_kept_for_an_absent_project_is_shown(box):
+    f = box["repos"] / "reg" / "projects.yaml"
+    f.write_text(REGISTRY.replace("  root: ../other\n", "  root: ../other\n  schedules: ops/s.yaml\n"), encoding="utf-8")
+    declare(box, RECIPE)
+    gestures_done(box)
+    run_apply(box)
+    f.write_text(f.read_text(encoding="utf-8").replace("alerts-pass:", "alerts-two:"), encoding="utf-8")
+    c, s = run_apply(box)
+    assert s["schedules"].state == "unknown" and "schedule alerts-pass kept" in s["schedules"].line
+    assert "settled" not in "\n".join(launch.render(c, list(s.values())))
+
+
+def test_schedules_off_is_not_done_while_no_scheduler_answers(box):
+    run_apply(box)
+    box["monkeypatch"].setattr(schedule, "system", lambda *a, **k: None)
+    s = launch._schedules(ctx(box, {**RECIPE, "schedules": False}))
+    assert s.state == "unknown" and "alerts-pass" in s.line
+
+
+def test_no_gh_gives_the_line_that_prints_its_install_first(box):
+    box["monkeypatch"].setattr(launch, "_clone_of_engine", lambda c: Path(launch.__file__).resolve().parents[4])
+    s = launch._github(ctx(box, LACKS="gh"))
+    assert s.state == "todo" and s.commands[0].startswith("sh ") and "preflight.sh" in s.commands[0]
+    assert s.commands[1:] == [launch.TYPE_TOKEN]
+    box["monkeypatch"].setattr(launch, "_clone_of_engine", lambda c: None)
+    s = launch._github(ctx(box, LACKS="gh"))
+    assert "docs/launch.md" in s.line and s.commands == [launch.TYPE_TOKEN]
+
+
+def test_a_plan_that_fails_before_the_lingering_waits_for_it(box):
+    (box["repos"] / "lab").mkdir()
+    box["tools"].plan_code = 1
+    s = by_name(launch.read(ctx(box)))["install:capture-timer"]
+    assert s.state == "waits" and "exit 1" in s.line
+
+
+def test_the_schedules_switch_is_read_with_the_rest_of_the_recipe(box, tmp_path):
+    """--root's config.json, which holds the recipe tried, not the pointer's."""
+    other = tmp_path / "wt"
+    shutil.copytree(BRAIN.parent, other)
+    data = json.loads((other / "config.json").read_text(encoding="utf-8"))
+    data["hosts"] = {"box1": {"schedules": False}}
+    (other / "config.json").write_text(json.dumps(data), encoding="utf-8")
+    (other / "projects.yaml").write_text(REGISTRY, encoding="utf-8")
+    box["monkeypatch"].delenv("BRAIN_CONFIG", raising=False)
+    box["monkeypatch"].delenv("BRAIN_PROJECTS", raising=False)
+    live = [s.name for s in schedule.declared(projects.load(other)) if s.here("box1")]
+    assert live == []
+
+
+def test_a_key_that_is_no_machine_name_is_one_for_no_reader(box):
+    declare(box, {})
+    _config(box["tmp"], box["monkeypatch"], {"Box1": {"schedules": False, "projects": ["lab"]}})
+    assert schedule.machines_off(config.load().data) == frozenset() or "box1" not in schedule.machines_off(config.load().data)
+    assert not launch.recipe(config.load().data, "box1").declared
+    assert any("hosts.Box1" in e and "box1" in e for e in config.check())
+    _config(box["tmp"], box["monkeypatch"], {"Box1": {"ecc": True}})   # no recipe in it: as before
+    assert not any("hosts.Box1" in e for e in config.check())
+
+
+@pytest.mark.parametrize("entry", [{"projects": "lab"}, {"schedules": "false"}, {"profile": {"components": {"tui": "false"}}},
+                                   {"profile": "lite"}])
+def test_a_value_of_the_wrong_type_is_an_error_for_every_reader(box, entry, capsys):
+    from brain import projectclone
+    declare(box, entry)
+    with pytest.raises(launch.RecipeError):
+        launch.recipe(config.load().data, "box1")
+    if "projects" in entry:
+        with pytest.raises(projectclone.RootError):
+            projectclone.plan(None)
+        assert cli.main(["projects", "clone"]) == 2
+    elif "schedules" in entry:
+        with pytest.raises(schedule.ScheduleError):
+            schedule.declared(projects.load(None))
+    else:
+        with pytest.raises(tiers.TierError):
+            tiers.choice(None)
+        assert cli.main(["profile", "render"]) == 2
+        assert "hosts.box1.profile" in capsys.readouterr().err

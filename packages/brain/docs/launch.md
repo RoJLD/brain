@@ -178,7 +178,9 @@ machine with no entry gets the smallest recipe (the registry's own project, Clau
 The entry is closed: `brain check` and `brain config --check` refuse a key or a value the schema does not know, a
 project the registry does not load, and an install command of a project the machine does not hold. **An engine older
 than a key refuses it in CI** (a note elsewhere): write one only once every machine, and your brain's CI, run an
-engine that knows it.
+engine that knows it. The name is matched exactly, by every command, and a recipe under a name no machine has (a
+capital, a dot) is an error. A value of the wrong type is an error for each command that reads it (exit 2), never a
+guess.
 
 ### A project's own install command
 
@@ -222,9 +224,16 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   and on a settled machine a second run changes nothing.
 - **The GitHub token.** You paste it into the line the step prints, in bash: `read -rs` shows nothing as you do, the pipe
   gives it to `gh auth login --with-token`, and `gh` keeps it (on Windows, `gh auth login` asks for it, masked).
-  `brain launch` never reads, stores, prints or passes it. It asks GitHub through `gh` (`gh api -i rate_limit`) and reads two headers of the answer:
-  an account's login has scopes, a fine-grained token none; a token with an expiry says its date, and the plan says so
+  `brain launch` does not read, store or print the token `gh` holds. It asks GitHub through `gh` (`gh api -i
+  rate_limit`) and reads two headers of the answer: an account's login has scopes, a fine-grained token none; a token with an expiry says its date, and the plan says so
   14 days before. Make it for the repos the step names, with Contents and Pull requests read and write.
+- **A credential in the registry's `origin` URL** (a user and a token before the host) is another matter: `brain projects clone`
+  builds each clone's URL from that one and keeps it, so it is on git's command line while a clone runs and in each new
+  checkout's `.git/config`. What is printed and reported leaves it out. Take it out of the `origin` first
+  (`git remote set-url origin https://github.com/OWNER/REPO.git`): git then uses the login `gh` holds.
+- **Tasks left in the crontab.** A run in a shell without your systemd manager (`su`, `sudo -iu`) may have put the
+  schedules in your crontab. Once the manager answers, the `schedules` step is yours: it prints the line that takes
+  them out and keeps every other one, then the apply installs the timers.
 - **The quota** line shows the state of the account's windows as this machine last read it: a machine is not launched to
   relieve an account at its own limit.
 - **What is left** after an apply is kept in `<BRAIN_HOME>/launch/report.json`, and `brain queue`, on that machine, lists

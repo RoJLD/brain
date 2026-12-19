@@ -332,13 +332,15 @@ def machine_file() -> Path:
 
 def _declared_tier(root: Path | None) -> tuple[dict | None, str]:
     """(config.json's profile for this machine, where it comes from): its recipe's, ``hosts.<machine>.profile``
-    (brain.launch), else ``tier``, every machine's."""
-    from . import machine
+    (brain.launch), else ``tier``, every machine's. TierError for a recipe's profile of another kind, never a guess."""
+    from . import launchrecipe, machine
     data = config.load(root).data
     host = machine.hosts(data).get(probe.machine())
-    own = host.get("profile") if isinstance(host, dict) else None
-    if isinstance(own, dict):
-        return own, "recipe"
+    if isinstance(host, dict) and "profile" in host:
+        why = launchrecipe.profile_error(host["profile"])
+        if why:
+            raise TierError(f"{config.FILE} hosts.{probe.machine()}.profile: {why}")
+        return host["profile"], "recipe"
     tier = data.get("tier")
     return (tier if isinstance(tier, dict) else None), "config"
 

@@ -262,17 +262,44 @@ def parse(p: projects.Project) -> list[Schedule]:
     """The project's schedules, each with the machines that run none (:func:`machines_off`); ScheduleError on a bad
     entry."""
     out = [_entry(p.name, str(name), conf) for name, conf in _entries(p).items()]
-    off = machines_off() if out else frozenset()
+    off = _off_of(p) if out else frozenset()
     for s in out:
         s.off = off
     return out
 
 
-def absent(registry: Mapping[str, projects.Project]) -> list[str]:
+def _off_of(p: projects.Project) -> frozenset:
+    """:func:`machines_off` of the config.json beside the registry ``p`` comes from: the one the rest of the recipe is
+    read in (``--root``'s, the installer's), not always the machine's pointer's."""
+    from . import config
+    return machines_off(config.load(getattr(p, "registry_dir", None)).data)
+
+
+def absent(registry: Mapping[str, projects.Project], here: str = "") -> list[str]:
     """The projects whose ``schedules:`` is a file of a checkout this machine does not hold: what they declare here is
-    not known, so a plan never takes one of their tasks for one no longer declared."""
-    return [p.name for p in registry.values() if isinstance(getattr(p, "schedules", None), str)
-            and not p.root.is_dir()]
+    not known, so a plan never takes one of their tasks for one no longer declared. [] on a machine ``here`` that runs
+    no schedule: whatever they declare, its tasks go."""
+    out = [p for p in registry.values() if isinstance(getattr(p, "schedules", None), str) and not p.root.is_dir()]
+    return [] if out and here in _off_of(out[0]) else [p.name for p in out]
+
+
+def stranded(system_: System | None) -> tuple[list[str], list[str]]:
+    """(the tasks recorded in the user's crontab and still there, those recorded there and gone) while ``system_``,
+    the scheduler that answers now, is systemd's user manager: a run in a shell without it (su) took the crontab.
+    ([], []) otherwise, and when the crontab does not read: never taken for empty."""
+    if system_ is None or system_.label != Systemd.label:
+        return [], []
+    mine = [n for n, r in sorted(installed().items()) if r.get("system") == Cron.label]
+    cron = Cron()
+    if not mine or cron._lines() is None:
+        return [], []
+    there = [n for n in mine if cron.current(n) is not None]
+    return there, [n for n in mine if n not in there]
+
+
+def forget(names: list[str]) -> None:
+    """The record without ``names``: tasks seen gone from the scheduler it names (:func:`stranded`)."""
+    _record({n: r for n, r in installed().items() if n not in names})
 
 
 def declared(registry: Mapping[str, projects.Project]) -> list[Schedule]:
@@ -290,11 +317,15 @@ def declared(registry: Mapping[str, projects.Project]) -> list[Schedule]:
 
 def machines_off(cfg_data: dict | None = None) -> frozenset:
     """The machines whose recipe runs no schedule: config.json ``hosts.<machine>.schedules: false`` (brain.launch).
-    The next apply on one removes what it installed there."""
+    The next apply on one removes what it installed there. The key is the machine's name as every reader of the recipe
+    matches it, exactly; on this machine, a value that is neither true nor false is a ScheduleError, never a guess."""
     from . import config
-    from .machine import hosts, normalize
+    from .machine import hosts, name
     data = cfg_data if cfg_data is not None else config.load().data
-    return frozenset(normalize(n) for n, h in hosts(data).items() if isinstance(h, dict) and h.get("schedules") is False)
+    held = {n: h["schedules"] for n, h in hosts(data).items() if isinstance(h, dict) and "schedules" in h}
+    if held and not isinstance(held.get(name(), True), bool):
+        raise ScheduleError(f"config.json hosts.{name()}.schedules: true or false")
+    return frozenset(n for n, on in held.items() if on is False)
 
 
 def check(registry: Mapping[str, projects.Project]) -> list[str]:
@@ -683,7 +714,7 @@ def plan(schedules: list[Schedule], here: str, sys_: System | None, python: Path
     (:func:`absent`): a recorded task no project read declares may be theirs, and is kept."""
     record = installed() if record is None else record
     known = {s.name for s in schedules}
-    if unread and here not in machines_off():
+    if unread:
         kept = [n for n in sorted(record) if n not in known]
         record = {n: r for n, r in record.items() if n in known}
     else:
@@ -696,7 +727,7 @@ def plan(schedules: list[Schedule], here: str, sys_: System | None, python: Path
     steps = [_moved(s.name, elsewhere[s.name], sys_) if s.name in elsewhere else _step(s, sys_, python or interpreter())
              for s in live]
     steps += _removals(record, {s.name for s in live}, elsewhere, sys_)
-    steps += [Step("note", "", f"note     schedule {n} kept: no project read here declares it, and "
+    steps += [Step("note", n, f"note     schedule {n} kept: no project read here declares it, and "
                    f"{', '.join(unread or [])}'s schedules file is not on this machine") for n in kept]
     return steps + [Step("note", "", f"note     {n}") for n in sys_.notes(live)]
 
@@ -757,7 +788,7 @@ def install(registry: Mapping[str, projects.Project], apply: bool = False, *, ru
         print(f"brain schedule: install --apply refused: {rstate.refusal()}", file=sys.stderr)
         return 2
     record = rstate.data
-    steps = plan(schedules, here, sys_, record=record, unread=absent(registry))
+    steps = plan(schedules, here, sys_, record=record, unread=absent(registry, here))
     rows = [{"action": st.action, "name": st.name, "line": st.line,
              "outcome": _apply(st, sys_, record) if apply and st.action != "note" else ""} for st in steps]
     unsaved = ""

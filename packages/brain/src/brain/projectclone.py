@@ -56,7 +56,8 @@ _LAST = re.compile(r"^(?P<head>.*[/:\\])(?P<name>[^/:\\]+?)(?P<git>\.git)?[/\\]*
 
 
 class RootError(ValueError):
-    """A repos root that cannot be used: declared but not absolute, or not a text (exit 2)."""
+    """A repos root that cannot be used (declared but not absolute, or not a text), or a recipe's projects that are no
+    list of names (exit 2)."""
 
 
 @dataclass
@@ -192,10 +193,15 @@ def _target(project: str, kind: str, rel: str, plan: Plan, base: Path, registry_
 
 def held(cfg_data: dict | None, me: str) -> list[str] | None:
     """The projects the machine ``me`` holds beside the registry's own, as its recipe names them
-    (``hosts.<me>.projects``); None when it names none."""
+    (``hosts.<me>.projects``); None when it names none, RootError when it is no list of names (never read as none: the
+    whole registry would be cloned)."""
     entry = machine.hosts(cfg_data).get(me)
-    names = entry.get("projects") if isinstance(entry, dict) else None
-    return [n for n in names if isinstance(n, str) and n] if isinstance(names, list) else None
+    if not isinstance(entry, dict) or "projects" not in entry:
+        return None
+    names = entry["projects"]
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+        raise RootError(f"config.json hosts.{me}.projects: a list of the registry's projects")
+    return list(names)
 
 
 def plan(root: Path | None, only: str | None = None, cfg_data: dict | None = None,
