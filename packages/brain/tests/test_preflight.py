@@ -256,6 +256,27 @@ def test_an_old_python_is_said_and_not_patched_by_a_package(machine):
 
 
 @needs_posix
+@pytest.mark.parametrize("system", ["3.8", "", "3.12 without venv"])
+@pytest.mark.parametrize("on_path", [True, False])
+def test_uvs_python_is_enough_where_the_system_has_none_or_an_old_one(machine, system, on_path):
+    """wi-brain-install-uv-python: install.ps1 builds the venv from uv's Python, so the preflight calls it ready."""
+    machine.complete()
+    if system:
+        machine.python(system.split()[0], ensurepip="without" not in system)
+    else:
+        (machine.bin / "python3").unlink()
+    managed = machine.stub("python3.12", 'case "$*" in *version_info*) echo 3.12 ;; esac',
+                           where=machine.tmp / "managed")
+    # uv's first Python 3 may be the old one: the later request answers; it is told never to download
+    machine.stub("uv", '[ "$UV_PYTHON_DOWNLOADS" = never ] || exit 9\n'
+                       f'for last; do :; done\n[ "$last" = 3.12 ] && echo "{managed}" || exit 2',
+                 where=None if on_path else machine.home / ".local" / "bin")
+    r = machine.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"{managed} 3.12 (venv)" in r.stdout and "\nmissing " not in r.stdout
+
+
+@needs_posix
 def test_lingering_off_joins_the_root_line(machine):
     machine.complete()
     machine.stub("loginctl", "echo Linger=no")

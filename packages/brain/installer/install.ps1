@@ -10,8 +10,12 @@
     installed: then brain init writes a personal brain, and a second run with -Personal sets it up. Its personal values
     come from its config.json (brain config): the engine and its tag (engine), the marketplace, the core plugin and the
     GitHub repo they are cloned from (adapters.claude), the global rules (rules).
-      command      the brain command: its own venv (<BRAIN_HOME>\venv, default ~/.brain, from -Python or the python
-                   on PATH, 3.10+) with brain installed at the tag config.json engine.pin names, from engine.repo
+      command      the brain command: its own venv (<BRAIN_HOME>\venv, default ~/.brain) from a Python 3.10 or later:
+                   -Python, else the first of the python and python3 on PATH, uv's (uv python find) and the py
+                   launcher's list (py --list-paths) that answers such a version and can make a venv (Debian's and
+                   Ubuntu's python3 cannot without python3-venv); the create line names the one taken,
+                   its version and where it was found, a skip line each one passed over. brain is installed there
+                   at the tag config.json engine.pin names, from engine.repo
                    (pip install "brain @ git+https://github.com/<repo>.git@<pin>#subdirectory=packages/brain", which
                    brings research-graph at the same tag and PyYAML); without a personal brain, at this installer's
                    own version; -Engine <pip spec> installs another (a local checkout of packages/brain, say). Its
@@ -102,9 +106,14 @@
       retire       ~/.claude/CLAUDE.md when it is the copy an earlier installer put there (moved to a dated .bak), so
                    that the rules load once
       memory       memory\<project>\*.md -> ~/.claude/projects/<project>/memory/ (only files missing locally: the
-                   installer never overwrites a local note). The core plugin's SessionEnd hook then keeps the notes in
-                   sync both ways by a reviewed PR (brain memory status / sync); -ExportMemory is the manual fallback:
-                   it copies them back into the personal brain for a PR by hand
+                   installer never overwrites a local note), for a project folder this machine has: another machine's
+                   is said (skip), never created; BRAIN_MEMORY_MAP names a project's key here. The core plugin's
+                   SessionEnd hook then keeps the notes in sync both ways by a reviewed PR (brain memory status /
+                   sync); -ExportMemory is the manual fallback: it copies them back into the personal brain for a PR
+                   by hand, by the sync's rules (installer/memory_notes.py), once the brain command is installed (it
+                   runs on its Python; exit 3 without it): the projects the brain knows only, each
+                   note after the secret scan (one with a hit stays here: exit 1), a note of the brain this machine
+                   did not alone change never replaced (this one goes beside it, <name>.conflict-<machine>.md)
     ~/.claude is $env:CLAUDE_CONFIG_DIR when set. The Claude steps need the Claude Code CLI (on PATH, in the Claude
     desktop app's data folder, on a machine the app reaches over SSH its own copy under ~/.claude/remote/ccd-cli/
     <version> or <version>-<build id> (the newest this user can run; the cli line names the one taken), or given
@@ -155,6 +164,8 @@ $default_engine = 'RoJLD/brain'   # where this package is published (brain.init.
 function Get-MainCheckout([string]$dir) {
     # The main checkout of the git repo $dir is in, so that the pointer never names a worktree; $dir outside git.
     $ErrorActionPreference = 'Continue'
+    # no trailing separator: Windows PowerShell quotes 'D:\my brain\' so that a program reads the next argument in it
+    if ($dir.Length -gt 3) { $dir = $dir.TrimEnd('\', '/') }
     $common = & git -C $dir rev-parse --path-format=absolute --git-common-dir 2>$null
     if ($LASTEXITCODE -eq 0 -and $common) { return (Split-Path -Parent ($common -replace '/', '\')) }
     return (Resolve-Path $dir).Path
@@ -172,17 +183,150 @@ foreach ($candidate in @($Personal, $env:BRAIN_PERSONAL, $from_pointer, (Get-Loc
 }
 $config = if ($repo) { Get-Content (Join-Path $repo 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
 
+$windows = $env:OS -eq 'Windows_NT'
+$venv = Join-Path $brain_home 'venv'   # the brain command's own, never a project's
+$venv_python = if ($windows) { Join-Path $venv 'Scripts\python.exe' } else { Join-Path $venv 'bin/python' }
+
+# --- the Python of the venv (tests/test_installer_python.py) ---
+function Get-PythonVersion([string]$exe) {
+    # The version $exe answers (3.12.13), $null when it does not run. No quote in the code: Windows PowerShell drops them.
+    $ErrorActionPreference = 'Continue'
+    try { $said = "$(& $exe -I -c 'import sys;v=sys.version_info;print(v[0],v[1],v[2])' 2>$null)".Trim() } catch { return $null }
+    if ($LASTEXITCODE -eq 0 -and $said -match '^(\d+) (\d+) (\d+)$') { return [version]($said -replace ' ', '.') }
+    $null
+}
+
+function Get-PythonFault([string]$exe, $version) {
+    # Why the venv cannot be built from $exe, which answers $version; '' when it can. Debian and Ubuntu ship a python3
+    # without ensurepip: -m venv fails there until python3-venv is installed (wi-brain-installer-python-without-venv).
+    if (-not $version) { return 'it does not run; the brain command needs Python 3.10 or later' }
+    if ($version -lt [version]'3.10') { return "Python $version; the brain command needs 3.10 or later" }
+    $ErrorActionPreference = 'Continue'
+    try { & $exe -I -c 'import venv, ensurepip' 2>$null | Out-Null } catch { return 'it does not run' }
+    if ($LASTEXITCODE -ne 0) { return "Python $version cannot make a venv: ensurepip is missing (the python3-venv package on Debian and Ubuntu)" }
+    ''
+}
+
+function Read-Utf8([scriptblock]$run) {
+    # What a program writes to a pipe in UTF-8 (uv, the py launcher), read so: the console's old code page garbles an
+    # accented path.
+    $console = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+        & $run
+    } finally { [Console]::OutputEncoding = $console }
+}
+
+function Find-Uv {
+    # uv on the PATH, else where its own installer (~/.local/bin) or cargo puts it: a shell opened before has neither.
+    $on_path = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($on_path) { return $on_path.Source }
+    $name = if ($windows) { 'uv.exe' } else { 'uv' }
+    foreach ($dir in '.local', '.cargo') {
+        $exe = Join-Path (Join-Path (Join-Path $HOME $dir) 'bin') $name
+        if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+    }
+}
+
+function Get-UvPythons([string]$uv) {
+    # uv python find: its own installs first, then the machine's; --system leaves out an active venv and the current
+    # folder's .venv. Its first Python 3, then, when that one will not do, each minor version down to 3.10. One request
+    # a version, never '>=3.10': a uv behind a .cmd shim would read it as a redirection. Never a download.
+    $ErrorActionPreference = 'Continue'
+    $downloads = $env:UV_PYTHON_DOWNLOADS
+    $env:UV_PYTHON_DOWNLOADS = 'never'
+    try {
+        foreach ($request in @('3') + @(20..10 | ForEach-Object { "3.$_" })) {
+            $exe = try { "$(Read-Utf8 { & $uv python find --system --no-project $request 2>$null })".Trim() } catch { '' }
+            if ($LASTEXITCODE -ne 0 -or -not $exe) { continue }
+            $exe
+            if (-not (Get-PythonFault $exe (Get-PythonVersion $exe))) { return }
+        }
+    } finally { $env:UV_PYTHON_DOWNLOADS = $downloads }
+}
+
+function Get-LauncherPythons([string]$py) {
+    # The interpreters the Windows py launcher lists, in its order: ' -V:3.14 *  C:\...\python.exe', one uv registered
+    # ' -V:Astral/CPython3.12.13  C:\...\python.exe' (py -3.12 does not start that one), ' -3.9-64  C:\...' from an
+    # older launcher. An active venv's line has no tag and is left out.
+    $ErrorActionPreference = 'Continue'
+    try { $lines = @(Read-Utf8 { & $py --list-paths 2>$null }) } catch { return }
+    foreach ($line in $lines) {
+        if ("$line" -match '^\s*-\S+\s+(?:\*\s+)?([A-Za-z]:\\.*\.exe)\s*$') { $Matches[1] }
+    }
+}
+
+function Find-Python([string]$given) {
+    # The Python the venv is built from: -Python, else the first 3.10 or later that can make one among the
+    # PATH's, uv's and the py launcher's (wi-brain-install-uv-python). path is $null when there is none; skipped holds
+    # a line for each one passed over. uv and the launcher are asked only when nothing before them will do.
+    $result = [pscustomobject]@{ path = $null; version = $null; from = ''; skipped = @() }
+    $sources = if ($given) { @(@{ from = '-Python'; list = { $given } }) } else { @(
+        @{ from = 'PATH'; list = { 'python', 'python3' | ForEach-Object {
+            Get-Command $_ -CommandType Application -All -ErrorAction SilentlyContinue } |
+            ForEach-Object { $_.Source } | Where-Object { $_ -notlike '*\WindowsApps\*' } } },
+        @{ from = 'uv'; list = { $uv = Find-Uv; if ($uv) { Get-UvPythons $uv } } },
+        @{ from = 'the py launcher'; list = { if ($windows) {
+            $py = Get-Command py -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($py) { Get-LauncherPythons $py.Source } } } }) }
+    $seen = @{}
+    foreach ($source in $sources) {
+        foreach ($exe in & $source.list) {
+            if ($seen.ContainsKey($exe)) { continue }
+            $seen[$exe] = $true
+            $version = Get-PythonVersion $exe
+            $fault = Get-PythonFault $exe $version
+            if (-not $fault) {
+                $result.path = $exe
+                $result.version = $version
+                $result.from = $source.from
+                return $result
+            }
+            $result.skipped += "$exe ($($source.from)): $fault"
+        }
+    }
+    $result
+}
+# --- end of the Python of the venv ---
+
+# --- the memory step (tests/test_installer_memory.py) ---
+function Invoke-MemoryNotes([string]$way) {
+    # The notes of the personal brain and this machine's, by the memory sync's own rules: installer/memory_notes.py on
+    # this installer's engine, run by the brain command's Python or the one its venv would be built from (enough for
+    # the import; the export then says it needs the command, exit 3). Its lines as they come, its exit code in
+    # $script:notes_code ($null: no Python to run it).
+    $script:notes_code = $null
+    $exe = if (Test-Path -LiteralPath $venv_python -PathType Leaf) { $venv_python } else { (Find-Python $Python).path }
+    if (-not $exe) { return }
+    $notes_args = @('-I', '-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'memory_notes.py'), $way, '--personal', $repo)
+    if ($Apply -and $way -eq 'import') { $notes_args += '--apply' }
+    $ErrorActionPreference = 'Continue'
+    $console = [Console]::OutputEncoding
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+    & $exe @notes_args 2>&1 |
+        ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" } }
+    $script:notes_code = $LASTEXITCODE
+    [Console]::OutputEncoding = $console
+}
+
+function Copy-MemoryNotes {
+    # Only into the project folders this machine has (wi-brain-installer-foreign-memory-keys). A failure is said, never
+    # the install's: the SessionEnd sync brings the same notes.
+    if (-not (Test-Path (Join-Path $repo 'memory'))) { return }
+    Invoke-MemoryNotes import
+    if ($null -eq $script:notes_code) {
+        "memory   the brain's notes for this machine's project folders, once the command is installed (-Apply)"
+    } elseif ($script:notes_code -ne 0) {
+        "memory   not copied (exit $($script:notes_code), the lines above): brain memory sync brings the same notes"
+    }
+}
+# --- end of the memory step ---
+
 if ($ExportMemory) {
     if (-not $repo) { throw '-ExportMemory needs a personal brain (-Personal <folder with config.json>)' }
-    foreach ($dir in Get-ChildItem (Join-Path $home_claude 'projects') -Directory) {
-        $src = Join-Path $dir.FullName 'memory'
-        if (-not (Test-Path $src)) { continue }
-        $dst = Join-Path $repo "memory\$($dir.Name)"
-        New-Item -ItemType Directory -Force $dst | Out-Null
-        Copy-Item (Join-Path $src '*.md') $dst -Force
-        "exported $src -> $dst"
-    }
-    return
+    Invoke-MemoryNotes export
+    if ($null -eq $notes_code) { throw '-ExportMemory needs Python 3.10 or later for the secret scan: nothing exported (install it, or pass -Python <path>)' }
+    exit $notes_code
 }
 
 if ($repo) { "personal $repo (owner $($config.identity.owner))" } else { 'personal none: the brain command alone (brain init writes a personal brain; then run this again with -Personal <folder>)' }
@@ -609,16 +753,6 @@ if ($claude_steps) {
 }
 
 if ($repo) {
-    foreach ($dir in Get-ChildItem (Join-Path $repo 'memory') -Directory -ErrorAction SilentlyContinue) {
-        $dst = Join-Path $home_claude "projects\$($dir.Name)\memory"
-        foreach ($note in Get-ChildItem $dir.FullName -Filter '*.md') {
-            $to = Join-Path $dst $note.Name
-            if (Test-Path $to) { continue }
-            "memory   $to"
-            if ($Apply) { New-Item -ItemType Directory -Force $dst | Out-Null; Copy-Item $note.FullName $to }
-        }
-    }
-
     # The machine's pointer to its personal brain (brain.paths.personal_root): forward slashes, read by bash too.
     $root_json = ($repo -replace '\\', '/')
     $current = $null
@@ -634,15 +768,11 @@ if ($repo) {
     }
 }
 
-# The brain command: its own venv (never a project's), and only its launcher on the PATH.
-$venv = Join-Path $brain_home 'venv'
-$windows = $env:OS -eq 'Windows_NT'
+# The brain command: its own venv, and only its launcher on the PATH.
 if ($windows) {
-    $venv_python = Join-Path $venv 'Scripts\python.exe'
     $launcher = Join-Path $venv 'Scripts\brain.exe'
     $bin = Join-Path $brain_home 'bin'
 } else {
-    $venv_python = Join-Path $venv 'bin/python'
     $launcher = Join-Path $venv 'bin/brain'
     $bin = Join-Path $HOME '.local/bin'
 }
@@ -828,15 +958,16 @@ if (-not $SkipCommand) {
     if (Test-Path $venv_python) {
         "same     venv $venv"
     } else {
-        if (-not $Python) {
-            $Python = @('python', 'python3' | ForEach-Object { (Get-Command $_ -ErrorAction SilentlyContinue).Source } |
-                Where-Object { $_ -and $_ -notlike '*\WindowsApps\*' })[0]
+        $base = Find-Python $Python
+        $base.skipped | ForEach-Object { "skip     $_" }
+        if (-not $base.path) {
+            if ($Python) { throw "-Python ${Python}: not a Python 3.10 or later that can make a venv (the skip line above says why)" }
+            throw 'Python 3.10 or later not found for the brain command, or none that can make a venv (the PATH, uv and the py launcher looked at; the skip lines say why): install it (python.org, or uv python install 3.12), or pass -Python <path>'
         }
-        if (-not $Python) { throw 'Python 3.10 or later not found for the brain command: install it, or pass -Python <path>' }
-        "create   venv $venv (from $Python)"
+        "create   venv $venv (from Python $($base.version), $($base.from): $($base.path))"
         if ($Apply) {
-            & $Python -m venv $venv
-            if ($LASTEXITCODE -ne 0) { throw "$Python -m venv $venv failed with exit code $LASTEXITCODE" }
+            & $base.path -m venv $venv
+            if ($LASTEXITCODE -ne 0) { throw "$($base.path) -m venv $venv failed with exit code $LASTEXITCODE" }
         }
     }
     # an extra (the package's optional dependencies) is added; a later run without it leaves it installed
@@ -1181,6 +1312,7 @@ function Update-Proof {
 # --- end of the proof step ---
 
 $allow_file = Join-Path $engine_root 'src\brain\adapters\claude\allow-rules.txt'
+if ($repo) { Copy-MemoryNotes }
 if ($repo) { Set-MergeDriver }
 if ($repo) { Set-Schedules }
 if ($repo) { Show-Clones }

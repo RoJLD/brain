@@ -37,7 +37,9 @@ repo. It refuses, one finding per line, exit code 1:
 - ``copied``: with ``--history``, a passage of a private repo of this machine (brain.privatecopy,
   wi-brain-public-check-host-and-private-text): 8 words of one of its commit subjects, 12 of one of its documents, in
   what the commits to push add, in their messages or in the PR's title and body, unless the remote's default branch
-  holds it already. The finding names the place and the repo, never the passage.
+  holds it already. A line that is exactly one the engine writes in every generated README.md or FEATURES.md
+  (:func:`generated_lines`) is left out of this check only. The finding names the place and the repo, never the
+  passage.
 
 ``public.allow`` (``{glob: reason}``) excepts a file from every check but ``secret`` (a licence keeps its author's
 name). The tracked files are read at HEAD's working tree; ``--history`` adds the lines and the files of every commit
@@ -509,12 +511,22 @@ def passages(repo: Path, rev_range: list[str]) -> list[privatecopy.Passage]:
                   for f in files if f.new]
 
 
+def generated_lines() -> frozenset[str]:
+    """The fixed lines the engine writes in every generated README.md and FEATURES.md, whole: a private repo with
+    such a file holds them too, and they say nothing of it. (features imports this module: read here, not above.)"""
+    from . import features, readme
+    return frozenset({readme.BANNER, features.LEGEND, features.DOMAIN_HEAD})
+
+
 def copied(found: list[privatecopy.Passage], r: Rules, cfg: config.Config, slug: str, repo: Path,
            remote: str) -> tuple[list[Finding], str]:
     """(the ``copied`` findings of the passages, a note on what was compared); a file of public.allow, a line marked
-    :data:`ALLOW_MARK` and a frozen store (inventory.frozen_store: what a release's own commands wrote, and write in
-    a private project too) are not read. PublicError when a private repo here cannot be read."""
-    kept = [privatecopy.Passage(p.path, tuple((n, t) for n, t in p.rows if ALLOW_MARK not in t), p.commit)
+    :data:`ALLOW_MARK`, a line that is exactly one of :func:`generated_lines` and a frozen store
+    (inventory.frozen_store: what a release's own commands wrote, and write in a private project too) are not read.
+    PublicError when a private repo here cannot be read."""
+    fixed = generated_lines()
+    kept = [privatecopy.Passage(p.path, tuple((n, t) for n, t in p.rows if ALLOW_MARK not in t and t not in fixed),
+                                p.commit)
             for p in found if not (r.allowed(p.path) or inventory.frozen_store(p.path))]
     try:
         done = privatecopy.compare(kept, cfg, slug, repo, remote)
