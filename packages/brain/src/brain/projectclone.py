@@ -13,7 +13,9 @@ there, as every other command reads them (brain.projects). A registry whose main
 (``../../x``), or an absolute one, is not resolved against it: listed as skipped.
 
 **What is planned**: each loaded project of the registry (brain.projects.load: never a project the brain only reads, a
-tombstone, a mount or the notes home) or only ``--project``'s: its root, then each of its ``repos:``; a production
+tombstone, a mount or the notes home) or only ``--project``'s: its root, then each of its ``repos:``. A machine whose
+recipe names its projects (``hosts.<name>.projects``, :func:`held`, brain.launch) plans those and the registry's own
+alone; ``--project`` still names any. A production
 checkout (``production:``, a service's working copy) is a placement, not a clone. Each target is ``here`` when a
 folder is at its path (left alone, whatever it holds, a shallow clone included), ``clone`` when not, ``skipped`` when
 it cannot be resolved against the root or has no remote.
@@ -54,7 +56,8 @@ _LAST = re.compile(r"^(?P<head>.*[/:\\])(?P<name>[^/:\\]+?)(?P<git>\.git)?[/\\]*
 
 
 class RootError(ValueError):
-    """A repos root that cannot be used: declared but not absolute, or not a text (exit 2)."""
+    """A repos root that cannot be used (declared but not absolute, or not a text), or a recipe's projects that are no
+    list of names (exit 2)."""
 
 
 @dataclass
@@ -88,6 +91,7 @@ class Plan:
     registry: Path | None
     origin: str = ""
     misplaced: str = ""      # why --apply refuses: the registry's checkout is not in the repos root
+    projects: list[str] | None = None   # planned alone beside the registry's own (the recipe's); None: every project
     targets: list[Target] = field(default_factory=list)
 
     def count(self, state: str) -> int:
@@ -187,8 +191,23 @@ def _target(project: str, kind: str, rel: str, plan: Plan, base: Path, registry_
     return Target(project, kind, shown, str(path), CLONE, redact(url), _url=url)
 
 
-def plan(root: Path | None, only: str | None = None, cfg_data: dict | None = None) -> Plan:
-    """The clone plan of the registry (or of project ``only``) on this machine (see the module's docstring).
+def held(cfg_data: dict | None, me: str) -> list[str] | None:
+    """The projects the machine ``me`` holds beside the registry's own, as its recipe names them
+    (``hosts.<me>.projects``); None when it names none, RootError when it is no list of names (never read as none: the
+    whole registry would be cloned)."""
+    entry = machine.hosts(cfg_data).get(me)
+    if not isinstance(entry, dict) or "projects" not in entry:
+        return None
+    names = entry["projects"]
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+        raise RootError(f"config.json hosts.{me}.projects: a list of the registry's projects")
+    return list(names)
+
+
+def plan(root: Path | None, only: str | None = None, cfg_data: dict | None = None,
+         names: list[str] | None = None) -> Plan:
+    """The clone plan of the registry (or of project ``only``) on this machine (see the module's docstring): the
+    registry's own project and ``names`` (default: the recipe's, :func:`held`; none named: every project).
     RootError for a repos root that cannot be used."""
     from . import config
     data = cfg_data if cfg_data is not None else config.load(root).data
@@ -206,8 +225,12 @@ def plan(root: Path | None, only: str | None = None, cfg_data: dict | None = Non
                          f"{base}, or declare its folder as {KEY}")
     raw = projects.raw(root)
     seen: set[str] = set()
+    out.projects = None if only else held(data, me) if names is None else list(names)
+    own = {_norm(registry_main), _norm(f.parent.resolve())}   # the registry's own project: always held
     for name, p in projects.load(root).items():
         if only and name != only:
+            continue
+        if out.projects is not None and name not in out.projects and _norm(Path(p.root).resolve()) not in own:
             continue
         entry = raw.get(name) if isinstance(raw.get(name), dict) else {}
         for kind, rel in _declared_paths(name, entry, p):
@@ -307,7 +330,7 @@ def describe(p: Plan) -> dict:
     return {"v": V, "machine": p.machine,
             "repos_root": {"path": p.root.path.as_posix(), "declared": p.root.declared, "source": p.root.source},
             "registry": p.registry.as_posix() if p.registry else None, "origin": redact(p.origin),
-            "misplaced": p.misplaced, "targets": [t.shown() for t in p.targets],
+            "misplaced": p.misplaced, "projects": p.projects, "targets": [t.shown() for t in p.targets],
             "counts": {s: p.count(s) for s in (CLONE, HERE, SKIPPED)}}
 
 
