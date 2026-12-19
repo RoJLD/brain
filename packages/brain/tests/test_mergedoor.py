@@ -711,6 +711,8 @@ def test_the_proof_of_a_pr_stacked_on_another_holds_only_if_that_one_keeps_its_c
     assert _ready(prs, "3") == (0 if merges else 1)   # the gate reads the same proof alike
     out = capsys.readouterr().out
     assert ("BLOCK merged-tree behind main" in out) is not merges, out
+    if not merges:   # --test is no way out: main moved under the files both PRs touch, so the PR merges main in
+        assert _ready(prs, "3", "--test") == 1 and "BLOCK fresh" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("how", ["merge", "squash", "rebase"])

@@ -4858,10 +4858,16 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
 
 # --- a merge through the door: a green merge-ready of the head on the base as it is (brain.mergedoor) -------------
 
+MERGE_QUOTES = re.compile(r"[\\`'\"^\r\n\u2018-\u201e]")   # what a shell drops inside a word: g\\h, "g"h
+
+
 def _gh_merges(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> list | None:
     """The arguments of each gh the call runs, or a command it runs (bash -c, a wrapper, ssh: :func:`actions`), when the
     call merges a pull request by gh, or may, while some repo of config.json asks for a merge-ready (or may: it cannot
     be read); None for any other call. The cheap tests first: the text, then the config, then the whole reading."""
+    text = MERGE_QUOTES.sub("", command).lower()
+    if not ("merge" in text or "enqueue" in text or "gh" in text or "$'" in command):
+        return None   # wider than may_merge, and it imports nothing
     from . import mergedoor, mergewords
     if not mergewords.may_merge(command):
         return None

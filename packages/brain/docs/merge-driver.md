@@ -332,7 +332,8 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
 - The merge method of the PRs before it matters for a **stacked** PR (one made on another PR's branch), and for it only.
   A merge commit keeps the commits both share, and the set's proof holds. A squash or a rebase does not: GitHub then
   merges the stacked PR from further back, into a tree the set never had, although main's files are the very ones it was
-  tested on. The proof no longer holds: `brain merge-ready N --test` again.
+  tested on. The proof no longer holds, and `--test` does not give another: the gate blocks first, main having moved
+  under the files both PRs touch. Merge main into the stacked PR; its CI then runs on the merged tree.
 - No test chosen proves nothing, and blocks, unless the change is prose alone (`.md`, `.rst`; a `.txt` may be
   `requirements.txt` or data). In a set, the last PR's own change needs a test of its own: another PR's prove nothing of
   it. The way out is to merge the base into the PR: its CI then runs on the merged tree.
