@@ -475,7 +475,8 @@ gesture "$(mark $gh_ok)" "the GitHub login (a secret: typed by you, never stored
 if [ "$gh_ok" = no ]; then
     say "on your own PC:             gh auth login && gh auth setup-git"
     say "on a server or a container: a fine-grained token limited to this machine's repos, with an expiry, created by you"
-    say "                            on github.com; then: gh auth login --with-token && gh auth setup-git (paste it, then Ctrl-D)"
+    say "                            on github.com; then, in bash, the line below: it waits, showing nothing; paste the token, Enter"
+    say "read -rs T && printf %s \"\$T\" | gh auth login --with-token && gh auth setup-git; unset T"
 fi
 
 installed=no
@@ -539,6 +540,7 @@ fi
 say "then the installer's -Apply again installs the schedule; brain schedule list shows it"
 
 echo
+echo "then     stage 2, once the engine is installed: brain launch says which of these are left (docs/launch.md)"
 if [ "$missing" = 0 ]; then
     echo "ready    nothing required is missing; the gestures above are left"
 else
