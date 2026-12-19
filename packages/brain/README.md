@@ -1000,6 +1000,12 @@ brain journal last [N] [--titles] [--json]     # the last N dated entries (defau
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
+brain machines [--json]                        # the machines the read projects declare, from copies pinned at a
+                                               # commit: names, hardware, system, plans, by a closed list of fields
+                                               # (never an address nor a serial number; docs/machines.md)
+brain machines pin PROVIDER --from CLONE --ref REF
+                                               # read a provider's file (config.json inventory.providers) from a local
+                                               # clone with git show only, keep the closed list of its machines
 brain next --all | --scope REF [--top N] [--explain] [--json]   # every project's wave and items by state, then the
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)

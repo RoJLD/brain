@@ -81,6 +81,27 @@ def load_yaml_all(text: str) -> list:
     return list(y.load_all(text, Loader=yamlio.LOADER))
 
 
+class Written(float):
+    """A number with a point, and the text its file writes it by: the version 24.10 is not 24.1."""
+    written = ""
+
+
+def load_yaml_written(text: str):
+    """The data of a YAML text as :func:`load_yaml` gives it, its numbers with a point as :class:`Written`."""
+    y = _yaml()
+    from research_graph import yamlio
+
+    class Loader(yamlio.LOADER):
+        pass
+
+    def number(loader, node):
+        out = Written(loader.construct_yaml_float(node))
+        out.written = node.value
+        return out
+    Loader.add_constructor("tag:yaml.org,2002:float", number)
+    return y.load(text, Loader=Loader)
+
+
 def fmt(value) -> str:
     """A YAML flow scalar, list or mapping: plain when unambiguous, else double-quoted (JSON escapes)."""
     if isinstance(value, bool):

@@ -1,0 +1,6 @@
+{
+ "kind": "output",
+ "schema": "schemas/machines.schema.json",
+ "v": 1,
+ "where": "brain machines --json: the machines the read projects declare, by a closed list of fields (machines/v<N>)"
+}

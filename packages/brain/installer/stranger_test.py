@@ -355,11 +355,11 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
             "sample-hour": [],
             "brain-api": [], "msg": [], "lifecycle-report": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
-            "loops": found(root, "loops.yaml")}
+            "loops": found(root, "loops.yaml"), "machines": []}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample", "sample-hour",
-              "brain-api", "msg",
+              "brain-api", "msg", "machines",   # machines: what brain machines --json prints
               "lifecycle-report")   # what a lifecycle verb prints (brain release verify --json), never a file
 # of the brain; brain-api: what brain serve answers, never a file; msg: lines of a machine's
 # branch in the seat stream's bare repo (brain.stream), read through git, never a file of the brain
