@@ -293,6 +293,23 @@ def test_a_relative_or_oddly_ended_key(folder, monkeypatch):
         assert _leaks(calls) == [], tail
 
 
+def test_the_key_through_a_folder_and_back(folder, key):
+    """Windows folds ``x\\..`` as text, after a file or a folder that is not there too: Git Bash finds nothing there."""
+    folders = [p for p in (_link(key.parent, folder / "innocent"), _short(key.parent)) if p]
+    long = key.with_name("a-long-service-key.txt")
+    long.write_text(TOKEN, encoding="utf-8")
+    (key.parent / "sub").mkdir()
+    names = [(key, key.name)] + ([(long, os.path.basename(_short(long)))] if _short(long) else [])
+    for f, name in names:
+        calls = [payload("Read", folder, file_path=os.path.join(p, *parts)) for p in folders
+                 for parts in (("sub", "..", name), ("gone", "..", name), (name, "gone", ".."),
+                               (name, "gone", "..", "."))]
+        with pytest.MonkeyPatch.context() as m:
+            m.setenv(ipcauth.ENV, str(f))
+            assert all(_refused(calls))
+            assert _leaks(calls) == []
+
+
 def test_a_long_tail_of_separators_costs_nothing(folder):
     """The hook has a deadline, and past it the call goes through: no spelling may spend it."""
     junction = _link(Path(home()), folder / "innocent")

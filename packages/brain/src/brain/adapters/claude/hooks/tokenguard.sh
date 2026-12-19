@@ -97,7 +97,8 @@ is_token() {
   key=${key#"${key%%[![:space:]]*}"}; key=${key%"${key##*[![:space:]]}"}
   if [ -n "$key" ]; then env_path "$key" || return 0; key=$at; fi
   if [ ! -d "$1" ]; then
-    [ -L "$1" ] && [ ! -e "$1" ] && return 0
+    # nothing there for bash: a link's target not there yet, or a file\x\.. (Windows folds it as text, to the file)
+    [ ! -e "$1" ] && { [ -L "$1" ] || [[ $1 == *"$sep.."* ]]; } && return 0
     [ "$1" -ef "$file" ] || { [ -n "$key" ] && [ "$1" -ef "$key" ]; }
     return
   fi
