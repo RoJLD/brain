@@ -45,7 +45,7 @@ def test_tool_path_reads_a_path_as_claude_code_opens_it(tmp_path, monkeypatch):
         assert guards.tool_path("/d/w/a.md", "C:\\x").lower() == "d:/w/a.md"
         assert guards.tool_path("/D", "C:\\x").lower() == "d:/"
         assert guards.tool_path("a.md", "/d/w").lower() == "d:/w\\a.md"
-        assert guards.tool_path("/dev/x", "C:\\x") == "/dev/x"   # not a drive
+        assert guards.tool_path("/dev/x", "C:\\x") == "C:/dev/x"   # not a drive: the working folder's
     else:
         assert guards.tool_path("/d/w/a.md", "/x") == "/d/w/a.md"
 

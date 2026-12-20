@@ -362,7 +362,7 @@ def test_a_spelling_the_prefilter_cannot_read_starts_python(folder):
              payload("Read", folder, file_path="~someone/x.md")]
     if NT:
         calls += [payload("Grep", folder, pattern=".", path=p) for p in
-                  ("C:innocent", "src::$INDEX_ALLOCATION", "src.", "src ", "\\\\.\\C:\\x")]
+                  ("C:innocent", "src::$INDEX_ALLOCATION", "src.", "src .", "\\\\.\\C:\\x")]   # "src ": trimmed
     else:
         calls.append(payload("Grep", folder / "src", pattern=".", path=".."))
     assert _starts(calls) == [True] * len(calls)
@@ -384,7 +384,8 @@ def _msys(path) -> str:
     return f"/{path[0].lower()}" + path[2:].replace("\\", "/")
 
 
-# what JavaScript's trim drops at either end of a string, outside ASCII (Claude Code opens a tool's path trimmed)
+# what the full check trims at either end of a tool's path, outside ASCII: JavaScript's trim (Claude Code opens a
+# tool's path trimmed) and U+0085, which Python's \s holds too
 JS_SPACES = "\u0085\u00a0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200b)) + "\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 

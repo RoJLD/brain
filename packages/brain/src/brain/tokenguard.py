@@ -7,9 +7,10 @@ refuses, as its check ``token``:
 
 - a ``Read`` of the token file, a ``Grep`` whose path is the token file, its folder or a folder of ``<BRAIN_HOME>``
   that holds it (unless its glob or type cannot match the file), and a tool edit (``Edit``, ``Write``,
-  ``MultiEdit``, ``NotebookEdit``) of the token file (a session never chooses the machine's token either). Read and
-  Grep reach the guard through their own hook, ``tokenguard.sh``, which brain render registers only when the key is
-  on (brain.render.OPTIONAL_HOOKS);
+  ``MultiEdit``, ``NotebookEdit``) of the token file (a session never chooses the machine's token either), the tool's
+  path read as Claude Code opens it (brain.guards.tool_path: trimmed, ``~``, Git Bash's ``/c/x`` on Windows, the
+  working folder too). Read and Grep reach the guard through their own hook, ``tokenguard.sh``, which brain render
+  registers only when the key is on (brain.render.OPTIONAL_HOOKS);
 - a shell call (Bash, PowerShell, the Terminal panel) whose words name the token file, its folder or
   ``<BRAIN_HOME>`` itself, through every path the other guards see (wrappers, launchers, nested shells, cmd /c, pwsh
   -Command): any program but the few that read only a file's name or metadata (``ls``, ``stat``, ``test``,
@@ -130,13 +131,19 @@ def _this_host(name: str) -> bool:
 
 
 def _local(path: str) -> str:
-    """An admin share of this machine (``\\\\localhost\\C$\\x``, ``\\\\<its name>\\C$\\x``) or a WSL drive
-    (``/mnt/c/x``) as the local path it is."""
+    """An admin share of this machine (``\\\\localhost\\C$\\x``, ``\\\\<its name>\\C$\\x``), a WSL drive (``/mnt/c/x``)
+    or, on Windows, a drive as Git Bash writes it (``/c/x``: guards._drive) as the local path it is."""
     m = SHARE.match(path)
     if m and _this_host(m.group(1)):
         return m.group(2) + ":" + (path[m.end():] or "/")
     m = WSL_DRIVE.match(path) if os.name == "nt" else None
-    return m.group(1) + ":" + (path[m.end():] or "/") if m else path
+    return m.group(1) + ":" + (path[m.end():] or "/") if m else guards._drive(path)
+
+
+def _opened(raw, cwd: str) -> str:
+    """A tool's path as Claude Code opens it (guards.tool_path: trimmed, ``~``, ``/c/x`` and the working folder read
+    alike), an admin share or a WSL drive as its local path; '' for no path."""
+    return guards.tool_path(_local(guards.TOOL_TRIM.sub("", raw)) if isinstance(raw, str) else raw, cwd)
 
 
 def _glob_kind(pattern: str, prot: Protected) -> str:
@@ -154,11 +161,13 @@ def _glob_kind(pattern: str, prot: Protected) -> str:
 def _names(word: str, cwd: str, prot: Protected, literal: bool = False) -> str:
     """'file', 'folder' or 'home' when ``word`` (a path, an option's value, a list, a glob) resolves to the token,
     its folder or <BRAIN_HOME>; ``literal``: a tool's path, which holds no variable (``token::$DATA`` is the file's
-    stream) and no glob."""
-    for cand in [_local(word)] if literal else _candidates(word):
-        target = os.path.abspath(os.path.join(cwd, os.path.expanduser(cand))) if literal else guards._path(cand, cwd)
-        kind = prot.kind(guards._real(target)) or (_glob_kind(target, prot) if GLOB.search(cand) and not literal
-                                                   else "")
+    stream) and no glob, read as Claude Code opens it (_opened)."""
+    if literal:
+        target = _opened(word, cwd)
+        return prot.kind(guards._real(os.path.abspath(target))) if target else ""
+    for cand in _candidates(word):
+        target = guards._path(cand, cwd)
+        kind = prot.kind(guards._real(target)) or (_glob_kind(target, prot) if GLOB.search(cand) else "")
         if kind:
             return kind
     return ""
@@ -189,7 +198,7 @@ def _grep_tool(inp: dict, cwd: str, prot: Protected) -> str:
     """What a Grep call reaches of the token, else '': its path the file, its folder, or a folder of <BRAIN_HOME>
     that holds it, unless its type or glob cannot match the file."""
     raw = inp.get(READ_TOOLS["Grep"])
-    where = guards._real(os.path.join(cwd, os.path.expanduser(_local(raw))) if isinstance(raw, str) and raw else cwd)
+    where = guards._real(_opened(raw, cwd) or guards._drive(cwd))   # no path (or spaces alone): the working folder
     if where in prot.files:
         return f"Grep in {raw}"
     inside = any(f.startswith(where.rstrip("\\/") + os.sep) for f in prot.files)

@@ -490,11 +490,27 @@ def _path(arg: str, cwd: str) -> str:
     if expanded is None:
         return os.path.abspath(cwd)
     arg = os.path.expandvars(os.path.expanduser(expanded.replace("\\", "/") if BACKSLASH_SEP else expanded))
-    if os.name == "nt":
-        m = re.match(r"^/([a-zA-Z])(?=/|$)", arg)
-        if m:
-            arg = m.group(1) + ":" + (arg[2:] or "/")
-    return os.path.abspath(os.path.join(cwd, arg))
+    return os.path.abspath(os.path.join(cwd, _drive(arg)))
+
+
+GIT_BASH_DRIVE = re.compile(r"^/([a-zA-Z])(?=/|$)")
+# what Claude Code trims from a tool's path (JavaScript's trim: Unicode's spaces, U+FEFF), with U+0085 and the ASCII
+# separators U+001C to U+001F, which Python's \s holds too
+TOOL_TRIM = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
+
+
+def _drive(path: str) -> str:
+    """Git Bash's ``/c/x`` as ``C:/x`` on Windows, where Git Bash and Claude Code open it so; ``path`` elsewhere."""
+    m = GIT_BASH_DRIVE.match(path) if os.name == "nt" else None
+    return m.group(1) + ":" + (path[2:] or "/") if m else path
+
+
+def tool_path(raw, cwd: str) -> str:
+    """A tool's own path (Read's or an edit's file_path, Grep's path, NotebookEdit's notebook_path) as Claude Code
+    opens it from the call's working folder ``cwd`` (measured, 2026-12-20): trimmed (TOOL_TRIM), ``~`` the user's
+    folder, Git Bash's ``/c/x`` the drive C: on Windows, in ``cwd`` too; no variable expanded. '' for no path."""
+    p = TOOL_TRIM.sub("", raw) if isinstance(raw, str) else ""
+    return os.path.join(_drive(cwd), os.path.expanduser(_drive(p))) if p else ""
 
 
 def _prog(word: str) -> str:
@@ -629,7 +645,8 @@ def check_production(tool: str, inp: dict, cmds: list[tuple[list[str], str]], cw
     fix = "work in a worktree, merge by PR, then git pull --ff-only there"
     if tool in EDIT_TOOLS:
         target = inp.get(EDIT_TOOLS[tool]) or ""
-        root = target and in_production(_path(target, cwd), production_roots())
+        opened = tool_path(target, cwd)   # as Claude Code opens it (a /c/ path, spaces around it, ~)
+        root = opened and in_production(_path(opened, cwd), production_roots())
         return f"{tool} refused: {target} is in the production checkout {root}; {fix}" if root else None
     roots = None
     for words, d in cmds:
@@ -1825,9 +1842,10 @@ STREAM = re.compile(r"(?<=[^\\/:]):[^\\/]*$")   # an NTFS stream's name (file::$
 
 
 def _edit_target(inp: dict, tool: str, cwd: str) -> str:
-    """A tool edit's file as an absolute path: the tool's path is literal (file.json::$DATA holds no variable)."""
-    raw = str(inp.get(EDIT_TOOLS[tool]) or "")
-    return os.path.abspath(os.path.join(cwd, raw)) if raw else ""
+    """A tool edit's file as an absolute path, read as Claude Code opens it (tool_path): the tool's path is literal
+    (file.json::$DATA holds no variable)."""
+    opened = tool_path(inp.get(EDIT_TOOLS[tool]), cwd)
+    return os.path.abspath(opened) if opened else ""
 
 
 def _edit_text(inp: dict) -> str:
@@ -2936,11 +2954,11 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
         if target and _is_usage_allow(target):
             return ("override", f"{tool} refused: {target} lifts the usage guard; brain usage allow is "
                                 f"{config.owner_of()}'s, in their own terminal", None)
-        raw = str(inp.get(EDIT_TOOLS[tool]) or "")   # a tool's path is literal: file.json::$DATA holds no variable
-        if target and (_is_roots(target) or _is_roots(os.path.join(cwd, raw))):
+        raw = tool_path(inp.get(EDIT_TOOLS[tool]), cwd)   # as written: a link before a .. is followed
+        if target and (_is_roots(target) or _is_roots(raw)):
             return ("override", f"{tool} refused: {target} marks the coordinators' chain roots; brain handover root "
                                 f"is {config.owner_of()}'s, in their own terminal", None)
-        if target and (app_files(target) or app_files(os.path.join(cwd, raw))):
+        if target and (app_files(target) or app_files(raw)):
             return ("override", f"{tool} refused: {target} is the desktop app's session files (or the guards' index of "
                                 "them), which the guards read to let Remote Control and archive_session through; the "
                                 "app writes them, a session writes none", None)
@@ -5849,6 +5867,7 @@ def _judge(stdin=None, stdout=None) -> int:
             except Exception as exc:  # noqa: BLE001
                 _log(guard, exc)
                 reason = f"brain guard: {reason}."
+            reason = " ".join(reason.splitlines())   # one line: a tool's path may end with a newline it quotes
             (stdout or sys.stdout).write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}) + "\n")
             return 0
