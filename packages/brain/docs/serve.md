@@ -41,7 +41,7 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
 | `/v1/health` | `{engine, api, graph_loaded}`: the engine's version and whether a graph is loaded; served **without the token** | none |
 | `/v1/projects` | `{default, projects: [{id, title, personal}]}`: the registry. A project of the personal sphere carries `{id, personal: true}` only | none |
 | `/v1/items` | `brain items --json`'s rows, each with the item's `props` in full | `status`, `priority`, `prop` (`K` or `K=TEXT`), `type`, `milestone` (repeatable); `text`, `wave`, `repo`, `all` (`1`: every status), `limit` |
-| `/v1/items/<id>` | `brain item show --json`, `history` null (git is not read) | `project` |
+| `/v1/items/<id>` | `brain item show --json`, `history` null (git is not read); the id is one step of the path: its slashes percent-encoded (`doc%3Aapp%3Adocs%2Fguide.md`), a `%` as `%25` | `project` |
 | `/v1/queue` | `brain queue --json` v1 without the transcripts' denied calls (`--no-transcripts`) | `project`; `all=1`: every project's documents, as `--all` |
 | `/v1/decisions/pending` | `brain decision pending --json` | `project`; `all=1`: every project's |
 
@@ -75,6 +75,10 @@ An error carries the HTTP status and a code:
 | 405 | `method_not_allowed` | any method but GET and HEAD (`Allow: GET, HEAD`) |
 | 413 | `payload_too_large` | a request body over 1 MB |
 | 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a read that broke (the log says why) |
+
+An edge whose end is in no store (a merge that lost a node) does not stop a read: it is left out of the answer, and the
+server's log says how many, with the first ones, at each load of the graph. `brain item show` and `brain items` do the
+same, on stderr. `brain check` still refuses the store.
 
 A reader treats an unknown code by its status.
 

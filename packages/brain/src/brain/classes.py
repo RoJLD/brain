@@ -452,6 +452,19 @@ def store_of(declared: list[Store], path: str) -> Store | None:
     return None
 
 
+def machine_bases(declared: list[Store]) -> list[tuple[Path, Store]]:
+    """Each declared machine path, expanded and resolved, with its store, in their order; one whose home cannot be
+    found matches nothing. A reader of many files asks once and compares paths (brain.jsonld, brain.yamlcache)."""
+    out = []
+    for s in declared:
+        for m in s.machine:
+            try:
+                out.append((expand(m).resolve(), s))
+            except (OSError, RuntimeError):
+                continue
+    return out
+
+
 def default_stores(declared: list[Store]) -> list[Store]:
     """The engine stores (:data:`ENGINE_STORES`) that no declared store covers, each a store of its suggested class:
     the class it takes until the brain declares it (COMPAT-6)."""

@@ -17,6 +17,13 @@ brain graphs --all                # every registered project, then the projects 
 It exits 0: it is a report. A store that does not parse, a missing file or a code index declaration this machine
 cannot serve is shown on its row and never stops the list. `--project` and `--all` together are refused.
 
+**The personal sphere.** `--all` (the list, the atlas and the search) leaves out each project of the personal sphere, by
+the rule of `brain serve` ([serve.md](serve.md), one function: `brain.scopes.personal`): under the scope tree's sphere
+`personal`, or with a class floor of confidential or stricter. Its store is left out too where another project shares or
+overlays it. The list names these projects on stderr; the search names their stores in `skipped`, with no class and no
+count. `--all --personal` reads them, in the owner's own terminal: the flag is refused in an agent's session (exit 2).
+One project, named with `--project` or stood in, is listed and searched as any other.
+
 ## What it lists
 
 | Section | Kind | What it says | Read from |

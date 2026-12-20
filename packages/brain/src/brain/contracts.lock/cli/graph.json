@@ -5,6 +5,7 @@
   "--format",
   "--hops",
   "--out",
+  "--personal",
   "--project",
   "--select",
   "--store",

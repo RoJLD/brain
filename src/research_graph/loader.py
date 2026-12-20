@@ -12,6 +12,9 @@ from . import aliases, premises, yamlio
 from .model import FOREIGN
 from .schema import Schema, load_schema
 
+LEFT_OUT = "left_out"   # graph.graph[LEFT_OUT]: the edges load_lenient left out, each said in one line
+LEFT_OUT_SHOWN = 3
+
 
 class ValidationError(Exception):
     def __init__(self, errors: list[str]):
@@ -74,9 +77,10 @@ def _edge_problems(s, d, et, schema: Schema, seen: set[str], foreign: Mapping, g
 
 
 def _add_edges(g: nx.DiGraph, raw_edges: list, schema: Schema, seen: set[str], foreign: Mapping,
-               errors: list[str]) -> None:
+               errors: list[str], lenient: bool = False) -> None:
     """The store's edges into ``g``. An endpoint the store does not hold is refused as unknown, unless ``foreign``
-    holds it (another store's node: added once, see :func:`_foreign_node`); one end at least is the store's own."""
+    holds it (another store's node: added once, see :func:`_foreign_node`); one end at least is the store's own.
+    ``lenient``: an edge whose only fault is an unknown end is left out and listed (:func:`left_out`)."""
     memo: dict = {}   # the alias index, built once on the first unknown end (aliases.hint)
     for re_ in raw_edges:
         if not isinstance(re_, dict):
@@ -89,6 +93,9 @@ def _add_edges(g: nx.DiGraph, raw_edges: list, schema: Schema, seen: set[str], f
         if premises.is_premise(et) and et in schema.edge_types and problems and missing:
             # a premise whose end is gone (a regenerated node): set aside, refused by check by name (premises)
             premises.set_aside(g, s, d, et, re_.get("props"), missing)
+            continue
+        if lenient and missing and et in schema.edge_types:
+            g.graph.setdefault(LEFT_OUT, []).append(f"{s} -{et}-> {d}: unknown {', '.join(missing)}")
             continue
         errors += problems
         if problems:
@@ -135,6 +142,34 @@ def load_store(store_dir: str | Path, schema: Schema | None = None,
     return _load_store(Path(store_dir), schema, foreign)
 
 
+def load_lenient(store_dir: str | Path, foreign: Mapping[str, Mapping | str] | None = None) -> nx.DiGraph:
+    """:func:`load_store` for a read: a store it refuses only because an edge names an id no store given holds (a
+    merge that lost a node's file) is loaded without those edges, which :func:`left_out` lists for the reader to say.
+    Any other fault is refused as before, and ``check`` (:func:`load_store`) still refuses every one. A sound store
+    costs what it did: its snapshot is the strict load's; a store with such an edge is read from its files."""
+    try:
+        return load_store(store_dir, foreign=foreign)
+    except ValidationError:
+        return _load_store(Path(store_dir), None, foreign, lenient=True)
+
+
+def left_out(g: nx.DiGraph) -> list[str]:
+    """The edges :func:`load_lenient` left out of ``g``, each ``<from> -<type>-> <to>: unknown <end>``; [] for a
+    sound store."""
+    return list(g.graph.get(LEFT_OUT, []))
+
+
+def left_out_note(g: nx.DiGraph, store: str | Path) -> str:
+    """What a read says of :func:`left_out`, on one line: how many, the first ones, where to see them all; '' when
+    nothing was left out."""
+    lost = left_out(g)
+    if not lost:
+        return ""
+    more = f"; and {len(lost) - LEFT_OUT_SHOWN} more" if len(lost) > LEFT_OUT_SHOWN else ""
+    return " ".join(f"{Path(store).as_posix()}: {len(lost)} edge(s) left out, an end is in no store: {'; '.join(lost[:LEFT_OUT_SHOWN])}{more} "
+                    "(check refuses the store until they are fixed)".split())
+
+
 def _own_data(g: nx.DiGraph) -> dict:
     """The snapshot of a loaded store: :func:`research_graph.snapshots.graph_data` with each other store's node
     emptied (its id alone, listed in ``foreign``), so no other store's text is written."""
@@ -157,8 +192,9 @@ def _with_foreign(data: dict, foreign: Mapping) -> nx.DiGraph:
     return g
 
 
-def _load_store(store: Path, schema: Schema | None, foreign: Mapping[str, Mapping | str] | None) -> nx.DiGraph:
-    """:func:`load_store`, always from the store's files."""
+def _load_store(store: Path, schema: Schema | None, foreign: Mapping[str, Mapping | str] | None,
+                lenient: bool = False) -> nx.DiGraph:
+    """:func:`load_store` (``lenient``: :func:`load_lenient`), always from the store's files."""
 
     structural: list[str] = []
     if schema is None and not (store / "schema.yaml").exists():
@@ -226,7 +262,7 @@ def _load_store(store: Path, schema: Schema | None, foreign: Mapping[str, Mappin
             props=rn.get("props", {}),
         )
 
-    _add_edges(g, raw_edges, schema, seen, foreign or {}, errors)
+    _add_edges(g, raw_edges, schema, seen, foreign or {}, errors, lenient)
 
     if errors:
         raise ValidationError(errors)

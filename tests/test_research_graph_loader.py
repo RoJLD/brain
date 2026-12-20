@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from research_graph.loader import ValidationError, load_store, read_foreign
+from research_graph.loader import ValidationError, left_out, left_out_note, load_lenient, load_store, read_foreign
 from research_graph.model import FOREIGN
 from tests.two_stores import two_stores
 
@@ -206,3 +206,30 @@ def test_read_foreign_skips_what_does_not_parse_and_keeps_the_first_store(tmp_pa
     ids = read_foreign([("parent", parent), ("home", home), ("gone", tmp_path / "nowhere")])
     assert ids["wi-s"] == {"store": "parent", "type": "WorkItem", "title": "Parent step", "status": "todo"}
     assert ids["wi-a"]["store"] == "home" and set(ids) == {"wi-s", "ms-parent", "wi-a", "wi-b", "ms-home", "adr-x"}
+
+
+def test_a_lenient_load_leaves_out_the_edges_whose_end_is_missing_and_lists_them(tmp_path):
+    """wi-brain-reads-skip-broken-edge: a read goes on without them; any other fault is refused as before."""
+    store = _schema_only(tmp_path)
+    (store / "nodes" / "n.yaml").write_text("- {id: a, type: Experiment, status: open, title: t}\n"
+                                            "- {id: b, type: Experiment, status: open, title: t}\n", encoding="utf-8")
+    ghosts = "".join(f"- {{from: a, to: ghost-{i}, type: tests}}\n" for i in range(4))
+    (store / "edges.yaml").write_text("- {from: a, to: b, type: tests}\n- {from: lost, to: far, type: tests}\n" + ghosts,
+                                      encoding="utf-8")
+    g = load_lenient(store, foreign={"far": "other:graph"})
+    assert set(g.edges) == {("a", "b")} and set(g) == {"a", "b"}
+    assert len(left_out(g)) == 5 and left_out(g)[0] == "lost -tests-> far: unknown source 'lost'"
+    note = left_out_note(g, store)
+    assert "5 edge(s) left out, an end is in no store" in note and "; and 2 more (check refuses" in note
+    with pytest.raises(ValidationError):
+        load_store(store, foreign={"far": "other:graph"})
+    (store / "edges.yaml").write_text("- {from: a, to: b, type: bogus}\n- {from: a, to: ghost, type: tests}\n",
+                                      encoding="utf-8")
+    with pytest.raises(ValidationError, match="unknown type 'bogus'"):
+        load_lenient(store)
+
+
+def test_a_sound_store_loads_the_same_either_way():
+    g, strict = load_lenient(STORE), load_store(STORE)
+    assert dict(g.nodes(data=True)) == dict(strict.nodes(data=True)) and set(g.edges) == set(strict.edges)
+    assert left_out(g) == [] and left_out_note(g, STORE) == ""
