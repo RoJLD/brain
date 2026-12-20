@@ -147,3 +147,12 @@ def test_a_relative_store_is_the_named_projects_not_the_working_folders(brain, c
     assert code == 0 and json.loads(out)["id"] == "wi-club"
     code, out, _ = _run(capsys, "--store", "notes/graph", "graph", "export", "--format", "lens")   # none named: here
     assert "wi-lab" in out and json.loads(out)["meta"]["project"] == "lab"
+
+
+def test_a_scope_tree_that_does_not_parse_hides_each_project_placed_in_it(brain, capsys):
+    """Life is personal through a folder only scopes.yaml declares: unread, its place is unknown (fail closed)."""
+    (brain / "lab" / "scopes.yaml").write_text("v: 1\nscopes: [unclosed\n", encoding="utf-8")
+    tree = scopes.load(brain / "lab")
+    assert tree.problems and scopes.personal(tree, "life") and not scopes.personal(tree, "lab")
+    _, out, _ = _run(capsys, "graphs", "--all", "--json")
+    assert [p["name"] for p in json.loads(out)["projects"]] == ["lab", "club"]
