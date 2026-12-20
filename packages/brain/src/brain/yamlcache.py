@@ -151,17 +151,10 @@ def folder_class(folder: Path, machines: list[tuple[Path, str]]) -> str:
 
 
 def machine_bases(declared: list) -> list[tuple[Path, str]]:
-    """Each declared machine path ($BRAIN_HOME/..., ~/...), expanded and resolved once, and its store's class; one
-    whose home cannot be found matches nothing (brain.jsonld.machine_store)."""
+    """Each declared machine path ($BRAIN_HOME/..., ~/...), expanded and resolved once, and its store's class
+    (brain.classes.machine_bases)."""
     from . import classes
-    out = []
-    for s in declared:
-        for m in s.machine:
-            try:
-                out.append((classes.expand(m).resolve(), s.cls))
-            except (OSError, RuntimeError):
-                continue
-    return out
+    return [(base, s.cls) for base, s in classes.machine_bases(declared)]
 
 
 def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Path, str]],

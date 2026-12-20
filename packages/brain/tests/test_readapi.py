@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from brain import cli, contracts, graph, ipcauth, ipchealth, readapi, reads, schema
@@ -105,6 +106,43 @@ def test_one_item_is_item_show_without_its_history(httpd, brain, store):
     status, doc, _ = _get(httpd, "/v1/items/wi-nope")
     assert status == 404 and doc["error"]["code"] == "not_found"
     _valid(doc)
+
+
+@pytest.mark.parametrize("nid", ["doc:alpha:docs/guide.md", "doc:alpha:docs/guide.md::a-part", "test:alpha:tests/test_x.py",
+                                 "workflow:alpha:.github/workflows/ci.yml", "cfg:alpha:guards.shell%3Acommit",
+                                 "h2-sweep=iorb"])
+def test_an_id_with_a_slash_is_answered_percent_encoded(httpd, store, nid):
+    """wi-brain-api-item-slash-ids: the ids of the documents, the tests and the workflows, as brain item show."""
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write(f'\n- {{id: "{nid}", type: WorkItem, status: todo, title: Deep}}\n')
+    status, doc, _ = _get(httpd, "/v1/items/" + quote(nid, safe=""))
+    assert status == 200 and doc["data"]["id"] == nid and doc["data"]["title"] == "Deep"
+    _valid(doc)
+
+
+@pytest.mark.parametrize("path", [
+    "doc:alpha:docs/guide.md",                        # a raw slash: another path, not this endpoint's id
+    "..%2F..%2Fconfig.json", "doc%2F..%2F..%2Fconfig.json", "doc:alpha:..%2Fsecret.md", "doc:alpha:a%2F.%2Fb",
+    "doc%2F%2Fx", "%2Fetc%2Fpasswd", "doc%2F", "doc%2F..", "a%5C..%5Cb", "wi-a%0A", "wi-a%00", "a%20b",
+    "%252E%252E%252Fx", ""])
+def test_a_path_that_climbs_or_is_no_id_is_still_a_404(httpd, path):
+    status, doc, _ = _get(httpd, "/v1/items/" + path)
+    assert status == 404 and doc["error"]["message"].startswith("no such endpoint")
+
+
+def test_a_doubly_encoded_climb_is_only_an_unknown_id(httpd):
+    status, doc, _ = _get(httpd, "/v1/items/doc%252F..%252Fx")
+    assert status == 404 and "no such node" in doc["error"]["message"]
+
+
+def test_a_personal_node_with_a_slash_stays_hidden(httpd, brain, store):
+    nid = "doc:life:notes/plan.md"
+    with (brain.parent / "life" / "notes" / "graph" / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write(f'- {{id: "{nid}", type: WorkItem, status: todo, title: "{LIFE_TITLE}"}}\n')
+    with (store / "edges" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write(f'\n- {{from: wi-alpha-a, to: "{nid}", type: depends_on}}\n')
+    status, doc, _ = _get(httpd, "/v1/items/" + quote(nid, safe=""))
+    assert status == 404 and "life" not in json.dumps(doc)
 
 
 def test_the_queue_and_the_pending_decisions_are_their_commands_documents(httpd):

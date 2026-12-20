@@ -12,7 +12,7 @@ from .export_gitnexus import build_payload, push
 from .init import init_store
 from .kanban import FILE as KANBAN_FILE
 from .kanban import kanban_stale, render_kanban, view_path, write_kanban
-from .loader import ValidationError, apply_overlay, load_store, read_foreign
+from .loader import ValidationError, apply_overlay, left_out_note, load_lenient, load_store, read_foreign
 from .model import LayeredGraph
 from .roadmap import FILE as ROADMAP_FILE
 from .roadmap import render_roadmap, roadmap_stale, write_roadmap
@@ -285,7 +285,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        graph = load_store(args.store, foreign=_foreign(args))
+        # a listing reads on without an edge whose end is missing; check, whatever writes a file and the priorities
+        # (proposed from the dependencies, then applied to the nodes) refuse the store
+        listing = args.cmd in VIEWS and args.cmd != "priorities" and not getattr(args, "write", False)
+        graph = (load_lenient if listing else load_store)(args.store, foreign=_foreign(args))
+        note = left_out_note(graph, args.store)
+        if note:
+            print(note, file=sys.stderr)
         for overlay in args.overlay:
             apply_overlay(graph, overlay, args.repo_root)
     except ValidationError as exc:

@@ -816,6 +816,9 @@ def research_graph_json(root: Path, store: Path, *args: str):
     if code:
         print(f"brain: research_graph {' '.join(args)} failed: {stderr.strip()[-300:]}", file=sys.stderr)
         return None
+    for line in stderr.splitlines():   # what the read left out is said, the rest of a success's stderr is not
+        if "edge(s) left out" in line:
+            print(f"brain: {line}", file=sys.stderr)
     try:
         return json.loads(stdout)
     except ValueError:
