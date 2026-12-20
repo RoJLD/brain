@@ -7,27 +7,37 @@ One secret per name, readable by this machine's user only, never printed, never 
 - ``keychain``: macOS's ``security``, the value written through ``security -i``'s standard input;
 - ``secret-service``: Linux's libsecret through ``secret-tool``, the value on its standard input;
 - ``systemd-creds``: Linux's systemd credentials (``systemd-creds --user``, systemd 256 or later), each value encrypted
-  into ``$BRAIN_HOME/vault/creds/<key>.cred`` with the TPM2 chip when the machine has one, else systemd's host key:
-  for a Linux without a desktop keyring (a server); chosen by ``BRAIN_KEYSTORE`` until it is proven on a real TPM;
-  a fleet mixes machines with and without a TPM, since each machine's key is its own;
+  into ``$BRAIN_HOME/vault/creds/<key>.cred`` with the TPM2 chip and systemd's host key: for a Linux without a desktop
+  keyring (a server). Without a TPM2 systemd uses its host key alone, a file of the same disk: never by itself, only
+  when ``BRAIN_KEYSTORE`` names this keystore; a fleet mixes machines with and without a TPM, since each machine's key
+  is its own;
 - ``keyring``: the Python keyring package when it is importable (any system);
 - ``file``: ``$BRAIN_VAULT_IDENTITY_FILE``, a file the owner mounts (a container instance's Secret): read only;
 - ``memory``: a process-local dict, for the tests only (``BRAIN_KEYSTORE=memory``).
 
-:func:`backend` picks ``$BRAIN_KEYSTORE`` when set, else the file when ``$BRAIN_VAULT_IDENTITY_FILE`` is set, else the
-system's own, else keyring; ``None`` when none is available (the vault is then "available, off" on this machine).
+:func:`choose` picks ``$BRAIN_KEYSTORE`` when set, else the file when ``$BRAIN_VAULT_IDENTITY_FILE`` is set, else the
+keystore this machine's key was created in (its record, given by the caller), else the system's own: Credential Manager,
+the keychain, on Linux the Secret Service when one answers with a keyring to write to, then ``systemd-creds`` when
+systemd is 256 or later and a TPM2 is there, then keyring; none otherwise (the vault is then "available, off" on this
+machine). It says why, and ``brain vault status`` shows it. A key that is there but does not open is an error
+(:class:`KeystoreError`), never read as no key: a caller would create another one over it.
 A value is one line of text: a caller encodes a binary or multi-line key (base64).
 """
 
 from __future__ import annotations
 
+import base64
 import os
+import re
 import shutil
 import subprocess
 import sys
+from typing import NamedTuple
 
 SERVICE = "brain-vault"
 BACKENDS = ("wincred", "keychain", "secret-service", "systemd-creds", "keyring", "file", "memory")
+PLATFORM = sys.platform
+PROBE_S = 10   # seconds given to a program asked whether its keystore can be used here
 
 
 class KeystoreError(RuntimeError):
@@ -36,9 +46,19 @@ class KeystoreError(RuntimeError):
 
 class Backend:
     name = ""
+    own = "this system's own"     # why a new key goes there, when it is available
 
     def available(self) -> bool:
+        """Whether this machine can have this keystore at all (its system, its program)."""
         return True
+
+    def fit(self) -> tuple[bool, str]:
+        """Whether a new key goes there by itself, and why; '' for a keystore of another system."""
+        return (True, self.own) if self.available() else (False, "")
+
+    def sealed_by(self, key: str) -> str:
+        """What encrypts the entry of ``key``, when the keystore has several ways ('' otherwise)."""
+        return ""
 
     def get(self, key: str) -> str | None:
         raise NotImplementedError
@@ -102,7 +122,7 @@ class WinCred(Backend):
     TYPE_GENERIC, PERSIST_LOCAL_MACHINE, NOT_FOUND = 1, 2, 1168
 
     def available(self):
-        return sys.platform == "win32"
+        return PLATFORM == "win32"
 
     def _api(self):
         import ctypes
@@ -168,12 +188,19 @@ class WinCred(Backend):
         raise KeystoreError(f"Credential Manager: delete failed (error {ctypes.get_last_error()})")
 
 
-def _run(argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+def _run(argv: list[str], stdin: str | None = None, timeout: float = 30) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=30,
+        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout,
                               stdin=None if stdin is not None else subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         raise KeystoreError(f"{argv[0]}: {type(exc).__name__}") from None
+
+
+def _said(r: subprocess.CompletedProcess, *secrets: str) -> str:
+    """Why a program failed: its exit code and its last line on stderr, left out when it holds one of ``secrets``."""
+    lines = [x.strip() for x in (r.stderr or "").splitlines() if x.strip()]
+    last = lines[-1][:200] if lines and not any(x and x in (r.stderr or "") for x in secrets) else ""
+    return f"exit {r.returncode}" + (f": {last}" if last else "")
 
 
 class Keychain(Backend):
@@ -182,7 +209,7 @@ class Keychain(Backend):
     run = staticmethod(_run)
 
     def available(self):
-        return sys.platform == "darwin" and bool(shutil.which("security"))
+        return PLATFORM == "darwin" and bool(shutil.which("security"))
 
     def get(self, key):
         r = self.run(["security", "find-generic-password", "-s", SERVICE, "-a", key, "-w"])
@@ -206,31 +233,103 @@ class SecretService(Backend):
     run = staticmethod(_run)
 
     def available(self):
-        return sys.platform.startswith("linux") and bool(shutil.which("secret-tool"))
+        return PLATFORM.startswith("linux") and bool(shutil.which("secret-tool"))
+
+    def fit(self):
+        """A desktop's: a Secret Service answers and has a keyring to write to, or a desktop's session to create one.
+        ``secret-tool`` on a server is neither: no service answers, or one (gnome-keyring) that can keep nothing."""
+        if not self.available():
+            return False, "secret-tool is not installed" if PLATFORM.startswith("linux") else ""
+        try:
+            self._lookup("probe", timeout=PROBE_S)       # no such entry: it reads nothing
+            graphical = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+            if not graphical and shutil.which("busctl"):
+                r = self._ask("ReadAlias", "s", "default", timeout=PROBE_S)
+                if r.returncode == 0 and r.stdout.strip() == 'o "/"':
+                    return False, "a Secret Service with no keyring to write to (no desktop session)"
+        except KeystoreError as exc:
+            return False, str(exc)
+        return True, "a desktop's Secret Service answers"
 
     def get(self, key):
-        r = self.run(["secret-tool", "lookup", "service", SERVICE, "account", key])
-        return r.stdout.strip() or None if r.returncode == 0 else None
+        value = self._lookup(key)
+        if value is None and self._locked(key):
+            raise KeystoreError(f"the Secret Service could not be read (the entry {key} is in a locked keyring): unlock "
+                                "it in the desktop's session")
+        return value
+
+    def _ask(self, *call, **limits):
+        """A method of the Secret Service that reads no value."""
+        return self.run(["busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets",
+                         "org.freedesktop.Secret.Service", *call], **limits)
+
+    def _locked(self, key) -> bool:
+        """Whether an entry is there behind a lock nobody opened: ``secret-tool`` then says nothing, as for none.
+        ``SearchItems`` names the unlocked and the locked ones (two counted lists of paths), never a value."""
+        if not shutil.which("busctl"):
+            return False
+        r = self._ask("SearchItems", "a{ss}", "2", "service", SERVICE, "account", key)
+        words = (r.stdout or "").split() if r.returncode == 0 else []
+        counts = [int(w) for w in words if w.isdigit()]
+        return words[:1] == ["aoao"] and len(counts) == 2 and counts[1] > 0
+
+    def _lookup(self, key, **limits):
+        r = self.run(["secret-tool", "lookup", "service", SERVICE, "account", key], **limits)
+        if r.returncode == 0:
+            return r.stdout.strip() or None
+        # it exits 1 for "no such entry" too, then says nothing: its own line on stderr is a failure, never "no key"
+        if any(x.startswith("secret-tool: ") for x in (r.stderr or "").splitlines()):
+            raise KeystoreError(f"the Secret Service could not be read ({_said(r)})")
+        return None
 
     def set(self, key, value):
         r = self.run(["secret-tool", "store", f"--label={SERVICE} {key}", "service", SERVICE, "account", key],
                      stdin=_one_line(value))
         if r.returncode:
-            raise KeystoreError(f"secret-tool: write failed (exit {r.returncode})")
+            raise KeystoreError(f"secret-tool: write failed ({_said(r, value)}); the desktop's keyring must be open")
 
     def delete(self, key):
         return self.run(["secret-tool", "clear", "service", SERVICE, "account", key]).returncode == 0
 
 
 class SystemdCreds(Backend):
-    """systemd's credentials as a user (``systemd-creds --user``): each value encrypted to a file, bound to this
-    machine's TPM2 when it has one (``--with-key=auto``), the plain value only on the tool's standard input and
-    output."""
+    """systemd's credentials as a user (``systemd-creds --user``): each value encrypted to a file, the plain value only
+    on the tool's standard input and output.
+
+    systemd seals with the TPM2 and its host key when it can, else with the host key alone, and exits 0 either way: an
+    ordinary user's ``--with-key`` never reaches the service that seals. So each new entry's own header is read: one
+    sealed without the TPM2 is refused, unless ``BRAIN_KEYSTORE`` named this keystore (``host_key``) or the entry it
+    replaces was already so."""
     name = "systemd-creds"
     run = staticmethod(_run)
+    host_key = True      # an entry under the host key alone is accepted; False when the brain chose it (backend)
+    VERSION = 256        # systemd-creds --user
+    # the first 16 bytes of an entry sealed for a user with the TPM2 and the host key: without, then with, a signed
+    # PCR policy (systemd's src/shared/creds-util.h, CRED_AES256_GCM_BY_HOST_AND_TPM2_HMAC[_WITH_PK]_SCOPED)
+    TPM2_IDS = ("ef4ac13679a9480ea7db68897f9f165d", "adbc4ca3efb64201ba881b6f2e4095ea")
+    HOST_ID = "55b9ed1d38594d43a8319d2ebb332ac6"     # CRED_AES256_GCM_BY_HOST_SCOPED: the host key alone
+    TPM2, HOST, UNKNOWN = "TPM2 and host key", "host key only, no TPM2", "its header is not one the brain knows"
 
     def available(self):
-        return sys.platform.startswith("linux") and bool(shutil.which("systemd-creds"))
+        return PLATFORM.startswith("linux") and bool(shutil.which("systemd-creds"))
+
+    def fit(self):
+        if not self.available():
+            return False, "systemd-creds is not installed" if PLATFORM.startswith("linux") else ""
+        try:
+            m = re.match(r"systemd (\d+)", self.run(["systemd-creds", "--version"], timeout=PROBE_S).stdout or "")
+            version = int(m.group(1)) if m else 0
+            if version < self.VERSION:
+                return False, f"systemd {version or '?'}, {self.VERSION} or later is needed"
+            # 0 only when systemd itself can use the chip (firmware, driver, libraries); 257 moved the verb
+            tool = "systemd-analyze" if version > 256 and shutil.which("systemd-analyze") else "systemd-creds"
+            r = self.run([tool, "has-tpm2"], timeout=PROBE_S)
+            if r.returncode:
+                lacks = ", ".join(x[1:] for x in (r.stdout or "").splitlines() if x.startswith("-"))
+                return False, f"no TPM2 systemd can use ({f'missing: {lacks}; ' if lacks else ''}{tool} has-tpm2)"
+        except KeystoreError as exc:
+            return False, str(exc)
+        return True, f"systemd {version} and a TPM2"
 
     @staticmethod
     def folder():
@@ -242,23 +341,61 @@ class SystemdCreds(Backend):
             raise KeystoreError(f"systemd-creds: {key!r} is not a credential's name")
         return self.folder() / f"{key}.cred"
 
+    @classmethod
+    def _seal(cls, f) -> str:
+        """What an entry is sealed with: its header says it (base64, the key's type first)."""
+        try:
+            head = base64.b64decode("".join(f.read_text(encoding="ascii").split())[:24])[:16].hex()
+        except (OSError, ValueError):
+            return cls.UNKNOWN
+        return cls.TPM2 if head in cls.TPM2_IDS else cls.HOST if head == cls.HOST_ID else cls.UNKNOWN
+
+    def sealed_by(self, key):
+        f = self.file(key)
+        return self._seal(f) if f.is_file() else ""
+
     def get(self, key):
         f = self.file(key)
         if not f.is_file():
             return None
-        r = self.run(["systemd-creds", "--user", "decrypt", f"--name={key}", str(f), "-"])
-        return r.stdout.strip() or None if r.returncode == 0 else None
+        r = self._decrypt(key, f)
+        value = r.stdout.strip() if r.returncode == 0 else ""
+        if not value:
+            raise KeystoreError(f"{f} is there but could not be opened (systemd-creds, {_said(r)}): made on another "
+                                "machine or by another user, a TPM2 cleared or a firmware setting changed since, or "
+                                "systemd's credentials service not answering. It is left as it is, and no new key is "
+                                "made over it: delete it yourself once you give that key up")
+        return value
+
+    def _decrypt(self, key, f):
+        return self.run(["systemd-creds", "--user", "decrypt", f"--name={key}", str(f), "-"])
+
+    def _host_key_ok(self, key: str) -> bool:
+        """Whether ``key`` may be sealed without the TPM2: asked by name, or its entry already is (a rotation moves
+        ``<key>`` to ``<key>-previous``, as protected as it was)."""
+        if self.host_key:
+            return True
+        old = next((f for f in (self.file(key), self.file(key.removesuffix("-previous"))) if f.is_file()), None)
+        return old is not None and self._seal(old) == self.HOST
 
     def set(self, key, value):
         f = self.file(key)
         f.parent.mkdir(parents=True, exist_ok=True)
         part = f.with_name(f.name + ".part")
-        r = self.run(["systemd-creds", "--user", "encrypt", "--with-key=auto", f"--name={key}", "-", str(part)],
-                     stdin=_one_line(value))
-        if r.returncode:
+        try:
+            r = self.run(["systemd-creds", "--user", "encrypt", "--with-key=auto", f"--name={key}", "-", str(part)],
+                         stdin=_one_line(value))
+            if r.returncode:
+                raise KeystoreError(f"systemd-creds: encrypt failed ({_said(r, value)})")
+            if self._seal(part) != self.TPM2 and not self._host_key_ok(key):
+                raise KeystoreError("systemd-creds sealed the key without the TPM2 (its host key alone, a file of this "
+                                    "disk): refused, nothing kept; BRAIN_KEYSTORE=systemd-creds accepts it")
+            r = self._decrypt(key, part)
+            if r.returncode or r.stdout.strip() != value.strip():
+                raise KeystoreError(f"systemd-creds: the new entry does not open (exit {r.returncode}): not kept")
+            os.replace(part, f)
+        finally:
             part.unlink(missing_ok=True)
-            raise KeystoreError(f"systemd-creds: encrypt failed (exit {r.returncode})")
-        os.replace(part, f)
 
     def delete(self, key):
         f = self.file(key)
@@ -271,6 +408,7 @@ class SystemdCreds(Backend):
 class Keyring(Backend):
     """The Python keyring package, whatever its backend."""
     name = "keyring"
+    own = "the Python keyring package"
 
     def _mod(self):
         import keyring  # noqa: PLC0415 - optional
@@ -306,19 +444,83 @@ def make(name: str) -> Backend:
             "keyring": Keyring, "memory": Memory}[name]()
 
 
-def backend() -> Backend | None:
-    """$BRAIN_KEYSTORE, else the mounted file, else this system's keystore, else keyring; None when none is there.
-    Under pytest, this machine's real keystore is refused unless BRAIN_TEST_KEYSTORE asks for it: a test that lost
+class Choice(NamedTuple):
+    """The keystore this machine uses (None: none here) and why."""
+    name: str | None
+    why: str
+
+
+_FITS: dict[str, tuple[bool, str]] = {}   # what the programs answered, once per process
+
+
+def _fit(b: Backend) -> tuple[bool, str]:
+    if b.name not in _FITS:
+        _FITS[b.name] = b.fit()
+    return _FITS[b.name]
+
+
+def _in_a_test() -> bool:
+    return bool(os.environ.get("PYTEST_CURRENT_TEST")) and not os.environ.get("BRAIN_TEST_KEYSTORE")
+
+
+def _refuse_in_a_test(name: str) -> None:
+    """Under pytest, this machine's real keystore is refused unless BRAIN_TEST_KEYSTORE asks for it: a test that lost
     its BRAIN_KEYSTORE=memory would otherwise write the owner's device key (it happened on 2026-11-03)."""
+    if name not in ("memory", "file") and _in_a_test():
+        raise KeystoreError(f"a test reached this machine's keystore ({name}): tests use BRAIN_KEYSTORE=memory "
+                            "(monkeypatch.context(), never monkeypatch.undo())")
+
+
+def choose(held: str | None = None) -> Choice:
+    """$BRAIN_KEYSTORE, else the mounted file, else ``held`` (the keystore this machine's key was created in: a key is
+    never looked for elsewhere because a program was installed or a desktop is closed), else the first that fits, else
+    none with what each lacks. KeystoreError when ``held`` is not here: another keystore would read as "no key"."""
     forced = os.environ.get("BRAIN_KEYSTORE")
     if forced:
-        b = make(forced)
-    elif os.environ.get("BRAIN_VAULT_IDENTITY_FILE"):
-        b = make("file")
-    else:
-        b = next((x for x in (WinCred(), Keychain(), SecretService(), Keyring()) if x.available()), None)
-    if (b is not None and b.name not in ("memory", "file") and os.environ.get("PYTEST_CURRENT_TEST")
-            and not os.environ.get("BRAIN_TEST_KEYSTORE")):
-        raise KeystoreError(f"a test reached this machine's keystore ({b.name}): tests use BRAIN_KEYSTORE=memory "
-                            "(monkeypatch.context(), never monkeypatch.undo())")
+        return Choice(make(forced).name, "BRAIN_KEYSTORE names it")
+    if os.environ.get("BRAIN_VAULT_IDENTITY_FILE"):
+        return Choice("file", "BRAIN_VAULT_IDENTITY_FILE names the key file")
+    if held and held not in ("memory", "file"):
+        if not make(held).available():
+            raise KeystoreError(f"this machine's key was created in the {held} keystore, which is not here: bring it "
+                                "back, or name another one with BRAIN_KEYSTORE to make a new key there")
+        return Choice(held, "this machine's key was created there")
+    if _in_a_test():    # nothing is probed: the first one that could be here is refused by backend()
+        found = next((b for b in (WinCred(), Keychain(), SecretService(), Keyring()) if b.available()), None)
+        return Choice(found.name if found else None, "a test")
+    lacks = []
+    for b in (WinCred(), Keychain(), SecretService(), SystemdCreds(), Keyring()):
+        ok, why = _fit(b)
+        if ok:
+            return Choice(b.name, "; ".join([why, *lacks]))
+        if why:
+            lacks.append(f"{b.name}: {why}")
+    return Choice(None, "; ".join(lacks))
+
+
+def backend(held: str | None = None) -> Backend | None:
+    """The keystore :func:`choose` names; None when this machine has none."""
+    pick = choose(held)
+    if pick.name is None:
+        return None
+    _refuse_in_a_test(pick.name)
+    b = make(pick.name)
+    if isinstance(b, SystemdCreds):
+        b.host_key = bool(os.environ.get("BRAIN_KEYSTORE"))
     return b
+
+
+def ways() -> str:
+    """What gives a machine without a keystore one: its owner's choice."""
+    if not PLATFORM.startswith("linux"):
+        return "Credential Manager (Windows), the keychain (macOS) or the Python keyring package"
+    return ("a TPM2 systemd can use (turned on in the firmware, the libtss2 libraries installed) and systemd 256 or "
+            "later; or a key file you make and mount, for the vault only (BRAIN_VAULT_IDENTITY_FILE); or "
+            "BRAIN_KEYSTORE=systemd-creds, which accepts systemd's host key alone, a file of the same disk "
+            "(docs/vault.md, « Where each machine keeps its key »)")
+
+
+def none_here() -> str:
+    """Why this machine has no keystore, and what gives it one: the message of every command that needs one."""
+    why = choose().why
+    return "no keystore on this machine" + (f" ({why})" if why else "") + f". Its owner's choice: {ways()}"

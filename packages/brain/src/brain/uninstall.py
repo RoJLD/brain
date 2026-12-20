@@ -353,7 +353,7 @@ def keystore_steps(cfg: config.Config, confirmed: set[str], backend=None) -> lis
     until their recovery is confirmed (the vault's sealed copies then open with the recovery key only)."""
     from . import keystore, vault
     try:
-        ks = backend if backend is not None else keystore.backend()
+        ks = backend if backend is not None else vault.machine_keystore()
         keys = [(k, w) for k, w in ((vault.keystore_key(cfg), "this machine's device key"),
                                     (vault.previous_key(cfg), "its previous key, a rotation not finished"))
                 if ks is not None and ks.get(k) is not None]

@@ -696,6 +696,30 @@ def keystore_key(cfg: config.Config) -> str:
     return f"device-{ident['tenant']}" if ident.get("tenant") else "device"
 
 
+def machine_keystore() -> keystore.Backend | None:
+    """The keystore of this machine's device key: the one device.json says it was created in, else the one the brain
+    chooses for a new key (brain.keystore.choose); None when this machine has none."""
+    return keystore.backend(device().get("keystore"))
+
+
+def _read(ks: keystore.Backend, key: str) -> str | None:
+    """A key of the keystore, None when it holds none; VaultError when it is there but does not open."""
+    try:
+        return ks.get(key)
+    except keystore.KeystoreError as exc:
+        raise VaultError(str(exc)) from None
+
+
+def _keystore_or_refuse() -> keystore.Backend:
+    try:
+        ks = machine_keystore()
+    except keystore.KeystoreError as exc:
+        raise VaultError(str(exc)) from None
+    if ks is None:
+        raise VaultError(keystore.none_here())
+    return ks
+
+
 def host_name() -> str:
     return re.sub(r"[^a-z0-9-]+", "-", socket.gethostname().lower()).strip("-") or "device"
 
@@ -796,10 +820,11 @@ def adapter_of(path: Path, found: dict[str, Adapter] | None = None) -> Adapter:
 
 
 def device_value(cfg: config.Config) -> str:
-    ks = keystore.backend()
-    if ks is None:
-        raise VaultError("no keystore on this machine")
-    value = ks.get(keystore_key(cfg))
+    ks = _keystore_or_refuse()
+    value = _read(ks, keystore_key(cfg))
+    if not value and device().get("public"):   # device.json's key: lost, or behind a keyring nobody has unlocked
+        raise VaultError(f"the device key {device().get('name')} is not in the keystore ({ks.name}), or its keyring is "
+                         "locked: docs/vault.md, « A lost or exposed key »")
     if not value:
         raise VaultError(f"no device key in the keystore ({ks.name}): brain vault device init, in your own terminal")
     return value
@@ -846,8 +871,7 @@ def _keys(cfg: config.Config, ad: Adapter, identity: str) -> list[tuple[str, str
     if identity != "device":
         return [("file", identity)]
     keys = [("ident", device_value(cfg))]
-    ks = keystore.backend()
-    prev = ks.get(previous_key(cfg)) if ks is not None else None
+    prev = _read(_keystore_or_refuse(), previous_key(cfg))
     if prev:
         keys.append(("ident", prev))
     return keys
@@ -938,11 +962,11 @@ def _heal_cut_rotation(cfg: config.Config, found: dict[str, Adapter]) -> None:
     """A rotation killed between the keystore's writes and device.json's (a power cut: no exception to undo it): the
     keystore holds a previous key device.json knows nothing of. When that key is the one device.json declares, it goes
     back to its place and the new one is dropped, unless config.json declares it (an old device.json put back)."""
-    ks, dev, ad = keystore.backend(), device(), found.get("age")
-    prev = ks.get(previous_key(cfg)) if ks is not None else None
+    ks, dev, ad = _keystore_or_refuse(), device(), found.get("age")
+    prev = _read(ks, previous_key(cfg))
     if not prev or not dev.get("public") or dev.get("previous") or dev.get("adapter") != "age" or not ad or not ad.found():
         return
-    current = ks.get(keystore_key(cfg))
+    current = _read(ks, keystore_key(cfg))
     declared = {r.age for r in recipients(cfg)[0].values()}
     if ad.derive(prev) == dev["public"] and (not current or current == prev or ad.derive(current) not in declared):
         _keep(ks, keystore_key(cfg), prev, "the device key")
@@ -980,19 +1004,17 @@ def _first_found(found: dict[str, Adapter], adapter: str | None) -> Adapter:
 
 
 def _device_slot(cfg: config.Config, rotate: bool) -> tuple[keystore.Backend, str | None]:
-    """The keystore, and the device key a rotation replaces; refused when there is one and no rotation, none to
-    rotate, or an unfinished rotation."""
-    ks = keystore.backend()
-    if ks is None:
-        raise VaultError("no keystore on this machine (Credential Manager, keychain, secret-tool or keyring)")
+    """The keystore, and the device key a rotation replaces; refused when there is one and no rotation, one that does
+    not open, none to rotate, or an unfinished rotation."""
+    ks = _keystore_or_refuse()
     key = keystore_key(cfg)
-    current = ks.get(key)
+    current = _read(ks, key)
     if current and not rotate:
         raise VaultError(f"this machine already has a device key ({ks.name}: {keystore.SERVICE}/{key}): brain vault "
                          "device init --rotate replaces it")
     if rotate and not current:
         raise VaultError("no device key to rotate on this machine: brain vault device init")
-    if rotate and ks.get(previous_key(cfg)):
+    if rotate and _read(ks, previous_key(cfg)):
         raise VaultError("the last rotation is not finished: declare the new key, brain vault reseal --apply, then "
                          "brain vault device forget-previous")
     return ks, current
@@ -1183,7 +1205,7 @@ def canary(cfg: config.Config, now: datetime | None = None, found: dict[str, Ada
                 mine = ad.public_id(r.key(ad.name, cfg.root)) if dev.get("adapter") == ad.name else ""
                 if mine and mine in (dev.get("public"), before):
                     if mine == before:
-                        key = keystore.backend().get(previous_key(cfg)) or ""
+                        key = _read(_keystore_or_refuse(), previous_key(cfg)) or ""
                     else:
                         key = ident = ident or device_value(cfg)
                     with _private_dir("c") as tmp:
@@ -1234,20 +1256,14 @@ def status(cfg: config.Config, found: dict[str, Adapter] | None = None) -> dict:
     from . import rotation  # it builds on this module: imported when used
     found = found if found is not None else adapters()
     recs, errors = recipients(cfg)
-    ks = keystore.backend()
     dev = device()
     st = load_state()
-    has_key = False
-    if ks is not None and dev:
-        try:
-            has_key = bool(ks.get(keystore_key(cfg)))
-        except keystore.KeystoreError:
-            has_key = False
+    where, facts = _keystore_facts(cfg, dev)
     version = found["age"].version() if "vault" in cfg.data and found["age"].found() else None
     return {"declared": "vault" in cfg.data, "adapters": {a: found[a].found() for a in ADAPTERS},
             "age_version": _dotted(version) if version else "", "key_class": _class_of(list(recs.values())),
             "mixed": rotation.mixes(cfg) if not errors else [],
-            "keystore": ks.name if ks else None, "device": {**dev, "in_keystore": has_key} if dev else None,
+            "keystore": where.name, "keystore_why": where.why, "device": {**dev, **facts} if dev else None,
             "min_recipients": min_recipients(cfg),
             "recipients": [{"name": r.name, "kind": r.kind, "keys": [a for a in ADAPTERS if r.key(a, cfg.root)],
                             "host": r.host, "fingerprint": r.fingerprint(cfg.root),
@@ -1255,6 +1271,27 @@ def status(cfg: config.Config, found: dict[str, Adapter] | None = None) -> dict:
                             "drilled_at": drilled_at(st, r.name, r.fingerprint(cfg.root))}
                            for r in recs.values()],
             "seals": st["seals"], "stale": rotation.stale_seals(cfg) if not errors else [], "errors": errors}
+
+
+def _keystore_facts(cfg: config.Config, dev: dict) -> tuple[keystore.Choice, dict]:
+    """The keystore this machine uses and why, and what it says of the device key (``dev``, device.json's facts):
+    in_keystore, error (it is there but does not open, or its keystore is not here: not the same as missing) and
+    sealed_by (what encrypts it, when the keystore has several ways)."""
+    facts = {"in_keystore": False, "error": "", "sealed_by": ""}
+    try:
+        where = keystore.choose(dev.get("keystore"))
+        ks = keystore.backend(dev.get("keystore"))
+    except keystore.KeystoreError as exc:
+        return keystore.Choice(None, str(exc)), {**facts, "error": str(exc)}
+    if ks is None:
+        return where, facts
+    if dev:
+        try:
+            facts["sealed_by"] = ks.sealed_by(keystore_key(cfg))
+            facts["in_keystore"] = bool(ks.get(keystore_key(cfg)))
+        except keystore.KeystoreError as exc:
+            facts["error"] = str(exc)
+    return where, facts
 
 
 def _class_of(recs: list[Recipient]) -> str:
@@ -1295,7 +1332,10 @@ def next_steps(s: dict) -> list[str]:
     steps = []
     if not s["adapters"]["age"]:
         steps.append("install age (winget install FiloSottile.age, brew install age, apt install age), or use gpg")
-    if not s["device"]:
+    if not s["device"] and not s["keystore"]:
+        steps.append(f"give this machine a keystore for its device key: {keystore.ways()}; then, in your own terminal: "
+                     "brain vault device init")
+    elif not s["device"]:
         steps.append("create this machine's device key, in your own terminal: brain vault device init")
     elif not any(r["kind"] == "device" and r["name"] == s["device"].get("name") for r in s["recipients"]):
         steps.append(f"declare it: {s['device'].get('declare', 'brain vault recipient add ...')}")
@@ -1369,6 +1409,8 @@ def health(cfg: config.Config, now: datetime | None = None, out=None,
     dev = s["device"]
     if not dev:
         warns.append("no device key on this machine (brain vault device init)")
+    elif dev["error"]:
+        fails.append(f"the device key {dev.get('name')} does not open: {dev['error']}")
     elif not dev["in_keystore"]:
         fails.append(f"the device key {dev.get('name')} is missing from the keystore")
     for r in recs:
@@ -1428,10 +1470,14 @@ def render_status(s: dict) -> list[str]:
     lines = [f"adapters: " + ", ".join(f"{a} {'found' if ok else 'missing'}" for a, ok in s["adapters"].items())
              + (f" (age {s['age_version']}; the vault's keys are {s['key_class']})" if s["age_version"] and s["key_class"]
                 else ""),
-             f"keystore: {s['keystore'] or 'none'}"]
+             f"keystore: {s['keystore'] or 'none'}" + (f" ({s['keystore_why']})" if s["keystore_why"] else "")]
     dev = s["device"]
-    lines.append("device: " + (f"{dev['name']} ({dev['adapter']}, {'in' if dev['in_keystore'] else 'NOT in'} the "
-                               f"keystore, created {dev.get('created', '?')})" if dev else "none on this machine"))
+    held = "" if not dev else ("in the keystore" if dev["in_keystore"] else "its key does NOT open" if dev["error"]
+                               else "NOT in the keystore") + (f", {dev['sealed_by']}" if dev["sealed_by"] else "")
+    lines.append("device: " + (f"{dev['name']} ({dev['adapter']}, {held}, created {dev.get('created', '?')})" if dev
+                               else "none on this machine"))
+    if dev and dev["error"]:
+        lines.append(f"error: the device key does not open: {dev['error']}")
     lines.append(f"recipients ({len(s['recipients'])}, {s['min_recipients']} at least per sealed store):")
     for r in s["recipients"]:
         c = r["canary"]

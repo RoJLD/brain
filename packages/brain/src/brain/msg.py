@@ -80,7 +80,7 @@ from .msgguard import (
     shown_how,
     shown_seat,
 )
-from .msgseal import KEYSTORE_KEY, MsgError, open_body, seal
+from .msgseal import KEYSTORE_KEY, MsgError, key_file, key_status, open_body, read_keys, seal
 
 SCHEMA = "brain.msg/v1"
 V = 1
@@ -100,7 +100,6 @@ SIG_NAMESPACE = "brain-msg"          # the sshsig namespace: a message signature
 SIG_ALG = "ssh-ed25519"
 SSH_PUB = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
 VERIFIED = "verified.json"           # per store: the signatures already checked, by the line's digest and key
-KEY_FILE = "key.json"
 INBOX = "inbox.json"
 INBOX_MAX = 200
 AGENTS = {"claude-code": "claude", "claude-desktop": "claude", "cursor": "cursor", "antigravity": "antigravity",
@@ -171,11 +170,6 @@ def refuse_text(subject: str, body: str, cfg_data: dict | None = None) -> None:
 
 
 # --- the keys ---
-
-def key_file() -> Path:
-    from . import paths
-    return paths.brain_home() / "stream" / KEY_FILE
-
 
 def _sign_list(value) -> list[str] | None:
     """``sign``'s public keys (one, or a list: a rotated key kept so the lines it signed still verify), None when
@@ -265,15 +259,6 @@ def seal_keys(to: list[dict], sender_machine: str, cfg_data: dict | None) -> dic
     return out
 
 
-def key_status() -> dict:
-    """This machine's message key, public facts only ({} without one)."""
-    try:
-        data = json.loads(key_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def _sign_keygen(machine_name: str) -> tuple[str, str]:
     """(the keystore value: base64 of a fresh 32-byte ed25519 seed, its ``ssh-ed25519 AAAA...`` public line), made in
     memory (brain.ed25519): the private key is never written to a file."""
@@ -291,10 +276,9 @@ def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
     verify)."""
     from . import keystore, vault
     vault.human_only("brain msg key init")
-    ks = keystore.backend()
+    ks, (current, current_sign) = read_keys(KEYSTORE_KEY, SIGN_KEY)
     if ks is None:
-        raise MsgError("no keystore on this machine (brain vault status says which it looks for)", 2)
-    current, current_sign = ks.get(KEYSTORE_KEY), ks.get(SIGN_KEY)
+        raise MsgError(keystore.none_here(), 2)
     if (current or current_sign) and not rotate:
         where = key_status().get("public") or f"its public key in {key_file().as_posix()}"
         raise MsgError(f"this machine has a message key already ({where}): --rotate replaces it")
@@ -307,6 +291,8 @@ def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
             ks.set(KEYSTORE_KEY + "-previous", current)
         ks.set(KEYSTORE_KEY, ident)
         ks.set(SIGN_KEY, sign_value)
+    except keystore.KeystoreError as exc:
+        raise MsgError(f"this machine's message keys were not all kept: {exc}", 2) from None
     finally:
         ident = current = sign_value = current_sign = None
     facts = {"v": 1, "machine": machine_name, "public": public, "sign": sign_public, "keystore": ks.name,
@@ -347,9 +333,8 @@ def payload(rec: dict) -> bytes:
 def sign(rec: dict, machine_name: str) -> dict:
     """The ``sig`` of a line: an SSH signature (namespace brain-msg) with this machine's ed25519 seed, read from the
     keystore and used in memory (brain.ed25519): never written to a file. MsgError without the key."""
-    from . import ed25519, keystore
-    ks = keystore.backend()
-    value = ks.get(SIGN_KEY) if ks is not None else None
+    from . import ed25519
+    value = read_keys(SIGN_KEY)[1][0]
     if not value:
         raise MsgError("no signing key on this machine: brain msg key init, in the owner's own terminal (a message "
                        "is signed by its machine)", 2)
