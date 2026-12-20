@@ -95,7 +95,10 @@ def _add_edges(g: nx.DiGraph, raw_edges: list, schema: Schema, seen: set[str], f
             premises.set_aside(g, s, d, et, re_.get("props"), missing)
             continue
         if lenient and missing and et in schema.edge_types:
-            g.graph.setdefault(LEFT_OUT, []).append(f"{s} -{et}-> {d}: unknown {', '.join(missing)}")
+            g.graph.setdefault(LEFT_OUT, []).append(
+                f"{s} -{et}-> {d}: unknown " + ", ".join(
+                    f"{end} {nid!r}{aliases.hint(g, str(nid), memo)}" for end, nid in (("source", s), ("target", d))
+                    if nid not in seen and nid not in foreign))
             continue
         errors += problems
         if problems:

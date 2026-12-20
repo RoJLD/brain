@@ -114,10 +114,10 @@ and a stale page after a token rotation.
   is refused (400), and a connection silent for 30 s is closed.
 - **Secret scan.** Every answer passes `brain.secretscan`: a line with a key's shape is dropped and counted in
   `redacted`. No secret is an endpoint: the vault, the keystore and config.json's secrets are not served.
-- **The personal sphere.** A project under the scope tree's sphere `personal` (the engine's default sphere id), or with
-  a class floor of confidential or stricter, is refused (403 `personal_sphere`). Its structure view (counts of items by
-  status, milestones reached, decisions waiting; no title, text or id) is a later slice
-  (`wi-brain-api-personal-structure`). Until then `/v1/projects` shows its id and `personal: true` only, and `all=1`
+- **The personal sphere.** A project under the scope tree's sphere `personal` (the engine's default sphere id), with a
+  class floor of confidential or stricter, or whose place in the scope tree is unknown, is refused (403
+  `personal_sphere`). Its structure view (counts of items by status, milestones reached, decisions waiting; no title,
+  text or id) is a later slice (`wi-brain-api-personal-structure`). Until then `/v1/projects` shows its id and `personal: true` only, and `all=1`
   leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
   answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one.
   `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.

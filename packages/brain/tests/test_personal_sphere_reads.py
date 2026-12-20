@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import cli, gestures, scopes
+from brain import cli, gestures, readapi, scopes
 
 SCHEMA = ("node_types: [WorkItem]\nedge_types: [depends_on]\nstatuses: [todo, done]\n")
 
@@ -87,6 +87,7 @@ def test_the_search_across_projects_leaves_its_stores_out_and_names_them_skipped
         hidden = {(s["project"], s["class"]) for s in doc["skipped"] if "personal sphere" in s["why"]}
         assert hidden == {("life", None), ("vault", None), ("club", None)}   # the club's is its overlay
         assert "private trip" not in out
+        assert all(not Path(s["store"]).is_absolute() and "life" not in s["store"] for s in doc["skipped"])
     code, out, _ = _run(capsys, "graphs", "search", "atlas", "--all", "--personal", "--json")
     assert {h["id"] for h in json.loads(out)["hits"]} == {"wi-lab", "wi-club", "wi-life"}   # the vault: --confidential
     assert "private trip" not in _run(capsys, "graphs", "search", "atlas", "--all", "--json")[1]   # indexed, not shown
@@ -149,10 +150,32 @@ def test_a_relative_store_is_the_named_projects_not_the_working_folders(brain, c
     assert "wi-lab" in out and json.loads(out)["meta"]["project"] == "lab"
 
 
-def test_a_scope_tree_that_does_not_parse_hides_each_project_placed_in_it(brain, capsys):
-    """Life is personal through a folder only scopes.yaml declares: unread, its place is unknown (fail closed)."""
-    (brain / "lab" / "scopes.yaml").write_text("v: 1\nscopes: [unclosed\n", encoding="utf-8")
+@pytest.mark.parametrize("text", ["v: 1\nscopes: [unclosed\n", None, "v: 1\nscopes: {}\n",
+                                  "v: 1\nscopes:\n  family: {type: folder, parent: kin}\n"
+                                  "  kin: {type: folder, parent: family}\n"])
+def test_a_project_whose_place_is_unknown_counts_as_personal_everywhere(brain, capsys, text):
+    """Life is personal through a folder only scopes.yaml declares: unreadable, missing, without it or in a cycle, its
+    place is unknown (fail closed), for the list, the search, the written graph and the server."""
+    file = brain / "lab" / "scopes.yaml"
+    file.unlink()
+    if text is not None:
+        file.write_text(text, encoding="utf-8")
     tree = scopes.load(brain / "lab")
-    assert tree.problems and scopes.personal(tree, "life") and not scopes.personal(tree, "lab")
+    assert scopes.personal(tree, "life") and not scopes.personal(tree, "lab")
     _, out, _ = _run(capsys, "graphs", "--all", "--json")
     assert [p["name"] for p in json.loads(out)["projects"]] == ["lab", "club"]
+    assert "private trip" not in _run(capsys, "graphs", "search", "atlas", "--all", "--json")[1]
+    assert _run(capsys, "--project", "life", "graph", "export")[0] == 2
+    assert "wi-life" not in _run(capsys, "graph", "export")[1]
+    with pytest.raises(readapi.ApiError) as exc:
+        readapi.Reader(brain / "lab").answer("/v1/items", "", {"project": ["life"]})
+    assert exc.value.status == 403
+
+
+def test_a_project_under_another_project_or_a_known_folder_is_not_personal(brain):
+    file = brain / "lab" / "projects.yaml"
+    file.write_text(file.read_text(encoding="utf-8") + "cellar: {root: ../club, parent: lab}\n"
+                    "desk: {root: ../club, parent: pro}\n", encoding="utf-8")
+    with (brain / "lab" / "scopes.yaml").open("a", encoding="utf-8") as f:
+        f.write("  pro: {type: sphere, title: Pro}\n")
+    assert scopes.personal_sphere(brain / "lab").names == {"life", "vault", "diary"}

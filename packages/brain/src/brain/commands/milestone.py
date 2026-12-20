@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from .. import config, decisions, forecast, graph, milestones, planpath, resume, status
-from ._common import _kv, _now, _print_json, _project, _queue_changed, _scope, _store, _text
+from ._common import _given_store, _kv, _now, _print_json, _project, _queue_changed, _scope, _store, _text
 
 ORDER = 50   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 50   # its usage lines' place in brain --help's epilog
@@ -91,7 +91,7 @@ def _milestone_path(args, root: Path) -> int:
     """brain milestone path (brain.planpath): the project's graph, every store read as one (as the cockpit reads it),
     and its last forecast; --check exits 1 while a knot is left."""
     p = _project(args, root)
-    st = resume.Store.load(Path(args.store).resolve()) if getattr(args, "store", None) else status._store(p)
+    st = resume.Store.load(_given_store(args, root)) if getattr(args, "store", None) else status._store(p)
     lay = planpath.layers(st, forecast.load_latest(p.name), p.name, history=args.history)
     found = planpath.problems(lay) if args.check else []
     if args.json:

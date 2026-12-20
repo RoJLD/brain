@@ -766,11 +766,12 @@ CONFIDENTIAL = "confidential"  # a class floor this strict or stricter counts li
 def personal(tree: Tree, name: str) -> bool:
     """Whether project ``name`` belongs to the personal sphere: under the tree's sphere ``personal``, or with a class
     floor (its own or inherited) of confidential or stricter. The one rule of every read that crosses projects or
-    leaves the owner's terminal. When scopes.yaml cannot be read, a project placed under a node is taken for one: where
-    that node stands is unknown (fail closed)."""
+    leaves the owner's terminal. A project whose place is unknown is taken for one (fail closed): its chain ends at a
+    node nothing declares (scopes.yaml missing or not read, a parent mistyped) or turns in a cycle."""
     from .classes import RANK
     chain = tree.chain(name)
-    if PERSONAL_SPHERE in (name, *chain) or (tree.problems and chain):
+    top = tree.nodes.get(chain[-1]) if chain else None
+    if PERSONAL_SPHERE in (name, *chain) or (chain and (top is None or top.parent != GLOBAL)):
         return True
     cls, _ = floor(tree, name)
     return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]

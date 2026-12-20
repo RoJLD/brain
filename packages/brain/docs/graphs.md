@@ -22,7 +22,9 @@ the rule of `brain serve` ([serve.md](serve.md), one function: `brain.scopes.per
 `personal`, or with a class floor of confidential or stricter. Its store is left out too where another project shares or
 overlays it. The list names these projects on stderr; the search names their stores in `skipped`, with no class and no
 count. `--all --personal` reads them, in the owner's own terminal: the flag is refused in an agent's session (exit 2).
-One project, named with `--project` or stood in, is listed and searched as any other.
+One project, named with `--project` or stood in, is listed and searched as any other, and the cockpit (`brain tui --all`),
+the owner's own screen, keeps them all. A project whose place in the scope tree is unknown (`scopes.yaml` missing or
+unreadable, a parent nothing declares) counts as personal until it is known.
 
 ## What it lists
 
@@ -92,7 +94,7 @@ store with its writer; nothing is copied or merged). `brain.atlas`, `wi-brain-gr
 
 ```bash
 brain graphs --atlas                    # the project at the current folder
-brain graphs --atlas --all --json       # every project, then those the brain only reads; the hub's map reads this
+brain graphs --atlas --all --json       # every project but the personal sphere's, then those the brain only reads; the hub's map reads this
 ```
 
 It reads what `brain graphs` reads, plus each store's edges once (the Brain's own store of about 30,000 edges in a few
@@ -307,7 +309,7 @@ added):
 | the document | `v`, `query` (its words), `scope` (`project` or `all`), `engine` (`fts5` or `scan`), `notice` (`""` under FTS5), `hits`, `stores`, `skipped` |
 | a hit | `id`, `type`, `layer` (null: no layer holds its type), `store` (its path from its project's root), `project`, `title`, `snippet`, `score` (larger is better: the negated bm25 under FTS5), `open` |
 | a store searched | `project`, `store`, `class`, `nodes`, `rebuilt` (its rows were rebuilt by this call); only the stores searched: a confidential one without `--confidential` is under `skipped` |
-| a store left out | `project`, `store`, `class` (null: no store there), `why` |
+| a store left out | `project`, `store`, `class` (null: no store there, or one of the personal sphere, not read), `why` |
 
 A reader keeps a key it does not know, and shows an engine it does not know as it is.
 

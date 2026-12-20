@@ -285,9 +285,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        # a listing (VIEWS) reads on without an edge whose end is missing; check, a graph written out or a view
-        # written to the repo refuse it
-        graph = (load_lenient if args.cmd in VIEWS else load_store)(args.store, foreign=_foreign(args))
+        # a listing reads on without an edge whose end is missing; check, whatever writes a file and the priorities
+        # (proposed from the dependencies, then applied to the nodes) refuse the store
+        listing = args.cmd in VIEWS and args.cmd != "priorities" and not getattr(args, "write", False)
+        graph = (load_lenient if listing else load_store)(args.store, foreign=_foreign(args))
         note = left_out_note(graph, args.store)
         if note:
             print(note, file=sys.stderr)

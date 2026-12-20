@@ -218,6 +218,10 @@ def test_a_lenient_load_leaves_out_the_edges_whose_end_is_missing_and_lists_them
                                       encoding="utf-8")
     g = load_lenient(store, foreign={"far": "other:graph"})
     assert set(g.edges) == {("a", "b")} and set(g) == {"a", "b"}
+    (store / "edges.yaml").write_text("- {from: a, to: B, type: tests}\n", encoding="utf-8")
+    assert left_out(load_lenient(store)) == ["a -tests-> B: unknown target 'B' (an alias of 'b': an edge names the id)"]
+    (store / "edges.yaml").write_text("- {from: a, to: b, type: tests}\n- {from: lost, to: far, type: tests}\n" + ghosts,
+                                      encoding="utf-8")
     assert len(left_out(g)) == 5 and left_out(g)[0] == "lost -tests-> far: unknown source 'lost'"
     note = left_out_note(g, store)
     assert "5 edge(s) left out, an end is in no store" in note and "; and 2 more (check refuses" in note

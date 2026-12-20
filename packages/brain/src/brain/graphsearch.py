@@ -522,10 +522,11 @@ def _apart(scope: list[projects.Project], without: scopes.Sphere) -> tuple[list[
     """(the projects of ``scope`` outside ``without``, the ``skipped`` entry of each store ``without`` holds, nothing
     of it read: no class, no count)."""
     kept = [p for p in scope if p.name not in without.names]
-    hidden = [{"project": p.name, "store": graphs._rel(Path(s), p.root), "class": None, "why": PERSONAL}
-              for p in scope for s in [*projects.stores_of(p), *p.overlays]
+    hidden = [(p.name, graphs._rel(Path(s), p.root)) for p in scope for s in [*projects.stores_of(p), *p.overlays]
               if p.name in without.names or without.holds(s)]
-    return kept, hidden
+    # a store outside its reader's root (an overlay) by its folder's name: never the path of the sphere's project
+    return kept, [{"project": name, "store": Path(label).name if Path(label).is_absolute() else label, "class": None,
+                   "why": PERSONAL} for name, label in hidden]
 
 
 def _query(con: sqlite3.Connection, engine: str, keys: list[str], ts: list[str], layer: str | None,

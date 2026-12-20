@@ -67,8 +67,11 @@ def test_the_check_still_refuses_the_store(lab, capsys):
     with pytest.raises(loader.ValidationError) as exc:
         loader.load_store(lab)
     assert len(exc.value.errors) == 4   # both ends of the last one
-    # a view written to the repo is never made from a store with edges missing
-    assert research_graph(["--store", str(lab), "--repo-root", str(root), "kanban", "--write"]) == 1
+    # no file is written from a store with edges missing, nor a priority proposed from its dependencies
+    for argv in (["kanban", "--write"], ["roadmap", "--write"], ["priorities", "proposal"]):
+        assert research_graph(["--store", str(lab), "--repo-root", str(root), *argv]) == 1, argv
+    assert not list(root.rglob("*_graph.md"))
+    assert research_graph(["--store", str(lab), "--repo-root", str(root), "roadmap"]) == 0   # printed, it reads on
 
 
 def test_any_other_fault_still_stops_the_read(lab):
