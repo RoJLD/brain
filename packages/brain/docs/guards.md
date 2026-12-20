@@ -1336,13 +1336,18 @@ is queued: the owner reads their own token in their own terminal.
 (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`): off, no Read or Grep pays anything.
 On, it starts Python only when the call names `ipc`, `token`, `.brain` or `$BRAIN_HOME`'s folder or the file
 `$BRAIN_IPC_TOKEN_FILE` names; when its path (a relative one read from the call's cwd; the cwd itself when there is
-none) is the token's file, its folder, the home or a folder of the home that holds the file under any other spelling
+none) is the token's file, its folder or the home under any other spelling
 (an 8.3 name, a link or a junction, a dot segment, a doubled separator: bash's `-ef` compares the files themselves,
-a few milliseconds and no process), or a link that leads nowhere yet; and when bash may not read the path as Python does
+a few milliseconds and no process), or a link that leads nowhere yet; when it is any folder of the home, looked for
+from where that folder really is, and the token's file may be deeper there (`$BRAIN_IPC_TOKEN_FILE` is set, through a
+link or not, or `<BRAIN_HOME>/ipc` or its `token` is itself a link), or a folder of the home above that file, compared
+with `-ef` from the variable's text and, on Windows, from the file's real folder (a drive letter mapped to a folder and
+a junction made with the volume's name, which Git Bash does not resolve); and when bash may not read the path as Python does
 (a JSON escape other than a backslash's, `~name`, more than 1024 characters; on Windows a device path, an admin share,
 `C:x`, a `:` after the drive, a name that ends in a dot or a space, a `..` in a path bash
-finds nowhere; elsewhere any `..`). Any other Read or Grep starts none, in a project opened through a link or a short name too. Three settings make it start for more: the token's file,
-or `<BRAIN_HOME>/ipc`, itself a link, and a relative `$BRAIN_IPC_TOKEN_FILE` (every Grep of a folder); `$BRAIN_HOME` or
+finds nowhere; elsewhere any `..`). Any other Read or Grep starts none, in a project opened through a link or a short name too. Three settings make it start for more: a relative
+`$BRAIN_IPC_TOKEN_FILE` (every Grep of a folder); on Windows, the token's file itself a link, or `<BRAIN_HOME>/ipc` a link
+that Git Bash does not see lead into the home (every Grep of a folder too); and `$BRAIN_HOME` or
 `$BRAIN_IPC_TOKEN_FILE` written as bash may not read it (every call). Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
 when the key is on (`common.sh`'s `floor_setting` reads it with awk, no Python), on `.brain`, `$BRAIN_HOME`, its
 folder's name, `$BRAIN_IPC_TOKEN_FILE` and the token file's name, in any case. A locked floor's managed hooks (`brain floor lock`) leave
@@ -1360,8 +1365,11 @@ recursive read of a folder above `<BRAIN_HOME>` (`grep -r x ~`, a Grep of it), a
 shell call only, since its pre-filter reads words, not paths: a link made earlier by a script, a working folder that is
 itself a link, another spelling of the home (`BRAIN~1`), a glob through a junction made earlier, and a glob that spells
 neither `ipc`, `token` nor the brain's home (`~/.br?in/ip?/*`), which it lets through without starting Python. In a
-Grep only: a folder of the home that `$BRAIN_IPC_TOKEN_FILE` reaches through a link in the middle of its path, named
-by another spelling. A pipe that carries `ls`
+Grep only, on Windows, by another spelling: the token's real folder or a folder of the home above it, when
+`<BRAIN_HOME>/ipc` is itself a junction made with the volume's name (`\\?\Volume{...}\`); and a folder of the home above
+the file, when `$BRAIN_IPC_TOKEN_FILE` and the call each go through a name Git Bash does not resolve (such a junction, a
+drive letter mapped to a folder, or, in a home that holds the user's temporary folder, a link into that one: Git Bash
+calls it `/tmp`). A pipe that carries `ls`
 of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc -l`).
 
 ## Text copied from a private repo
