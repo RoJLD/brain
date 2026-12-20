@@ -50,23 +50,34 @@ def task_of(prompt: str, env=None) -> str:
     """The work item a lot's first prompt gives it, '' for none (see the module's « What it claims »): a brief's own
     item; else, in a session another session started, the first ``wi-`` id of the first paragraph of its task that
     names an id, unless that paragraph makes it a coordinator or a reviewer."""
-    import os
-
-    from . import sessions, usage
     text = str(prompt or "")
     m = BRIEF.match(text)
     if m:
         return m.group(1)
-    side = usage._SIDE in text and "\nTask:" in text
-    if not side and str((os.environ if env is None else env).get(sessions.CHILD_ENV) or "").strip() in ("", "0"):
-        return ""   # a session the owner started by hand: not a lot
-    task = text.split("\nTask:", 1)[1] if side else text
+    task = _lot_task(text, env)
+    return "" if task is None else _first_item(task)
+
+
+def _lot_task(text: str, env=None) -> str | None:
+    """The task of a session another session started (after the side-session prompt's « Task: », else the whole
+    prompt of one the app marks a child), None for a session the owner started by hand: not a lot."""
+    import os
+
+    from . import sessions, usage
+    if usage._SIDE in text and "\nTask:" in text:
+        return text.split("\nTask:", 1)[1]
+    child = str((os.environ if env is None else env).get(sessions.CHILD_ENV) or "").strip()
+    return text if child not in ("", "0") else None
+
+
+def _first_item(task: str) -> str:
+    """The first ``wi-`` id of the first paragraph of ``task`` that names an id (no glob), '' when that paragraph
+    makes the session a coordinator or a reviewer."""
+    from . import usage
     for para in re.split(r"\n[ \t]*\n", task):
         ids = [x.group(0) for x in usage._ID_RE.finditer(para) if not para[x.end():].startswith(("*", "-*"))]
         if ids:
-            if ROLE.search(para) or REVIEW.match(para):
-                return ""
-            return next((i for i in ids if ITEM.fullmatch(i)), "")
+            return "" if ROLE.search(para) or REVIEW.match(para) else next((i for i in ids if ITEM.fullmatch(i)), "")
     return ""
 
 
