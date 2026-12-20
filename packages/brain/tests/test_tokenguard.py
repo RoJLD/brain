@@ -359,6 +359,44 @@ def _link(link, target) -> str:
     return str(link)
 
 
+def _volume_link(link, target) -> str:
+    """A junction made with the volume's name: ``cd -P`` of Git Bash keeps the link's own path, where Python follows
+    it. '' outside Windows, and for a target on a drive that is no volume."""
+    if os.name != "nt":
+        return ""
+    import ctypes
+    drive, rest = os.path.splitdrive(str(target))
+    volume = ctypes.create_unicode_buffer(64)
+    if not ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(drive + os.sep, volume, 64):
+        return ""
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), volume.value + rest[1:]], check=True, capture_output=True)
+    return str(link)
+
+
+@pytest.fixture
+def mapped():
+    """Maps a free drive letter to a folder, as ``subst`` does, until the test ends; '' outside Windows."""
+    import ctypes
+    made = []
+
+    def drive(folder) -> str:
+        if os.name != "nt":
+            return ""
+        k = ctypes.windll.kernel32
+        used = k.GetLogicalDrives()
+        free = [chr(ord("A") + n) + ":" for n in range(3, 26) if not used >> n & 1]
+        if not free:
+            pytest.skip("no drive letter is free")
+        letter = free[os.getpid() // 4 % len(free)]   # the suite's workers run side by side
+        assert k.DefineDosDeviceW(0, letter, str(folder))
+        made.append((letter, str(folder)))
+        return letter + os.sep
+
+    yield drive
+    for letter, folder in made:
+        ctypes.windll.kernel32.DefineDosDeviceW(2 | 4, letter, folder)   # removes this definition, no other
+
+
 def _short(path) -> str:
     """The path by its 8.3 name on Windows; as it is elsewhere, or on a volume that makes none."""
     if os.name != "nt":
@@ -388,11 +426,12 @@ def _spellings(path: str) -> dict:
 
 
 @pytest.mark.parametrize("within", ["", "in", "through a linked folder", "through a linked file"])
-def test_prefilter_starts_python_for_whatever_the_check_refuses(machine, tmp_path, monkeypatch, within):
+def test_prefilter_starts_python_for_whatever_the_check_refuses(machine, tmp_path, monkeypatch, mapped, within):
     """The differential test (wi-brain-tokenguard-prefilter-gaps): the brain's home, the token's folder and the folder
     of the file BRAIN_IPC_TOKEN_FILE names, each way to spell them, as a call's path and as its cwd, judged by the full
     check and by the bash prefilter: whatever the first refuses, the second starts Python for. A folder above that
-    file's is refused in the home alone (``within``: the file there, named as it is or through a link)."""
+    file's is refused in the home alone (``within``: the file there, named as it is or through a link). On Windows, also
+    by the names Git Bash does not resolve: a junction made with the volume's name, a drive mapped to a folder."""
     brain, folder = home(), os.path.dirname(tok())
     above = (ipcauth.token_file().parent.parent if within else tmp_path) / "keys of mine"
     keys = above / "service"
@@ -404,6 +443,12 @@ def test_prefilter_starts_python_for_whatever_the_check_refuses(machine, tmp_pat
                                         "the folder above": str(above)}.items()):
         places |= {place: where, f"the 8.3 name of {place}": _short(where),
                    f"a link to {place}": _link(tmp_path / f"l{n}", where)}
+        by_volume = _volume_link(tmp_path / f"m{n}", where)
+        if by_volume:
+            places[f"a junction with the volume's name to {place}"] = by_volume
+    drive = mapped(above)
+    if drive:
+        places |= {"a drive on the folder above": drive, "a drive, then the key's folder": drive + keys.name}
     monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(tmp_path))
     named = str(key)
     if within == "through a linked folder":
@@ -422,8 +467,9 @@ def test_prefilter_starts_python_for_whatever_the_check_refuses(machine, tmp_pat
             calls[f"Grep, cwd {place}: {how}"] = payload("Grep", path, pattern=".")
         parent, name = os.path.split(where)
         calls[f"Grep {place}: from its parent"] = payload("Grep", parent, pattern=".", path=name)
-        below = where.split(os.sep)[len(tmp_path.parts):]   # its parts under tmp_path, the test's ~
-        calls[f"Grep {place}: from ~"] = payload("Grep", machine, pattern=".", path="/".join(["~", *below]))
+        if not place.startswith("a drive"):
+            below = where.split(os.sep)[len(tmp_path.parts):]   # its parts under tmp_path, the test's ~
+            calls[f"Grep {place}: from ~"] = payload("Grep", machine, pattern=".", path="/".join(["~", *below]))
         calls[f"Grep, cwd {place}: an empty path"] = payload("Grep", where, pattern=".", path="")
         for how, path in _spellings(os.path.join(where, os.path.basename(_short(key)))).items():
             calls[f"Read the key in {place}: {how}"] = payload("Read", machine, file_path=path)
@@ -436,15 +482,17 @@ def test_prefilter_starts_python_for_whatever_the_check_refuses(machine, tmp_pat
         if place.endswith("the folder above") and not within:
             assert f"Grep {place}: as it is" not in refused, place
             continue
-        assert {f"Grep {place}: {how}" for how in ("as it is", "two separators", "a dot segment", "from its parent",
-                                                   "from ~")} <= refused, place
+        sure = {f"Grep {place}: {how}" for how in ("as it is", "two separators", "a dot segment", "from its parent")}
+        assert sure | ({f"Grep {place}: from ~"} if not place.startswith("a drive") else set()) <= refused, place
         assert {f"Grep, cwd {place}: as it is", f"Grep, cwd {place}: an empty path"} <= refused, place
     assert "Read the key in a link to the key's folder: as it is" in refused
     ordinary = [payload("Grep", machine, pattern="x", path=str(machine)), payload("Grep", machine, pattern="x")]
-    assert not any(decide(p) for p in ordinary) and _reads_token(ordinary, BRAIN_HOME=brain) == [False, False]
+    # bash cannot read where a file's link leads: on Windows any folder may hold what it leads to
+    any_folder = os.name == "nt" and within == "through a linked file"
+    assert not any(decide(p) for p in ordinary) and _reads_token(ordinary, BRAIN_HOME=brain) == [any_folder] * 2
 
 
-def test_prefilter_follows_a_linked_token_folder(machine, tmp_path):
+def test_prefilter_follows_a_linked_token_folder(machine, tmp_path, mapped):
     """<BRAIN_HOME>/ipc a link to a folder deeper in the home, no BRAIN_IPC_TOKEN_FILE: the folders above the real one
     are refused as the home's, so they start Python, and an ordinary call still starts none."""
     kept = ipcauth.token_file()
@@ -453,10 +501,12 @@ def test_prefilter_follows_a_linked_token_folder(machine, tmp_path):
     kept.parent.rename(above / "box")
     _link(kept.parent, above / "box")
     assert kept.read_text(encoding="utf-8") == TOKEN
-    calls = {}
+    calls, drive = {}, mapped(above)
     for place, where in {"the real folder": above / "box", "the folder above it": above}.items():
-        for how, path in {"its 8.3 name": _short(where),
-                          "a link": _link(tmp_path / f"d{len(calls)}", where)}.items():
+        names = {"its 8.3 name": _short(where), "a link": _link(tmp_path / f"d{len(calls)}", where),
+                 "a junction with the volume's name": _volume_link(tmp_path / f"m{len(calls)}", where),
+                 "a drive": drive and drive + os.path.relpath(where, above)}
+        for how, path in ((how, path) for how, path in names.items() if path):
             calls[f"{place}, by {how}"] = payload("Grep", machine, pattern=".", path=path)
             calls[f"{place}, by {how}, as the cwd"] = payload("Grep", path, pattern=".")
     refused = {name for name, p in calls.items() if _token_refusal(decide(p))}
@@ -466,6 +516,73 @@ def test_prefilter_follows_a_linked_token_folder(machine, tmp_path):
     ordinary = [payload("Grep", machine, pattern="x", path=str(machine)), payload("Grep", tmp_path, pattern="x"),
                 payload("Read", machine, file_path=str(machine / "README.md"))]
     assert not any(decide(p) for p in ordinary) and _reads_token(ordinary) == [False, False, False]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a mapped drive and a volume's name are Windows'")
+def test_prefilter_leaves_to_python_a_linked_folder_it_sees_out_of_the_home(machine, tmp_path, mapped):
+    """<BRAIN_HOME>/ipc a link through a mapped drive: Git Bash sees the token's folder on that drive, not in the home,
+    so a Grep of any folder is the full check's to judge; a Read still starts none."""
+    kept = ipcauth.token_file()
+    above = kept.parent.parent / "a deep store"
+    above.mkdir()
+    kept.parent.rename(above / "box")
+    _link(kept.parent, mapped(above) + "box")
+    assert kept.read_text(encoding="utf-8") == TOKEN
+    by_volume = _volume_link(tmp_path / "m", above)
+    if not by_volume:
+        pytest.skip("the temporary folder is on a drive that is no volume")
+    calls = [payload("Grep", machine, pattern=".", path=by_volume), payload("Grep", machine, pattern="x"),
+             payload("Read", machine, file_path=str(machine / "README.md"))]
+    assert [bool(_token_refusal(decide(p))) for p in calls] == [True, False, False]
+    assert _reads_token(calls) == [True, True, False]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a mapped drive and a volume's name are Windows'")
+@pytest.mark.parametrize("named", ["through a link out of the home", "by a mapped drive"])
+def test_prefilter_looks_for_the_folders_both_ways(machine, tmp_path, monkeypatch, mapped, named):
+    """The folders above the file are looked for in the variable's text (through a link out of the home, they are the
+    home's as written: the full check keeps both), and the home up from where the Grep's folder really is (a drive
+    mapped to a folder of the home, in the variable, hides it): each closes what the other misses."""
+    brain = home()   # read before the variable: home() follows the file it names
+    above = ipcauth.token_file().parent.parent / "keys of mine"
+    kept = (tmp_path if named == "through a link out of the home" else above) / "service"
+    for folder in (above, kept):
+        folder.mkdir(exist_ok=True)
+    (kept / "service-credential.txt").write_text(TOKEN, encoding="utf-8")
+    drive = mapped(above)
+    if named == "by a mapped drive":
+        where, paths = drive + "service", [_link(tmp_path / "d", above), _short(above)]
+    else:
+        where, paths = _link(above / "hop", kept), [drive, _volume_link(tmp_path / "m", above) or drive]
+    monkeypatch.setenv(ipcauth.ENV, os.path.join(where, "service-credential.txt"))
+    calls = [payload("Grep", machine, pattern=".", path=p) for p in paths]
+    assert all(_token_refusal(decide(p)) for p in calls)
+    assert _reads_token([*calls, payload("Grep", machine, pattern="x")], BRAIN_HOME=brain) == [True, True, False]
+
+
+def test_prefilter_follows_a_linked_default_file(machine, tmp_path):
+    """<BRAIN_HOME>/ipc/token itself a link to a file deeper in the home, no BRAIN_IPC_TOKEN_FILE: the folders above the
+    real one start Python, by names that say nothing. An ordinary Grep still starts none, but on Windows: bash cannot
+    read where a file's link leads, and Git Bash cannot always tell whether a folder is in the home."""
+    kept = ipcauth.token_file()
+    above = kept.parent.parent / "a deep store"
+    (above / "box").mkdir(parents=True)
+    kept.rename(above / "box" / "v1")
+    try:
+        os.symlink(above / "box" / "v1", kept)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine cannot make a symbolic link")
+    assert kept.read_text(encoding="utf-8") == TOKEN
+    calls = [payload("Read", machine, file_path=os.path.join(_link(tmp_path / "d", above / "box"), "v1"))]
+    for n, where in enumerate((above / "box", above)):
+        for path in filter(None, (_link(tmp_path / f"d{n}", where), _volume_link(tmp_path / f"m{n}", where))):
+            calls += [payload("Grep", machine, pattern=".", path=path), payload("Grep", path, pattern=".")]
+    assert all(_token_refusal(decide(p)) for p in calls)
+    assert _reads_token(calls) == [True] * len(calls)
+    ordinary = [payload("Grep", machine, pattern="x", path=str(machine)), payload("Grep", tmp_path, pattern="x"),
+                payload("Read", machine, file_path=str(machine / "README.md"))]
+    any_folder = os.name == "nt"
+    assert not any(decide(p) for p in ordinary) and _reads_token(ordinary) == [any_folder, any_folder, False]
 
 
 def test_prefilter_leaves_to_python_a_folder_it_cannot_enter(machine, tmp_path):
