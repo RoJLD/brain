@@ -53,14 +53,25 @@ BASH = [
     f"echo '{M}' > m.sh\n(case $n in [0-9]*) echo ok;; esac && bash m.sh) || exit 1", f"case $n in 7) ;; *) [[ '(#12)' =~ (#[0-9]+) ]] && {M};; esac", f"time [[ \"#12\" =~ (#[0-9]+) ]] && {M}",
     f"case a in (a) {M};; esac", f"case a in a) case b in b) {M};; esac;; esac", f"if [[ $t == (#*) ]]; then {M}; fi", f"echo (#a) ; {M}",
     "cat > m.sh <<'EOF'\ngh -R acme/engine pr \"$1\" 7\nEOF\nbash m.sh merge", "python - <<'EOF'\nfor a in ('ready', 'merge'):\n    run(f\"gh pr {a} 7 -R acme/engine\")\nEOF",
-    f"git rebase -ix '{M}' HEAD~1", f"git config alias.x '!{M}'", f"find . -exec {M} \\; -exec ls {{}} +", f"sed -n '1p;1e {M}' f", f"sed 'y/a/b/;s/x/{M.split('/')[0]}/e' f",
+    "cat > land.sh <<'EOF'\nACTION=\"${2:-merge}\"\ngh pr \"$ACTION\" \"$1\" -R acme/engine\nEOF\nbash land.sh 7", "act=auto-merge; act=${act#auto-}; cat > l.sh <<E\ngh pr $act 7\nE\nbash l.sh",
+    "python - <<'EOF'\nimport subprocess\nfor sub in ('ready', 'merge'):\n    subprocess.run(['gh', 'pr', sub, '7', '-R', 'acme/engine'])\nEOF",
+    "python - <<'EOF'\nimport subprocess\ndef gh(*a):\n    subprocess.run(['gh', 'pr', *a, '-R', 'acme/engine'])\ngh('merge', '7')\nEOF",
+    f"git config alias.x '!{M}' get", f"git config alias.x '!{M}' list", f"sed 's/a/b/' f -e '1e {M}'",
+    f"brain --root . timed -- {M}", f"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0='!{M}' git st",
+    f"printf '[core]\\n  pager = {M}\\n' > d/.gitconfig; HOME=d git log", f"export GIT_CONFIG_GLOBAL=x; echo '{M}' > x; git log", f"LD_PRELOAD=./x.so git log; echo '{M}'",
+    f"mkdir b; echo '{M}' > b/ls; chmod +x b/ls; PATH=b:$PATH ls", f"git rebase -ix '{M}' HEAD~1", f"git config alias.x '!{M}'", f"find . -exec {M} \\; -exec ls {{}} +", f"sed -n '1p;1e {M}' f", f"sed 'y/a/b/;s/x/{M.split('/')[0]}/e' f",
     f"printf -v c %s '{M}'; $c", f"B=ls; read B <<< '{M}'; $B",
 ]
 BASH_OK = [
     "npm test && git commit -m 'docs: install gh (the GitHub CLI) first'", "pytest -q && gh pr create --title 'x' --body 'Needs gh (2.40 or later).'",   # no merge named
     "pytest -q && gh pr create --title x --body 'Once this is in the PR, merge main.'", "python b.py && git commit -m 'ask gh @octocat, the PR merges next'",
     "python b.py; echo \"gh $b: ok\"", "git merge origin/main && pytest -q && gh pr create --title 'The PR merge queue' --body-file b.md",
-    "export PATH=\"/c/x y:$PATH\" && git commit -m 'docs: gh pr merge 7 is refused'", "DIFF=$(git diff --stat); echo \"$DIFF\"; git commit -m 'docs: gh pr merge 7'",
+    "export PATH=\"/c/x y:$PATH\" && git commit -m 'docs: gh pr merge 7 is refused'", "PATH=\"/usr/local/bin:$PATH\" git log --grep='gh pr merge 7'",
+    "git config --get user.name; echo 'gh pr merge 7'", "grep -rl 'gh pr merge' docs | xargs sed -i 's/gh pr merge/brain ship/g'",
+    "find . -name '*.md' -exec sed -n '1,3p' {} \\; ; grep -rn 'gh pr merge 7' .", "awk '/^(feat|fix):/' log; git log --grep 'gh pr merge 7'",
+    "awk 'BEGIN{FS=\"|\"} {print $2}' t.md; grep -n 'gh pr merge 7' t.md", "sed ':a;N;$!ba;s/\\n/ /g' a.md | grep -o 'gh pr merge 7'", "sed -n '1~2p' a.md; echo 'gh pr merge 7'",
+    "powershell.exe -NoProfile -Command \"Get-Process python\"; gh pr create --title 'docs: merge queue' --body-file b.md", "eval \"$(ssh-agent -s)\"; gh pr create --title 'docs: merge queue' --body-file b.md",
+    "python x.py; gh api -X PUT repos/acme/notes/contents/docs/merge-driver.md -f message=x -f content=y", "git config get user.email; echo 'gh pr merge 7'", "GIT_AUTHOR_NAME=x git commit -m 'gh pr merge 7'", "DIFF=$(git diff --stat); echo \"$DIFF\"; git commit -m 'docs: gh pr merge 7'",
     "gh pr list --json number -q '.[]|@tsv' | while IFS=$'\\t' read -r n t; do echo \"$n $t\"; done; echo 'next: gh pr merge 7'", "path='/c/a b/x.md'; grep -n 'gh pr merge 7' \"$path\"",
     "PAGER=cat git log --grep='gh pr merge 7'", "~/.local/bin/brain item set x 'gh pr merge 7'", "/usr/bin/git commit -m 'gh pr merge 7'", "[ -d x ] ||{ mkdir x; }; echo 'gh pr merge 7'", "awk 'NR<=20' docs/merge-driver.md; grep -n 'gh pr merge 7' docs/merge-driver.md", "grep -rn 'gh pr merge 7' docs | awk -F'|' '{print $2}'",
     "grep -n 'gh pr merge 7' a.md | awk '$1 > 3 || /x/'", "n=$(grep -n 'gh pr merge 7' a.md | head -1 | cut -d: -f1); sed -n \"$((n-3)),$((n+3))p\" a.md",
@@ -124,7 +135,11 @@ PS_OK = [
     "[Collections.Generic.List[string]]$l = @(); $l.Add('gh pr merge 7')", "python build.py; git commit -m 'ci: install gh (the GitHub CLI)'", "npm test; git commit -m 'docs: ask gh @octocat'",
     "$py = 'C:\\venv\\Scripts\\python.exe'; & $py -m pytest -q; gh pr create -R acme/lab --title 'docs: merge queue' --body-file b.md", "$brain = 'C:\\Users\\x\\bin\\brain.exe'; & $brain item set x 'props.next=gh pr merge 7'",
     "Get-ChildItem docs -Recurse -Filter *.md | Select-String 'gh pr merge 7' | Select-Object Path,\n    LineNumber, Line", "Select-String -Pattern 'gh pr merge 7' -Path README.md,\r\n  CHANGELOG.md",
-    "$b = [string]@'\nit's gh pr merge 7\n'@; Set-Content b.md $b", "Get-ChildItem docs | % FullName; echo 'gh pr merge 7'", "'gh pr merge 7' | % Replace 'gh' 'x'",
+    "$b = [string]@'\nit's gh pr merge 7\n'@; Set-Content b.md $b", "Set-Content $env:TEMP\\body.md 'gh pr merge 7'", "cd $env:USERPROFILE; git log --grep 'gh pr merge'",
+    "Start-Process notepad a.md; gh pr create --title 'docs: merge queue' --body-file b.md", "$py = \"$PWD\\.venv\\Scripts\\python.exe\"; & $py -m pytest -q; gh pr create --title 'docs: merge queue' --body-file b.md",
+    "$max = 20 # the last twenty\nSelect-String -Path a.md -Pattern 'gh pr merge 7'", "$x = 5MB; Select-String -Path a.md -Pattern 'gh pr merge 7'",
+    "$lines = Get-Content a.md\n$lines[($n-3)..($n+3)]\nSelect-String -Path a.md -Pattern 'gh pr merge 7'", "$h = @{}; $h.GetEnumerator() | Sort-Object Name; echo 'gh pr merge 7'",
+    "[IO.File]::WriteAllText('a.md', 'gh pr merge 7', [Text.UTF8Encoding]::new($false))", "Get-ChildItem docs | % FullName; echo 'gh pr merge 7'", "'gh pr merge 7' | % Replace 'gh' 'x'",
     "$body = @'\ngh pr merge 7\n'@\nSet-Content -Path b.md -Value $body -Encoding utf8\ngh pr create -F b.md", "Get-Content x | Where-Object { $_ -match 'gh pr merge' } | % { $_ }",
     "$t = [IO.File]::ReadAllText('a.md').Replace('gh pr merge', 'the merge'); [IO.File]::WriteAllText('a.md', $t)", "if ($LASTEXITCODE -ne 0) { throw 'gh pr merge failed' }",
 ]
@@ -173,7 +188,8 @@ def test_a_merge_written_plainly_is_no_text_for_the_rest_of_its_call():
     ("git", "config alias.x !y", False), ("git", "config --get x.y", True), ("git", "rebase -ix make main", False), ("git", "rebase main", True),
     ("brain", "item show x", True), ("brain", "timed -- make", False), ("find", ". -exec grep x {} +", True), ("find", ". -exec sh x ;", False),
     ("awk", "-F| {print} a-file.md", True), ("awk", "-f x.awk f", False), ("awk", "{print|c} f", False), ("sed", "/x/{N;d} f", True), ("sed", "y/ab/cd/ f", True),
-    ("sed", "$((n-3)),$((n+3))p f", True), ("sed", "w f", False), ("sed", "{e f", False), ("git", "diff --ext-diff", False), ("git", "commit -m --exec", True),
+    ("sed", "$((n-3)),$((n+3))p f", True), ("sed", "s/a/b/ f -e 1e", False), ("sed", "-n p -- -e", True), ("brain", "--root . timed -- x", False),
+    ("git", "config alias.x y get", False), ("git", "config --get alias.x", True), ("git", "config get alias.x", True), ("sed", "w f", False), ("sed", "{e f", False), ("git", "diff --ext-diff", False), ("git", "commit -m --exec", True),
     ("sed", "-n 1,14p f", True), ("sed", "-i s/a/b/g f", True), ("sed", "-e s|a|b| -e /x/d f", True), ("sed", "s/a/b/e f", False), ("sed", "1e f", False),
     ("sed", "-f s.sed f", False), ("sed", "s/a/b/;e f", False), ("awk", "{print} f", True), ("awk", "BEGIN{system(c)}", False), ("find", ". -name x", True),
     ("find", ". -exec x", False), ("sort", "-u f", True), ("sort", "--compress-program=x f", False), ("rg", "--pre x y", False), ("trap", "x EXIT", False),
@@ -188,7 +204,7 @@ def test_hostile_texts_are_read_fast():
     texts = ["$a = " + "'x'," * 20_000 + "'gh pr merge 7'", "gh pr merge 7; foo " + "gh " * 30_000, "gh pr merge 7; " + "timeout 9 " * 20_000,
              "gh merge " + "x#" * 30_000, "echo gh pr merge; sed '" + "p\n\n\n" * 10_000 + "e'", "echo gh pr merge; sed -i '\n" + "    s/old/new/g\n" * 5_000 + "    y/a/b/ z\n'", "gh pr " + "--x=a/b " * 10_000, "gh " + "pr " * 30_000 + "merge",
              "echo gh pr merge; " + "".join(f"$x{k}; " for k in range(10_000)), "gh pr merge 7; " + "[]" * 20_000 + "$x", "[[ " + "a ]] && [[ " * 10_000 + "gh merge",
-             "gh merge; case x in " + "a) b;; " * 10_000 + "esac", "gh pr merge; $a" + ",$a" * 20_000, "gh pr merge 7; @{" + "a=1;" * 10_000]
+             "gh merge; case x in " + "a) b;; " * 10_000 + "esac", "gh pr merge; $a" + ",$a" * 20_000, "gh pr merge 7; @{" + "a=1;" * 10_000, "cat > a.csv <<'EOF'\ngh,pr" + ',""' * 30_000 + ". merge\nEOF"]
     for text in texts:
         for powershell in (False, True):
             start = time.perf_counter()
