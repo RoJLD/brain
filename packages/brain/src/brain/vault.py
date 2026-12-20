@@ -871,7 +871,10 @@ def _keys(cfg: config.Config, ad: Adapter, identity: str) -> list[tuple[str, str
     if identity != "device":
         return [("file", identity)]
     keys = [("ident", device_value(cfg))]
-    prev = _read(_keystore_or_refuse(), previous_key(cfg))
+    try:
+        prev = _read(_keystore_or_refuse(), previous_key(cfg))
+    except VaultError:     # it opens no more: the current key still does its work, and brain vault status names it
+        prev = None
     if prev:
         keys.append(("ident", prev))
     return keys
@@ -948,8 +951,10 @@ def device_init(cfg: config.Config, name: str | None = None, adapter: str | None
         _keep(ks, keystore_key(cfg), value, "the device key")
         save_device(facts)   # an unreadable device.json is set aside here, once the keystore holds the new key
     except (OSError, VaultError, keystore.KeystoreError) as exc:
-        _undo(ks, cfg, current)
-        raise VaultError(f"device init stopped ({exc}): the keystore is as it was") from None
+        left = "the keystore is as it was" if _undo(ks, cfg, current) else (
+            f"the keystore could not be put back; the key it held is still there, as {keystore_key(cfg)} or "
+            f"{previous_key(cfg)}: run it again once the keystore answers")
+        raise VaultError(f"device init stopped ({exc}): {left}") from None
     except BaseException:
         _undo(ks, cfg, current)
         raise
@@ -973,16 +978,27 @@ def _heal_cut_rotation(cfg: config.Config, found: dict[str, Adapter]) -> None:
         ks.delete(previous_key(cfg))
 
 
-def _undo(ks: keystore.Backend, cfg: config.Config, current: str | None) -> None:
-    """A device init cut short: the keystore as it was (the old key back, no previous one; no key for a first one)."""
+def _undo(ks: keystore.Backend, cfg: config.Config, current: str | None) -> bool:
+    """A device init cut short: the keystore as it was (the old key back, no previous one; no key for a first one),
+    and whether it is: the previous entry goes only once the old key is back in its place."""
+    key = keystore_key(cfg)
     try:
         if current:
-            ks.set(keystore_key(cfg), current)
+            if not _holds(ks, key, current):     # still in its place when its replacement was refused
+                ks.set(key, current)
             ks.delete(previous_key(cfg))
         else:
-            ks.delete(keystore_key(cfg))
+            ks.delete(key)
+    except (keystore.KeystoreError, OSError):
+        return False
+    return True
+
+
+def _holds(ks: keystore.Backend, key: str, value: str) -> bool:
+    try:
+        return ks.get(key) == value
     except keystore.KeystoreError:
-        pass
+        return False
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -1014,6 +1030,10 @@ def _device_slot(cfg: config.Config, rotate: bool) -> tuple[keystore.Backend, st
                          "device init --rotate replaces it")
     if rotate and not current:
         raise VaultError("no device key to rotate on this machine: brain vault device init")
+    if not current and device().get("public") and ks.unsure(key):
+        raise VaultError(f"{device_file()} names a device key the keystore ({ks.name}) does not show: it may be behind "
+                         "a locked keyring, and a new key would replace it. Unlock it, then run this again; once you "
+                         "give that key up, delete that file first")
     if rotate and _read(ks, previous_key(cfg)):
         raise VaultError("the last rotation is not finished: declare the new key, brain vault reseal --apply, then "
                          "brain vault device forget-previous")
@@ -1276,8 +1296,9 @@ def status(cfg: config.Config, found: dict[str, Adapter] | None = None) -> dict:
 def _keystore_facts(cfg: config.Config, dev: dict) -> tuple[keystore.Choice, dict]:
     """The keystore this machine uses and why, and what it says of the device key (``dev``, device.json's facts):
     in_keystore, error (it is there but does not open, or its keystore is not here: not the same as missing) and
-    sealed_by (what encrypts it, when the keystore has several ways)."""
-    facts = {"in_keystore": False, "error": "", "sealed_by": ""}
+    sealed_by (what encrypts it, when the keystore has several ways); previous_error, the same of a rotation's previous
+    key."""
+    facts = {"in_keystore": False, "error": "", "sealed_by": "", "previous_error": ""}
     try:
         where = keystore.choose(dev.get("keystore"))
         ks = keystore.backend(dev.get("keystore"))
@@ -1291,6 +1312,10 @@ def _keystore_facts(cfg: config.Config, dev: dict) -> tuple[keystore.Choice, dic
             facts["in_keystore"] = bool(ks.get(keystore_key(cfg)))
         except keystore.KeystoreError as exc:
             facts["error"] = str(exc)
+        try:
+            ks.get(previous_key(cfg))
+        except keystore.KeystoreError as exc:
+            facts["previous_error"] = str(exc) if not facts["error"] else ""   # said once
     return where, facts
 
 
@@ -1470,8 +1495,10 @@ def _device_lines(dev: dict | None) -> list[str]:
         return ["device: none on this machine"]
     held = "in the keystore" if dev["in_keystore"] else "its key does NOT open" if dev["error"] else "NOT in the keystore"
     facts = ", ".join(x for x in (dev["adapter"], held, dev["sealed_by"], f"created {dev.get('created', '?')}") if x)
-    return [f"device: {dev['name']} ({facts})"] + (
-        [f"error: the device key does not open: {dev['error']}"] if dev["error"] else [])
+    return [f"device: {dev['name']} ({facts})",
+            *([f"error: the device key does not open: {dev['error']}"] if dev["error"] else []),
+            *([f"error: the previous device key does not open: {dev['previous_error']}"] if dev["previous_error"]
+              else [])]
 
 
 def render_status(s: dict) -> list[str]:

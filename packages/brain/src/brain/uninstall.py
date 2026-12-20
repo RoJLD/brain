@@ -324,7 +324,13 @@ def store_step(entry: Path, home: Path, purge: bool, confirmed: set[str]) -> Ste
         return Step("store", store, "held", _line("held", f"{what}: {why}; --confirm-recovery {store} once its "
                                                           "recovery copy is confirmed (brain vault seal, brain spool "
                                                           "push)"))
-    return Step("store", store, "remove", _line("remove", what), lambda: remove(entry, home))
+    keys = sorted(f.stem for f in entry.glob("creds/*.cred")) if store == "vault" else []
+    if keys and not confirmed & {KEYSTORE, ALL}:
+        return Step("store", store, "held", _line("held", f"{what}: it holds this machine's keys (the systemd-creds "
+                                                          f"keystore: {', '.join(keys)}); --confirm-recovery keystore "
+                                                          "too once the recovery key is at hand"))
+    return Step("store", store, "remove", _line("remove", what + (f", this machine's keys in it: {', '.join(keys)}"
+                                                                  if keys else "")), lambda: remove(entry, home))
 
 
 def store_steps(home: Path, purge: bool, confirmed: set[str]) -> list[Step]:

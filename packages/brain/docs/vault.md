@@ -533,7 +533,8 @@ No variable to set. In this order:
    never looked for elsewhere because a desktop is closed or a program was installed since, and a key made with
    `BRAIN_KEYSTORE` set is found once the variable is gone.
 4. For a first key, the system's own: Credential Manager, the keychain; on Linux the Secret Service when a desktop is
-   there, then `systemd-creds` when systemd is 256 or later and can use a TPM2, then the Python `keyring` package.
+   there, then `systemd-creds` when systemd is 256 or later and can use a TPM2, then the Python `keyring` package when it has
+   a desktop's keyring behind it.
 5. None: the commands that need a key stop, and say what is missing.
 
 "A desktop is there" means that a Secret Service answers **and** has a keyring to write to, or that a graphical session
@@ -547,6 +548,10 @@ the header of each entry it has just made, and refuses one sealed without the TP
 `systemd-creds`: that accepts the host key, on an encrypted disk for instance. `brain vault status` says which one seals
 the device key. `systemd-analyze has-tpm2` (`systemd-creds has-tpm2` before systemd 257) says what systemd lacks to use
 a chip: often the `libtss2` libraries.
+
+**Going back to 0.12.0 or before** on such a machine: those engines look in `systemd-creds` only when `BRAIN_KEYSTORE`
+names it, and say "no keystore" or "no device key" otherwise. Set `BRAIN_KEYSTORE` to `systemd-creds` there, and make no
+new key: the one you have opens.
 
 `systemd-creds` works without a session and without a terminal: a user timer opens the key, once lingering is on
 (`loginctl enable-linger`) so that the timer runs while you are logged out.
@@ -687,7 +692,8 @@ already waiting there keeps the keys it was sealed to.
     opens again. An entry sealed by systemd 256 or 257 is also bound to the Secure Boot state
     (PCR 7): undo a change of its settings or keys, and it opens again.
   - Once you give it up, delete its entry yourself (`$BRAIN_HOME/vault/creds/device.cred`, and `device-previous.cred`
-    if there is one), then `brain vault device init`, and declare the new key (`brain vault recipient add <name> --kind
+    if there is one; `stream-msg.cred`, `stream-msg-previous.cred` and `stream-sign.cred` for the message keys, then
+    `brain msg key init`), then `brain vault device init`, and declare the new key (`brain vault recipient add <name> --kind
     device --age age1... --host <name> --replace --write`, a PR). What was sealed to the old key opens with the
     recovery key, or on another machine among its recipients.
 - **The recovery key exposed or lost**: create a new one (step 3; `age-keygen -pq` when `brain vault status` says the

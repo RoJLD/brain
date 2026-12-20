@@ -18,9 +18,10 @@ One secret per name, readable by this machine's user only, never printed, never 
 :func:`choose` picks ``$BRAIN_KEYSTORE`` when set, else the file when ``$BRAIN_VAULT_IDENTITY_FILE`` is set, else the
 keystore this machine's key was created in (its record, given by the caller), else the system's own: Credential Manager,
 the keychain, on Linux the Secret Service when one answers with a keyring to write to, then ``systemd-creds`` when
-systemd is 256 or later and a TPM2 is there, then keyring; none otherwise (the vault is then "available, off" on this
-machine). It says why, and ``brain vault status`` shows it. A key that is there but does not open is an error
-(:class:`KeystoreError`), never read as no key: a caller would create another one over it.
+systemd is 256 or later and a TPM2 is there, then keyring when it has a desktop's keyring behind it; none otherwise
+(the vault is then "available, off" on this machine). It says why, and ``brain vault status`` shows it. On Linux a key that is
+there but does not open is an error (:class:`KeystoreError`), never read as no key: a caller would create another one
+over it.
 A value is one line of text: a caller encodes a binary or multi-line key (base64).
 """
 
@@ -59,6 +60,10 @@ class Backend:
     def sealed_by(self, key: str) -> str:
         """What encrypts the entry of ``key``, when the keystore has several ways ('' otherwise)."""
         return ""
+
+    def unsure(self, key: str) -> bool:
+        """Whether "no such key" may be a lock this keystore cannot tell from a missing entry."""
+        return False
 
     def get(self, key: str) -> str | None:
         raise NotImplementedError
@@ -263,15 +268,19 @@ class SecretService(Backend):
         return self.run(["busctl", "--user", "call", "org.freedesktop.secrets", "/org/freedesktop/secrets",
                          "org.freedesktop.Secret.Service", *call], **limits)
 
-    def _locked(self, key) -> bool:
+    def unsure(self, key):
+        return self._locked(key) is None
+
+    def _locked(self, key) -> bool | None:
         """Whether an entry is there behind a lock nobody opened: ``secret-tool`` then says nothing, as for none.
-        ``SearchItems`` names the unlocked and the locked ones (two counted lists of paths), never a value."""
+        ``SearchItems`` names the unlocked and the locked ones (two counted lists of paths), never a value; None when
+        it cannot be asked (no busctl: a Linux without systemd)."""
         if not shutil.which("busctl"):
-            return False
+            return None
         r = self._ask("SearchItems", "a{ss}", "2", "service", SERVICE, "account", key)
         words = (r.stdout or "").split() if r.returncode == 0 else []
         counts = [int(w) for w in words if w.isdigit()]
-        return words[:1] == ["aoao"] and len(counts) == 2 and counts[1] > 0
+        return counts[1] > 0 if words[:1] == ["aoao"] and len(counts) == 2 else None
 
     def _lookup(self, key, **limits):
         r = self.run(["secret-tool", "lookup", "service", SERVICE, "account", key], **limits)
@@ -406,9 +415,9 @@ class SystemdCreds(Backend):
 
 
 class Keyring(Backend):
-    """The Python keyring package, whatever its backend."""
+    """The Python keyring package. A first key goes there by itself only when a desktop's keyring is behind it: without
+    one the package is importable all the same, then refuses everything, or (keyrings.alt) writes in clear."""
     name = "keyring"
-    own = "the Python keyring package"
 
     def _mod(self):
         import keyring  # noqa: PLC0415 - optional
@@ -421,11 +430,31 @@ class Keyring(Backend):
             return False
         return True
 
+    def fit(self):
+        if not self.available():
+            return False, ""
+        try:
+            chosen = self._mod().get_keyring()
+            first = (getattr(chosen, "backends", None) or [chosen])[0]     # several: a chain, the best one first
+            good = first.priority >= 1       # keyring's own line between a system's keyring and a fallback
+        except Exception as exc:     # a third party's backends: any type of error
+            return False, f"the keyring package does not answer ({type(exc).__name__})"
+        if not good:
+            return False, f"the keyring package has no desktop's keyring behind it ({type(first).__module__})"
+        return True, "the Python keyring package"
+
+    def _call(self, name, *args):
+        """Any failure of the package or of its backend as a KeystoreError: its type only, never its text."""
+        try:
+            return getattr(self._mod(), name)(*args)
+        except Exception as exc:     # a third party's backends: any type of error
+            raise KeystoreError(f"the keyring package could not be read or written ({type(exc).__name__})") from None
+
     def get(self, key):
-        return self._mod().get_password(SERVICE, key)
+        return self._call("get_password", SERVICE, key)
 
     def set(self, key, value):
-        self._mod().set_password(SERVICE, key, _one_line(value))
+        self._call("set_password", SERVICE, key, _one_line(value))
 
     def delete(self, key):
         try:

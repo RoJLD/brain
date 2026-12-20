@@ -14,7 +14,8 @@ extension and alias dropped), its words anywhere after it, in order, and one of 
 No agent session decrypts (threat T05, wi-brain-no-agent-decrypt-test): every gesture that decrypts a sealed file or
 reads a stored secret is marked ``decrypts`` and refused by the guard ``always``, whatever ``guards.owner_strict``
 says: brain vault open, drill and reseal --apply (it opens each sealed file with the device key), age and rage -d,
-gpg -d (any spelling of --decrypt), sops's decrypting forms, secret-tool lookup and search, macOS's security find-*-password
+gpg -d (any spelling of --decrypt), sops's decrypting forms, secret-tool lookup and search, systemd-creds decrypt,
+macOS's security find-*-password
 with -w or -g, PowerShell's Get-Secret and Get-StoredCredential; brain vault open, drill and reseal --apply refuse
 themselves in an agent's session too. brain vault canary is not one: it opens only the nonce it has just sealed,
 never a sealed store (tests/test_gestures.py classifies every vault command).
@@ -131,6 +132,8 @@ GESTURES: tuple[Gesture, ...] = (
             cli="none", decrypts=True),
     Gesture(("search",), "keys", "it prints the secrets of the Secret Service items it finds", program="secret-tool",
             cli="none", decrypts=True),
+    Gesture(("decrypt",), "keys", "it prints a credential systemd encrypted, this machine's keys among them",
+            program="systemd-creds", cli="none", decrypts=True),
     Gesture(("find-generic-password",), "keys", "it prints a password of the macOS keychain", flags=("-w", "-g"),
             program="security", cli="none", decrypts=True),
     Gesture(("find-internet-password",), "keys", "it prints a password of the macOS keychain", flags=("-w", "-g"),

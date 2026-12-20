@@ -62,6 +62,7 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `sops exec-file` | keys | refuses, queued (T05) | not the engine's |
 | `secret-tool lookup` | keys | refuses, queued (T05) | not the engine's |
 | `secret-tool search` | keys | refuses, queued (T05) | not the engine's |
+| `systemd-creds decrypt` | keys | refuses, queued (T05) | not the engine's |
 | `security find-generic-password -w` (or `-g`) | keys | refuses, queued (T05) | not the engine's |
 | `security find-internet-password -w` (or `-g`) | keys | refuses, queued (T05) | not the engine's |
 | `get-secret` (PowerShell's `Get-Secret`) | keys | refuses, queued (T05) | not the engine's |

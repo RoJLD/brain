@@ -80,7 +80,7 @@ from .msgguard import (
     shown_how,
     shown_seat,
 )
-from .msgseal import KEYSTORE_KEY, MsgError, key_file, key_status, open_body, read_keys, seal
+from .msgseal import KEYSTORE_KEY, PREVIOUS_KEY, MsgError, key_file, key_status, open_body, read_keys, seal
 
 SCHEMA = "brain.msg/v1"
 V = 1
@@ -267,6 +267,49 @@ def _sign_keygen(machine_name: str) -> tuple[str, str]:
     return base64.b64encode(seed).decode("ascii"), ed25519.public_line(ed25519.public_key(seed))
 
 
+def _store_keys(ks, writes: list[tuple[str, str]]) -> None:
+    """Each key written, all or none: one that fails puts back what the others replaced. A MsgError (2) says whether
+    the keystore is as it was."""
+    from . import keystore
+    old: dict[str, str | None] = {}
+    try:
+        for name, value in writes:
+            try:
+                old[name] = ks.get(name)
+            except keystore.KeystoreError:     # a previous key that opens no more: nothing to put back
+                pass
+            ks.set(name, value)
+    except BaseException as exc:
+        back = True
+        for name, value in reversed(old.items()):     # the previous entry last: it may hold the only old key
+            try:
+                if value is None:
+                    ks.delete(name)
+                elif ks.get(name) != value:
+                    ks.set(name, value)
+            except (keystore.KeystoreError, OSError):
+                back = False
+                break
+        if not isinstance(exc, (keystore.KeystoreError, OSError)):
+            raise
+        raise MsgError(f"this machine's message keys were not made: {exc}; the keystore " + (
+            "is as it was" if back else f"could not be put back, and the old key may be under {PREVIOUS_KEY}: run it "
+                                        "again once the keystore answers"), 2) from None
+    finally:
+        old.clear()
+
+
+def _previous_is_declared(ad, ks, current: str, declared: str) -> bool:
+    """A rotation killed between its writes: ``current`` is a key nobody was told of, the previous entry is key.json's.
+    It is kept: writing ``current`` over it would lose what was sealed to the declared key."""
+    from . import keystore, vault
+    try:
+        prev = ks.get(PREVIOUS_KEY)
+        return bool(declared and prev) and ad.derive(current) != declared and ad.derive(prev) == declared
+    except (keystore.KeystoreError, vault.VaultError):
+        return False
+
+
 def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
     """This machine's two message keys created straight into the keystore (a human act: refused in an agent session):
     the age identity that opens the bodies sealed to it (``stream-msg``) and the ed25519 key that signs its lines
@@ -282,18 +325,21 @@ def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
     if (current or current_sign) and not rotate:
         where = key_status().get("public") or f"its public key in {key_file().as_posix()}"
         raise MsgError(f"this machine has a message key already ({where}): --rotate replaces it")
+    if not current and key_status().get("public") and ks.unsure(KEYSTORE_KEY):
+        raise MsgError(f"{key_file().as_posix()} names message keys the keystore ({ks.name}) does not show: they may be "
+                       "behind a locked keyring, and new ones would replace them. Unlock it, then run this again; once "
+                       "you give those keys up, delete that file first", 2)
     ad = adapter or msgseal._age()
     ident, public = ad.keygen(f"message key {machine_name}")
     sign_value, sign_public = _sign_keygen(machine_name)
     old = key_status()
     try:
-        if current:
-            ks.set(KEYSTORE_KEY + "-previous", current)
-        ks.set(KEYSTORE_KEY, ident)
-        ks.set(SIGN_KEY, sign_value)
-    except keystore.KeystoreError as exc:
-        raise MsgError(f"this machine's message keys were not all kept: {exc}", 2) from None
+        writes = [(KEYSTORE_KEY, ident), (SIGN_KEY, sign_value)]
+        if current and not _previous_is_declared(ad, ks, current, old.get("public") or ""):
+            writes.insert(0, (PREVIOUS_KEY, current))
+        _store_keys(ks, writes)
     finally:
+        writes = []
         ident = current = sign_value = current_sign = None
     facts = {"v": 1, "machine": machine_name, "public": public, "sign": sign_public, "keystore": ks.name,
              "created": now().strftime("%Y-%m-%dT%H:%M:%SZ"),

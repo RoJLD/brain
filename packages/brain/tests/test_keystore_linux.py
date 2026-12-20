@@ -29,13 +29,17 @@ class Linux:
         self.systemd, self.tpm, self.secret_tool = 259, True, ""
         self.chip_works = True      # False: the chip is seen, the seal to it fails, systemd goes on without it
         self.opens = True           # False: an entry does not open (the TPM2 cleared, the service refuses)
+        self.dead: set[str] = set()     # entries that do not open, the others do (made before the TPM2 was cleared)
+        self.refuses = ""           # the entry systemd-creds fails to make
+        self.busctl = True          # False: a Linux without systemd's busctl
         self.locked = False         # the desktop's keyring: secret-tool then says nothing, as for no entry
         self.secrets: dict[str, str] = {}
         self.calls: list[list[str]] = []
         real = shutil.which
 
         def which(name, *a, **k):
-            here = {"systemd-creds": self.systemd, "systemd-analyze": self.systemd, "busctl": self.systemd,
+            here = {"systemd-creds": self.systemd, "systemd-analyze": self.systemd,
+                    "busctl": self.systemd and self.busctl,
                     "secret-tool": self.secret_tool, "security": ""}
             return (f"/usr/bin/{name}" if here[name] else None) if name in here else real(name, *a, **k)
 
@@ -103,15 +107,21 @@ class Linux:
         if self.systemd < 256:
             return 1, "", "systemd-creds: unrecognized option '--user'\n"
         name = next(a for a in argv if a.startswith("--name=")).removeprefix("--name=")
-        if argv[2] == "encrypt":      # an ordinary user's --with-key never reaches the service: it seals as it can
-            head = bytes.fromhex(CHIP if self.tpm and self.chip_works else HOST)
-            blob = base64.b64encode(head + bytes(16) + json.dumps([name, stdin]).encode()).decode()
-            Path(argv[-1]).write_text("\n".join(blob[i:i + 69] for i in range(0, len(blob), 69)) + "\n",
-                                      encoding="utf-8")
-            return 0, "", ""
-        if not self.opens:
+        return self._seal(name, stdin, argv[-1]) if argv[2] == "encrypt" else self._open(name, argv[-2])
+
+    def _seal(self, name, value, to):
+        """An ordinary user's --with-key never reaches the service: it seals as it can."""
+        if name == self.refuses:
+            return 1, "", "Failed to encrypt: Connection reset by peer\n"
+        head = bytes.fromhex(CHIP if self.tpm and self.chip_works else HOST)
+        blob = base64.b64encode(head + bytes(16) + json.dumps([name, value]).encode()).decode()
+        Path(to).write_text("\n".join(blob[i:i + 69] for i in range(0, len(blob), 69)) + "\n", encoding="utf-8")
+        return 0, "", ""
+
+    def _open(self, name, path):
+        if not self.opens or name in self.dead:
             return 1, "", "Failed to unseal secret using TPM2: Operation not permitted\n"
-        kept, value = json.loads(base64.b64decode(Path(argv[-2]).read_text(encoding="utf-8"))[32:])
+        kept, value = json.loads(base64.b64decode(Path(path).read_text(encoding="utf-8"))[32:])
         return (0, value, "") if kept == name else (1, "", "Name in credential doesn't match expectations.\n")
 
 
@@ -265,6 +275,48 @@ def test_a_locked_keyring_is_not_a_missing_key(linux, brain):
     assert keystore.backend("secret-service").get("no-such-entry") is None
 
 
+def test_a_lock_nobody_can_ask_about_is_a_doubt_not_a_missing_key(linux, brain):
+    """Without busctl (a Linux without systemd) a locked entry cannot be told from none: what device.json and key.json
+    record decides, and the owner who gives the key up deletes that file."""
+    linux.secret_tool, linux.busctl = "desktop", False
+    cfg = brain()
+    vault.device_init(cfg, "box1", found=fake_age())
+    msg.key_init("box1", adapter=fake_age()["age"])
+    held = dict(linux.secrets)
+    linux.locked = True
+    with pytest.raises(vault.VaultError, match="may be behind a locked keyring"):
+        vault.device_init(cfg, "box1", found=fake_age())
+    with pytest.raises(msg.MsgError, match="may be behind a locked keyring"):
+        msg.key_init("box1", adapter=fake_age()["age"])
+    assert linux.secrets == held
+    linux.locked = False
+    del linux.secrets["device"]
+    vault.device_file().unlink()
+    assert vault.device_init(cfg, "box1", found=fake_age())["keystore"] == "secret-service"
+
+
+@pytest.mark.parametrize("module, priority, fits", [
+    ("keyring.backends.fail", 0, False), ("keyrings.alt.file", 0.5, False), ("keyring.backends.SecretService", 5, True)])
+def test_the_keyring_package_is_taken_only_with_a_desktop_s_keyring(linux, brain, monkeypatch, module, priority, fits):
+    """Importable on a server, the package refuses everything or writes in clear; its errors are the keystore's."""
+    class NoKeyringError(RuntimeError):
+        pass
+
+    class Package:
+        get_keyring = staticmethod(lambda: type("Keyring", (), {"__module__": module, "priority": priority})())
+
+        @staticmethod
+        def get_password(service, key):
+            raise NoKeyringError("no recommended backend")
+
+    linux.tpm = False
+    monkeypatch.setattr(keystore.Keyring, "_mod", lambda self: Package)
+    pick = keystore.choose()
+    assert pick.name == ("keyring" if fits else None) and (fits or module in pick.why)
+    with pytest.raises(keystore.KeystoreError, match="NoKeyringError"):
+        keystore.backend("keyring").get("device")
+
+
 def test_a_key_in_the_keyring_package_stays_there(linux, monkeypatch):
     class Package:
         data = {("brain-vault", "device"): "value-5"}
@@ -366,6 +418,75 @@ def test_message_keys_that_do_not_open_are_not_made_again(linux, brain, brain_ho
     assert entries(brain_home) == before
 
 
+def test_a_previous_key_that_does_not_open_leaves_the_current_one_at_work(linux, brain, brain_home):
+    """A chip cleared since a rotation, new keys made: what is left of the old ones stops nothing; status says it."""
+    cfg = brain()
+    vault.device_init(cfg, "box1", found=fake_age())
+    vault.device_init(cfg, found=fake_age(), rotate=True)
+    for rotate in (False, True):
+        msg.key_init("box1", rotate=rotate, adapter=fake_age()["age"])
+    assert len(vault._keys(cfg, fake_age()["age"], "device")) == len(msgseal._identity()) == 2
+    linux.dead = {"device-previous", "stream-msg-previous"}
+    assert vault._keys(cfg, fake_age()["age"], "device") == [("ident", vault.device_value(cfg))]
+    assert len(msgseal._identity()) == 1 and msg.sign({"id": "m1"}, "box1")
+    assert "error: the previous device key does not open" in status_text(cfg)
+
+
+@pytest.mark.parametrize("refused", [msg.KEYSTORE_KEY + "-previous", msg.KEYSTORE_KEY, msg.SIGN_KEY])
+def test_a_message_key_rotation_cut_midway_is_undone(linux, brain, brain_home, refused):
+    """Run again after a failure, it wrote a key nobody was told of over the one the others still seal to."""
+    brain()
+    age = fake_age()["age"]
+    msg.key_init("box1", adapter=age)
+    msg.key_init("box1", rotate=True, adapter=age)
+    b, names = keystore.backend(), (msg.KEYSTORE_KEY, msg.KEYSTORE_KEY + "-previous", msg.SIGN_KEY)
+    before, record = [b.get(n) for n in names], msgseal.key_file().read_bytes()
+    linux.refuses = refused
+    with pytest.raises(msg.MsgError, match="the keystore is as it was"):
+        msg.key_init("box1", rotate=True, adapter=age)
+    assert [b.get(n) for n in names] == before and msgseal.key_file().read_bytes() == record
+    linux.refuses = ""
+    msg.key_init("box1", rotate=True, adapter=age)
+    assert b.get(msg.KEYSTORE_KEY + "-previous") == before[0]
+
+
+def test_a_message_key_rotation_killed_midway_keeps_the_declared_key(linux, brain, brain_home):
+    """A power cut between two writes: no undo ran, key.json still declares the old key."""
+    brain()
+    age = fake_age()["age"]
+    msg.key_init("box1", adapter=age)
+    b = keystore.backend()
+    declared = b.get(msg.KEYSTORE_KEY)
+    b.set(msg.KEYSTORE_KEY + "-previous", declared)
+    b.set(msg.KEYSTORE_KEY, age.keygen("never told")[0])
+    msg.key_init("box1", rotate=True, adapter=age)
+    assert b.get(msg.KEYSTORE_KEY + "-previous") == declared
+
+
+def test_a_device_rotation_that_cannot_be_undone_says_so(linux, brain, brain_home):
+    cfg = brain()
+    vault.device_init(cfg, "box1", found=fake_age())
+    old = vault.device_value(cfg)
+    linux.refuses = "device"
+    with pytest.raises(vault.VaultError, match="the keystore is as it was"):     # the old entry never left its place
+        vault.device_init(cfg, found=fake_age(), rotate=True)
+    assert vault.device_value(cfg) == old and list(entries(brain_home)) == ["device.cred"]
+
+    def cut(facts, st=None):     # the new key in place, device.json refused, then the keystore too
+        linux.refuses = "device"
+        raise OSError("disk full")
+
+    linux.refuses = ""
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(vault, "save_device", cut)
+        with pytest.raises(vault.VaultError, match="could not be put back; the key it held is still there"):
+            vault.device_init(cfg, found=fake_age(), rotate=True)
+    assert vault.machine_keystore().get("device-previous") == old
+    linux.refuses = ""
+    vault.device_init(cfg, found=fake_age(), rotate=True)     # healed, then rotated
+    assert vault.machine_keystore().get("device-previous") == old
+
+
 def test_the_chip_seen_but_not_used_is_refused(linux, brain, brain_home):
     """systemd seals with its host key alone, exit 0, when the chip does not answer: the entry's own header is read,
     and a key meant for the TPM2 is never kept, nor moved, under the host key."""
@@ -403,6 +524,19 @@ def test_no_value_on_a_command_line_nor_in_an_error(linux, brain_home):
     with pytest.raises(keystore.KeystoreError) as exc:
         b.set("device", "value-9")
     assert "value-9" not in str(exc.value)
+
+
+def test_the_purge_holds_the_vault_s_folder_with_the_keys_in_it(linux, brain, brain_home):
+    """systemd-creds keeps the keys in the vault's own folder: confirming the vault's recovery is not the keys'."""
+    cfg = brain()
+    vault.device_init(cfg, "box1", found=fake_age())
+    msg.key_init("box1", adapter=fake_age()["age"])
+    step = uninstall.store_step(brain_home / "vault", brain_home, True, {"vault"})
+    assert step.action == "held" and "device, stream-msg, stream-sign" in step.line
+    assert [s.action for s in uninstall.keystore_steps(cfg, {"vault"})] == ["held"]
+    for confirmed in ({"vault", "keystore"}, {"all"}):
+        step = uninstall.store_step(brain_home / "vault", brain_home, True, confirmed)
+        assert step.action == "remove" and "stream-sign" in step.line
 
 
 # --- the commands ---

@@ -17,6 +17,7 @@ from pathlib import Path
 PLAIN_HEAD = "brain.msg/v1 body "
 KEY_FILE = "key.json"                # this machine's message keys, public facts only
 KEYSTORE_KEY = "stream-msg"          # this machine's age identity: opens the bodies sealed to it
+PREVIOUS_KEY = KEYSTORE_KEY + "-previous"   # the one a rotation replaced: it opens what was sealed to it
 
 
 class MsgError(Exception):
@@ -144,7 +145,12 @@ def read_keys(*names: str):
 
 
 def _identity() -> list[str]:
-    return [v for v in read_keys(KEYSTORE_KEY, KEYSTORE_KEY + "-previous")[1] if v]
+    current = read_keys(KEYSTORE_KEY)[1]
+    try:
+        previous = read_keys(PREVIOUS_KEY)[1]
+    except MsgError:     # it opens no more (a chip cleared since a rotation): the current key still opens its messages
+        previous = []
+    return [v for v in (*current, *previous) if v]
 
 
 def open_body(rec: dict, adapter=None) -> str:
