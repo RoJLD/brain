@@ -130,20 +130,22 @@ def _this_host(name: str) -> bool:
     return name.lower() in {m.lower() for m in mine if m}
 
 
-def _local(path: str) -> str:
+def _local(path: str, drive=guards.GIT_BASH_DRIVE) -> str:
     """An admin share of this machine (``\\\\localhost\\C$\\x``, ``\\\\<its name>\\C$\\x``), a WSL drive (``/mnt/c/x``)
-    or, on Windows, a drive as Git Bash writes it (``/c/x``: guards._drive) as the local path it is."""
+    or, on Windows, a drive as Git Bash writes it (``/c/x``, ``/c`` for a shell: guards._drive) as the local path it
+    is."""
     m = SHARE.match(path)
     if m and _this_host(m.group(1)):
         return m.group(2) + ":" + (path[m.end():] or "/")
     m = WSL_DRIVE.match(path) if os.name == "nt" else None
-    return m.group(1) + ":" + (path[m.end():] or "/") if m else guards._drive(path)
+    return m.group(1) + ":" + (path[m.end():] or "/") if m else guards._drive(path, drive)
 
 
 def _opened(raw, cwd: str) -> str:
     """A tool's path as Claude Code opens it (guards.tool_path: trimmed, ``~``, ``/c/x`` and the working folder read
     alike), an admin share or a WSL drive as its local path; '' for no path."""
-    return guards.tool_path(_local(guards.TOOL_TRIM.sub("", raw)) if isinstance(raw, str) else raw, cwd)
+    return guards.tool_path(_local(guards.TOOL_TRIM.sub("", raw), guards.TOOL_DRIVE) if isinstance(raw, str) else raw,
+                            cwd)
 
 
 def _glob_kind(pattern: str, prot: Protected) -> str:
@@ -198,7 +200,7 @@ def _grep_tool(inp: dict, cwd: str, prot: Protected) -> str:
     """What a Grep call reaches of the token, else '': its path the file, its folder, or a folder of <BRAIN_HOME>
     that holds it, unless its type or glob cannot match the file."""
     raw = inp.get(READ_TOOLS["Grep"])
-    where = guards._real(_opened(raw, cwd) or guards._drive(cwd))   # no path (or spaces alone): the working folder
+    where = guards._real(_opened(raw, cwd) or guards._drive(cwd, guards.TOOL_DRIVE))   # no path: the working folder
     if where in prot.files:
         return f"Grep in {raw}"
     inside = any(f.startswith(where.rstrip("\\/") + os.sep) for f in prot.files)

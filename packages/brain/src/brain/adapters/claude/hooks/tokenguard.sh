@@ -59,14 +59,14 @@ env_path() {
 }
 
 # edge_space PATH: whether PATH starts or ends with a space outside ASCII that the full check trims (guards.TOOL_TRIM:
-# U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF), as UTF-8 in the hook's
+# U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF), as UTF-8 in the hook's
 # JSON; bytes against bytes, in any locale. call_path asks only for a path that starts or ends outside ASCII.
 edge_space() {
   case "$1" in
-    $'\xc2\x85'*|$'\xc2\xa0'*|$'\xe1\x9a\x80'*|$'\xe2\x80\x80'*|$'\xe2\x80\x81'*|$'\xe2\x80\x82'*|$'\xe2\x80\x83'*|\
+    $'\xc2\xa0'*|$'\xe1\x9a\x80'*|$'\xe2\x80\x80'*|$'\xe2\x80\x81'*|$'\xe2\x80\x82'*|$'\xe2\x80\x83'*|\
 $'\xe2\x80\x84'*|$'\xe2\x80\x85'*|$'\xe2\x80\x86'*|$'\xe2\x80\x87'*|$'\xe2\x80\x88'*|$'\xe2\x80\x89'*|$'\xe2\x80\x8a'*|\
 $'\xe2\x80\xa8'*|$'\xe2\x80\xa9'*|$'\xe2\x80\xaf'*|$'\xe2\x81\x9f'*|$'\xe3\x80\x80'*|$'\xef\xbb\xbf'*) return 0 ;;
-    *$'\xc2\x85'|*$'\xc2\xa0'|*$'\xe1\x9a\x80'|*$'\xe2\x80\x80'|*$'\xe2\x80\x81'|*$'\xe2\x80\x82'|*$'\xe2\x80\x83'|\
+    *$'\xc2\xa0'|*$'\xe1\x9a\x80'|*$'\xe2\x80\x80'|*$'\xe2\x80\x81'|*$'\xe2\x80\x82'|*$'\xe2\x80\x83'|\
 *$'\xe2\x80\x84'|*$'\xe2\x80\x85'|*$'\xe2\x80\x86'|*$'\xe2\x80\x87'|*$'\xe2\x80\x88'|*$'\xe2\x80\x89'|*$'\xe2\x80\x8a'|\
 *$'\xe2\x80\xa8'|*$'\xe2\x80\xa9'|*$'\xe2\x80\xaf'|*$'\xe2\x81\x9f'|*$'\xe3\x80\x80'|*$'\xef\xbb\xbf') return 0 ;;
   esac
@@ -78,17 +78,18 @@ $'\xe2\x80\xa8'*|$'\xe2\x80\xa9'*|$'\xe2\x80\xaf'*|$'\xe2\x81\x9f'*|$'\xe3\x80\x
 # dot segment; 1 when Python may read it as bash does not.
 call_path() {
   local path='"(file_path|path)"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
-  local p="" d="" mnt='^/[Mm][Nn][Tt]/([A-Za-z])(/.*)?$' drive='^/([A-Za-z])(/.*)?$'
+  local p="" d="" mnt='^/[Mm][Nn][Tt]/([A-Za-z])(/.*)?$' drive='^/([A-Za-z])(/.*)$'   # a lone /c is \c (measured)
   [[ $1 =~ $path ]] && p=${BASH_REMATCH[2]}
   [[ $1 =~ $cwd ]] && d=${BASH_REMATCH[1]}
   d=${d:-.}                                      # no cwd: this process's, as guard.py
   [ $((${#p} + ${#d})) -gt 1024 ] && return 1    # no path is that long: its reading would spend the hook's time
   [[ ${p//\\\\/} == *\\* ]] && return 1          # a JSON escape other than a backslash's (\u00e9, \t, \")
   p=${p//\\\\/\\}
-  p=${p#"${p%%[! ]*}"}; p=${p%"${p##*[! ]}"}     # Claude Code trims a tool's path (guards.TOOL_TRIM)
+  p=${p#"${p%%[! ]*}"}; p=${p%"${p##*[! ]}"}     # Claude Code trims a tool's path (guards.TOOL_TRIM); \t is an escape
   case "$p" in [![:ascii:]]*|*[![:ascii:]]) edge_space "$p" && return 1 ;; esac
   if [ "$sep" != / ]; then
     if [[ $p =~ $mnt || $p =~ $drive ]]; then p="${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}"; fi
+    [[ $p == '~\'* ]] && return 1                # a name ~ in the cwd for Claude Code, the user's folder for user_path
   fi
   user_path "$p" && plain_path "$at" || return 1
   p=$at

@@ -384,9 +384,8 @@ def _msys(path) -> str:
     return f"/{path[0].lower()}" + path[2:].replace("\\", "/")
 
 
-# what the full check trims at either end of a tool's path, outside ASCII: JavaScript's trim (Claude Code opens a
-# tool's path trimmed) and U+0085, which Python's \s holds too
-JS_SPACES = "\u0085\u00a0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200b)) + "\u2028\u2029\u202f\u205f\u3000\ufeff"
+# what JavaScript's trim drops at either end of a string, outside ASCII (Claude Code opens a tool's path trimmed)
+JS_SPACES = "\u00a0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200b)) + "\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
 @pytest.mark.skipif(not NT, reason="Git Bash's /c/ names a drive on Windows only")
@@ -455,3 +454,39 @@ def test_the_spaces_the_prefilter_looks_for_are_the_ones_the_full_check_trims():
     from brain import guards
     trimmed = {chr(c) for c in range(0x80, 0x110000) if not 0xD800 <= c < 0xE000 and guards.TOOL_TRIM.fullmatch(chr(c))}
     assert trimmed == set(JS_SPACES)
+    ascii_ = {chr(c) for c in range(0x80) if guards.TOOL_TRIM.fullmatch(chr(c))}
+    assert ascii_ == set("\t\n\v\f\r ")   # not U+001C to U+001F, which Python's \s holds
+
+
+def test_what_javascript_does_not_trim_is_a_name(folder):
+    """U+0085 and U+001C to U+001F are no space to JavaScript's trim: Claude Code opens a name that ends in one (review
+    of the PR, 2026-12-20)."""
+    names = ["inno\u0085"] + ([] if NT else ["inno\u001c"])   # Windows refuses a control character in a name
+    calls = []
+    for name in names:
+        junction = _link(Path(home()), folder / name)
+        calls += [payload("Grep", folder, pattern=".", path=name), payload("Grep", folder, pattern=".", path=junction),
+                  payload("Grep", junction, pattern=".")]
+    assert all(_refused(calls))
+    assert _leaks(calls) == []
+    assert [p for p, starts in zip(calls, _starts(calls, raw=True)) if not starts] == []
+
+
+def test_a_tilde_is_the_users_folder_alone_or_before_a_slash(folder, tmp_path, monkeypatch):
+    """Claude Code reads ~ and ~/x as the user's folder, and ~x/y, ~\\x as names in the working folder (measured: a
+    Read of ~\\x is not the user's x): a link named so is followed (review of the PR, 2026-12-20)."""
+    monkeypatch.setenv("USERPROFILE" if NT else "HOME", str(tmp_path / "elsewhere"))
+    junction = _link(Path(home()), folder / "~x")
+    calls = [payload("Grep", folder, pattern=".", path="~x"), payload("Grep", folder, pattern=".", path="~x/."),
+             payload("Grep", folder, pattern=".", path=junction)]
+    full = [payload("Read", folder, file_path="~x/ipc/token"), payload("Write", folder, file_path="~x/ipc/token",
+                                                                       content="x")]
+    if NT:
+        _link(Path(home()), folder / "~")
+        calls.append(payload("Grep", folder, pattern=".", path="~\\"))
+        full.append(payload("Read", folder, file_path="~\\ipc\\token"))
+    assert all(_refused(calls + full))
+    assert _leaks(calls) == []
+    monkeypatch.setenv("USERPROFILE" if NT else "HOME", str(Path(home()).parent))   # ~/<the home's name> is the home
+    mine = [payload("Grep", folder, pattern=".", path="~/" + Path(home()).name)]
+    assert all(_refused(mine)) and _starts(mine) == [True]

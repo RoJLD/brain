@@ -1314,8 +1314,10 @@ check `token` (`brain.tokenguard`) refuses a session's call that reaches the fil
 | a shell call (Bash, PowerShell, the Terminal panel; wrappers, launchers, nested shells, `cmd /c`, `pwsh -Command`) | any program whose words name the file, its folder or `<BRAIN_HOME>` itself (`cat`, `Get-Content`, `type`, `cp -r ~/.brain`, `tar`, `grep -r . ~/.brain`, `Compress-Archive`, `rm`); an option's value (`-Path:x`, `--file=x`, `if=x`, `@x`, `f=@x`), a PowerShell list (`'x','T'`) or join (`Join-Path $h ipc token`, `[IO.Path]::Combine(...)`), an input or output redirection (`< T`, `> T`), a glob that matches it (part by part, without reading the disk), `${NAME}`, `${env:NAME}`, `${T}`, a WSL path (`/mnt/c/...`); a program that prints the path it names (`ls`, `echo`, `realpath`, `Get-Item`, `Get-ChildItem`) on the file or its folder (or on the home listed recursively, `gci -Recurse ~/.brain \| Get-Content`) in a call with a pipe or a substitution (`echo T \| xargs cat`, `ls -d ~/.brain/ipc/* \| xargs cat`, `Get-Item T \| Get-Content`); inline code, or a heredoc fed to an interpreter that reads its code from stdin (`python - <<X`, `cat <<X \| python`), that names `ipc/token` and does something with a path (`open('.../ipc/token')`, `Path(h) / 'ipc' / 'token'`), or uses brain.ipcauth; over ssh, any command that names `ipc/token` | `ls`, `dir`, `stat`, `test`, `file`, `du`, `Test-Path`, `Get-Item`, `Get-ChildItem`, `Get-Acl`, `icacls`, `attrib`, `realpath`, `echo` of the path (in a pipe, not on the file or its folder: `ls ~/.brain \| head`, `test -f T && echo yes \| cat`); `Join-Path $env:BRAIN_HOME handover`; a search's pattern (`grep -rn 'ipc/token' handover` from the home); a heredoc into anything but an interpreter (`git commit -F - <<X`); `brain ipc token` (it never prints the token); a mention in a search, a message or an argument (`grep -rn 'ipc/token' docs`, `git commit -m '... ipc/token'`, `pytest -k ipc/token`, `print('ipc/token')`) |
 
 A tool's own path (Read's, Grep's, an edit's) is read as Claude Code opens it (measured on Windows, 2026-12-20):
-trimmed of the spaces at either end (JavaScript's trim: a space, a tab, U+00A0, U+3000, U+FEFF...), `~` as the
-user's folder, and on Windows Git Bash's `/c/x` as `C:/x`, the call's working folder too (`brain.guards.tool_path`).
+trimmed of the spaces at either end (JavaScript's trim, exactly: a space, a tab, U+00A0, U+3000, U+FEFF...; not
+U+0085), `~` alone or before a `/` as the user's folder (`~x/y` and `~\y` are names in the working folder), no
+variable expanded, and on Windows Git Bash's `/c/x` as `C:/x` (a lone `/c` is `\c`), the call's working folder too
+(`brain.guards.tool_path`).
 Every guard that judges an edit's path reads it so: the production checkouts, the owner guard's override files (the
 usage allow file, the chain roots, the desktop app's session files) and the locked floor's config.json.
 
@@ -1336,7 +1338,7 @@ with `-ef` from the variable's text and, on Windows, from the file's real folder
 a junction made with the volume's name, which Git Bash does not resolve); and when bash may not read the path as Python does
 (a JSON escape other than a backslash's, `~name`, more than 1024 characters, a space outside ASCII at either end;
 on Windows a device path, an admin share, `C:x`, a `:` after the drive, a name that ends in a dot or a space, a `..`
-in a path bash finds nowhere, a cwd of Git Bash's own such as `/tmp`; elsewhere any `..`). Any other Read or Grep starts none, in a project opened through a link or a short name too. Three settings make it start for more: a relative
+in a path bash finds nowhere, `~\x`, a cwd of Git Bash's own such as `/tmp`; elsewhere any `..`). Any other Read or Grep starts none, in a project opened through a link or a short name too. Three settings make it start for more: a relative
 `$BRAIN_IPC_TOKEN_FILE` (every Grep of a folder); on Windows, the token's file itself a link, or `<BRAIN_HOME>/ipc` a link
 that Git Bash does not see lead into the home (every Grep of a folder too); and `$BRAIN_HOME` or
 `$BRAIN_IPC_TOKEN_FILE` written as bash may not read it (every call). Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only

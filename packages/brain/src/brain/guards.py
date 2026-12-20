@@ -493,24 +493,29 @@ def _path(arg: str, cwd: str) -> str:
     return os.path.abspath(os.path.join(cwd, _drive(arg)))
 
 
-GIT_BASH_DRIVE = re.compile(r"^/([a-zA-Z])(?=/|$)")
-# what Claude Code trims from a tool's path (JavaScript's trim: Unicode's spaces, U+FEFF), with U+0085 and the ASCII
-# separators U+001C to U+001F, which Python's \s holds too
-TOOL_TRIM = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
+GIT_BASH_DRIVE = re.compile(r"^/([a-zA-Z])(?=/|$)")   # the shell's: Git Bash reads a lone /c as C:/ too
+TOOL_DRIVE = re.compile(r"^/([a-zA-Z])(?=/)")         # Claude Code's: /c/x is C:/x, a lone /c is \c (measured)
+# what Claude Code trims from a tool's path: JavaScript's trim, exactly (its white space and line terminators; not
+# U+0085 nor U+001C to U+001F, which Python's \s holds)
+JS_TRIM = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+TOOL_TRIM = re.compile(rf"^[{JS_TRIM}]+|[{JS_TRIM}]+$")
 
 
-def _drive(path: str) -> str:
+def _drive(path: str, pattern: re.Pattern = GIT_BASH_DRIVE) -> str:
     """Git Bash's ``/c/x`` as ``C:/x`` on Windows, where Git Bash and Claude Code open it so; ``path`` elsewhere."""
-    m = GIT_BASH_DRIVE.match(path) if os.name == "nt" else None
+    m = pattern.match(path) if os.name == "nt" else None
     return m.group(1) + ":" + (path[2:] or "/") if m else path
 
 
 def tool_path(raw, cwd: str) -> str:
     """A tool's own path (Read's or an edit's file_path, Grep's path, NotebookEdit's notebook_path) as Claude Code
-    opens it from the call's working folder ``cwd`` (measured, 2026-12-20): trimmed (TOOL_TRIM), ``~`` the user's
-    folder, Git Bash's ``/c/x`` the drive C: on Windows, in ``cwd`` too; no variable expanded. '' for no path."""
+    opens it from the call's working folder ``cwd`` (measured, 2026-12-20): trimmed (TOOL_TRIM), ``~`` alone or before
+    a ``/`` the user's folder (``~\\x`` and ``~name/x`` are names in ``cwd``), Git Bash's ``/c/x`` the drive C: on
+    Windows, in ``cwd`` too; no variable expanded. '' for no path."""
     p = TOOL_TRIM.sub("", raw) if isinstance(raw, str) else ""
-    return os.path.join(_drive(cwd), os.path.expanduser(_drive(p))) if p else ""
+    if p == "~" or p.startswith("~/"):
+        p = os.path.expanduser("~") + p[1:]
+    return os.path.join(_drive(cwd, TOOL_DRIVE), _drive(p, TOOL_DRIVE)) if p else ""
 
 
 def _prog(word: str) -> str:
@@ -646,7 +651,7 @@ def check_production(tool: str, inp: dict, cmds: list[tuple[list[str], str]], cw
     if tool in EDIT_TOOLS:
         target = inp.get(EDIT_TOOLS[tool]) or ""
         opened = tool_path(target, cwd)   # as Claude Code opens it (a /c/ path, spaces around it, ~)
-        root = opened and in_production(_path(opened, cwd), production_roots())
+        root = opened and in_production(os.path.abspath(opened), production_roots())   # literal: no $VAR
         return f"{tool} refused: {target} is in the production checkout {root}; {fix}" if root else None
     roots = None
     for words, d in cmds:
