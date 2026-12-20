@@ -21,7 +21,7 @@ when they ran; each head ready as it is gets its stamp (brain.mergeready.stamp),
 with, even when the set is not ready (the first ones may merge while a later one gets its new head).
 
 The merged tree, for the merge guard (brain.mergedoor): :func:`prove` is one PR's. A head that holds the base's tip is
-its own merged tree; a PR behind the base on other files is tested by ``brain merge-ready PR --test``, on the commit
+its own merged tree, once one of its checks ran there; a PR behind the base on other files is tested by ``brain merge-ready PR --test``, on the commit
 GitHub's merge makes. :func:`prove_set` is a set's: its green tests prove the last PR once the others merged, never
 the ones before it, whose own merge was not tested alone. Its proof names the tree the others leave and the commit
 where its head leaves them (``merge_base``): a PR stacked on one that GitHub then squashes or rebases leaves the base
@@ -76,6 +76,7 @@ class Together:
     tests_error: str = ""                                # under --test: why no test could be chosen or run
     error: str = ""
     tests_run: bool = False                              # --test: the chosen tests were run (none chosen: none to run)
+    own: list[str] = field(default_factory=list)         # under --test: those of the last PR's own change, run too
 
     @property
     def order(self) -> list[int]:
@@ -283,6 +284,9 @@ def check(repo: Path, prs: list[str], slug: str = "", remote: str = "", fetch: b
         return t
     t.tests, t.tests_note, failed = chosen_tests(repo, t.base, t.result, project)
     t.tests_run = test
+    if test and not failed:   # what the last PR changes is tested whole, as alone: base..result may hide a file of it
+        t.own, _, failed = chosen_tests(repo, t.steps[-2].github, t.steps[-1].github, project)
+        t.tests = sorted({*t.tests, *t.own})
     if test and failed:
         t.tests_error = failed
     elif test and t.tests:
@@ -376,8 +380,9 @@ def prove(g: mergeready.Gate, repo: Path, required: bool, test: bool = False, py
         return
     if not _proved_now(g, repo):
         if not test:
-            why = (f"behind {g.base}, and its merge onto {g.base_sha[:8]} was not tested: brain merge-ready {g.pr} "
-                   "--test")
+            holds = _fork(repo, g.base_sha, g.head) == g.base_sha
+            why = ((f"it holds {g.base} at {g.base_sha[:8]}, but none of its checks ran (all skipped or neutral)" if holds else
+                    f"behind {g.base}, and its merge onto {g.base_sha[:8]} was not tested") + f": brain merge-ready {g.pr} --test")
         elif not g.ready:
             why = "not tested: what blocks above comes first"
         else:
@@ -392,19 +397,17 @@ def _carry(g: mergeready.Gate, repo: Path) -> None:
     g.tested += [p for p in carried(g, repo) if p not in g.tested]
 
 
-def _set_proof(t: Together, repo: Path, project: str = "") -> tuple[dict | None, str]:
+def _set_proof(t: Together, repo: Path) -> tuple[dict | None, str]:
     """(the proof the set's green tests give its last head, why there is none): its merge onto the tree the ones before
     it leave, from the commit where it leaves them. None without ``--test``, with red tests, when the last head's own
-    change has no test among those that ran (another PR's prove nothing of it), when GitHub's merges make another
-    tree, or when the head leaves the others at more than one commit."""
+    change has no test (another PR's prove nothing of it), when GitHub's merges make another tree, or when the head
+    leaves the others at more than one commit."""
     if len(t.steps) < 2 or t.left or not t.tests_run or t.tests_error or t.tests_rc not in (None, 0):
         return None, ""
     before, last = t.steps[-2].github, t.steps[-1]
     if last.as_text or _tree(repo, last.github) != _tree(repo, t.result):
         return None, ""
-    own, _, failed = chosen_tests(repo, before, last.github, project)
-    why = failed or untested_code(repo, before, last.github, [x for x in own if x in t.tests])
-    fork = _fork(repo, before, last.head)
+    why, fork = untested_code(repo, before, last.github, t.own), _fork(repo, before, last.head)
     if why or not fork:
         return None, why or f"it leaves the PRs before it at more than one commit: merge {t.gates[-1].base} into it"
     return {"how": "together", "onto_tree": _tree(repo, before), "merge_base": fork, "commit": t.result,
@@ -422,12 +425,27 @@ def _proved_in_order(g: mergeready.Gate, t: Together, repo: Path) -> str:
     return f"tests green with {', '.join(f'#{n}' for n in before)} before it: it merges after them" if ok else ""
 
 
-def prove_set(t: Together, repo: Path, required: bool, project: str = "") -> None:
+def _red_again(t: Together, repo: Path) -> None:
+    """The set's tests are red: an earlier green run of the same set on the same tree proves nothing any more, so the
+    stamp of the last head that holds its proof is removed."""
+    if not t.tests_run or t.tests_rc in (None, 0) or len(t.steps) < 2 or t.left:
+        return
+    g, tree = next(g for g in t.gates if g.pr == t.steps[-1].pr), _tree(repo, t.steps[-2].github)
+    with contextlib.suppress(mergedoor.DoorError):
+        rec = mergedoor.read_stamp(g.slug, g.head)
+        if rec and any(p["how"] == "together" and p["onto_tree"] == tree for p in mergedoor.proofs(rec)):
+            mergeready.stamp_path(g.slug, g.head).unlink(missing_ok=True)
+
+
+def prove_set(t: Together, repo: Path, required: bool) -> None:
     """The proofs of a set (module docstring): its last head's, then, in a repo that asks for one, the check
     ``merged-tree`` of each head."""
     if t.error:
         return
-    proof, why = _set_proof(t, repo, project)
+    _red_again(t, repo)
+    proof, why = _set_proof(t, repo)
+    if why:
+        t.tests_note += f"; #{t.steps[-1].pr} gets no proof of its merge after the others: {why}"
     for g in t.gates:
         _carry(g, repo)
         if proof and g.pr == t.steps[-1].pr and proof not in g.tested:

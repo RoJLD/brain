@@ -193,9 +193,9 @@ def _sha(value: object) -> str:
 def terms_hash(cfg: config.Config) -> str:
     """sha256 of the terms a check denies: config.json's public.deny, the scope tree's and those brain.denylist derives
     from the registries, each as its regex matches (boundary.term_body: one for every spelling of its separators, any
-    case), once, sorted. What gives the same matches gives the same hash, whatever registry, category or order the
-    terms come from. A term that is not ASCII is hashed as it is written: lower() and the regex's (?i) differ on some
-    letters (İ), and one hash for two matches would keep a stamp it should not."""
+    case), once, sorted. An ASCII term gives the same hash in any case, whatever registry, category or order it comes
+    from. One that is not is hashed as it is written: lower() and the regex's (?i) differ on some letters (İ), and one
+    hash for two matches would keep a stamp it should not; another case of it costs a check run again."""
     return _sha(sorted({boundary.term_body(t.lower() if t.isascii() else t) for _, t in config.deny_terms(cfg)}))
 
 

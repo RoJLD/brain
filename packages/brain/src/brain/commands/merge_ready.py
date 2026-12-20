@@ -53,8 +53,7 @@ def _together(args, top: Path) -> int:
         t = mergetogether.check(top, prs, args.slug or "", args.remote or "", fetch=not args.no_fetch,
                                 test=args.test, python=args.python or "", project=getattr(args, "project", "") or "",
                                 wait=_wait(args))
-        mergetogether.prove_set(t, top, bool(t.gates) and t.gates[0].slug.lower() in mergedoor.required(),
-                                getattr(args, "project", "") or "")
+        mergetogether.prove_set(t, top, bool(t.gates) and t.gates[0].slug.lower() in mergedoor.required())
         for g in t.gates:
             mergeready.unstamp(g)
     except (AuditError, mergeready.GateError, mergedoor.DoorError) as exc:

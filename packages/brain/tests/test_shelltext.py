@@ -41,12 +41,18 @@ BASH_RUNS = [
     f"echo \"$(( 1 + $({M} >&2; echo 1) ))\"", f"echo \"$(case a in a) {M};; esac)\"", f"cat <({M})",
     f"echo \\$'it'; {M}; echo 's'", f"# it's\n{M}", f"echo a#b\\'; {M}; echo \\'", f"echo `# don't\n{M}`",
     "gh pr mer\\\nge 7 -R acme/engine", "gh >&o pr merge 7 -R acme/engine", "gh>o pr merge 7 -R acme/engine",
+    f"CMD='{M}'\necho \"+ $CMD\"\n$CMD", "M='gh pr merge'; $M 7 -R acme/engine", f"for c in '{M}'; do eval \"$c\"; done",            # handed on
+    f"run() {{ echo \"+ $1\"; eval \"$1\"; }}; run '{M}'", f"trap '{M}' EXIT; exit", f"$BASH -c '{M}'", f"while read -r l; do $l; done <<< '{M}'",
+    f"echo '{M}' > f; . ./f", f"a=({M}); \"${{a[@]}}\"", "{gh,pr} merge 7 -R acme/engine", "x='acme/engine'; G='gh pr'; $G merge 7 -R $x",
+    f"[[ 'a#' =~ (a#|b) ]] && {M}", f"[[ 'a#7' =~ ([a-z]+)#([0-9]+) ]] && {M}", f"for l in x; do [[ $l =~ ^(#|$) ]] && continue; {M}; done",        # no comment
+    f"cat <<-E\n\t\tE\\\n\n{M}\nE", f"echo a 2>&1#x ; {M}", f"echo \"$((echo '))'); {M})\"", f"case a in a|b) {M};; *) x;; esac",
 ]
 # Each names it, and runs nothing
 BASH_NAMES = [
     f"echo '{M}'", f"git commit -m 'docs: {M} is refused'", f"cat <<'EOF'\n$({M}) and `{M}`\nEOF",
     f"cat <<EOF\n{M}, \\$({M}) and \\`{M}\\`\nEOF", f"git commit -m \"$(cat <<'EOF'\nit's `{M}`\nEOF\n)\"",
-    f"echo \"say \\`{M}\\`\"", f"echo \"say \\$({M})\"", f": # `{M}`", f"grep -c '{M}' /dev/null", f"cat <<E'O'F\n`{M}`\nEOF",
+    f"case '{M}' in x) echo a;; *) echo b;; esac", f"[[ '{M}' == x ]] || echo no", f"a=('{M}' x); echo \"${{#a[@]}}\"", f"B=echo; $B '{M}'",
+    f"echo '{M}' | sed -n '1,5p' | grep -c gh", f"exec 3>&1; echo '{M}'", f"echo \"say \\`{M}\\`\"", f"echo \"say \\$({M})\"", f": # `{M}`", f"grep -c '{M}' /dev/null", f"cat <<E'O'F\n`{M}`\nEOF",
     "x=1; echo \"${x#'\"'}\" 'gh pr merge 7'", f"echo $((1<<2)) '{M}'", f"echo $'it\\'s {M}'",
 ]
 PS_RUNS = [
@@ -58,10 +64,15 @@ PS_RUNS = [
     "& ('g'+'h') pr merge 7 -R acme/engine", "$s = 'merge'; gh pr $s 7 -R acme/engine",
     "& ([scriptblock]::Create('gh pr merge 7 -R acme/engine'))", "'gh pr merge 7 -R acme/engine' | iex",
     "$a = 'pr','merge','7','-R','acme/engine'; gh @a", "gh pr ('mer'+'ge') 7 -R acme/engine",
+    "$a = 'pr','merge','7','-R','acme/engine'; $log += gh @a 2>&1", "$a = 'pr','merge','7','-R','acme/engine'; & { return gh @a }",
+    f"$cmd = '{M}'; $out = Invoke-Expression $cmd", f"$out += iex '{M}'", f"$h = @{{}}; $h['x'] = iex '{M}'", f"foreach ($c in '{M}') {{ iex $c }}",
+    f"@('{M}') | ForEach-Object {{ Invoke-Expression $_ }}", f"function run($c) {{ iex $c }}; run '{M}'", f"$sb = [scriptblock]::Create('{M}'); & $sb",
+    f"Write-Host x ` # don't\n{M}\n# it's", f"$n = 7# it's\n{M}\n# it's", f"$x='a'#it's\n{M}\n# it's", f"# x\r{M}", f"Write-Host a@'\nx'; {M}; Write-Host @'\ny\n'@",
+    f"${{a`}}'b}} = 1; {M}; ${{c`}}'d}} = 1", f"$b = @\"\na `\nit's\n\"@\n{M}", "Set-Alias g gh; g pr merge 7 -R acme/engine",
 ]
 PS_NAMES = [
     f"Write-Host '{M}'", f"git commit -m 'docs: {M} is refused'", f"$b = @'\n$({M}) and `{M}`\n'@", f'Write-Host "say `$({M})"',
-    f"# $({M})\n'x'", f"Write-Host \u2018it {M}\u2019", f"$b = @\"\n{M}, `$({M})\n\"@",
+    f"$b = '{M}'.Replace('gh', 'x')", f"'{M}' | Where-Object {{ $_ -match 'x' }}", f"$b = @\"\na `\n{M}\n\"@", f"# $({M})\n'x'", f"Write-Host \u2018it {M}\u2019", f"$b = @\"\n{M}, `$({M})\n\"@",
 ]
 
 
@@ -148,7 +159,7 @@ def test_a_merge_inside_two_of_them_is_refused_too(tmp_path):
 @pytest.mark.parametrize("command,powershell", [
     ("echo 'a", False), ('echo "a', False), ("echo `a", False), ("echo $(a", False), ("cat <<EOF\nx", False), ("cat <<$E\nx\n$E", False),
     ("echo \"${a", False), ("echo \"$(case a in a) x;; esac)\"", False), ("gh pr merge 7 \\\r\n", False), ("echo $'a", False),
-    ("'a", True), ('"a', True), ("@'\na", True), ("<# a", True), ("$(a", True), ("a --% b", True), ("a\rb", True), ("(a)#b", True),
+    ("'a", True), ('"a', True), ("@'\na", True), ("<# a", True), ("$(a", True), ("a --% b", True), ("a\rb", True), ("(a)#it's", True),
     ("$(" * 40 + ")" * 40, False), ("$(" * 40 + ")" * 40, True),
 ])
 def test_a_text_that_cannot_be_followed_says_so_and_is_refused_when_it_names_a_merge(command, powershell):

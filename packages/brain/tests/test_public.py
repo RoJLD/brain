@@ -248,7 +248,8 @@ def test_a_stamp_under_other_deny_rules_is_refused(pub, monkeypatch):
         other["public"][key] = {**other["public"].get(key, {}), **value} if value else \
             [*other["public"][key], "acme/zebra-tools"]
         cfg_file.write_text(json.dumps(other), encoding="utf-8")
-        assert any("stamped under other rules" in r and key in r for _, r in _push(pub)), key
+        said = [r.split("stamped under other rules")[1] for _, r in _push(pub) if "stamped under other rules" in r]
+        assert any(key in s for s in said), key   # named after it: the refusal names public.repos before, in any case
 
 
 def test_the_same_terms_listed_another_way_are_the_same_key():

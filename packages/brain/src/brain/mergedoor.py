@@ -198,6 +198,9 @@ def _stamp_refusal(rec: dict | None, slug: str, pr: int, head: str) -> str:
     return ""
 
 
+MOVED = "a PR it is stacked on was squashed or rebased since"
+
+
 def merge_refusal(slug: str, pr: int, head: str, now: Callable[[str, int], Now] | None = None,
                   fork: Callable[[str, str, str], str] | None = None) -> str:
     """Why PR ``pr`` of ``slug`` does not merge at ``head`` now, '' when it does (module docstring). Never raises: what
@@ -221,7 +224,7 @@ def merge_refusal(slug: str, pr: int, head: str, now: Callable[[str, int], Now] 
         if not any(holds(p, at.base_sha, at.base_tree, forks) for p in proofs(rec)):
             return (f"its merged tree was not tested on {at.base} as it is now ({at.base_sha[:8]}; the stamp's base is "
                     f"{str(rec.get('base_sha') or '?')[:8]})" + ("; the set it was tested in had it leave the base "
-                    "elsewhere: a PR it is stacked on was squashed or rebased since" if forked else ""))
+                    f"elsewhere: {MOVED}" if forked else ""))
         return ""
     except DoorError as exc:
         return str(exc)
@@ -268,8 +271,11 @@ class Merge:
 
 
 def _named(text: str) -> str:
-    """``owner/name`` of what ``-R`` takes ([HOST/]OWNER/REPO, or a URL), '' when it cannot be read."""
+    """``owner/name`` of what ``-R`` takes ([HOST/]OWNER/REPO, or a URL), '' when it cannot be read: gh drops a URL's
+    query and fragment, which may hold another repo's name."""
     from . import public
+    if re.search(r"[?#%]", text):
+        return ""
     slug = public.repo_slug(text) or "/".join(text.strip().split("/")[-2:])
     return slug if SLUG.fullmatch(slug) else ""
 
@@ -285,7 +291,7 @@ def asked(args: list[str]) -> Merge | None:
         if mergewords.on(opts, "disable-auto"):
             return None
         sel = pos[2] if len(pos) > 2 else ""
-        if "://" in sel:   # gh takes a URL's repo over -R's, whatever the case of its host, its port or its %xx
+        if re.match(r"(?i)https?:", sel):   # gh takes a URL's repo over -R's, whatever its host's case, its port, its %xx
             url = PR_URL.match(urllib.parse.unquote(sel))
             slug, number = (url[1], url[2]) if url and SLUG.fullmatch(url[1]) else ("", "")
         else:
@@ -320,9 +326,14 @@ def call_refusal(command: str, powershell: bool, runs: list[list[str]], now: Cal
              "--match-head-commit <the full head sha> where it is asked), every word in clear: no variable, "
              "substitution, bracket, loop value or nested shell, nor gh's own subcommand in one")
     found = mergewords.statements(command, powershell)
-    if any(words is None for _, words in found):
+    runs_it = next((f.program for f in found if f.program), "")
+    if runs_it and all(f.words is not None or f.program for f in found):
+        return (f"refused: this call names a merge by gh, or may, and {runs_it!r} is not one of the programs known to run nothing of "
+                "what a call holds, so it may run that merge. Two calls: the text that names the merge in one, "
+                f"{runs_it!r} in the other (a long text is written to a file by the Write tool). {plain}")
+    if any(f.words is None for f in found):
         return f"gh pr merge refused: it is not written plainly, or it stands in a string the shell runs; {plain}"
-    said = [asked(list(words)) for _, words in found]
+    said = [asked(list(f.words)) for f in found]
     other = [asked(r) for r in runs if mergewords.merges(r)]   # as the guards' own reader has them
     read = {(m.slug.lower(), m.pr) for m in said if m}
     if len(other) > len(said) or any(m and m.slug and (m.slug.lower(), m.pr) not in read for m in other):
@@ -358,5 +369,7 @@ def _asked_refusal(m: Merge, now: Callable[[str, int], Now] | None,
         pin = form if m.what == "gh pr merge" else "-f sha=<the full head sha>, or " + form
         return f"{asks}, and it does not pin that head: write {pin}"
     why = merge_refusal(m.slug, m.pr, m.head, now, fork)
-    return (f"{m.slug}#{m.pr}: {why}; {asks}: run brain merge-ready {m.pr} --test from a checkout of {m.slug}, then, "
-            "in another call, the merge it prints") if why else ""
+    way = f"run brain merge-ready {m.pr} --test from a checkout of {m.slug}, then, in another call, the merge it prints"
+    if MOVED in why:   # main moved under the files both PRs touch: no test gives another proof
+        way = "merge the base into the PR (its CI then runs on the merged tree), then brain merge-ready again"
+    return f"{m.slug}#{m.pr}: {why}; {asks}: {way}" if why else ""

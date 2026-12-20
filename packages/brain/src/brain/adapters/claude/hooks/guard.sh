@@ -78,11 +78,11 @@ needs_python() {
   [[ -n $homename && ( $rest == *[\\/]"$homename"[\\/\"]* || $rest == *[\\/]"$homename" ) ]] && named=1
   shopt -u nocasematch
   [ -n "$named" ] && [ -n "$(floor_setting "$(brain_config "${root:-}")" refuse_token_read guards)" ] && return 0
-  # plain: the text with its quotes (JSON's \" too), escaping backslashes and PowerShell backticks dropped (b\rain,
-  # ins''tall, "us"age, us`age: a shell reads brain usage), made only when the text holds one
+  # plain: the text with its line continuations, quotes (JSON's \" too), escaping backslashes and PowerShell backticks
+  # dropped (b\rain, ins''tall, "us"age, us`age: a shell reads brain usage), made only when the text holds one
   local plain=
   if [[ $rest == *\\* || $rest == *"'"* || $rest == *'`'* ]]; then
-    plain=${rest//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
+    plain=${rest//'\\\n'/}; plain=${plain//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
   fi
   # envset: what may set a variable the floor watches (brain/floor.py's watched, env_assign and ENV_DYNAMIC, any
   # case; tests/test_floor_watched.py checks that every refused shape starts Python): a watched name given a value
@@ -179,16 +179,18 @@ scheduled_tool() {
 # repo of config.json asks for a green brain merge-ready (merge.repos.*.ready_required): what brain/guards.py's
 # check_merge_ready judges, refused when it cannot run. Wider than the guards on purpose: the repo is not read, nor
 # whether the words are a command or a text (a PR's body that says merge). Words the call computes are not seen here.
+# A backslash is read both ways: an escape (g\h, a line continuation), and a path's (C:\tools\gh.exe).
 gated_merge() {
   [ "$1" = "shell" ] || return 1
-  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 found=1
+  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 read found=1
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
-  text=${text//'\\\n'/}; text=${text//'\"'/}; text=${text//'\\'/}
-  text=${text//"'"/}; text=${text//'`'/}; text=${text//^/}
-  local b='(^|[^A-Za-z0-9_-]|\\[nrt])' e='([^A-Za-z0-9_-]|$)'
+  text=${text//'\"'/}; text=${text//"'"/}; text=${text//'`'/}; text=${text//^/}
+  local escapes=${text//'\\\n'/} b='(^|[^A-Za-z0-9_-]|\\[nrt])' e='([^A-Za-z0-9_-]|$)'
   shopt -s nocasematch
-  [[ $text =~ ${b}gh$e && ( ( $text =~ ${b}pr$e && $text =~ ${b}merge$e ) || $text =~ pulls/.*/merge ||
-     $text =~ mergepullrequest|enablepullrequestautomerge|enqueuepullrequest ) ]] && found=0
+  for read in "${escapes//'\\'/}" "${text//'\\'//}"; do
+    [[ $read =~ ${b}gh$e && ( ( $read =~ ${b}pr$e && $read =~ ${b}merge$e ) || $read =~ pulls/.*/merge ||
+       $read =~ mergepullrequest|enablepullrequestautomerge|enqueuepullrequest ) ]] && found=0
+  done
   shopt -u nocasematch
   [ "$found" = 0 ] && ready_required_on
 }
@@ -204,7 +206,8 @@ ready_required_on() {
     declare -F brain_config >/dev/null && c=$(brain_config "${root:-}")
     if [ -n "$c" ]; then
       [ -r "$c" ] && IFS= read -r -d '' json < "$c"
-      [ -n "$json" ] || ready_required=1
+      # not whole (empty, cut, UTF-16): it cannot be read
+      [[ $json =~ ^[^{]?[^{]?[^{]?\{.*\}[[:space:]]*$ ]] || ready_required=1
       while [[ $json =~ $key ]]; do
         [[ ${BASH_REMATCH[1]} == false* || ${BASH_REMATCH[1]} == null* ]] || ready_required=1
         json=${json#*"${BASH_REMATCH[0]}"}

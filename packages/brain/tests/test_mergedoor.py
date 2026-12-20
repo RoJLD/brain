@@ -393,6 +393,28 @@ def test_the_question_to_github_fits_the_guards_deadline(asks, monkeypatch):
     assert given == [mergedoor.NOW_TIMEOUT, 5.0, 1.0]
 
 
+def test_the_second_question_to_github_has_what_the_first_one_left(asks, monkeypatch):
+    _stamp(tested=[{"how": "together", "onto_tree": TREE, "merge_base": BASE, "after": [5], "tests": 1}])
+    given, left = [], [25.0]
+
+    def first(slug, pr, t):
+        given.append(t)
+        left[0] = 7.0   # GitHub took its time
+        return _now(sha=MOVED)(slug, pr)
+    monkeypatch.setattr(mergedoor, "pr_now", first)
+    monkeypatch.setattr(mergedoor, "fork_now", lambda slug, base, head, t: given.append(t) or BASE)
+    monkeypatch.setattr(guards, "_time_left", lambda: left[0])
+    assert _judge(f"gh pr merge 7 -R acme/engine {PIN}") is None
+    assert given == [mergedoor.NOW_TIMEOUT, 7.0 - guards.MERGE_RESERVE_S]
+
+
+def test_a_config_that_cannot_be_read_is_said_by_brain_merge_ready_too(prs, asks, capsys):
+    asks.write_text("{", encoding="utf-8")
+    for args in (("1",), ("1", "--with", "2")):
+        assert _ready(prs, *args) == 2
+        assert "brain merge-ready: " in capsys.readouterr().err, args
+
+
 def test_the_hook_refuses_and_the_owners_override_lifts_it(github, monkeypatch, tmp_path):
     p = {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 7 -R acme/engine"}, "cwd": str(tmp_path)}
     assert [(g, c) for g, c, *_ in guards.refusals(p)] == [("merges", "ready")]
@@ -440,6 +462,8 @@ def test_an_error_the_deadline_and_guard_sh_refuse_a_gated_merge(asks, tmp_path,
 @pytest.mark.parametrize("command,refused", [
     *((c, True) for c in GATED), ("gh\tpr\tmerge 7 -R acme/engine", True), ("gh pr\tmerge 7", True), ("gh \\\npr \\\nmerge 7", True),
     ("g\\h pr m''erge 7", True), ("gh pr mer\\\nge 7", True), ("for s in merge; do gh pr $s 7; done", True),
+    ("& \"C:\\tools\\gh.exe\" pr merge 7", True), ("C:\\tools\\gh.exe pr merge 7", True), ("cd C:\\src\\engine\\\ngh pr merge 7", True),   # a path's \
+    ("ls C:\\high\\pr\\merge", False),
     ("gh pr view 7 --json mergeable", False), ("gh pr list --search 'is:merged'", False), ("git merge origin/main", False),
     ("brain merge-ready 7 --test", False), ("echo high; cat merge.md", False), ("gh issue list", False),
 ])
@@ -454,13 +478,14 @@ def test_guard_sh_starts_python_for_a_merge_and_not_for_a_folder_whose_name_ends
         p = {"cwd": "D:\\high\\x","tool_name": "Bash", "tool_input": {"command": command}}
         return _bash_functions([json.dumps(p)], 'needs_python shell "$l" && echo yes || echo no')[0].strip() == "yes"
     assert not starts("ls") and not starts("git status") and not starts("brain merge-ready 7")
-    for command in (*GATED, "g\\h pr merge 7", "gh\tpr\tmerge 7", "G=g; ${G}h pr merge 7", "& ('g'+'h') pr merge 7"):
+    for command in (*GATED, "g\\\nh api -X PUT repos/acme/engine/pulls/7/merge", "g\\\nh p\\\nr mer\\\nge 7", "g\\h pr merge 7", "gh\tpr\tmerge 7", "G=g; ${G}h pr merge 7", "& ('g'+'h') pr merge 7"):
         assert starts(command), command
 
 
 @pytest.mark.parametrize("text,refused", [
     (json.dumps(MERGE), True), (json.dumps(MERGE, indent=2), True), ("{}", False),
     ('{"merge": {"repos": {"a/b": {"ready_required": false}}}}', False), ("", True),
+    ("{", True), (json.dumps(MERGE)[:20], True), ("\ufeff" + json.dumps(MERGE) + "\r\n", True), ("\ufeff{}\n", False),   # cut; a BOM
 ])
 def test_guard_sh_without_python_reads_the_key(asks, tmp_path, monkeypatch, text, refused):
     """_guard_sh drops BRAIN_CONFIG: the personal brain's config.json, by BRAIN_PERSONAL, is the one it reads."""
@@ -516,6 +541,14 @@ def test_a_gate_brain_ship_refuses_takes_the_earlier_green_stamp_away(asks, tmp_
     f = _stamp(head=ships.HEAD)
     ships._merger(fake, gate=ships._gate(blocks=("review",))).run()
     assert ship.entries()[0]["status"] == "refused" and not f.exists()
+
+
+def test_the_targeted_tests_red_in_brain_ship_take_the_earlier_green_stamp_away(asks, tmp_path):
+    _hub, fake = ships._setup(tmp_path, 7, rules=[(r"test --changed", ship.Result(1, "1 failed"))], repo="acme/engine")
+    f = _stamp(head=ships.HEAD)
+    ships._merger(fake, gate=_ship_gate()).run()
+    [e] = ship.entries()
+    assert e["status"] == "failed" and "targeted tests" in e["reason"] and not f.exists()
 
 
 @pytest.mark.parametrize("repo,sha,held", [("acme/engine", BASE, False), ("acme/engine", MOVED, True),
@@ -707,6 +740,9 @@ def test_the_proof_of_a_pr_stacked_on_another_holds_only_if_that_one_keeps_its_c
     assert ("debug.flag" in run_git(prs.repo, "ls-tree", "--name-only", merged)) is not merges   # what GitHub would make
     why = _refused(prs, 3)
     assert (why == "") is merges and (merges or "was squashed or rebased since" in why), why
+    said = mergedoor._asked_refusal(mergedoor.Merge("gh pr merge", "acme/engine", 3, prs.heads[3]), prs.now(3), lambda *a: run_git(
+        prs.repo, "merge-base", "main", "pr3").strip())
+    assert (said == "") is merges and (merges or "merge the base into the PR" in said and "--test" not in said), said
     capsys.readouterr()
     assert _ready(prs, "3") == (0 if merges else 1)   # the gate reads the same proof alike
     out = capsys.readouterr().out
@@ -752,6 +788,66 @@ def test_the_first_pr_of_a_set_behind_main_needs_its_own_test(prs, capsys):
     capsys.readouterr()
     assert _ready(prs, "1", "--with", "2") == 1
     assert "BLOCK merged-tree its own merge onto main" in capsys.readouterr().out
+
+
+def test_every_test_of_the_last_prs_own_change_runs_in_a_set(prs, make_repo, capsys):
+    """PR 3, made on PR 1's first commit (which loosens a test), puts main's strict test back. From main to the set that file
+    does not change, so it was not chosen; PR 1's second commit makes it red: green alone, red together."""
+    strict = "def test_lib():\n    from pathlib import Path\n    assert Path('lib.py').read_text() == 'X = 1\\n'\n"
+    prs.main({"tests/test_lib.py": strict})
+    run_git(prs.repo, "switch", "-q", "-c", "pr4", "main")
+    make_repo.commit(prs.repo, {"tests/test_lib.py": "def test_lib():\n    pass\n"})
+    run_git(prs.repo, "switch", "-q", "-c", "pr3")
+    prs.heads[3] = make_repo.commit(prs.repo, {"tests/test_lib.py": strict, "tests/test_three.py": "def test_three():\n    pass\n"})
+    run_git(prs.repo, "switch", "-q", "pr4")
+    prs.heads[4] = make_repo.commit(prs.repo, {"lib.py": "X = 2\n"})
+    run_git(prs.repo, "push", "-q", "origin", "pr3", "pr4")
+    run_git(prs.repo, "switch", "-q", "main")
+    for n in (3, 4):
+        review.stamp(prs.heads[n], 0, 0)
+    assert _ready(prs, "4", "--with", "3", "--test") == 1
+    out = capsys.readouterr().out
+    assert "pytest exit 1" in out and "test_lib" in out, out
+    _land(prs, "merge", "pr4")
+    assert _refused(prs, 3)
+
+
+def test_a_set_red_on_a_second_run_takes_its_proof_away(prs, monkeypatch, capsys):
+    assert _ready(prs, "1", "--with", "2", "--test") == 0
+    f = mergeready.stamp_path("acme/engine", prs.heads[2])
+    assert f.is_file()
+    monkeypatch.setattr(mergetogether, "run_tests", lambda *a: (1, "FAILED tests/test_two.py"))
+    assert _ready(prs, "1", "--with", "2", "--test") == 1 and not f.exists()
+    _land(prs, "merge", "pr1")
+    assert "no green brain merge-ready" in _refused(prs, 2)
+
+
+def test_a_stacked_pr_that_merged_main_in_is_told_why_the_set_does_not_prove_it(prs, make_repo, capsys):
+    run_git(prs.repo, "switch", "-q", "-c", "pr3", "pr1")
+    make_repo.commit(prs.repo, {"tests/test_three.py": "def test_three():\n    pass\n"})
+    run_git(prs.repo, "switch", "-q", "main")
+    prs.main({"other.txt": "x\n"})
+    for n in (1, 3):   # « Update branch » on both
+        run_git(prs.repo, "switch", "-q", f"pr{n}")
+        run_git(prs.repo, "merge", "-q", "--no-ff", "-m", "main", "main")
+        prs.heads[n] = run_git(prs.repo, "rev-parse", "HEAD").strip()
+        review.stamp(prs.heads[n], 0, 0)
+        run_git(prs.repo, "push", "-q", "origin", f"pr{n}")
+    run_git(prs.repo, "switch", "-q", "main")
+    capsys.readouterr()
+    _ready(prs, "1", "--with", "3", "--test")
+    assert "#3 gets no proof of its merge after the others: it leaves the PRs before it at more than one commit" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("conclusion", ["SKIPPED", "NEUTRAL"])
+def test_a_head_none_of_whose_checks_ran_is_tested_before_it_merges(prs, monkeypatch, capsys, conclusion):
+    """It holds main's tip and its rollup is green, but nothing ran on its tree: --test runs the tests."""
+    monkeypatch.setattr(mergeready, "gh_view", lambda *a, **k: {**prs.view(*a, **k), "statusCheckRollup": [
+        {**GREEN[0], "conclusion": conclusion}]})
+    assert _ready(prs, "1") == 1
+    assert "none of its checks ran (all skipped or neutral): brain merge-ready 1 --test" in capsys.readouterr().out
+    assert _ready(prs, "1", "--test") == 0 and "test module(s) green" in capsys.readouterr().out
+    assert _refused(prs, 1) == ""
 
 
 def test_a_set_not_tested_proves_nothing(prs, capsys):

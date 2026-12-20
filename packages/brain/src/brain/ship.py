@@ -790,7 +790,13 @@ class Merger:
         repo, pr = str(e["repo"]), int(e["pr"])
         branch = str(self._pr_data.get(_key(repo, pr), {}).get("headRefName") or "")
         merged = self._catch_up(scratch, base_ref, branch)
-        self._checks(scratch, base_ref, merged)
+        try:
+            self._checks(scratch, base_ref, merged)
+        except StepFailed:
+            if not merged:   # red on the PR's own head: its earlier green stamp is none for the merge guard either
+                with contextlib.suppress(OSError):
+                    mergeready.stamp_path(repo, g.head).unlink(missing_ok=True)
+            raise
         head = self._sha(scratch, "HEAD") if merged else g.head
         no_ci = any(c.get(mergeready.LOCAL) for c in g.checks)   # the repo declares no CI: no check to await
         if merged:

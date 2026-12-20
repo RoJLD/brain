@@ -1118,7 +1118,9 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   deadline, and `guard.sh` when no Python can judge (there, any call that names gh and the words of a merge while some
   repo asks, a text that only says them included; not a word the call computes). While some repo asks, every gh merge is
   written plainly and names its repo, in any repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not, or that
-  stands in a string the shell runs (a code span in `--body "..."`), is refused with that form. GitHub is asked once,
+  stands in a string the shell runs (a code span in `--body "..."`), is refused with that form. A call that names a merge
+  in a text (a message, a body, a variable) runs only programs known to run nothing of it (git, gh, grep, echo...): with
+  any other, `python` or `bash` say, it is refused, and the way out is two calls. GitHub is asked once,
   twice for the last PR of a set, 10 s at most each, within the guard's deadline. While no repo asks, a gh call costs the
   reading of config.json. Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
@@ -1570,7 +1572,8 @@ week.
   (`brain usage quota --observe 41 --resets 2026-11-09T12:00Z`). A machine that never notes a reading is not checked.
 - **The hook seems silent**: `brain perf --engine --task "hook governor"` shows each run's time and the errors it
   caught (`ledger/errors.log` has their text); a missing Python lets every call through, but a git commit, a git
-  push, an owner's gesture and the scheduled-tasks tool, which guard.sh refuses (« the guards cannot run »: `brain
+  push, an owner's gesture, the scheduled-tasks tool and, while some repo asks for a green merge-ready, a gh merge, which
+  guard.sh refuses (« the guards cannot run »: `brain
   update`, or `install.ps1 -Apply`).
 - **A commit or a gesture is refused with « the X guard failed on ... »**: a guard's internal error (T29);
   `ledger/errors.log` has its traceback's line. Run the call in your own terminal, or lift that guard for the session

@@ -618,7 +618,7 @@ N2). It is a cache, so it carries every input it depends on:
 |---|---|
 | `v` | 3 (2 up to 0.12.0, the terms inside `key.rules`; 0.2.5 and older wrote none) |
 | `key.engine` | the engine version that checked |
-| `key.terms` | sha256 of the denied terms as they match: config.json's `public.deny`, those `public.deny_from_tree` generates from the scope tree and those `public.derive` derives from the registries, each once whatever its case, the spelling of its separators, its category and its order (wi-brain-public-stamp-derived-hash) |
+| `key.terms` | sha256 of the denied terms as they match: config.json's `public.deny`, those `public.deny_from_tree` generates from the scope tree and those `public.derive` derives from the registries, each once whatever its case (a term not in ASCII counts as it is written), the spelling of its separators, its category and its order (wi-brain-public-stamp-derived-hash) |
 | `key.rules` | sha256 of config.json's `public.allow`, `patterns`, `refuse` and the public names a term may lie in (`public.public_names`, the names of `public.repos`), in a canonical form: key order and spacing do not count |
 | `key.gitleaks` | whether gitleaks read the history (with no commit to read: whether it was on the PATH) |
 | `at`, `repo`, `remote`, `files`, `commits`, `gitleaks` | what the check read, for the owner |
@@ -651,8 +651,8 @@ committed.
 | `at`, `checks`, `local`, `together` | when, the checks that passed, those a merger's local checks answered, the set it was checked with: for the owner |
 
 Another `v`, older or newer, a file that cannot be read and a proof that lacks a field count as no stamp: the merge is
-refused, and `brain merge-ready` writes a new one. A stamp is never upgraded in place; a later answer that blocks the head
-removes it.
+refused, and `brain merge-ready` writes a new one. A stamp is never upgraded in place. A later answer that blocks the head
+removes it, unless only the merged tree blocks (main moved): the door judges its proofs again at the merge.
 
 ## A project's own formats
 

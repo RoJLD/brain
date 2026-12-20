@@ -342,8 +342,8 @@ def stamp(g: Gate, together: dict | None = None) -> Path:
 
 
 def unstamp(g: Gate) -> None:
-    """The head's stamp removed once the gate blocks it: a finding left open or a check red since is no green answer
-    for the merge guard. Kept when only the merged tree blocks: the guard judges its proofs on the base as it is."""
+    """The head's stamp removed once the gate blocks it: a finding left open, a check or a test red since is no green
+    answer for the merge guard. Kept when only the merged tree blocks: the guard judges its proofs on the base as it is."""
     if g.head and any(c["check"] != MERGED_TREE for c in g.blocks):
         try:
             stamp_path(g.slug, g.head).unlink(missing_ok=True)
@@ -518,6 +518,9 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
     _merge_check(g, repo, mb)
     rollup = data.get("statusCheckRollup") or []
     g.rollup = rollup if isinstance(rollup, list) else []
+    if rollup and g.tested:
+        from .mergetrain import ci_proved   # mergetrain imports this module
+        g.tested = g.tested if ci_proved(rollup) else []   # all skipped or neutral: green, and nothing ran on its tree
     if not rollup and not has_ci(slug, cfg):   # no CI declared: the merger's local checks answer it (LOCAL)
         g.add("ci", False, no_ci_detail(slug), local=True)
     else:

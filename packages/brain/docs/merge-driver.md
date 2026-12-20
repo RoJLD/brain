@@ -298,16 +298,32 @@ brackets, `xargs`, a nested shell (`bash -c`, `ssh`, a heredoc fed to one) and a
 line continuation, a wrapper (`timeout 60`), a redirection, a heredoc or a `@'...'@` for the body, and `$out = gh pr
 merge ...` around a plain merge are fine.
 
-The guard reads the call as its shell does (`brain.shelltext`, `brain.mergewords`), so it knows what runs from what
-only names a merge. Four refusals surprise:
+**A call that names a merge in a text runs known programs only.** A commit message, a PR's body, a search or a
+variable may hold `gh pr merge 7`; something else in the call may then run it (`eval`, `trap`, `python -c`, `iex`, a script
+the call has just written). The guard does not list what could, a list with no end. It lists the programs known to run
+nothing of what they are given (`brain.mergewords`: printing, searching, files, git's own commands, gh's, brain), and
+refuses the call when any other stands in it:
+
+```bash
+git commit -m 'docs: gh pr merge 7 is refused' && git push          # goes on: git runs nothing of its message
+python fix.py && git commit -m 'docs: gh pr merge 7 is refused'     # refused: python is not known to run nothing
+```
+
+The way out is two calls, or the long text written to a file by the Write tool first. A merge written plainly is judged
+for itself and is no such text: `pytest -q && gh pr merge 31 -R acme/notes --merge` goes on. On 287,163 shell calls of past
+sessions, this rule refused 65 more than the reading before it, most of them Python or a script written in the call.
+
+The guard reads the call as its shell does (`brain.shelltext`), so it knows what runs from what only names a merge. Four
+refusals surprise:
 
 - **A merge in a double-quoted string runs.** Bash runs the backticks and the `$( )` of `"..."` and of a heredoc whose
   tag is not quoted, PowerShell the `$( )` of `"..."` and of `@"..."@`. A Markdown code span in `--body "..."` or `-m
   "..."` is such a merge: write the text in single quotes, or after `<<'EOF'`.
 - **gh's own subcommand is written in clear**: `gh $sub`, `gh pr "$what"` and `gh @args` are refused, whatever they
   hold.
-- **A call whose quotes cannot be followed** (a quote or a heredoc never closed, a `case` inside `$( )`, PowerShell's
-  `--%`) is refused when its text names gh and a merge, or may.
+- **A call whose quotes cannot be followed** is refused when its text names gh and a merge, or may: a quote or a heredoc
+  never closed, a heredoc closed by `EOF)` inside `$( )`, a `case` there, bash's `${ cmd; }`, PowerShell's `--%`, a `#`
+  glued to a word before a quote (a comment or not, by what is before it).
 - **In PowerShell**, an argument that Windows PowerShell 5.1 hands over as other words is not plain: an empty one
   (`--subject ''` is dropped, and the next option becomes the subject), a `"` inside one, a `\` before its closing quote,
   text glued to a closing quote (`'x'--repo=...`), `-Racme/a.b`.
@@ -316,7 +332,7 @@ The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested
 
 | `how` | What was tested | Holds while |
 |---|---|---|
-| `head` | the head holds the base's tip: its own CI ran on the merged tree | the base is at the commit `onto` |
+| `head` | the head holds the base's tip and one of its checks ran there: its own CI tested the merged tree (all skipped or neutral, they prove nothing) | the base is at the commit `onto` |
 | `tests` | `brain merge-ready N --test`: the tests `brain impact` chooses for the PR's merge, run on the commit GitHub's merge makes | the base is at the commit `onto` |
 | `together` | `--with ... --test`, for the last PR of the set only | the base's tree is `onto_tree`, the one the PRs before it leave, and the PR's head leaves the base at `merge_base`, as in the set |
 
@@ -337,17 +353,22 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
 - No test chosen proves nothing, and blocks, unless the change is prose alone (`.md`, `.rst`; a `.txt` may be
   `requirements.txt` or data). In a set, the last PR's own change needs a test of its own: another PR's prove nothing of
   it. The way out is to merge the base into the PR: its CI then runs on the merged tree.
+- Every test the last PR's own change chooses runs in a set too, beside the set's. A set run again and now red takes the
+  proof of its earlier green run away. A last PR that gets no proof is told why: one stacked on another that also merged
+  main in leaves the others at more than one commit, and is tested alone (`--test`) once they merged.
 - One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
 - `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
   base nobody tested); `--disable-auto` merges nothing and passes.
 - The merge train is its own proof: each car's merged tree is compared with the one the train tested. The engine's own
   PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
   they hold no code.
-- Not covered: GitHub's own button; a program that is not `gh` (`curl`, another app's tool); a script, or an
-  interpreter's code (`python -c`), that runs gh itself; a `gh` alias; a graphql query in a file, or in a variable the
-  call does not set; a name for gh that the call computes whole (`$TOOL` from the environment before words that do not
-  say `pr merge`); a branch merged with no pull request; and two calls made at the same moment (each is judged before
-  the other's merge lands).
+- Not covered: GitHub's own button; a program that is not `gh` (`curl`, another app's tool); a script, or a file, that
+  an earlier call wrote and that runs gh itself; a `gh` alias made before the call; a graphql query in a file, or in a
+  variable the call does not set; a program the call does not name (`$TOOL` from the environment) in a call that says no
+  merge; gh's or the merge's letters put together by the call (`'me'+'rge'`, a decoded text); a repo named by its former
+  name; a base that left the set's tree and came back to it with a commit the PR holds; a branch merged with no pull
+  request; and two calls made at the same moment (each is judged before the other's merge lands). The door stops
+  accidents and ordinary spellings: what is put together to pass by it is found in review.
 
 Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
