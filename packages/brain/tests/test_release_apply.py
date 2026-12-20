@@ -247,7 +247,8 @@ def _behind(brain, tmp_path, folder: str = ""):
     git(tmp_path / "mono" if folder else brain.root, "init", "--quiet")
     git(brain.root, "remote", "add", "origin", str(origin))
     _pin(brain.root, "v1.1.0")
-    git(brain.root, "add", "config.json", "install.py")
+    (brain.root / "notes.md").write_text("notes\n", encoding="utf-8")
+    git(brain.root, "add", "config.json", "install.py", "notes.md")
     git(brain.root, "commit", "--quiet", "-m", "pin v1.1.0")
     git(brain.root, "push", "--quiet", "-u", "origin", "main")
     git(tmp_path, "clone", "--quiet", str(origin), str(other))
@@ -343,6 +344,32 @@ def test_a_pull_stopped_half_way_installs_nothing_then_nor_at_the_next_run(brain
     put_aside(out)   # the refusal gives the way out again
     code, out = run(b, capsys)
     assert code == 0 and "the pulled plan: brain v1.2.0" in out and git(b.root, "rev-parse", "HEAD") == b.main, out
+
+
+@needs_git
+@pytest.mark.parametrize("how", ["held", "exit"])
+def test_the_way_out_of_a_stopped_pull_keeps_the_owner_s_edits_then_installs(behind, capsys, how):
+    """One edit saved while it fetches, one after the failure: both are in the stash, and the next run pulls and
+    installs."""
+    b = behind
+    if how == "held" and os.name != "nt":
+        pytest.skip("another system replaces a file that is open")
+
+    def runner(argv, **kw):
+        done = (engineclone.bounded if how == "held" else half_way("config.json"))(argv, **kw)
+        if argv[0] == "git" and argv[3] == "fetch":
+            (b.root / "notes.md").write_text("saved while it fetched\n", encoding="utf-8")
+        return done
+    with open(b.root / "install.py", encoding="utf-8") if how == "held" else contextlib.nullcontext():
+        code = releaseapply.main(args(b), brain=b.brain, refused="", sessions=list, capture=runner)
+    out = capsys.readouterr().out
+    assert code == 1 and logged(b) == [] and "2 path(s) differ from it (config.json, notes.md)" in out, out
+    (b.root / "mine.txt").write_text("created after the failure\n", encoding="utf-8")
+    put_aside(out)
+    code, out = run(b, capsys)
+    assert code == 0 and git(b.root, "rev-parse", "HEAD") == b.main and "the pulled plan: brain v1.2.0" in out, out
+    assert git(b.root, "show", "stash@{0}:notes.md") == "saved while it fetched"
+    assert git(b.root, "show", "stash@{0}^3:mine.txt") == "created after the failure"
 
 
 @needs_git

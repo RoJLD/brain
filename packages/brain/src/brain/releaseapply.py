@@ -149,8 +149,8 @@ def pin_check(p: ApplyPlan, runner: Runner, offline: bool) -> tuple[bool, str]:
     here = _head_pin(p.root, runner) if main in (None, p.pin) else p.pin   # else refused below
     if here != p.pin and here is not None:
         return False, (f"config.json pins {p.pin} here, an uncommitted change: HEAD pins {here or 'none'}; a pull "
-                       "stopped half way leaves one, the other files older than the pin. "
-                       f"{engineclone.aside(p.root, runner)}; run it again then")
+                       "stopped half way leaves one, the other files older than the pin: "
+                       + engineclone.aside(p.root, runner))
     if main is None:
         return True, f"pin      {p.pin} (the default branch's pin unknown: {why or 'not read'})"
     if main != p.pin:

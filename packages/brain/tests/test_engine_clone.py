@@ -202,7 +202,7 @@ def half_way(*written, how: str = "exit"):
 
 def put_aside(line: str) -> Path:
     """The command the line gives, run as the owner would; the repository's top."""
-    top, rest = re.search(r"git -C '([^']+)' (stash --include-untracked)", line).groups()
+    top, rest = re.search(r"git -C '([^']+)' (stash push --include-untracked)", line).groups()
     git(Path(top), *rest.split())
     return Path(top)
 
@@ -244,19 +244,39 @@ def test_what_the_owner_saves_while_it_fetches_is_kept(clones):
     assert git(top, "show", "stash@{0}:a.txt") == "an hour of work"
 
 
+def lock(clone: Path) -> None:
+    (clone / ".git" / "index.lock").write_text("", encoding="utf-8")
+
+
 @needs_git
-def test_the_way_out_names_what_git_would_drop(clones):
-    """git stash resets a file marked assume-unchanged without saving it: named, to copy first; one marked
-    skip-worktree is left alone."""
-    assert "copy" not in engineclone.aside(clones.clone)
-    git(clones.clone, "update-index", "--skip-worktree", "a.txt")
-    assert "copy" not in engineclone.aside(clones.clone)
-    git(clones.clone, "update-index", "--no-skip-worktree", "a.txt")
-    git(clones.clone, "update-index", "--assume-unchanged", "a.txt")
+@pytest.mark.parametrize("make, why", [
+    (lock, "index.lock is there"),
+    (lambda c: git(c, "update-index", "--assume-unchanged", "a.txt"), "a.txt, marked assume-unchanged"),
+    (lambda c: (c / ".git" / "info" / "exclude").write_text("b.txt\n", encoding="utf-8"),
+     "b.txt, which a rule ignores"),
+])
+def test_no_command_where_a_stash_would_not_hold(clones, make, why):
+    """A lock stops the stash; it drops the edits of a file marked assume-unchanged without saving them; it leaves a
+    file the remote adds and a rule ignores here, which the next pull refuses to write over."""
+    def fails(argv, kw):
+        make(clones.clone)
+        return half_way("b.txt")(argv, **kw)
+    res = engineclone.pull(clones.clone, merge_that(fails))
+    assert res.half and "1 path(s) differ from it (b.txt)" in res.line
+    assert why in res.line and "look at it with git status" in res.line
+    assert not re.search(r"git -C|stash push|reset|restore", res.line), res.line
+
+
+@needs_git
+def test_the_way_out_given_again_later_holds_too(clones):
+    """brain release apply gives it at the next run, when nobody knows any more what git wrote: a file the remote adds,
+    here and ignored, is looked for."""
+    git(clones.clone, "fetch", "--quiet")
+    (clones.clone / "b.txt").write_text("b\n", encoding="utf-8")
+    assert "stash push --include-untracked" in engineclone.aside(clones.clone)
+    (clones.clone / ".git" / "info" / "exclude").write_text("b.txt\n", encoding="utf-8")
     said = engineclone.aside(clones.clone)
-    assert "copy a.txt first: git does not see your changes there (assume-unchanged) and would drop them" in said
-    res = engineclone.pull(clones.clone, half_way("b.txt"))
-    assert "copy a.txt first" in res.line
+    assert "b.txt, which a rule ignores" in said and "stash push" not in said
 
 
 @needs_git

@@ -222,9 +222,7 @@ def pull(clone: Path, runner: Runner = bounded) -> Result:
     else:
         res.half = True
         res.line = (f"git did not finish ({_last(out)}): HEAD is still {before[:12]}, and {len(differ)} path(s) differ "
-                    f"from it ({_named(differ)}), written by git or by you since. Once what stopped it is gone (a "
-                    f"program that holds a file, a .lock file a stopped git left), {aside(clone, runner)}; the next "
-                    "pull then starts clean")
+                    f"from it ({_named(differ)}), written by git or by you since: {aside(clone, runner, differ)}")
     return res
 
 
@@ -233,19 +231,38 @@ def _named(names: list[str]) -> str:
     return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
 
-def aside(clone: Path, runner: Runner = bounded) -> str:
-    """The owner's command that puts every change of a checkout aside and loses none (a stash: never a reset, which
-    would drop what they saved since), quoted for PowerShell and bash alike, and how to read it back; the files marked
-    assume-unchanged named first, which a stash resets without saving them."""
+def aside(clone: Path, runner: Runner = bounded, differ: list[str] | None = None) -> str:
+    """The owner's way out of a checkout left half way, for them to run: a stash, which keeps git's files and their
+    edits alike (never a reset, which drops what they saved since), quoted for PowerShell and bash alike. No command
+    where it would not hold (:func:`_no_stash`). ``differ``: the paths git may have written, else those the default
+    branch adds, as last fetched."""
     code, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
-    top = top if code == 0 and top else str(clone)
+    if differ is None and code == 0:
+        code, added = _git(clone, [*DIFF, "--diff-filter=A", "HEAD", f"origin/{default_branch(clone, runner)}"], runner)
+        differ = added.split("\0")
+    why = _no_stash(Path(top), runner, differ or []) if code == 0 else "git cannot read it"
+    if why:
+        return f"look at it with git status before anything else ({why})"
     quote = '"' if "'" in top else "'"
-    code, tags = _git(Path(top), ["ls-files", "-v"], runner)
-    blind = [ln[2:] for ln in tags.splitlines() if ln[:1].islower()] if code == 0 else []
-    return (f"git -C {quote}{top}{quote} stash --include-untracked puts them all aside, losing none (git stash show -p "
-            "--include-untracked shows them)"
-            + (f"; copy {_named(blind)} first: git does not see your changes there (assume-unchanged) and would drop them"
-               if blind else ""))
+    return (f"once what stopped it is gone (a program that holds a file), git -C {quote}{top}{quote} stash push "
+            "--include-untracked keeps them all aside (git stash show -p --include-untracked shows them); then run "
+            "this again")
+
+
+def _no_stash(top: Path, runner: Runner, differ: list[str]) -> str:
+    """Why a stash would not put the checkout right, or would lose something; '' when it holds."""
+    code, lock = _git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"], runner)
+    if code != 0 or Path(lock).exists():
+        return f"{lock} is there: a git runs, or was stopped" if code == 0 else "git cannot read it"
+    code, tags = _git(top, ["ls-files", "-v"], runner)
+    at, ignored = _git(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], runner)
+    if code != 0 or at != 0:
+        return "git cannot read it"
+    blind = [ln[2:] for ln in tags.splitlines() if ln[:1].islower()]
+    if blind:
+        return f"a stash would drop your edits to {_named(blind)}, marked assume-unchanged"
+    left = sorted(set(differ) & set(ignored.split("\0")) - {""})
+    return f"a stash would leave {_named(left)}, which a rule ignores" if left else ""
 
 
 def _brought(clone: Path, before: str, theirs: str, runner: Runner) -> tuple[Path, list[str]] | None:

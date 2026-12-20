@@ -383,8 +383,9 @@ steps for that version; in general:
   any other state is said and left, and so is the checkout in an agent's session, with no terminal to answer the y (and no `--yes`), or with `--offline`.
   A fast-forward git stops half way (a file another program holds open, on Windows; the deadline) has written files
   without moving HEAD: the line says how many paths differ and gives the command that puts them all aside, for you to
-  run (`git stash --include-untracked`: what you saved meanwhile is kept there too), and the apply stops there. Run it
-  again then. It checks the checkout's pin against the default branch's
+  run (`git stash push --include-untracked`: what you saved meanwhile is kept there too), and the apply stops there. Run
+  it again then. Where a stash would not hold (a git lock, a file marked assume-unchanged, one a rule ignores), it gives
+  no command. It checks the checkout's pin against the default branch's
   (`git fetch` first, unless `--offline`; refused when they differ: the installer reads the main checkout; refused too when the pin in `config.json` is an
   uncommitted change, as a pull stopped half way leaves it, the new pin beside the old files: any other changed file
   stops nothing), runs the

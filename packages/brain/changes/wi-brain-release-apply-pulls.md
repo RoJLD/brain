@@ -11,8 +11,9 @@ section: Changes
   ignores included, whatever the kind or the case of the path the remote brings, and from a brain kept in a folder of
   its repository; the paths are named and the checkout left as it is.
 - A fast-forward that git stops half way (a file another program holds open, on Windows; the deadline) is said as it
-  is, HEAD and the files read again: how many paths differ, and the command that puts them all aside and loses none
-  (`git stash --include-untracked`). `brain release apply` then installs nothing.
+  is, HEAD and the files read again: how many paths differ, and the command that keeps them all aside
+  (`git stash push --include-untracked`), or none where a stash would not hold. `brain release apply` then installs
+  nothing.
 - `brain release apply` refuses a pin that `config.json` holds as an uncommitted change (HEAD pins another): the rest
   of the checkout may be older than it. Any other changed file still stops nothing. The default branch's pin is read in
   the brain's folder, for a brain kept in a folder of its repository too.
