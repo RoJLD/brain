@@ -6,10 +6,14 @@ brain.mergeready) refuse a PR when another open PR of the same repo names the sa
 brain.closemerged.is_fragment), the mapping brain.closemerged trusts when it closes a wave's items: its name, a
 ``wi-`` id, or that id with a fragment's suffix (``-upgrade``, ``-added``, ``-fixes``, ``-changes``, ``-<n>``: one
 PR's second fragment). Neither the title nor the body counts: they mention the items around the work (« after
-wi-x »), and a records PR, which adds no fragment, names none. Without the graph at hand (the guard has none), a
-stem with a suffix names both itself and the id before the suffix: ``wi-a-2.md`` and ``wi-a.md`` name wi-a.
+wi-x »), and a records PR, which adds no fragment, names none. With the project's graph at hand (``brain merge-ready``
+reads it when it finds the project of the repo), a stem that is an item names that item only, else the item before
+its suffix, as brain.closemerged.fragment_item maps it. Without it (the guard), a stem names itself, and the id before
+a suffix only as a guess: two PRs clash on an exact name, or on one PR's exact name that is the other's guess
+(``wi-a.md`` and ``wi-a-2.md``), never on two guesses (``wi-a-2.md`` and ``wi-a-3.md``: two items). A fragment named by
+a slug (``tokenguard-gaps.md``), or no fragment, names no item: those PRs are not seen.
 
-**Which PR is refused.** ``gh pr create`` is refused when any open PR of the repo names an item its branch's
+**Which PR is refused.** ``gh pr create`` (or ``gh pr new``, or gh api's POST on .../pulls) is refused when any open PR of the repo names an item its branch's
 fragments name (the new PR would be the later one); ``brain merge-ready`` blocks a PR when an open PR with a lower
 number (opened earlier) names one of its items, so of two PRs two machines opened at once the earlier merges and the
 later waits for it (once it merges, the later's fragment collides with main's and ``fresh`` asks for the merge of
@@ -52,24 +56,44 @@ def on(cfg_data: dict | None) -> bool:
     return claims.mode(cfg_data if isinstance(cfg_data, dict) else {})[0] == "on"
 
 
-def names(path: str) -> set[str]:
-    """The items a fragment at ``path`` names (lowercase): its stem when it is a ``wi-`` id, and the id before a
-    fragment's suffix; none for a file that is no fragment."""
+def names(path: str, ids: set[str] | None = None) -> list[tuple[str, bool]]:
+    """The items a fragment at ``path`` names (lowercase), each with whether it is sure (False: a guess); none for a
+    file that is no fragment or names no ``wi-`` id. ``ids``: the project's item ids, when known."""
     if not closemerged.is_fragment(path):
-        return set()
+        return []
     stem = PurePosixPath(path).stem.lower()
     if not ITEM.fullmatch(stem):
-        return set()
+        return []
     head, _, tail = stem.rpartition("-")
-    return {stem, head} if head and ITEM.fullmatch(head) and closemerged.SUFFIX.match(tail) else {stem}
+    suffixed = bool(head) and bool(ITEM.fullmatch(head)) and bool(closemerged.SUFFIX.match(tail))
+    if ids is not None:
+        return [(head if suffixed and stem not in ids and head in ids else stem, True)]
+    return [(stem, True), *([(head, False)] if suffixed else [])]
 
 
-def items(added: list[str]) -> dict[str, str]:
-    """{item: the fragment that names it} of the files a PR adds."""
-    out: dict[str, str] = {}
+def graph_ids(repo: Path) -> set[str] | None:
+    """The ``wi-`` ids of the graph of the project of the checkout ``repo`` (brain.standards.project_of_repo: the
+    registered project at its root or the one that lists it), None when no project or graph is found or it cannot be
+    read: the names stay guesses."""
+    import yaml
+
+    from . import graph, projects, standards
+    try:
+        p = standards.project_of_repo(Path(repo))
+        stores = [s for s in projects.stores_of(p) if s.is_dir()] if p is not None else []
+        ids = {i.lower() for s in stores for i in graph.node_index(s) if ITEM.fullmatch(str(i).lower())}
+    except (OSError, ValueError, LookupError, yaml.YAMLError):
+        return None
+    return ids or None
+
+
+def items(added: list[str], ids: set[str] | None = None) -> dict[str, tuple[str, bool]]:
+    """{item: (the fragment that names it, sure)} of the files a PR adds; a name sure by one fragment is sure."""
+    out: dict[str, tuple[str, bool]] = {}
     for f in sorted(added):
-        for i in names(f):
-            out.setdefault(i, f)
+        for i, sure in names(f, ids):
+            if i not in out or (sure and not out[i][1]):
+                out[i] = (f, sure)
     return out
 
 
@@ -83,7 +107,7 @@ class OpenPR:
     added: list[str] = field(default_factory=list)   # the files it adds (gh's changeType: ADDED)
 
     @property
-    def items(self) -> dict[str, str]:
+    def items(self) -> dict[str, tuple[str, bool]]:
         return items(self.added)
 
 
@@ -133,27 +157,29 @@ def gh_list(slug: str, cwd: Path | None = None, timeout: float = GH_TIMEOUT) -> 
     return prs
 
 
-def clashes(mine: dict[str, str], prs: list[OpenPR], *, number: int = 0, head: str = "", base: str = "",
-            earlier_only: bool = False) -> list[tuple[OpenPR, str]]:
-    """(the other open PR, the item) for each open PR of ``prs`` that names an item of ``mine``: never the PR
-    ``number`` itself, one of the same ``head`` branch, nor the one whose branch is ``base`` (this PR is stacked on
-    it); ``earlier_only``: only PRs with a lower number than ``number`` (merge-ready: the earlier one merges)."""
+def clashes(mine: dict[str, tuple[str, bool]], prs: list[OpenPR], *, number: int = 0, head: str = "",
+            base: str = "", earlier_only: bool = False, ids: set[str] | None = None) -> list[tuple[OpenPR, str, str]]:
+    """(the other open PR, the item, its fragment) for each open PR of ``prs`` that names an item of ``mine``, sure
+    on one side at least: never the PR ``number`` itself, one of the same ``head`` branch, nor the one whose branch
+    is ``base`` (this PR is stacked on it); ``earlier_only``: only PRs with a lower number than ``number``
+    (merge-ready: the earlier one merges)."""
     out = []
     for pr in sorted(prs, key=lambda p: p.number):
         if pr.number == number or (head and pr.head == head) or (base and pr.head == base):
             continue
         if earlier_only and number and pr.number > number:
             continue
-        hit = next((i for i in sorted(mine) if i in pr.items), "")
+        theirs = items(pr.added, ids)
+        hit = next((i for i in sorted(mine) if i in theirs and (mine[i][1] or theirs[i][1])), "")
         if hit:
-            out.append((pr, hit))
+            out.append((pr, hit, theirs[hit][0]))
     return out
 
 
-def say(hits: list[tuple[OpenPR, str]], mine: dict[str, str]) -> str:
+def say(hits: list[tuple[OpenPR, str, str]], mine: dict[str, tuple[str, bool]]) -> str:
     """The reason both doors give."""
-    parts = [f"#{pr.number} ({pr.url or pr.head}) names {item} too (its fragment {pr.items[item]}, this one's "
-             f"{mine[item]})" for pr, item in hits[:3]]
+    parts = [f"#{pr.number} ({pr.url or pr.head}) names {item} too (its fragment {frag}, this one's "
+             f"{mine[item][0]})" for pr, item, frag in hits[:3]]
     return ("; ".join(parts) + ": two PRs build the same item (wi-brain-no-double-work). Coordinate first: `brain "
             "claims` names who holds it; this one waits for the other to merge or close, or is stacked on its branch "
             "(--base <its branch>)")

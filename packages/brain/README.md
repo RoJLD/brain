@@ -2461,29 +2461,42 @@ older engine checking config.json strictly (CI) refuses the key.
 
 **The claim taken by the work's start** (`brain.claimstart`, wi-brain-no-double-work). A claim a session must
 remember to take is a claim a lot started from a hand-written brief never takes (two machines built one item on
-2026-12-19). So, with claims on, the session's first prompt takes it: the UserPromptSubmit hook (`midsession.sh`)
-reads the item its task names (the first `wi-` id of the task's first paragraph, the background of a side session
-skipped, as the token ledger reads it; none when the words before it ask for a coordinator, who hands items out),
-and, when the item is open in the graph of the project of the session's folder (the registered project at its root or
-the one that lists the repo, else the folder's own) and the transcript holds no turn yet, claims it as `brain claim`
-does: this seat, this session, its branch, the note « taken at the session's first prompt », its git calls bounded
-by 6.5 s in all (the hook holds the prompt). The session is told in one line: claimed (renewed by the Stop hook,
-released by `brain claim --release` or the merge that closes it; `brain claim ITEM --lot L` adds the lot), held by
-another worker (the holder named: do not build it, tell whoever started the session), or not taken (why, and the
-`brain claim` line to run). Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`), and the bash fast
-path starts Python only for a prompt that names a `wi-` id. The place is the first prompt because it is the one start
-every lot passes, token-free: `brain brief` runs in the coordinator (another session) and not for a hand-written
-brief, the session's start has no task yet, and the worktree's name and branch are the app's, which name no item.
+2026-12-19). So, with claims on, a lot's first prompt takes it: the UserPromptSubmit hook (`midsession.sh`) reads the
+item of a lot's task, and only a lot's: a session another session started (the app's « Background (from the session
+that started this one) » and « Task: », or its `CLAUDE_CODE_CHILD_SESSION`), or a prompt that is a brief `brain
+brief` wrote (« # Brief — wi-x »). The item is the first `wi-` id of the task's first paragraph that names an id (a
+greeting or a spec before it skipped, a glob `wi-x-*` never), none when that paragraph gives the session a
+coordinator's role (« you are the coordinator ») or asks for a review (it starts with « review », « audit »,
+« verify »). When the item is open in the graph of the project of the session's folder (the registered project at
+its root or the one that lists the repo, else the folder's own) and the transcript holds no turn yet, it is claimed as
+`brain claim` claims: this seat, this session, its branch, the note « taken at the session's first prompt », its
+network calls bounded by 6.5 s in all (the hook holds the prompt). The session is told in one line: claimed (renewed
+by the Stop hook, released by `brain claim --release` or the merge that closes it; `brain claim ITEM --lot L` names
+the lot), held by another worker (the holder named: do not build it, tell whoever started the session), or not taken
+(why, and the `brain claim` line to run). A session the owner starts by hand claims nothing this way (the next
+paragraph is its net). A session forked or handed over from another claims nothing (a turn is in its transcript), and
+one cleared (`/clear`: a new session id) is told its item is held by its former self: `brain claim ITEM --release`
+(a session of the seat releases its claims by name), then `brain claim ITEM`, settle both. Each session is judged
+once (`<BRAIN_HOME>/announce/<session>.claim`); the bash fast path starts Python for a payload that names a `wi-` id
+until then, with claims off too (one hook run and one mark per such session). The place is the first prompt because
+it is the one start every lot passes, token-free: `brain brief` runs in the coordinator (another session) and not
+for a hand-written brief, the session's start has no task yet, and the worktree's name and branch are the app's,
+which name no item.
 
-**One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for what never claimed (another
-harness, a hook that did not run): with claims on, `gh pr create` is refused when another open PR of the repo names
-an item its branch names (the guard's `merges:same-item`, [docs/guards.md](docs/guards.md)), and `brain merge-ready`
-blocks a PR when an open PR with a lower number names one of its items (`same-item`: the earlier one merges, the
-later waits; once it merges, the later's fragment meets main's and `fresh` asks for the merge of main). A PR names an
-item by a changelog fragment it adds (`changes/<item>.md`, `<item>-<suffix>.md`; the mapping `brain wave
-close-merged` trusts), never by its title or body. A PR stacked on the other's branch (`--base <its branch>`) is not
-counted. The open PRs are read by `gh pr list` (100 at most): what cannot be read lets `gh pr create` through (the
-gate still stands) and blocks `brain merge-ready` (fail closed). Claims off, nothing is read and nothing changes.
+**One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for a session that did not claim:
+with claims on, a pull request opened while another open PR of the repo names an item its branch names is refused
+(the guard's `merges:same-item`, [docs/guards.md](docs/guards.md): `gh pr create` and its alias `gh pr new`, `gh
+api`'s POST on `.../pulls`), and `brain merge-ready` blocks a PR when an open PR with a lower number names one of its
+items (`same-item`: the earlier one merges, the later waits; once it merges, the later's fragment meets main's and
+`fresh` asks for the merge of main). A PR names an item by a changelog fragment it adds (`changes/<item>.md`,
+`<item>-<suffix>.md`; the mapping `brain wave close-merged` trusts), never by its title or body; a fragment named by
+a slug, or no fragment, names none, and such a PR is not seen. `brain merge-ready` reads the project's graph to know
+which stems are items (`wi-x-2` is an item of its own, not wi-x's second fragment); the guard, without it, counts
+`wi-x.md` and `wi-x-2.md` as one item, never `wi-x-2.md` and `wi-x-3.md`. A PR stacked on the other's branch
+(`--base <its branch>`) is not counted. The open PRs are read by `gh pr list` (100 at most): what cannot be read lets
+the opening through (the gate still stands) and blocks `brain merge-ready` (fail closed). The gate stands only where
+the merge goes through it (`brain merge-ready`, `brain ship`); the guard runs where the hooks run. Claims off,
+nothing is read and nothing changes.
 
 **The planner reads claims** (`brain.planclaims`, wi-brain-claims-planner; spec-brain-multi-seat § 3.2). With claims
 on, `brain next`, `brain wave plan` and `brain brief` read the project's claims through `brain claims`' cached list

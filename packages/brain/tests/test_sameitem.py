@@ -38,20 +38,37 @@ def _real() -> list[sameitem.OpenPR]:
 
 # --- what names an item ---
 
-def test_a_fragment_names_its_item_and_the_id_before_its_suffix():
-    assert sameitem.names("packages/brain/changes/wi-brain-x.md") == {"wi-brain-x"}
-    assert sameitem.names("changes/wi-brain-x-fixes.md") == {"wi-brain-x-fixes", "wi-brain-x"}
-    assert sameitem.names("packages/brain/changes/wi-brain-x-2.md") == {"wi-brain-x-2", "wi-brain-x"}
-    assert sameitem.names("packages/brain/changes/wi-brain-night-test-phase.md") == {"wi-brain-night-test-phase"}
+def test_a_fragment_names_its_item_and_guesses_the_id_before_its_suffix():
+    assert sameitem.names("packages/brain/changes/wi-brain-x.md") == [("wi-brain-x", True)]
+    assert sameitem.names("changes/wi-brain-x-fixes.md") == [("wi-brain-x-fixes", True), ("wi-brain-x", False)]
+    assert sameitem.names("packages/brain/changes/wi-brain-x-2.md") == [("wi-brain-x-2", True), ("wi-brain-x", False)]
+    assert sameitem.names("packages/brain/changes/wi-brain-night-test-phase.md") == [("wi-brain-night-test-phase", True)]
     for other in ("packages/brain/changes/README.md", "packages/brain/changes/brief-ceiling.md",
                   "packages/brain/docs/wi-brain-x.md", "changes/sub/wi-brain-x.md", "changes/wi-brain-x.txt"):
-        assert sameitem.names(other) == set(), other   # no fragment, or one that names no item
+        assert sameitem.names(other) == [], other   # no fragment, or one that names no item
+    # with the graph's ids, a stem that is an item names it alone; a suffix of a known item names that item
+    ids = {"wi-brain-x", "wi-brain-x-2"}
+    assert sameitem.names("changes/wi-brain-x-2.md", ids) == [("wi-brain-x-2", True)]
+    assert sameitem.names("changes/wi-brain-x-fixes.md", ids) == [("wi-brain-x", True)]
+
+
+def test_two_numbered_items_never_clash_and_an_item_and_its_second_fragment_do():
+    def pr(n, frag):
+        return sameitem.OpenPR(n, head=f"b{n}", added=[f"packages/brain/changes/{frag}"])
+    two = sameitem.items(["packages/brain/changes/wi-brain-merge-stale-main-2.md"])
+    assert sameitem.clashes(two, [pr(1, "wi-brain-merge-stale-main-3.md")]) == []   # two guesses: two items
+    assert sameitem.clashes(two, [pr(1, "wi-brain-merge-stale-main-2-fixes.md")]) != []
+    assert [h[1] for h in sameitem.clashes(two, [pr(1, "wi-brain-merge-stale-main.md")])] == ["wi-brain-merge-stale-main"]
+    ids = {"wi-brain-merge-stale-main", "wi-brain-merge-stale-main-2"}   # the graph says they are two items
+    assert sameitem.clashes(sameitem.items(["changes/wi-brain-merge-stale-main-2.md"], ids),
+                            [pr(1, "wi-brain-merge-stale-main.md")], ids=ids) == []
 
 
 def test_the_real_gh_payload_reads_what_each_pr_adds():
     prs = {p.number: p for p in _real()}
     assert set(prs) == {487, 488, 490}
     assert set(prs[490].items) == {"wi-brain-tokenguard-prefilter-gaps", "wi-brain-doc-stale-noise"}
+    assert prs[490].items["wi-brain-tokenguard-prefilter-gaps"] == (FRAG, True)
     assert prs[490].head == "claude/po6-small-fixes" and prs[490].url.endswith("/pull/490")
     # #487 was recombined on main after #490 merged: its fragment is changed there, no longer added, so it names none
     assert prs[487].items == {}
@@ -88,15 +105,15 @@ def test_gh_missing_failing_slow_or_cut_is_an_error(monkeypatch):
 
 
 def test_clashes_skip_this_pr_its_branch_and_the_one_it_is_stacked_on():
-    mine = {"wi-brain-tokenguard-prefilter-gaps": FRAG}
+    mine = {"wi-brain-tokenguard-prefilter-gaps": (FRAG, True)}
     prs = _real()
-    assert [(p.number, i) for p, i in sameitem.clashes(mine, prs)] == [(490, "wi-brain-tokenguard-prefilter-gaps")]
+    assert [(p.number, i) for p, i, _ in sameitem.clashes(mine, prs)] == [(490, "wi-brain-tokenguard-prefilter-gaps")]
     assert sameitem.clashes(mine, prs, number=490) == []
     assert sameitem.clashes(mine, prs, head="claude/po6-small-fixes") == []
     assert sameitem.clashes(mine, prs, base="claude/po6-small-fixes") == []   # stacked on #490's branch
     assert sameitem.clashes(mine, prs, number=489, earlier_only=True) == []   # #490 opened after #489
     assert sameitem.clashes(mine, prs, number=491, earlier_only=True) != []
-    assert sameitem.clashes({"wi-brain-other": "changes/wi-brain-other.md"}, prs) == []
+    assert sameitem.clashes({"wi-brain-other": ("changes/wi-brain-other.md", True)}, prs) == []
     reason = sameitem.say(sameitem.clashes(mine, prs), mine)
     assert "#490" in reason and "wi-brain-tokenguard-prefilter-gaps" in reason and "brain claims" in reason
 
@@ -138,6 +155,7 @@ def test_gh_pr_create_is_refused_when_an_open_pr_names_the_same_item(lab, gh, tm
     assert reason and "gh pr create refused" in reason and "#490" in reason
     assert "wi-brain-tokenguard-prefilter-gaps" in reason
     assert pwsh(lab, "gh pr create --fill") and bash(lab, "bash -c 'gh pr create --fill'")   # every shell, nested
+    assert "gh pr create refused" in bash(lab, "gh pr new --fill")   # create's alias
     assert bash(lab, "gh pr create --fill --base claude/po6-small-fixes") is None   # stacked on #490's branch
     assert bash(lab, "gh pr create --help") is None
 
@@ -147,6 +165,8 @@ def test_the_api_paths_that_open_a_pr_go_through_the_same_door(lab, gh, tmp_path
     assert "gh api POST .../pulls refused" in bash(
         lab, "gh api repos/ada/lab/pulls -f title=x -f head=lot -f base=main")
     assert bash(lab, "gh api -X POST '/repos/{owner}/{repo}/pulls' -f head=lot -f base=main")
+    assert bash(lab, "gh api repos/ada/lab/pulls -fhead=lot -ftitle=x")   # gh's attached short fields
+    assert "cannot read its branch" in bash(lab, "gh api repos/ada/lab/pulls --input pr.json")   # a body: POST, unread
     assert bash(lab, "gh api repos/ada/lab/pulls") is None   # a GET lists them
     reason = bash(lab, "gh api graphql -f query='mutation { createPullRequest(input: {}) { clientMutationId } }'")
     assert reason and "open it with gh pr create" in reason

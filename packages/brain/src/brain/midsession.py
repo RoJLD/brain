@@ -252,14 +252,18 @@ def _start_claim(data: dict) -> str:
     once judged, ``<session>.claim`` lets midsession.sh keep its fast path for the session's later prompts. Never
     fails: an error goes to the errors log, the announcement goes on."""
     sid = str(data.get("session_id") or "")
-    if "wi-" not in str(data.get("prompt") or "") or not _SID_RE.match(sid):
+    if not _SID_RE.match(sid):
         return ""
     mark = paths.brain_home() / DIR / f"{sid}{CLAIM_CHECKED}"
     if mark.exists():
         return ""
     try:
         mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.write_text("judged\n", encoding="utf-8")   # first: a prompt sent while this one runs never claims twice
+        # written first and whatever the prompt: a prompt sent while this one runs never claims twice, and a payload
+        # whose folder holds « wi- » leaves midsession.sh's fast path once, not at every prompt
+        mark.write_text("judged\n", encoding="utf-8")
+        if "wi-" not in str(data.get("prompt") or ""):
+            return ""
         from . import claimstart
         return claimstart.at_start(data)
     except Exception as exc:   # the claim never blocks a prompt: logged

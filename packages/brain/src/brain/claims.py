@@ -245,8 +245,9 @@ def _ok(r: subprocess.CompletedProcess, what: str) -> str:
 @dataclass(frozen=True)
 class Store:
     """The planning repo (its checkout) and the remote its claims live on; ``timeout``, each git call's bound, and
-    ``deadline`` (time.monotonic(), 0: none), when the calls must all be done: the first prompt's claim
-    (brain.claimstart) holds a prompt."""
+    ``deadline`` (time.monotonic(), 0: none), when its network calls (push, fetch) must all be done: the first
+    prompt's claim (brain.claimstart) holds a prompt; a local call (hash-object, get-url...) keeps ``timeout``, so a
+    claim whose push landed late is recorded, not said lost."""
     repo: Path
     remote: str = "origin"
     timeout: float = GIT_TIMEOUT
@@ -257,7 +258,8 @@ class Store:
             raise ClaimError(f"{self.remote!r} is not a remote's name (letters, digits, '.', '_', '-')", 2)
 
     def git(self, *args: str, **kw) -> subprocess.CompletedProcess:
-        left = self.deadline - time.monotonic() if self.deadline else self.timeout
+        net = self.deadline and args[:1] in (("push",), ("fetch",))
+        left = self.deadline - time.monotonic() if net else self.timeout
         return git(self.repo, *args, timeout=max(min(self.timeout, left), 0.1), **kw)
 
     def url(self) -> str:
@@ -564,8 +566,8 @@ def _take_one(st: Store, project: str, item: str, *, seat: str, lot: str, sessio
     if holder is None:
         raise ClaimError(f"the remote {st.remote} refused {c.ref} ({why}) and holds no claim of it: claims fail "
                          "closed", 2)
-    if session and holder.seat == seat and holder.session == session:   # this session's already
-        return renew(st, project, [item], seat=seat, lease=lease, now=now)[0], False
+    if session and holder.seat == seat and holder.session == session:   # this session's already: the lot named
+        return renew(st, project, [item], seat=seat, lease=lease, now=now, lot=lot or None)[0], False
     raise ClaimError(f"{project}/{item} is claimed by {_who(holder, now)}: nothing claimed")
 
 
@@ -620,10 +622,12 @@ def _held_lease(st: Store, ref: str) -> timedelta:
 
 
 def renew(st: Store, project: str, items: list[str] | None, *, seat: str, lease: timedelta | None = None,
-          now: datetime | None = None, session: str = "", expect: dict | None = None) -> list[Claim]:
+          now: datetime | None = None, session: str = "", expect: dict | None = None,
+          lot: str | None = None) -> list[Claim]:
     """Push the lease of this seat's claims forward (this session's own when ``items`` is None), each moved from the
     sha it holds, its session kept; the lease each was taken with unless ``lease`` says another. ``expect`` ({ref:
-    sha}) renews only a claim still at that sha (the hook's)."""
+    sha}) renews only a claim still at that sha (the hook's); ``lot`` names the lot (``brain claim ITEM --lot L`` on
+    a claim this session took at its first prompt), else it is kept."""
     now = now or _now()
     if lease is not None and lease <= timedelta(0):
         raise ClaimError("a lease is longer than zero")
@@ -635,7 +639,8 @@ def renew(st: Store, project: str, items: list[str] | None, *, seat: str, lease:
             if old.v > V:   # its fields may mean something else: never rewritten by this engine
                 raise ClaimError(f"{old.ref} is claim/v{old.v}, written by a newer engine: brain update", 2)
             span = lease or _held_lease(st, old.ref)
-            new = Claim(old.project, old.item, old.seat, lot=old.lot, session=old.session, branch=old.branch,
+            new = Claim(old.project, old.item, old.seat, lot=old.lot if lot is None else lot, session=old.session,
+                        branch=old.branch,
                         at=old.at, lease_until=iso(now + span), note=old.note, v=old.v, extra=dict(old.extra))
             new.sha = _commit(st, new)
             why = _push(st, new.ref, new.sha, old.sha)

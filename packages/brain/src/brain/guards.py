@@ -132,8 +132,9 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
 - ``merges`` (brain.mergecheck, brain.merger, brain.sameitem): a git push of a merge of main that lost what it merged
   or resolved a file against a moved main (check stale), a gh pr merge on a machine that is not config.json
   merge.merger (check merger), and, with claims on (config.json coordination.claims), a pull request opened (gh pr
-  create, gh api's POST on .../pulls; gh api graphql's createPullRequest refused) while another open PR of the repo
-  names an item its branch's changelog fragments name (check same-item, wi-brain-no-double-work).
+  create or new, gh api's POST on .../pulls; with a body, --input, or by gh api graphql's createPullRequest:
+  refused, its branch unread) while another open PR of the repo names an item its branch's changelog fragments name
+  (check same-item, wi-brain-no-double-work).
 
 - ``floor`` (wi-brain-unadopted-floor, R21, brain.floor): under config.json floor.refuse (off by default) or
   floor.only, a git push to main or master (check main), a forced push (check force), and what would lift or stop
@@ -4763,7 +4764,7 @@ def branch_creations(cmds: list[tuple[list[str], str]]):
                 sub = "worktree add"
             if name:
                 yield f"git {sub}", name, d, ""
-        elif prog == "gh" and words[1:3] == ["pr", "create"]:
+        elif prog == "gh" and words[1:3] in (["pr", "create"], ["pr", "new"]):   # gh pr new: create's alias
             args = words[3:]
             if "-h" in args or "--help" in args:
                 continue
@@ -4870,11 +4871,13 @@ GH_VALUES = ("-R", "--repo", "--hostname", "-X", "--method", *GH_FIELDS, "-H", "
 
 
 def _field(args: list[str], key: str) -> str | None:
-    """The value of ``gh api``'s field ``key`` (-f key=value, -F, --field, --raw-field), None when none is given."""
+    """The value of ``gh api``'s field ``key`` (-f key=value, -fkey=value, -F, --field, --raw-field, --field=k=v),
+    None when none is given."""
     for i, a in enumerate(args):
         flag, eq, rest = a.partition("=")
         val = rest if a.startswith("--") and eq and flag in GH_FIELDS else \
-            args[i + 1] if a in GH_FIELDS and i + 1 < len(args) else None
+            args[i + 1] if a in GH_FIELDS and i + 1 < len(args) else \
+            a[2:] if a[:2] in ("-f", "-F") and len(a) > 2 else None
         if val is not None and val.partition("=")[0] == key:
             return val.partition("=")[2]
     return None
@@ -4882,7 +4885,7 @@ def _field(args: list[str], key: str) -> str | None:
 
 def _gh_opening(args: list[str], d: str):
     """(what, folder, slug, head, base) when the gh arguments ``args`` open a pull request, else None (pr_openings)."""
-    if args[:2] == ["pr", "create"]:
+    if args[:1] == ["pr"] and args[1:2] in (["create"], ["new"]):   # gh pr new: create's alias
         rest = args[2:]
         return ("gh pr create", d, _new_value(rest, ("-R", "--repo")) or "",
                 _new_value(rest, ("-H", "--head")) or "", _new_value(rest, ("-B", "--base")))
@@ -4896,15 +4899,17 @@ def _gh_opening(args: list[str], d: str):
 
 
 def _api_post(args: list[str], pos: list[str], d: str):
-    """(what, folder, slug, head, base) of gh api's POST on repos/O/R/pulls (a POST named, or implied by its
-    fields), else None (a GET lists them)."""
+    """(what, folder, slug, head, base) of gh api's POST on repos/O/R/pulls (a POST named, or implied by its fields
+    or by a body, --input), else None (a GET lists them). A body's head is unread: None (refused with claims on)."""
     m = next((hit for p in pos[1:] for hit in [PULLS_API.match(p.lstrip("/"))] if hit), None)
     method = (_new_value(args, ("-X", "--method")) or "").upper()
-    fields = any(_field(args, k) is not None for k in ("head", "title", "base"))
+    body = _new_value(args, ("--input",)) is not None
+    fields = body or any(_field(args, k) is not None for k in ("head", "title", "base"))
     if m is None or not (method == "POST" or (not method and fields)):
         return None
     slug = "" if "{" in m.group(1) else f"{m.group(1)}/{m.group(2)}"
-    return "gh api POST .../pulls", d, slug, _field(args, "head") or "", _field(args, "base")
+    head = _field(args, "head")
+    return "gh api POST .../pulls", d, slug, None if body and head is None else head or "", _field(args, "base")
 
 
 def pr_openings(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = ""):
@@ -4968,7 +4973,9 @@ def check_same_item(cmds: list[tuple[list[str], str]], powershell: bool = False,
         try:
             got = _opening_items(d, head, base)
             left = min(sameitem.GH_TIMEOUT, _time_left() - 2.0)
-            if not got or not got[3] or left < 1.0:
+            if got is None:
+                raise sameitem.SameItemError(f"{what} in {d}: its branch or base is not in a checkout here")
+            if not got[3] or left < 1.0:
                 continue
             top, head, base, mine = got
             prs = sameitem.gh_list(slug or public.repo_slug(_git_out(d, "remote", "get-url", "origin").strip()),

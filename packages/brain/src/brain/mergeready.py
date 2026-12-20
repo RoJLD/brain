@@ -468,7 +468,8 @@ def _same_item(g: Gate, data: dict, cfg: config.Config, repo: Path, mb: str, lis
         return
     added = [f for f in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", mb,
                             g.head).split("\0") if f]
-    mine = sameitem.items(added)
+    ids = sameitem.graph_ids(repo)   # the project's items, when its graph is found: a fragment's item, not a guess
+    mine = sameitem.items(added, ids)
     if not mine:
         g.add("same-item", True, "no changelog fragment of this PR names an item")
         return
@@ -478,7 +479,7 @@ def _same_item(g: Gate, data: dict, cfg: config.Config, repo: Path, mb: str, lis
         g.add("same-item", False, f"the open PRs could not be read ({exc}): fail closed, gate again")
         return
     hits = sameitem.clashes(mine, prs, number=g.pr, head=str(data.get("headRefName") or ""), base=g.base,
-                            earlier_only=True)
+                            earlier_only=True, ids=ids)
     g.add("same-item", not hits, sameitem.say(hits, mine) if hits else
           f"no earlier open PR names {', '.join(sorted(mine))}")
 
