@@ -7,9 +7,10 @@
 # managed hooks leave it out (brain.floorlock: its PreToolUse hooks are floorhook.HOOKS).
 # Fast path in bash builtins: Python starts when the call's JSON names ipc, token, the brain's home (.brain, or
 # BRAIN_HOME's folder) or the file BRAIN_IPC_TOKEN_FILE names; when its path, or its working folder, is the token's
-# file, its folder, the home or a folder between them by any other spelling (an 8.3 name, a link, a junction, a dot
-# segment, a doubled separator: bash's -ef compares the files themselves) or a link that leads nowhere yet; when it is a
-# folder and the token's file, or the ipc folder, is itself a link; and when bash may not read the path as Python would.
+# file, its folder or the home by any other spelling (an 8.3 name, a link, a junction, a dot segment, a doubled
+# separator: bash's -ef compares the files themselves) or a link that leads nowhere yet; when it is any folder of the
+# home, looked for from where it really is, and the token's file may be deeper there (BRAIN_IPC_TOKEN_FILE is set, or
+# the ipc folder or its token is itself a link); and when bash may not read the path as Python would.
 # Any other Read or Grep starts none. It always exits 0: an error lets the call through (the check is advisory:
 # docs/guards.md, « The machine's token »).
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python
@@ -87,10 +88,10 @@ call_path() {
   trim_path
 }
 
-# is_token PATH: whether PATH is the token's file, its folder, the brain's home or a folder of the home that holds the
-# file, as the file system resolves them (0); a link to a file not there yet may be.
+# is_token PATH: whether PATH is the token's file, its folder, the brain's home or a folder of the home that may hold
+# the file, as the file system resolves them (0); a link to a file not there yet may be.
 is_token() {
-  local at home file key="" up hit="" whole='^(/|\\\\|[A-Za-z]:\\)'
+  local at home file key="" up was=$PWD whole='^(/|\\\\|[A-Za-z]:\\)'
   env_path "${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}" || return 0
   home=$at file=$at${sep}ipc${sep}token
   key=${BRAIN_IPC_TOKEN_FILE:-}
@@ -103,18 +104,18 @@ is_token() {
     return
   fi
   [ "$1" -ef "$home" ] || [ "$1" -ef "$home${sep}ipc" ] && return 0
-  # the token a link: the folder it leads to may be any (bash reads no link's target without a fork)
-  [ -L "$home${sep}ipc" ] || [ -L "$file" ] || { [ -n "$key" ] && [ -L "$key" ]; } && return 0
-  [ -n "$key" ] || return 1
-  [[ $key =~ $whole ]] || return 0   # a relative key: the folders above it are not in its text
-  up=${key%"$sep"*}
-  [ "$1" -ef "$up$sep" ] && return 0
-  while [[ $up == *"$sep"* ]]; do   # above the file's folder: the token's only inside the home
-    up=${up%"$sep"*}
-    [ "$1" -ef "$up$sep" ] && hit=1
-    [ -n "$hit" ] && [ "$up$sep" -ef "$home" ] && return 0
+  [ -n "$key" ] || [ -L "$home${sep}ipc" ] || [ -L "$file" ] || return 1
+  if [ -n "$key" ]; then
+    [[ $key =~ $whole ]] || return 0   # a relative key: its folder is not in its text
+    [ "$1" -ef "${key%"$sep"*}$sep" ] && return 0
+  fi
+  # the file may be deeper in the home, through a link anywhere in its path (bash reads no link's target without a
+  # fork): any folder of the home may hold it, the home looked for from where PATH really is, up
+  { CDPATH='' cd -P -- "$1" && up=$PWD && cd -- "$was"; } &>/dev/null || return 0
+  until [ "$up/" -ef "$home" ]; do
+    [ -n "$up" ] || return 1
+    up=${up%/*}
   done
-  return 1
 }
 
 # reads_token JSON: whether the Read or Grep call may reach the token (0) or surely not (1).
