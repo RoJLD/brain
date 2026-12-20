@@ -3,7 +3,7 @@
 # checkout) since the session started or since the last announce (hooks/midsession.py, brain.midsession), as hook
 # context; prints nothing when none was. The first prompt of an owner-started session that asks for a coordinator
 # marks it a chain root (brain.succession.auto_root, HANDOVER-1). With claims on, the first prompt of a session claims
-# the item its task names (brain.claimstart, wi-brain-no-double-work).
+# the item its task names (brain.claimstart).
 # Fast path in bash builtins (no process started): when the session's folder is the one in its mark
 # (<BRAIN_HOME>/announce/<session>.mark: the folder, the queue, the pending DDRs) and neither the queue folder (a DDR
 # added or removed) nor a pending DDR (an answer) is newer than the mark, it stops.
