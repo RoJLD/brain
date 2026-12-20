@@ -1319,8 +1319,15 @@ is queued: the owner reads their own token in their own terminal.
 **Its cost.** Read and Grep reach it through their own hook, `tokenguard.sh`, which `brain render --target claude`
 (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`): off, no Read or Grep pays anything.
 On, it starts Python only when the call names `ipc`, `token`, `.brain` or `$BRAIN_HOME`'s folder or the file
-`$BRAIN_IPC_TOKEN_FILE` names, or its path (a relative one read from the call's cwd, a trailing separator dropped) is
-a link. Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
+`$BRAIN_IPC_TOKEN_FILE` names; when its path (a relative one read from the call's cwd; the cwd itself when there is
+none) is the token's file, its folder, the home or a folder of the home that holds the file under any other spelling
+(an 8.3 name, a link or a junction, a dot segment, a doubled separator: bash's `-ef` compares the files themselves,
+a few milliseconds and no process), or a link that leads nowhere yet; and when bash may not read the path as Python does
+(a JSON escape other than a backslash's, `~name`, more than 1024 characters; on Windows a device path, an admin share,
+`C:x`, a `:` after the drive, a name that ends in a dot or a space, a `..` in a path bash
+finds nowhere; elsewhere any `..`). Any other Read or Grep starts none, in a project opened through a link or a short name too. Three settings make it start for more: the token's file,
+or `<BRAIN_HOME>/ipc`, itself a link, and a relative `$BRAIN_IPC_TOKEN_FILE` (every Grep of a folder); `$BRAIN_HOME` or
+`$BRAIN_IPC_TOKEN_FILE` written as bash may not read it (every call). Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
 when the key is on (`common.sh`'s `floor_setting` reads it with awk, no Python), on `.brain`, `$BRAIN_HOME`, its
 folder's name, `$BRAIN_IPC_TOKEN_FILE` and the token file's name, in any case. A locked floor's managed hooks (`brain floor lock`) leave
 `tokenguard.sh` out, so a locked machine judges a Read or Grep for nothing; its shell calls and edits keep the check.
@@ -1333,9 +1340,12 @@ as a spec); its real protection is that every answer has the token's value redac
 **What it does not see** (the token is readable by the owner's account, which a session shares: this guard is the
 lock, and it is advisory): a script file that reads the token (`python leak.py`), a path built at run time from
 pieces the guard cannot read (base64, character codes, `os.sep` joins, a variable set by an earlier call), a
-recursive read of a folder above `<BRAIN_HOME>` (`grep -r x ~`), a link made earlier by a script, a working folder
-that is itself a link, a glob through a junction made earlier, and a glob that spells neither `ipc`, `token` nor the
-brain's home (`~/.br?in/ip?/*`), which the pre-filter lets through without starting Python. A pipe that carries `ls`
+recursive read of a folder above `<BRAIN_HOME>` (`grep -r x ~`, a Grep of it), and a hard link to the file. In a
+shell call only, since its pre-filter reads words, not paths: a link made earlier by a script, a working folder that is
+itself a link, another spelling of the home (`BRAIN~1`), a glob through a junction made earlier, and a glob that spells
+neither `ipc`, `token` nor the brain's home (`~/.br?in/ip?/*`), which it lets through without starting Python. In a
+Grep only: a folder of the home that `$BRAIN_IPC_TOKEN_FILE` reaches through a link in the middle of its path, named
+by another spelling. A pipe that carries `ls`
 of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc -l`).
 
 ## Text copied from a private repo
