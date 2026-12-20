@@ -377,8 +377,18 @@ steps for that version; in general:
   (in the same PR, so that they never name a command the pin does not have). Run `brain sync` with the new engine (a venv at the tag: the machine's own is still the
   old one, and sync refuses another engine than the pin), so the hooks it renders go in too. After its merge, on each machine, in the owner's
   terminal, one command: `brain release apply` (wi-brain-release-apply; `--planning ROOT`, else `--root`, else the
-  brain checkout holding the current folder, else the personal brain). It checks the checkout's pin against the default branch's
-  (`git fetch` first, unless `--offline`; refused when they differ: the installer reads the main checkout), runs the
+  brain checkout holding the current folder, else the personal brain). It fast-forwards that checkout itself, so no
+  `git pull` with a path comes first: only on its remote's default branch, clean and in no merge or rebase, never
+  switched, reset or stashed (the engine clone's rule, below), before the y, since the plan shown is the pulled pin's;
+  any other state is said and left, and so is the checkout in an agent's session, with no terminal to answer the y (and no `--yes`), or with `--offline`.
+  A fast-forward git stops half way (a file another program holds open, on Windows; the deadline) has written files
+  without moving HEAD: the line says how many paths differ and gives the command that puts them all aside, for you to
+  run (`git stash push --include-untracked`: what you saved meanwhile is kept there too), and the apply stops there. Run
+  it again then. Where a stash would not hold (a git lock, a file marked assume-unchanged, one a rule ignores), it gives
+  no command. It checks the checkout's pin against the default branch's
+  (`git fetch` first, unless `--offline`; refused when they differ: the installer reads the main checkout; refused too when the pin in `config.json` is an
+  uncommitted change, as a pull stopped half way leaves it, the new pin beside the old files: any other changed file
+  stops nothing), runs the
   installer without arguments and shows its plan, asks one y (`--yes` in a script of yours), then in order, stopping at the first step that fails and
   saying which: `<installer> -Apply` (its output and prompts in your terminal), `brain --version` of the engine now
   installed (`<BRAIN_HOME>/venv`'s, what the hooks run) against `engine.pin`, the engine clone fast-forwarded

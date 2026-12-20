@@ -4,9 +4,15 @@
 merged: its plan, one y (``--yes`` in a script of the owner's), then in order, stopping at the first step that fails
 and saying which:
 
-1. **plan**: the pin of this checkout checked against the one on the brain's default branch (``git fetch``, then
-   brain.releasestatus.pin_of; ``--offline``: as last fetched), refused when they differ (a checkout not pulled, a
-   pin branch's worktree: the installer reads the brain's main checkout); then the brain's own installer
+1. **plan**: this checkout fast-forwarded to its remote's default branch, by the engine clone's rule
+   (brain.engineclone.pull: on that branch, clean and in no operation only; never a switch, a reset or a stash), before
+   the y, since the plan shown is the pulled pin's; left as it is, and said, in any other state, in an agent's session
+   (any marker of one, brain.gestures.agent_session), where nobody can answer the y (no terminal, no ``--yes``) and
+   with ``--offline``. Its pin checked against the one on the default branch (``git fetch``, then
+   brain.releasestatus.pin_of; ``--offline``: as last fetched), refused when they differ (a checkout that could not be
+   pulled, a pin branch's worktree: the installer reads the brain's main checkout) and when config.json's pin is an
+   uncommitted change (a pull git stopped half way, which stops the apply by itself too, leaves one: the new pin beside
+   the old files; any other changed file is no refusal); then the brain's own installer
    (config.json ``engine.installer``, from the brain's root) run without arguments: its plan, shown as it prints it
    (a plan that fails stops here, before the y);
 2. **install**: the installer with ``-Apply``, in the owner's terminal (its output and prompts there), told by
@@ -32,6 +38,7 @@ plan, and by the owner guard.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -110,10 +117,28 @@ def plan(root: Path, *, brain: list[str] | None = None) -> ApplyPlan:
     return p
 
 
+def pull(p: ApplyPlan, runner: Runner, offline: bool, refusal: str, unanswered: bool = False
+         ) -> tuple[bool, bool, str]:
+    """(moved, stopped half way, what to say): the planning checkout fast-forwarded by the engine clone's rule
+    (brain.engineclone.pull),
+    in the owner's terminal alone: not where the install is refused, in an agent's session by any of its markers, nor
+    when nobody can answer the y (``unanswered``). Left, it is judged by pin_check as before."""
+    from . import engineclone, gestures
+    if offline:
+        return False, False, "--offline: the planning checkout left as it is"
+    if refusal or gestures.agent_session():
+        return False, False, "left to the owner's terminal: the planning checkout is not pulled here"
+    if unanswered:
+        return False, False, "no terminal to answer y: the planning checkout left as it is (--yes pulls it)"
+    res = engineclone.pull(p.root, runner)
+    return res.state == engineclone.PULLED, res.half, res.line
+
+
 def pin_check(p: ApplyPlan, runner: Runner, offline: bool) -> tuple[bool, str]:
     """(ok, what to say): this checkout's pin against the default branch's, fetched first unless ``offline``; a pin
-    that cannot be read on the default branch is said, not refused."""
-    from . import releasestatus
+    that cannot be read on the default branch is said, not refused. Refused too when config.json's pin is not HEAD's:
+    an uncommitted change of it may be a pull stopped half way, the rest of the checkout older than its pin."""
+    from . import engineclone, releasestatus
     if not offline:
         try:
             runner(["git", "-C", str(p.root), "fetch", "--quiet", "origin"], capture_output=True, text=True,
@@ -121,12 +146,33 @@ def pin_check(p: ApplyPlan, runner: Runner, offline: bool) -> tuple[bool, str]:
         except (OSError, subprocess.SubprocessError):
             pass   # pin_of then reads what was last fetched, or says it cannot
     main, _, why = releasestatus.pin_of(p.root, runner=runner, offline=offline)
+    here = _head_pin(p.root, runner) if main in (None, p.pin) else p.pin   # else refused below
+    if here != p.pin and here is not None:
+        return False, (f"config.json pins {p.pin} here, an uncommitted change: HEAD pins {here or 'none'}; a pull "
+                       "stopped half way leaves one, the other files older than the pin: "
+                       + engineclone.aside(p.root, runner))
     if main is None:
         return True, f"pin      {p.pin} (the default branch's pin unknown: {why or 'not read'})"
     if main != p.pin:
-        return False, (f"this checkout pins {p.pin}, the default branch {main}: pull the brain's main checkout (or "
-                       "wait for the pin PR) and run it there; the installer reads the main checkout")
+        return False, (f"this checkout pins {p.pin}, the default branch {main}: bring the brain's main checkout to its "
+                       "default branch (or wait for the pin PR) and run it there; the installer reads the main "
+                       "checkout")
     return True, f"pin      {p.pin}, as on the default branch"
+
+
+def _head_pin(root: Path, runner: Runner) -> str | None:
+    """engine.pin of the config.json HEAD holds ('' when it names none); None when git cannot say (no repository, a
+    config.json it does not track)."""
+    from . import releasestatus
+    rc, text, _ = releasestatus._run(runner, ["git", "-C", str(root), "show", "HEAD:./config.json"])
+    if rc != 0:
+        return None
+    try:
+        engine = json.loads(text.lstrip("\ufeff")).get("engine")
+    except (ValueError, AttributeError):
+        return None
+    pin = engine.get("pin") if isinstance(engine, dict) else None
+    return pin if isinstance(pin, str) else ""
 
 
 def show_plan(p: ApplyPlan, runner: Runner, out) -> tuple[bool, str]:
@@ -248,6 +294,11 @@ def run(p: ApplyPlan, *, runner: Runner = subprocess.run, capture: Runner | None
     return rows
 
 
+def _unanswered(args, ask) -> bool:
+    """Whether nobody can answer the y: no --yes and no terminal."""
+    return not args.yes and ask is None and not sys.stdin.isatty()
+
+
 def _owner_says_no(args, p: ApplyPlan, refusal: str, ask, out) -> int | None:
     """The exit code when nothing runs (an agent's session, no terminal and no --yes, a no), else None."""
     if refusal:
@@ -255,7 +306,7 @@ def _owner_says_no(args, p: ApplyPlan, refusal: str, ask, out) -> int | None:
         return 1
     if args.yes:
         return None
-    if ask is None and not sys.stdin.isatty():
+    if _unanswered(args, ask):
         out("brain release apply: no terminal to answer y; --yes runs it (nothing installed)")
         return 1
     if (ask or input)(f"Install {p.pin} on this machine now? [y/N] ").strip().lower() in ("y", "yes", "o", "oui"):
@@ -275,12 +326,21 @@ def main(args, *, runner: Runner = subprocess.run, capture: Runner | None = None
         print("brain release apply: no planning brain: --planning names it (or --root, or a personal brain)",
               file=sys.stderr)
         return 2
+    refusal = detail.refused() if refused is None else refused
+    moved, half, pulled = False, False, ""
     try:
         p = plan(root, brain=brain)
+        moved, half, pulled = pull(p, capture, args.offline, refusal, _unanswered(args, ask))
+        p = plan(root, brain=brain) if moved else p   # the pulled checkout's pin and installer
     except ApplyError as exc:
-        print(f"brain release apply: {exc}", file=sys.stderr)
+        print(f"brain release apply: {exc}" + (f" (the planning checkout was pulled first: {pulled})" if moved else ""),
+              file=sys.stderr)
         return 2
     out(f"apply    engine.pin {p.pin} of {p.root} on this machine")
+    out(f"pull     {pulled}")
+    if half:
+        out("stopped  at plan: the planning checkout is not as it was, see the line above; nothing installed")
+        return 1
     ok, said = pin_check(p, capture, args.offline)
     if not ok:
         out(f"stopped  at plan: {said}; nothing installed")
@@ -291,7 +351,6 @@ def main(args, *, runner: Runner = subprocess.run, capture: Runner | None = None
     if not ok:
         out(f"stopped  at plan: {why}; nothing installed")
         return 1
-    refusal = detail.refused() if refused is None else refused
     stop = _owner_says_no(args, p, refusal, ask, out)
     if stop is not None:
         return stop
