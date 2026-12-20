@@ -800,31 +800,45 @@ def limit(words: list[str], cwd: Path | None) -> float:
 
 
 def _verified(words: list[str], cwd: Path | None) -> Path | None:
-    """The brain a command ends by verifying, None when it verifies none: only a brain's installer does (the one its
-    config.json declares, the personal brain's install.ps1, the engine's own), with -Apply and without -SkipCommand.
-    Found as the installer finds it: -Personal, else the brain it is the own installer of (its install.ps1 passes
-    itself as -Personal), $BRAIN_PERSONAL, the pointer, the folder it runs in; the first that holds a config.json, its
-    main checkout when that is a worktree."""
+    """The brain a command ends by verifying, None when it verifies none: only a brain's installer does (its own, the
+    personal brain's install.ps1, the engine's), with -Apply and without -SkipCommand. Found as the installer finds it:
+    -Personal, else the brain it is the own installer of (:func:`_owner`: such a script passes its brain as -Personal;
+    the engine's, declared directly, passes none), $BRAIN_PERSONAL, the pointer, the folder it runs in; the first that
+    holds a config.json, its main checkout when that is a worktree."""
     flags = {w.lower() for w in words[1:]}
     if words[0] == "brain" or "-apply" not in flags or "-skipcommand" in flags:
         return None
     script, here = script_of(words[0], cwd).resolve(), cwd or Path.cwd()
+    engine = script.parent.name == "installer" and (script.parents[1] / "src" / "brain" / "__init__.py").is_file()
+    own = None if engine else _owner(script) or (HERE if (HERE / "install.ps1").resolve() == script else None)
     declared = update.installer(here)
-    own = config.load(here).root if declared and declared.resolve() == script else \
-        HERE if (HERE / "install.ps1").resolve() == script else None
-    if own is None and not (script.parent.name == "installer"
-                            and (script.parents[1] / "src" / "brain" / "__init__.py").is_file()):
-        return None   # a project's own script
+    if own is None and not engine:
+        if not (declared and declared.resolve() == script):
+            return None   # a project's own script
+        own = config.load(here).root   # kept outside the brain that declares it
     named = _value(words, "-personal")
     env = os.environ.get("BRAIN_PERSONAL")
     roots = [here / Path(named).expanduser()] if named else \
-        [own, Path(env).expanduser() if env else None, paths.pointer_root(), here]
+        [own, here / Path(env).expanduser() if env else None, paths.pointer_root(), here]
     root = next((r for r in roots if r is not None and (r / "config.json").is_file()), None)
     if root is None:
         return None   # no personal brain, or a -Personal the installer refuses
     from . import actions
     common = actions.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     return Path(common).parent if common else root
+
+
+def _owner(script: Path) -> Path | None:
+    """The brain ``script`` is the own installer of: the folder above it whose config.json names it (engine.installer;
+    install.ps1 beside it when that names none), None for a project's. Read from these files alone: config.load reads
+    $BRAIN_CONFIG, $CLAUDE_BRAIN_DIR and $BRAIN_PERSONAL first, another brain's than the folder's."""
+    for folder in script.parents:
+        file = folder / config.FILE
+        engine = config._read(file).data.get("engine") if file.is_file() else None
+        name = (engine.get("installer") or "install.ps1") if isinstance(engine, dict) else None
+        if isinstance(name, str) and (folder / name).resolve() == script:
+            return folder
+    return None
 
 
 def _value(words: list[str], name: str) -> str:

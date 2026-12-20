@@ -5,84 +5,132 @@
 # Opt-in: brain render --target claude (brain sync) registers it in hooks.json only when config.json
 # guards.refuse_token_read is true (brain.render.OPTIONAL_HOOKS); off, no Read or Grep pays its cost. A locked floor's
 # managed hooks leave it out (brain.floorlock: its PreToolUse hooks are floorhook.HOOKS).
-# Fast path in bash builtins: whatever the full check refuses starts Python (tests/test_tokenguard.py compares the two),
-# an ordinary call starts none. A call starts it when its JSON names ipc, token, the brain's home (.brain, or
-# BRAIN_HOME's folder) or the file BRAIN_IPC_TOKEN_FILE names; when its path (a Grep without one: its cwd) is the
-# token's file or a folder the full check refuses, as the file system resolves it (token_at); when the path is a link;
-# or when it is spelled in a way only Python reads as the full check does (odd). It always exits 0: an error lets the
-# call through (the check is advisory: docs/guards.md, « The machine's token »).
+# Fast path in bash builtins: Python starts when the call's JSON names ipc, token, the brain's home (.brain, or
+# BRAIN_HOME's folder) or the file BRAIN_IPC_TOKEN_FILE names; when its path, or its working folder, is the token's
+# file, its folder, the home or a folder between them by any other spelling (an 8.3 name, a link, a junction, a dot
+# segment, a doubled separator: bash's -ef compares the files themselves) or a link that leads nowhere yet; when it is a
+# folder and the token's file, or the ipc folder, is itself a link; and when bash may not read the path as Python would.
+# Any other Read or Grep starts none. It always exits 0: an error lets the call through (the check is advisory:
+# docs/guards.md, « The machine's token »).
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python
 
-# The spellings Windows reads and bash's file tests do not, or not alike: ~name, a device path (\\?\C:\x), an admin
-# share (\\host\C$\x), a drive's relative path (C:x), a stream (x:name), a segment that ends in a
-# space, or in a dot but . and ..
-odd='^~[^\\/]|^[\\/]{2}[?.][\\/]|[\\/][A-Za-z]\$([\\/]|$)|^[A-Za-z]:([^\\/]|$)|^..[^:]*:'
-odd+='| ([\\/]|$)|([^\\/.]|\.\.)\.+([\\/]|$)'
+# user_path PATH: sets at to PATH as Python's expanduser reads it, with sep as its one separator (on Windows a junction
+# written with slashes is not followed by Git Bash's -ef, one written with backslashes is); 1 for another user's ~name.
+user_path() {
+  local user=$HOME
+  at=$1
+  if [ "$sep" != / ]; then at=${at//\//"$sep"}; user=${USERPROFILE:-$HOME}; fi
+  case "$at" in "~"|"~$sep"*) at=$user${at:1} ;; "~"*) return 1 ;; esac
+  return 0
+}
 
-# token_at PATH HOME FILE: whether PATH (no separator at its end) is the token's file (HOME/ipc/token, or FILE,
-# $BRAIN_IPC_TOKEN_FILE's), its folder, or a folder of HOME that may hold it (0). test -ef compares what the file system
-# finds: a junction, a symbolic link, an 8.3 name, a dot segment or a doubled separator hides nothing.
-token_at() {
-  local d was=$PWD
-  [ "$1/" -ef "$2" ] || [ "$1/" -ef "$2/ipc" ] || [ "$1" -ef "$2/ipc/token" ] && return 0
-  if [ -n "$3" ]; then
-    d=$3
-    [[ $d == *[\\/]* ]] || d=./$d
-    [ "$1" -ef "$d" ] || [ "$1/" -ef "${d%[\\/]*}/" ] && return 0
+# plain_path PATH: whether bash and Python read PATH alike. Not, on Windows: a device path, an admin share, a : after
+# the drive (a stream), a name whose trailing dots or spaces Windows drops. Not, elsewhere: a .. (after a link, bash
+# and Python go up from different folders), a Windows path (an OSTYPE the hook inherited).
+plain_path() {
+  local share='^\\.*\\[A-Za-z][$](\\|$)' odd='(^|\\)([^\\]*[^\\. ][. ]+|[. ]*[ ][. ]*|[.][.][.]+)(\\|$)'
+  if [ "$sep" = / ]; then
+    odd='(^|/)[.][.](/|$)|^[A-Za-z]:[\\/]'
+    [[ ! $1 =~ $odd ]]
   else
-    [ -L "$2/ipc" ] || [ -L "$2/ipc/token" ] || return 1
+    [[ $1 != '\\'[?.]'\'* && ${1:2} != *:* && ! $1 =~ $share && ! $1 =~ $odd ]]
   fi
-  # FILE, or what a linked HOME/ipc names, may be anywhere in HOME: any folder of HOME goes to Python, found from where
-  # PATH really is
-  [ -d "$1" ] || return 1
-  cd -P -- "$1" 2>/dev/null || return 0
-  d=$PWD
-  cd -- "$was" 2>/dev/null
-  until [ "$d/" -ef "$2" ]; do
-    [[ $d == */* ]] || return 1
-    d=${d%/*}
+}
+
+# trim_path: at without its trailing separators and . segments.
+trim_path() {
+  while [[ $at == *"$sep" || $at == *"$sep." ]]; do at=${at%.}; at=${at%"$sep"}; done
+  case "$at" in "") at=$sep ;; [A-Za-z]:) [ "$sep" = / ] || at=$at$sep ;; esac
+}
+
+# env_path VALUE: sets at to the path a variable gives the Python this hook starts; 1 when bash cannot say it. On
+# Windows Git Bash rewrites /c/x to C:/x for that Python, and /x to a folder of its own.
+env_path() {
+  local v=$1 drive='^/([A-Za-z])(/.*)?$'
+  if [ "$sep" != / ]; then
+    [[ $v =~ $drive ]] && v="${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}"
+    case "$v" in //*|'\\'*) ;; /*|'\'*) return 1 ;; esac
+  fi
+  user_path "$v" && plain_path "$at" && trim_path
+}
+
+# call_path JSON: sets at to the absolute path the call reads (a relative one from the call's cwd, the cwd when it
+# gives none), without a trailing separator or dot segment; 1 when Python may read it as bash does not.
+call_path() {
+  local path='"(file_path|path)"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  local p="" d="" mnt='^/[Mm][Nn][Tt]/([A-Za-z])(/.*)?$'
+  [[ $1 =~ $path ]] && p=${BASH_REMATCH[2]}
+  [[ $1 =~ $cwd ]] && d=${BASH_REMATCH[1]}
+  d=${d:-.}                                      # no cwd: this process's, as guard.py
+  [ $((${#p} + ${#d})) -gt 1024 ] && return 1    # no path is that long: its reading would spend the hook's time
+  [[ ${p//\\\\/} == *\\* ]] && return 1          # a JSON escape other than a backslash's (\u00e9, \")
+  p=${p//\\\\/\\}
+  if [ "$sep" != / ] && [[ $p =~ $mnt ]]; then p="${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}"; fi
+  user_path "$p" && plain_path "$at" || return 1
+  p=$at
+  if [ "$sep" != / ]; then
+    case "$p" in '\\'*|[A-Za-z]:'\'*) d="" ;; [A-Za-z]:*) return 1 ;; esac
+  elif [[ $p == /* ]]; then
+    d=""
+  fi
+  if [ -n "$d" ]; then
+    [[ ${d//\\\\/} == *\\* ]] && return 1
+    d=${d//\\\\/\\}
+    if [ "$sep" != / ]; then
+      d=${d//\//"$sep"}
+      [[ $p == '\'* ]] && { [[ $d == [A-Za-z]:* ]] || return 1; d=${d:0:2}; }   # \x: on the cwd's drive
+    fi
+    case "$p" in "") p=$d ;; "$sep"*) p=$d$p ;; *) p=$d$sep$p ;; esac
+    plain_path "$p" || return 1
+  fi
+  at=$p
+  trim_path
+}
+
+# is_token PATH: whether PATH is the token's file, its folder, the brain's home or a folder of the home that holds the
+# file, as the file system resolves them (0); a link to a file not there yet may be.
+is_token() {
+  local at home file key="" up hit="" whole='^(/|\\\\|[A-Za-z]:\\)'
+  env_path "${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}" || return 0
+  home=$at file=$at${sep}ipc${sep}token
+  key=${BRAIN_IPC_TOKEN_FILE:-}
+  key=${key#"${key%%[![:space:]]*}"}; key=${key%"${key##*[![:space:]]}"}
+  if [ -n "$key" ]; then env_path "$key" || return 0; key=$at; fi
+  if [ ! -d "$1" ]; then
+    # nothing there for bash: a link's target not there yet, or a file\x\.. (Windows folds it as text, to the file)
+    [ ! -e "$1" ] && { [ -L "$1" ] || [[ $1 == *"$sep.."* ]]; } && return 0
+    [ "$1" -ef "$file" ] || { [ -n "$key" ] && [ "$1" -ef "$key" ]; }
+    return
+  fi
+  [ "$1" -ef "$home" ] || [ "$1" -ef "$home${sep}ipc" ] && return 0
+  # the token a link: the folder it leads to may be any (bash reads no link's target without a fork)
+  [ -L "$home${sep}ipc" ] || [ -L "$file" ] || { [ -n "$key" ] && [ -L "$key" ]; } && return 0
+  [ -n "$key" ] || return 1
+  [[ $key =~ $whole ]] || return 0   # a relative key: the folders above it are not in its text
+  up=${key%"$sep"*}
+  [ "$1" -ef "$up$sep" ] && return 0
+  while [[ $up == *"$sep"* ]]; do   # above the file's folder: the token's only inside the home
+    up=${up%"$sep"*}
+    [ "$1" -ef "$up$sep" ] && hit=1
+    [ -n "$hit" ] && [ "$up$sep" -ef "$home" ] && return 0
   done
+  return 1
 }
 
 # reads_token JSON: whether the Read or Grep call may reach the token (0) or surely not (1).
 reads_token() {
-  local str='[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' grep='"tool_name"[[:space:]]*:[[:space:]]*"Grep"'
-  local home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
-  local tok=${BRAIN_IPC_TOKEN_FILE:-} user=${USERPROFILE:-$HOME} key=file_path re name p= d= given
-  tok=${tok#"${tok%%[![:space:]]*}"}; tok=${tok%"${tok##*[![:space:]]}"}; tok=${tok%[\\/]}
-  name=${home%[\\/]}; name=${name##*[\\/]}; given=${tok##*[\\/]}
+  local home=${BRAIN_HOME:-} tok=${BRAIN_IPC_TOKEN_FILE:-} at="" sep=/
+  # on Windows Git Bash reads a file's name in the locale's charset, and the hook's JSON is UTF-8
+  case "${OSTYPE:-}" in msys*|cygwin*|win32) sep='\'; local LC_ALL=C.UTF-8 ;; esac
+  home=${home%[\\/]}; home=${home##*[\\/]}; tok=${tok%[\\/]}; tok=${tok##*[\\/]}
   shopt -s nocasematch
   case "$1" in *ipc*|*token*|*.brain*) shopt -u nocasematch; return 0 ;; esac
-  if [[ -n $name && $1 =~ [\\/]"$name"([\\/\"]|$) ]] || [[ -n $given && $1 == *"$given"* ]]; then
+  if [[ -n $home && $1 =~ [\\/]"$home"([\\/\"]|$) ]] || [[ -n $tok && $1 == *"$tok"* ]]; then
     shopt -u nocasematch; return 0
   fi
   shopt -u nocasematch
-  [[ $1 =~ $grep ]] && key=path
-  re="\"$key\"$str"; [[ $1 =~ $re ]] && p=${BASH_REMATCH[1]}
-  re="\"cwd\"$str"; [[ $1 =~ $re ]] && d=${BASH_REMATCH[1]}
-  [[ -n $p || $key == path ]] || return 1  # a Read without a path
-  [ -n "$d" ] || return 0                  # no cwd in the call: Python takes its own
-  [[ ${p//\\\\/}${d//\\\\/} == *\\* ]] && return 0  # a JSON escape other than \\ (\u00e9): Python reads it
-  p=${p//\\\\/\\}; d=${d//\\\\/\\}; given=$p
-  [[ $OSTYPE == @(msys|cygwin)* && $d != [A-Za-z]:* && $d != [\\/][\\/]* ]] && return 0  # Windows, no drive
-  case $p in
-    '') p=$d ;;
-    '~'|'~'[\\/]*) p=$user${p:1} ;;
-    '~'*|[\\/][\\/]*|[A-Za-z]:*) ;;
-    [\\/]*)  # on Windows (the cwd has a drive): that drive's, or WSL's /mnt/c
-      if [[ $d == [A-Za-z]:* ]]; then
-        if [[ $p =~ ^/mnt/([A-Za-z])(/.*)?$ ]]; then p=${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}; else p=${d:0:2}$p; fi
-      fi ;;
-    *) p=$d/$p ;;
-  esac
-  [[ $p =~ $odd ]] && return 0
-  while [[ $p == *[\\/] || $p == *[\\/]. ]]; do p=${p%.}; p=${p%[\\/]}; done  # x/ and x/. are x, a file too
-  # x/..: bash asks that x be a folder and, outside Windows, follows x when it is a link; Python drops both
-  [[ $p == *[\\/].. || ($p == *..* && $p != [A-Za-z]:*) ]] && return 0
-  [ -n "$given" ] && [ -L "$p" ] && return 0
-  [[ $home == '~'[\\/]* ]] && home=$user${home:1}
-  [[ $tok == '~'[\\/]* ]] && tok=$user${tok:1}
-  token_at "$p" "$home" "$tok"
+  call_path "$1" || return 0
+  is_token "$at"
 }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0

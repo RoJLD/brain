@@ -57,10 +57,10 @@ PASSTHROUGH = {
                              "(brain.tempsweep.pytest_env); the conftest sets it the same way for the run",
     "BRAIN_TEST_ROOT": "the brain suite's own temp knob (conftest): brain test then leaves the temp root to it",
     "EPOCHREALTIME": "bash's own clock (the hooks' timings)",
-    "OSTYPE": "bash's own name of the platform (tokenguard.sh: whether a path has a drive)",
     "BASH_SOURCE": "bash's own",
     "BASH_REMATCH": "bash's own",
     "BASH_CMDS": "bash's own",
+    "OSTYPE": "bash's own: the platform it was built for (tokenguard.sh reads a path as Python does there)",
 }
 
 
