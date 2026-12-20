@@ -197,6 +197,8 @@ ENGINE_STORES = {
                    "the renderings as of a point, never in a repo (brain reference --asof: reference/<project>/<point>)"),
     "public-check": Known("$BRAIN_HOME/public-check", "sealed", "derived",
                           "the public check's stamps, per repo and commit"),
+    "launch": Known("$BRAIN_HOME/launch", "sealed", "derived",
+                    "the last brain launch --apply's report (report.json), whose gestures left brain queue lists"),
     "reviews": Known("$BRAIN_HOME/reviews", "sealed", "truth-local", "the reviews' findings and stamps"),
     "ship": Known("$BRAIN_HOME/ship", "sealed", "truth-local",
                   "the local merge queue: the PRs queued per repo, their state and reason (brain ship, queue.json)"),
@@ -448,6 +450,19 @@ def store_of(declared: list[Store], path: str) -> Store | None:
         if any(r.match(path) for r in s.regexes):
             return s
     return None
+
+
+def machine_bases(declared: list[Store]) -> list[tuple[Path, Store]]:
+    """Each declared machine path, expanded and resolved, with its store, in their order; one whose home cannot be
+    found matches nothing. A reader of many files asks once and compares paths (brain.jsonld, brain.yamlcache)."""
+    out = []
+    for s in declared:
+        for m in s.machine:
+            try:
+                out.append((expand(m).resolve(), s))
+            except (OSError, RuntimeError):
+                continue
+    return out
 
 
 def default_stores(declared: list[Store]) -> list[Store]:

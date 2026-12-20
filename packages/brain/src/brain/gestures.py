@@ -84,6 +84,8 @@ GESTURES: tuple[Gesture, ...] = (
             "Remote Control", loose=True),
     Gesture(("schedule", "install"), "scheduled", "it creates, changes or removes scheduled tasks",
             flags=("--apply",), cli="gate"),
+    Gesture(("launch",), "scheduled", "it settles this machine: the schedules and the projects' own install commands "
+            "its recipe names", flags=("--apply",)),
     Gesture(("night", "run"), "arming", "it starts unattended sessions that spend the plan's quota and may merge "
             "their PRs (the night queue)", flags=("--apply",)),
     Gesture(("ipc", "otel-headers"), "keys", "it prints the machine's token (Claude Code's otelHeadersHelper runs "
@@ -212,7 +214,7 @@ CATALOGUE: tuple[Automation, ...] = (
                 "the owner's key: their passphrase where the key asks"),
                commands=("brain release tag",), note="its plan, then one y"),
     Automation("release-apply", "install a release (the installer's -Apply)", "terminal", "ask", "ask",
-               ("the pin PR merged and pulled", "the installer's plan shown first"),
+               ("the pin PR merged (the command fast-forwards the checkout)", "the installer's plan shown first"),
                commands=("brain release apply",),
                note="auto would be an unattended patch install (wi-brain-engine-auto-update), not declared yet"),
     Automation("installer-apply", "apply the installer by hand", "terminal", "ask", "manual",
@@ -241,6 +243,9 @@ CATALOGUE: tuple[Automation, ...] = (
                floor="security-settings"),
     Automation("schedule-install", "create, change or remove scheduled tasks", "terminal", "manual", "manual",
                floor="scheduled", commands=("brain schedule install --apply",)),
+    Automation("launch-apply", "settle a machine from its recipe", "terminal", "manual", "manual",
+               floor="scheduled", commands=("brain launch --apply",),
+               note="it installs the machine's schedules and runs the projects' own install commands"),
     Automation("otel-headers", "print the machine's token for Claude Code's telemetry", "harness", "manual",
                "manual", floor="keys", commands=("brain ipc otel-headers",),
                note="Claude Code's otelHeadersHelper runs it, never a session"),

@@ -315,13 +315,15 @@ def _reads_token(payloads, **env):
     sh = _bash()
     if not sh:
         pytest.skip("no bash")
-    lines = "\n".join(json.dumps(p) for p in payloads) + "\n"
+    lines = "\n".join(json.dumps(p, ensure_ascii=False) for p in payloads) + "\n"   # as Claude Code writes them
     script = (f'source "{(PLUGIN / "hooks" / "tokenguard.sh").as_posix()}"; '
               'while IFS= read -r l; do reads_token "$l" && echo 1 || echo 0; done')
     out = subprocess.run([sh, "-c", script], input=lines.encode(), capture_output=True, timeout=60,
-                         env=dict(os.environ, BRAIN_HOME=home(), **env))
+                         env={**os.environ, "BRAIN_HOME": home(), **env})
     assert out.returncode == 0, out.stderr
-    return [x == b"1" for x in out.stdout.split()]
+    started = [x == b"1" for x in out.stdout.split()]
+    assert len(started) == len(payloads), out.stderr
+    return started
 
 
 def test_prefilter_of_read_and_grep(machine, tmp_path):
@@ -343,6 +345,110 @@ def test_prefilter_of_read_and_grep(machine, tmp_path):
     assert _reads_token(calls) == want
     other = tmp_path / "secrets" / "brain-key"
     assert _reads_token([payload("Read", machine, file_path=str(other))], BRAIN_IPC_TOKEN_FILE=str(other)) == [True]
+
+
+def _link(link, target) -> str:
+    """A folder's link: a junction on Windows (it needs no right), a symbolic link elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+    return str(link)
+
+
+def _short(path) -> str:
+    """The path by its 8.3 name on Windows; as it is elsewhere, or on a volume that makes none."""
+    if os.name != "nt":
+        return str(path)
+    import ctypes
+    buf = ctypes.create_unicode_buffer(1024)
+    return buf.value if ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, 1024) else str(path)
+
+
+def _spellings(path: str) -> dict:
+    """The ways a call may spell ``path``, most of them the same file or folder to the file system."""
+    out = {"as it is": path, "a separator": path + os.sep, "two separators": path + os.sep * 2,
+           "a dot segment": path + os.sep + ".", "a dot segment, a separator": os.path.join(path, ".", ""),
+           "a folder and back": os.path.join(path, "x", ".."),
+           "back through it": os.path.join(path, "..", os.path.basename(path))}
+    if os.name == "nt":
+        drive, rest = os.path.splitdrive(path)
+        slashes = "/".join(rest.split("\\"))
+        out.update({"slashes": drive + slashes, "upper case": path.upper(), "a trailing dot": path + ".",
+                    "a trailing space": path + " ", "three dots": path + "\\...", "a stream": path + "::$DATA",
+                    "no drive": rest, "no drive, slashes": slashes, "a device path": "\\\\?\\" + path,
+                    "an admin share": f"\\\\localhost\\{drive[0]}$" + rest,
+                    "a WSL path": f"/mnt/{drive[0].lower()}{slashes}"})
+    return out
+
+
+@pytest.mark.parametrize("within", [False, True], ids=["beside the home", "in the home"])
+def test_prefilter_starts_python_for_whatever_the_check_refuses(machine, tmp_path, monkeypatch, within):
+    """The differential test (wi-brain-tokenguard-prefilter-gaps): the brain's home, the token's folder and the folder
+    of the file BRAIN_IPC_TOKEN_FILE names, each way to spell them, as a call's path and as its cwd, judged by the full
+    check and by the bash prefilter: whatever the first refuses, the second starts Python for. A folder above that
+    file's is refused in the home alone (``within``)."""
+    brain, folder = home(), os.path.dirname(tok())
+    above = (ipcauth.token_file().parent.parent if within else tmp_path) / "keys of mine"
+    keys = above / "service"
+    keys.mkdir(parents=True)
+    key = keys / "service-credential.txt"   # BRAIN_IPC_TOKEN_FILE's, below: its name has an 8.3 one
+    key.write_text(TOKEN, encoding="utf-8")
+    places = {"a link to the token's folder": _link(tmp_path / "t", folder)}
+    for n, (place, where) in enumerate({"the home": brain, "the key's folder": str(keys),
+                                        "the folder above": str(above)}.items()):
+        places |= {place: where, f"the 8.3 name of {place}": _short(where),
+                   f"a link to {place}": _link(tmp_path / f"l{n}", where)}
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(tmp_path))
+    monkeypatch.setenv(ipcauth.ENV, str(key))
+    calls = {}
+    for place, where in places.items():
+        for how, path in _spellings(where).items():
+            calls[f"Grep {place}: {how}"] = payload("Grep", machine, pattern=".", path=path)
+            calls[f"Grep, cwd {place}: {how}"] = payload("Grep", path, pattern=".")
+        parent, name = os.path.split(where)
+        calls[f"Grep {place}: from its parent"] = payload("Grep", parent, pattern=".", path=name)
+        below = where.split(os.sep)[len(tmp_path.parts):]   # its parts under tmp_path, the test's ~
+        calls[f"Grep {place}: from ~"] = payload("Grep", machine, pattern=".", path="/".join(["~", *below]))
+        calls[f"Grep, cwd {place}: an empty path"] = payload("Grep", where, pattern=".", path="")
+        for how, path in _spellings(os.path.join(where, os.path.basename(_short(key)))).items():
+            calls[f"Read the key in {place}: {how}"] = payload("Read", machine, file_path=path)
+    refused = {name for name, p in calls.items() if _token_refusal(decide(p))}
+    started = dict(zip(calls, _reads_token(list(calls.values()), BRAIN_HOME=brain)))
+    missed = [name for name in calls if name in refused and not started[name]]
+    assert not missed, "\n".join(missed)
+    # the matrix proves something: the full check refuses each place, by its path and as the cwd
+    for place in places:
+        if place.endswith("the folder above") and not within:
+            assert f"Grep {place}: as it is" not in refused, place
+            continue
+        assert {f"Grep {place}: {how}" for how in ("as it is", "two separators", "a dot segment", "from its parent",
+                                                   "from ~")} <= refused, place
+        assert {f"Grep, cwd {place}: as it is", f"Grep, cwd {place}: an empty path"} <= refused, place
+    assert "Read the key in a link to the key's folder: as it is" in refused
+
+
+def test_prefilter_starts_no_python_for_an_ordinary_call(machine, tmp_path):
+    """A project's files, however a call spells them, the folder above the home (the check's stated limit) and a
+    project that holds the key's folder: none pays Python's start."""
+    (machine / "README.md").write_text("x", encoding="utf-8")
+    named = machine / "a long name d\u00e9j\u00e0 vu"
+    named.mkdir()
+    key = machine / "private" / "service-credential.txt"
+    key.parent.mkdir()
+    key.write_text(TOKEN, encoding="utf-8")
+    linked = _link(tmp_path / "w", machine)
+    where = [str(machine), str(machine) + os.sep, os.path.join(machine, "."), str(named), _short(named),
+             str(machine / "absent"), str(tmp_path), ".", "./", "README.md", os.path.join(linked, "README.md")]
+    where += [machine.as_posix(), os.path.join(machine, "..", "work"), "../work", "/absent"] if os.name == "nt" else []
+    calls = [payload("Grep", machine, pattern="x", path=w) for w in where]
+    calls += [payload("Read", machine, file_path=w) for w in (str(machine / "README.md"), "README.md", "absent.md")]
+    calls += [payload("Grep", w, pattern="x") for w in (machine, tmp_path, linked)]
+    calls += [payload("Grep", machine, pattern='"path": "~x"', glob="*.md")]
+    assert not any(decide(p) for p in calls)
+    started = _reads_token(calls, BRAIN_IPC_TOKEN_FILE=str(key))
+    assert [(p["cwd"], p["tool_input"]) for p, s in zip(calls, started) if s] == []
 
 
 def test_the_read_hook_is_opt_in(machine, tmp_path):

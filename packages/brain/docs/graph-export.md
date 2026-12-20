@@ -40,6 +40,11 @@ store's class is the strictest of:
   outside the brain's repo, is `private`;
 - the project's floor along the scope tree (`projects.yaml` `classes: {floor}`, `scopes.yaml`).
 
+A store of the **personal sphere** (the rule of `brain serve`, [serve.md](serve.md)) is refused as well, exit 2,
+whatever its class. A node of it that another store's edges name is left out with those edges and the props that
+hold its id, the count said on stderr. `--personal` writes both, in the owner's own terminal: it is refused in an
+agent's session.
+
 The stores whose nodes its edges name (another project's, brain.crossstore) are held to the same ceiling, since their
 ids leave as references; a `--store` outside the root that no registered project lists is refused (its floor is
 unknown: name its project with `--project`). A floor that cannot be read refuses the export (fail closed). The refusal names the class, the file or the scope that

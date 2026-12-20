@@ -53,7 +53,7 @@ their default.
 | atlas pin (machine-local, sealed) | `$BRAIN_HOME/atlas/<project>.json`: the graph and lens registries of an access: read project, pinned at a commit; written whole and atomically by `brain graphs pin` (a refusal writes nothing), read by `brain graphs --atlas --all` ([graphs.md](graphs.md), « A read project's registries »; brain.atlaspin); keys `v`, `project`, `pinned` (`ref`, `at`), `graphs` and `lenses` (each `file` and `doc`, the registry as parsed, or `null`) | `v` 1 | a top-level key: ignored by the reader, dropped at the next pin (a pin rewrites the whole file); a key of a registry's entry: kept in `doc`, the atlas reads only the keys it maps | refused: the project's atlas shows one entry, state `unreadable`, its reason the `v` it read (pin again with this engine, or update it) |
 | automation.json | `<BRAIN_HOME>/automation.json`, the machine's levels, which may only lower config.json's (written by hand, never by the engine) | `v` (`brain.automation.SECTION_V`; absent reads 1) | a note of `brain automation explain`, the file kept as written | every gesture reads `manual` (fail closed), as for a file that cannot be read |
 | claim (`claim/v1`) | `claim.json`, the one file of the root commit a ref `refs/claims/<project>/<item>` points at, on the planning repo's remote ([the README](../README.md), « Claims »; wi-brain-claims, OW-1); fixture `tests/fixtures/claims/claim-v1.json` | `v` 1 | kept and reported (`brain claims` names it; a renew keeps it) | read as it is (a release, a break or a release on merge deletes it from its sha, the last one never a newer `v`'s; a renew rewrites the known fields and keeps the others) |
-| config.json | the brain's root | `v` (`config.schema.json`) | a note on stderr; the file is kept as written. Its `automation` section (since 0.7.0, [automation.md](automation.md#the-levels-configjsons-automation-section)) has a `v` of its own: a gesture id or a key of it this engine does not know is a note and ignored, a level it does not know reads `manual`; an older engine notes the whole section and keeps every default | refused (an `automation.v` above 1: every gesture reads `manual`, and `brain config --check` refuses it) |
+| config.json | the brain's root | `v` (`config.schema.json`) | a note on stderr; the file is kept as written. Its `automation` section (since 0.7.0, [automation.md](automation.md#the-levels-configjsons-automation-section)) has a `v` of its own: a gesture id or a key of it this engine does not know is a note and ignored, a level it does not know reads `manual`; an older engine notes the whole section and keeps every default. A key of `hosts.<machine>` this engine does not know (the recipe's, « The machine's files ») is a note, and refused in strict mode | refused (an `automation.v` above 1: every gesture reads `manual`, and `brain config --check` refuses it) |
 | cost audit record | `<BRAIN_HOME>/usage/<project>/audits.jsonl`, one line per `brain cost audit --write` (`brain.auditrecord`) | `v` per line | kept: a reader takes the keys it knows (`at`, `since`, `until`, `sessions`, `cost`, `estimates`, `context`) | the series (`brain.auditrecord.series`: one line per window, its `since` and its end, `until` or the day of `at`, the last line winning) skips the line; `brain digest` names it by its `path` alone |
 | DDR signature | `records/ddr/<id>.sig`, beside its record | none: an SSH signature (namespace `brain-decision`) over the answer's payload | - | - (an older engine ignores the file and reads the record as before) |
 | DDR | `records/ddr/<id>.yaml` | `v` (`ddr.schema.json`) | a warning; `brain` rewrites keep it | refused; never overwritten |
@@ -472,6 +472,19 @@ entry whose account is not an alias is skipped, never used. `<BRAIN_HOME>/facts.
 `{fact: {value, source}}` with `value` true, false, a text or null (unknown) and `source` agent, probed,
 `nodes-file@<ref>:<sha256[:12]>`, declared or unknown; rewritten by each `brain doctor`. The status document's `brain`
 block gains `hardware` (`ecc`, `battery`, each true, false or null, and their sources), an optional key.
+
+`config.json` `hosts.<machine>` is the machine's entry: its identity (`anchor`, `local_id`, `aliases`), its declared
+facts, where its tools live (`tools`) and its recipe, what `brain launch` settles it to (wi-brain-launch-recipe, in the
+version after 0.12.0): `repos_root` (since 0.11.0), `profile` (`{base, components}`), `projects`, `harnesses`,
+`schedules`, `github` (`login` or `token`, the kind alone), `item` and `install` (`[{name, project, argv, apply, expect,
+about}]`). Each key is optional and the entry is closed: an engine older than a key notes it and works as before (the
+whole registry planned, the schedules installed, `tier` read), and refuses it in strict mode, so a brain writes one
+once every machine and its CI run an engine that knows it. `brain.launch.check` judges what the schema cannot: the
+projects named, the regular expressions, an install command's project held by the machine.
+
+`<BRAIN_HOME>/launch/report.json` (derived, `brain.launch`) is the last `brain launch --apply`'s report, a
+`lifecycle.report/v1` document; `brain queue` reads the owner's gestures it left. One that does not read, of a higher
+`v` or of another machine is no entry: the next apply writes it again.
 
 The compiled content (`brain.compiled`, wi-brain-compiled-content; derived, rewritten whole by each `brain rules
 compile`, never edited): `<BRAIN_HOME>/content/current/` holds `config.json`, its `rules` and its

@@ -11,10 +11,14 @@ path's refresh) and ``brain release apply`` (after an install, brain.releaseappl
   none found: nothing is said, nothing done;
 - **only when** it is on its remote's default branch (``origin/HEAD``, else ``main``), no tracked file has a change
   and no merge, rebase, cherry-pick or revert is in progress: then ``git fetch origin <branch>`` and ``git merge
-  --ff-only`` of what was fetched, which moves nothing when the branch has commits of its own; refused before the
-  merge when it would write over a file git ignores here (a local file the remote starts tracking);
+  --ff-only --no-overwrite-ignore`` of what was fetched, which moves nothing when the branch has commits of its own,
+  nor when it would write over a file that is here alone, one git ignores included (the remote starts tracking it);
 - **never** a switch, a commit, a reset, a stash or a checkout of a file: any other state is said in one line, and
-  the clone is left as it was.
+  the clone is left as it was;
+- **what is said follows HEAD and the tree**, read again when git fails or runs out of time: git writes the files
+  first and moves HEAD last, so a file another program holds open stops it half way. The line then counts the paths
+  that differ from HEAD (git's, or saved by the owner since: nothing tells them apart) and gives the command that puts
+  them all aside, losing none, for the owner to run (``Result.half``, :func:`aside`).
 
 Every git call is bounded (:data:`TIMEOUT_S`; its whole process tree stopped at the deadline, git's helpers included)
 and runs with no terminal prompt. Standard library and the engine's own modules only; it never raises: a failure is a
@@ -24,6 +28,7 @@ line.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +38,8 @@ TIMEOUT_S = 60
 PULLED, SAME, SKIPPED, FAILED = "pulled", "same", "skipped", "failed"
 IN_PROGRESS = {"MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert",
                "rebase-merge": "rebase", "rebase-apply": "rebase"}   # the files git keeps while one is in progress
+DIFF = ["diff", "--name-only", "--no-renames", "--no-relative", "-z"]   # whole, whatever diff.* the owner set
+REFUSED = re.compile(r"would be overwritten by merge|would lose untracked files")   # git's own words, in English
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -41,6 +48,7 @@ class Result:
     clone: Path | None
     state: str = SKIPPED      # pulled, same, skipped or failed
     line: str = ""
+    half: bool = False        # git failed and the clone is not as it was, or could not be read again: look at it first
 
     def said(self) -> str:
         if self.clone is None:
@@ -70,8 +78,8 @@ def bounded(argv: list[str], *, timeout: float = TIMEOUT_S, **kw) -> subprocess.
 
 def _git(repo: Path, args: list[str], runner: Runner) -> tuple[int, str]:
     """(exit code, stdout) when git succeeds, (exit code, stdout and stderr) when it fails; 124 on the deadline, 127
-    when it could not run."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    when it could not run. In English (LC_ALL), stripped but for a ``-z`` list, whose names may hold spaces."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "LC_ALL": "C"}
     try:
         r = runner(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                    errors="replace", timeout=TIMEOUT_S, stdin=subprocess.DEVNULL, env=env)
@@ -80,7 +88,7 @@ def _git(repo: Path, args: list[str], runner: Runner) -> tuple[int, str]:
     except (OSError, subprocess.SubprocessError) as exc:
         return 127, f"git could not run ({exc.__class__.__name__})"
     if r.returncode == 0:
-        return 0, (r.stdout or "").strip()
+        return 0, (r.stdout or "") if "-z" in args else (r.stdout or "").strip()
     return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
 
 
@@ -185,28 +193,101 @@ def pull(clone: Path, runner: Runner = bounded) -> Result:
     if theirs == before:
         res.state, res.line = SAME, f"{main} up to date at {before[:12]}"
         return res
-    over = _ignored_overwritten(clone, before, theirs, runner)
-    if over:
-        res.line = (f"the fast-forward would write over {len(over)} file(s) git ignores here ({', '.join(over[:3])}): "
-                    "left as it is; move them aside yourself")
+    code, _ = _git(clone, ["merge-base", "--is-ancestor", theirs, before], runner)
+    if code == 0:
+        res.state, res.line = SAME, f"{main} up to date at {before[:12]}, with commits of its own (not pushed)"
         return res
-    code, out = _git(clone, ["merge", "--ff-only", "--quiet", theirs], runner)
-    if code != 0:
-        res.state, res.line = FAILED, f"git merge --ff-only did not move it ({_last(out)}): left as it is"
+    brought = _brought(clone, before, theirs, runner)
+    code, out = _git(clone, ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", theirs], runner)
+    _, now = _git(clone, ["rev-parse", "--verify", "HEAD"], runner)
+    if now == theirs:   # a hook that failed or outlasted the deadline included
+        after = f" (then git failed: {_last(out)})" if code != 0 else ""
+        res.state, res.line = PULLED, f"{main} fast-forwarded {before[:12]} -> {theirs[:12]}{after}"
         return res
-    res.state, res.line = PULLED, f"{main} fast-forwarded {before[:12]} -> {theirs[:12]}"
+    res.state = FAILED
+    # the paths git lists when it refuses to write over them (tab-indented, under its own words)
+    over = [ln.strip() for ln in out.splitlines() if ln.startswith("\t")] if REFUSED.search(out) else []
+    differ = _differ(clone, brought, runner) if now == before else None
+    if differ == [] and over:
+        res.state = SKIPPED
+        res.line = (f"the fast-forward would write over {len(over)} local path(s) here ({_named(over)}): left as it "
+                    "is; move them aside yourself")
+    elif differ == []:
+        res.line = f"git merge --ff-only did not move it ({_last(out)}): left as it is"
+    elif differ is None:
+        res.half = True
+        res.line = (f"git merge --ff-only did not move it to {theirs[:12]} ({_last(out)}), and it could not be read "
+                    f"again, or HEAD is neither there nor at {before[:12]}: look at it (git status) before anything "
+                    "else")
+    else:
+        res.half = True
+        res.line = (f"git did not finish ({_last(out)}): HEAD is still {before[:12]}, and {len(differ)} path(s) differ "
+                    f"from it ({_named(differ)}), written by git or by you since: {aside(clone, runner, differ)}")
     return res
 
 
-def _ignored_overwritten(clone: Path, before: str, theirs: str, runner: Runner) -> list[str]:
-    """The files the fast-forward would bring that are here as files git ignores (git writes over them silently)."""
-    code, changed = _git(clone, ["diff", "--name-only", "--no-renames", before, theirs], runner)
-    if code != 0 or not changed:
-        return []
-    code, ignored = _git(clone, ["ls-files", "--others", "--ignored", "--exclude-standard"], runner)
-    if code != 0 or not ignored:
-        return []
-    return sorted(set(changed.splitlines()) & set(ignored.splitlines()))
+def _named(names: list[str]) -> str:
+    """The first three, and how many more."""
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def aside(clone: Path, runner: Runner = bounded, differ: list[str] | None = None) -> str:
+    """The owner's way out of a checkout left half way, for them to run: a stash, which keeps git's files and their
+    edits alike (never a reset, which drops what they saved since), quoted for PowerShell and bash alike. No command
+    where it would not hold (:func:`_no_stash`). ``differ``: the paths git may have written, else those the default
+    branch adds, as last fetched."""
+    code, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
+    if differ is None and code == 0:
+        code, added = _git(clone, [*DIFF, "--diff-filter=A", "HEAD", f"origin/{default_branch(clone, runner)}"], runner)
+        differ = added.split("\0")
+    why = _no_stash(Path(top), runner, differ or []) if code == 0 else "git cannot read it"
+    if why:
+        return f"look at it with git status before anything else ({why})"
+    quote = '"' if "'" in top else "'"
+    return (f"once what stopped it is gone (a program that holds a file), git -C {quote}{top}{quote} stash push "
+            "--include-untracked keeps them all aside (git stash show -p --include-untracked shows them); then run "
+            "this again")
+
+
+def _no_stash(top: Path, runner: Runner, differ: list[str]) -> str:
+    """Why a stash would not put the checkout right, or would lose something; '' when it holds."""
+    code, lock = _git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"], runner)
+    if code != 0 or Path(lock).exists():
+        return f"{lock} is there: a git runs, or was stopped" if code == 0 else "git cannot read it"
+    code, tags = _git(top, ["ls-files", "-v"], runner)
+    at, ignored = _git(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], runner)
+    if code != 0 or at != 0:
+        return "git cannot read it"
+    blind = [ln[2:] for ln in tags.splitlines() if ln[:1].islower()]
+    if blind:
+        return f"a stash would drop your edits to {_named(blind)}, marked assume-unchanged"
+    left = sorted(set(differ) & set(ignored.split("\0")) - {""})
+    return f"a stash would leave {_named(left)}, which a rule ignores" if left else ""
+
+
+def _brought(clone: Path, before: str, theirs: str, runner: Runner) -> tuple[Path, list[str]] | None:
+    """(the repository's top, the files ``theirs`` adds where no file is here), read before the merge: one that is
+    here after it was written since. None when git cannot say."""
+    code, top = _git(clone, ["rev-parse", "--show-toplevel"], runner)
+    if code != 0:
+        return None
+    code, added = _git(clone, [*DIFF, "--diff-filter=A", before, theirs], runner)
+    return (Path(top), [p for p in added.split("\0") if p and not _is_file(Path(top) / p)]) if code == 0 else None
+
+
+def _differ(clone: Path, brought: tuple[Path, list[str]] | None, runner: Runner) -> list[str] | None:
+    """The paths that differ from HEAD after a merge that did not move it: the tracked ones, and those of
+    :func:`_brought` that are here now. None when git cannot say."""
+    code, changed = _git(clone, [*DIFF, "HEAD"], runner)
+    if code != 0 or brought is None:
+        return None
+    top, names = brought
+    return sorted({p for p in changed.split("\0") if p} | {p for p in names if _is_file(top / p)})
+
+
+def _is_file(path: Path) -> bool:
+    """Whether something other than a folder is there, a link to one or a broken one included."""
+    return os.path.lexists(path) and (os.path.islink(path) or not os.path.isdir(path))
 
 
 GESTURE = "engine-clone-pull"   # its gesture in the automation catalogue (brain.gestures.CATALOGUE)

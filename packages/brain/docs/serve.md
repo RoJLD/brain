@@ -41,7 +41,7 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
 | `/v1/health` | `{engine, api, graph_loaded}`: the engine's version and whether a graph is loaded; served **without the token** | none |
 | `/v1/projects` | `{default, projects: [{id, title, personal}]}`: the registry. A project of the personal sphere carries `{id, personal: true}` only | none |
 | `/v1/items` | `brain items --json`'s rows, each with the item's `props` in full | `status`, `priority`, `prop` (`K` or `K=TEXT`), `type`, `milestone` (repeatable); `text`, `wave`, `repo`, `all` (`1`: every status), `limit` |
-| `/v1/items/<id>` | `brain item show --json`, `history` null (git is not read) | `project` |
+| `/v1/items/<id>` | `brain item show --json`, `history` null (git is not read); the id is one step of the path: its slashes percent-encoded (`doc%3Aapp%3Adocs%2Fguide.md`), a `%` as `%25` | `project` |
 | `/v1/queue` | `brain queue --json` v1 without the transcripts' denied calls (`--no-transcripts`) | `project`; `all=1`: every project's documents, as `--all` |
 | `/v1/decisions/pending` | `brain decision pending --json` | `project`; `all=1`: every project's |
 
@@ -75,6 +75,10 @@ An error carries the HTTP status and a code:
 | 405 | `method_not_allowed` | any method but GET and HEAD (`Allow: GET, HEAD`) |
 | 413 | `payload_too_large` | a request body over 1 MB |
 | 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a read that broke (the log says why) |
+
+An edge whose end is in no store (a merge that lost a node) does not stop a read: it is left out of the answer, and the
+server's log says how many, with the first ones, at each load of the graph. `brain item show` and `brain items` do the
+same, on stderr. `brain check` still refuses the store.
 
 A reader treats an unknown code by its status.
 
@@ -110,10 +114,10 @@ and a stale page after a token rotation.
   is refused (400), and a connection silent for 30 s is closed.
 - **Secret scan.** Every answer passes `brain.secretscan`: a line with a key's shape is dropped and counted in
   `redacted`. No secret is an endpoint: the vault, the keystore and config.json's secrets are not served.
-- **The personal sphere.** A project under the scope tree's sphere `personal` (the engine's default sphere id), or with
-  a class floor of confidential or stricter, is refused (403 `personal_sphere`). Its structure view (counts of items by
-  status, milestones reached, decisions waiting; no title, text or id) is a later slice
-  (`wi-brain-api-personal-structure`). Until then `/v1/projects` shows its id and `personal: true` only, and `all=1`
+- **The personal sphere.** A project under the scope tree's sphere `personal` (the engine's default sphere id), with a
+  class floor of confidential or stricter, or whose place in the scope tree is unknown, is refused (403
+  `personal_sphere`). Its structure view (counts of items by status, milestones reached, decisions waiting; no title,
+  text or id) is a later slice (`wi-brain-api-personal-structure`). Until then `/v1/projects` shows its id and `personal: true` only, and `all=1`
   leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
   answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one.
   `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.

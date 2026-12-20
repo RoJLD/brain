@@ -26,6 +26,7 @@ SHELL_VAR = re.compile(r"\$\{?([A-Z][A-Z0-9_]*)")
 PASSTHROUGH = {
     "PATH": "where git, bash and python are found: the tests need them",
     "PATHEXT": "Windows' executable suffixes, for shutil.which",
+    "T": "never read: the line preflight.sh prints for the owner to type the GitHub token into names it",
     "PWD": "bash's own working folder (common.sh's compiled_pick, when the event names no cwd): bash sets it for "
            "every hook a test starts, from the subprocess's cwd",
     "NODEFAULTCURRENTDIRECTORYINEXEPATH": "set, never read for a decision: the guard sets it so that no program comes "
@@ -59,6 +60,7 @@ PASSTHROUGH = {
     "BASH_SOURCE": "bash's own",
     "BASH_REMATCH": "bash's own",
     "BASH_CMDS": "bash's own",
+    "OSTYPE": "bash's own: the platform it was built for (tokenguard.sh reads a path as Python does there)",
 }
 
 

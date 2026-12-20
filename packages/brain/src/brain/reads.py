@@ -47,15 +47,21 @@ def memoized(cache: dict):
 
 def load(root: Path, store: Path):
     """The store's graph, with the other stores' nodes its edges name (from :func:`memoized`'s cache when one is
-    given and holds it)."""
-    from research_graph.loader import ValidationError, load_store
+    given and holds it). An edge whose end is in no store is left out, counted and named on stderr, once per load
+    (research_graph's load_lenient); brain check still refuses the store."""
+    import sys
+
+    from research_graph.loader import ValidationError, left_out_note, load_lenient
     key = (str(root), str(store))
     if _memo is not None and key in _memo:
         return _memo[key]
     try:
-        g = load_store(store, foreign=crossstore.foreign_nodes(root, store))
+        g = load_lenient(store, foreign=crossstore.foreign_nodes(root, store))
     except ValidationError as exc:
         raise ReadError(f"{store}: does not load: {'; '.join(exc.errors[:3])} (brain check says why)") from None
+    note = left_out_note(g, store)
+    if note:
+        print(f"brain: {note}", file=sys.stderr)
     if _memo is not None:
         _memo[key] = g
     return g

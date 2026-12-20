@@ -97,33 +97,43 @@ def store_files(store: Path) -> list[Path]:
     return [f for f in out if f.is_file()]
 
 
-def machine_store(declared: list, path: Path):
-    """The declared store whose machine path ($BRAIN_HOME/..., ~/..., expanded and resolved) is the deepest one that
-    holds ``path`` (resolved), None when none does."""
-    from . import classes
-    best, depth = None, -1
-    for s in declared:
-        for m in s.machine:
-            try:
-                x = classes.expand(m).resolve()
-            except (OSError, RuntimeError):   # a home folder that cannot be found: this path matches nothing
-                continue
-            if (x == path or x in path.parents) and len(x.parts) > depth:
-                best, depth = s, len(x.parts)
-    return best
+class Declared:
+    """config.json's declared stores (``classes.stores``) ready to class many files: each machine path expanded and
+    resolved once, here, and each folder once, at its first file (a store's thousands of files share a few folders;
+    Path.resolve is a system call per component on Windows)."""
 
+    def __init__(self, cfg):
+        from . import classes
+        self.stores, _ = classes.stores(cfg)
+        self.root = Path(cfg.root).resolve()
+        self.machine: dict[Path, object] = {}   # a machine path -> its store (of two stores of one path, the first)
+        for base, s in classes.machine_bases(self.stores):
+            self.machine.setdefault(base, s)
+        self._folders: dict[Path, tuple[Path, str | None, object]] = {}
 
-def file_store(declared: list, root: Path, f: Path):
-    """(the file's label, the declared store that classes it or None): the first store whose glob matches its path in
-    the repo at ``root``, or the store of the deepest machine path that holds it, the stricter of the two."""
-    from . import classes
-    p = f.resolve()
-    rel = p.relative_to(root).as_posix() if p.is_relative_to(root) else ""
-    s = classes.store_of(declared, rel) if rel and declared else None
-    m = machine_store(declared, p) if declared else None   # declared by a machine path ($BRAIN_HOME/..., ~/...)
-    if m is not None and (s is None or _rank(m.cls) > _rank(s.cls)):   # in or out of the repo: the stricter
-        s = m
-    return rel or p.as_posix(), s
+    def _folder(self, d: Path) -> tuple[Path, str | None, object]:
+        """(``d`` resolved, its path in the config's repo or None outside it, the machine store that holds it)."""
+        if d not in self._folders:
+            p = d.resolve()
+            rel = p.relative_to(self.root).as_posix() if p.is_relative_to(self.root) else None
+            self._folders[d] = p, rel, next((self.machine[x] for x in (p, *p.parents) if x in self.machine), None)
+        return self._folders[d]
+
+    def store_of(self, f: Path):
+        """(the file's label, the declared store that classes it or None): the first store whose glob matches its
+        path in the config's repo, or the store of the deepest machine path that holds it ($BRAIN_HOME/..., ~/...),
+        in or out of the repo, the stricter of the two."""
+        from . import classes
+        if f.is_symlink():   # a link is classed where its file is
+            f = f.resolve()
+        folder, inside, held = self._folder(f.parent)
+        p = folder / f.name
+        rel = "" if inside is None else f.name if inside == "." else f"{inside}/{f.name}"
+        s = classes.store_of(self.stores, rel) if rel and self.stores else None
+        m = self.machine.get(p, held)   # a machine path that is the file itself is deeper than any folder's
+        if m is not None and (s is None or _rank(m.cls) > _rank(s.cls)):
+            s = m
+        return rel or p.as_posix(), s
 
 
 def store_class(cfg, store: Path, project: str) -> tuple[str, str]:
@@ -133,12 +143,11 @@ def store_class(cfg, store: Path, project: str) -> tuple[str, str]:
     the scope tree (brain.classes.floor). A floor that cannot be read raises :class:`Refused`: the ceiling fails
     closed."""
     from . import classes
-    declared, _ = classes.stores(cfg)
-    root = Path(cfg.root).resolve()
+    declared = Declared(cfg)
     best, why = "private", "it holds no file: private by default"
     first = True
     for f in store_files(store):
-        label, s = file_store(declared, root, f)
+        label, s = declared.store_of(f)
         cls = s.cls if s is not None else "private"
         if first or _rank(cls) > _rank(best):
             best = cls

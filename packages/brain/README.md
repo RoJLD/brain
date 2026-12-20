@@ -2400,6 +2400,14 @@ checkout is in. `brain projects clone` plans each project's root and repo resolv
 skipped) and `--apply` clones what is missing, each a normal clone on its remote's default branch; a repo already
 there is left alone ([docs/partial-machine.md](docs/partial-machine.md)).
 
+**The machine settled** (`brain.launch`, wi-brain-launch-recipe): `brain launch` reads the machine's recipe, its entry
+in `config.json` `hosts` (`profile`, `projects`, `harnesses`, `schedules`, `github`, `item`, `install`, beside
+`repos_root`), then the machine, and says what is left: the owner's gestures with their exact commands (the lingering
+session, the GitHub token typed into `gh`, the plugin, git's identity, the seat, the notification topic), what `brain
+launch --apply`, the owner's, does (the profile, the clones, the schedules, the projects' own install commands) and
+the checks (the rules a session starts with, `brain doctor`). Nothing is remembered from one run to the next
+([docs/launch.md](docs/launch.md), « Stage 2 »).
+
 **The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
 `<machine>/<harness>/<account>` (`box1/claude-code/main`). `machine.json` holds an additive `seats` list, the accounts
 that work on this machine, each `{account, harness, provider, plan, default}`: the account an alias the owner

@@ -129,7 +129,8 @@ plan     2 to clone: brain projects clone --apply clones them (git clone, each o
 ```
 
 - **What is planned**: each project the registry loads (never one the brain only reads, a tombstone, a mount or the
-  notes home), or `--project`'s alone: its root, then its `repos:`. A production checkout (`production:`) is where a
+  notes home), or `--project`'s alone; when the machine's entry names its projects (`hosts.<machine>.projects`), those
+  and the registry's own alone, said in a `projects` line. For each: its root, then its `repos:`. A production checkout (`production:`) is where a
   service runs, a placement rather than a clone: it is not planned.
 - **here**: a folder is at the path. It is left alone, whatever it holds (a checkout on another branch, a shallow
   clone, a plain folder): the command never pulls, switches or replaces.
@@ -151,8 +152,8 @@ plan     2 to clone: brain projects clone --apply clones them (git clone, each o
 - **Credentials**: the command types none and stores none; the clone uses git's own (an SSH key, a credential
   helper, a token the owner set). A machine that should reach only some repos holds a credential limited to them.
 
-The machine's other declarations (its role, the projects it holds, its harnesses) are added to the same `hosts` entry
-by the launch's own commands; until then the plan covers the whole registry, or `--project`'s.
+The machine's other declarations (the projects it holds, its harnesses, its schedules) sit in the same `hosts` entry,
+its recipe: `brain launch` settles the machine from it, these clones included ([launch.md](launch.md), « Stage 2 »).
 
 ## What this does not decide
 
