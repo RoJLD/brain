@@ -19,9 +19,9 @@ One secret per name, readable by this machine's user only, never printed, never 
 keystore this machine's key was created in (its record, given by the caller), else the system's own: Credential Manager,
 the keychain, on Linux the Secret Service when one answers with a keyring to write to, then ``systemd-creds`` when
 systemd is 256 or later and a TPM2 is there, then keyring when it has a desktop's keyring behind it; none otherwise
-(the vault is then "available, off" on this machine). It says why, and ``brain vault status`` shows it. On Linux a key that is
-there but does not open is an error (:class:`KeystoreError`), never read as no key: a caller would create another one
-over it.
+(the vault is then "available, off" on this machine). It says why, and ``brain vault status`` shows it. On Linux a key
+that is there but does not open is an error (:class:`KeystoreError`), never read as no key: a caller would create
+another one over it.
 A value is one line of text: a caller encodes a binary or multi-line key (base64).
 """
 

@@ -297,7 +297,7 @@ def test_a_lock_nobody_can_ask_about_is_a_doubt_not_a_missing_key(linux, brain):
 
 @pytest.mark.parametrize("module, priority, fits", [
     ("keyring.backends.fail", 0, False), ("keyrings.alt.file", 0.5, False), ("keyring.backends.SecretService", 5, True)])
-def test_the_keyring_package_is_taken_only_with_a_desktop_s_keyring(linux, brain, monkeypatch, module, priority, fits):
+def test_the_keyring_package_needs_a_desktop_s_keyring(linux, brain, monkeypatch, module, priority, fits):
     """Importable on a server, the package refuses everything or writes in clear; its errors are the keystore's."""
     class NoKeyringError(RuntimeError):
         pass
