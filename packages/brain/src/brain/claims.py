@@ -246,7 +246,7 @@ def _ok(r: subprocess.CompletedProcess, what: str) -> str:
 class Store:
     """The planning repo (its checkout) and the remote its claims live on; ``timeout``, each git call's bound, and
     ``deadline`` (time.monotonic(), 0: none), when the calls must all be done: the first prompt's claim
-    (:func:`at_start`) holds a prompt."""
+    (brain.claimstart) holds a prompt."""
     repo: Path
     remote: str = "origin"
     timeout: float = GIT_TIMEOUT
@@ -871,106 +871,6 @@ def release_on_merge(store_dir: Path, project: str, *, merged_at: str, at_ref: s
            + (f", lot {c.lot}" if c.lot else "") + ")" for c in done]
     out += [f"claim: kept {c.project}/{c.item} ({c.seat or 'an unknown seat'}): {why}" for c, why in kept]
     return out
-
-
-# --- the claim taken by the work's start (wi-brain-no-double-work) ---
-
-START_BUDGET = 6.5   # seconds, all the git calls of the first prompt's claim: it holds the prompt (midsession.sh's 10 s)
-START_NOTE = "taken at the session's first prompt"
-START_ITEM = re.compile(r"wi-[a-z0-9]+(?:-[a-z0-9]+)*")
-
-
-def task_of(prompt: str) -> str:
-    """The work item a session's first prompt gives it: brain.usage.task_item's id (the first id of the first
-    paragraph of the task proper, the background of a side session skipped), a ``wi-`` one only; '' for none, or
-    when the words before it ask for a coordinator (brain.succession.ROOT_WORDS: a coordinator names the items it
-    hands out, it builds none)."""
-    from . import succession, usage
-    item = usage.task_item(prompt)
-    if not START_ITEM.fullmatch(item):
-        return ""
-    text = str(prompt or "")
-    if usage._SIDE in text and "\nTask:" in text:
-        text = text.split("\nTask:", 1)[1]
-    return "" if succession.ROOT_WORDS.search(text[:max(text.find(item), 0)]) else item
-
-
-def _node(store: Path, item: str) -> dict | None:
-    """The node ``item`` of the graph store ``store``: its own file (``nodes/<item>.yaml``) when there is one, else
-    the store's index (brain.graph.node_index); None when the store holds no such node."""
-    from . import graph
-    f = Path(store) / "nodes" / f"{item}.yaml"
-    if f.is_file():
-        rows = graph.load_yaml_file(f)
-        hit = next((n for n in rows if isinstance(n, dict) and n.get("id") == item), None) \
-            if isinstance(rows, list) else None
-        if hit is not None:
-            return hit
-    got = graph.node_index(Path(store)).get(item)
-    return got[1] if isinstance(got, tuple) and isinstance(got[1], dict) else None
-
-
-def at_start(payload: dict, env=None, cfg_data: dict | None = None) -> str:
-    """The claim a session takes at its first prompt (UserPromptSubmit, brain.midsession; the second layer of
-    wi-brain-no-double-work): the item its task names (:func:`task_of`), when claims are on (:func:`mode`), the item
-    is open in the graph of the project of the session's folder (brain.standards.project_of_repo: the registered
-    project at its root or the one that lists the repo, else the folder's own, as ``brain claim`` reads it) and the
-    prompt is the session's first (its transcript holds no turn yet,
-    brain.succession.first_prompt). Taken as ``brain claim ITEM`` takes it, for this seat and this session (the
-    payload's ``session_id``), its git calls bounded by :data:`START_BUDGET` in all; renewed by the Stop hook, released by
-    ``brain claim --release`` or the merge that closes the item. The line said to the session ('' when nothing was
-    tried): claimed, held by another worker (do not build it), or not taken (claim it by hand). Never raises."""
-    from . import config, paths, projects, resume, standards, succession
-    try:
-        sid, cwd = str(payload.get("session_id") or ""), str(payload.get("cwd") or "")
-        prompt = str(payload.get("prompt") or "")
-        if "wi-" not in prompt or not cwd or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", sid):
-            return ""
-        if mode(config.load().data if cfg_data is None else cfg_data)[0] == "off":
-            return ""
-        item = task_of(prompt)
-        if not item:
-            return ""
-        transcript = paths.find_transcript(sid)
-        if transcript is None or not succession.first_prompt(transcript):
-            return ""
-        p = standards.project_of_repo(Path(cwd)) or resume.project_for(Path(cwd))   # as brain claim reads it there
-        store, node = next(((s, n) for s in projects.stores_of(p) if s.is_dir()
-                            for n in [_node(s, item)] if n is not None), (None, None))
-        if store is None or node.get("type", "WorkItem") != "WorkItem" or node.get("status") in CLOSED:
-            return ""
-    except Exception as exc:  # noqa: BLE001 - a prompt is never held up by its claim
-        _log(f"at start: {type(exc).__name__}: {exc}")
-        return ""
-    seat = ""
-    try:
-        seat = my_seat(env)
-        end = time.monotonic() + START_BUDGET
-        st = planning_store(store, "origin", timeout=START_BUDGET, deadline=end)
-        r = git(Path(cwd), "rev-parse", "--abbrev-ref", "HEAD", timeout=max(end - time.monotonic(), 0.1))
-        branch = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() != "HEAD" else ""
-        c, = take(st, p.name, [item], seat=seat, session=sid, branch=branch, note=START_NOTE)
-    except ClaimError as exc:
-        if exc.code == 1:
-            return held_line(p.name, item, str(exc), seat)
-        return (f"Brain: the claim of {p.name}/{item}, this session's task, was not taken ({exc}). Claims are on: "
-                f"take it before building it, `brain claim {item} --lot <lot>`, or ask who started this session.")
-    except Exception as exc:  # noqa: BLE001 - never a crash of the prompt: said
-        return (f"Brain: the claim of {p.name}/{item}, this session's task, was not taken ({type(exc).__name__}: "
-                f"{exc}). Claims are on: take it before building it, `brain claim {item} --lot <lot>`.")
-    return (f"Brain: claimed {c.project}/{item} for this session (its task's item; claims are on), until "
-            f"{c.lease_until}, renewed while it works; `brain claim {item} --lot <lot>` adds the lot, `brain claim "
-            f"{item} --release` lets it go, the merge that closes it releases it.")
-
-
-def held_line(project: str, item: str, why: str, seat: str = "") -> str:
-    """What a session whose task's item another worker holds is told: not to build it, and how the holder is found."""
-    same = f" If the holder is a session of this seat (`{seat}`) this one takes over from, `brain claim {item} " \
-           f"--release` releases it (a seat's session may release its claims by name), then `brain claim {item}`." \
-        if seat and seat in why else ""
-    return (f"Brain: {project}/{item}, this session's task, is held by another worker ({why}). Do not build it: two "
-            f"machines on one item lose a lot. Tell whoever started this session; `brain claims` names the holder, "
-            f"and `brain claim {item} --break` takes down a claim whose lease has run out.{same}")
 
 
 # --- the Stop hook's renewal ---

@@ -2459,7 +2459,7 @@ api` write of a `git/refs/claims` ref are refused (check `claims`, [docs/guards.
 hook lets any push under `refs/claims/` through. Set `coordination.claims` once every machine runs this release: an
 older engine checking config.json strictly (CI) refuses the key.
 
-**The claim taken by the work's start** (`brain.claims.at_start`, wi-brain-no-double-work). A claim a session must
+**The claim taken by the work's start** (`brain.claimstart`, wi-brain-no-double-work). A claim a session must
 remember to take is a claim a lot started from a hand-written brief never takes (two machines built one item on
 2026-12-19). So, with claims on, the session's first prompt takes it: the UserPromptSubmit hook (`midsession.sh`)
 reads the item its task names (the first `wi-` id of the task's first paragraph, the background of a side session

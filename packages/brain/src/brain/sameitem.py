@@ -95,18 +95,20 @@ def parse(text: str) -> list[OpenPR]:
         raise SameItemError(f"gh pr list: not JSON: {str(text).strip()[:120]}") from None
     if not isinstance(rows, list):
         raise SameItemError("gh pr list: not a list")
-    out = []
-    for r in rows:
-        if not isinstance(r, dict) or type(r.get("number")) is not int:
-            raise SameItemError("gh pr list: a row without a number")
-        files = r.get("files")
-        if files is not None and not isinstance(files, list):
-            raise SameItemError(f"gh pr list: #{r['number']}'s files are not a list")
-        added = [str(f.get("path") or "") for f in files or []
-                 if isinstance(f, dict) and str(f.get("changeType") or "").upper() in ADDED]
-        out.append(OpenPR(r["number"], str(r.get("title") or ""), str(r.get("url") or ""),
-                          str(r.get("headRefName") or ""), str(r.get("baseRefName") or ""), added))
-    return out
+    return [_row(r) for r in rows]
+
+
+def _row(r) -> OpenPR:
+    """One row of gh pr list's JSON; SameItemError for one without a number or whose files are not a list."""
+    if not isinstance(r, dict) or type(r.get("number")) is not int:
+        raise SameItemError("gh pr list: a row without a number")
+    files = r.get("files")
+    if files is not None and not isinstance(files, list):
+        raise SameItemError(f"gh pr list: #{r['number']}'s files are not a list")
+    added = [str(f.get("path") or "") for f in files or []
+             if isinstance(f, dict) and str(f.get("changeType") or "").upper() in ADDED]
+    text = {k: str(r.get(k) or "") for k in ("title", "url", "headRefName", "baseRefName")}
+    return OpenPR(r["number"], text["title"], text["url"], text["headRefName"], text["baseRefName"], added)
 
 
 def gh_list(slug: str, cwd: Path | None = None, timeout: float = GH_TIMEOUT) -> list[OpenPR]:

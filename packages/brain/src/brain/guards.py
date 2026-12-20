@@ -4880,6 +4880,33 @@ def _field(args: list[str], key: str) -> str | None:
     return None
 
 
+def _gh_opening(args: list[str], d: str):
+    """(what, folder, slug, head, base) when the gh arguments ``args`` open a pull request, else None (pr_openings)."""
+    if args[:2] == ["pr", "create"]:
+        rest = args[2:]
+        return ("gh pr create", d, _new_value(rest, ("-R", "--repo")) or "",
+                _new_value(rest, ("-H", "--head")) or "", _new_value(rest, ("-B", "--base")))
+    pos = _first(args, GH_VALUES)
+    if pos[:1] != ["api"]:
+        return None
+    if pos[1:2] == ["graphql"]:
+        made = any("createpullrequest" in a.lower() for a in args)
+        return ("gh api graphql createPullRequest", d, "", None, None) if made else None
+    return _api_post(args, pos, d)
+
+
+def _api_post(args: list[str], pos: list[str], d: str):
+    """(what, folder, slug, head, base) of gh api's POST on repos/O/R/pulls (a POST named, or implied by its
+    fields), else None (a GET lists them)."""
+    m = next((hit for p in pos[1:] for hit in [PULLS_API.match(p.lstrip("/"))] if hit), None)
+    method = (_new_value(args, ("-X", "--method")) or "").upper()
+    fields = any(_field(args, k) is not None for k in ("head", "title", "base"))
+    if m is None or not (method == "POST" or (not method and fields)):
+        return None
+    slug = "" if "{" in m.group(1) else f"{m.group(1)}/{m.group(2)}"
+    return "gh api POST .../pulls", d, slug, _field(args, "head") or "", _field(args, "base")
+
+
 def pr_openings(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = ""):
     """(what, folder, repo slug or '', head or None, base or None) for each command of the call, or one it runs
     (:func:`actions`), that opens a pull request: gh pr create (-H/--head, -B/--base, -R/--repo), gh api's POST on
@@ -4888,28 +4915,10 @@ def pr_openings(cmds: list[tuple[list[str], str]], powershell: bool = False, com
     if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
         return
     for words, d, *_ in actions(cmds, "ps" if powershell else "bash", command=command, here=True):
-        if _prog(words[0]) != "gh" or "-h" in words or "--help" in words:
-            continue
-        args = words[1:]
-        if args[:2] == ["pr", "create"]:
-            rest = args[2:]
-            yield ("gh pr create", d, _new_value(rest, ("-R", "--repo")) or "",
-                   _new_value(rest, ("-H", "--head")) or "", _new_value(rest, ("-B", "--base")))
-            continue
-        pos = _first(args, GH_VALUES)
-        if pos[:1] != ["api"]:
-            continue
-        if pos[1:2] == ["graphql"]:
-            if any("createpullrequest" in a.lower() for a in args):
-                yield "gh api graphql createPullRequest", d, "", None, None
-            continue
-        m = next((PULLS_API.match(p.lstrip("/")) for p in pos[1:] if PULLS_API.match(p.lstrip("/"))), None)
-        if m is None:
-            continue
-        method = (_new_value(args, ("-X", "--method")) or "").upper()
-        if method == "POST" or (not method and any(_field(args, k) is not None for k in ("head", "title", "base"))):
-            slug = "" if "{" in m.group(1) else f"{m.group(1)}/{m.group(2)}"
-            yield "gh api POST .../pulls", d, slug, _field(args, "head") or "", _field(args, "base")
+        if _prog(words[0]) == "gh" and "-h" not in words and "--help" not in words:
+            hit = _gh_opening(words[1:], d)
+            if hit:
+                yield hit
 
 
 def _local_ref(d: str, branch: str, remote_first: bool = False) -> str:
@@ -4920,6 +4929,22 @@ def _local_ref(d: str, branch: str, remote_first: bool = False) -> str:
         if _git_out(d, "rev-parse", "--verify", "--quiet", ref).strip():
             return ref
     return ""
+
+
+def _opening_items(d: str, head: str, base: str | None):
+    """(the checkout's top, the head branch, the base branch, {item: fragment} its branch adds) of an opening in
+    folder ``d``; None when the branch or the base cannot be read here."""
+    from . import sameitem
+    top = _git_out(d, "rev-parse", "--show-toplevel").strip()
+    head = head.rpartition(":")[2] or _git_out(d, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    base = base or _git_out(d, "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD").strip().removeprefix(
+        "origin/") or "main"
+    head_ref = _local_ref(d, head) if head and head != "HEAD" else ""
+    base_ref = _local_ref(d, base, remote_first=True)
+    if not top or not head_ref or not base_ref:
+        return None
+    added = sameitem.added_on(Path(top), base_ref, head_ref, timeout=min(10.0, _time_left()))
+    return top, head, base, sameitem.items(added)
 
 
 def check_same_item(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "",
@@ -4934,33 +4959,20 @@ def check_same_item(cmds: list[tuple[list[str], str]], powershell: bool = False,
     if not opened:
         return None
     from . import sameitem
-    cfg = cfg if cfg is not None else config.load()
-    if not sameitem.on(cfg.data):
+    if not sameitem.on((cfg if cfg is not None else config.load()).data):
         return None
     for what, d, slug, head, base in opened:
         if head is None:
             return (f"{what} refused while claims are on: the guard cannot read its branch to check that no other open "
                     "PR builds the same item; open it with gh pr create (wi-brain-no-double-work)")
-        top = _git_out(d, "rev-parse", "--show-toplevel").strip()
-        if not top:
-            continue
-        head = head.rpartition(":")[2] or _git_out(d, "rev-parse", "--abbrev-ref", "HEAD").strip()
-        head_ref = _local_ref(d, head) if head and head != "HEAD" else ""
-        if not base:
-            base = _git_out(d, "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD").strip().removeprefix(
-                "origin/") or "main"
-        base_ref = _local_ref(d, base, remote_first=True)
-        if not head_ref or not base_ref:
-            continue
         try:
-            mine = sameitem.items(sameitem.added_on(Path(top), base_ref, head_ref, timeout=min(10.0, _time_left())))
-            if not mine:
-                continue
-            slug = slug or public.repo_slug(_git_out(d, "remote", "get-url", "origin").strip())
+            got = _opening_items(d, head, base)
             left = min(sameitem.GH_TIMEOUT, _time_left() - 2.0)
-            if left < 1.0:
+            if not got or not got[3] or left < 1.0:
                 continue
-            prs = sameitem.gh_list(slug, Path(top), timeout=left)
+            top, head, base, mine = got
+            prs = sameitem.gh_list(slug or public.repo_slug(_git_out(d, "remote", "get-url", "origin").strip()),
+                                   Path(top), timeout=left)
         except sameitem.SameItemError as exc:
             _log("merges:same-item", exc)
             continue
