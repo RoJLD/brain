@@ -2,9 +2,11 @@
 the owner's (Ada's, the tests' owner) and logged; brain tui --detail."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -328,6 +330,108 @@ def test_the_limit_of_a_worktree_is_its_main_checkout_s(ada, tmp_path):
     run_git(ada.root, "worktree", "add", "-q", str(tmp_path / "wt"), "-b", "pin")
     assert not (tmp_path / "wt" / "tests").exists()
     assert _given(["install.ps1", "-Apply"], tmp_path / "wt") == ada.full
+
+
+def _brain(root: Path, engine: dict | None, tests: bool = True) -> Path:
+    """A brain of its own in ``root``: an install.ps1 at its root, its tests/ when ``tests``, its config.json."""
+    root.mkdir()
+    (root / "install.ps1").write_text("", encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"engine": engine}) if engine is not None else "{}",
+                                      encoding="utf-8")
+    if tests:
+        (root / "tests").mkdir()
+    return root
+
+
+@pytest.mark.parametrize("var", ["BRAIN_PERSONAL", "CLAUDE_BRAIN_DIR", "BRAIN_CONFIG"])
+def test_a_second_brain_s_installer_verifies_that_brain_whatever_the_machine_names(ada, tmp_path, monkeypatch, var):
+    """The variables that name the personal brain come before the folder in the config's lookup: the script's own
+    folder says whose installer it is, and that brain's tests count, not the personal one's."""
+    monkeypatch.setenv(var, str(ada.root / "config.json" if var == "BRAIN_CONFIG" else ada.root))
+    second = _brain(tmp_path / "second", {"installer": "install.ps1"}, tests=False)
+    assert _given(["install.ps1", "-Apply"], second) == ada.quick   # the personal brain has tests, not this one
+    (second / "tests").mkdir()
+    (ada.root / "tests").rmdir()
+    assert _given([".\\install.ps1", "-Apply"], second) == ada.full
+    (second / "setup").mkdir()   # its installer in a subfolder, run from there
+    (second / "install.ps1").rename(second / "setup" / "install.ps1")
+    (second / "config.json").write_text(json.dumps({"engine": {"installer": "setup/install.ps1"}}), encoding="utf-8")
+    assert _given([".\\install.ps1", "-Apply"], second / "setup") == ada.full
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git missing")
+def test_a_worktree_of_the_brain_the_variable_names_has_its_limit(ada, tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_PERSONAL", str(ada.root))
+    git_init(ada.root)
+    run_git(ada.root, "add", "config.json", "install.ps1")
+    run_git(ada.root, "commit", "-q", "-m", "a brain")
+    run_git(ada.root, "worktree", "add", "-q", str(tmp_path / "wt"), "-b", "pin")
+    assert _given(["install.ps1", "-Apply"], tmp_path / "wt") == ada.full
+
+
+@pytest.mark.parametrize("where", ["../engine", "engine"])   # beside the brain that declares it, or inside
+def test_the_engine_s_installer_declared_directly_verifies_the_personal_brain(ada, tmp_path, monkeypatch, where):
+    """Nothing passes -Personal then: $BRAIN_PERSONAL, the pointer, then the folder, as install.ps1 reads them."""
+    name = f"{where}/packages/brain/installer/install.ps1"
+    second = _brain(tmp_path / "second", {"installer": name}, tests=False)
+    (second / name).parent.mkdir(parents=True)
+    (second / name).write_text("", encoding="utf-8")
+    package = second / where / "packages" / "brain" / "src" / "brain"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(second / "config.json"))   # this brain is the one acted on
+    assert _given([name, "-Apply"], second) == ada.full               # the pointer's brain is verified
+    monkeypatch.setenv("BRAIN_PERSONAL", ".")                         # read from the folder it runs in
+    assert _given([name, "-Apply"], second) == ada.quick
+    monkeypatch.delenv("BRAIN_PERSONAL")
+    (second / "tests").mkdir()
+    (ada.root / "tests").rmdir()
+    assert _given([name, "-Apply"], second) == ada.quick
+    (paths.brain_home() / "personal.json").unlink()                   # a first install: the folder's brain
+    assert _given([name, "-Apply"], second) == ada.full
+
+
+@pytest.mark.parametrize("name", ["../tools/boot.ps1", "setup/install.ps1"])
+def test_an_installer_kept_outside_its_brain_verifies_the_brain_that_declares_it(ada, tmp_path, name):
+    """The folder above the script's real file is not the brain's: a path that leads out, a linked folder."""
+    second = _brain(tmp_path / "second", {"installer": name}, tests=False)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / name.split("/")[-1]).write_text("", encoding="utf-8")
+    if name.startswith("setup"):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(tools), str(second / "setup"))
+        else:
+            os.symlink(tools, second / "setup", target_is_directory=True)
+    assert _given([name, "-Apply"], second) == ada.quick   # the personal brain has tests, not this one
+
+
+def test_a_brain_that_names_no_installer_owns_the_install_ps1_beside_its_config(ada, tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_PERSONAL", str(ada.root))
+    second = _brain(tmp_path / "second", {"pin": "v1.2.0"}, tests=False)
+    assert _given(["install.ps1", "-Apply"], second) == ada.quick
+    (ada.root / "config.json").write_text("{}", encoding="utf-8")   # the personal brain's: whatever its config says
+    assert _given(["install.ps1", "-Apply"], ada.root) == ada.full
+
+
+def test_a_folder_named_installer_is_not_the_engine_s(ada, tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_PERSONAL", str(ada.root))
+    second = _brain(tmp_path / "second", {"installer": "installer/install.ps1"}, tests=False)
+    (second / "installer").mkdir()
+    (second / "install.ps1").rename(second / "installer" / "install.ps1")
+    assert _given(["install.ps1", "-Apply"], second / "installer") == ada.quick
+    (second / "config.json").write_text("{}", encoding="utf-8")
+    assert _given(["install.ps1", "-Apply"], second / "installer") == detail.TIMEOUT_S
+
+
+@pytest.mark.parametrize("config", ["{}", "[1]", "{not json", json.dumps({"engine": "x"}),
+                                    json.dumps({"engine": {"installer": "setup/other.ps1"}})])
+def test_a_config_json_that_declares_no_such_installer_is_a_project_s(ada, tmp_path, config):
+    """Any project may hold a config.json and an install.ps1: neither makes it a brain's installer."""
+    lab = _brain(tmp_path / "lab", {})
+    (lab / "config.json").write_text(config, encoding="utf-8")
+    assert _given(["install.ps1", "-Apply"], lab) == detail.TIMEOUT_S
 
 
 def test_a_project_s_own_installer_keeps_the_15_minutes(ada, tmp_path):
