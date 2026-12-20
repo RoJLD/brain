@@ -60,6 +60,7 @@ PASSTHROUGH = {
     "BASH_SOURCE": "bash's own",
     "BASH_REMATCH": "bash's own",
     "BASH_CMDS": "bash's own",
+    "OSTYPE": "bash's own: the platform it was built for (tokenguard.sh reads a path as Python does there)",
 }
 
 

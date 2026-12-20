@@ -31,7 +31,8 @@ fails to judge a call refuses it; its real protection is that every answer has t
 
 What it does not see (docs/guards.md, « The machine's token »): a script file that reads the token, a path built at
 run time from pieces the guard cannot read (base64, character codes, ``os.sep`` joins, a variable set by an earlier
-call), a recursive read of a folder above ``<BRAIN_HOME>`` (``grep -r x ~``), a link made earlier by a script. The
+call), a recursive read of a folder above ``<BRAIN_HOME>`` (``grep -r x ~``), a hard link, and in a shell call a link
+made earlier by a script (guard.sh's prefilter reads words; tokenguard.sh's, for Read and Grep, resolves paths). The
 token is readable by the owner's account, which a session shares: the guard is the lock here, and it is advisory.
 """
 
