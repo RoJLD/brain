@@ -468,7 +468,9 @@ def claim_line(b: Brief) -> list[str]:
     if not b.claim:
         return []
     nid, mark = b.item["id"], b.claim.get("mark")
-    first = f"claim it first: `brain claim {nid} --lot <lot>` (all or none; exit 1 when another worker holds it)"
+    first = (f"the lot's first prompt claims it (the prompt hook, brain.claims.at_start); claim it first where no hook "
+             f"runs, or to name the lot: `brain claim {nid} --lot <lot>` (all or none; exit 1 when another worker "
+             "holds it)")
     if mark and mark["kind"] == "mine":   # the brief's reader is another session: two workers
         lot = f", lot {mark['lot']}" if mark.get("lot") else ""
         said = (f"claimed by the session that wrote this brief ({mark['session'] or '?'}{lot}), which releases it "

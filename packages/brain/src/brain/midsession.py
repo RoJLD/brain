@@ -19,6 +19,10 @@ prints nothing when none was.
 - The first prompt of a session the owner started, when it asks for a coordinator, marks the session a chain root
   (brain.succession.auto_root, wi-brain-handover-auto-root): ``midsession.sh`` leaves its fast path for a prompt that
   names a coordinator.
+- The first prompt of a session claims the item its task names, when claims are on (brain.claims.at_start,
+  wi-brain-no-double-work): ``midsession.sh`` leaves its fast path for a prompt that names a ``wi-`` id until the
+  session's first one was judged (``<session>.claim``); the line it gets (claimed, held by another worker, not taken)
+  joins the announcement.
 """
 
 from __future__ import annotations
@@ -131,7 +135,7 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
     try:
         with os.scandir(state_dir()) as it:
             for e in it:
-                if e.name.endswith((".json", ".mark")) and e.stat().st_mtime < limit:
+                if e.name.endswith((".json", ".mark", CLAIM_CHECKED)) and e.stat().st_mtime < limit:
                     os.remove(e.path)
     except OSError:
         pass
@@ -239,13 +243,39 @@ def _auto_root(data: dict) -> str:
             "HANDOVER-1); to undo it: brain handover root --clear, in your own terminal") if row else ""
 
 
+CLAIM_CHECKED = ".claim"   # <BRAIN_HOME>/announce/<session>.claim: the session's first prompt was judged for its claim
+
+
+def _start_claim(data: dict) -> str:
+    """The claim of the item the session's first prompt names (brain.claims.at_start), judged once a session: the line
+    said to the session ('' when nothing was tried). brain.claims is loaded only for a prompt that names a ``wi-`` id;
+    once judged, ``<session>.claim`` lets midsession.sh keep its fast path for the session's later prompts. Never
+    fails: an error goes to the errors log, the announcement goes on."""
+    sid = str(data.get("session_id") or "")
+    if "wi-" not in str(data.get("prompt") or "") or not _SID_RE.match(sid):
+        return ""
+    mark = paths.brain_home() / DIR / f"{sid}{CLAIM_CHECKED}"
+    if mark.exists():
+        return ""
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("judged\n", encoding="utf-8")   # first: a prompt sent while this one runs never claims twice
+        from . import claims
+        return claims.at_start(data)
+    except Exception as exc:   # the claim never blocks a prompt: logged
+        from .capture import _log_error
+        _log_error("claim-at-start", exc)
+        return ""
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
-    """UserPromptSubmit hook: the hook JSON on stdin, the announcement as additionalContext on stdout. Never fails: an
-    error goes to <BRAIN_HOME>/ledger/errors.log."""
+    """UserPromptSubmit hook: the hook JSON on stdin, the announcement (and the first prompt's claim) as
+    additionalContext on stdout. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
     try:
         data = read_payload(stdin)
         marked = _auto_root(data)
-        text = check(data)
+        claimed = _start_claim(data)
+        text = "\n".join(x for x in (check(data), claimed) if x)
         out = {}
         if text:
             out["hookSpecificOutput"] = {"hookEventName": argv[0] if argv else "UserPromptSubmit",

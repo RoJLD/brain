@@ -1556,8 +1556,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
   block only `brain ship`'s local checks answer), the review's stamp for the head with no finding open (none for a PR
   whose every file `merge.repos.<owner/name>.review_exempt` covers: records, docs, views), the public check's stamp
-  for a public repo, nothing private in the PR's title and body (a private repo's: no secret, names allowed); exit 0, a
-  stamp and the head to merge (`gh pr merge --match-head-commit`),
+  for a public repo, nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
+  with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
+  PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks
   ([`docs/merge-driver.md`](docs/merge-driver.md)). `--with PR...` checks PRs merged together: each through the gate,
   then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
@@ -2457,6 +2458,32 @@ push or a git failure is exit 2 with the reason. A planning remote that config.j
 api` write of a `git/refs/claims` ref are refused (check `claims`, [docs/guards.md](docs/guards.md)); the pre-push
 hook lets any push under `refs/claims/` through. Set `coordination.claims` once every machine runs this release: an
 older engine checking config.json strictly (CI) refuses the key.
+
+**The claim taken by the work's start** (`brain.claims.at_start`, wi-brain-no-double-work). A claim a session must
+remember to take is a claim a lot started from a hand-written brief never takes (two machines built one item on
+2026-12-19). So, with claims on, the session's first prompt takes it: the UserPromptSubmit hook (`midsession.sh`)
+reads the item its task names (the first `wi-` id of the task's first paragraph, the background of a side session
+skipped, as the token ledger reads it; none when the words before it ask for a coordinator, who hands items out),
+and, when the item is open in the graph of the project of the session's folder (the registered project at its root or
+the one that lists the repo, else the folder's own) and the transcript holds no turn yet, claims it as `brain claim`
+does: this seat, this session, its branch, the note « taken at the session's first prompt », its git calls bounded
+by 6.5 s in all (the hook holds the prompt). The session is told in one line: claimed (renewed by the Stop hook,
+released by `brain claim --release` or the merge that closes it; `brain claim ITEM --lot L` adds the lot), held by
+another worker (the holder named: do not build it, tell whoever started the session), or not taken (why, and the
+`brain claim` line to run). Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`), and the bash fast
+path starts Python only for a prompt that names a `wi-` id. The place is the first prompt because it is the one start
+every lot passes, token-free: `brain brief` runs in the coordinator (another session) and not for a hand-written
+brief, the session's start has no task yet, and the worktree's name and branch are the app's, which name no item.
+
+**One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for what never claimed (another
+harness, a hook that did not run): with claims on, `gh pr create` is refused when another open PR of the repo names
+an item its branch names (the guard's `merges:same-item`, [docs/guards.md](docs/guards.md)), and `brain merge-ready`
+blocks a PR when an open PR with a lower number names one of its items (`same-item`: the earlier one merges, the
+later waits; once it merges, the later's fragment meets main's and `fresh` asks for the merge of main). A PR names an
+item by a changelog fragment it adds (`changes/<item>.md`, `<item>-<suffix>.md`; the mapping `brain wave
+close-merged` trusts), never by its title or body. A PR stacked on the other's branch (`--base <its branch>`) is not
+counted. The open PRs are read by `gh pr list` (100 at most): what cannot be read lets `gh pr create` through (the
+gate still stands) and blocks `brain merge-ready` (fail closed). Claims off, nothing is read and nothing changes.
 
 **The planner reads claims** (`brain.planclaims`, wi-brain-claims-planner; spec-brain-multi-seat § 3.2). With claims
 on, `brain next`, `brain wave plan` and `brain brief` read the project's claims through `brain claims`' cached list

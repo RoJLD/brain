@@ -129,6 +129,11 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   git checkout -b|-B|--orphan, git switch -c|-C|--orphan, git worktree add -b|-B (or the folder's name it takes
   without -b), git branch NAME or -m|-c [OLD] NEW gives, and gh pr create's head branch (--head, else the folder's
   current branch). A name the command does not resolve ($b) passes. The refusal names the allowed list.
+- ``merges`` (brain.mergecheck, brain.merger, brain.sameitem): a git push of a merge of main that lost what it merged
+  or resolved a file against a moved main (check stale), a gh pr merge on a machine that is not config.json
+  merge.merger (check merger), and, with claims on (config.json coordination.claims), a pull request opened (gh pr
+  create, gh api's POST on .../pulls; gh api graphql's createPullRequest refused) while another open PR of the repo
+  names an item its branch's changelog fragments name (check same-item, wi-brain-no-double-work).
 
 - ``floor`` (wi-brain-unadopted-floor, R21, brain.floor): under config.json floor.refuse (off by default) or
   floor.only, a git push to main or master (check main), a forced push (check force), and what would lift or stop
@@ -150,8 +155,8 @@ guard:check pair (owner:installer, power:cluster) or ``all``, in Claude Code's o
 cannot set; the call passes and the ledger records it. Refusals and overrides go to
 ``<BRAIN_HOME>/ledger/guards-<month>.jsonl`` when the ledger exists (a request for the owner creates it), with the
 check that refused (edit, git, shell-write, an owner category, machine, node, wake, cluster, bot, download, plugin,
-skills, attribution, secrets, markers, views, public, commit, boundary, config, name, content, repo; backslash for the heredoc
-warning).
+skills, attribution, secrets, markers, views, public, commit, boundary, config, name, stale, merger, same-item, content,
+repo; backslash for the heredoc warning).
 
 An internal error (T29, wi-brain-guard-error-fail-closed) goes to ``ledger/errors.log`` and refuses what the floor and
 the owner-only registry protect (:func:`protected`): a git commit, a git push, a gesture of brain.gestures' registry
@@ -4856,6 +4861,115 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
     return f"{what} refused: {why}" if why else None
 
 
+# --- one item, one open PR (wi-brain-no-double-work) --------------------------------------------------------------
+
+PULLS_API = re.compile(r"^(?:repos/)?([^/\s]+)/([^/\s]+)/pulls/?$")
+GH_FIELDS = ("-f", "-F", "--field", "--raw-field")
+GH_VALUES = ("-R", "--repo", "--hostname", "-X", "--method", *GH_FIELDS, "-H", "--header", "--input", "-q", "--jq",
+             "-t", "--template", "--cache")
+
+
+def _field(args: list[str], key: str) -> str | None:
+    """The value of ``gh api``'s field ``key`` (-f key=value, -F, --field, --raw-field), None when none is given."""
+    for i, a in enumerate(args):
+        flag, eq, rest = a.partition("=")
+        val = rest if a.startswith("--") and eq and flag in GH_FIELDS else \
+            args[i + 1] if a in GH_FIELDS and i + 1 < len(args) else None
+        if val is not None and val.partition("=")[0] == key:
+            return val.partition("=")[2]
+    return None
+
+
+def pr_openings(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = ""):
+    """(what, folder, repo slug or '', head or None, base or None) for each command of the call, or one it runs
+    (:func:`actions`), that opens a pull request: gh pr create (-H/--head, -B/--base, -R/--repo), gh api's POST on
+    ``repos/O/R/pulls`` (its fields head and base), and gh api graphql's createPullRequest (head and base unread:
+    None). --help and -h pass."""
+    if "gh" not in command.lower() and not any(_prog(words[0]) == "gh" for words, _ in cmds):
+        return
+    for words, d, *_ in actions(cmds, "ps" if powershell else "bash", command=command, here=True):
+        if _prog(words[0]) != "gh" or "-h" in words or "--help" in words:
+            continue
+        args = words[1:]
+        if args[:2] == ["pr", "create"]:
+            rest = args[2:]
+            yield ("gh pr create", d, _new_value(rest, ("-R", "--repo")) or "",
+                   _new_value(rest, ("-H", "--head")) or "", _new_value(rest, ("-B", "--base")))
+            continue
+        pos = _first(args, GH_VALUES)
+        if pos[:1] != ["api"]:
+            continue
+        if pos[1:2] == ["graphql"]:
+            if any("createpullrequest" in a.lower() for a in args):
+                yield "gh api graphql createPullRequest", d, "", None, None
+            continue
+        m = next((PULLS_API.match(p.lstrip("/")) for p in pos[1:] if PULLS_API.match(p.lstrip("/"))), None)
+        if m is None:
+            continue
+        method = (_new_value(args, ("-X", "--method")) or "").upper()
+        if method == "POST" or (not method and any(_field(args, k) is not None for k in ("head", "title", "base"))):
+            slug = "" if "{" in m.group(1) else f"{m.group(1)}/{m.group(2)}"
+            yield "gh api POST .../pulls", d, slug, _field(args, "head") or "", _field(args, "base")
+
+
+def _local_ref(d: str, branch: str, remote_first: bool = False) -> str:
+    """The ref of ``branch`` here: its local branch, else origin's (``remote_first``: origin's first, a base as the
+    PR will see it); '' when neither exists."""
+    refs = [f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"]
+    for ref in reversed(refs) if remote_first else refs:
+        if _git_out(d, "rev-parse", "--verify", "--quiet", ref).strip():
+            return ref
+    return ""
+
+
+def check_same_item(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "",
+                    cfg=None) -> str | None:
+    """A pull request opened while another open PR of its repo names an item its branch's changelog fragments name
+    (brain.sameitem, wi-brain-no-double-work), with claims on (config.json coordination.claims): refused, naming the
+    other PR. Every opening path is read (gh pr create, gh api's POST on .../pulls, in the call or a command it runs);
+    gh api graphql's createPullRequest, whose branch the guard does not read, is refused with claims on (gh pr create
+    is the door). None when claims are off, the branch adds no fragment naming an item, or the open PRs or the branch
+    cannot be read (gh is the call itself: brain merge-ready, which fails closed, still stands before the merge)."""
+    opened = list(pr_openings(cmds, powershell, command))
+    if not opened:
+        return None
+    from . import sameitem
+    cfg = cfg if cfg is not None else config.load()
+    if not sameitem.on(cfg.data):
+        return None
+    for what, d, slug, head, base in opened:
+        if head is None:
+            return (f"{what} refused while claims are on: the guard cannot read its branch to check that no other open "
+                    "PR builds the same item; open it with gh pr create (wi-brain-no-double-work)")
+        top = _git_out(d, "rev-parse", "--show-toplevel").strip()
+        if not top:
+            continue
+        head = head.rpartition(":")[2] or _git_out(d, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        head_ref = _local_ref(d, head) if head and head != "HEAD" else ""
+        if not base:
+            base = _git_out(d, "rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD").strip().removeprefix(
+                "origin/") or "main"
+        base_ref = _local_ref(d, base, remote_first=True)
+        if not head_ref or not base_ref:
+            continue
+        try:
+            mine = sameitem.items(sameitem.added_on(Path(top), base_ref, head_ref, timeout=min(10.0, _time_left())))
+            if not mine:
+                continue
+            slug = slug or public.repo_slug(_git_out(d, "remote", "get-url", "origin").strip())
+            left = min(sameitem.GH_TIMEOUT, _time_left() - 2.0)
+            if left < 1.0:
+                continue
+            prs = sameitem.gh_list(slug, Path(top), timeout=left)
+        except sameitem.SameItemError as exc:
+            _log("merges:same-item", exc)
+            continue
+        hits = sameitem.clashes(mine, prs, head=head, base=base)
+        if hits:
+            return f"{what} refused: {sameitem.say(hits, mine)}"
+    return None
+
+
 # --- a merge resolution made against a stale main (wi-brain-merge-stale-main-2) ----------------------------------
 
 def _tag(d: str, ref: str) -> bool:
@@ -5496,6 +5610,7 @@ def refusals(payload: dict, strict: bool = False):
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds, powershell, command)),
                ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
+               ("merges", "same-item", lambda: check_same_item(cmds, powershell, command, cfg)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
     for guard, check, run in (*checks, *floor_checks):
         t = time.perf_counter()
