@@ -1332,11 +1332,10 @@ def next_steps(s: dict) -> list[str]:
     steps = []
     if not s["adapters"]["age"]:
         steps.append("install age (winget install FiloSottile.age, brew install age, apt install age), or use gpg")
-    if not s["device"] and not s["keystore"]:
-        steps.append(f"give this machine a keystore for its device key: {keystore.ways()}; then, in your own terminal: "
-                     "brain vault device init")
-    elif not s["device"]:
-        steps.append("create this machine's device key, in your own terminal: brain vault device init")
+    if not s["device"]:
+        steps.append("create this machine's device key, in your own terminal: brain vault device init" if s["keystore"]
+                     else f"give this machine a keystore for its device key: {keystore.ways()}; then, in your own "
+                          "terminal: brain vault device init")
     elif not any(r["kind"] == "device" and r["name"] == s["device"].get("name") for r in s["recipients"]):
         steps.append(f"declare it: {s['device'].get('declare', 'brain vault recipient add ...')}")
     if not any(r["kind"] == "recovery" for r in s["recipients"]):
@@ -1466,18 +1465,22 @@ def _age(d: timedelta) -> str:
     return f"{secs // 86400} d"
 
 
+def _device_lines(dev: dict | None) -> list[str]:
+    if not dev:
+        return ["device: none on this machine"]
+    held = "in the keystore" if dev["in_keystore"] else "its key does NOT open" if dev["error"] else "NOT in the keystore"
+    facts = ", ".join(x for x in (dev["adapter"], held, dev["sealed_by"], f"created {dev.get('created', '?')}") if x)
+    return [f"device: {dev['name']} ({facts})"] + (
+        [f"error: the device key does not open: {dev['error']}"] if dev["error"] else [])
+
+
 def render_status(s: dict) -> list[str]:
     lines = [f"adapters: " + ", ".join(f"{a} {'found' if ok else 'missing'}" for a, ok in s["adapters"].items())
              + (f" (age {s['age_version']}; the vault's keys are {s['key_class']})" if s["age_version"] and s["key_class"]
                 else ""),
              f"keystore: {s['keystore'] or 'none'}" + (f" ({s['keystore_why']})" if s["keystore_why"] else "")]
     dev = s["device"]
-    held = "" if not dev else ("in the keystore" if dev["in_keystore"] else "its key does NOT open" if dev["error"]
-                               else "NOT in the keystore") + (f", {dev['sealed_by']}" if dev["sealed_by"] else "")
-    lines.append("device: " + (f"{dev['name']} ({dev['adapter']}, {held}, created {dev.get('created', '?')})" if dev
-                               else "none on this machine"))
-    if dev and dev["error"]:
-        lines.append(f"error: the device key does not open: {dev['error']}")
+    lines += _device_lines(dev)
     lines.append(f"recipients ({len(s['recipients'])}, {s['min_recipients']} at least per sealed store):")
     for r in s["recipients"]:
         c = r["canary"]

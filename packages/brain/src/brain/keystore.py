@@ -254,8 +254,8 @@ class SecretService(Backend):
     def get(self, key):
         value = self._lookup(key)
         if value is None and self._locked(key):
-            raise KeystoreError(f"the Secret Service could not be read (the entry {key} is in a locked keyring): unlock "
-                                "it in the desktop's session")
+            raise KeystoreError(f"the Secret Service could not be read (the entry {key} is in a locked keyring): "
+                                "unlock it in the desktop's session")
         return value
 
     def _ask(self, *call, **limits):
