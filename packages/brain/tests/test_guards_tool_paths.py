@@ -41,7 +41,7 @@ def test_tool_path_reads_a_path_as_claude_code_opens_it(tmp_path, monkeypatch):
     assert guards.tool_path("", "x") == guards.tool_path(" \t ", "x") == ""
     assert guards.tool_path(" a.md\u3000", str(tmp_path)) == os.path.join(str(tmp_path), "a.md")
     assert os.path.normcase(guards.tool_path("~/a.md", "x")) == os.path.normcase(os.path.join(str(tmp_path), "a.md"))
-    assert guards.tool_path("~", "x") == os.path.expanduser("~")
+    assert os.path.normcase(guards.tool_path("~", "x")) == os.path.normcase(str(tmp_path))
     w = str(tmp_path / "w")
     for name in ("~x/a.md", "~\\a.md", "\u0085a.md", "a.md\u001c", "$HOME/a.md"):   # names Claude Code keeps
         assert guards.tool_path(name, w) == os.path.join(w, name), name
