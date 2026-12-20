@@ -559,6 +559,20 @@ def test_the_targeted_tests_green_in_brain_ship_prove_a_head_none_of_whose_check
     assert tested == ([{"how": "tests", "onto": BASE, "commit": ships.HEAD, "by": "brain ship"}] if merged else [])
 
 
+def test_brain_ship_proves_the_base_its_tests_ran_on_not_the_one_after_the_ci_wait(asks, tmp_path):
+    """Behind main, caught up and tested on main at BASE; main moved to MOVED during the CI wait: no proof of MOVED."""
+    def gate(*a):
+        g = ships._gate()(*a)
+        g.base_sha, g.tested = MOVED, []   # the regate read main as it is now
+        return g
+    shas = iter([BASE, MOVED, MOVED, MOVED])
+    _hub, fake = ships._setup(tmp_path, 7, rules=[ships.BEHIND, (r"rev-parse --verify origin/main", lambda c, w: ship.Result(0, next(shas) + "\n")),
+                                                 (r"gh api graphql", ship.Result(0, _answer(sha=MOVED)))], repo="acme/engine")
+    ships._merger(fake, gate=gate).run()
+    [e] = ship.entries()
+    assert e["status"] == "failed" and "the merge's door" in e["reason"], e
+
+
 @pytest.mark.parametrize("behind", [False, True])
 def test_the_targeted_tests_red_in_brain_ship_take_the_earlier_green_stamp_away(asks, tmp_path, behind):
     _hub, fake = ships._setup(tmp_path, 7, rules=[(r"test --changed", ship.Result(1, "1 failed")), *([ships.BEHIND] if behind else [])],
@@ -846,6 +860,19 @@ def test_a_set_whose_pytest_did_not_start_keeps_its_proof(prs, monkeypatch, caps
     assert _ready(prs, "1", "--with", "2", "--test") == 1
     _land(prs, "merge", "pr1")
     assert _refused(prs, 2) == ""
+
+
+def test_the_reasons_no_proof_is_given_are_said(prs, monkeypatch):
+    t = mergetogether.Together([], steps=[mergetogether.Step(1, prs.heads[1], merged=True, github="a" * 40),
+                                          mergetogether.Step(2, prs.heads[2], merged=True, github="b" * 40)],
+                               result="c" * 40, tests_run=True, tests_rc=0)
+    t.gates = [mergeready.Gate(n, "acme/engine", prs.heads[n], "main") for n in (1, 2)]
+    monkeypatch.setattr(mergetogether, "_tree", lambda repo, commit: commit[:1] * 40)   # GitHub's tree is not the driver's
+    proof, why = mergetogether._set_proof(t, prs.repo)
+    assert proof is None and "GitHub merges with no driver, into another tree" in why and "merge main into it" in why
+    g = mergeready.Gate(1, "acme/engine", prs.heads[1], "main", base_sha=BASE, tested=[{"how": "tests", "onto": BASE, "by": "brain ship"}])
+    monkeypatch.setattr(mergetogether, "_holds", lambda *a: True)
+    assert mergetogether._proved_now(g, prs.repo).startswith("the targeted tests of brain ship green on the merge onto main")
 
 
 def test_a_set_red_in_the_other_order_takes_its_proof_away_too(prs, monkeypatch, capsys):

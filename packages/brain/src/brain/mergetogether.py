@@ -436,12 +436,19 @@ def _red_again(t: Together, repo: Path) -> None:
     more, so the stamp of each head that holds such a proof is removed."""
     if not t.tests_run or t.tests_rc in (None, 0, *NOT_RUN) or len(t.steps) < 2 or t.left:
         return
-    red = _tree(repo, t.result)
+    red, before = _tree(repo, t.result), _tree(repo, t.steps[-2].github)
+    last = t.steps[-1].pr
+
+    def same(p: dict, pr: int) -> bool:   # the same order by its tree (a commit of another clone may not be here), or any
+        if pr == last and p["onto_tree"] == before:
+            return True
+        with contextlib.suppress(AuditError):
+            return _tree(repo, str(p.get("commit") or "")) == red
+        return False
     for g in t.gates:
-        with contextlib.suppress(mergedoor.DoorError, AuditError):
-            for p in mergedoor.proofs(mergedoor.read_stamp(g.slug, g.head)):
-                if p["how"] == "together" and _tree(repo, str(p.get("commit") or "")) == red:
-                    mergeready.forget(g.slug, g.head)
+        with contextlib.suppress(mergedoor.DoorError):
+            if any(p["how"] == "together" and same(p, g.pr) for p in mergedoor.proofs(mergedoor.read_stamp(g.slug, g.head))):
+                mergeready.forget(g.slug, g.head)
 
 
 def prove_set(t: Together, repo: Path, required: bool) -> None:

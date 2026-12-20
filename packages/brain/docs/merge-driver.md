@@ -359,8 +359,9 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
   takes the proof of its earlier green run away. A last PR that gets no proof is told why: one stacked on another that
   also merged main in leaves the others at more than one commit, one whose file the merge driver joins merges on GitHub
   into another tree. The way out is the same: once the others merged, merge main into it.
-- Tests seen red by `brain ship`, alone or in a train, take the earlier stamp of that head away. Its targeted tests seen
-  green prove a head whose own checks were all skipped or neutral.
+- A step of `brain ship` that fails on the merge (its targeted tests red above all), alone or in a train, takes the earlier
+  stamp of that head away. Its targeted tests seen green prove a head whose own checks were all skipped or neutral, on the
+  base they ran on: main moved during its CI wait, the door refuses, and it is queued again.
 - One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
 - `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
   base nobody tested); `--disable-auto` merges nothing and passes.

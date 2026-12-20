@@ -790,6 +790,7 @@ class Merger:
         repo, pr = str(e["repo"]), int(e["pr"])
         branch = str(self._pr_data.get(_key(repo, pr), {}).get("headRefName") or "")
         merged = self._catch_up(scratch, base_ref, branch)
+        tested_on = self._sha(scratch, base_ref)   # the base the checks run on: the regate below may fetch a newer one
         try:
             self._checks(scratch, base_ref, merged)
         except StepFailed:
@@ -809,9 +810,8 @@ class Merger:
         else:
             mergeready.answer_local(g, head)
         if g.ready:
-            at = self._sha(scratch, base_ref)
-            if not g.tested and at and at == g.base_sha:   # no check of its own ran: the tests just seen green are its proof
-                g.tested = [{"how": "tests", "onto": at, "commit": head, "by": "brain ship"}]
+            if not g.tested and tested_on and tested_on == g.base_sha:   # no check of its own ran: these tests are its proof
+                g.tested = [{"how": "tests", "onto": tested_on, "commit": head, "by": "brain ship"}]
             with contextlib.suppress(OSError):
                 mergeready.stamp(g)
         self._door(repo, pr, head)

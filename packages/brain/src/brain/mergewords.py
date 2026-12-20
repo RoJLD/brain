@@ -422,20 +422,22 @@ def _sed(args: list[str]) -> bool:
     """Whether a sed runs no command: its scripts are read one command at a time, and one that is not understood is not
     known."""
     read = _script(args, "-e --expression", r"-[nEruszi]+|-i\S*|--(?:quiet|silent|regexp-extended|in-place\S*)", True)
-    for script in (read[0] or read[1][:1]) if read else ():
+    if not read or not (read[0] or read[1]):
+        return False   # its script comes from elsewhere: xargs, a file
+    for script in read[0] or read[1][:1]:
         i, script = 0, script.strip()
         while i < len(script):
             m = SED.match(script, i)
             if not m:
                 return False
             i = m.end() + len(script[m.end():]) - len(script[m.end():].lstrip("; \t\n"))
-    return bool(read)
+    return True
 
 
 def _awk(args: list[str]) -> bool:
     """Whether an awk runs no command: no system(), no pipe, no file of its own code."""
     read = _script(args, "-F -v", r"-[Fv].+", False)
-    return bool(read) and not any(AWK_RUNS.search(AWK_TEXT.sub("", s)) for s in read[1][:1])
+    return bool(read and read[1]) and not AWK_RUNS.search(AWK_TEXT.sub("", read[1][0]))
 
 
 def _own_file(word: str, call: str) -> bool:
