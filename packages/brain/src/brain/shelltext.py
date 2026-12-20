@@ -35,11 +35,12 @@ TICKS = re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.S)
 ANSI = re.compile(r"\$'[^'\\]*(?:\\.[^'\\]*)*'", re.S)
 PATTERN = re.compile(r"\$\{!?(?:\w+|[@*#?!$-])(?:\[[^\]]*\])?[#%/^,]")   # ${x#...}: its quotes are quotes, in a string too
 CASE = re.compile(r"(?:^|[\s;|&(){}\x01])case(?:[\s\x01]|\Z)")   # its patterns' ) would close the substitution
-TEST = re.compile(r"(?:\A|[;|&\n({`]|(?:\A|[\s;|&(])(?:if|then|while|until|do|else|elif|!))\s*\Z")   # before a [[
+TEST = re.compile(r"(?:\A|[;|&\n({)`]|(?:\A|[\s;|&(])(?:if|then|while|until|do|else|elif|!|time(?:\s+-p)?))\s*\Z")   # before a [[
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
-JOINS = re.compile(r"\$\\\n[({]|<\\\n<|\$\{[^}\n]*@P\}")   # an operator cut in two by a line continuation; ${x@P} runs x's text
+JOINS = re.compile(r"\$\\\n[({]|<\\\n<|\$\{[^}\n]{1,80}@P\}")   # an operator cut in two by a line continuation; ${x@P} runs x's text
 OPENS, GOES_ON = re.compile(r"[$@]?\("), re.compile(r"`\r?\n")   # PowerShell's brackets and line continuation
 HERE = re.compile(rf"@([{SINGLE}{DOUBLE}])[^\S\r\n]*\r?\n")
+COMMA = re.compile(r",\s*\Z")
 LONE_CR = re.compile(r"\r(?!\n)")   # a line's end for PowerShell, in a comment and before '@ too
 GLUED = re.compile(rf"[^\n]*[`@(){{}}$<>{SINGLE}{DOUBLE}]")   # what a # that may open a comment would hide, or not
 
@@ -107,7 +108,8 @@ class _Bash(_Reader):
             if start and c == "[" and t.startswith("[[", i) and t[i + 2:i + 3] in (" ", "\t", "\n") and \
                     TEST.search("".join(self.out[max(0, i - 40):i])):
                 i, start = self.condition(i), False
-            elif c == ")" and close and not brackets:
+                continue
+            if c == ")" and close and not brackets:
                 self.sure = self.sure and not tags
                 return i
             if c == "\\":
@@ -124,6 +126,7 @@ class _Bash(_Reader):
                 k = self.expansion(i, "", n)
                 i, start = self.blank(i, k, "\x01") if k > i + 1 else k, False
             elif c == "#" and start:
+                self.sure = self.sure and t[i - 1:i] not in ("(", "|")   # (#, |#: a comment, or a pattern's character
                 k = t.find("\n", i)
                 i = self.blank(i, n if k < 0 else k)
             elif c in "<>" or (start and c.isdigit() and COPY.match(t, i)):
@@ -335,9 +338,9 @@ class _PowerShell(_Reader):
                     i = self.blank(i, m.end() if m else i + 2)
                 else:   # glued to a word, it is a newline in that word
                     i, start = self.blank(i, i + 2, "\x01"), False
-            elif c == "@" and (m := HERE.match(t, i)) and (start or t[i - 1] in "=,(+[!"):
-                word = re.split(r"\s", t[max(0, i - 200):i])[-1]
-                if t[i - 1] == "=" and word[:1] not in ("$", "[", "=", "") and not re.fullmatch(r"\w+=", word):
+            elif c == "@" and (m := HERE.match(t, i)) and (start or t[i - 1] in "=,(+[!]:"):
+                word = re.split(r"\s", t[max(0, i - 200):i])[-1]   # $x=, [string], Name=, -Body:
+                if t[i - 1] in "=]:" and word[:1] not in ("$", "[", "=", "") and not re.fullmatch(r"\w+=|-[\w-]+:", word):
                     self.sure = False   # --body=@'...: the ' opens a plain string there
                 i = self.blank(i, self.here(m), "\x01")
             elif c in SINGLE or c in DOUBLE:   # a token that opens with a string ends with it
@@ -363,6 +366,8 @@ class _PowerShell(_Reader):
                 elif c == "#" and self.sure and i >= self.quiet:   # after a value, # opens a comment; inside a word, no
                     k = t.find("\n", i)
                     self.sure, self.quiet = not GLUED.match(t, i), n if k < 0 else k
+                if c in "\r\n" and COMMA.search("".join(self.out[max(0, i - 80):i])):
+                    self.out[i] = " "   # a list goes on after its comma
                 i, start = i + 1, c.isspace() or c in ";|&{},<>"
         if close:
             self.sure = False

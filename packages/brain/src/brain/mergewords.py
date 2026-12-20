@@ -33,19 +33,22 @@ EXPANDS = re.compile(r"[$`%*?\[{(@]")   # what a shell may still change in a wor
 MUTATION = re.compile(r"(?i)\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b")
 NAMES = re.compile(r"(?i)merge|enqueuePullRequest")   # no merge in a text that holds neither and computes nothing
 PULL_MERGE = re.compile(r"(?i)/pulls/[^/]+/merge/?(?:[?#].*)?$")   # whatever names the repo: /repositories/<id> too
-PR = re.compile(r"(?i)(?<![\w.-])pr(?![\w-])")
-AFTER_PR = re.compile(r"[^\w;|&$%-]+(-{1,2}[\w-]+(?:=[^\s;|&]*)?|[$%][^\s;|&]*|[\w./:#-]+)")   # the next word, in any quotes
+PR = re.compile(r"(?<![\w.-])pr(?![\w-])")   # gh reads its subcommands in lower case: the PR merges, in prose, is none
+AFTER_PR = re.compile(r"([^\w;|&$%-]+)(-{1,2}[\w-]+(?:=[^\s;|&]*)?|[$%][^\s;|&]*|[\w./:#-]+)")   # what is between, the next word
+BETWEEN = re.compile(r"[\s\\]*|,|[^.;!?]*['\"][^.;!?]*")   # two words of one command: blanks, {pr,merge}, 'pr', 'merge'
 PULLS_MERGE = re.compile(r"(?i)/pulls/[^\s/]+/merge\b")
+PUT_MERGE = [re.compile(p) for p in (r"/merge\b", r"\bPUT\b", r"(?<!\w)api\b")]   # gh api -X PUT $p/merge: its path in pieces
 GH_WORD = re.compile(r"(?i)(?<![a-z0-9])gh(?![a-z0-9])")
-# gh's own subcommand computed (gh $x, gh @a, gh pr ('mer'+'ge')), or gh's name (${G}h pr merge, ('g'+'h') pr merge)
-GH_COMPUTED = re.compile(r"(?i)(?<!\w)gh(?:\.exe)?[ \t]+(?:pr[ \t]+)?[$(@]")
-COMPUTED_GH = re.compile(r"(?i)[$)}]\w*[ \t]+pr[ \t]+merge\b")
+# gh's own subcommand computed (gh $x, gh @a, gh -R a/b pr "$1", f"gh pr {action} 7") in a call that says merge; or put
+# together (gh pr ('mer'+'ge')); or gh's name (${G}h pr merge, ('g'+'h') pr merge)
+GH_COMPUTED = re.compile(r"(?i)(?<!\w)gh(?:\.exe)?(?:\s+-{1,2}[\w-]+[= ]\S+){0,3}(?:\s+pr(?:\s+-{1,2}[\w-]+[= ]\S+){0,3})?\s+[\w-]*[${%@]")
+COMPUTED_GH = re.compile(r"(?i)[$)}]\w*[ \t]+pr[ \t]+merge\b|(?<!\w)gh(?:\.exe)?[ \t]+(?:pr[ \t]+(?:\([^()\s]*\+|\$\()|\$\()")
 GH_HELD = re.compile(r"(?i)(?<!\w)gh(?:\.exe)?[ \t][^;|&\n]*[$@]")
-MERGE_WORD = re.compile(r"(?i)(?<![\w-])merge(?![\w-])")
-GIT = re.compile(r"(?i)\bgit\b[^;|&\n]*")
+MERGE_WORD = re.compile(r"(?<![\w-])merge(?![\w-])")
+GIT = re.compile(r"(?i)\bgit\b(?:[ \t]+-[^\s;|&]+(?:[ \t]+[^\s;|&-][^\s;|&]*)?){0,4}[ \t]+merge(?![\w-])")   # git's own merge
 GH = re.compile(r"(?i)(?:[^\s\x01$]*[/\\])?gh(?:\.exe)?")
 DROPPED = re.compile(rf"[\\`]\r?\n|[`\\^{SINGLE}{DOUBLE}]")
-CUTS = {False: re.compile(r"[;|&\n()]|(?<!\S)[{}](?!\S)"), True: re.compile(r"[;|&\r\n(){}]")}   # by PowerShell or not
+CUTS = {False: re.compile(r"[;|&\n()]|(?<![^\s;|&()])[{}](?!\S)"), True: re.compile(r"[;|&\r\n(){}]")}   # by PowerShell or not
 TOKEN = re.compile(r"(?P<to>(?:(?<!\S)[\d*])?[<>]+[ \t]*)?(?P<word>[^\s<>]+)")   # to: the file of a redirection
 ASSIGNED = re.compile(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=")
 
@@ -76,18 +79,21 @@ restore rev-list rev-parse revert rm shortlog show show-branch show-ref stash st
 update-ref version whatchanged worktree write-tree""".split())
 # git's options that name a program to run
 GIT_RUNS = re.compile(r"(?i)--(?:exec|upload-pack|receive-pack|open-files|ext-diff|extcmd|textconv|config|template|separate)|ext::")
-GIT_LETTERS = {"rebase": ("-x",), "grep": ("-O",), "clone": ("-u", "-c"), "ls-remote": ("-u",)}   # in one letter
+GIT_LETTERS = {"rebase": "-\\w*x", "grep": "-\\w*O", "clone": "-\\w*[uc]", "ls-remote": "-\\w*u"}   # in one letter, joined or not
 GIT_CONFIG = re.compile(r"(?i)(?:user|color|advice|commit|core\.(?:quotepath|autocrlf|eol|longpaths|safecrlf)|diff\.renames)"
                         r"[\w.]*=[\w@.+ -]*")   # -c: a setting that names no program
-_AT = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/I?)"
-SED = re.compile(rf"""(?x) [;\s]* (?: (?:{_AT} (?:,[ ]*(?:[+~]\d+|{_AT}))? )? [ \t]* !? [ \t]*
-    (?: [pdqQ=gGhHxnND] | s(?P<d>[^\w\s\\]) (?:\\.|(?!(?P=d))[^\\\n])* (?P=d) (?:\\.|(?!(?P=d))[^\\\n])* (?P=d) [gpiIM\d]* )
-    [ \t]* (?:[;\n][;\s]*|\Z) )+""")   # never e, nor s///e: they run a command
-AWK_RUNS = re.compile(r"system|\||getline|@|-[a-zA-Z]*[fil]|--")
-# A variable some program runs, or reads a program's name from; its value is then one bare word
-RUN_BY_NAME = re.compile(r"(?i)\w*(?:EDITOR|PAGER|COMMAND|SHELL|PROMPT|ASKPASS|BROWSER|DIFF|LESS\w*|OPTS|OPTIONS)\w*|PS[0-4]|ENV"
-                         r"|BASH\w*|IFS|PATH|GIT_(?!AUTHOR|COMMITTER)\w*|LD_\w*|GH_(?:PATH|CONFIG_DIR)|PSDEFAULT\w*")
-BARE_VALUE = re.compile(r"[\w./:,+~-]*")
+_AT = r"(?:\d+|\$\(\([\w\s$+*/-]*\)\)|\$\{?\w+\}?|\$|/(?:\\.|[^/\\\n])*/I?)"   # a line: 7, $((n-3)), $n, $, /x/
+SED = re.compile(rf"""(?x) [;\s]* (?: {_AT} (?:,[ ]*(?:[+~]\d+|{_AT}))? )? [ \t]* !? [ \t]*
+    (?: [pdqQ=gGhHxnND{{}}] | [aic](?:\\\n|[ \\])[^\n]* | [sy](?P<d>[^\w\s\\]) (?:\\.|(?!(?P=d))[^\\\n])* (?P=d)
+        (?:\\.|(?!(?P=d))[^\\\n])* (?P=d) [gpiIM\d]* (?![\w]) )
+    (?=[ \t]*(?:[;\n}}]|\Z)|(?<=\{{))""")   # one command; never e, nor s///e: they run one of the shell's
+AWK_RUNS = re.compile(r"system|(?<!\|)\|(?!\|)|getline|@")
+# The variables whose value some program runs; refused when that value may be the merge
+RUN_BY_NAME = re.compile(r"(?:\w+_)?(?:EDITOR|PAGER|ASKPASS|BROWSER)|PROMPT_COMMAND|PS[0-4]|ENV|BASH_ENV|SHELL|LESSOPEN|LESSCLOSE"
+                         r"|GIT_(?:SSH|SSH_COMMAND|EXTERNAL_DIFF|PROXY_COMMAND)")
+# Programs that run the text they are given: the words of a merge in any order are enough (a verb put in by -f, or added
+# to a list). A second net, under the first one: what it forgets is caught there when the merge is named.
+RUNS_TEXT = frozenset("eval iex invoke-expression cmd powershell pwsh start-process saps start".split())
 GH_KNOWN = frozenset("""api attestation auth browse cache co codespace completion gist gpg-key help issue label org pr project
 release repo ruleset run search secret ssh-key status variable version workflow""".split())
 PR_KNOWN = frozenset("""checkout checks close comment create diff edit list lock merge ready reopen review revert status
@@ -103,9 +109,9 @@ SUBSCRIPT = re.compile(r"\w\[[^\]\n]*(?:\$\(|`)")   # a[$(...)]: bash runs it in
 
 LEADS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}   # before a command, in bash
 # PowerShell: what stands before a command or an expression: a keyword, an assignment's left side, a foreach's « $x in »
-PS_LEFT = re.compile(r"""(?ix) \s* (?: (?:return|throw|if|elseif|else|while|until|do|switch|foreach|for|try|catch|finally|begin
-    |process|end)(?![\w-]) (?=[\s\x01]|\Z) | \$[\w:]+\s+in(?=[\s\x01])
-    | (?:\[[\w.,\x01]*(?:\[\])?\]\s*){0,4} [$\x01][^=\s;|&,]* (?:\s*,\s*[$\x01][^=\s;|&,]*)* \s*[-+*/%]?= )""")
+PS_LEFT = re.compile(r"""(?ix) \s* (?: (?:return|throw|exit|else|do|try|finally|begin|process|end|default|:\w+)(?![\w-]) (?=[\s\x01]|\Z)
+    | (?:if|elseif|while|until|switch|foreach|for|catch|param)(?![\w-]) (?:\s*\x01+|(?=\s|\Z)) | \$[\w:]+\s+in(?=[\s\x01])
+    | (?:\[[\w.,\x01]*(?:\[[\w.,\[\]]*\])?\]\s*){0,4} (?:[$\x01]|(?<=\])::)[^=\s;|&,]* (?:\s*,\s*[$\x01][^=\s;|&,]*)* \s*[-+*/%]?= )""")
 PS_KEY = re.compile(r"\s*[\w-]+\s*=")   # in @{ }: Name = value
 PS_VALUE = re.compile(rf"[$(\[@,!+{SINGLE}{DOUBLE}]|\d+(?:\.\d+)?(?=\s*(?:[-,.+*/%|;)]|\Z))|-\w*\s*[$(\[\d]")   # no command's name
 # What runs a command given after it: its options, then the command
@@ -225,31 +231,34 @@ def _pulls_merge(path: str, call: str) -> bool:
 
 
 def _pr_merge(call: str) -> bool:
-    """Whether a text says pr, then merge: side by side in any quotes ('pr', 'merge'), or with options and computed
-    words alone between them (pr -R a/b merge)."""
+    """Whether a text says pr, then merge, as one command's words: side by side in any quotes ('pr', 'merge'), or with
+    options and computed words alone between them (pr -R a/b merge)."""
     for m in PR.finditer(call):
         i, option = m.end(), False
         for _ in range(9):
             m = AFTER_PR.match(call, i)
-            if not m or not (option or m[1][0] in "-$%" or m[1].lower().rstrip(".:") == "merge"):
+            if not m or not BETWEEN.fullmatch(m[1]):
                 break
-            if m[1].lower().rstrip(".:") == "merge":
+            if m[2].rstrip(".:") == "merge":
                 return True
-            i, option = m.end(), m[1][0] == "-" and "=" not in m[1]
+            if not option and m[2][0] not in "-$%":
+                break
+            i, option = m.end(), m[2][0] == "-" and "=" not in m[2]
     return False
 
 
 def names(call: str) -> bool:
-    """Whether a text names a merge by gh, in whatever quotes (``call``: :func:`bare`), or gh with its own subcommand
-    held by a variable."""
+    """Whether a text names a merge by gh, in whatever quotes, or gh with its own subcommand held by a variable while it
+    says merge."""
     return bool(COMPUTED_GH.search(call) or GH_WORD.search(call) and (
-        _pr_merge(call) or MUTATION.search(call) or PULLS_MERGE.search(call) or GH_COMPUTED.search(call)))
+        _pr_merge(call) or MUTATION.search(call) or PULLS_MERGE.search(call) or all(p.search(call) for p in PUT_MERGE)
+        or GH_COMPUTED.search(call) and MERGE_WORD.search(GIT.sub("", call))))
 
 
 def _says(call: str) -> bool:
-    """Whether a text holds the words of one, in any order and place, git's own commands left out."""
+    """Whether a text holds the words of one, in any order and place, git's own merge left out."""
     text = GIT.sub("", call)
-    return bool(GH_WORD.search(text) and re.search(r"(?i)\b(?:pr|api)\b", text) and MERGE_WORD.search(text))
+    return bool(GH_WORD.search(text) and re.search(r"\b(?:pr|api)\b", text) and MERGE_WORD.search(text))
 
 
 # --- the call's text ---
@@ -368,29 +377,61 @@ def _git(args: list[str], added: bool) -> bool:
     sub, rest = "".join(args[i:i + 1]), args[i + 1:]
     if not sub:
         return not added
-    if added and sub in ("rebase", "grep", "clone", "ls-remote", "fetch", "pull", "push") or any(
-            a.startswith(GIT_LETTERS.get(sub, ("ext::",))) for a in rest):
+    if sub == "config":   # read, or a setting that names no program
+        said = [a for a in rest if not a.startswith("-")]
+        return len(said) < 2 or any(re.fullmatch(r"--?(?:get|get-all|get-regexp|list|l)|get|list", a) for a in rest) or bool(
+            GIT_CONFIG.fullmatch("=".join(said)))
+    if added and sub in ("rebase", "grep", "clone", "ls-remote", "fetch", "pull", "push") or (
+            sub in GIT_LETTERS and any(re.match(GIT_LETTERS[sub], a) for a in rest)):
         return False
     texts = {i + 1 for i, a in enumerate(rest) if re.fullmatch(r"-\w*[mFbB]|--(?:message|file|grep|author|format)", a)}
     return sub in GIT_KNOWN and not any(GIT_RUNS.match(a) for i, a in enumerate(rest) if i not in texts)
 
 
-def _sed(args: list[str]) -> bool:
-    """Whether a sed runs no command: its scripts are read, and one that is not understood is not known."""
-    scripts, files, i = [], [], 0
+def _script(args: list[str], takes: str, flags: str) -> tuple[list[str], list[str]] | None:
+    """(the scripts given by an option, the positionals) of a sed or awk command; None when an option is not known.
+    ``takes``: the options that take a value, a script's first; ``flags``: a pattern of the others."""
+    scripts, pos, i = [], [], 0
     while i < len(args):
         a = args[i]
         i += 1
-        if a in ("-e", "--expression"):
-            scripts.append("".join(args[i:i + 1]))
+        if a in takes.split():
+            if a in ("-e", "--expression"):
+                scripts.append("".join(args[i:i + 1]))
             i += 1
-        elif re.fullmatch(r"-[nEruszi]+|-i\S*|--(?:quiet|silent|regexp-extended|in-place\S*)", a):
-            pass
-        elif a.startswith("-"):
-            return False
+        elif a.startswith("-") and len(a) > 1 and not pos:
+            if not re.fullmatch(flags, a):
+                return None
         else:
-            files.append(a)
-    return all(SED.fullmatch(s) for s in scripts or files[:1])
+            pos.append(a)
+    return scripts, pos
+
+
+def _sed(args: list[str]) -> bool:
+    """Whether a sed runs no command: its scripts are read one command at a time, and one that is not understood is not
+    known."""
+    read = _script(args, "-e --expression", r"-[nEruszi]+|-i\S*|--(?:quiet|silent|regexp-extended|in-place\S*)")
+    for script in (read[0] or read[1][:1]) if read else ():
+        i, script = 0, script.strip()
+        while i < len(script):
+            m = SED.match(script, i)
+            if not m:
+                return False
+            i = m.end() + len(script[m.end():]) - len(script[m.end():].lstrip("; \t\n"))
+    return bool(read)
+
+
+def _awk(args: list[str]) -> bool:
+    """Whether an awk runs no command: no system(), no pipe, no file of its own code."""
+    read = _script(args, "-F -v", r"-[Fv].+")
+    return bool(read) and not any(AWK_RUNS.search(s) for s in read[1][:1])
+
+
+def _own_file(word: str, call: str) -> bool:
+    """Whether a program's name is a file's path that may be the call's own script, whatever it is called (./test,
+    bin/brain): a relative path, or one the call writes."""
+    return bool(re.search(r"[/\\]", word)) and (not re.match(r"[/~$]|[A-Za-z]:|%", word) or bool(
+        re.search(r">\s*[\"']?" + re.escape(word), call)))
 
 
 def _harmless(program: str, args: list[str], powershell: bool, added: bool) -> bool:
@@ -400,19 +441,23 @@ def _harmless(program: str, args: list[str], powershell: bool, added: bool) -> b
         return True   # nothing after it: exec 3>&1
     if program not in KNOWN[powershell]:
         return False
-    if program == "git":
-        return _git(args, added)
-    if program == "sed":
-        return _sed(args)
-    if program in ("awk", "gawk"):
-        return not any(AWK_RUNS.search(a) for a in args)
-    if program == "find":
-        return not added and not any(re.match(r"-(?:exec|ok|fprint|fls)", a) for a in args)
+    if program in ("git", "sed", "awk", "gawk"):
+        return _git(args, added) if program == "git" else not added and (_sed if program == "sed" else _awk)(args)
+    if program == "brain":
+        return next((a for a in args if not a.startswith("-")), "") != "timed"   # it times the command it is given
+    if program == "find":   # what -exec runs is read in turn
+        if added or len(args) > MOST:
+            return False
+        for i, a in enumerate(args):
+            ran, end = _program("".join(args[i + 1:i + 2])), next((k for k in range(i, len(args)) if args[k] in (";", "+")), None)
+            if re.match(r"-(?:ok|fprint|fls)", a) or a.startswith("-exec") and (
+                    end is None or ran == "gh" or not _harmless(ran, args[i + 2:end], powershell, True)):
+                return False
+        return True
     if program in ("rg", "sort"):
         return not added and not any(re.match(r"--(?:pre|hostname-bin|compress-prog|files0)", a) for a in args)
     if not powershell and program in ("test", "[", "[[", "declare", "typeset", "local", "export", "readonly", "read", "unset", "printf"):
-        return not any(SUBSCRIPT.search(a) or RUN_BY_NAME.fullmatch(a.partition("=")[0])
-                       and not BARE_VALUE.fullmatch(a.partition("=")[2]) for a in args)
+        return not any(SUBSCRIPT.search(a) or ((m := ASSIGNED.match(a)) and _run_by_name(m[1], a[m.end():])) for a in args)
     if powershell and any(re.match(r"(?i)\W*(?:function|alias|env|variable):", a) for a in args):
         return False   # a file's cmdlet on a drive that holds functions: it makes a command
     if powershell and program in ("%", "foreach", "foreach-object") and len(args) > 1:   # % Name 'x' calls the method Name
@@ -420,17 +465,31 @@ def _harmless(program: str, args: list[str], powershell: bool, added: bool) -> b
     return True
 
 
+def _run_by_name(name: str, value: str) -> bool:
+    """Whether a variable some program runs (PAGER) is given a value that may be a merge: it names one, or expands."""
+    return bool(RUN_BY_NAME.fullmatch(name)) and (bool(re.search(r"[$`(]", value)) or names(bare(value)))
+
+
 NAMED = re.compile(r"""(?<![\w${])([A-Za-z_]\w*)(?:=("(?:[^"`\\$]|\$(?!\())*"|'[^']*'|[^\s;|&()'"`\\]*)(?=[\s;|&)]|\Z))?""")
+PS_NAMED = re.compile(rf"""(?i)\$(?:(?:script|global|local):)?(\w+)(?:\s*=\s*([{SINGLE}][^{SINGLE}\n]*[{SINGLE}]|[{DOUBLE}][^{DOUBLE}`\n$]*[{DOUBLE}])
+    (?=\s*(?:[;\r\n]|\Z))|(\s*(?:[-+*/]=|=|,\s*\$|in\b)))?""", re.X)
+HELD = frozenset("git gh brain grep rg jq curl find sed awk python python3 py node npm uv uvx cargo go make kubectl".split())
 
 
 @lru_cache(maxsize=4)
-def _assigned(call: str) -> dict[str, str]:
-    """What each bash variable holds, where the call gives it one text written in clear and nothing else in it may give
-    another: its name stands nowhere else without its $ (read B, for B in, printf -v B)."""
+def _assigned(call: str, powershell: bool) -> dict[str, str]:
+    """What each variable holds, where the call gives it one text written in clear and nothing else in it may give
+    another: in bash, its name stands nowhere else without its $ (read B, for B in, printf -v B). Only where that text
+    begins by a program of HELD: were the variable empty after all (RUN=echo under a condition), what follows it would be
+    the command."""
     said: dict[str, set[str | None]] = {}
-    for m in NAMED.finditer(call):
-        said.setdefault(m[1], set()).add(m[2])
-    return {name: word.strip("'\"") for name, held in said.items() if len(held) == 1 for word in held if word}
+    for m in (PS_NAMED if powershell else NAMED).finditer(call):
+        if powershell and not (m[2] or m[3]):
+            continue   # read, not given
+        said.setdefault(m[1].lower() if powershell else m[1], set()).add(m[2])
+    texts = {name: word[1:-1] if word[:1] in (*SINGLE, *DOUBLE) else word
+             for name, held in said.items() if len(held) == 1 for word in held if word}
+    return {k: v for k, v in texts.items() if _program(v if powershell else (v.split() or [""])[0]) in HELD}
 
 
 # --- each statement ---
@@ -443,13 +502,13 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
         operator = span.before == "&"
         while m := PS_LEFT.match(mask, a, b) or (span.keys and PS_KEY.match(mask, a, b)):
             a, operator = m.end(), False
-            name = re.fullmatch(r"(?i)\s*\$(?:env:)?(\w+)\s*\+?=", m[0])
-            gives = gives or bool(name and RUN_BY_NAME.fullmatch(name[1])
-                                  and not BARE_VALUE.fullmatch(command[a:b].strip(f" \t{SINGLE}{DOUBLE}")))
+            name = re.fullmatch(r"(?i)\s*\$env:(\w+)\s*\+?=", m[0])
+            gives = gives or bool(name and _run_by_name(name[1].upper(), command[a:b]))
         if m := re.compile(r"\s*\.(?=[\x01$\s])").match(mask, a, b):
             a, operator = m.end(), True
         a += len(mask[a:b]) - len(mask[a:b].lstrip())
-        value_only = not operator and bool(PS_VALUE.match(command, a, b))
+        value_only = not operator and (bool(PS_VALUE.match(command, a, b)) or (
+            span.before == "}" and command[a:a + 1] in "-.)"))   # what follows a block: its command's options, a method
     spots = [m.span("word") for m in TOKEN.finditer(mask, a, b) if not m["to"]]
     raw = [command[s:e] for s, e in spots]
     words = [value(r, powershell) if "\x01" in mask[s:e] else r for r, (s, e) in zip(raw, spots, strict=True)]
@@ -465,7 +524,7 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
     if not powershell:
         while j < len(words) and (words[j] in LEADS or ASSIGNED.match(words[j])):
             m = ASSIGNED.match(words[j])
-            gives = gives or bool(m and RUN_BY_NAME.fullmatch(m[1]) and not BARE_VALUE.fullmatch(words[j][m.end():]))
+            gives = gives or bool(m and _run_by_name(m[1], raw[j][raw[j].index("=") + 1:] if "=" in raw[j] else ""))
             j += 1
     while j < len(words) and _program(words[j]) in THROUGH and raw[j] == words[j]:
         m = THROUGH[_program(words[j])].match(" ".join([*(re.sub(r"\s", "\x02", r) for r in raw[j + 1:j + 25]), ""]))
@@ -475,17 +534,19 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
         added = added or _program(words[j]) == "xargs"
         j = at
         while j < len(words) and ASSIGNED.match(words[j]):
-            gives = gives or bool(RUN_BY_NAME.fullmatch(ASSIGNED.match(words[j])[1]))
+            gives = gives or _run_by_name(ASSIGNED.match(words[j])[1], raw[j].partition("=")[2])
             j += 1
     if gives and call.names:
         return Found(text, None, words[0][:40])
     if j >= len(words) or (not powershell and raw[j].startswith("((")):
         return None
     word, args, args_raw = words[j], words[j + 1:], raw[j + 1:]
-    held = None if powershell else re.fullmatch(r"\$\{?(\w+)\}?", word)
-    said = _assigned(call.raw).get(held[1], "") if held else ""
-    if said:   # B=~/bin/brain; $B item ...: what the shell makes of it, its words split when it is not in quotes
-        word, *more = [said] if raw[j][:1] == '"' else said.split() or [said]
+    if powershell and (glued := re.match(r"([\w.-]+)\(", raw[j])):   # Write-Host('x'), exit(1)
+        word, args, args_raw = glued[1], [raw[j][glued.end() - 1:], *args], [raw[j][glued.end() - 1:], *args_raw]
+    held = re.fullmatch(r"\$\{?(\w+)\}?", word)
+    said = _assigned(call.raw, powershell).get(held[1].lower() if powershell else held[1], "") if held else ""
+    if said:   # B=~/bin/brain; $B item ...: what the shell makes of it; bash splits it when it is not in quotes
+        word, *more = [said] if powershell or raw[j][:1] == '"' else said.split() or [said]
         args, args_raw = [*more, *args], [*more, *args_raw]
     program = _program(word)
     if program == "gh":
@@ -494,12 +555,13 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
             clear = GH.fullmatch(mask, *spots[j]) and not added and not computed
             plain = _plain(command, spots[j][1], powershell) if clear else None
             return Found(command[spots[j][0]:b], plain if plain and merges(list(plain)) else None)   # by these words alone
-        return Found(text, None, "gh") if call.names and (added or not _in_clear(args, args_raw)) else None
+        return Found(text, None, "gh") if (call.names or call.says) and (added or not _in_clear(args, args_raw)) else None
     if EXPANDS.search(program) and program not in KNOWN[powershell]:   # a program the text does not say
         return Found(text, None, word[:40]) if call.names or call.says or merges(args[:60], call.text, args_raw[:60]) else None
     if span.defines:
         return Found(text, None, word[:40]) if call.names else None
-    if call.names and not _harmless(program, args, powershell, added):
+    if call.names and (_own_file(word, call.raw) or not _harmless(program, args, powershell, added)) or (
+            call.says and program in RUNS_TEXT):
         return Found(text, None, program[:40])
     if program not in KNOWN[powershell]:   # env gh $sub, ssh box gh $sub
         for k, w in enumerate(words[j + 1:], j + 1):
@@ -523,32 +585,40 @@ def _spans(mask: str, powershell: bool) -> list[_Span]:
     """Where each statement of the masked text is: between the marks that end one. In bash, the words of an array and
     the patterns of a case are none."""
     out: list[_Span] = []
-    a, before, opened, arrays = 0, "", 0, []
-    table = mask.find("@{") if powershell else -1
+    a, before, table = 0, "", mask.find("@{") if powershell else -1
+    opened: list[str] = []   # bash: the ( , the arrays (=) and the cases open here; in? a pattern of that case is read
+    first = 0                # where the statements of that pattern begin in out
+    words: list[_Span] = []  # those of the array open here: commands after all, if it never ends
     for m in [*CUTS[powershell].finditer(mask), None]:
         b, mark = (m.start(), m[0]) if m else (len(mask), "")
-        blank = not mask[a:b].strip()
-        if not blank and not arrays:
-            out.append(_Span(a, b, before, not powershell and mark == "(" and bool(re.compile(r"\(\s*\)").match(mask, b)),
+        text, top = mask[a:b].strip(), opened[-1] if opened else ""
+        if text:
+            (words if "=" in opened else out).append(_Span(a, b, before, not powershell and mark == "(" and bool(re.compile(r"\(\s*\)").match(mask, b)),
                              0 <= table < a))
-        if not powershell and mark == "(":
-            opened += 1
-            if arrays or mask[b - 1:b] == "=":
-                arrays.append(opened)
-        elif not powershell and mark == ")":
-            if arrays and arrays[-1] == opened:
-                arrays.pop()
-            elif not opened:   # no ( before it: a case's pattern ends here, its alternatives cut by |
-                end = b
-                while out and out[-1].b == end:
-                    last = out.pop()
-                    if last.before != "|":
-                        break
-                    end = last.a - 1
-            opened = max(0, opened - 1)
         if m:
             a, before = m.end(), mark
-    return out
+        if powershell or top == "=" and mark not in "()":
+            continue
+        if CASES.match(text):
+            opened.append("in?")
+            top, first = "in?", len(out) - (mark == ")")
+        elif top in ("in", "in?") and text.split()[:1] == ["esac"]:
+            opened.pop()
+            top = opened[-1] if opened else ""
+        if mark == "(" and top != "in?":
+            opened.append("=" if top == "=" or mask[b - 1:b] == "=" else "(")
+        elif mark == ")" and top == "in?":   # the pattern ends: it is no command, nor what | cuts in it
+            del out[first:]
+            opened[-1] = "in"
+        elif mark == ")" and top in ("(", "="):
+            opened.pop()
+            words = words if "=" in opened else []
+        elif mark == ";" and top == "in" and mask[b + 1:b + 2] in (";", "&"):
+            opened[-1], first = "in?", len(out)
+    return out + words
+
+
+CASES = re.compile(r"(?:(?:then|do|else|elif|if|while|until|!|time)\s+)*case\s")   # a statement that opens a case
 
 
 @lru_cache(maxsize=64)
@@ -572,18 +642,20 @@ def statements(command: str, powershell: bool) -> tuple[Found, ...]:
 
 
 def _call(command: str) -> _Call:
-    if "\\" in command:   # letters written by their numbers: $'\x67h', in whatever quotes
-        command = re.sub(r"\$(?=')", "", NUMBERED.sub(_escaped, command)) if NUMBERED.search(command) else command
+    """What the call says, read four ways: its quotes and escapes dropped (g\\h, "g"h), its quotes as blanks (PowerShell's
+    'pr'merge), as it is written ('pr', 'merge'), and its \\n and \\t as the blanks printf and $'...' make of them."""
+    if "\\" in command and NUMBERED.search(command):   # letters written by their numbers: $'\x67h'
+        command = re.sub(r"\$(?=')", "", NUMBERED.sub(_escaped, command))
     text = bare(command)
-    apart = re.sub(rf"[{SINGLE}{DOUBLE}]", " ", command)   # PowerShell's 'pr'merge is two words
-    return _Call(command, text, names(text) or names(apart), _says(text))
+    ways = {text, command, re.sub(rf"[{SINGLE}{DOUBLE}]", " ", command), bare(re.sub(r"\\[nrt]", " ", command))}
+    return _Call(command, text, any(map(names, ways)), any(map(_says, ways)))
 
 
 def _read(command: str, powershell: bool, call: _Call, depth: int) -> list[Found]:
     text = shelltext.read(command, powershell)
     if depth > DEEPEST or not text.sure:   # no safe reading: what may name a merge by gh is refused
         return [Found(command, None)] if call.names or ENCODED.search(command) or (
-            GH_WORD.search(call.text) and (MERGE_WORD.search(GIT.sub("", call.text)) or GH_HELD.search(call.text))) else []
+            GH_WORD.search(call.text) and (call.says or GH_HELD.search(call.text))) else []
     out = []
     for span in _spans(text.mask, powershell):
         found = _statement(command, text.mask, span, powershell, call)

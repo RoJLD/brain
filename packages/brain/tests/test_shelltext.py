@@ -51,7 +51,7 @@ BASH_RUNS = [
 BASH_NAMES = [
     f"echo '{M}'", f"git commit -m 'docs: {M} is refused'", f"cat <<'EOF'\n$({M}) and `{M}`\nEOF",
     f"cat <<EOF\n{M}, \\$({M}) and \\`{M}\\`\nEOF", f"git commit -m \"$(cat <<'EOF'\nit's `{M}`\nEOF\n)\"",
-    f"case '{M}' in x) echo a;; *) echo b;; esac", f"[[ '{M}' == x ]] || echo no", f"a=('{M}' x); echo \"${{#a[@]}}\"", f"B=echo; $B '{M}'",
+    f"case '{M}' in x) echo a;; *) echo b;; esac", f"[[ '{M}' == x ]] || echo no", f"a=('{M}' x); echo \"${{#a[@]}}\"", f"B=grep; $B -c '{M}' /dev/null",
     f"echo '{M}' | sed -n '1,5p' | grep -c gh", f"exec 3>&1; echo '{M}'", f"echo \"say \\`{M}\\`\"", f"echo \"say \\$({M})\"", f": # `{M}`", f"grep -c '{M}' /dev/null", f"cat <<E'O'F\n`{M}`\nEOF",
     "x=1; echo \"${x#'\"'}\" 'gh pr merge 7'", f"echo $((1<<2)) '{M}'", f"echo $'it\\'s {M}'",
 ]

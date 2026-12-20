@@ -16,4 +16,5 @@ section: Added
 - A set's proof (`brain merge-ready --with ... --test`) is the last PR's for the merge GitHub makes: it holds while the
   base has the files the others left and the PR leaves the base where it did in the set, so not for a PR stacked on one
   that was squashed or rebased since. The last PR's own change needs a test of its own, and all it chooses run. A set run again
-  and now red loses its proof, and a head whose checks were all skipped or neutral is tested before it merges.
+  and now red loses its proof, a head seen red by `brain ship` or its train its stamp, and a head whose checks were all
+  skipped or neutral is tested before it merges.

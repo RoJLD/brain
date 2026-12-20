@@ -44,6 +44,7 @@ the remote's, else the PR's URL's.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -351,6 +352,12 @@ def unstamp(g: Gate) -> None:
             raise GateError(f"the stamp of a head that blocks now could not be removed: {exc}") from None
 
 
+def forget(slug: str, head: str) -> None:
+    """The stamp of a head whose tests were just seen red, whoever ran them, removed: no green answer any more."""
+    with contextlib.suppress(OSError):
+        stamp_path(slug, head).unlink(missing_ok=True)
+
+
 def _open(g: Gate, data: dict) -> None:
     state, draft, conflict = data.get("state"), data.get("isDraft"), data.get("mergeable") == "CONFLICTING"
     g.add("open", state == "OPEN" and not draft and not conflict,
@@ -520,7 +527,8 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
     g.rollup = rollup if isinstance(rollup, list) else []
     if rollup and g.tested:
         from .mergetrain import ci_proved   # mergetrain imports this module
-        g.tested = g.tested if ci_proved(rollup) else []   # all skipped or neutral: green, and nothing ran on its tree
+        if ci(rollup)[0] and not ci_proved(rollup):   # all skipped or neutral: green, and nothing ran on its tree
+            g.tested = []
     if not rollup and not has_ci(slug, cfg):   # no CI declared: the merger's local checks answer it (LOCAL)
         g.add("ci", False, no_ci_detail(slug), local=True)
     else:

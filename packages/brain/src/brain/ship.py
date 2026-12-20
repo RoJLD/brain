@@ -793,9 +793,7 @@ class Merger:
         try:
             self._checks(scratch, base_ref, merged)
         except StepFailed:
-            if not merged:   # red on the PR's own head: its earlier green stamp is none for the merge guard either
-                with contextlib.suppress(OSError):
-                    mergeready.stamp_path(repo, g.head).unlink(missing_ok=True)
+            mergeready.forget(repo, g.head)   # red on its merge onto the base: its earlier green stamp is none either
             raise
         head = self._sha(scratch, "HEAD") if merged else g.head
         no_ci = any(c.get(mergeready.LOCAL) for c in g.checks)   # the repo declares no CI: no check to await
@@ -811,6 +809,9 @@ class Merger:
         else:
             mergeready.answer_local(g, head)
         if g.ready:
+            at = self._sha(scratch, base_ref)
+            if not g.tested and at and at == g.base_sha:   # no check of its own ran: the tests just seen green are its proof
+                g.tested = [{"how": "tests", "onto": at, "commit": head, "by": "brain ship"}]
             with contextlib.suppress(OSError):
                 mergeready.stamp(g)
         self._door(repo, pr, head)

@@ -349,7 +349,8 @@ def _proved_now(g: mergeready.Gate, repo: Path) -> str:
     if p["how"] == "head":
         return f"the head holds {g.base} at {g.base_sha[:8]}: its own checks ran on the merged tree"
     before = ", ".join(f"#{n}" for n in p.get("after") or []) if p["how"] == "together" else ""
-    return (f"{p.get('tests')} test module(s) green on the merge onto {g.base} at {g.base_sha[:8]}"
+    ran = f"{p['tests']} test module(s)" if "tests" in p else f"the targeted tests of {p.get('by') or 'a merger'}"
+    return (f"{ran} green on the merge onto {g.base} at {g.base_sha[:8]}"
             + (f", with {before} before it" if before else ""))
 
 
@@ -360,7 +361,8 @@ def _test_merge(g: mergeready.Gate, repo: Path, python: str, project: str) -> st
     if not s.merged or s.as_text:
         return f"its merge conflicts on {', '.join(s.conflicts or s.as_text) or '(no tree)'}: merge {g.base} into it"
     tests, note, failed = chosen_tests(repo, g.base_sha, s.github, project)
-    failed = failed or untested_code(repo, g.base_sha, s.github, tests)
+    if not failed and _fork(repo, g.base_sha, g.head) != g.base_sha:   # else its own CI saw this tree, and skipped it
+        failed = untested_code(repo, g.base_sha, s.github, tests)
     if failed:
         return failed
     if tests:
@@ -406,10 +408,11 @@ def _set_proof(t: Together, repo: Path) -> tuple[dict | None, str]:
         return None, ""
     before, last = t.steps[-2].github, t.steps[-1]
     if last.as_text or _tree(repo, last.github) != _tree(repo, t.result):
-        return None, ""
+        return None, ("GitHub merges with no driver, into another tree than the one tested here: once they merged, merge "
+                      f"{t.gates[-1].base} into it")
     why, fork = untested_code(repo, before, last.github, t.own), _fork(repo, before, last.head)
     if why or not fork:
-        return None, why or f"it leaves the PRs before it at more than one commit: merge {t.gates[-1].base} into it"
+        return None, why or f"it leaves the PRs before it at more than one commit: once they merged, merge {t.gates[-1].base} into it"
     return {"how": "together", "onto_tree": _tree(repo, before), "merge_base": fork, "commit": t.result,
             "tests": len(t.tests), "after": [s.pr for s in t.steps[:-1]]}, ""
 
@@ -425,16 +428,20 @@ def _proved_in_order(g: mergeready.Gate, t: Together, repo: Path) -> str:
     return f"tests green with {', '.join(f'#{n}' for n in before)} before it: it merges after them" if ok else ""
 
 
+NOT_RUN = (124, 127)   # run_tests: no answer in time, no Python: nothing was seen red
+
+
 def _red_again(t: Together, repo: Path) -> None:
-    """The set's tests are red: an earlier green run of the same set on the same tree proves nothing any more, so the
-    stamp of the last head that holds its proof is removed."""
-    if not t.tests_run or t.tests_rc in (None, 0) or len(t.steps) < 2 or t.left:
+    """The set's tests are red: an earlier green run on the same merged tree, in whatever order, proves nothing any
+    more, so the stamp of each head that holds such a proof is removed."""
+    if not t.tests_run or t.tests_rc in (None, 0, *NOT_RUN) or len(t.steps) < 2 or t.left:
         return
-    g, tree = next(g for g in t.gates if g.pr == t.steps[-1].pr), _tree(repo, t.steps[-2].github)
-    with contextlib.suppress(mergedoor.DoorError):
-        rec = mergedoor.read_stamp(g.slug, g.head)
-        if rec and any(p["how"] == "together" and p["onto_tree"] == tree for p in mergedoor.proofs(rec)):
-            mergeready.stamp_path(g.slug, g.head).unlink(missing_ok=True)
+    red = _tree(repo, t.result)
+    for g in t.gates:
+        with contextlib.suppress(mergedoor.DoorError, AuditError):
+            for p in mergedoor.proofs(mergedoor.read_stamp(g.slug, g.head)):
+                if p["how"] == "together" and _tree(repo, str(p.get("commit") or "")) == red:
+                    mergeready.forget(g.slug, g.head)
 
 
 def prove_set(t: Together, repo: Path, required: bool) -> None:

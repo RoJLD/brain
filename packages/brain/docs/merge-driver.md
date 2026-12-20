@@ -301,17 +301,19 @@ merge ...` around a plain merge are fine.
 **A call that names a merge in a text runs known programs only.** A commit message, a PR's body, a search or a
 variable may hold `gh pr merge 7`; something else in the call may then run it (`eval`, `trap`, `python -c`, `iex`, a script
 the call has just written). The guard does not list what could, a list with no end. It lists the programs known to run
-nothing of what they are given (`brain.mergewords`: printing, searching, files, git's own commands, gh's, brain), and
-refuses the call when any other stands in it:
+nothing of what they are given (`brain.mergewords`: printing, searching, files, git's own commands, gh's, brain's but
+`brain timed`), by their name, not by a relative path (`./test` may be that script), and refuses the call when any other
+stands in it:
 
 ```bash
 git commit -m 'docs: gh pr merge 7 is refused' && git push          # goes on: git runs nothing of its message
 python fix.py && git commit -m 'docs: gh pr merge 7 is refused'     # refused: python is not known to run nothing
 ```
 
-The way out is two calls, or the long text written to a file by the Write tool first. A merge written plainly is judged
+The way out is two calls, or the long text written to a file by the Write tool first. An option that runs
+one (`git rebase -x`, `sed`'s `e`, `find -exec python`) counts as another program. A merge written plainly is judged
 for itself and is no such text: `pytest -q && gh pr merge 31 -R acme/notes --merge` goes on. On 287,163 shell calls of past
-sessions, this rule refused 65 more than the reading before it, most of them Python or a script written in the call.
+sessions, this rule refused 51 more than the reading before it, nearly all of them Python or a script written in the call.
 
 The guard reads the call as its shell does (`brain.shelltext`), so it knows what runs from what only names a merge. Four
 refusals surprise:
@@ -323,7 +325,7 @@ refusals surprise:
   hold.
 - **A call whose quotes cannot be followed** is refused when its text names gh and a merge, or may: a quote or a heredoc
   never closed, a heredoc closed by `EOF)` inside `$( )`, a `case` there, bash's `${ cmd; }`, PowerShell's `--%`, a `#`
-  glued to a word before a quote (a comment or not, by what is before it).
+  glued to a bracket or, before a quote, to a word (a comment or not, by what is before it).
 - **In PowerShell**, an argument that Windows PowerShell 5.1 hands over as other words is not plain: an empty one
   (`--subject ''` is dropped, and the next option becomes the subject), a `"` inside one, a `\` before its closing quote,
   text glued to a closing quote (`'x'--repo=...`), `-Racme/a.b`.
@@ -351,11 +353,14 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
   tested on. The proof no longer holds, and `--test` does not give another: the gate blocks first, main having moved
   under the files both PRs touch. Merge main into the stacked PR; its CI then runs on the merged tree.
 - No test chosen proves nothing, and blocks, unless the change is prose alone (`.md`, `.rst`; a `.txt` may be
-  `requirements.txt` or data). In a set, the last PR's own change needs a test of its own: another PR's prove nothing of
+  `requirements.txt` or data), or the head holds main and its own CI skipped every job on that tree. In a set, the last PR's own change needs a test of its own: another PR's prove nothing of
   it. The way out is to merge the base into the PR: its CI then runs on the merged tree.
-- Every test the last PR's own change chooses runs in a set too, beside the set's. A set run again and now red takes the
-  proof of its earlier green run away. A last PR that gets no proof is told why: one stacked on another that also merged
-  main in leaves the others at more than one commit, and is tested alone (`--test`) once they merged.
+- Every test the last PR's own change chooses runs in a set too, beside the set's. A set run again and now red, in whatever order,
+  takes the proof of its earlier green run away. A last PR that gets no proof is told why: one stacked on another that
+  also merged main in leaves the others at more than one commit, one whose file the merge driver joins merges on GitHub
+  into another tree. The way out is the same: once the others merged, merge main into it.
+- Tests seen red by `brain ship`, alone or in a train, take the earlier stamp of that head away. Its targeted tests seen
+  green prove a head whose own checks were all skipped or neutral.
 - One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
 - `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
   base nobody tested); `--disable-auto` merges nothing and passes.
