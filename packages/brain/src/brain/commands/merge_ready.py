@@ -25,7 +25,9 @@ USAGE = """\
                         brain ship's local checks answer); the review's stamp for the head
                         with no finding open (none for a PR whose every file merge.repos.<owner/name>.review_exempt
                         covers); for a public repo, the public check's stamp; nothing private in the PR's title and
-                        body (a private repo's: no secret). Exit 0, a stamp under
+                        body (a private repo's: no secret); with claims on (config.json coordination.claims), no
+                        earlier open PR naming an item its changelog fragments name (same-item; gh pr list, fail
+                        closed). Exit 0, a stamp under
                         <BRAIN_HOME>/merge-ready and the head to merge (gh pr merge --match-head-commit), else exit 1
                         and what blocks (2: gh or git failed)
   brain merge-ready PR --with PR... [--test] [--python P] [...]   the PRs merged together, in that order: each
