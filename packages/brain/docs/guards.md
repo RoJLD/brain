@@ -1108,6 +1108,23 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   --run` refuses to start there too. Without `merge.merger`, nothing changes. Override, the owner's:
   `BRAIN_GUARD_ALLOW=merges:merger`.
 
+- **A second PR of one item** (`merges:same-item`; wi-brain-no-double-work, brain.sameitem): with claims on
+  (config.json `coordination.claims`, else two seats declared on the machine; off by default), a pull request opened
+  while another open PR of its repo names an item its branch names is refused, the other PR named. An item is named
+  by a changelog fragment the branch adds since its merge base with the base (`changes/<item>.md`,
+  `<item>-<suffix>.md`; without the graph, `wi-x.md` and `wi-x-2.md` count as one item, `wi-x-2.md` and
+  `wi-x-3.md` never), never by the title or the body; a slug-named fragment names none. The opening paths read: `gh
+  pr create` and its alias `gh pr new` (their `--head`, `--base`, `--repo`; else the folder's branch, origin's default
+  branch and origin), `gh api`'s POST on `repos/O/R/pulls` (its `head` and `base` fields, `-f head=x` or `-fhead=x`),
+  in the call or a command it runs (`bash -c`, a wrapper, PowerShell). Refused with claims on, since the guard does not
+  read their branch: `gh api`'s POST on `.../pulls` with a body (`--input`) and `gh api graphql`'s `createPullRequest`
+  (`gh pr create` is the door); a graphql mutation read from a file is not seen. An opening from a folder outside the
+  repo's checkout passes, logged. A PR stacked on the other's branch (`--base <its branch>`) passes. The open PRs
+  are one `gh pr list` (within what the call's deadline leaves); when it fails, is slow or answers garbage, the call
+  passes and the failure goes to `ledger/errors.log`: `brain merge-ready`'s `same-item` check, which fails closed,
+  still stands before the merge. Claims off, nothing is read. Override, the owner's:
+  `BRAIN_GUARD_ALLOW=merges:same-item`.
+
 ### How the guards read a diff
 
 The commit guards (secrets, conflict markers, the public check), `brain impact`, `brain check --public --history`,

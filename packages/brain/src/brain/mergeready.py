@@ -26,7 +26,11 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   owner, projects and hosts;
 - **pins**: each pinned decision the change touches (brain.pins) is kept or overridden in the PR body: ``Keeps <id or
   alias>`` for one in force, ``Overrides <id or alias>: <why>`` for one a later ADR supersedes (in a public repo's PR,
-  its alias: ``brain adr pin --alias``, else ``pin-<8 hex>``).
+  its alias: ``brain adr pin --alias``, else ``pin-<8 hex>``);
+- **same-item** (wi-brain-no-double-work, brain.sameitem), with claims on only (config.json ``coordination.claims``,
+  brain.claims.mode; off, the check is not there): no earlier open PR of the repo (a lower number) names an item the
+  PR's changelog fragments name, a PR stacked on the other's branch excepted; the open PRs read by ``gh pr list``,
+  and when they cannot be read whole it blocks (fail closed).
 
 A green answer writes the stamp ``<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json`` (what a merge guard
 will ask; a push after it is a new head) and names the head to merge: ``gh pr merge N --match-head-commit <sha>``
@@ -455,11 +459,36 @@ def _fetched(repo: Path, remote: str, g: Gate, branch: str, fetch: bool) -> None
         raise GateError(f"the head {g.head[:8] or '?'} is not in {repo} after the fetch")
 
 
+def _same_item(g: Gate, data: dict, cfg: config.Config, repo: Path, mb: str, lister) -> None:
+    """The same-item check (brain.sameitem, wi-brain-no-double-work), with claims on only: the items the PR's
+    changelog fragments name (the files it adds since the merge base), and no earlier open PR of the repo naming one
+    of them; open PRs that cannot be read block (fail closed)."""
+    from . import sameitem
+    if not sameitem.on(cfg.data):
+        return
+    added = [f for f in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", mb,
+                            g.head).split("\0") if f]
+    ids = sameitem.graph_ids(repo)   # the project's items, when its graph is found: a fragment's item, not a guess
+    mine = sameitem.items(added, ids)
+    if not mine:
+        g.add("same-item", True, "no changelog fragment of this PR names an item")
+        return
+    try:
+        prs = (lister or sameitem.gh_list)(g.slug, repo)
+    except sameitem.SameItemError as exc:
+        g.add("same-item", False, f"the open PRs could not be read ({exc}): fail closed, gate again")
+        return
+    hits = sameitem.clashes(mine, prs, number=g.pr, head=str(data.get("headRefName") or ""), base=g.base,
+                            earlier_only=True, ids=ids)
+    g.add("same-item", not hits, sameitem.say(hits, mine) if hits else
+          f"no earlier open PR names {', '.join(sorted(mine))}")
+
+
 def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = True, view=gh_view,
-         cfg: config.Config | None = None, wait: CiWait | None = None) -> Gate:
+         cfg: config.Config | None = None, wait: CiWait | None = None, lister=None) -> Gate:
     """Every check of the PR ``pr`` of the repo checked out at ``repo`` (``slug``: owner/name, default the remote's);
     ``wait``: a check still running on the head awaited, bounded, when nothing else blocks (:func:`await_ci`; None:
-    it blocks at once, as brain merge-ready --no-wait)."""
+    it blocks at once, as brain merge-ready --no-wait); ``lister``: the repo's open PRs (brain.sameitem.gh_list)."""
     cfg = cfg or config.load()
     remote = remote or "origin"
     slug = slug or public.repo_slug(git(repo, "remote", "get-url", remote, allow=(0, 2)).strip())
@@ -483,9 +512,10 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
             review_exempt(slug, cfg, _names(repo, mb, g.head)))
     _public(g, data, cfg, repo, remote)
     _pins(g, repo, data, remote)
+    _same_item(g, data, cfg, repo, mb, lister)
     g.waited = await_ci(g, view, repo, wait)
     if g.waited and ci_ok(g):   # every other check is as old as the wait: the whole gate again, now, no wait
-        return regated(gate(repo, pr, slug, remote, fetch, view, cfg), g.waited)
+        return regated(gate(repo, pr, slug, remote, fetch, view, cfg, lister=lister), g.waited)
     return g
 
 
