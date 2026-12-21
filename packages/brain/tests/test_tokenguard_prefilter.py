@@ -362,7 +362,7 @@ def test_a_spelling_the_prefilter_cannot_read_starts_python(folder):
              payload("Read", folder, file_path="~someone/x.md")]
     if NT:
         calls += [payload("Grep", folder, pattern=".", path=p) for p in
-                  ("C:innocent", "src::$INDEX_ALLOCATION", "src.", "src ", "\\\\.\\C:\\x")]
+                  ("C:innocent", "src::$INDEX_ALLOCATION", "src.", "src .", "\\\\.\\C:\\x")]   # "src ": trimmed
     else:
         calls.append(payload("Grep", folder / "src", pattern=".", path=".."))
     assert _starts(calls) == [True] * len(calls)
@@ -374,3 +374,119 @@ def test_a_backslash_is_a_names_character_outside_windows(folder):
     assert _starts([payload("Grep", folder, pattern=".", path="a\\b")]) == [False]
     junction = _link(Path(home()), folder / "in\\nocent")
     assert _leaks([payload("Grep", folder, pattern=".", path=junction + "/.")]) == []
+
+
+# --- a tool's path as Claude Code opens it (wi-brain-tokenguard-git-bash-tool-paths) ---------------------------------
+
+def _msys(path) -> str:
+    """A Windows path as Git Bash writes it: C:\\x\\y is /c/x/y."""
+    path = str(path)
+    return f"/{path[0].lower()}" + path[2:].replace("\\", "/")
+
+
+# what JavaScript's trim drops at either end of a string, outside ASCII (Claude Code opens a tool's path trimmed)
+JS_SPACES = "\u00a0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200b)) + "\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+@pytest.mark.skipif(not NT, reason="Git Bash's /c/ names a drive on Windows only")
+def test_a_git_bash_path_or_working_folder_is_the_drive_it_names(folder):
+    """Claude Code opens /c/x as C:\\x (measured with Read, Grep and Write): the full check reads it so, as a tool's path
+    and as the call's working folder, and the prefilter starts Python wherever that reaches the token."""
+    t = ipcauth.token_file()
+    edit = {"old_string": "a", "new_string": "b"}
+    full = [payload("Read", folder, file_path=_msys(t)), payload("Read", folder, file_path=_msys(t).upper()),
+            payload("Grep", folder, pattern=".", path=_msys(t.parent)),
+            payload("Grep", folder, pattern=".", path=_msys(home())),
+            payload("Grep", folder, pattern=".", path=_msys(home()) + "/."),
+            payload("Read", _msys(home()), file_path="ipc/token"), payload("Read", _msys(t.parent), file_path="token"),
+            payload("Grep", _msys(home()), pattern="."), payload("Grep", _msys(t.parent), pattern=".", path="."),
+            payload("Edit", folder, file_path=_msys(t), **edit),
+            payload("Edit", _msys(t.parent), file_path="token", **edit),
+            payload("Write", folder, file_path=_msys(t), content="x"),
+            payload("MultiEdit", folder, file_path=_msys(t), edits=[edit])]
+    assert [p for p, refused in zip(full, _refused(full)) if not refused] == []
+    junction = _link(Path(home()), folder / "innocent")
+    calls = [payload("Grep", folder, pattern=".", path=_msys(junction)),
+             payload("Grep", folder, pattern=".", path=_msys(junction) + "/."),
+             payload("Grep", _msys(junction), pattern="."), payload("Grep", _msys(folder), pattern=".", path="innocent"),
+             payload("Grep", _msys(folder / "src"), pattern=".", path="../innocent")]
+    if _short(home()):
+        calls.append(payload("Grep", folder, pattern=".", path=_msys(_short(home()))))
+    assert all(_refused(calls))
+    assert _leaks(calls) == []
+    ordinary = [payload("Read", folder, file_path=_msys(folder / "README.md")),
+                payload("Grep", folder, pattern="def ", path=_msys(folder)),
+                payload("Grep", _msys(folder), pattern="def "), payload("Read", _msys(folder), file_path="README.md")]
+    assert not any(_refused(ordinary))
+    assert _starts(ordinary) == [False] * len(ordinary)
+
+
+def test_a_tool_path_with_spaces_around_it_is_read_trimmed(folder):
+    """Claude Code opens a tool's path trimmed (a space, a tab, U+00A0 before it: measured with Read, Grep and
+    Write): the full check trims it too, and the prefilter starts Python wherever the trimmed path reaches the
+    token."""
+    t = str(ipcauth.token_file())
+    edit = {"old_string": "a", "new_string": "b"}
+    full = [payload("Read", folder, file_path=" " + t), payload("Read", folder, file_path=t + " "),
+            payload("Read", folder, file_path="\t" + t), payload("Read", folder, file_path="\u00a0" + t + "\u3000"),
+            payload("Read", folder, file_path="\ufeff" + t), payload("Read", folder, file_path="  " + t + "\n"),
+            payload("Grep", folder, pattern=".", path=" " + home()),
+            payload("Grep", folder, pattern=".", path=home() + " "),
+            payload("Grep", folder, pattern=".", path=" " + str(Path(t).parent)),
+            payload("Edit", folder, file_path=" " + t, **edit), payload("Write", folder, file_path=t + " ", content="x"),
+            payload("Edit", home(), file_path=" ipc/token", **edit)]
+    assert [p for p, refused in zip(full, _refused(full)) if not refused] == []
+    junction = _link(Path(home()), folder / "innocent")
+    spelled = [" " + junction, junction + " ", "  " + junction + os.sep + ".", " innocent", "innocent ", " ./innocent "]
+    spelled += [s + junction for s in JS_SPACES] + [junction + s for s in JS_SPACES]
+    calls = [payload("Grep", folder, pattern=".", path=p) for p in spelled]
+    assert all(_refused(calls))
+    assert _leaks(calls) == []
+    raw = [p for p, starts in zip(calls, _starts(calls, raw=True)) if not starts]   # the spaces as UTF-8, unescaped
+    assert raw == []
+    ordinary = [payload("Read", folder, file_path=" " + str(folder / "README.md")),
+                payload("Grep", folder, pattern="def ", path=" src "), payload("Grep", folder, pattern="def ", path=" ")]
+    assert not any(_refused(ordinary))
+    assert _starts(ordinary) == [False] * len(ordinary)
+
+
+def test_the_spaces_the_prefilter_looks_for_are_the_ones_the_full_check_trims():
+    from brain import guards
+    trimmed = {chr(c) for c in range(0x80, 0x110000) if not 0xD800 <= c < 0xE000 and guards.TOOL_TRIM.fullmatch(chr(c))}
+    assert trimmed == set(JS_SPACES)
+    ascii_ = {chr(c) for c in range(0x80) if guards.TOOL_TRIM.fullmatch(chr(c))}
+    assert ascii_ == set("\t\n\v\f\r ")   # not U+001C to U+001F, which Python's \s holds
+
+
+def test_what_javascript_does_not_trim_is_a_name(folder):
+    """U+0085 and U+001C to U+001F are no space to JavaScript's trim: Claude Code opens a name that ends in one (review
+    of the PR, 2026-12-20)."""
+    names = ["inno\u0085"] + ([] if NT else ["inno\u001c"])   # Windows refuses a control character in a name
+    calls = []
+    for name in names:
+        junction = _link(Path(home()), folder / name)
+        calls += [payload("Grep", folder, pattern=".", path=name), payload("Grep", folder, pattern=".", path=junction),
+                  payload("Grep", junction, pattern=".")]
+    assert all(_refused(calls))
+    assert _leaks(calls) == []
+    assert [p for p, starts in zip(calls, _starts(calls, raw=True)) if not starts] == []
+
+
+def test_a_tilde_is_the_users_folder_alone_or_before_a_slash(folder, tmp_path, monkeypatch):
+    """Claude Code reads ~ and ~/x as the user's folder, and ~x/y, ~\\x as names in the working folder (measured: a
+    Read of ~\\x is not the user's x): a link named so is followed (review of the PR, 2026-12-20)."""
+    monkeypatch.setenv("USERPROFILE" if NT else "HOME", str(tmp_path / "elsewhere"))
+    junction = _link(Path(home()), folder / "~x")
+    calls = [payload("Grep", folder, pattern=".", path="~x"), payload("Grep", folder, pattern=".", path="~x/."),
+             payload("Grep", folder, pattern=".", path=junction)]
+    full = [payload("Read", folder, file_path="~x/ipc/token"), payload("Write", folder, file_path="~x/ipc/token",
+                                                                       content="x")]
+    if NT:
+        _link(Path(home()), folder / "~")
+        calls.append(payload("Grep", folder, pattern=".", path="~\\"))
+        full.append(payload("Read", folder, file_path="~\\ipc\\token"))
+    assert all(_refused(calls + full))
+    assert _leaks(calls) == []
+    monkeypatch.setenv("USERPROFILE" if NT else "HOME", str(Path(home()).parent))   # ~/<the home's name> is the home
+    mine = [payload("Grep", folder, pattern=".", path="~/" + Path(home()).name)]
+    assert all(_refused(mine)) and _starts(mine) == [True]

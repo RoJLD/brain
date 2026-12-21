@@ -6,7 +6,8 @@
 # guards.refuse_token_read is true (brain.render.OPTIONAL_HOOKS); off, no Read or Grep pays its cost. A locked floor's
 # managed hooks leave it out (brain.floorlock: its PreToolUse hooks are floorhook.HOOKS).
 # Fast path in bash builtins: Python starts when the call's JSON names ipc, token, the brain's home (.brain, or
-# BRAIN_HOME's folder) or the file BRAIN_IPC_TOKEN_FILE names; when its path, or its working folder, is the token's
+# BRAIN_HOME's folder) or the file BRAIN_IPC_TOKEN_FILE names; when its path (trimmed, as Claude Code opens it; on
+# Windows /c/x the drive C:), or its working folder, is the token's
 # file, its folder or the home by any other spelling (an 8.3 name, a link, a junction, a dot segment, a doubled
 # separator: bash's -ef compares the files themselves) or a link that leads nowhere yet; when it is any folder of the
 # home, looked for from where it really is, and the token's file may be deeper there (BRAIN_IPC_TOKEN_FILE is set, or
@@ -57,18 +58,39 @@ env_path() {
   user_path "$v" && plain_path "$at" && trim_path
 }
 
-# call_path JSON: sets at to the absolute path the call reads (a relative one from the call's cwd, the cwd when it
-# gives none), without a trailing separator or dot segment; 1 when Python may read it as bash does not.
+# edge_space PATH: whether PATH starts or ends with a space outside ASCII that the full check trims (guards.TOOL_TRIM:
+# U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF), as UTF-8 in the hook's
+# JSON; bytes against bytes, in any locale. call_path asks only for a path that starts or ends outside ASCII.
+edge_space() {
+  case "$1" in
+    $'\xc2\xa0'*|$'\xe1\x9a\x80'*|$'\xe2\x80\x80'*|$'\xe2\x80\x81'*|$'\xe2\x80\x82'*|$'\xe2\x80\x83'*|\
+$'\xe2\x80\x84'*|$'\xe2\x80\x85'*|$'\xe2\x80\x86'*|$'\xe2\x80\x87'*|$'\xe2\x80\x88'*|$'\xe2\x80\x89'*|$'\xe2\x80\x8a'*|\
+$'\xe2\x80\xa8'*|$'\xe2\x80\xa9'*|$'\xe2\x80\xaf'*|$'\xe2\x81\x9f'*|$'\xe3\x80\x80'*|$'\xef\xbb\xbf'*) return 0 ;;
+    *$'\xc2\xa0'|*$'\xe1\x9a\x80'|*$'\xe2\x80\x80'|*$'\xe2\x80\x81'|*$'\xe2\x80\x82'|*$'\xe2\x80\x83'|\
+*$'\xe2\x80\x84'|*$'\xe2\x80\x85'|*$'\xe2\x80\x86'|*$'\xe2\x80\x87'|*$'\xe2\x80\x88'|*$'\xe2\x80\x89'|*$'\xe2\x80\x8a'|\
+*$'\xe2\x80\xa8'|*$'\xe2\x80\xa9'|*$'\xe2\x80\xaf'|*$'\xe2\x81\x9f'|*$'\xe3\x80\x80'|*$'\xef\xbb\xbf') return 0 ;;
+  esac
+  return 1
+}
+
+# call_path JSON: sets at to the absolute path the call reads as Claude Code opens it (trimmed; a relative one from the
+# call's cwd, the cwd when it gives none; on Windows /c/x and /mnt/c/x the drive C:), without a trailing separator or
+# dot segment; 1 when Python may read it as bash does not.
 call_path() {
   local path='"(file_path|path)"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
-  local p="" d="" mnt='^/[Mm][Nn][Tt]/([A-Za-z])(/.*)?$'
+  local p="" d="" mnt='^/[Mm][Nn][Tt]/([A-Za-z])(/.*)?$' drive='^/([A-Za-z])(/.*)$'   # a lone /c is \c (measured)
   [[ $1 =~ $path ]] && p=${BASH_REMATCH[2]}
   [[ $1 =~ $cwd ]] && d=${BASH_REMATCH[1]}
   d=${d:-.}                                      # no cwd: this process's, as guard.py
   [ $((${#p} + ${#d})) -gt 1024 ] && return 1    # no path is that long: its reading would spend the hook's time
-  [[ ${p//\\\\/} == *\\* ]] && return 1          # a JSON escape other than a backslash's (\u00e9, \")
+  [[ ${p//\\\\/} == *\\* ]] && return 1          # a JSON escape other than a backslash's (\u00e9, \t, \")
   p=${p//\\\\/\\}
-  if [ "$sep" != / ] && [[ $p =~ $mnt ]]; then p="${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}"; fi
+  p=${p#"${p%%[! ]*}"}; p=${p%"${p##*[! ]}"}     # Claude Code trims a tool's path (guards.TOOL_TRIM); \t is an escape
+  case "$p" in [![:ascii:]]*|*[![:ascii:]]) edge_space "$p" && return 1 ;; esac
+  if [ "$sep" != / ]; then
+    if [[ $p =~ $mnt || $p =~ $drive ]]; then p="${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}"; fi
+    [[ $p == '~\'* ]] && return 1                # a name ~ in the cwd for Claude Code, the user's folder for user_path
+  fi
   user_path "$p" && plain_path "$at" || return 1
   p=$at
   if [ "$sep" != / ]; then
@@ -80,6 +102,8 @@ call_path() {
     [[ ${d//\\\\/} == *\\* ]] && return 1
     d=${d//\\\\/\\}
     if [ "$sep" != / ]; then
+      [[ $d =~ $drive ]] && d="${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}"   # Claude Code sends none: Python's reading
+      case "$d" in '\\'*|//*) ;; [\\/]*) return 1 ;; esac                   # a folder of Git Bash's own: Python's
       d=${d//\//"$sep"}
       [[ $p == '\'* ]] && { [[ $d == [A-Za-z]:* ]] || return 1; d=${d:0:2}; }   # \x: on the cwd's drive
     fi
