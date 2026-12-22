@@ -293,6 +293,8 @@ ROUND_5 = [
     "alias git='gh pr'\ngit merge 7 -R acme/engine", "BASH_ALIASES[git]='gh pr'\ngit merge 7 -R acme/engine",
     "A='!gh pr' git --config-env=alias.m=A m merge 7 -R acme/engine","GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.m GIT_CONFIG_VALUE_0='!gh pr' git m merge 7 -R acme/engine",
     "env -i gh${IFS:0:1}pr${IFS:0:1}merge${IFS:0:1}7${IFS:0:1}-R${IFS:0:1}acme/engine", "s=' '; doas gh${s}pr${s}merge${s}7${s}-R${s}acme/engine",
+    "a''lias m='gh pr'\nm merge 7 -R acme/engine", "$'\\x61lias' m='gh pr'\nm merge 7 -R acme/engine",
+    "env gh$IFS$9pr$IFS$9merge 7 -R acme/engine", "env gh${x:-${IFS}}pr${IFS}merge 7 -R acme/engine",
 ]
 ROUND_4_PS = [
     "git -c alias.m='!gh pr' m merge 7 -R acme/engine", "Set-Alias g gh; g pr merge 7 -R acme/engine",

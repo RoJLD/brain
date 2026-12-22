@@ -77,8 +77,22 @@ ALIAS_TEXT = re.compile(r"(?i)\balias\b|BASH_ALIASES|--config-env|GIT_CONFIG_(?:
 def aliases(command: str) -> bool:
     """Whether the call makes an alias while its text holds gh's name and the word merge, anywhere, git's own merge
     included (``alias git='gh pr'; git merge 7``)."""
+    if "\\" in command and NUMBERED.search(command):   # letters written by their numbers: $'\x61lias'
+        command = re.sub(r"\$(?=')", "", NUMBERED.sub(_escaped, command))
     text = bare(command)
-    return bool(ALIAS_TEXT.search(command) and GH_WORD.search(text) and (MERGE_WORD.search(text) or MUTATION.search(text)))
+    return bool((ALIAS_TEXT.search(text) or ALIAS_TEXT.search(command)) and GH_WORD.search(text) and (
+        MERGE_WORD.search(text) or MUTATION.search(text)))
+
+
+def _blanked(command: str) -> str:
+    """``command`` with what bash expands as blanks: ${...} and $(...) and backticks, the innermost first, then $name,
+    $9, $@ and their kin (gh${IFS}pr, gh$IFS$9pr)."""
+    for _ in range(20):
+        inner = re.sub(r"\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`", " ", command)
+        if inner == command:
+            break
+        command = inner
+    return re.sub(r"\$(?:[A-Za-z_]\w*|[0-9]|[@*#?$!_-])", " ", command)
 # PowerShell: what stands before a command or an expression: a keyword, an assignment's left side, a foreach's « $x in »
 PS_LEFT = re.compile(r"""(?ix) \s* (?: (?:return|throw|exit|else|do|try|finally|begin|process|end|default|:\w+)(?![\w-]) (?=[\s\x01]|\Z)
     | (?:if|elseif|while|until|switch|foreach|for|catch|param)(?![\w-]) (?:\s*\x01+|(?=\s|\Z)) | \$[\w:]+\s+in(?=[\s\x01])
@@ -492,7 +506,7 @@ def _call(command: str) -> _Call:
     text = bare(command)
     ways = {text, command, re.sub(rf"[{SINGLE}{DOUBLE}]", " ", command), bare(re.sub(r"\\[nrt]", " ", command)),
             bare(re.sub(r"`[0abefnrtv]", " ", command)),   # PowerShell's `n and `t: blanks in a string it runs
-            bare(re.sub(r"\$\{[^}]*\}|\$\w+", " ", command))}   # what bash expands as blanks: ${IFS}, ${s}, $s
+            bare(_blanked(command))}   # what bash expands as blanks: ${IFS}, ${s}, $IFS$9
     return _Call(command, text, any(map(names, ways)), any(map(_says, ways)))
 
 
