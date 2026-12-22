@@ -12,4 +12,4 @@ section: Fixes
   longer resolves from it. `brain graph export` classes a worktree's file at its own place and as the same file of the
   main checkout (`classes.stores` globs and machine paths, a worktree beside the checkout or inside it), the strictest
   kept and an undeclared place counting as private, so a confidential store is refused from a worktree as it is from
-  the main checkout; it also leaves out a personal-sphere id that the tip alone holds (`wi-brain-sigma-partial-load`).
+  the main checkout; it also leaves out a personal-sphere id that the tip alone holds (`wi-brain-worktree-crossstore-read`).

@@ -85,7 +85,7 @@ A registry found outside a worktree (``$BRAIN_PROJECTS``, ``$BRAIN_PERSONAL``: t
 their main checkouts. The reads that follow :func:`seen_from` (the stores an edge names, brain.crossstore; the
 registry of modules another store keeps, brain.modules) find the projects registered at that checkout, or in a folder
 of it, at the worktree, at its commit (the one writer of the views runs in a worktree at origin's tip while the main
-checkout lags, wi-brain-sigma-partial-load); every other read of the registry keeps :func:`load`.
+checkout lags, wi-brain-worktree-crossstore-read); every other read of the registry keeps :func:`load`.
 """
 
 from __future__ import annotations
@@ -634,16 +634,15 @@ def seen_from(root: Path | None, at: Path | None = None) -> dict[str, Project]:
     project as :func:`load` gives it. :func:`load` itself for a folder of a main checkout, one in no git repo, None,
     or when git cannot say the worktree's main checkout. What the stores an edge names (brain.crossstore) and the
     registry of modules another store keeps (brain.modules, brain.modulemap) are read from: the one writer of the
-    views runs in a worktree at origin's tip while the main checkout lags (wi-brain-sigma-partial-load). Every other
+    views runs in a worktree at origin's tip while the main checkout lags (wi-brain-worktree-crossstore-read). Every other
     read of the registry keeps :func:`load`: the checks of this machine (a project absent here, brain.partial), the
     registry check and ``--all``, and the fail-closed reads of private ids (which take both, brain.commands.graph)."""
     reg = load(root)
     where = at if at is not None else root
     top = paths.worktree_top(where) if where is not None else None
-    main = paths.main_checkout(top) if top is not None else None
-    if main is None or _norm(main.resolve()) == _norm(top):
+    main = paths.linked_main(top)
+    if main is None:
         return reg
-    main = main.resolve()
     entries: dict | None = None
     out: dict[str, Project] = {}
     for name, p in reg.items():
@@ -657,8 +656,19 @@ def seen_from(root: Path | None, at: Path | None = None) -> dict[str, Project]:
             continue
         if entries is None:
             entries = raw(root)
-        out[name] = _moved(p, entries.get(name), there)
+        q = _moved(p, entries.get(name), there)
+        # a store the worktree lacks (in an ignored or untracked folder, a repo of its own) is still read where it is
+        mine, theirs = stores_of(q), stores_of(p)
+        if len(mine) == len(theirs):
+            picked = [m if _has_store(m) or not _has_store(t) else t for m, t in zip(mine, theirs, strict=True)]
+            if picked != mine:
+                q.stores = picked
+        out[name] = q
     return out
+
+
+def _has_store(store: Path) -> bool:
+    return (store / "schema.yaml").is_file()
 
 
 def _own_repo(folder: Path, top: Path) -> bool:

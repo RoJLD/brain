@@ -210,6 +210,21 @@ def worktree_top(d: str | Path) -> Path | None:
     return None
 
 
+def linked_main(top: str | Path | None) -> Path | None:
+    """The main checkout (resolved) of the linked worktree whose top is ``top`` (:func:`worktree_top`); None for None,
+    when git cannot say it, for ``top`` itself, and for a submodule's or a ``--separate-git-dir`` checkout (the folder
+    git names holds no ``.git`` folder of a main checkout)."""
+    if top is None:
+        return None
+    main = main_checkout(top)
+    if main is None:
+        return None
+    main = main.resolve()
+    if os.path.normcase(str(main)) == os.path.normcase(str(Path(top).resolve())) or not (main / ".git").is_dir():
+        return None
+    return main
+
+
 def main_checkouts(dirs, workers: int = 8) -> dict[str, Path | None]:
     """:func:`main_checkout` of each folder of ``dirs``, the git runs of those not known yet made side by side
     (``workers`` at once): a queue places its projects and folders by their main checkout, one git run each, ~0.1 s

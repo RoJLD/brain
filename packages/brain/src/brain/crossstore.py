@@ -7,7 +7,7 @@ registry's stores already (``brain check --all``: ``projects.collisions``), so a
 edge names are read as the store's checkout sees them (:func:`_others`, brain.projects.seen_from): from a linked
 worktree, those of the projects registered at its main checkout are the worktree's, at its commit, not the main
 checkout's copies (the one writer of the views runs at origin's tip while the main checkout lags:
-wi-brain-sigma-partial-load); :func:`check` reads the projects it is given.
+wi-brain-worktree-crossstore-read); :func:`check` reads the projects it is given.
 
 - **research_graph** loads such a store only when it is told the other stores' ids: every brain command that runs it
   (:func:`engine_args`, given before the subcommand: ``--foreign-store <project>:<store>=<path>``) or loads it in this

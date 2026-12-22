@@ -36,7 +36,6 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import math
-import os
 import re
 import sys
 from pathlib import Path
@@ -104,10 +103,8 @@ def _in_main_checkout(p: Path) -> Path | None:
     """The same folder as ``p`` (resolved) in the main checkout, when ``p`` is in a linked git worktree; else None."""
     from . import paths
     top = paths.worktree_top(p)
-    main = paths.main_checkout(top) if top is not None else None
-    if main is None or os.path.normcase(str(main.resolve())) == os.path.normcase(str(top)):
-        return None
-    return main.resolve() / p.relative_to(top)
+    main = paths.linked_main(top)
+    return None if main is None else main / p.relative_to(top)
 
 
 def store_files(store: Path) -> list[Path]:
@@ -130,46 +127,65 @@ class Declared:
         self.machine: dict[Path, object] = {}   # a machine path -> its store (of two stores of one path, the first)
         for base, s in classes.machine_bases(self.stores):
             self.machine.setdefault(base, s)
-        self._folders: dict[Path, list[tuple[Path, str | None, object]]] = {}
+        from . import paths
+        top = paths.worktree_top(self.root)   # config.json read in a linked worktree: its twin paths in the main one
+        self._config_wt = (top, paths.linked_main(top)) if top is not None else (None, None)
+        self._folders: dict[Path, list[tuple[Path, str | None, object, bool]]] = {}
 
-    def _folder(self, d: Path) -> list[tuple[Path, str | None, object]]:
+    def _twins(self, own: Path) -> list[Path]:
+        """The same folder as ``own`` in the other checkouts of its repo that this config classes: in the main
+        checkout when ``own`` is in a linked worktree, in the config's worktree when the config is read in a linked
+        worktree and ``own`` is in that worktree's main checkout (a store brain.projects.seen_from still reads there)."""
+        out = []
+        same = _in_main_checkout(own)
+        if same is not None:
+            out.append(same)
+        top, main = self._config_wt
+        if main is not None and not own.is_relative_to(self.root) and own.is_relative_to(main):
+            out.append(top / own.relative_to(main))
+        return out
+
+    def _folder(self, d: Path) -> list[tuple[Path, str | None, object, bool]]:
         """The places of ``d``, each (resolved, its path in the config's repo or None outside it, the machine store
-        that holds it): ``d`` itself, then, when ``d`` is in a linked worktree, the same folder of the main checkout
-        (beside the checkout, outside the config's folder, or inside it, ``<repo>/.claude/worktrees/<name>``, where its
-        own path matches no glob). :meth:`store_of` classes a file at each place and keeps the strictest, so an export
-        from a worktree, and the stores brain.projects.seen_from reads there, never fall below the main checkout's
-        class, nor below private by default."""
+        that holds it, whether a place no store declares counts): ``d`` itself, which always counts, then its twins in
+        the other checkouts of its repo (:meth:`_twins`): the worktree may sit beside the checkout or inside it
+        (``<repo>/.claude/worktrees/<name>``, where its own path matches no glob). A twin in the config's repo counts
+        like ``d``; one outside it counts only by a machine path that holds it (``~/...``). :meth:`store_of` classes a
+        file at each place and keeps the strictest, so an export from a worktree, and the stores
+        brain.projects.seen_from reads there, never fall below the class of the same file in another checkout, nor
+        below private by default."""
         if d not in self._folders:
-            places = [d.resolve()]
-            same = _in_main_checkout(places[0])
-            if same is not None:
-                places.append(same)
+            own = d.resolve()
             self._folders[d] = [(p, p.relative_to(self.root).as_posix() if p.is_relative_to(self.root) else None,
-                                 next((self.machine[x] for x in (p, *p.parents) if x in self.machine), None))
-                                for p in places]
+                                 next((self.machine[x] for x in (p, *p.parents) if x in self.machine), None),
+                                 p == own or p.is_relative_to(self.root))
+                                for p in (own, *self._twins(own))]
         return self._folders[d]
 
     def store_of(self, f: Path):
         """(the file's label, the declared store that classes it or None): the first store whose glob matches its
         path in the config's repo, or the store of the deepest machine path that holds it ($BRAIN_HOME/..., ~/...),
-        in or out of the repo, the stricter of the two. A file of a linked worktree is classed so at its own place
-        and at the same file of the main checkout (:meth:`_folder`), the strictest kept, a place no store declares
-        counting as private: None (private by default) when that is the strictest."""
+        in or out of the repo, the stricter of the two. A file is classed so at its own place and at its twins in the
+        other checkouts of its repo (:meth:`_folder`), the strictest kept, a place no store declares counting as
+        private: None (private by default) when that is the strictest."""
         from . import classes
         if f.is_symlink():   # a link is classed where its file is
             f = f.resolve()
         found, labels = [], []
-        for folder, inside, held in self._folder(f.parent):
+        for folder, inside, held, counts in self._folder(f.parent):
             p = folder / f.name
             rel = "" if inside is None else f.name if inside == "." else f"{inside}/{f.name}"
             s = classes.store_of(self.stores, rel) if rel and self.stores else None
             m = self.machine.get(p, held)   # a machine path that is the file itself is deeper than any folder's
-            found.append(_strictest([s, m]))
+            c = _strictest([s, m])
+            if c is None and not counts:   # a twin outside the config's repo that no machine path holds
+                continue
+            found.append(c)
             labels.append(rel or p.as_posix())
         best = _strictest(found)
         if best is not None and None in found and _rank(best.cls) < _rank("private"):
             best = None   # an undeclared place is private: never let a lower class through
-        return labels[-1], best
+        return labels[found.index(best)], best   # the place that decides (the first undeclared one for None)
 
 
 def store_class(cfg, store: Path, project: str) -> tuple[str, str]:

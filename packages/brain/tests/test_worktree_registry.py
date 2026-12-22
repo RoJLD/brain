@@ -1,5 +1,5 @@
 """A command run in a linked worktree of a registered checkout reads the stores of that checkout's projects in the
-worktree, at its commit (brain.projects.seen_from, wi-brain-sigma-partial-load): the stores an edge names
+worktree, at its commit (brain.projects.seen_from, wi-brain-worktree-crossstore-read): the stores an edge names
 (brain.crossstore), the registry of modules another store keeps (brain.modules, brain.modulemap) and the class of a
 file there (brain.jsonld). The one writer of the views runs in such a worktree at origin's tip while the main checkout
 lags: an edge to an id only the worktree's own stores hold no longer keeps a store from loading, and a status changed
@@ -198,15 +198,59 @@ def test_a_worktree_file_never_falls_below_private_by_its_main_checkouts_class(t
     _config(root, monkeypatch, classes={"stores": {"open": {"class": "public", "paths": ["prog/graph/**"]}}})
     cfg = config.load(wt)
     assert jsonld.store_class(cfg, root / "prog" / "graph", "prog")[0] == "public"
-    assert jsonld.store_class(cfg, wt / "prog" / "graph", "prog")[0] == "private"   # its own place is undeclared
+    cls, why = jsonld.store_class(cfg, wt / "prog" / "graph", "prog")
+    assert cls == "private" and "in no declared store" in why   # its own place is undeclared, and said
+    assert (wt / "prog").as_posix() in why or ".claude/worktrees/x/prog" in why   # the place that decides
 
 
-def test_a_machine_path_classes_a_worktree_of_the_checkout_it_holds(tmp_path, monkeypatch, make_repo):
+def test_a_worktree_that_reads_its_own_config_classes_its_files_there(tmp_path, monkeypatch, make_repo):
+    from brain import config
+    root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})
+    monkeypatch.delenv("BRAIN_CONFIG")   # the normal case: config.json found in the repo acted on
+    data = {**json.loads(BRAIN.read_text(encoding="utf-8")),
+            "classes": {"stores": {"open": {"class": "public", "paths": ["prog/graph/**"]}}}}
+    (wt / "config.json").write_text(json.dumps(data), encoding="utf-8")
+    (wt / "rules.md").write_text((BRAIN.parent / "rules.md").read_text(encoding="utf-8"), encoding="utf-8")
+    cfg = config.load(wt)
+    assert cfg.root.resolve() == wt.resolve()
+    cls, why = jsonld.store_class(cfg, wt / "prog" / "graph", "prog")
+    assert cls == "public", why   # the main checkout's copy, outside its config's folder, is not a place of it
+
+
+def test_a_store_the_worktree_lacks_is_read_where_it_is(tmp_path, monkeypatch, make_repo):
+    from research_graph.cli import main as research_graph
+    root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})
+    reg = _registry(tmp_path, monkeypatch, root)
+    reg.write_text(reg.read_text(encoding="utf-8").replace("  title: the lab\n",
+                                                          "  title: the lab\n  stores: [notes/graph, ext/graph]\n"),
+                   encoding="utf-8")
+    assert research_graph(["--store", str(root / "ext" / "graph"), "--repo-root", str(root), "init", "--owner",
+                           "Ada"]) == 0   # untracked: the main checkout's alone
+    lab = projects.seen_from(wt)["lab"]
+    assert lab.root == wt and lab.stores == [wt / "notes" / "graph", (root / "ext" / "graph").resolve()]
+    # the worktree's own config.json classes that store by its twin path there: never below its glob's class
+    from brain import config
+    monkeypatch.delenv("BRAIN_CONFIG")
+    _config(wt, monkeypatch, classes={"stores": {"ext": {"class": "confidential", "paths": ["ext/graph/**"]}}})
+    monkeypatch.delenv("BRAIN_CONFIG")
+    cls, why = jsonld.store_class(config.load(wt), root / "ext" / "graph", "lab")
+    assert cls == "confidential", why
+
+
+@pytest.mark.parametrize("where", ["main", "worktree", "elsewhere"])
+def test_a_machine_path_classes_a_worktree_of_the_checkout_it_holds(tmp_path, monkeypatch, make_repo, where):
     from brain import config
     root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    _config(root, monkeypatch, classes={"stores": {"lab-repo": {"class": "sealed", "paths": ["~/lab"]}}})
+    sealed = {"classes": {"stores": {"lab-repo": {"class": "sealed", "paths": ["~/lab"]}}}}
+    if where == "main":
+        _config(root, monkeypatch, **sealed)
+    else:   # config.json read in the worktree itself, or in a repo of its own ($BRAIN_CONFIG)
+        home = wt if where == "worktree" else make_repo("cfg", {"README.md": "the config's repo\n"})
+        _config(home, monkeypatch, **sealed)
+        if where == "worktree":
+            monkeypatch.delenv("BRAIN_CONFIG")
     cfg = config.load(wt)
     assert jsonld.store_class(cfg, root / "prog" / "graph", "prog")[0] == "sealed"
     cls, why = jsonld.store_class(cfg, wt / "prog" / "graph", "prog")
