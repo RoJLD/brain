@@ -28,8 +28,9 @@ USAGE = """\
                         body (a private repo's: no secret); with claims on (config.json coordination.claims), no
                         earlier open PR naming an item its changelog fragments name (same-item; gh pr list, fail
                         closed). Exit 0, a stamp under
-                        <BRAIN_HOME>/merge-ready and the head to merge (gh pr merge --match-head-commit), else exit 1
-                        and what blocks (2: gh or git failed)
+                        <BRAIN_HOME>/merge-ready and the head to merge (gh pr merge --match-head-commit; brain ship N
+                        in a repo whose merge.repos.<owner/name>.ready_required is true: the merger merges there),
+                        else exit 1 and what blocks (2: gh or git failed)
   brain merge-ready PR --test [--python P] [...]   the PR behind the base: the tests brain impact chooses for its merge
                         onto it run in a scratch worktree of that merge (a head that holds the base's tip needs
                         none: its own CI ran on that tree; one an earlier stamp proves on the same base neither). A

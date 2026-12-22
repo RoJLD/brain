@@ -176,7 +176,7 @@ scheduled_tool() {
 
 # gated_merge KIND JSON: whether a shell command names gh and the words of a merge (pr and merge, a pull's /merge, a merging
 # mutation), in any order, any case, whatever quotes, escapes, tabs or line continuations are in or between them, while a
-# repo of config.json asks for a green brain merge-ready (merge.repos.*.ready_required): what brain/guards.py's
+# repo of config.json asks for the door of a merge (merge.repos.*.ready_required): what brain/guards.py's
 # check_merge_ready judges, refused when it cannot run. Wider than the guards on purpose: the repo is not read, nor
 # whether the words are a command or a text (a PR's body that says merge). Words the call computes are not seen here.
 # A backslash is read both ways: an escape (g\h, a line continuation), and a path's (C:\tools\gh.exe).

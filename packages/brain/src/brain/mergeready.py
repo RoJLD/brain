@@ -588,9 +588,22 @@ def regated(g: Gate, waited: float) -> Gate:
 
 
 def lines(g: Gate) -> list[str]:
-    """The answer in text; a ready one names the full head to merge, so that no later push is merged unchecked."""
+    """The answer in text; a ready one names the full head to merge, so that no later push is merged unchecked. In a
+    repo that asks for the door (config.json ``merge.repos.<owner/name>.ready_required``) the merge is the merge
+    train's or the merger's: it names ``brain ship N`` (brain.mergedoor)."""
     out = [f"merge-ready {g.slug}#{g.pr} at {g.head[:8]} onto {g.base}: "
-           + (f"READY: gh pr merge {g.pr} -R {g.slug} --merge --match-head-commit {g.head}" if g.ready else
+           + ((f"READY: brain ship {g.pr} (merge.repos.{g.slug.lower()}.ready_required: the merge train or the merger "
+               "merges it)" if _asks(g.slug) else
+               f"READY: gh pr merge {g.pr} -R {g.slug} --merge --match-head-commit {g.head}") if g.ready else
               f"{len(g.blocks)} block(s)")]
     out += [f"  {'ok   ' if c['ok'] else 'BLOCK'} {c['check']:<11} {c['detail']}" for c in g.checks]
     return out
+
+
+def _asks(slug: str) -> bool:
+    """Whether ``slug`` asks for the door; a config.json that cannot be read is taken to ask, as the guard does."""
+    from . import mergedoor
+    try:
+        return slug.lower() in mergedoor.required()
+    except mergedoor.DoorError:
+        return True

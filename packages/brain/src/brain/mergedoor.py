@@ -16,17 +16,21 @@ What the door asks, all of it (:func:`merge_refusal`; '' lets the merge through,
   the head still leaves the base at ``merge_base``, asked of GitHub then (:func:`fork_now`): a merge is made of three
   trees, and a PR stacked on one that was squashed or rebased leaves the base further back than the set's did).
 
-Who passes by it: the guard ``merges:ready`` (brain.guards.check_merge_ready) for a session's ``gh pr merge``, ``gh
-api`` with ``PUT`` on a pull's ``/merge`` and ``gh api graphql``'s merging mutations; ``brain ship``'s one-by-one
-merges; the night queue's. The merge train proves its own merged trees, each compared with the one it proved
-(brain.mergetrain); the engine's own PRs of generated views and recorded answers (brain.views, brain.answers) do not
-ask. Out of its reach: GitHub's button, a tool that is not ``gh``, a ``gh`` alias, two calls at the same moment.
+Who passes by it: ``brain ship``'s one-by-one merges and the night queue's (:func:`own_refusal`). The merge train
+proves its own merged trees, each compared with the one it proved (brain.mergetrain); the engine's own PRs of generated
+views and recorded answers (brain.views, brain.answers) do not ask. Their gh calls leave brain's own process, through
+its runner: no session's shell call is one of them.
 
-A session's merge is **written plainly** while some repo asks, in whatever repo it merges (:func:`call_refusal`): bare
-or quoted words with nothing to expand, the repo named. The guard reads one form and refuses the others, rather than
-chase each way a shell has to spell a merge: a merge it misread would be taken for another repo's. The call's text is
-read by brain.mergewords and brain.shelltext. This module imports neither the gate nor the public check until a merge
-is judged: a call in a brain where no repo asks pays for its config.json only.
+A session never merges a pull request of a repo that asks (the owner's choice of 2026-12-22, « Fusions par brain ship
+seul »): the guard ``merges:ready`` (brain.guards.check_merge_ready, :func:`call_refusal`) refuses its ``gh pr merge``,
+its ``gh api`` ``PUT`` on a pull's ``/merge`` and graphql's merging mutations, a green stamp or not, and names ``brain
+ship <pr>``: the merge train or the merger gates it, proves its merged tree and merges it. While some repo asks, a
+session's merge elsewhere is **written plainly**, its repo named, and nothing else of the call names a merge: the
+guard does not read what a shell may make of a text (which program runs it), it refuses the text. What reaches GitHub
+by another way than a session's call that names it (GitHub's button, a file an earlier call wrote, a tool that is not
+gh) is out of its reach; a ruleset on GitHub's side would close it (docs/merge-driver.md, « The door on GitHub's
+side »). The call's text is read by brain.mergewords and brain.shelltext. This module imports neither the gate nor the
+public check until a merge is judged: a call in a brain where no repo asks pays for its config.json only.
 """
 
 from __future__ import annotations
@@ -254,20 +258,20 @@ def own_refusal(slug: str, pr: int, head: str, ask: Callable[[list[str]], tuple[
 # --- what a call merges (its text read by brain.mergewords) ---
 
 def names_merge(command: str, powershell: bool, runs: list[list[str]]) -> bool:
-    """Whether the call merges a pull request by gh, or may: a statement of its text says so, or one of ``runs`` (the
-    arguments of each gh it runs, as brain.guards reads them: nested shells, wrappers, quoted names too)."""
-    return bool(mergewords.statements(command, powershell)) or any(mergewords.merges(r) for r in runs)
+    """Whether the call merges a pull request by gh, or may, or names one: a statement of its text says so, or one of
+    ``runs`` (the arguments of each gh it runs, as brain.guards reads them: nested shells, wrappers, quoted names
+    too), or a text of it (brain.mergewords.named)."""
+    return bool(mergewords.statements(command, powershell)) or any(mergewords.merges(r) for r in runs) or \
+        mergewords.named(command)
 
 
 @dataclass(frozen=True)
 class Merge:
     """A merge written plainly: ``what`` names its command; ``slug`` its repo ('' when it names none), ``pr`` its number
-    (0: none), ``head`` the sha it pins."""
+    (0: none)."""
     what: str
     slug: str = ""
     pr: int = 0
-    head: str = ""
-    auto: bool = False
 
 
 def _named(text: str) -> str:
@@ -296,86 +300,60 @@ def asked(args: list[str]) -> Merge | None:
             slug, number = (url[1], url[2]) if url and SLUG.fullmatch(url[1]) else ("", "")
         else:
             slug, number = _named((opts.get("repo") or [""])[-1]), sel.lstrip("#")
-        head, auto = (opts.get("match-head-commit") or [""])[-1], mergewords.on(opts, "auto")
     else:
         pos, opts = mergewords.options(args, mergewords.API_VALUES)
         path = next((m for p in pos[1:] for m in [PULL_PATH.search(p)] if m), None)
         slug, number = (path[1], path[2]) if path else ("", "")
         slug = slug if SLUG.fullmatch(slug) else ""
-        fields = [f.partition("=") for k in ("raw-field", "field") for f in opts.get(k, [])]
-        pins = {v for k, _, v in fields if k == "sha"}   # two of them pin nothing: gh sends one
-        head, auto = pins.pop() if len(pins) == 1 else "", False
-    return Merge(what, slug, int(number) if re.fullmatch(r"[0-9]{1,9}", number) else 0, head.strip().lower(), auto)
+    return Merge(what, slug, int(number) if re.fullmatch(r"[0-9]{1,9}", number) else 0)
 
 
-def call_refusal(command: str, powershell: bool, runs: list[list[str]], now: Callable[[str, int], Now] | None = None,
-                 fork: Callable[[str, str, str], str] | None = None) -> str:
-    """Why the call is refused for the merges it holds, '' when it goes on. While some repo asks for the door, each
-    merge is written plainly and names its repo (one that is not cannot be told from one of a repo that asks); one in
-    a repo that asks passes the door at the head it pins, one merge of that repo per call. ``runs`` as
+def call_refusal(command: str, powershell: bool, runs: list[list[str]]) -> str:
+    """Why a session's call is refused for the merges it holds or names, '' when it goes on (module docstring). While
+    some repo asks for the door: a merge of a repo that asks is refused, the way out ``brain ship <pr>``; a merge
+    elsewhere is written plainly and names its repo (one that is not cannot be told from one of a repo that asks), and
+    nothing else of the call names a merge (brain.mergewords.named: whatever may run that text). ``runs`` as
     :func:`names_merge` takes them: a merge they hold that no plain statement of the text shows (in quotes, in a nested
-    shell, fed to one) is not plain. ``now`` and ``fork``: :func:`merge_refusal`'s."""
+    shell, fed to one) is not plain. Nothing is asked of GitHub: no session's merge of a repo that asks goes on."""
     try:
         repos = required()
     except DoorError as exc:
         return f"gh pr merge refused: {exc}; fix it (brain config --check shows what is wrong)"
     if not repos:
         return ""
-    asks = f"config.json merge.repos.*.{KEY} asks a green brain merge-ready of {', '.join(sorted(repos))}"
-    plain = (f"{asks}, so a merge is written plainly, in any repo: gh pr merge N -R OWNER/NAME --merge (and "
-             "--match-head-commit <the full head sha> where it is asked), every word in clear: no variable, "
-             "substitution, bracket, loop value or nested shell, nor gh's own subcommand in one")
+    way = (f"config.json merge.repos.*.{KEY} asks for the door in {', '.join(sorted(repos))}: a pull request there is "
+           "merged by the merge train or the merger, never by a session's call (brain ship <pr> queues it); a merge "
+           "elsewhere is written plainly, its repo named: gh pr merge N -R OWNER/NAME --merge, every word in clear (no "
+           "variable, substitution, bracket, loop value or nested shell, nor gh's own subcommand in one)")
     found = mergewords.statements(command, powershell)
-    runs_it = next((f.program for f in found if f.program), "")
-    wrote = next((f.wrote for f in found if f.wrote), "")
-    if wrote and all(f.words is not None or f.program for f in found):
-        return (f"refused: this call names a merge by gh, or may, and writes into git's own files ({wrote!r}): a git "
-                "command runs what they name (a hook, a pager, an alias), though git is known to run nothing of what it "
-                "is given. Two calls: the text that names the merge in one, the write into git's files in the other "
-                f"(a long text is written to a file by the Write tool). {plain}")
-    if runs_it and all(f.words is not None or f.program for f in found):
-        return (f"refused: this call names a merge by gh, or may, and {runs_it!r} is not one of the programs known to run nothing of "
-                "what a call holds, so it may run that merge. Two calls: the text that names the merge in one, "
-                f"{runs_it!r} in the other (a long text is written to a file by the Write tool). {plain}")
-    if any(f.words is None for f in found):
-        return f"gh pr merge refused: it is not written plainly, or it stands in a string the shell runs; {plain}"
-    said = [asked(list(f.words)) for f in found]
+    if any(f.words is None and not f.program for f in found):
+        return f"gh pr merge refused: it is not written plainly, or it stands in a string the shell runs; {way}"
+    said = [m for m in (asked(list(f.words)) for f in found if f.words is not None) if m]
+    for m in said:
+        if m.slug and m.slug.lower() in repos:
+            return (f"{m.what} refused: config.json merge.repos.{m.slug.lower()}.{KEY}: a pull request of {m.slug} is "
+                    "merged by the merge train or the merger, never by a session's call. "
+                    f"brain ship {m.pr or '<pr>'} (from a checkout of {m.slug}) queues it: the merger gates it, tests its "
+                    "merged tree on the base as it is and merges it (brain ship --list shows the queue)")
+    texts = mergewords.named(mergewords.outside(command, found)) or any(   # a body, a subject: $_ may run it
+        mergewords.named(w) for f in found if f.words is not None for w in f.words)
+    runs_it = [f.program for f in found if f.words is None and f.program]
+    held = next((f.program for f in found if f.words is None and f.program and mergewords.named(f.text) and (
+        f.program == "gh" or mergewords.EXPANDS.search(f.program))), "")   # $GH pr merge 7: what the text does not say
+    if held or (runs_it and not texts):
+        return (f"refused: this call may merge by gh through {held or runs_it[0]!r}, which may run the command it is "
+                "given (gh's subcommand or the merge's words held by a variable, or another program before gh); "
+                f"{way}")
+    if texts:
+        return ("refused: this call names a merge by gh in a text (a message, a body, a search, a comment, a heredoc, a "
+                "read of a pull's /merge), and the guard does not read what may run that text: it refuses it. Write "
+                "the text to a file with the Write tool and pass the file by its name (git commit -F, gh pr create "
+                f"--body-file, grep -f). {way}")
     other = [asked(r) for r in runs if mergewords.merges(r)]   # as the guards' own reader has them
-    read = {(m.slug.lower(), m.pr) for m in said if m}
-    if len(other) > len(said) or any(m and m.slug and (m.slug.lower(), m.pr) not in read for m in other):
-        return f"gh pr merge refused: a merge is inside quotes or another shell; {plain}"
-    seen: set[str] = set()
-    for m in [m for m in said if m]:
+    read = {(m.slug.lower(), m.pr) for m in said}
+    if len([m for m in other if m]) > len(said) or any(m and m.slug and (m.slug.lower(), m.pr) not in read for m in other):
+        return f"gh pr merge refused: a merge is inside quotes or another shell; {way}"
+    for m in said:
         if not m.slug:
-            return f"{m.what} refused: it does not name its repo; {plain}"
-        slug = next((r for r in repos if r == m.slug.lower()), "")
-        why = (f"this call merges twice in {slug}, and the first merge moves the base the second one was tested on: "
-               "one merge per call, brain merge-ready again before the next") if slug in seen else \
-            _asked_refusal(m, now, fork) if slug else ""
-        if why:
-            return f"{m.what} refused: {why}" + (CHAIN_HINT if re.search(r"\bmerge-ready\b", command) else "")
-        seen |= {slug} - {""}
+            return f"{m.what} refused: it does not name its repo; {way}"
     return ""
-
-
-CHAIN_HINT = (" (this call runs brain merge-ready too, but the guard judges the whole call before anything in it runs: "
-              "run the gate in one call and the merge in the next)")
-
-
-def _asked_refusal(m: Merge, now: Callable[[str, int], Now] | None,
-                   fork: Callable[[str, str, str], str] | None) -> str:
-    """Why the merge ``m``, in a repo that asks, does not go on, '' when it passes the door."""
-    asks = f"config.json merge.repos.{m.slug}.{KEY} asks a green brain merge-ready of the head on the base as it is now"
-    form = f"gh pr merge {m.pr or 'N'} -R {m.slug} --merge --match-head-commit <the full head sha>"
-    if not m.pr:
-        return f"{asks}, and it does not give the PR's number: write {form}"
-    if m.auto:
-        return f"{asks}, and --auto merges later, on a base nobody tested: merge it once it is ready ({form})"
-    if not SHA.fullmatch(m.head):
-        pin = form if m.what == "gh pr merge" else "-f sha=<the full head sha>, or " + form
-        return f"{asks}, and it does not pin that head: write {pin}"
-    why = merge_refusal(m.slug, m.pr, m.head, now, fork)
-    way = f"run brain merge-ready {m.pr} --test from a checkout of {m.slug}, then, in another call, the merge it prints"
-    if MOVED in why:   # main moved under the files both PRs touch: no test gives another proof
-        way = "merge the base into the PR (its CI then runs on the merged tree), then brain merge-ready again"
-    return f"{m.slug}#{m.pr}: {why}; {asks}: {way}" if why else ""

@@ -235,8 +235,11 @@ brain merge-ready 152                      # from a checkout of the PR's repo: w
 brain merge-ready 152 --repo-dir ../brain --json    # the checks as JSON, and the stamp's path when ready
 brain merge-ready 152 --no-wait            # a CI check still running blocks at once (default: awaited)
 brain merge-ready 152 --test               # behind main: the tests of its merge onto main run too
-gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # only the head it said READY for
+gh pr merge 152 -R acme/notes --merge --match-head-commit <head sha>    # only the head it said READY for
 ```
+
+In a repo that asks for the door (`ready_required`, below), READY names `brain ship 152` instead: the merge there is the
+merge train's or the merger's, never a session's.
 
 ### PRs merged together: `brain merge-ready PR --with PR...`
 
@@ -278,66 +281,62 @@ above says a PR behind main on other files is fresh, and nobody is made to run i
 "merge": {"repos": {"acme/engine": {"ready_required": true}}}
 ```
 
-A pull request of that repo then merges only with a green `brain merge-ready` of its head, whose merged tree was
-tested on the base **as it is at that moment**. The guard `merges:ready` asks it of a session's `gh pr merge`, `gh api`
-`PUT` on a pull's `/merge` and graphql's merging mutations, nested shells and wrappers included; `brain ship` (one by
-one) and the night queue ask the same at their own merge. It reads the head's stamp, then asks GitHub (10 s at most)
-for the PR's head, its base branch and that branch's commit, and, for the last PR of a set, where its head leaves that
-commit. Anything it cannot read refuses: no stamp, an older engine's, GitHub silent.
+A pull request of that repo then merges only through the merge train or the merger (`brain ship`), with a green `brain
+merge-ready` of its head whose merged tree was tested on the base **as it is at that moment**: the merger reads the
+head's stamp, then asks GitHub (10 s at most) for the PR's head, its base branch and that branch's commit, and, for the
+last PR of a set, where its head leaves that commit. Anything it cannot read refuses: no stamp, an older engine's,
+GitHub silent. `brain ship` one by one and the night queue ask it at their own merge.
 
-**Merges are written plainly** while some repo asks, in whatever repo they merge: the guard cannot tell a merge it
-misreads from one in a repo that asks, so it reads one form and refuses the rest, with the form to write:
-
-```bash
-gh pr merge 152 -R acme/engine --merge --match-head-commit <the full head sha>    # in a repo that asks
-gh pr merge 31 -R acme/notes --merge                                             # in any other: the repo named
-```
-
-Every word is bare or quoted text with nothing to expand. A variable, a substitution, a loop's value, an argument in
-brackets, `xargs`, a nested shell (`bash -c`, `ssh`, a heredoc fed to one) and a merge with no `-R` are refused. A
-line continuation, a wrapper (`timeout 60`), a redirection, a heredoc or a `@'...'@` for the body, and `$out = gh pr
-merge ...` around a plain merge are fine.
-
-**A call that names a merge in a text runs known programs only.** A commit message, a PR's body, a search or a
-variable may hold `gh pr merge 7`; something else in the call may then run it (`eval`, `trap`, `python -c`, `iex`, a script
-the call has just written). The guard does not list what could, a list with no end. It lists the programs known to run
-nothing of what they are given (`brain.mergewords`: printing, searching, files, git's own commands, gh's, brain's but
-`brain timed`), by their name, not by a relative path (`./test` may be that script), and refuses the call when any other
-stands in it:
+**No session merges there** (the owner's choice of 2026-12-22, « Fusions par brain ship seul »). The guard `merges:ready`
+refuses a session's `gh pr merge`, `gh api` `PUT` on a pull's `/merge` and graphql's merging mutations of a repo that
+asks, nested shells and wrappers included, whatever its stamp, and names the way: `brain ship <pr>` queues it, the
+merger gates it, proves its merged tree and merges it. The merger's gh calls leave brain's own process through its
+runner (`brain.ship.run`), never a session's shell tool: the guard, which judges a session's tool calls, never sees
+them, and a session's `brain ship` names no merge. The guard asks GitHub nothing: no session's merge there goes on.
 
 ```bash
-git commit -m 'docs: gh pr merge 7 is refused' && git push          # goes on: git runs nothing of its message
-python fix.py && git commit -m 'docs: gh pr merge 7 is refused'     # refused: python is not known to run nothing
+brain ship 152                                     # in a repo that asks: queued, the merger merges it
+gh pr merge 31 -R acme/notes --merge               # in any other: written plainly, the repo named
 ```
 
-The way out is two calls, or the long text written to a file by the Write tool first. An option that runs
-one (`git rebase -x`, `sed`'s `e`, `find -exec python`) counts as another program. So does a write into **git's own
-files**, which name what git runs (a hook, a pager, an alias, a filter): `.git/` (its hooks, its config, its attributes;
-a worktree's `.git` file, a bare repo's folder), a `.gitconfig`, `git/config` under `XDG_CONFIG_HOME`, a
-`.gitattributes`, a hooks folder (`hooks/`, `.githooks/`, `.husky/`), by a redirection, `cp`, `mv`, `ln`, `tee`, `sed
--i`, git's `--output`, `Set-Content` and their kin, or into a folder `cd` went to. An awk that prints into any file
-(`print > f`, but `/dev/stdout`, `stderr` and `null`) counts as another program, whatever names that file. Where the call
-names one of git's files, or asks git where they are (`git rev-parse --git-path hooks`), a path it computes counts too:
+**A merge elsewhere is written plainly** while some repo asks: the guard cannot tell a merge it misreads from one in a
+repo that asks, so it reads one form and refuses the rest, with the form to write. Every word is bare or quoted text
+with nothing to expand. A variable, a substitution, a loop's value, an argument in brackets, `xargs`, a nested shell
+(`bash -c`, `ssh`, a heredoc fed to one) and a merge with no `-R` are refused. A line continuation, a wrapper (`timeout
+60`), a redirection, a heredoc or a `@'...'@` for the body, and `$out = gh pr merge ...` around a plain merge are fine.
+A program held by a variable (`$B item set ...`) in a call that holds gh's words and the word merge is refused too:
+write the program by its name.
+
+**A text that names a merge is refused, whatever may run it.** A commit message, a PR's body, a search, a comment, a
+heredoc or a variable may hold `gh pr merge 7`; something in the call may run it (`eval`, `trap`, a hook git runs,
+awk's `system()`, `python -c`, a nameref, PowerShell's `` `n``). Until 2026-12-22 the guard read which program could
+run it (« the programs known to run nothing »); four review rounds each found new spellings it misread, and that
+reading is gone. While some repo asks, a call whose text names a merge by gh outside its merges written plainly, and
+outside gh's own help of one, is refused. The way out is the text in a file, written by the Write tool and passed by its
+name:
 
 ```bash
-echo 'gh pr merge 7 -R acme/engine' > .git/hooks/post-commit; git commit -m x   # refused: the hook would merge
-cat .git/config; echo 'gh pr merge 7 is refused' > notes.md                      # goes on: it reads them, writes another
+git commit -m 'docs: gh pr merge 7 is refused'       # refused: the message names a merge
+git commit -F msg.txt                                # goes on: the Write tool wrote msg.txt
+gh pr merge --help                                   # goes on: gh's help of a merge is a read
 ```
 
-A merge written plainly is judged
-for itself and is no such text: `pytest -q && gh pr merge 31 -R acme/notes --merge` goes on. On 287,163 shell calls of past
-sessions, this rule refused 51 more than the reading before it, nearly all of them Python or a script written in the call.
+What names a merge (`brain.mergewords.named`): gh, then `pr` and `merge` as one command's words in any quotes; a
+pull's `/merge`; a merging mutation; gh's subcommand held by a variable beside the word merge; read five ways (quotes and
+escapes dropped, quotes as blanks, as written, `\n` and `\t` as blanks, PowerShell's `` `n`` and `` `t`` as blanks). A
+read of a pull's `/merge` (`gh api repos/o/r/pulls/7/merge`) names one too: `gh pr view 7 --json merged` says the same.
 
-The guard reads the call as its shell does (`brain.shelltext`), so it knows what runs from what only names a merge. Four
-refusals surprise:
+Measured on 289,870 shell calls of past sessions (28,047 distinct calls naming gh or merge), the engine's own repo
+asking and every stamp taken green: 78 distinct calls more are refused than before this rule (93 calls), none that was
+refused goes on. 13 of them are direct merges of that repo, sent to `brain ship`; 38 a text that names a merge (a
+search, a journal, an ADR's text, a body written in the call); 26 a `$B` held program beside gh's words; 1 a `grep`
+before a computed word after gh.
 
-- **A merge in a double-quoted string runs.** Bash runs the backticks and the `$( )` of `"..."` and of a heredoc whose
-  tag is not quoted, PowerShell the `$( )` of `"..."` and of `@"..."@`. A Markdown code span in `--body "..."` or `-m
-  "..."` is such a merge: write the text in single quotes, or after `<<'EOF'`.
+The guard reads the call as its shell does (`brain.shelltext`), so it knows a merge written plainly from one in a string
+the shell runs. Three refusals surprise:
+
 - **gh's own subcommand is written in clear**: `gh $sub`, `gh pr "$what"` and `gh @args` are refused, whatever they
-  hold. So are a text that puts gh's verb in a list after `"gh", "pr"` (Python's `["gh", "pr", sub]` or `base + [...]`,
-  Perl's `("gh", "pr", $s)`) or joins it to `'gh pr ' +`, beside the word merge, and `gh @me` in a message beside
-  the word merge: in PowerShell `@me` may be a splat the call makes.
+  hold, and so is gh after a program that may run the command it is given (`ssh box gh $sub`, `echo gh $sub` too).
 - **A call whose quotes cannot be followed** is refused when its text names gh and a merge, or may: a quote or a heredoc
   never closed, a heredoc closed by `EOF)` inside `$( )`, a `case` there, bash's `${ cmd; }`, PowerShell's `--%`, a `#`
   glued to a bracket or, before a quote, to a word (a comment or not, by what is before it).
@@ -354,8 +353,8 @@ The stamp (`v` 2) holds `base_sha`, the base's commit the gate read, and `tested
 | `together` | `--with ... --test`, for the last PR of the set only | the base's tree is `onto_tree`, the one the PRs before it leave, and the PR's head leaves the base at `merge_base`, as in the set |
 
 ```bash
-brain merge-ready 152 --test                              # in one call: READY, and the merge to run
-gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in the next: a call is judged before it runs
+brain merge-ready 152 --test       # READY: brain ship 152 (in a repo that asks)
+brain ship 152                     # the merger merges it, once its door holds
 ```
 
 - A PR behind its base blocks (`merged-tree`) until `--test` ran. A proof is carried: the same head on the same base
@@ -379,24 +378,53 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
   stamp of that head away, a step that saw no test red (a timeout, a missing tool) too: one more run, on the safe side.
   Its targeted tests seen green prove a head whose own checks were all skipped or neutral, on the
   base they ran on: main moved during its CI wait, the door refuses, and it is queued again.
-- One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
-- `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
-  base nobody tested); `--disable-auto` merges nothing and passes.
+- `gh pr merge N --disable-auto` merges nothing and goes on; `--auto`, a pinned head or none, every other merge of a repo
+  that asks is the merger's.
 - The merge train is its own proof: each car's merged tree is compared with the one the train tested. The engine's own
   PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
   they hold no code.
-- Not covered: GitHub's own button; a program that is not `gh` (`curl`, another app's tool); a script, or a file, that
-  an earlier call wrote and that runs gh itself, a hook or a git setting among them; a write into git's files by a
-  path the call does not show (a variable it does not set while it names none of them, a hooks folder that
-  `core.hooksPath` names without saying hooks); a file of Claude Code or of a shell that a later start runs
-  (`.claude/settings.json`'s hooks, `.bashrc`); a `gh` alias made before the call; a graphql query in a file, or in a
-  variable the call does not set; a program the call does not name (`$TOOL` from the environment) in a call that says no
-  merge; gh's or the merge's letters put together by the call (`'me'+'rge'`, a decoded text); a repo named by its former
-  name; a base that left the set's tree and came back to it with a commit the PR holds; a branch merged with no pull
-  request; and two calls made at the same moment (each is judged before the other's merge lands). The door stops
-  accidents and ordinary spellings: what is put together to pass by it is found in review.
+- Not covered, what reaches GitHub without a session's call that names the merge, which the train never sees either:
+  GitHub's own button; a program that is not `gh` (`curl`, another app's tool); a script, a file, a hook or a git setting
+  that an earlier call or the Write tool wrote and that runs gh itself; a `gh` alias made before the call; a graphql
+  query in a file, or in a variable the call does not set; a program the call does not name (`$TOOL` from the
+  environment); gh's verb held by a variable of another language's code (`v='merge'; ['gh', 'pr', v]`) or the merge's
+  letters put together by the call (a decoded text); a repo named by its former name; a branch merged with no pull
+  request (a push to the base). And of the merger's own proof: a base that left the set's tree and came back to it with a
+  commit the PR holds. The door on GitHub's side, below, closes the first ones.
 
 Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
+
+### The door on GitHub's side: a proposal, not applied
+
+The guard judges a session's calls; GitHub can judge every merge, whatever made it. This is written as a proposal for
+the owner: it changes a repository's settings and makes an identity, which are the owner's, and it is to be set after the
+1.0 Go, when #480 merges. Nothing in the engine applies it.
+
+**The point it rests on.** Sessions and the merger use one GitHub account today (`gh`'s token on each machine): a
+rule keyed to who merges cannot tell them apart, and a ruleset's bypass list takes roles, teams and GitHub Apps, not a
+named user. The merger needs an identity of its own first.
+
+1. **An identity for the merger** (the owner's: an account and a key). A GitHub App, installed on the repos that ask
+   (*Settings → Developer settings → GitHub Apps → New*, permissions *Contents: write* and *Pull requests: write*, no
+   webhook), is the better one: its token lasts an hour and is scoped to its repos, and its merges show as the app. A
+   second user account, with a token of its own, is the other way. The key stays on the merger's machine, in its
+   secrets, never in a session.
+2. **The merger uses it**: on that machine, `brain ship --run` (the service) runs with the app's installation token as
+   `GH_TOKEN` for its gh calls, renewed before its hour ends; the sessions keep the owner's token. To be built when the
+   identity exists: a small change of the service's environment, nothing in the guard.
+3. **A ruleset on each repo that asks** (*Settings → Rules → Rulesets → New branch ruleset*): target the default branch;
+   enforcement *Active*; rules *Restrict updates* (only who may bypass updates the branch: merging a pull request into
+   it is one), *Restrict deletions*, *Block force pushes*, *Require a pull request before merging*; bypass list: the
+   merger's app alone, not the *Repository admin* role, which the owner's token, the sessions', holds. By the API, from
+   the owner's own terminal: `gh api repos/OWNER/NAME/rulesets -X POST --input ruleset.json`.
+4. **Check it** on a test PR: from a session, `gh pr merge N -R OWNER/NAME --merge` answers that the branch is
+   protected; `brain ship N` merges it through the merger. Undo: the ruleset's enforcement to *Disabled*, one click, or
+   its deletion.
+
+To check on GitHub at the time, before it is set: whether a ruleset that restricts updates is available for a private
+repo of a personal account on the owner's plan, and whether the app on the bypass list may merge through *Restrict
+updates* (GitHub's merge queue, the other server-side way, is for organizations' repos). The owner's own merge by the
+button then needs the ruleset off for the moment, or the merger.
 
 ### The merge queue: `brain ship <pr>`
 

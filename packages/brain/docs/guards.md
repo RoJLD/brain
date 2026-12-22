@@ -3,8 +3,8 @@
 Two PreToolUse hooks of the engine's Claude Code plugin keep the owner's say over how sessions run. Both are scripts,
 not rules: they decide before the call, at zero token, and never break a session (an error goes to
 `<BRAIN_HOME>/ledger/errors.log` and lets the call through, but for what the floor and the owner-only registry
-protect, which it refuses: a git commit, a git push, an owner's gesture, a merge that asks for a green `brain
-merge-ready` (`merges:ready`), a shell call the guard cannot read, a session's Remote Control or permission mode and the scheduled-tasks tool; the desktop app's `archive_session` asks the
+protect, which it refuses: a git commit, a git push, an owner's gesture, a merge, or a text naming one, while a repo
+asks for the door (`merges:ready`), a shell call the guard cannot read, a session's Remote Control or permission mode and the scheduled-tasks tool; the desktop app's `archive_session` asks the
 owner's card: see « An internal error fails closed on what is protected » and « The public and secrets checks fail
 closed »).
 
@@ -1067,8 +1067,8 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
 - **An internal error fails closed on what is protected** (threat T29, wi-brain-guard-error-fail-closed). A check
   that raises, or the guard itself, goes to `ledger/errors.log` and refuses what the floor and the owner-only registry
   protect (`brain.guards.protected`): a `git commit`, a `git push`, a gesture of `brain.gestures`' registry (a strict
-  one under `guards.owner_strict` only; the decrypting commands always), a gh merge while some repo asks for a green
-  merge-ready (`merges:ready`), a shell call the guard cannot read (it may be
+  one under `guards.owner_strict` only; the decrypting commands always), a gh merge, or a text naming one, while some
+  repo asks for the door (`merges:ready`), a shell call the guard cannot read (it may be
   one), a session's Remote Control or permission mode, and the desktop app's scheduled-tasks tool; `archive_session`
   asks the owner's card. Any other call goes through, logged in the guards ledger too where it exists (check `error`,
   decision `passed`). A check that raises refuses as its guard (« the secrets guard failed on a git commit
@@ -1109,22 +1109,20 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   --run` refuses to start there too. Without `merge.merger`, nothing changes. Override, the owner's:
   `BRAIN_GUARD_ALLOW=merges:merger`.
 
-- **A merge without a green merge-ready on the base as it is** (`merges:ready`; wi-brain-merge-queue-combined-ci,
+- **A session's merge in a repo that asks for the door** (`merges:ready`; wi-brain-merge-queue-combined-ci,
   optional, off by default: a refusal 0.13.0 adds): in a repo whose config.json entry says
-  `merge.repos.<owner/name>.ready_required: true`, the same gh calls are refused unless `brain merge-ready` is green for
-  that very head and its merged tree was tested on the base's commit of that moment
-  ([merge-driver.md](merge-driver.md), « The door of a merge »). It fails closed: a stamp, a config.json or an answer of
-  GitHub it cannot read, `--auto`, a second merge of that repo in the same call, an internal error, its
-  deadline, and `guard.sh` when no Python can judge (there, any call that names gh and the words of a merge while some
-  repo asks, a text that only says them included; not a word the call computes). While some repo asks, every gh merge is
-  written plainly and names its repo, in any repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not, or that
-  stands in a string the shell runs (a code span in `--body "..."`), is refused with that form. A call that names a merge
-  in a text (a message, a body, a variable) runs only programs known to run nothing of it (git, gh, grep, echo...): with
-  any other, `python` or `bash` say, it is refused, and the way out is two calls; a write into git's own files (a hook,
-  its config, a `.gitconfig`, a `.gitattributes`, a hooks folder), which name what git runs, counts as such a program.
-  GitHub is asked once,
-  twice for the last PR of a set, 10 s at most each, within the guard's deadline. While no repo asks, a gh call costs the
-  reading of config.json. Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
+  `merge.repos.<owner/name>.ready_required: true`, the same gh calls are refused from a session, whatever the head's
+  stamp, and the reason names `brain ship <pr>`: the merge train or the merger merges it, with a green `brain
+  merge-ready` of that very head whose merged tree was tested on the base's commit of that moment (the owner's choice of
+  2026-12-22, [merge-driver.md](merge-driver.md), « The door of a merge »). While some repo asks, a gh merge elsewhere is
+  written plainly and names its repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not, or that stands in a
+  string the shell runs, is refused with that form. A call whose text names a merge outside its plain merges (a message,
+  a body, a search, a comment, a heredoc), and outside gh's help of one, is refused whatever may run that text: the
+  way out is the text in a file, written by the Write tool and passed by its name. It fails closed: a config.json it
+  cannot read, an internal error, its deadline, and `guard.sh` when no Python can judge (there, any call that names gh and
+  the words of a merge while some repo asks, a text that only says them included; not a word the call computes). GitHub is
+  never asked. While no repo asks, a gh call costs the reading of config.json. Override, the owner's:
+  `BRAIN_GUARD_ALLOW=merges:ready`.
 
 - **A second PR of one item** (`merges:same-item`; wi-brain-no-double-work, brain.sameitem): with claims on
   (config.json `coordination.claims`, else two seats declared on the machine; off by default), a pull request opened
@@ -1567,8 +1565,8 @@ call through. `hooks.json` is unchanged.
 - **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
   - closed for every call while the locked floor is on or config.json cannot be read, as on the guard's errors (the
     locked copy, `brain.floorhook`, refuses at 18 s anyway: an open fail at 5 s would get there first);
-  - closed for `shell:commit` and `shell:push`, whose secrets and public checks did not finish, for a gh merge while
-    some repo asks for a green merge-ready (`merges:ready`), for an owner's
+  - closed for `shell:commit` and `shell:push`, whose secrets and public checks did not finish, for a gh merge, or a
+    text naming one, while some repo asks for the door (`merges:ready`), for an owner's
     gesture of the registry (the worker's `brain.guards.protected`, found once the call is parsed: as on an internal
     error, T29), for a session's Remote Control or permission mode and for the scheduled-tasks tool: refused, « out
     of time, retry » (the next run is usually faster);

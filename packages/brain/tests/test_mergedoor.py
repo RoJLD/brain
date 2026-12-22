@@ -227,19 +227,20 @@ PIN = f"--match-head-commit {H}"
     f"gh api --method=PUT '/repos/acme/engine/pulls/7/merge?x=1' -fsha={H}",
     f"gh api -iXPUT repos/acme/engine/pulls/7/merge -f sha={H}  # a note",
 ])
-def test_a_plain_merge_in_a_repo_that_asks_passes_by_the_door(github, command, powershell):
+def test_a_sessions_merge_in_a_repo_that_asks_is_refused_and_sent_to_brain_ship(github, command, powershell):
+    """The owner's choice of 2026-12-22 (« Fusions par brain ship seul »): no session's call merges a PR of a repo that
+    asks, its head stamped green or not; the merge train or the merger does, from brain's own process. GitHub is never
+    asked: the guard has nothing left to prove."""
     if powershell and command.startswith("cd"):
         command = command.replace(" && ", "; ")
-    why = _judge(command, powershell=powershell)
-    assert why and "acme/engine#7" in why.lower() and "no green brain merge-ready of the head" in why, (command, why)
-    assert "brain merge-ready 7 --test" in why and github == []
     _stamp()
-    assert _judge(command, powershell=powershell) is None, command
-    assert [(s.lower(), n) for s, n in github] == [("acme/engine", 7)]
+    why = _judge(command, powershell=powershell)
+    assert why and "brain ship 7" in why and "merge.repos.acme/engine.ready_required" in why.lower(), (command, why)
+    assert "never by a session's call" in why and github == []
 
 
 def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
-    _stamp()
+    """The same forms go on in a repo that does not ask, and are sent to brain ship in one that does."""
     for command, ps in ((f"gh pr merge 7 \\\n  -R acme/engine \\\n  --merge {PIN}", False),
                         (f"gh pr merge 7 `\n  -R acme/engine `\r\n  --merge {PIN}", True),
                         (f"timeout 60 gh pr merge 7 -R acme/engine {PIN}", False),
@@ -260,8 +261,11 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
                         (f"gh pr merge 7 -R acme/engine {PIN} --body-file - <<'EOF'\nit's done\nEOF", False),
                         (f"gh pr merge 7 -R acme/engine {PIN} -F - <<EOF\nit's done\nEOF\necho ok", False),
                         (f"gh pr merge 7 -R acme/engine {PIN} --body @'\nit's done\n'@", True)):
-        assert _judge(command, powershell=ps) is None, command
-        assert "does not pin" in (_judge(command.replace(PIN, ""), powershell=ps) or ""), command
+        lab = command.replace("acme/engine", "acme/lab")
+        assert _judge(lab, powershell=ps) is None, lab
+        assert "brain ship 7" in (_judge(command, powershell=ps) or ""), command
+        assert "brain ship 7" in (_judge(command.replace(PIN, ""), powershell=ps) or ""), command
+    assert github == []
 
 
 @pytest.mark.parametrize("command", [
@@ -269,26 +273,43 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
     "gh pr merge my-branch -R acme/lab", "gh pr merge 7 -R acme/lab && gh pr merge 8 -R acme/lab",
     "gh api -X PUT repos/acme/lab/pulls/7/merge", "gh pr merge https://github.com/acme/lab/pull/7 -R acme/engine",
     "gh pr merge 7 -R acme/lab --merge --body 'pin to acme/engine v0.13, $5'", "cd \"$D\" && gh pr merge 7 -R acme/lab",
-    "gh pr merge 7 -R acme/engine --disable-auto", "gh pr merge --help", "gh pr view 7 -R acme/engine",
-    "gh api repos/acme/engine/pulls/7/merge", "git merge origin/main", "echo gh pr merge 7 -R acme/engine",
-    "grep -rn 'gh pr merge' docs", "grep -rn gh pr merge docs", "git commit -m 'gh pr merge $n is refused'",
-    "git commit -m \"gh pr merge 7 is refused\"", "cat <<'EOF' > body.md\nthen gh pr merge $n\nEOF\ngh pr create -F body.md",
-    "git commit -F - <<'EOF'\nit's refused: gh pr merge $n\nEOF",
-    "git commit -m \"$(cat <<'EOF'\nA bare \"gh pr merge 7\" is\nrefused: gh pr merge $n\nEOF\n)\"",
-    "gh pr create -t x --body \"$(cat <<'EOF'\nit's \"gh pr merge 7\"\n\n  gh pr merge $n\nEOF\n)\"",
-    'gh api --method GET "repos/$R/pulls/7/merge"', 'gh api -X DELETE "repos/$R/git/refs/heads/feat/merge"',
-    "git log --oneline | grep pr merge; gh pr view 7",
-    "for n in 1 2; do echo gh pr merge $n; done", "if gh pr view 7; then echo pr merge ok; fi", "rg 'x' -g gh\n$x", "gh api user; curl -X PUT $u/merge",
-    "(gh api repos/acme/engine/pulls/7/merge)", "ls   # gh pr merge $n", "gh pr view $n; git merge x", "gh pr checks $n | grep merge",
+    "gh pr merge 7 -R acme/engine --disable-auto", "gh pr merge --help", "gh pr merge 7 -R acme/engine --help | head -5",
+    "gh pr view 7 -R acme/engine", "git merge origin/main", 'gh api -X DELETE "repos/$R/git/refs/heads/feat/merge"',
+    "rg 'x' -g gh\n$x", "gh pr view $n; git merge x", "gh pr checks $n | grep merge",
     "gh api -X PUT repos/acme/engine/issues/7/lock", 'gh api -X PUT "repos/acme/engine/contents/$f"',
     "gh api repos/acme/engine/pulls/${N}/files --paginate > x; brain merge-ready 7; cat packages/merge.py",
-    "gh api repos/{owner}/{repo}/pulls/$n/merge", "gh api graphql -f query='{ repository(owner: $o) { id } }'",
-    "gh 'pr' merge 7 -R acme/lab", "brain --root . item add x --title 'the door of gh pr merge, $5'", 'rm -f "$S/gh" "$S/gh_all"',
+    "gh api graphql -f query='{ repository(owner: $o) { id } }'", "gh 'pr' merge 7 -R acme/lab", 'rm -f "$S/gh" "$S/gh_all"',
+    "brain ship 7", "brain ship 7 --repo-dir ../engine --slug acme/engine --json", "brain ship --list",
+    "git commit -F msg.txt && gh pr create --title x --body-file body.md", 'rm -f "$S/gh" "$S/gh_all"; ls "$S/gh" -l', 'rm -f "$S/gh"',
+])
+def test_another_repos_plain_merge_a_read_and_the_ship_request_go_on(github, command):
+    assert _judge(command) is None, command
+    assert github == []
+
+
+# A text that names a merge by gh, outside a merge written plainly: a message, a body, a search, a comment, a heredoc,
+# a read of a pull's /merge. While some repo asks, it is refused whatever runs it (2026-12-22): the guard no longer
+# reads which program may run it. The way out is the text in a file, passed by its name.
+TEXTS = [
+    "echo gh pr merge 7 -R acme/engine", "grep -rn 'gh pr merge' docs", "grep -rn gh pr merge docs",
+    "git commit -m 'gh pr merge $n is refused'", "git commit -m \"gh pr merge 7 is refused\"",
+    "cat <<'EOF' > body.md\nthen gh pr merge $n\nEOF\ngh pr create -F body.md", "git commit -F - <<'EOF'\nit's refused: gh pr merge $n\nEOF",
+    "git commit -m \"$(cat <<'EOF'\nA bare \"gh pr merge 7\" is\nrefused: gh pr merge $n\nEOF\n)\"",
+    "gh pr create -t x --body \"$(cat <<'EOF'\nit's \"gh pr merge 7\"\n\n  gh pr merge $n\nEOF\n)\"",
+    'gh api --method GET "repos/$R/pulls/7/merge"', "gh api repos/acme/engine/pulls/7/merge", "(gh api repos/acme/engine/pulls/7/merge)",
+    "gh api repos/{owner}/{repo}/pulls/$n/merge", "git log --oneline | grep pr merge; gh pr view 7",
+    "for n in 1 2; do echo gh pr merge $n; done", "if gh pr view 7; then echo pr merge ok; fi", "gh api user; curl -X PUT $u/merge",
+    "ls   # gh pr merge $n", "brain --root . item add x --title 'the door of gh pr merge, $5'",
     "gh api repos/acme/engine/issues/7/comments -f body='a mergePullRequest(input) is refused'",
     "gh pr merge 7 -R acme/lab --body-file - <<'EOF'\nit's `gh pr merge 7 -R acme/engine`\nEOF",
-])
-def test_another_repos_plain_merge_a_read_and_a_mention_go_on(github, command):
-    assert _judge(command) is None, command
+    "gh pr comment 7 -R acme/lab --body 'merge it with gh pr merge 7'", "gh pr merge 7 -R acme/lab; echo 'gh pr merge 8 -R acme/lab'",
+]
+
+
+@pytest.mark.parametrize("command", TEXTS)
+def test_a_text_that_names_a_merge_is_refused_whatever_runs_it(github, command):
+    said = _judge(command)
+    assert said and "names a merge by gh in a text" in said and "Write tool" in said, (command, said)
     assert github == []
 
 
@@ -333,22 +354,22 @@ def test_a_merge_not_written_plainly_is_refused_in_any_repo_with_the_form_to_wri
     _stamp()
     said = _judge(command, powershell=powershell)
     assert said and "refused" in said and "gh pr merge N -R OWNER/NAME --merge" in said, (command, said)
-    assert github == []
+    assert "brain ship <pr>" in said and github == []
 
 
 @pytest.mark.parametrize("command,why", [
     ("gh pr merge 7", "does not name its repo"), ("gh pr merge 7 -R engine", "does not name its repo"),
     (f"GH_REPO=acme/engine gh pr merge 7 {PIN}", "does not name its repo"),
-    ("gh pr merge 7 -R acme/engine --merge", "does not pin that head"),
-    (f"gh pr merge 7 -R acme/engine --match-head-commit {H[:12]}", "does not pin that head"),
-    ("gh api -X PUT repos/acme/engine/pulls/7/merge", "-f sha=<the full head sha>"),
-    (f"gh pr merge 7 -R acme/engine --auto {PIN}", "--auto merges later"),
-    (f"gh pr merge -R acme/engine {PIN}", "does not give the PR's number"),
-    (f"gh pr merge my-branch -R acme/engine {PIN}", "does not give the PR's number"),
+    ("gh pr merge 7 -R acme/engine --merge", "brain ship 7"),
+    (f"gh pr merge 7 -R acme/engine --match-head-commit {H[:12]}", "brain ship 7"),
+    ("gh api -X PUT repos/acme/engine/pulls/7/merge", "brain ship 7"),
+    (f"gh pr merge 7 -R acme/engine --auto {PIN}", "brain ship 7"),
+    (f"gh pr merge -R acme/engine {PIN}", "brain ship <pr>"),
+    (f"gh pr merge my-branch -R acme/engine {PIN}", "brain ship <pr>"),
     ("gh api graphql -f query='mutation { mergePullRequest(input: {}) { id } }'", "name its repo"),
     ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { id } }'", "name its repo"),
 ])
-def test_a_plain_merge_that_leaves_something_out_is_told_what(github, command, why):
+def test_a_plain_merge_is_told_what_to_do(github, command, why):
     _stamp()
     for powershell in (False, True):
         if not (powershell and command.startswith("GH_REPO")):
@@ -356,56 +377,40 @@ def test_a_plain_merge_that_leaves_something_out_is_told_what(github, command, w
     assert github == []
 
 
-def test_one_merge_per_call_in_a_repo_that_asks(github, monkeypatch):
-    """Both PRs proved on the same base: the first merge moves it under the second."""
-    _stamp()
-    _stamp(pr=8, head=OTHER)
-    two = f"gh pr merge 7 -R acme/engine {PIN} && gh pr merge 8 -R acme/engine --match-head-commit {OTHER}"
-    heads = {7: H, 8: OTHER}
-    monkeypatch.setattr(mergedoor, "pr_now", lambda slug, pr, t=0: _now(head=heads[pr])(slug, pr))
-    assert "this call merges twice in acme/engine" in _judge(two)
-    assert _judge(two.split(" && ")[0]) is None and _judge(two.split(" && ")[1]) is None
-    between = two.replace(" && ", " && gh pr merge 3 -R acme/lab && ")
-    assert "this call merges twice in acme/engine" in _judge(between)
-    assert _judge(f"{two.split(' && ')[0]} && gh pr merge 3 -R acme/lab") is None
+def test_merges_of_repos_that_do_not_ask_go_on_together_and_one_that_asks_refuses_the_call(github):
+    assert _judge("gh pr merge 3 -R acme/lab && gh pr merge 4 -R acme/notes --squash") is None
+    said = _judge(f"gh pr merge 3 -R acme/lab && gh pr merge 7 -R acme/engine {PIN} && gh pr merge 4 -R acme/notes")
+    assert "brain ship 7" in said and github == []
 
 
 def test_nothing_is_asked_without_the_key_and_a_config_that_cannot_be_read_refuses(github, asks, monkeypatch):
     asks.write_text("{}", encoding="utf-8")
-    assert _judge("gh pr merge 7 -R acme/engine") is None and github == []
+    for command in ("gh pr merge 7 -R acme/engine", "git commit -m 'gh pr merge 7'", "gh pr merge 7"):
+        assert _judge(command) is None, command   # no repo asks: nothing of a merge is judged
+    assert github == []
     asks.write_text("{broken", encoding="utf-8")
     assert "config.json cannot be read" in _judge("gh pr merge 7 -R acme/engine")
     assert _judge("gh pr view 7 -R acme/engine") is None
 
 
-def test_a_gate_and_its_merge_in_one_call_are_told_to_be_two(github):
-    said = _judge(f"brain merge-ready 7 --test && gh pr merge 7 -R acme/engine {PIN}")
-    assert "run the gate in one call and the merge in the next" in said
-
-
-def test_the_question_to_github_fits_the_guards_deadline(asks, monkeypatch):
+def test_a_gate_and_its_merge_in_one_call_are_sent_to_brain_ship(github):
     _stamp()
-    given = []
-    monkeypatch.setattr(mergedoor, "pr_now", lambda s, n, t: given.append(t) or _now()(s, n))
-    for left in (25.0, 9.0, 2.0):
-        monkeypatch.setattr(guards, "_time_left", lambda left=left: left)
-        assert _judge(f"gh pr merge 7 -R acme/engine {PIN}") is None
-    assert given == [mergedoor.NOW_TIMEOUT, 5.0, 1.0]
+    said = _judge(f"brain merge-ready 7 --test && gh pr merge 7 -R acme/engine {PIN}")
+    assert "brain ship 7" in said and "run the gate" not in said
 
 
-def test_the_second_question_to_github_has_what_the_first_one_left(asks, monkeypatch):
-    _stamp(tested=[{"how": "together", "onto_tree": TREE, "merge_base": BASE, "after": [5], "tests": 1}])
-    given, left = [], [25.0]
+def test_the_guard_asks_github_nothing(asks, monkeypatch):
+    """No merge of a repo that asks goes on from a session, so the guard has no stamp to read and no head to ask:
+    the call is judged on its text alone, in no time."""
+    _stamp()
 
-    def first(slug, pr, t):
-        given.append(t)
-        left[0] = 7.0   # GitHub took its time
-        return _now(sha=MOVED)(slug, pr)
-    monkeypatch.setattr(mergedoor, "pr_now", first)
-    monkeypatch.setattr(mergedoor, "fork_now", lambda slug, base, head, t: given.append(t) or BASE)
-    monkeypatch.setattr(guards, "_time_left", lambda: left[0])
-    assert _judge(f"gh pr merge 7 -R acme/engine {PIN}") is None
-    assert given == [mergedoor.NOW_TIMEOUT, 7.0 - guards.MERGE_RESERVE_S]
+    def asked(*a, **k):
+        raise AssertionError("the guard asked GitHub")
+    monkeypatch.setattr(mergedoor, "pr_now", asked)
+    monkeypatch.setattr(mergedoor, "fork_now", asked)
+    monkeypatch.setattr(mergedoor, "read_stamp", asked)
+    assert "brain ship 7" in _judge(f"gh pr merge 7 -R acme/engine {PIN}")
+    assert _judge("gh pr merge 7 -R acme/lab") is None
 
 
 def test_a_config_that_cannot_be_read_is_said_by_brain_merge_ready_too(prs, asks, capsys):
@@ -450,7 +455,7 @@ GATED = ["gh pr merge 7 -R acme/engine", "gh -R acme/engine pr merge 7 --squash"
 def test_an_error_the_deadline_and_guard_sh_refuse_a_gated_merge(asks, tmp_path, monkeypatch, command):
     p = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
     guarded = guards.protected(guards.calls(command, str(tmp_path)), False, command)
-    assert guarded == "a merge that asks for a green brain merge-ready"
+    assert guarded == "a merge while a repo asks for the door (brain ship merges there)"
     assert guards.fail_mode(guards.category(p), p, {}, "off", guarded) == "closed"
     monkeypatch.setattr(guards, "check_merge_ready", lambda *a, **k: 1 / 0)
     assert ("merges", "error") in [(g, c) for g, c, *_ in guards.refusals(p)]
@@ -651,6 +656,13 @@ def _refused(p, n, slug="acme/engine"):
         p.repo, "merge-base", base, head).strip())   # what GitHub's comparison says
 
 
+def test_a_ready_pr_of_a_repo_that_asks_is_sent_to_brain_ship(prs, capsys):
+    """Its merge is the merge train's or the merger's: the gate names brain ship, no gh pr merge to paste."""
+    assert _ready(prs, "1") == 0
+    out = capsys.readouterr().out
+    assert "READY: brain ship 1 (merge.repos.acme/engine.ready_required" in out and "gh pr merge" not in out, out
+
+
 def test_a_head_that_holds_the_base_is_its_own_merged_tree(prs, capsys):
     assert _ready(prs, "1") == 0
     assert "merged-tree the head holds main at" in capsys.readouterr().out
@@ -772,9 +784,6 @@ def test_the_proof_of_a_pr_stacked_on_another_holds_only_if_that_one_keeps_its_c
     assert ("debug.flag" in run_git(prs.repo, "ls-tree", "--name-only", merged)) is not merges   # what GitHub would make
     why = _refused(prs, 3)
     assert (why == "") is merges and (merges or "was squashed or rebased since" in why), why
-    said = mergedoor._asked_refusal(mergedoor.Merge("gh pr merge", "acme/engine", 3, prs.heads[3]), prs.now(3), lambda *a: run_git(
-        prs.repo, "merge-base", "main", "pr3").strip())
-    assert (said == "") is merges and (merges or "merge the base into the PR" in said and "--test" not in said), said
     capsys.readouterr()
     assert _ready(prs, "3") == (0 if merges else 1)   # the gate reads the same proof alike
     out = capsys.readouterr().out
