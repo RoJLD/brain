@@ -427,8 +427,8 @@ def scan_history(repo: Path, rev_range: list[str], r: Rules, text: bool = False)
         for f in files:
             if f.new and (lines := f.added()):
                 out.extend(scan_lines(f.new, lines, r, commit))
-    names = _git(repo, *diffs.CONFIG, "log", "--name-only", "--diff-filter=AMR", "--no-renames", "--format=%x00%H",
-                 *rev_range, timeout=300).stdout.decode("utf-8", "replace")
+    names = _log(repo, [*diffs.CONFIG, "log", "--name-only", "--diff-filter=AMR", "--no-renames", "--format=%x00%H",
+                        *rev_range])
     commit = ""
     for raw in names.splitlines():
         if raw.startswith("\0"):
@@ -444,8 +444,7 @@ def scan_messages(repo: Path, rev_range: list[str], r: Rules) -> list[Finding]:
     """The findings of the commits' messages (path ``<message>``: every check of a line) and of their author's and
     committer's e-mail addresses (path ``<author>``: the generic e-mail shape; a no-reply address passes). A name is
     not checked: the owner signs a public commit as they sign its licence."""
-    log = _git(repo, "log", "--format=%x00%H%x00%ae%x00%ce%x00%B%x01", *rev_range,
-               timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, ["log", "--format=%x00%H%x00%ae%x00%ce%x00%B%x01", *rev_range])
     out: list[Finding] = []
     for record in log.split("\x01"):
         parts = record.lstrip("\r\n").split("\0")
@@ -462,7 +461,7 @@ def scan_messages(repo: Path, rev_range: list[str], r: Rules) -> list[Finding]:
 
 def _messages(repo: Path, rev_range: list[str]) -> list[tuple[str, str]]:
     """(sha, message) of the commits of ``rev_range``."""
-    log = _git(repo, "log", "--format=%H%x00%B%x01", *rev_range, timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, ["log", "--format=%H%x00%B%x01", *rev_range])
     parts = (r.lstrip("\r\n").partition("\0") for r in log.split("\x01"))
     return [(sha, body) for sha, _, body in parts if sha]
 
@@ -630,7 +629,8 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         found += copies
         notes += [n for n in (unseen, compared) if n]
         # no commit to read: gitleaks counts as run when it is there (the stamp's key says what the push will find)
-        leaks = gitleaks_history(repo, rev_range) if commits else ([] if gitleaks_exe() else None)
+        leaks = (gitleaks_history(repo, (["--text"] if since else []) + rev_range) if commits   # attributes: as above
+                 else ([] if gitleaks_exe() else None))
         found += leaks or []
         failed = leaks is None and gitleaks_exe() is not None
         if failed:
@@ -707,11 +707,11 @@ def _base_gitleaks(scratch: Path, base: str) -> None:
     of its own commits (their text is still scanned in its history)."""
     for name in GITLEAKS_FILES:
         f = scratch / name
+        if f.is_symlink() or f.is_file():   # first: a PR's link here would carry the write outside the scratch
+            f.unlink()
         r = _git(scratch, "show", f"{base}:{name}")
         if r.returncode == 0:
-            f.write_bytes(r.stdout)
-        elif f.is_file() or f.is_symlink():
-            f.unlink()
+            f.write_bytes(r.stdout)   # a directory of that name fails closed: OSError, the check does not run
 
 
 def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cfg: config.Config,

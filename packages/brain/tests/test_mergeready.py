@@ -3,6 +3,7 @@ the files the PR touches, merge-check, CI green on the head, the review's stamp,
 private in the body."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -265,6 +266,7 @@ def test_the_prs_attributes_hide_no_line_of_its_history_from_the_check_run_here(
     assert _blocks(g) == {"public"} and "c.txt:1: denied" in g.checks[5]["detail"], g.checks
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
 def test_a_tracked_symlink_is_scanned_as_its_target_never_followed(pr, tmp_path):
     secret = tmp_path / "outside.txt"
     secret.write_text("Zebulon\n", encoding="utf-8")
@@ -275,6 +277,31 @@ def test_a_tracked_symlink_is_scanned_as_its_target_never_followed(pr, tmp_path)
     (pr.repo / "link2").symlink_to("/dev/zero")
     found, unread = mergeready.public.scan_tree(pr.repo, ["link2"], mergeready.public.rules(PUBLIC))
     assert unread == []   # its target's name read, the device never opened
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_gitleaks_reads_the_bases_config_and_every_patch_as_text_never_writing_through_a_prs_link(pr, tmp_path,
+                                                                                                  monkeypatch):
+    pr.on_main({".gitleaks.toml": "title = 'the base'\n"})
+    run_git(pr.repo, "fetch", "-q", "origin")
+    run_git(pr.repo, "switch", "-q", "feat")
+    run_git(pr.repo, "merge", "-q", "--no-edit", "origin/main")
+    outside = tmp_path / "outside.toml"
+    outside.write_text("untouched\n", encoding="utf-8")
+    (pr.repo / ".gitleaks.toml").unlink()
+    (pr.repo / ".gitleaks.toml").symlink_to(os.path.relpath(outside, pr.repo))   # relative: no home folder in it
+    seen = []
+
+    def leaks(repo, rev_range):
+        seen.append((rev_range, (Path(repo) / ".gitleaks.toml").read_text(encoding="utf-8"),
+                     (Path(repo) / ".gitleaks.toml").is_symlink()))
+        return []
+    monkeypatch.setattr(mergeready.public, "gitleaks_history", leaks)
+    _pushed_commits(pr, {"a.txt": "a, again\n"})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert "public" not in _blocks(g), g.checks
+    assert seen and seen[0][0][:2] == ["--text", "HEAD"] and seen[0][1:] == ("title = 'the base'\n", False)
+    assert outside.read_text(encoding="utf-8") == "untouched\n"   # the PR's link was never written through
 
 
 def test_a_public_check_that_cannot_run_here_blocks_and_leaves_no_worktree(pr, monkeypatch):

@@ -584,10 +584,11 @@ class Merger:
 
     def sweep(self) -> None:
         """The scratch worktrees a killed merger left: their folders removed, each queued repo's worktrees pruned
-        (one merger per machine: under the lock, none is in use)."""
+        (one merger per machine: under the lock, none is in use). A ``public-`` one is the public check's of a gate
+        (brain.public.check_head), which a brain merge-ready may hold outside the lock: left, as it removes its own."""
         root = scratch_root()
         for d in (root.iterdir() if root.is_dir() else ()):
-            if d.is_dir():
+            if d.is_dir() and not d.name.startswith("public-"):
                 shutil.rmtree(d, ignore_errors=True)
         for top in sorted({str(e.get("dir")) for e in entries() if e.get("dir")}):
             if Path(top).is_dir():
