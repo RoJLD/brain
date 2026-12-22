@@ -335,8 +335,13 @@ def call_refusal(command: str, powershell: bool, runs: list[list[str]]) -> str:
                     "merged by the merge train or the merger, never by a session's call. "
                     f"brain ship {m.pr or '<pr>'} (from a checkout of {m.slug}) queues it: the merger gates it, tests its "
                     "merged tree on the base as it is and merges it (brain ship --list shows the queue)")
-    texts = mergewords.named(mergewords.outside(command, found)) or any(   # a body, a subject: $_ may run it
-        mergewords.named(w) for f in found if f.words is not None for w in f.words)
+    rest = mergewords.outside(command, found)
+    texts = mergewords.named(rest) or any(   # a body, a subject: $_ may run it, with gh's name or without
+        mergewords.named(w) or (re.search(r"\s", w) and mergewords.named(f"gh {w}"))
+        for f in found if f.words is not None and f.words[:2] != ("api", "graphql") for w in f.words)
+    if any(f.words is not None for f in found) and mergewords.LAST_WORD[powershell].search(rest):
+        return (f"refused: this call merges written plainly and then reads back a word of it ({'$$ or $^' if powershell else '$_'}), "
+                f"which may make it another merge: run the next command in a call of its own; {way}")
     runs_it = [f.program for f in found if f.words is None and f.program]
     held = next((f.program for f in found if f.words is None and f.program and mergewords.named(f.text) and (
         f.program == "gh" or mergewords.EXPANDS.search(f.program))), "")   # $GH pr merge 7: what the text does not say

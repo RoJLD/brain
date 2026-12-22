@@ -1117,7 +1117,8 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   2026-12-22, [merge-driver.md](merge-driver.md), « The door of a merge »). While some repo asks, a gh merge elsewhere is
   written plainly and names its repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not, or that stands in a
   string the shell runs, is refused with that form. A call whose text names a merge outside its plain merges (a message,
-  a body, a search, a comment, a heredoc), and outside gh's help of one, is refused whatever may run that text: the
+  a body, a search, a comment, a heredoc, gh's help of a merge), or whose plain merge is followed by a read-back of its
+  words (`$_`), is refused whatever may run that text: the
   way out is the text in a file, written by the Write tool and passed by its name. It fails closed: a config.json it
   cannot read, an internal error, its deadline, and `guard.sh` when no Python can judge (there, any call that names gh and
   the words of a merge while some repo asks, a text that only says them included; not a word the call computes). GitHub is

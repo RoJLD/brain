@@ -7,8 +7,8 @@ read in turn. Two questions are asked of it:
 
 1. **Does a statement run gh on a merge?** ``gh pr merge``, ``gh api`` with ``PUT`` on a pull's ``/merge``, a merging
    mutation of graphql; or may it: gh's own subcommand held by a variable, a program held by one before ``pr merge``,
-   gh after a program that may run the command it is given (``ssh box gh $sub``). gh's own help of a merge (``gh pr
-   merge --help``) is a read, and it is given its words like a merge written plainly: neither is a text of the call.
+   gh after a program that may run the command it is given (``ssh box gh $sub``). The words of a merge written plainly
+   are no text of the call; gh's own help of a merge (``gh pr merge --help``) is one (a trap may make it the merge).
 2. **Does the call name a merge elsewhere?** (:func:`named`: in whatever quotes, a message, a heredoc, a comment, a
    variable's value, another language's code; the statements written plainly of question 1 left out). The door
    refuses such a call, whatever may run that text (the owner's choice of 2026-12-22, « Fusions par brain ship seul »):
@@ -269,18 +269,9 @@ def value(raw: str, powershell: bool) -> str:
     return (PS_PIECE if powershell else PIECE).sub(piece, raw)
 
 
-HELP = re.compile(r"--help(?:=.*)?|-h")
-
-
-def _helps(args: list[str]) -> bool:
-    """Whether a gh command's arguments ask for the help of a merge (``gh pr merge --help``, ``gh api -X PUT x/merge
-    -h``): it prints, and merges nothing."""
-    return on(options(args, MERGE_VALUES)[1], "help", "h") and bool(merges([a for a in args if not HELP.fullmatch(a)]))
-
-
 class Found(NamedTuple):
-    """A statement that runs gh on a merge, or may, or reads gh's help of one. ``words``: those after ``gh`` when it is
-    written plainly, else None; ``program``: the one that may run gh's merge, '' when the statement itself is gh's."""
+    """A statement that runs gh on a merge, or may. ``words``: those after ``gh`` when it is written plainly, else None;
+    ``program``: the one that may run gh's merge, '' when the statement itself is gh's."""
     text: str
     words: tuple[str, ...] | None
     program: str = ""
@@ -330,7 +321,7 @@ def _plain(command: str, i: int, powershell: bool) -> tuple[str, ...] | None:
 # --- each statement ---
 
 def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _Call) -> Found | None:
-    """The statement at ``span`` when it runs gh on a merge, or may, or reads gh's help of one."""
+    """The statement at ``span`` when it runs gh on a merge, or may."""
     a, b = span.a, span.b
     if powershell:
         operator = span.before == "&"
@@ -376,8 +367,6 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
         if computed or merges(args, call.text, args_raw):
             plain = _plain(command, spots[j][1], powershell) if clear else None
             return Found(command[spots[j][0]:b], plain if plain and merges(list(plain)) else None)   # by these words alone
-        if clear and _helps(args) and (plain := _plain(command, spots[j][1], powershell)) and _helps(list(plain)):
-            return Found(command[spots[j][0]:b], plain)   # gh pr merge --help: a read, no text of the call
         return Found(text, None, "gh") if (call.names or call.says) and (added or not _in_clear(args, args_raw)) else None
     if EXPANDS.search(program) and program not in NAMED_ALONE:   # a program the text does not say: $GH pr merge, & $c
         return Found(text, None, word[:40]) if call.names or call.says or merges(args[:60], call.text, args_raw[:60]) else None
@@ -386,8 +375,8 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
     seen = 0   # a program that may run the command after it: env gh $sub, ssh box gh $sub; echo's too, unread
     for k, w in enumerate(words[j + 1:], j + 1):
         after = words[k + 1:k + 61]
-        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or after[:1] in (["pr"], ["api"]) or (
-            bool(after) and after[0].startswith("-")))   # gh, /usr/bin/gh, "$S/gh" pr ...; not the file "$S/gh" "$S/x"
+        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (
+            bool(after) and not re.search(r"[/\\]", raw[k + 1])))   # gh, "$S/gh" "$@"; not the files "$S/gh" "$S/x"
         seen += named_gh
         if seen > 9:
             return Found(text, None, program[:40])
@@ -447,7 +436,7 @@ CASES = re.compile(r"(?:(?:then|do|else|elif|if|while|until|!|time)\s+)*case\s")
 
 @lru_cache(maxsize=64)
 def statements(command: str, powershell: bool) -> tuple[Found, ...]:
-    """Each statement of the call that runs gh on a merge, or may, or reads gh's help of one (module docstring). Its
+    """Each statement of the call that runs gh on a merge, or may (module docstring). Its
     words are None unless it is written plainly: gh by its name, bare or quoted words, nothing the shell would change
     (a variable, a substitution, an argument in brackets), no argument added by another program (xargs, find -exec),
     and not in a string."""
@@ -457,13 +446,20 @@ def statements(command: str, powershell: bool) -> tuple[Found, ...]:
     plain = [f for f in found if f.words is not None]
     if plain and len(plain) < len(found):   # the words of a merge judged for itself are no text of the call
         call = _call(outside(command, plain))
-        if not call.names:
-            found = _read(command, powershell, call._replace(raw=command), 0)
+        if not call.names:   # but a program held by a variable stays: $G pr $v may make those words again
+            held = [f for f in found if f.words is None and f.program and EXPANDS.search(f.program)]
+            again = _read(command, powershell, call._replace(raw=command), 0)
+            found = again + [f for f in held if f not in again]
     return tuple(found)
 
 
+# What makes a statement's own words again in the next one: bash's last argument ($_), PowerShell's last and first
+# tokens of the line before ($$, $^)
+LAST_WORD = {False: re.compile(r"\$_(?![A-Za-z0-9_])|\$\{_(?![A-Za-z0-9_])"), True: re.compile(r"\$[$^]")}
+
+
 def outside(command: str, found: tuple[Found, ...] | list[Found]) -> str:
-    """The call's text without its statements written plainly (a merge, gh's help of one): what is left of it is text,
+    """The call's text without its merges written plainly: what is left of it is text,
     or code that is not plain."""
     for f in found:
         if f.words is not None:

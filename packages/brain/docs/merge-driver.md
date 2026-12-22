@@ -311,14 +311,16 @@ write the program by its name.
 heredoc or a variable may hold `gh pr merge 7`; something in the call may run it (`eval`, `trap`, a hook git runs,
 awk's `system()`, `python -c`, a nameref, PowerShell's `` `n``). Until 2026-12-22 the guard read which program could
 run it (« the programs known to run nothing »); four review rounds each found new spellings it misread, and that
-reading is gone. While some repo asks, a call whose text names a merge by gh outside its merges written plainly, and
-outside gh's own help of one, is refused. The way out is the text in a file, written by the Write tool and passed by its
-name:
+reading is gone. While some repo asks, a call whose text names a merge by gh outside its merges written plainly is
+refused, and so are the words of a plain merge that name one (a `--body` that `$_` may run next). gh's own help of a
+merge is such a text too (a `trap` or a function may make it the merge); `gh pr --help` is not. After a plain merge, a
+call that reads back a word of it (bash's `$_`, PowerShell's `$$` and `$^`) is refused, and so is a program held by a
+variable. The way out is the text in a file, written by the Write tool and passed by its name, or a call of its own:
 
 ```bash
 git commit -m 'docs: gh pr merge 7 is refused'       # refused: the message names a merge
 git commit -F msg.txt                                # goes on: the Write tool wrote msg.txt
-gh pr merge --help                                   # goes on: gh's help of a merge is a read
+gh pr --help                                         # goes on: gh's help names no merge
 ```
 
 What names a merge (`brain.mergewords.named`): gh, then `pr` and `merge` as one command's words in any quotes; a
@@ -327,10 +329,10 @@ escapes dropped, quotes as blanks, as written, `\n` and `\t` as blanks, PowerShe
 read of a pull's `/merge` (`gh api repos/o/r/pulls/7/merge`) names one too: `gh pr view 7 --json merged` says the same.
 
 Measured on 289,870 shell calls of past sessions (28,047 distinct calls naming gh or merge), the engine's own repo
-asking and every stamp taken green: 78 distinct calls more are refused than before this rule (93 calls), none that was
-refused goes on. 13 of them are direct merges of that repo, sent to `brain ship`; 38 a text that names a merge (a
-search, a journal, an ADR's text, a body written in the call); 26 a `$B` held program beside gh's words; 1 a `grep`
-before a computed word after gh.
+asking and every stamp taken green: 87 distinct calls more are refused than before this rule (102 calls), none that
+was refused goes on. 13 of them are direct merges of that repo, sent to `brain ship`; 47 a text that names a merge (a
+search, a journal, an ADR's text, a body written in the call, 9 a `gh pr merge --help`); 26 a `$B` held program beside
+gh's words; 1 a `grep` before a computed word after gh.
 
 The guard reads the call as its shell does (`brain.shelltext`), so it knows a merge written plainly from one in a string
 the shell runs. Three refusals surprise:

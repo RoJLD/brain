@@ -273,7 +273,7 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
     "gh pr merge my-branch -R acme/lab", "gh pr merge 7 -R acme/lab && gh pr merge 8 -R acme/lab",
     "gh api -X PUT repos/acme/lab/pulls/7/merge", "gh pr merge https://github.com/acme/lab/pull/7 -R acme/engine",
     "gh pr merge 7 -R acme/lab --merge --body 'pin to acme/engine v0.13, $5'", "cd \"$D\" && gh pr merge 7 -R acme/lab",
-    "gh pr merge 7 -R acme/engine --disable-auto", "gh pr merge --help", "gh pr merge 7 -R acme/engine --help | head -5",
+    "gh pr merge 7 -R acme/engine --disable-auto", "gh pr --help", "gh pr view 7 --help | head -5",
     "gh pr view 7 -R acme/engine", "git merge origin/main", 'gh api -X DELETE "repos/$R/git/refs/heads/feat/merge"',
     "rg 'x' -g gh\n$x", "gh pr view $n; git merge x", "gh pr checks $n | grep merge",
     "gh api -X PUT repos/acme/engine/issues/7/lock", 'gh api -X PUT "repos/acme/engine/contents/$f"',
@@ -303,6 +303,7 @@ TEXTS = [
     "gh api repos/acme/engine/issues/7/comments -f body='a mergePullRequest(input) is refused'",
     "gh pr merge 7 -R acme/lab --body-file - <<'EOF'\nit's `gh pr merge 7 -R acme/engine`\nEOF",
     "gh pr comment 7 -R acme/lab --body 'merge it with gh pr merge 7'", "gh pr merge 7 -R acme/lab; echo 'gh pr merge 8 -R acme/lab'",
+    "gh pr merge --help", "gh pr merge 7 -R acme/engine --help | head -5",
 ]
 
 

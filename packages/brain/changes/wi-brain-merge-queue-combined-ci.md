@@ -9,7 +9,7 @@ section: Added
   PR's merge onto its base (before, `--test` went with `--with` only); a PR behind its base blocks there until it ran.
   While some repo asks, a merge in any other repo is written plainly and names its repo (`gh pr merge N -R OWNER/NAME
   --merge`), or it is refused with that form, and a call whose text names a merge outside its plain merges (a commit
-  message, a body, a search, a heredoc), and outside gh's help of one, is refused whatever may run that text: the way out
+  message, a body, a search, a heredoc, gh's help of a merge) is refused whatever may run that text: the way out
   is the text in a file, written by the Write tool. `guard.sh` refuses when no Python can judge. A ruleset on GitHub's
   side that lets only the merger's own identity update the default branch is proposed in docs/merge-driver.md, not
   applied.

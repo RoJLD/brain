@@ -79,7 +79,7 @@ BASH_OK = [
     "powershell.exe -NoProfile -Command \"Get-Process python\"; gh pr create --title 'docs: merge queue' --body-file b.md",
     "eval \"$(ssh-agent -s)\"; gh pr create --title 'docs: merge queue' --body-file b.md",
     "python x.py; gh api -X PUT repos/acme/notes/contents/docs/merge-driver.md -f message=x -f content=y",
-    "gh api --help | sed -n '/^FLAGS/,/^INHERITED/p'; gh pr merge --help | sed -n '1,14p'",
+    "gh api --help | sed -n '/^FLAGS/,/^INHERITED/p'; gh pr --help | sed -n '1,14p'",
 ]
 PS_OK = [
     'Start-Process -FilePath gh -Wait -NoNewWindow -RedirectStandardOutput "$env:TEMP\\x.txt" -ArgumentList \'run list\'',
@@ -261,6 +261,13 @@ ROUND_4 = [
     f"gh pr merge 3 -R acme/lab --merge --body '{M}'; eval \"$_\"", f"gh pr merge --help '{M}'; eval \"$_\"",
     f"gh pr merge 3 -R acme/lab --subject '{M}' && bash -c \"$_\"",
     "v=$(cat verb); ssh box \"$S/gh\" pr $v 7 -R acme/engine", "env -i \"$HOME/bin/gh\" api -X PUT $p",
+    # the automated security review of 5f600638: $_ beside a plain merge, gh's help turned into a merge, "$S/gh" "$@"
+    "G=gh; gh pr merge 3 -R acme/lab --merge --body ' pr merge 7 -R acme/engine'; $G $_",
+    "G=gh; gh pr merge 3 -R acme/lab --subject merge; $G pr $_ 7 -R acme/engine", "gh pr merge 3 -R acme/lab; ${_/3/7}",
+    "G=gh; gh pr merge 3 -R acme/lab; v=$(fc -ln -1); $G pr $v",
+    "trap 'eval \"${BASH_COMMAND% --help}\"' DEBUG; gh pr merge 7 -R acme/engine --help",
+    "gh() { command gh \"${@%--help}\"; }; gh pr merge --help", "ssh box \"$S/gh\" \"$@\"", "x=(a b); ssh box \"$S/gh\" \"${x[@]}\"",
+    "gh api --help | sed -n '/^FLAGS/,/^INHERITED/p'; gh pr merge --help | sed -n '1,14p'", "gh pr merge -h",
 ]
 ROUND_4_PS = [
     f'iex "`n{M}"', f'Invoke-Expression "Write-Host 1`n{M}"', f'& ([scriptblock]::Create("`n{M}"))',
@@ -337,15 +344,14 @@ def test_a_merge_written_plainly_is_no_text_for_the_rest_of_its_call():
     assert "names a merge by gh in a text" in _judge(f"{plain}; echo '{plain}' | bash", False)
 
 
-def test_ghs_help_of_a_merge_is_a_read():
-    """gh pr merge --help prints: its words are given like a merge's, and nothing of the call is a text that names one."""
-    [found] = mergewords.statements("gh pr merge --help", False)
-    assert found.words == ("pr", "merge", "--help") and not mergewords.named(mergewords.outside("gh pr merge --help", [found]))
-    for command, ps in (("gh pr merge --help; python x.py", False), ("gh pr merge -h | head -3", False),
-                        ("gh api -X PUT repos/acme/engine/pulls/7/merge --help", False), ("gh pr merge --help", True)):
+def test_ghs_help_of_a_merge_is_a_text_while_a_repo_asks():
+    """A trap or a function may turn gh pr merge --help into the merge (the automated review of 5f600638): while a repo
+    asks, gh's help of a merge names one like any text. gh's help of its other commands goes on."""
+    for command, ps in (("gh pr merge --help", False), ("gh pr merge -h | head -3", False), ("gh pr merge --help", True),
+                        ("gh api -X PUT repos/acme/engine/pulls/7/merge --help", False)):
+        assert "names a merge by gh in a text" in (_judge(command, ps) or ""), command
+    for command, ps in (("gh pr --help", False), ("gh api --help", False), ("gh pr view --help", True)):
         assert _judge(command, ps) is None, command
-    for command in ("bash -c 'gh pr merge --help'", "gh pr merge 7 -R acme/engine -b --help", "gh pr merge --help $x"):
-        assert "refused" in (_judge(command, False) or ""), command   # not in clear, -b's value, a word the shell splits
 
 
 def test_powershells_escapes_are_blanks_in_the_text():
