@@ -83,7 +83,7 @@ class _Clock:
         sub = cmd[3]   # git -C <repo> <subcommand> ...
         self.given.append((sub, timeout))
         cost = self.net if sub in ("push", "fetch") else 0.0
-        if cost > timeout:
+        if cost > timeout + 1e-9:   # a cost equal to its bound fits, whatever float the budget's sums left
             self.now += timeout
             raise subprocess.TimeoutExpired(cmd, timeout)
         self.now += cost
@@ -326,13 +326,16 @@ def test_a_line_the_job_cannot_leave_is_logged_with_its_text(remote, seats, brai
     assert list(_remote_refs(bare)) == ["refs/claims/repo/wi-a"]   # the claim itself was taken: brain claims says it
 
 
-def test_the_jobs_budget_bounds_its_git_calls_on_a_clock_of_the_tests_own(remote, seats, tmp_path, monkeypatch,
-                                                                         jobs):
-    """claimstart's BUDGET, the detached job's, checked with no slow git and no real wait: each git call of the
-    claim is bounded by it and its network calls (push, fetch) by what is left of it, so a git that outlasts it is
-    named and the claim said not taken. Nothing waits on it but the job: it only keeps a hung git from holding it."""
+@pytest.mark.parametrize("budget", [BUDGET, 6.4, 6.9])   # the real one, and two whose sums are not exact in binary
+def test_the_jobs_budget_bounds_its_git_calls_on_a_clock_of_the_tests_own(budget, remote, seats, tmp_path,
+                                                                         monkeypatch, jobs):
+    """claimstart's BUDGET, the detached job's (and others, as a change of it would be), checked with no slow git and
+    no real wait: each git call of the claim is bounded by it and its network calls (push, fetch) by what is left of
+    it, so a git that outlasts it is named and the claim said not taken. Nothing waits on it but the job: it only
+    keeps a hung git from holding it."""
     a, _, bare = remote
-    whole, left = pytest.approx(BUDGET), pytest.approx(BUDGET - 2.0)   # any budget's sums, read on a float clock
+    monkeypatch.setattr(claimstart, "BUDGET", budget)
+    whole, left = pytest.approx(budget), pytest.approx(budget - 2.0)   # any budget's sums, read on a float clock
     clock = _Clock(monkeypatch)
     clock.net = 2.0
     _transcript(tmp_path, SID_A)
@@ -343,9 +346,9 @@ def test_the_jobs_budget_bounds_its_git_calls_on_a_clock_of_the_tests_own(remote
     assert claims.read(a)[0].session == SID_A   # the claim itself reached the remote, not only its line
     # the same session's prompt again, a renew: its four network calls share the one deadline, the last just fits
     clock.given.clear()
-    clock.net = BUDGET / 4
+    clock.net = budget / 4
     assert _claim(_payload(a.repo), jobs).startswith("Brain: claimed repo/wi-a")
-    assert clock.network() == [(sub, pytest.approx(BUDGET - i * clock.net))
+    assert clock.network() == [(sub, pytest.approx(budget - i * clock.net))
                                for i, sub in enumerate(("push", "fetch", "fetch", "push"))]
     clock.net = 2.0
     # another worker: its push refused (2 s), then the fetch that names the holder, bounded by what the push left
@@ -359,7 +362,7 @@ def test_the_jobs_budget_bounds_its_git_calls_on_a_clock_of_the_tests_own(remote
     # git runs; a real push cut late may have landed, claims.Store says)
     monkeypatch.delenv("BRAIN_SEAT")
     run_git(bare, "update-ref", "-d", "refs/claims/repo/wi-a")
-    clock.net = BUDGET + 1
+    clock.net = budget + 1
     clock.given.clear()
     line = _claim(_payload(a.repo), jobs)
     assert "was not taken (git push did not answer in" in line, line
