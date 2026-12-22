@@ -12,7 +12,7 @@ section: Added
   message, a body, a search, a heredoc, gh's help of a merge) is refused whatever may run that text: the way out
   is the text in a file, written by the Write tool. `guard.sh` refuses when no Python can judge. A ruleset on GitHub's
   side that lets only the merger's own identity update the default branch is proposed in docs/merge-driver.md, not
-  applied.
+  applied: the owner chose it (2026-12-22) as the end of what the guard does not cover.
   The merge-ready stamp is `v` 2 (the base's commit, the proofs of the merged tree); an older one counts as none. A head
   that blocks later, in `brain merge-ready` or in `brain ship`, loses its stamp.
 - A set's proof (`brain merge-ready --with ... --test`) is the last PR's for the merge GitHub makes: it holds while the

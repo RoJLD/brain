@@ -398,14 +398,21 @@ brain ship 152                     # the merger merges it, once its door holds
   nameref; `$_`, `${_...}` and PowerShell's `$$` and `$^` are refused); a repo named by its former name; a branch merged with no pull
   request (a push to the base). And of the merger's own proof: a base that left the set's tree and came back to it with a
   commit the PR holds. The door on GitHub's side, below, closes the first ones.
+- The end of these classes is GitHub's ruleset, not the guard (the owner's choice of 2026-12-22, after review rounds whose
+  high findings did not converge: 3, 6, 1, 7, 4). A new spelling of a class listed here is not a defect of the door,
+  and no review round reads one more; what is a defect: a call whose own words name a merge of a repo that asks and go
+  on, a crash, a false refusal of a common call, a doc that says what the code does not. The other way that was
+  measured, a plain merge alone in its call while a repo asks, was not taken: 238 of the 239 past plain merges in other
+  repos stood beside other commands.
 
 Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
 ### The door on GitHub's side: a proposal, not applied
 
-The guard judges a session's calls; GitHub can judge every merge, whatever made it. This is written as a proposal for
-the owner: it changes a repository's settings and makes an identity, which are the owner's, and it is to be set after the
-1.0 Go, when #480 merges. Nothing in the engine applies it.
+The guard judges a session's calls; GitHub can judge every merge, whatever made it. The owner chose it on 2026-12-22 as
+the end of what « Not covered » lists. This is written as a proposal with its procedure: it changes a repository's
+settings and makes an identity, which are the owner's, and it is to be set after the 1.0 Go, when #480 merges. Nothing
+in the engine applies it.
 
 **The point it rests on.** Sessions and the merger use one GitHub account today (`gh`'s token on each machine): a
 rule keyed to who merges cannot tell them apart, and a ruleset's bypass list takes roles, teams and GitHub Apps, not a
