@@ -416,6 +416,25 @@ def test_off_the_merger_machine_nothing_is_merged(lots, tmp_path, monkeypatch):
     assert not any(c[:3] == ["gh", "pr", "merge"] or c[2:4] == ["brain", "merge-ready"] for c in fake.calls)
 
 
+@pytest.mark.parametrize("merge, state", [
+    ({"merger": "this-box", "repos": {"Acme/Lab": {"merger": "another-box"}}}, "held"),   # its own merger first
+    ({"merger": "another-box", "repos": {"acme/lab": {"merger": "this-box"}}}, "merged"),
+    ({"repos": {"acme/engine": {"merger": "another-box"}}}, "merged"),   # no merger named for acme/lab
+])
+def test_the_night_reads_the_merger_of_the_prs_repo(lots, tmp_path, monkeypatch, merge, state):
+    """wi-brain-merger-per-repo: merge.repos.<owner/name>.merger before merge.merger."""
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"merge": merge}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    monkeypatch.setenv("BRAIN_MACHINE", "this-box")
+    fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "merged"})
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    gates = [g for r in d["lots"] for g in r["gate"]]
+    assert {g["state"] for g in gates} == {state}
+    if state == "held":
+        assert "merge.repos.acme/lab.merger names another-box" in gates[0]["why"]
+
+
 def test_a_head_that_moved_during_the_gate_is_held(lots):
     fake = Fake(turns=[done(11), done(12)], ship={11: "moved", 12: "merged"})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)

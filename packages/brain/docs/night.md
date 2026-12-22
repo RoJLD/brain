@@ -85,8 +85,8 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    cut), or when it is a one-way door (the lot says so; it touches a `contracts.lock/`, a `schemas/` or
    `*.schema.json` file, a licence, `pyproject.toml`, `migrations.py`, or a `night.hold` glob; its title or branch
    says release, version, bump, pin or tag, or a version number; its body has a `Contract:` or `One-way door:` line).
-   Held too when `night.merge` is off (the default), and on a machine that is not the merger (`merge.merger`). Else
-   that PR alone is merged, never through `brain ship --run` (it would take the queue's other entries and, on the
+   Held too when `night.merge` is off (the default), and on a machine that is not the PR's repo's merger
+   (`merge.repos.<owner/name>.merger`, else `merge.merger`). Else that PR alone is merged, never through `brain ship --run` (it would take the queue's other entries and, on the
    merger, every repo's ship requests): `brain merge-ready PR --slug OWNER/NAME` gates it (open, fresh, nothing of
    main lost, every CI check green at the head, the review stamp with no finding left open, the public check's
    stamp), then `gh pr merge --match-head-commit <head>` merges that head with the repo's allowed method, and the PR

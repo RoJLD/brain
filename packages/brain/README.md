@@ -1588,7 +1588,12 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   --run` refuses to start, `brain merge-ready` warns that the merge is the merger's, and the guard refuses `gh pr
   merge` (`merges:merger`). The merger's `brain ship --run` first queues the open PRs labelled `brain-ship` of each
   GitHub repo of the registry it has a checkout of (a new one; a failed or refused one again once the PR changed
-  since), then ships as above. Without `merge.merger`, each machine merges as before.
+  since), then ships as above. Without `merge.merger`, each machine merges as before. **A merger per repo**
+  (wi-brain-merger-per-repo): `merge.repos.<owner/name>.merger` names the machine that merges that repo, before
+  `merge.merger`; so one machine runs the engine's train while another merges the brain's own repo. `brain ship PR`
+  and `brain merge-ready` judge by the PR's repo, the night holds a PR its machine does not merge, `brain ship --run`
+  starts on a machine some repo names (a queued PR of a repo merged elsewhere refused, naming its merger) and reads
+  the ship requests of the repos it merges. The guard still reads `merge.merger` alone.
 - **`brain lot check [SESSION] [--branch B]... [--keep B]... [--repo-dir D]... [--scratch GLOB]... [--lot NAME]
   [--offline] [--json]`** (brain.lotcheck): whether a finished lot (a session a coordinator started; default: this
   one) can be archived, read only. From the desktop app's file of the session (its worktree and branch, the branches
