@@ -13,7 +13,8 @@ project named `lab`).
 ## Proposing a change
 
 1. **Open an issue first** for anything beyond a small fix: what fails or what is missing, how to reproduce it, the
-   version (`brain --version`) and the platform. A design change gets agreed in the issue before the code.
+   version (`brain --version`) and the platform. A design change gets agreed in the issue before the code. A question,
+   or an idea that is not a change yet, goes to the repository's Discussions.
 2. **Fork, then branch from `main`**: `feat/<slug>`, `fix/<slug>`, `docs/<slug>` or `chore/<slug>`. One subject per
    pull request.
 3. **Change the code, its tests and its docs together**, in the same pull request:
@@ -105,20 +106,23 @@ names both distributions at that version.
   a membership on the whole brain with `releaser` in its roles, in the releasing brain's `members.yaml`. Their signing
   keys that are not revoked are the release keys.
 - **`allowed_signers`** is the file `git verify-tag` reads: one line per release key, valid for the namespace `git`
-  only. It is generated from `members.yaml`, never edited by hand (`brain identity allowed-signers --write`), and is
-  not published in this repo yet: publishing it is a separate decision, an export of that file
+  only. It is generated from `members.yaml`, never edited by hand (`brain identity allowed-signers --write`), and the
+  releasing brain's file is published at the root of this repo, copied as is: [`allowed_signers`](allowed_signers).
+  A change of it is a pull request from the owner, announced as [`SECURITY.md`](SECURITY.md) says (« When a key
+  changes »); a contributor never edits it
   ([`packages/brain/docs/identity.md`](packages/brain/docs/identity.md), « Signed releases »).
 - **Who verifies**: `brain update` runs `git verify-tag` before installing a tag, against the releaser keys of the
   brain's `members.yaml` when it names a releaser, else against its `allowed_signers`; the engine's installer, which
-  runs before the brain command exists, against `allowed_signers`. Nothing is refused by default; with
-  `"engine": {"verify_tags": true}` in a brain's `config.json`, an unsigned tag, one signed by a key it does not
-  hold, or one that cannot be verified is refused. The CI's `release-tag` job checks that the tag, both versions
-  and the pin agree, and only says whether the tag carries a signature.
+  runs before the brain command exists, against `allowed_signers`. A brain that names no releaser of its own copies
+  the published file beside its `config.json`; anyone verifies a tag by hand with it ([`SECURITY.md`](SECURITY.md),
+  « Verifying a release »). Nothing is refused by default; with `"engine": {"verify_tags": true}` in a brain's
+  `config.json`, an unsigned tag, one signed by a key it does not hold, or one that cannot be verified is refused.
+  The CI's `release-tag` job checks that the tag, both versions and the pin agree, and only says whether the tag
+  carries a signature.
 - A contributor never tags, and a tag is never moved: a mistake is a new version.
 
 ## Reporting a security issue
 
-Do not describe a vulnerability in a public issue (a guard that lets through what it should refuse, a secret that
-could leak, a tag that installs without its check). Open an issue that says only that you have a security report,
-without its details, and the owner will give you a private channel for the version and the steps to reproduce
-it.
+Do not describe a vulnerability in a public issue, a pull request or a discussion (a guard that lets through what it
+should refuse, a secret that could leak, a tag that installs without its check): follow
+[`SECURITY.md`](SECURITY.md), « Reporting a vulnerability ».

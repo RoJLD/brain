@@ -351,9 +351,10 @@ jobs:
             || { echo "packages/brain/pyproject.toml does not pin research-graph at ${GITHUB_REF_NAME}"; exit 1; }
       - name: Tag signature (advisory)
         # wi-brain-release-signing (STD-3): the owner signs each tag from v0.3.2 on (git tag -s, gpg.format ssh). The
-        # keys that verify it live in the owner's allowed_signers, not in this repo (publishing them is a separate
-        # decision), so this job only says whether the tag carries an SSH signature; it never fails on it. brain update
-        # and the installer verify it against the keys before installing (docs/release.md).
+        # keys that verify it are published at the repo's root (allowed_signers, SECURITY.md), but this job runs from
+        # the tag's own commit, workflow included, so a forged tag would bring its own file: it only says whether the
+        # tag carries an SSH signature, and never fails on it. brain update and the installer verify it against the brain's
+        # own keys before installing (docs/release.md).
         run: |
           git fetch --quiet --no-tags --depth 1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}" || true
           if [ "$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}")" = tag ] \

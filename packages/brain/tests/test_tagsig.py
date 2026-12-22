@@ -3,6 +3,8 @@ verified with git verify-tag against an allowed_signers file generated from memb
 goes by the commit the signed tag names, and nothing is refused unless config.json engine.verify_tags is on. The keys
 and the tags are made in each test's own temp folder."""
 
+import base64
+import hashlib
 import json
 import re
 import shutil
@@ -111,7 +113,7 @@ def verify_tags(root: Path, on: bool = True) -> None:
 def test_a_tag_signed_by_a_releaser_verifies_and_names_its_commit(engine):
     repo, pub, commit = engine
     v = tagsig.verify_remote(repo.as_uri(), "v1.0.0", allowed(pub))
-    assert v["status"] == tagsig.VERIFIED, v
+    assert v["status"] == tagsig.VERIFIED, v["why"]
     assert v["signer"] == "ada" and v["commit"] == commit
 
 
@@ -406,3 +408,135 @@ def test_the_installer_reads_the_commit_pip_recorded_from_the_engines_repo(tmp_p
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "[c1][]"   # research-graph from another repo than engine.repo: not compared
+
+
+# --- the releasers' keys the engine publishes (allowed_signers at the repo's root, SECURITY.md) ----------------------
+
+ENGINE_ROOT = Path(__file__).resolve().parents[3]
+PUBLISHED = ENGINE_ROOT / tagsig.FILE
+# The objects of v0.12.0 as a clone of the engine holds them (git cat-file tag|commit|tree), byte for byte. Should the
+# key that signed it leave the published file (rotated, revoked), these tests fail: take the objects of the latest
+# release a key of the file signed instead, with their ids below.
+TAGS = FIXTURES / "release-tags"
+V0120_TAG, V0120_COMMIT = "b3505bdb2946a1df2d5abe2337882d48a2033343", "41f977d05ec68179d7fa1e378c10559a3a14c9a6"
+
+
+def published_keys() -> dict[str, list[str]]:
+    """{principal: [public key]} of the published file."""
+    keys: dict[str, list[str]] = {}
+    for ln in tagsig._lines(PUBLISHED.read_text(encoding="utf-8")):
+        principal, _, kind, blob = ln.split(" ")
+        keys.setdefault(principal, []).append(f"{kind} {blob}")
+    return keys
+
+
+def object_id(kind: str, data: bytes) -> str:
+    """The id git gives an object (sha1 of its header and its bytes)."""
+    return hashlib.sha1(f"{kind} {len(data)}\0".encode() + data).hexdigest()
+
+
+def test_the_published_file_holds_bare_public_keys_valid_for_git_signatures_only():
+    """What `brain identity allowed-signers --write` writes, copied as is: its header, then one line per releaser key,
+    namespace git only (a tag or a commit: no decision signature verifies with it), the key bare (no comment naming a
+    machine)."""
+    text = PUBLISHED.read_text(encoding="utf-8")
+    assert text.startswith(tagsig.HEADER) and "PRIVATE KEY" not in text and "\r" not in text
+    lines = tagsig._lines(text)
+    assert lines
+    for ln in lines:
+        principal, options, kind, blob = ln.split(" ")
+        assert options == f'namespaces="{tagsig.NAMESPACE}"' and kind.startswith(("ssh-", "sk-ssh-"))
+        raw = base64.b64decode(blob, validate=True)   # a public half: its own type first, then the key
+        assert raw[4:4 + int.from_bytes(raw[:4], "big")] == kind.encode()
+    assert text == tagsig.HEADER + sshsig.allowed_signers(published_keys(), tagsig.NAMESPACE)
+
+
+def test_security_md_gives_the_fingerprint_of_every_published_key():
+    """SECURITY.md has a stranger compare fingerprints before trusting the file: each key's, as ssh-keygen -l prints
+    it, is written there, so a key changed without its page fails here."""
+    security = (ENGINE_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    for keys in published_keys().values():
+        for key in keys:
+            digest = hashlib.sha256(base64.b64decode(key.split()[1])).digest()
+            assert "SHA256:" + base64.b64encode(digest).decode().rstrip("=") in security
+
+
+def test_an_install_run_from_a_clone_never_reads_the_clones_own_file():
+    """The installer takes the current folder for the personal brain when it holds a config.json, and reads
+    allowed_signers beside the personal brain's config.json only: the engine's root holds none, so an install run from
+    a clone never verifies a tag against the file that tag carries."""
+    assert not (ENGINE_ROOT / "config.json").exists()
+    text = INSTALLER.read_text(encoding="utf-8-sig")
+    assert re.findall(r"Join-Path \S+ 'allowed_signers'", text) == ["Join-Path $repo 'allowed_signers'"]
+    assert not re.search(r"(PSScriptRoot|engine_root)[^\n]*allowed_signers", text)
+
+
+@pytest.fixture
+def v0120(tmp_path) -> Path:
+    """A repo that serves the real v0.12.0 tag from its objects as is: the tag, its commit without parents and its root
+    tree, enough to serve what brain update and the installer fetch (--depth 1 --filter=tree:0)."""
+    tag, commit, tree = ((TAGS / f"v0.12.0.{kind}").read_bytes() for kind in ("tag", "commit", "tree"))
+    assert object_id("tag", tag) == V0120_TAG and object_id("commit", commit) == V0120_COMMIT   # the real objects
+    assert tag.split(b"\n")[:3] == [f"object {V0120_COMMIT}".encode(), b"type commit", b"tag v0.12.0"]
+    assert commit.startswith(f"tree {object_id('tree', tree)}\n".encode())
+    origin = tmp_path / "origin"
+    git(tmp_path, "init", "--quiet", "--object-format=sha1", str(origin))
+    for kind, data in (("tree", tree), ("commit", commit), ("tag", tag)):
+        done = subprocess.run(["git", "-C", str(origin), "hash-object", "-t", kind, "-w", "--stdin"],
+                              input=data, capture_output=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+    git(origin, "update-ref", "refs/tags/v0.12.0", V0120_TAG)
+    (origin / ".git" / "shallow").write_bytes(f"{V0120_COMMIT}\n".encode())   # its parents are not here
+    git(origin, "config", "uploadpack.allowFilter", "true")   # the tag without its trees
+    return origin
+
+
+@needs_ssh
+def test_v0_12_0_fetched_as_brain_update_fetches_it_verifies_with_the_published_file(v0120):
+    """A stranger's check (SECURITY.md, « Verifying a release »): the real v0.12.0 tag, fetched alone, verifies
+    against the published file by brain update's code (git verify-tag) and names its commit."""
+    v = tagsig.verify_remote(v0120.as_uri(), "v0.12.0", PUBLISHED.read_text(encoding="utf-8"))
+    assert v["status"] == tagsig.VERIFIED, v["why"]
+    assert v["signer"] in published_keys() and v["commit"] == V0120_COMMIT
+
+
+@needs_ssh
+def test_a_brain_with_a_copy_of_the_published_file_verifies_v0_12_0(brain, v0120, monkeypatch):
+    """brain update in a brain that names no releaser of its own: the published file copied beside its config.json."""
+    shutil.copyfile(PUBLISHED, brain / tagsig.FILE)
+    monkeypatch.setattr(tagsig, "repo_url", lambda repo: v0120.as_uri())
+    v = tagsig.verify(brain, "RoJLD/brain", "v0.12.0")
+    assert v["status"] == tagsig.VERIFIED, v["why"]
+    assert Path(v["source"]).resolve() == (brain / tagsig.FILE).resolve() and v["commit"] == V0120_COMMIT
+
+
+@needs_ssh
+def test_ssh_keygen_alone_verifies_v0_12_0_with_the_published_file(tmp_path):
+    """SECURITY.md's other way: the payload before the signature, the signature, ssh-keygen -Y verify -n git."""
+    tag = (TAGS / "v0.12.0.tag").read_bytes()
+    cut = tag.index(b"-----BEGIN SSH SIGNATURE-----\n")
+    sig = tmp_path / "tag.sig"
+    sig.write_bytes(tag[cut:])
+    said = {principal: subprocess.run([KEYGEN, "-Y", "verify", "-f", str(PUBLISHED), "-I", principal, "-n", "git",
+                                       "-s", str(sig)], input=tag[:cut], capture_output=True, timeout=60).returncode
+            for principal in published_keys()}
+    assert 0 in said.values(), said
+
+
+@needs_ssh
+@needs_ps
+def test_the_installer_verifies_v0_12_0_with_the_published_file(v0120):
+    """install.ps1's own check, which a first install runs once the file is copied beside config.json."""
+    got = ps_verify(v0120.as_uri(), "v0.12.0", PUBLISHED)
+    assert got["status"] == "verified" and got["commit"] == V0120_COMMIT, got["why"]
+
+
+def test_without_a_file_brain_update_points_at_the_published_one(brain):
+    v = tagsig.verify(brain, "o/brain", "v1.0.0")   # no members.yaml, no allowed_signers: nothing fetched
+    assert v["status"] == tagsig.NO_SIGNERS and "SECURITY.md" in v["why"]
+
+
+@needs_ps
+def test_without_a_file_the_installer_points_at_the_published_one(tmp_path):
+    got = ps_verify((tmp_path / "no-engine").as_uri(), "v1.0.0", tmp_path / "none")
+    assert got["status"] == "no-signers" and "SECURITY.md" in got["why"]

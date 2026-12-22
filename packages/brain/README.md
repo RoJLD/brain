@@ -3539,7 +3539,10 @@ that do not verify as warnings, as errors under `config.json` `identity.require_
 
 The `releaser` role's keys verify the engine's release tags: `brain identity allowed-signers --write` generates
 `allowed_signers` beside `config.json` (namespace `git`), which `brain update` and the installer read before an
-install ([docs/identity.md](docs/identity.md), « Signed releases »).
+install ([docs/identity.md](docs/identity.md), « Signed releases »). The engine publishes its releasers' file at the
+root of its repository: a brain that names no releaser of its own copies it beside its `config.json`, and anyone
+verifies a tag by hand
+with it ([`SECURITY.md`](../../SECURITY.md)).
 
 ```
 brain identity check | unsigned [--write DIR] [--json] | payload ID | attach SIG|DIR... | allowed-signers [--write [FILE]]
