@@ -3064,6 +3064,8 @@ checkout (the one writer of the views runs in one at origin's tip), the other st
 keeps are those of the worktree, at its commit, for the projects registered at that checkout or in a folder of it
 (`brain.projects.seen_from`): not the main checkout's copies, which lag behind it while it is not pulled (an id only
 the tip holds was an « unknown target » there, and a status changed on the tip was the main checkout's on the board).
+A store the worktree lacks and the main checkout holds untracked (ignored, a repo of its own) is read in the main
+checkout, under the label it has there; one the main checkout tracks is not at the worktree's commit and is not read.
 The other projects' stores are read where the registry names them, and so are every store for `brain check --all` and
 the registry check.
 

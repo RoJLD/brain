@@ -4,7 +4,9 @@ section: Fixes
   nodes, the ids `brain item link` accepts, `brain next`'s prerequisites, the decision impact) and the registry of
   modules another store keeps (config.json `modules.store`) are read in the worktree, at its commit, for the projects
   registered at that checkout or in a folder of it (`brain.projects.seen_from`), not from the main checkout's copies.
-  The one writer of the views runs in such a worktree at origin's tip: while the main checkout lagged (a registry
+  A store the worktree lacks is still read in the main checkout when the main checkout holds it untracked (ignored,
+  a repo of its own), under the label it has there (`lab:ext/graph`, never an absolute path of the machine); one the
+  main checkout tracks is not at the worktree's commit and is not read. The one writer of the views runs in such a worktree at origin's tip: while the main checkout lagged (a registry
   found through `$BRAIN_PERSONAL` or `$BRAIN_PROJECTS`), a store whose edges name an id only the tip holds did not
   load there (« unknown target », its sync failed, `brain views --write --commit` committed nothing), and a store that
   loaded got its board's blockers and its module views from the main checkout's statuses and `modules.yaml`. The main

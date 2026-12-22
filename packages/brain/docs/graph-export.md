@@ -52,7 +52,9 @@ agent's session.
 
 The stores whose nodes its edges name (another project's, brain.crossstore) are held to the same ceiling, since their
 ids leave as references; from a linked worktree, those of the projects registered at its main checkout are the
-worktree's (`brain.projects.seen_from`), classed by the rule above, and the personal sphere's ids left out are those
+worktree's (`brain.projects.seen_from`), except a store the worktree lacks and the main checkout holds untracked
+(ignored, a repo of its own), read in the main checkout. Each is classed by the rule above (a store read in the main
+checkout at its place there and at its twin in the config's worktree), and the personal sphere's ids left out are those
 of both checkouts' stores (fail closed); a `--store` outside the root that no registered project lists is refused (its floor is
 unknown: name its project with `--project`). A floor that cannot be read refuses the export (fail closed). The refusal names the class, the file or the scope that
 sets it, and writes nothing.

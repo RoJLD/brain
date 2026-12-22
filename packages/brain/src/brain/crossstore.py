@@ -7,7 +7,10 @@ registry's stores already (``brain check --all``: ``projects.collisions``), so a
 edge names are read as the store's checkout sees them (:func:`_others`, brain.projects.seen_from): from a linked
 worktree, those of the projects registered at its main checkout are the worktree's, at its commit, not the main
 checkout's copies (the one writer of the views runs at origin's tip while the main checkout lags:
-wi-brain-worktree-crossstore-read); :func:`check` reads the projects it is given.
+wi-brain-worktree-crossstore-read). A store the worktree lacks and the main checkout holds untracked (ignored, a repo
+of its own) is read in the main checkout, labelled as it is there (:func:`_rel`), so the views name it the same from
+either checkout; one the main checkout tracks is not at the worktree's commit and is not read. :func:`check` reads
+the projects it is given.
 
 - **research_graph** loads such a store only when it is told the other stores' ids: every brain command that runs it
   (:func:`engine_args`, given before the subcommand: ``--foreign-store <project>:<store>=<path>``) or loads it in this
@@ -26,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import graph, projects
+from . import graph, paths, projects
 
 
 @dataclass
@@ -43,7 +46,26 @@ def _key(store: Path) -> str:
 
 
 def _rel(store: Path, root: Path) -> str:
-    return store.relative_to(root).as_posix() if store.is_relative_to(root) else store.as_posix()
+    """``store`` relative to ``root``, its project's root. A store read in the main checkout for a project moved into a
+    linked worktree (brain.projects.seen_from: one the worktree's commit lacks) is relative to the project's root in
+    that main checkout, so its label is the one the main checkout gives it, never a path of this machine; the absolute
+    path for a store outside both."""
+    if store.is_relative_to(root):
+        return store.relative_to(root).as_posix()
+    twin = _main_twin(root)
+    if twin is not None and store.is_relative_to(twin):
+        return store.relative_to(twin).as_posix()
+    return store.as_posix()
+
+
+def _main_twin(root: Path) -> Path | None:
+    """The folder ``root`` (in a linked worktree) is in that worktree's main checkout; None outside a linked worktree."""
+    top = paths.worktree_top(root)
+    main = paths.linked_main(top)
+    if top is None or main is None:
+        return None
+    here = root.resolve()
+    return main / here.relative_to(top) if here.is_relative_to(top) else None
 
 
 def stores(projs: list[projects.Project]) -> list[tuple[str, Path]]:

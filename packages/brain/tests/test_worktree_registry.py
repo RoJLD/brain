@@ -20,6 +20,8 @@ NEW = "- {id: wi-lab-new, type: WorkItem, status: todo, title: Landed after the 
 TO_OLD = "- {from: wi-prog-first, to: wi-lab-old, type: depends_on}\n"
 TO_NEW = "- {from: wi-prog-first, to: wi-lab-new, type: depends_on}\n"
 TO_ABSENT = "- {from: wi-prog-first, to: wi-other-step, type: depends_on}\n"
+EXT = "- {id: wi-ext-step, type: WorkItem, status: todo, title: Kept in a store the worktree lacks}\n"
+TO_EXT = "- {from: wi-prog-first, to: wi-ext-step, type: depends_on}\n"
 
 
 def _registry(tmp_path, monkeypatch, root, *, absent: bool = False, extra: str = ""):
@@ -230,15 +232,22 @@ def test_a_file_of_another_worktree_is_classed_by_this_worktrees_config(tmp_path
     assert cls == "confidential", why
 
 
-def test_a_store_the_worktree_lacks_is_read_where_it_is(tmp_path, monkeypatch, make_repo):
+def _lacking(tmp_path, monkeypatch, make_repo, files: dict | None = None):
+    """:func:`_ahead` with a second store of lab, ext/graph, made in the main checkout and left untracked there: the
+    worktree lacks it."""
     from research_graph.cli import main as research_graph
-    root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})
+    root, wt = _ahead(tmp_path, monkeypatch, make_repo, files or {})
     reg = _registry(tmp_path, monkeypatch, root)
     reg.write_text(reg.read_text(encoding="utf-8").replace("  title: the lab\n",
                                                           "  title: the lab\n  stores: [notes/graph, ext/graph]\n"),
                    encoding="utf-8")
     assert research_graph(["--store", str(root / "ext" / "graph"), "--repo-root", str(root), "init", "--owner",
-                           "Ada"]) == 0   # untracked: the main checkout's alone
+                           "Ada"]) == 0
+    return root, wt
+
+
+def test_a_store_the_worktree_lacks_is_read_where_it_is(tmp_path, monkeypatch, make_repo):
+    root, wt = _lacking(tmp_path, monkeypatch, make_repo)   # untracked: the main checkout's alone
     lab = projects.seen_from(wt)["lab"]
     assert lab.root == wt and lab.stores == [wt / "notes" / "graph", (root / "ext" / "graph").resolve()]
     # the worktree's own config.json classes that store by its twin path there: never below its glob's class
@@ -248,6 +257,46 @@ def test_a_store_the_worktree_lacks_is_read_where_it_is(tmp_path, monkeypatch, m
     monkeypatch.delenv("BRAIN_CONFIG")
     cls, why = jsonld.store_class(config.load(wt), root / "ext" / "graph", "lab")
     assert cls == "confidential", why
+
+
+def test_a_store_read_in_the_main_checkout_keeps_the_label_it_has_there(tmp_path, monkeypatch, make_repo):
+    root, wt = _lacking(tmp_path, monkeypatch, make_repo, {"prog/graph/edges/ext.yaml": TO_EXT})
+    (root / "ext" / "graph" / "nodes" / "wi-ext-step.yaml").write_text(EXT, encoding="utf-8")
+    ext = (root / "ext" / "graph").resolve()
+    lab = projects.seen_from(wt)["lab"]
+    assert crossstore.stores([lab]) == [("lab:notes/graph", wt / "notes" / "graph"), ("lab:ext/graph", ext)]
+    assert f"lab:ext/graph={ext}" in crossstore.engine_args(wt, wt / "prog" / "graph")
+    assert cli.main(["--root", str(wt), "sync", "--offline"]) == 0
+    board = (wt / "prog" / "kanban_graph.md").read_text(encoding="utf-8")
+    assert "blocked by wi-ext-step (lab:ext/graph) [todo]" in board   # never the main checkout's absolute path
+    assert ext.as_posix() not in board and str(ext) not in board
+
+
+def test_a_store_the_tip_deleted_is_not_read_from_the_main_checkout(tmp_path, monkeypatch, make_repo):
+    root, wt = _lacking(tmp_path, monkeypatch, make_repo)
+    make_repo.commit(root, msg="ext")   # tracked in the main checkout
+    run_git(wt, "merge", "-q", "main")
+    run_git(wt, "rm", "-rq", "ext")
+    make_repo.commit(wt, msg="drop ext")   # deleted on the tip, which the main checkout lags behind
+    lab = projects.seen_from(wt)["lab"]
+    assert lab.stores == [wt / "notes" / "graph", wt / "ext" / "graph"]   # as the tip says: no ext store
+    assert [label for label, _ in crossstore.stores([lab])] == ["lab:notes/graph"]
+
+
+def test_linked_main_names_a_linked_worktrees_checkout_alone(tmp_path, make_repo):
+    sup = make_repo("super", {"README.md": "a superproject\n"})
+    sub = sup / "x"   # a submodule's layout: a .git file naming a folder under the superproject's .git/modules
+    (sup / ".git" / "modules").mkdir()
+    run_git(tmp_path, "init", "-q", "--separate-git-dir", str(sup / ".git" / "modules" / "x"), str(sub))
+    plain = tmp_path / "plain"
+    run_git(tmp_path, "init", "-q", "--separate-git-dir", str(tmp_path / "plain.git"), str(plain))
+    for top in (sub, plain):
+        assert paths.worktree_top(top) == top.resolve()
+        assert paths.main_checkout(top) is not None   # git names a folder; it holds no main checkout's .git folder
+        assert paths.linked_main(paths.worktree_top(top)) is None
+    wt = tmp_path / "wt"
+    run_git(sup, "worktree", "add", "-q", "-b", "w", str(wt))
+    assert paths.linked_main(paths.worktree_top(wt)) == sup.resolve()
 
 
 @pytest.mark.parametrize("where", ["main", "worktree", "elsewhere"])
