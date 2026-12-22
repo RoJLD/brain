@@ -295,6 +295,7 @@ ROUND_5 = [
     "env -i gh${IFS:0:1}pr${IFS:0:1}merge${IFS:0:1}7${IFS:0:1}-R${IFS:0:1}acme/engine", "s=' '; doas gh${s}pr${s}merge${s}7${s}-R${s}acme/engine",
     "a''lias m='gh pr'\nm merge 7 -R acme/engine", "$'\\x61lias' m='gh pr'\nm merge 7 -R acme/engine",
     "env gh$IFS$9pr$IFS$9merge 7 -R acme/engine", "env gh${x:-${IFS}}pr${IFS}merge 7 -R acme/engine",
+    "env gh${x#{}pr${x#{}merge 7 -R acme/engine", "env gh pr m$@erge 7 -R acme/engine", "env gh p$9r merge 7 -R acme/engine",
 ]
 ROUND_4_PS = [
     "git -c alias.m='!gh pr' m merge 7 -R acme/engine", "Set-Alias g gh; g pr merge 7 -R acme/engine",
@@ -397,7 +398,8 @@ def test_hostile_texts_are_read_fast():
     texts = ["$a = " + "'x'," * 20_000 + "'gh pr merge 7'", "gh pr merge 7; foo " + "gh " * 30_000, "gh pr merge 7; " + "timeout 9 " * 20_000,
              "gh merge " + "x#" * 30_000, "echo gh pr merge; sed '" + "p\n\n\n" * 10_000 + "e'", "echo gh pr merge; sed -i '\n" + "    s/old/new/g\n" * 5_000 + "    y/a/b/ z\n'", "gh pr " + "--x=a/b " * 10_000, "gh " + "pr " * 30_000 + "merge",
              "echo gh pr merge; " + "".join(f"$x{k}; " for k in range(10_000)), "gh pr merge 7; " + "[]" * 20_000 + "$x", "[[ " + "a ]] && [[ " * 10_000 + "gh merge",
-             "gh merge; case x in " + "a) b;; " * 10_000 + "esac", "gh pr merge; $a" + ",$a" * 20_000, "gh pr merge 7; @{" + "a=1;" * 10_000, "cat > a.csv <<'EOF'\ngh,pr" + ',""' * 30_000 + ". merge\nEOF"]
+             "gh merge; case x in " + "a) b;; " * 10_000 + "esac", "gh pr merge; $a" + ",$a" * 20_000, "gh pr merge 7; @{" + "a=1;" * 10_000, "cat > a.csv <<'EOF'\ngh,pr" + ',""' * 30_000 + ". merge\nEOF",
+             "${" * 30_000 + "gh merge", "${x" * 20_000 + " gh pr merge"]   # an expansion that never ends: read in a bounded span
     for text in texts:
         for powershell in (False, True):
             start = time.perf_counter()

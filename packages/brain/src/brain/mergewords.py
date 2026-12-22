@@ -506,7 +506,9 @@ def _call(command: str) -> _Call:
     text = bare(command)
     ways = {text, command, re.sub(rf"[{SINGLE}{DOUBLE}]", " ", command), bare(re.sub(r"\\[nrt]", " ", command)),
             bare(re.sub(r"`[0abefnrtv]", " ", command)),   # PowerShell's `n and `t: blanks in a string it runs
-            bare(_blanked(command))}   # what bash expands as blanks: ${IFS}, ${s}, $IFS$9
+            bare(_blanked(command)),   # what bash expands as blanks: ${IFS}, ${s}, $IFS$9
+            bare(re.sub(r"\$\{[^}\n]{0,256}\}|\$\w+", " ", command)),   # the same, ${x#{} too: a { that does not nest
+            bare(re.sub(r"\$(?:\{(?!IFS)[^}\n]{0,256}\}|(?!IFS)[A-Za-z_]\w*|[0-9]|[@*])", "", command))}   # or empty: m$@erge
     return _Call(command, text, any(map(names, ways)), any(map(_says, ways)))
 
 
