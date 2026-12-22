@@ -271,6 +271,9 @@ ROUND_4 = [
     # the automated security review of 76d04e3b: eval kept on the second reading, an expansion's slash is no path
     "G=gh; gh pr merge 3 -R acme/lab --merge; eval \"$v\"", "ssh box \"$S/gh\" \"${@/a/b}\"",
     f"{'x' * 50}/$G pr $v 7; gh pr merge 3 -R acme/lab --merge",
+    # the automated security review of 5c618c25: nested expansions after "$S/gh", findings kept beside a plain merge
+    "ssh box \"$S/gh\" \"${x/$(printf /)/}\"", "ssh box \"$S/gh\" `cat args`", "ssh box \"$S/gh\" \"${a[@]%/}\"",
+    "gh pr merge 3 -R acme/lab --merge; gh -R $v", "gh pr merge 3 -R acme/lab --merge; env gh api -X PUT \"repos/acme/engine/$p\"",
 ]
 ROUND_4_PS = [
     "gh pr merge 3 -R acme/lab --merge; iex ${$}", "gh pr merge 3 -R acme/lab --merge; iex ${^}",

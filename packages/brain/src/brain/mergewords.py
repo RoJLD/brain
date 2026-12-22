@@ -378,7 +378,8 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
     for k, w in enumerate(words[j + 1:], j + 1):
         after = words[k + 1:k + 61]
         named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (   # gh, "$S/gh" "$@"; not the files "$S/gh" "$S/x"
-            bool(after) and not re.search(r"[/\\]", re.sub(r"\$\{[^}]*\}|\$\([^)]*\)", "", raw[k + 1]))))
+            bool(after) and (bool(re.match(r"""['"]?(?:\$[{(@*]|`)""", raw[k + 1])) or not re.search(
+                r"[/\\]", re.sub(r"\$\{[^}]*\}|\$\([^)]*\)", "", raw[k + 1])))))
         seen += named_gh
         if seen > 9:
             return Found(text, None, program[:40])
@@ -443,16 +444,8 @@ def statements(command: str, powershell: bool) -> tuple[Found, ...]:
     (a variable, a substitution, an argument in brackets), no argument added by another program (xargs, find -exec),
     and not in a string."""
     if not may_merge(command):
-        return ()
-    found = _read(command, powershell, _call(command), 0)
-    plain = [f for f in found if f.words is not None]
-    if plain and len(plain) < len(found):   # the words of a merge judged for itself are no text of the call
-        call = _call(outside(command, plain))
-        if not call.names:   # but a program held by a variable stays: $G pr $v may make those words again
-            held = [f for f in found if f.held]
-            again = _read(command, powershell, call._replace(raw=command), 0)
-            found = again + [f for f in held if f not in again]
-    return tuple(found)
+        return ()   # one reading of the whole call: a statement that may merge beside a plain merge, by that merge's
+    return tuple(_read(command, powershell, _call(command), 0))   # words or not, counts (gh -R $v, $G pr $_)
 
 
 # What makes a statement's own words again in the next one: bash's last argument ($_), PowerShell's last and first
