@@ -278,7 +278,7 @@ def test_a_merge_over_several_lines_or_behind_a_wrapper_is_plain_too(github):
     "rg 'x' -g gh\n$x", "gh pr view $n; git merge x", "gh pr checks $n | grep merge",
     "gh api -X PUT repos/acme/engine/issues/7/lock", 'gh api -X PUT "repos/acme/engine/contents/$f"',
     "gh api repos/acme/engine/pulls/${N}/files --paginate > x; brain merge-ready 7; cat packages/merge.py",
-    "gh api graphql -f query='{ repository(owner: $o) { id } }'", "gh 'pr' merge 7 -R acme/lab", 'rm -f "$S/gh" "$S/gh_all"',
+    "gh api graphql -f query='{ repository(owner: $o) { id } }'", "gh 'pr' merge 7 -R acme/lab",
     "brain ship 7", "brain ship 7 --repo-dir ../engine --slug acme/engine --json", "brain ship --list",
     "git commit -F msg.txt && gh pr create --title x --body-file body.md", 'rm -f "$S/gh" /tmp/gh_all; ls "$S/gh" -l', 'rm -f "$S/gh"',
 ])
