@@ -253,6 +253,30 @@ def test_statuses_that_cannot_be_read_blocks_the_review_and_an_exempt_pr_never_r
     assert g.ready and g.checks[4]["detail"].startswith("n/a:") and seen == []
 
 
+def test_a_catch_up_merge_carries_the_review_status_of_its_first_parent_unless_the_heads_own_is_unread(pr,
+                                                                                                    monkeypatch):
+    """brain ship's catch-up on a merger that never stamped the PR: the review the first parent's brain/review
+    status records is carried, as a local stamp is; a signer's status on the head itself that cannot be read or does
+    not say its counts blocks instead of being carried past."""
+    stamped = pr.data["headRefOid"]
+    pr.on_main({"b.txt": "b, on main\n"})
+    head = _merge_main(pr)
+    by_sha = {stamped: [SIGNED]}
+    monkeypatch.setattr(review, "review_statuses", lambda slug, sha, cwd=None: [dict(r) for r in by_sha.get(sha, [])])
+    g = _gate(pr)
+    assert g.ready and f"carried from {stamped[:8]}" in g.checks[4]["detail"], g.checks
+    by_sha[stamped] = [{**SIGNED, "state": "failure", "description": "reviewed: 2 finding(s), 1 fixed, 0 contested, "
+                                                                      "1 open"}]
+    assert _gate(pr).checks[4]["detail"] == "1 finding(s) left open"
+    by_sha[stamped] = [{**SIGNED, "creator": "mallory"}]
+    assert _blocks(_gate(pr)) == {"review"}
+    by_sha.update({stamped: [SIGNED], head: [{**SIGNED, "description": "LGTM"}]})
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and "does not say its counts" in g.checks[4]["detail"]
+    by_sha[head] = [{**SIGNED, "creator": "mallory"}]   # a stranger's status on the head: the parent's still counts
+    assert _gate(pr).ready and head != stamped
+
+
 def test_the_review_status_is_no_ci_check(pr, monkeypatch):
     """The status brain review stamp posts never counts as a CI check: neither green alone, nor failed, nor awaited."""
     review.stamp(pr.data["headRefOid"], 0, 0)

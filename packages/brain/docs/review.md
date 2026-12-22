@@ -87,11 +87,14 @@ counts only, « reviewed: 3 finding(s), 3 fixed, 0 contested, 0 open », with `s
 `failure` otherwise: the note, the lenses and the item stay on the machine, as a public repo publishes the status.
 When gh cannot post it, the command says so and exits 1, the local stamp written. The merge gate reads the status only
 when it holds no stamp of its own for the head (« The review » in [merge-driver.md](merge-driver.md)), and trusts the
-latest one posted by a login of `config.json` `merge.review_signers` (default: the repo's owner). Only a user with
-write access to the repo can post a commit status, the same right as pushing to it: forging one costs what forging a
-local stamp costs. The status is never a CI check (`brain.mergeready.ci_checks`): the CI's green, its wait and the
-train's proof leave it out. Its counts are the error score's record (`wi-brain-review-error-score`), and `brain review check` is
-the merge gate's question (`wi-brain-merge-gate`). `--pr` names the PR (with the repo's `owner/name` from its origin
+latest one posted by a login of `config.json` `merge.review_signers` (default: the repo's owner, a user's login: a
+repo an organization owns names its signers there, or no status is trusted). Only a user with write access to the
+repo can post a commit status, the same right as pushing to it: forging one costs what forging a local stamp costs.
+The status is never a CI check (`brain.mergeready.ci_checks`): the CI's green, its wait and the train's proof leave it
+out. A later stamp of the same head that is not posted (no `--pr`, or gh failing) leaves the earlier status as it
+was: stamp again with `--pr` so that the status says the latest review. The local stamp's counts are the error
+score's record (`wi-brain-review-error-score`), and `brain review check` is the question the merge gate asks of this
+machine's stamps (`wi-brain-merge-gate`): it does not read the status, which only the gate does. `--pr` names the PR (with the repo's `owner/name` from its origin
 remote, else its folder's name), so that a PR stamped on several heads counts once, by its latest stamp: a head
 stamped again after a fix carries the whole review's counts, not what is left of it. A stamp without `--pr` is one
 review of one head (the command says so when `--item` comes without it). `--item` names the item it delivers, whose

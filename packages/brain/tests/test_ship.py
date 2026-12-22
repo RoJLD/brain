@@ -90,7 +90,7 @@ class Hub:
         n, p = int(cmd[3]), self._of(cmd)
         checks = p["new_checks"] if p["head"] == NEW else p["checks"]
         rollup = [{"__typename": "CheckRun", "name": "tests", "status": "IN_PROGRESS" if checks == "RUNNING" else
-                   "COMPLETED", "conclusion": "" if checks == "RUNNING" else checks}]
+                   "COMPLETED", "conclusion": "" if checks == "RUNNING" else checks}, *p.get("statuses", [])]
         return ship.Result(0, json.dumps({
             "number": n, "state": p["state"], "isDraft": False, "mergeable": "MERGEABLE", "headRefName": p["branch"],
             "headRefOid": p["head"], "baseRefName": p["base"], "isCrossRepository": p["cross"],
@@ -345,6 +345,16 @@ def test_a_public_repos_caught_up_head_is_stamped_before_its_push(tmp_path):
     rep = _merger(fake, is_public=lambda repo: True).run()
     assert rep.done[-1]["status"] == "failed" and "brain check --public" in rep.done[-1]["reason"]
     assert not hub.pushes and not fake.ran("pr merge")
+
+
+def test_the_review_status_on_a_caught_up_head_is_no_ci_check(tmp_path):
+    """wi-brain-ship-stamps-across-machines: the brain/review status (brain review stamp --pr) never fails nor greens
+    the caught-up head's CI wait: a failure status beside a green CI merges."""
+    hub, fake = _setup(tmp_path, 7, rules=[BEHIND])
+    hub.prs[("acme/lab", 7)]["statuses"] = [{"__typename": "StatusContext", "context": "brain/review",
+                                              "state": "FAILURE"}]
+    rep = _merger(fake).run()
+    assert [(d["pr"], d["status"]) for d in rep.done] == [(7, "merged")], rep.done
 
 
 @pytest.mark.parametrize("checks,why", [("FAILURE", "the CI of the caught-up head"),

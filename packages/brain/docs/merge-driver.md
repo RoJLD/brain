@@ -198,8 +198,10 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   driver: no conflict, nothing changed by hand after the merge). Any other head needs its own stamp. A head with no
   stamp of this machine (reviewed on another one) passes by its commit status `brain/review`, which `brain review
   stamp --pr N` posts ([review.md](review.md), « The stamp »): the latest one posted by a login of `config.json`
-  `merge.review_signers` (default: the repo's owner), its counts read back from its description; one by anyone else
-  is named and not trusted, and statuses that cannot be read blocks (wi-brain-ship-stamps-across-machines). A PR whose
+  `merge.review_signers` (default: the repo's owner, a user's login: an organization's repo names its signers), its
+  counts read back from its description; one by anyone else is named and not trusted, and a signer's status that
+  cannot be read, or does not say its counts, blocks (wi-brain-ship-stamps-across-machines). The carried case above
+  reads the first parent's status the same way, never past an unreadable status of the head itself. A PR whose
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head and the
@@ -226,7 +228,8 @@ check's wait, for every repo: `brain merge-ready`, its `--with`, and `brain ship
 sets its own `merge.repos.<owner/name>.ci_wait_seconds` (0 to 7200), which wins for its PRs alone; a value out of
 range falls back to the global one, and a blocked wait names the key it waited by (wi-brain-ship-ci-wait-engine).
 `brain ship --run --no-wait` still refuses at once in every repo. `merge.review_signers` (a list of GitHub logins,
-default the repo's owner) are those whose `brain/review` status the review check trusts. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
+default the repo's owner, which for an organization's repo matches no one) are those whose `brain/review` status the
+review check trusts. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
 config set`.
 
 The repo is `--slug OWNER/NAME`, else the remote's GitHub URL, else the PR's own URL (gh runs in the checkout). A

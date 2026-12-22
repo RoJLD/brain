@@ -445,11 +445,12 @@ def _review(g: Gate, repo: Path | None = None, base_sha: str = "", exempt: str =
     if not st and not exempt:
         st, why = posted(g.head)
         how = why if st else ""
-    if not st and repo is not None and base_sha:
+    unread = bool(why) and not st and "not a signer" not in why   # a signer's status unread: never carried past
+    if not st and not unread and repo is not None and base_sha:
         st, how = carried_review(repo, g.head, base_sha,
                                  stamp_of=lambda sha: review.check(sha) or (None if exempt else posted(sha)[0]))
     left = int((st or {}).get("open") or 0)
-    if not st and exempt:   # a records, docs or views PR: no stamp asked (review_exempt); one given is judged
+    if not st and exempt:   # a records, docs or views PR: no stamp asked (review_exempt); a local one is judged
         g.add("review", True, exempt)
     elif not st:
         g.add("review", False, "no review stamp for the head (brain review stamp)" + (f"; {why}" if why else ""))
