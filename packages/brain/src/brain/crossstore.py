@@ -3,7 +3,11 @@
 An edge of a store may name a node another store of the same registry holds (``projects.yaml``: every store of every
 registered project on this machine): a programme's items moved to a parent project's store keep their edges to the
 child's milestones, specs and decisions, and the parent's milestones group the children's. Ids are unique across the
-registry's stores already (``brain check --all``: ``projects.collisions``), so an id names one node.
+registry's stores already (``brain check --all``: ``projects.collisions``), so an id names one node. The stores an
+edge names are read as the store's checkout sees them (:func:`_others`, brain.projects.seen_from): from a linked
+worktree, those of the projects registered at its main checkout are the worktree's, at its commit, not the main
+checkout's copies (the one writer of the views runs at origin's tip while the main checkout lags:
+wi-brain-sigma-partial-load); :func:`check` reads the projects it is given.
 
 - **research_graph** loads such a store only when it is told the other stores' ids: every brain command that runs it
   (:func:`engine_args`, given before the subcommand: ``--foreign-store <project>:<store>=<path>``) or loads it in this
@@ -56,8 +60,9 @@ def stores(projs: list[projects.Project]) -> list[tuple[str, Path]]:
     return out
 
 
-def _registry(root: Path | None) -> list[tuple[str, Path]]:
-    return stores(list(projects.load(root).values()))
+def _registry(root: Path | None, store: Path | None = None) -> list[tuple[str, Path]]:
+    """The registry's stores as ``store``'s checkout sees them (brain.projects.seen_from: a linked worktree's own)."""
+    return stores(list(projects.seen_from(root, store).values()))
 
 
 def _unreadable() -> tuple[type[BaseException], ...]:
@@ -91,7 +96,7 @@ def outside(store: Path, own: set[str] | None = None) -> set[str]:
 
 
 def _others(root: Path | None, store: Path) -> list[tuple[str, Path]]:
-    return [(label, s) for label, s in _registry(root) if _key(s) != _key(store)]
+    return [(label, s) for label, s in _registry(root, store) if _key(s) != _key(store)]
 
 
 def holders(root: Path | None, store: Path, others: list[tuple[str, Path]] | None = None) -> list[tuple[str, Path]]:

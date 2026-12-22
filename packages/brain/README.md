@@ -3058,7 +3058,14 @@ decision log, and an edge of it to an ADR or SDR stub its first store derives (a
 `notes/decisions.md`) resolves there, accepted by `brain sync` and `brain check` since 0.3.2 (0.3.0 and 0.3.1
 refused it). `brain check --all` reads every edge of every store and refuses one whose end is in no
 store of the registry on this machine (the store's own check refuses it too, as before), and counts the edges between
-stores; a brain's own root, checking its registry without `--all`, warns of it.
+stores; a brain's own root, checking its registry without `--all`, warns of it. In a linked worktree of a registered
+checkout (the one writer of the views runs in one at origin's tip), the other stores a store's edges name
+(`--foreign-store`, the foreign nodes, the ids `brain item link` accepts) and the registry of modules another store
+keeps are those of the worktree, at its commit, for the projects registered at that checkout or in a folder of it
+(`brain.projects.seen_from`): not the main checkout's copies, which lag behind it while it is not pulled (an id only
+the tip holds was an « unknown target » there, and a status changed on the tip was the main checkout's on the board).
+The other projects' stores are read where the registry names them, and so are every store for `brain check --all` and
+the registry check.
 
 A CodeRef (`code:<repo>:<path>`) names a repo by its name or its checkout's folder. An active one whose repo no
 project of the registry lists in its `repos:` (cloned here or not) is never measured: `brain check --all` refuses it,

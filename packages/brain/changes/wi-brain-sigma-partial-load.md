@@ -1,0 +1,15 @@
+section: Fixes
+
+- In a linked worktree of a registered checkout, the other stores an edge names (`--foreign-store`, the foreign
+  nodes, the ids `brain item link` accepts, `brain next`'s prerequisites, the decision impact) and the registry of
+  modules another store keeps (config.json `modules.store`) are read in the worktree, at its commit, for the projects
+  registered at that checkout or in a folder of it (`brain.projects.seen_from`), not from the main checkout's copies.
+  The one writer of the views runs in such a worktree at origin's tip: while the main checkout lagged (a registry
+  found through `$BRAIN_PERSONAL` or `$BRAIN_PROJECTS`), a store whose edges name an id only the tip holds did not
+  load there (« unknown target », its sync failed, `brain views --write --commit` committed nothing), and a store that
+  loaded got its board's blockers and its module views from the main checkout's statuses and `modules.yaml`. The main
+  checkout's copy of a store no longer counts as another store for that store itself, so an id deleted on the tip no
+  longer resolves from it. `brain graph export` classes a worktree's file as the stricter of its own path and the same
+  file of the main checkout (`classes.stores` globs and machine paths, a worktree beside the checkout or inside it),
+  where it fell to « private by default », and leaves out a personal-sphere id that the tip alone holds
+  (`wi-brain-sigma-partial-load`).

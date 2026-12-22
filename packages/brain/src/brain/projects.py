@@ -80,6 +80,12 @@ worktree (a worktree under a scratchpad has no ``../demo`` beside it). The regis
 ``$BRAIN_PROJECTS``, else the places of :func:`brain.paths.bases`: ``$CLAUDE_BRAIN_DIR`` (a project's name for the
 Brain checkout), ``$BRAIN_PERSONAL``, the repo acted on, the pointer ``<BRAIN_HOME>/personal.json`` (a hook's case:
 the plugin runs from a cached copy), then a checkout that still holds this package.
+
+A registry found outside a worktree (``$BRAIN_PROJECTS``, ``$BRAIN_PERSONAL``: the owner's brain) names its projects at
+their main checkouts. The reads that follow :func:`seen_from` (the stores an edge names, brain.crossstore; the
+registry of modules another store keeps, brain.modules) find the projects registered at that checkout, or in a folder
+of it, at the worktree, at its commit (the one writer of the views runs in a worktree at origin's tip while the main
+checkout lags, wi-brain-sigma-partial-load); every other read of the registry keeps :func:`load`.
 """
 
 from __future__ import annotations
@@ -606,11 +612,67 @@ def get(name: str, root: Path | None = None) -> Project:
                          f"{', '.join(reg) or 'none'})")
     if root is None:
         return reg[name]
-    p = _project(name, raw(root).get(name) or {}, root)
-    p.overlays = list(reg[name].overlays)   # another repo's stores: beside the main checkout, never a worktree
-    p.shares_root_with = reg[name].shares_root_with
-    p.registry_dir = reg[name].registry_dir
-    return p
+    return _moved(reg[name], raw(root).get(name), root)
+
+
+def _moved(p: Project, entry, root: Path) -> Project:
+    """``p``, registered as ``entry``, with the same layout at ``root`` (a worktree): its stores, journals and decision
+    logs there; its overlays (another repo's stores, beside the main checkout, never a worktree), the owner it shares
+    its root with and the registry's folder kept."""
+    q = _project(p.name, entry if isinstance(entry, dict) else {}, root)
+    q.overlays = list(p.overlays)
+    q.shares_root_with = p.shares_root_with
+    q.registry_dir = p.registry_dir
+    return q
+
+
+def seen_from(root: Path | None, at: Path | None = None) -> dict[str, Project]:
+    """The registered projects (:func:`load` at ``root``) as a command reading ``at`` (a store, a folder; ``root``
+    when None) sees them: when ``at`` is in a linked git worktree, each project registered at that worktree's main
+    checkout, or in a folder of it that the worktree holds and that is no git repo of its own, is read in the
+    worktree, at its commit (:func:`_moved`, as :func:`get` gives it at a root), in the registry's order; every other
+    project as :func:`load` gives it. :func:`load` itself for a folder of a main checkout, one in no git repo, None,
+    or when git cannot say the worktree's main checkout. What the stores an edge names (brain.crossstore) and the
+    registry of modules another store keeps (brain.modules, brain.modulemap) are read from: the one writer of the
+    views runs in a worktree at origin's tip while the main checkout lags (wi-brain-sigma-partial-load). Every other
+    read of the registry keeps :func:`load`: the checks of this machine (a project absent here, brain.partial), the
+    registry check and ``--all``, and the fail-closed reads of private ids (which take both, brain.commands.graph)."""
+    reg = load(root)
+    where = at if at is not None else root
+    top = paths.worktree_top(where) if where is not None else None
+    main = paths.main_checkout(top) if top is not None else None
+    if main is None or _norm(main.resolve()) == _norm(top):
+        return reg
+    main = main.resolve()
+    entries: dict | None = None
+    out: dict[str, Project] = {}
+    for name, p in reg.items():
+        here = p.root.resolve()
+        if here.is_relative_to(top) or not here.is_relative_to(main):   # already there, or not of this checkout
+            out[name] = p
+            continue
+        there = top / here.relative_to(main)
+        if here != main and (not there.is_dir() or _own_repo(here, main) or _own_repo(there, top)):
+            out[name] = p   # a folder the worktree lacks (ignored, untracked) or a repo of its own (nested, vendored)
+            continue
+        if entries is None:
+            entries = raw(root)
+        out[name] = _moved(p, entries.get(name), there)
+    return out
+
+
+def _own_repo(folder: Path, top: Path) -> bool:
+    """Whether ``folder``, under the checkout ``top``, is in a git repo of its own: a ``.git`` in it or in a folder
+    between it and ``top`` (read from the file system, no git run)."""
+    for d in (folder, *folder.parents):
+        if _norm(d) == _norm(top):
+            return False
+        try:
+            if (d / ".git").exists():
+                return True
+        except OSError:
+            return True   # unreadable: never moved (it keeps load()'s place)
+    return False
 
 
 def at_root(root: Path) -> list[Project]:
