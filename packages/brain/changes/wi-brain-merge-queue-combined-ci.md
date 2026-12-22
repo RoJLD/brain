@@ -9,8 +9,10 @@ section: Added
   its repo (`gh pr merge N -R OWNER/NAME --merge`), or it is refused with that form: a merge in backticks or `$( )`
   inside a double-quoted string or an unquoted heredoc is one the shell runs, and so is refused; gh's own subcommand is
   written in clear. A call that names a merge in a text (a commit message, a body, a variable) runs only programs known to
-  run nothing of it; with any other (`python`, `bash`) it is refused, and the way out is two calls. `guard.sh` refuses
-  when no Python can judge.
+  run nothing of it; with any other (`python`, `bash`) it is refused, and the way out is two calls. A write into git's
+  own files beside it (`.git/hooks`, `.git/config`, a `.gitconfig`, a `.gitattributes`, a hooks folder; by a
+  redirection, `cp`, `tee`, `sed -i`, `Set-Content`...) counts as such a program: a git command would run what they
+  name. `guard.sh` refuses when no Python can judge.
   The merge-ready stamp is `v` 2 (the base's commit, the proofs of the merged tree); an older one counts as none. A head
   that blocks later, in `brain merge-ready` or in `brain ship`, loses its stamp.
 - A set's proof (`brain merge-ready --with ... --test`) is the last PR's for the merge GitHub makes: it holds while the

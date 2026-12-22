@@ -1120,7 +1120,9 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   written plainly and names its repo, in any repo (`gh pr merge N -R OWNER/NAME --merge`): one that is not, or that
   stands in a string the shell runs (a code span in `--body "..."`), is refused with that form. A call that names a merge
   in a text (a message, a body, a variable) runs only programs known to run nothing of it (git, gh, grep, echo...): with
-  any other, `python` or `bash` say, it is refused, and the way out is two calls. GitHub is asked once,
+  any other, `python` or `bash` say, it is refused, and the way out is two calls; a write into git's own files (a hook,
+  its config, a `.gitconfig`, a `.gitattributes`, a hooks folder), which name what git runs, counts as such a program.
+  GitHub is asked once,
   twice for the last PR of a set, 10 s at most each, within the guard's deadline. While no repo asks, a gh call costs the
   reading of config.json. Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 

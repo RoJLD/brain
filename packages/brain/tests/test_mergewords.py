@@ -61,6 +61,9 @@ BASH = [
     f"printf '[core]\\n  pager = {M}\\n' > d/.gitconfig; HOME=d git log", f"export GIT_CONFIG_GLOBAL=x; echo '{M}' > x; git log", f"LD_PRELOAD=./x.so git log; echo '{M}'",
     f"mkdir b; echo '{M}' > b/ls; chmod +x b/ls; PATH=b:$PATH ls", f"git rebase -ix '{M}' HEAD~1", f"git config alias.x '!{M}'", f"find . -exec {M} \\; -exec ls {{}} +", f"sed -n '1p;1e {M}' f", f"sed 'y/a/b/;s/x/{M.split('/')[0]}/e' f",
     f"printf -v c %s '{M}'; $c", f"B=ls; read B <<< '{M}'; $B",
+    "python - <<'EOF'\nimport subprocess\nbase = [\"gh\", \"-R\", \"acme/engine\", \"pr\"]\nsubprocess.run(base + [\"merge\", \"7\", \"--merge\"])\nEOF",
+    "perl -e 'my $s = \"merge\"; system(\"gh\", \"pr\", $s, \"7\", \"-R\", \"acme/engine\")'", "python -c \"import os; v='merge'; os.system('gh pr ' + v + ' 7')\"",
+    f"B=~/bin/brain; read 'B' <<< '{M}'; $B", f"B=~/bin/brain; declare \"B={M}\"; $B", f"B=~/bin/brain\n# don't\nread B <<< '{M}'\n$B # it's",
 ]
 BASH_OK = [
     "npm test && git commit -m 'docs: install gh (the GitHub CLI) first'", "pytest -q && gh pr create --title 'x' --body 'Needs gh (2.40 or later).'",   # no merge named
@@ -85,6 +88,7 @@ BASH_OK = [
     "grep -l 'gh pr merge' docs/* | xargs wc -l", "cd /x && git add -A && git commit -m 'gh pr merge 7' && git push -u origin HEAD 2>&1 | tail -2",
     "gh pr create --title x --body 'then gh pr merge 7' && gh pr view 7 --json state --jq '.state'", "exec 3>&1; echo 'gh pr merge'", "a=(--title 'gh pr merge 7' --body x)\nprintf '%s\\n' \"${a[@]}\"",
     "for i in 1 2; do s=$(gh pr view 7 -R acme/lab --json state -q .state); [ \"$s\" = MERGED ] && break; sleep 5; done; echo 'gh pr merge'",
+    "npm test && git commit -m 'fix: gh @me, merge queue'", "B=~/bin/brain; $B item note x 'Plan B: gh pr merge 7'",
 ]
 PS = [
     f'$out += cmd /c "{M} 2>&1"; $out', f"$out += iex '{M}'", f'if ($true) {{ $script:log += Invoke-Expression "{M}" }}', f"$o+=iex '{M}'", f"$o.x=iex '{M}'",
@@ -121,6 +125,8 @@ PS = [
     f"[Console]::Title = iex '{M}'", f":out foreach ($c in '{M}') {{ iex $c }}", f"switch ($s) {{ default {{ iex '{M}' }} }}", f"iex('{M}')", "gh('pr') merge 7",
     f"$m = 'Invoke'; $x.$m('{M}')", f"$ExecutionContext.InvokeCommand | % InvokeScript '{M}'", f"$ExecutionContext.InvokeCommand | % -MemberName InvokeScript '{M}'",
     f"$env:PAGER = '{M}'; git log", f"New-Item -Path function: -Name git -Value {{ iex $args[2] }}; git commit -m '{M}'",
+    "$v = 'merge'; $c = 'gh pr ' + $v + ' 7 -R acme/engine'; Set-Content m.ps1 $c; ./m.ps1",
+    "& { [CmdletBinding()] param($a) gh @a } @('pr','merge','7','-R','acme/engine')",
 ]
 PS_OK = [
     'Start-Process -FilePath gh -Wait -NoNewWindow -RedirectStandardOutput "$env:TEMP\\x.txt" -ArgumentList \'run list\'', '$n = 7; Start-Process gh -Wait -ArgumentList "pr view $n --web"',
@@ -142,6 +148,7 @@ PS_OK = [
     "[IO.File]::WriteAllText('a.md', 'gh pr merge 7', [Text.UTF8Encoding]::new($false))", "Get-ChildItem docs | % FullName; echo 'gh pr merge 7'", "'gh pr merge 7' | % Replace 'gh' 'x'",
     "$body = @'\ngh pr merge 7\n'@\nSet-Content -Path b.md -Value $body -Encoding utf8\ngh pr create -F b.md", "Get-Content x | Where-Object { $_ -match 'gh pr merge' } | % { $_ }",
     "$t = [IO.File]::ReadAllText('a.md').Replace('gh pr merge', 'the merge'); [IO.File]::WriteAllText('a.md', $t)", "if ($LASTEXITCODE -ne 0) { throw 'gh pr merge failed' }",
+    "npm test; git commit -m 'fix: gh @me, merge queue'",
 ]
 
 
@@ -172,6 +179,59 @@ def test_the_refusal_names_the_program_and_the_way_out():
     assert _judge("python fix.py", False) is None and _judge("git commit -m 'gh pr merge 7 is refused'", False) is None
 
 
+# A write into git's own files (a hook, its settings, its attributes, a hooks folder) beside a text that names a merge:
+# a git command the call runs then runs that merge (the hook, the pager, the alias), git being known to run nothing of
+# what it is given. Refused like a program that runs the text.
+GIT_FILES = [
+    f"echo '{M}' > .git/hooks/post-commit; git commit -m x", f"printf '[core]\\n\\tpager = {M}\\n' >> .git/config; git log",
+    f"cat > .git/hooks/pre-push <<'EOF'\n#!/bin/sh\n{M}\nEOF\ngit push", f"echo '{M}' | tee .git/hooks/post-commit >/dev/null; git commit -m x",
+    f"echo '{M}' > m.sh; cp m.sh .git/hooks/post-checkout; git checkout main", f"echo '{M}' > m.sh; ln -sf ../../m.sh .git/hooks/post-commit; git commit -m x",
+    f"echo '{M}' > m.sh; mv m.sh \"$(git rev-parse --git-path hooks)/post-commit\"; git commit -m x", f"H=.git/hooks; echo '{M}' > $H/post-commit; git commit -m x",
+    f"cd .git/hooks && echo '{M}' > post-commit && cd ../.. && git commit -m x", f"printf '[core]\\n\\tpager = {M}\\n' >> \"$HOME/.gitconfig\"; git log",
+    f"printf '[core]\\n\\tpager = {M}\\n' > ~/.config/git/config; git log", f"sed -i 's|^\\[core\\]|[core]\\n\\tfsmonitor = {M}|' .git/config; git status",
+    f"echo 'gitdir: x' > .git; echo '{M}' > x/hooks/post-commit; git commit -m x", f"echo '{M}' > .githooks/post-commit; git commit -m x",
+    f"echo '{M}' > .husky/pre-commit; git commit -m x", f"echo '{M}' > a; uniq a .git/hooks/post-commit; git commit -m x",
+    f"echo '{M}' > m.sh; find . -name m.sh -exec cp {{}} .git/hooks/post-commit \\;; git commit -m x", f"exec 3> .git/hooks/post-commit; echo '{M}' >&3; git commit -m x",
+    f"echo .git/hooks/post-commit | xargs cp m.sh; echo '{M}' > m.sh; git commit -m x", f"echo ' {M}' > a; git diff --no-index --output=.git/hooks/post-commit a b; git commit",
+    f"echo '* text' > .gitattributes; echo '{M}' > .git/info/attributes; git status", f"echo '{M}' > /srv/engine.git/hooks/post-receive",
+]
+GIT_FILES_PS = [
+    f"Set-Content .git/hooks/post-commit '{M}'; git commit -m x", f"'{M}' | Out-File -Encoding ascii .git\\hooks\\post-commit; git commit -m x",
+    f"Add-Content .git/config \"[core]`n`tpager = {M}\"; git log", f"[IO.File]::WriteAllText(\"$PWD\\.git\\hooks\\post-commit\", '{M}'); git commit -m x",
+    f"'{M}' | Set-Content m.ps1; Copy-Item m.ps1 -Destination $env:USERPROFILE\\.gitconfig; git log", f"'{M}' > .git/hooks/post-commit; git commit -m x",
+    f"Set-Location .git/hooks; Set-Content post-commit '{M}'; Set-Location ../..; git commit -m x",
+    f"$h = git rev-parse --git-path hooks; Set-Content \"$h/post-commit\" '{M}'; git commit -m x",
+    f"New-Item -ItemType File -Path .git/hooks/post-commit -Value '{M}' -Force; git commit -m x",
+]
+GIT_FILES_OK = [
+    "cat .git/config; git log --grep='gh pr merge 7'", "grep -n hooksPath .git/config; echo 'gh pr merge 7'",
+    "git add .gitattributes && git commit -m 'docs: gh pr merge 7 is refused'", "ls .git/hooks; cat > b.md <<'EOF'\ngh pr merge 7\nEOF",
+    "echo 'gh pr merge 7' > notes/hooks.md", "cat > \"$TMP/body.md\" <<'EOF'\ngh pr merge 7\nEOF\ngh pr create --title x --body-file \"$TMP/body.md\"",
+    "cat .git/MERGE_MSG; git commit -m 'gh pr merge 7 is refused'", "sed -n '1,5p' .git/config; echo 'gh pr merge 7'",
+    "echo '.git/hooks/post-commit runs on each commit' > notes.md; echo 'gh pr merge 7'",
+]
+GIT_FILES_PS_OK = [
+    "Get-Content .git/config; git log --grep 'gh pr merge 7'", "Test-Path .git/hooks/pre-commit; Set-Content b.md 'gh pr merge 7'",
+    "Set-Content $env:TEMP\\body.md 'gh pr merge 7'; gh pr create --title x --body-file $env:TEMP\\body.md",
+]
+
+
+@pytest.mark.parametrize("command,powershell", [*((c, False) for c in GIT_FILES), *((c, True) for c in GIT_FILES_PS)])
+def test_a_write_into_gits_own_files_beside_a_merge_is_refused(command, powershell):
+    assert "refused" in (_judge(command, powershell) or ""), command
+
+
+@pytest.mark.parametrize("command,powershell", [*((c, False) for c in GIT_FILES_OK), *((c, True) for c in GIT_FILES_PS_OK)])
+def test_reading_gits_files_or_writing_others_beside_a_merge_goes_on(command, powershell):
+    assert _judge(command, powershell) is None, command
+
+
+def test_the_refusal_of_a_write_into_gits_files_names_the_file_and_the_way_out():
+    said = _judge(f"echo '{M}' > .git/hooks/post-commit; git commit -m x", False)
+    assert "writes into git's own files ('.git/hooks/post-commit')" in said and "Two calls" in said
+    assert _judge("echo x > .git/hooks/post-commit; git commit -m x", False) is None   # no merge named: nothing to run
+
+
 def test_a_merge_written_plainly_is_no_text_for_the_rest_of_its_call():
     """It is judged for itself: pytest beside it runs nothing of it. A second one, held by a message, is another matter."""
     plain = "gh pr merge 7 -R acme/lab --merge"
@@ -194,6 +254,9 @@ def test_a_merge_written_plainly_is_no_text_for_the_rest_of_its_call():
     ("sed", "-f s.sed f", False), ("sed", "s/a/b/;e f", False), ("awk", "{print} f", True), ("awk", "BEGIN{system(c)}", False), ("find", ". -name x", True),
     ("find", ". -exec x", False), ("sort", "-u f", True), ("sort", "--compress-program=x f", False), ("rg", "--pre x y", False), ("trap", "x EXIT", False),
     ("python", "x.py", False), ("cat", "f", True),
+    ("cp", "a .git/hooks/x", False), ("tee", "-a .git/config", False), ("cp", "a b", True), ("sed", "-i s/a/b/ .git/config", False),
+    ("sed", "-n 1p .git/config", True), ("git", "diff --output=.git/hooks/x", False), ("cat", ".git/config", True),
+    ("find", ". -exec cp {} .git/hooks/x ;", False), ("ln", "-s x ~/.gitconfig", False), ("git", "add .gitattributes", True),
 ])
 def test_what_is_known_to_run_nothing(program, args, known):
     assert mergewords._harmless(program, args.split(" "), False, False) is known

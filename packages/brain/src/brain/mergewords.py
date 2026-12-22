@@ -20,6 +20,7 @@ token: nothing is run.
 
 from __future__ import annotations
 
+import bisect
 import re
 from functools import lru_cache
 from typing import NamedTuple
@@ -42,8 +43,11 @@ GH_WORD = re.compile(r"(?i)(?<![a-z0-9])gh(?![a-z0-9])")
 # gh's own subcommand computed (gh $x, gh @a, gh -R a/b pr "$1", f"gh pr {action} 7") in a call that says merge; or put
 # together (gh pr ('mer'+'ge')); or gh's name (${G}h pr merge, ('g'+'h') pr merge)
 GH_COMPUTED = re.compile(r"(?i)(?<!\w)gh(?:\.exe)?(?:\s+-{1,2}[\w-]+[= ]\S+){0,3}(?:\s+pr(?:\s+-{1,2}[\w-]+[= ]\S+){0,3})?\s+[\w-]*[${%@]")
-# gh's verb by a name in a list of words: ["gh", "pr", sub, ...], ['gh', 'pr', *args]
-LISTED = re.compile(r"""(?<!\w)gh['"]\s*,\s*(?:['"][^'"\n]*['"]\s*,\s*)*?['"]pr['"]\s*,\s*\*?[A-Za-z_]""")
+# gh's verb by a name in a list of words: ["gh", "pr", sub, ...], ['gh', 'pr', *args], Perl's ("gh", "pr", $s); or after
+# it: base = ["gh", "-R", r, "pr"], then base + ["merge", ...]
+LISTED = re.compile(r"""(?<!\w)gh['"]\s*,\s*(?:['"][^'"\n]*['"]\s*,\s*)*?['"]pr['"]\s*(?:,\s*[*@$]?[A-Za-z_]|[\])])""")
+# gh's verb joined to its text: 'gh pr ' + $v (PowerShell, Python), "gh pr " . $s (Perl)
+JOINED = re.compile(r"""(?i)(?<!\w)gh(?:\.exe)?(?:\s+-{1,2}[\w-]+[= ]\S+){0,3}\s+pr[ \t]*['"][ \t]*(?:\+|\.(?![\w.]))""")
 COMPUTED_GH = re.compile(r"(?i)[$)}]\w*[ \t]+pr[ \t]+merge\b|(?<!\w)gh(?:\.exe)?[ \t]+(?:pr[ \t]+(?:\([^()\s]*\+|\$\()|\$\()")
 GH_HELD = re.compile(r"(?i)(?<!\w)gh(?:\.exe)?[ \t][^;|&\n]*[$@]")
 MERGE_WORD = re.compile(r"(?<!\w)(?<!--)merge(?![\w-])")   # ${2:-merge} and auto-merge, not --merge
@@ -114,10 +118,27 @@ getvalue sort select where""".split())
 METHOD = re.compile(r"(?:(?<!\.)\.(?!\.)|::)[ \t]*(\$?\w*|\x01+)(?=\x01)")
 SUBSCRIPT = re.compile(r"\w\[[^\]\n]*(?:\$\(|`)")   # a[$(...)]: bash runs it in a quoted name too (test -v, unset, declare)
 
+# Git's own files, which name what a git command runs (a hook, a pager, an alias, a filter): its folder (a worktree's
+# .git file, a bare repo's folder), its settings (~/.gitconfig, /etc/gitconfig, $XDG_CONFIG_HOME/git/config), its
+# attributes, a folder of hooks (core.hooksPath's .githooks, husky's)
+GIT_FILE = re.compile(r"""(?ix) (?:^|[/\\]) (?: [\w.-]*\.git(?:[/\\]|$) | \.?gitconfig[^/\\]*$ | \.gitattributes$
+    | git[/\\](?:config|attributes)$ | (?:\.?git[-_]?|\.)?hooks(?:[/\\]|$) | \.husky(?:[/\\]|$) )""")
+# A call that names one of them, or asks git where they are: a path it computes may then be one
+GIT_NAMED = re.compile(r"""(?ix) (?:^|[\s'"=:(/\\]) (?: \.git(?:[/\\]|(?=[\s'";|&)]|$)) | [\w.-]+\.git[/\\] | \.?gitconfig
+    | \.gitattributes | (?:\.?git[-_]?|\.)?hooks[/\\] | \.husky\b ) | --(?:absolute-)?git-(?:dir|path|common-dir)\b
+    | \bGIT_(?:COMMON_)?DIR\b""")
+# The known programs that write the files their arguments name, and those after which a relative path is in a folder
+WRITES = {False: frozenset("cp mv ln install tee uniq sort xxd iconv curl".split()),
+          True: frozenset("""cp mv tee set-content sc add-content ac out-file copy-item cpi copy move-item mi move new-item ni
+              tee-object rename-item rni ren export-csv""".split())}
+GOES = frozenset("cd pushd chdir sl set-location push-location".split())
+WRITE_METHOD = re.compile(r"(?i)(?:\.|::)\s*(?:WriteAll\w*|AppendAll\w*|Copy|Move|Create\w*|Open\w*|Replace)\s*\Z")   # .NET's
+
 LEADS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}   # before a command, in bash
 # PowerShell: what stands before a command or an expression: a keyword, an assignment's left side, a foreach's « $x in »
 PS_LEFT = re.compile(r"""(?ix) \s* (?: (?:return|throw|exit|else|do|try|finally|begin|process|end|default|:\w+)(?![\w-]) (?=[\s\x01]|\Z)
     | (?:if|elseif|while|until|switch|foreach|for|catch|param)(?![\w-]) (?:\s*\x01+|(?=\s|\Z)) | \$[\w:]+\s+in(?=[\s\x01])
+    | (?:\[[\w.\x01]+\]\s*)+ (?=param(?![\w-]))   # [CmdletBinding()] param($a) ...: the attributes of a script block
     | (?:\[[\w.,\x01]*(?:\[[\w.,\[\]]*\])?\]\s*){0,4} (?:[$\x01]|(?<=\])::)[^=\s;|&,]* (?:\s*,\s*[$\x01][^=\s;|&,]*)* \s*[-+*/%]?= )""")
 PS_KEY = re.compile(r"\s*[\w-]+\s*=")   # in @{ }: Name = value
 PS_VALUE = re.compile(rf"[$(\[@,!+{SINGLE}{DOUBLE}]|(?:0x[\da-f]+|\d+(?:\.\d+)?(?:[kmgtp]b)?)(?=\s*(?:[-,.+*/%|;)#]|\Z))|-\w*\s*[$(\[\d]", re.I)   # no command's name
@@ -259,7 +280,15 @@ def names(call: str) -> bool:
     says merge."""
     return bool(COMPUTED_GH.search(call) or GH_WORD.search(call) and (
         _pr_merge(call) or MUTATION.search(call) or PULLS_MERGE.search(call) or all(p.search(call) for p in PUT_MERGE)
-        or (GH_COMPUTED.search(call) or LISTED.search(call)) and MERGE_WORD.search(GIT.sub("", call))))
+        or (_gh_computed(call) or LISTED.search(call) or JOINED.search(call)) and MERGE_WORD.search(GIT.sub("", call))))
+
+
+def _gh_computed(call: str) -> bool:
+    """Whether gh's own subcommand is computed in a text (:data:`GH_COMPUTED`). GitHub's ``@me`` (gh @me, in prose) is
+    no splat while nothing else in the text says me: no $me, no me = ..., no Set-Variable me."""
+    alone = not re.search(r"(?i)(?<!@)\bme\b", call)
+    return any(not (alone and m[0].endswith("@") and re.match(r"(?i)me\b", call[m.end():]))
+               for m in GH_COMPUTED.finditer(call))
 
 
 def _says(call: str) -> bool:
@@ -317,10 +346,12 @@ def value(raw: str, powershell: bool) -> str:
 
 class Found(NamedTuple):
     """A statement that merges a pull request, or may. ``words``: those after ``gh`` when it is written plainly, else
-    None; ``program``: the one that may run the merge the call names, '' when the statement itself is gh's."""
+    None; ``program``: the one that may run the merge the call names, '' when the statement itself is gh's; ``wrote``:
+    the file of git's own the statement writes, or may (a git command then runs what it names)."""
     text: str
     words: tuple[str, ...] | None
     program: str = ""
+    wrote: str = ""
 
 
 class _Call(NamedTuple):
@@ -447,12 +478,57 @@ def _own_file(word: str, call: str) -> bool:
         re.search(r">\s*[\"']?" + re.escape(word), call)))
 
 
+@lru_cache(maxsize=64)
+def _git_named(call: str) -> bool:
+    return bool(GIT_NAMED.search(call))
+
+
+def _computes(raw: str) -> bool:
+    """Whether the shell may make of the word ``raw`` another path than the one written: what it expands outside
+    single quotes."""
+    return bool(EXPANDS.search(re.sub(r"'[^']*'", "", raw)))
+
+
+def _git_files(program: str, args: list[str], raw: list[str], powershell: bool, added: bool, named: bool) -> str:
+    """The file of git's own (:data:`GIT_FILE`) a known program writes or goes into, '' when none: the files cp, tee or
+    Set-Content are given, sed -i's, git's --output, the folder of cd. ``named``: the call names one of git's files
+    (:data:`GIT_NAMED`), so a path the shell computes, or that xargs gives, may be it."""
+    if program == "git":   # git writes where -o or --output say (diff, format-patch, archive)
+        given = [a.partition("=")[2] for a in args if re.match(r"--output(?:-directory)?=", a)]
+        at = [i + 1 for i, a in enumerate(args) if a in ("-o", "--output", "--output-directory") and i + 1 < len(args)]
+        args, raw = [*given, *(args[i] for i in at)], [*given, *(raw[i] for i in at)]
+    elif program == "sed" and not any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args):
+        return ""
+    elif program not in WRITES[powershell] and program not in GOES and program != "sed":
+        return ""
+    for a, r in zip(args, raw, strict=False):
+        if GIT_FILE.search(a.rstrip(",")):
+            return a.rstrip(",")
+        if named and _computes(r) and not re.fullmatch(r"(?i)\$null", a):
+            return a
+    return "the files xargs gives it" if added and named and program not in GOES else ""
+
+
+def _redirected(command: str, mask: str, a: int, b: int, powershell: bool, named: bool) -> str:
+    """The file of git's own a redirection of the statement at ``a``-``b`` writes (> f, >> f, 3> f), or may: one the
+    shell computes in a call that names one of git's files. '' when none."""
+    for m in TOKEN.finditer(mask, a, b):
+        if m["to"] and ">" in m["to"]:
+            s, e = m.span("word")
+            raw = command[s:e]
+            path = value(raw, powershell) if "\x01" in mask[s:e] else raw
+            if GIT_FILE.search(path) or named and _computes(raw) and not re.fullmatch(r"(?i)\$null", path):
+                return path
+    return ""
+
+
 def _harmless(program: str, args: list[str], powershell: bool, added: bool) -> bool:
     """Whether ``program`` is known to run nothing of what it is given: its arguments, its input, a variable.
-    ``added``: other arguments come from its input (xargs)."""
+    ``added``: other arguments come from its input (xargs). A write into git's own files is not: a git command runs
+    what they name."""
     if program in THROUGH and not added and (not args or program == "command" and args[0] in ("-v", "-V")):
         return True   # nothing after it: exec 3>&1
-    if program not in KNOWN[powershell]:
+    if program not in KNOWN[powershell] or _git_files(program, args, args, powershell, added, False):
         return False
     if program in ("git", "sed", "awk", "gawk"):   # xargs adds the files a sed or awk reads
         return _git(args, added) if program == "git" else (_sed if program == "sed" else _awk)(args)
@@ -498,16 +574,32 @@ PS_NAMED = re.compile(rf"""(?i)\$(?:(?:script|global|local):)?(\w+)(?:\s*=\s*([{
 HELD = frozenset("git gh brain grep rg jq curl find sed awk python python3 py node npm uv uvx cargo go make kubectl".split())
 
 
+def _prose(call: str) -> list[tuple[int, int]]:
+    """Where bash's quoted texts hold words and nothing it expands ('Plan B: x', a message): a name there is no variable
+    the shell is given. None of it when the text cannot be followed."""
+    reading = shelltext.read(call, False)
+    if not reading.sure:
+        return []
+    return [m.span() for m in re.finditer("\x01+", reading.mask)
+            for t in [call[m.start():m.end()]]
+            if len(t) > 1 and t[0] in "'\"" and t[-1] == t[0] and re.search(r"\s", t) and not re.search(r"[$`\\]", t)]
+
+
 @lru_cache(maxsize=4)
 def _assigned(call: str, powershell: bool) -> dict[str, str]:
     """What each variable holds, where the call gives it one text written in clear and nothing else in it may give
-    another: in bash, its name stands nowhere else without its $ (read B, for B in, printf -v B). Only where that text
-    begins by a program of HELD: were the variable empty after all (RUN=echo under a condition), what follows it would be
-    the command."""
+    another: in bash, its name stands nowhere else without its $ (read B, for B in, printf -v B), prose in quotes left
+    out. Only where that text begins by a program of HELD: were the variable empty after all (RUN=echo under a
+    condition), what follows it would be the command."""
     said: dict[str, set[str | None]] = {}
+    prose = [] if powershell else _prose(call)
+    starts = [s for s, _ in prose]
     for m in (PS_NAMED if powershell else NAMED).finditer(call):
         if powershell and not (m[2] or m[3]):
             continue   # read, not given
+        k = bisect.bisect_right(starts, m.start()) - 1
+        if m[2] is None and k >= 0 and m.start() < prose[k][1]:
+            continue   # Plan B, in a message
         said.setdefault(m[1].lower() if powershell else m[1], set()).add(m[2])
     texts = {name: word[1:-1] if word[:1] in (*SINGLE, *DOUBLE) else word
              for name, held in said.items() if len(held) == 1 for word in held if word}
@@ -535,11 +627,19 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
     raw = [command[s:e] for s, e in spots]
     words = [value(r, powershell) if "\x01" in mask[s:e] else r for r, (s, e) in zip(raw, spots, strict=True)]
     text = command[span.a:b]
+    named = call.names and _git_named(call.raw)
+    if call.names and (wrote := _redirected(command, mask, span.a, b, powershell, named)):
+        return Found(text, None, (words or ["a redirection"])[0][:40], wrote)
     if not words:
         return None
     if gives and call.names:
         return Found(text, None, text.strip()[:40])
     if value_only:   # PowerShell's: a value, unless it calls a method that is not known, or = hides a command
+        wrote = next((w.rstrip(",") for w in words if GIT_FILE.search(w.rstrip(","))), "") if call.names else ""
+        if not wrote and named and span.before == "(" and WRITE_METHOD.search(mask[max(0, span.a - 81):span.a - 1]):   # File.Copy($a, $b)
+            wrote = next((w for w, r in zip(words, raw, strict=True) if _computes(r)), "")
+        if wrote:
+            return Found(text, None, words[0][:40], wrote)
         known = "=" not in mask[a:b] and all(m[1].lower() in METHODS for m in METHOD.finditer(mask, a, b))
         return None if known or not call.names else Found(text, None, words[0][:40])
     j, added = 0, False
@@ -575,6 +675,8 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
         word, *more = [said] if powershell or raw[j][:1] == '"' else said.split() or [said]
         args, args_raw = [*more, *args], [*more, *args_raw]
     program = _program(word)
+    if call.names and (wrote := _git_files(program, args, args_raw, powershell, added, named)):
+        return Found(text, None, program[:40], wrote)
     if program == "gh":
         computed = _computed(args, added)
         if computed or merges(args, call.text, args_raw):
@@ -587,7 +689,7 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
     if span.defines:
         return Found(text, None, word[:40]) if call.names else None
     if call.names and (_own_file(word, call.raw) or not _harmless(program, args, powershell, added)) or (
-            call.says and program in RUNS_TEXT and any(GH_WORD.search(a) or re.match(r'"?\$(?!\()', r) for a, r in zip(args, args_raw))):
+            call.says and program in RUNS_TEXT and any(GH_WORD.search(a) or re.match(r'"?\$(?!\()', r) for a, r in zip(args, args_raw, strict=False))):
         return Found(text, None, program[:40])
     if program not in KNOWN[powershell]:   # env gh $sub, ssh box gh $sub
         seen = 0

@@ -327,6 +327,12 @@ def call_refusal(command: str, powershell: bool, runs: list[list[str]], now: Cal
              "substitution, bracket, loop value or nested shell, nor gh's own subcommand in one")
     found = mergewords.statements(command, powershell)
     runs_it = next((f.program for f in found if f.program), "")
+    wrote = next((f.wrote for f in found if f.wrote), "")
+    if wrote and all(f.words is not None or f.program for f in found):
+        return (f"refused: this call names a merge by gh, or may, and writes into git's own files ({wrote!r}): a git "
+                "command runs what they name (a hook, a pager, an alias), though git is known to run nothing of what it "
+                "is given. Two calls: the text that names the merge in one, the write into git's files in the other "
+                f"(a long text is written to a file by the Write tool). {plain}")
     if runs_it and all(f.words is not None or f.program for f in found):
         return (f"refused: this call names a merge by gh, or may, and {runs_it!r} is not one of the programs known to run nothing of "
                 "what a call holds, so it may run that merge. Two calls: the text that names the merge in one, "

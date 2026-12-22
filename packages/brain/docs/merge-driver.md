@@ -311,7 +311,19 @@ python fix.py && git commit -m 'docs: gh pr merge 7 is refused'     # refused: p
 ```
 
 The way out is two calls, or the long text written to a file by the Write tool first. An option that runs
-one (`git rebase -x`, `sed`'s `e`, `find -exec python`) counts as another program. A merge written plainly is judged
+one (`git rebase -x`, `sed`'s `e`, `find -exec python`) counts as another program. So does a write into **git's own
+files**, which name what git runs (a hook, a pager, an alias, a filter): `.git/` (its hooks, its config, its attributes;
+a worktree's `.git` file, a bare repo's folder), a `.gitconfig`, `git/config` under `XDG_CONFIG_HOME`, a
+`.gitattributes`, a hooks folder (`hooks/`, `.githooks/`, `.husky/`), by a redirection, `cp`, `mv`, `ln`, `tee`, `sed
+-i`, git's `--output`, `Set-Content` and their kin, or into a folder `cd` went to. Where the call names one of them, or
+asks git where they are (`git rev-parse --git-path hooks`), a path it computes counts too:
+
+```bash
+echo 'gh pr merge 7 -R acme/engine' > .git/hooks/post-commit; git commit -m x   # refused: the hook would merge
+cat .git/config; echo 'gh pr merge 7 is refused' > notes.md                      # goes on: it reads them, writes another
+```
+
+A merge written plainly is judged
 for itself and is no such text: `pytest -q && gh pr merge 31 -R acme/notes --merge` goes on. On 287,163 shell calls of past
 sessions, this rule refused 51 more than the reading before it, nearly all of them Python or a script written in the call.
 
@@ -322,7 +334,9 @@ refusals surprise:
   tag is not quoted, PowerShell the `$( )` of `"..."` and of `@"..."@`. A Markdown code span in `--body "..."` or `-m
   "..."` is such a merge: write the text in single quotes, or after `<<'EOF'`.
 - **gh's own subcommand is written in clear**: `gh $sub`, `gh pr "$what"` and `gh @args` are refused, whatever they
-  hold.
+  hold. So are a text that puts gh's verb in a list after `"gh", "pr"` (Python's `["gh", "pr", sub]` or `base + [...]`,
+  Perl's `("gh", "pr", $s)`) or joins it to `'gh pr ' +`, beside the word merge. GitHub's own `@me` (`gh @me` in a
+  message) is no such splat while nothing else in the call says me.
 - **A call whose quotes cannot be followed** is refused when its text names gh and a merge, or may: a quote or a heredoc
   never closed, a heredoc closed by `EOF)` inside `$( )`, a `case` there, bash's `${ cmd; }`, PowerShell's `--%`, a `#`
   glued to a bracket or, before a quote, to a word (a comment or not, by what is before it).
@@ -356,11 +370,13 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
   `requirements.txt` or data), or the head holds main and its own CI skipped every job on that tree. In a set, the last PR's own change needs a test of its own: another PR's prove nothing of
   it. The way out is to merge the base into the PR: its CI then runs on the merged tree.
 - Every test the last PR's own change chooses runs in a set too, beside the set's. A set run again and now red, in whatever order,
-  takes the proof of its earlier green run away. A last PR that gets no proof is told why: one stacked on another that
+  takes the proof of its earlier green run away; so does a run that fails with no test seen red (a Python without
+  pytest), which errs on the safe side at the cost of one more run. A last PR that gets no proof is told why: one stacked on another that
   also merged main in leaves the others at more than one commit, one whose file the merge driver joins merges on GitHub
   into another tree. The way out is the same: once the others merged, merge main into it.
 - A step of `brain ship` that fails on the merge (its targeted tests red above all), alone or in a train, takes the earlier
-  stamp of that head away. Its targeted tests seen green prove a head whose own checks were all skipped or neutral, on the
+  stamp of that head away, a step that saw no test red (a timeout, a missing tool) too: one more run, on the safe side.
+  Its targeted tests seen green prove a head whose own checks were all skipped or neutral, on the
   base they ran on: main moved during its CI wait, the door refuses, and it is queued again.
 - One merge per call: the guard judges a whole call before it runs, and a first merge moves the base under the second.
 - `--match-head-commit` with the full sha is asked (`-f sha=` with `gh api`); `--auto` is refused (it merges later, on a
@@ -369,7 +385,10 @@ gh pr merge 152 -R acme/engine --merge --match-head-commit <head sha>    # in th
   PRs of generated views (`brain views --pr`) and of recorded answers (`brain decision answer`) do not ask either:
   they hold no code.
 - Not covered: GitHub's own button; a program that is not `gh` (`curl`, another app's tool); a script, or a file, that
-  an earlier call wrote and that runs gh itself; a `gh` alias made before the call; a graphql query in a file, or in a
+  an earlier call wrote and that runs gh itself, a hook or a git setting among them; a write into git's files by a
+  path the call does not show (a variable it does not set while it names none of them, a hooks folder that
+  `core.hooksPath` names without saying hooks); a file of Claude Code or of a shell that a later start runs
+  (`.claude/settings.json`'s hooks, `.bashrc`); a `gh` alias made before the call; a graphql query in a file, or in a
   variable the call does not set; a program the call does not name (`$TOOL` from the environment) in a call that says no
   merge; gh's or the merge's letters put together by the call (`'me'+'rge'`, a decoded text); a repo named by its former
   name; a base that left the set's tree and came back to it with a commit the PR holds; a branch merged with no pull
