@@ -2461,7 +2461,7 @@ older engine checking config.json strictly (CI) refuses the key.
 
 **The claim taken by the work's start** (`brain.claimstart`, wi-brain-no-double-work). A claim a session must
 remember to take is a claim a lot started from a hand-written brief never takes (two machines built one item on
-2026-12-19). So, with claims on, a lot's first prompt takes it: the UserPromptSubmit hook (`midsession.sh`) reads the
+2026-12-19). So, with claims on, a lot's first prompt starts it: the UserPromptSubmit hook (`midsession.sh`) reads the
 item of a lot's task, and only a lot's: a session another session started (the app's « Background (from the session
 that started this one) » and « Task: », or its `CLAUDE_CODE_CHILD_SESSION`), or a prompt that is a brief `brain
 brief` wrote (« # Brief — wi-x »). The item is the first `wi-` id of the task's first paragraph that names an id (a
@@ -2470,14 +2470,17 @@ coordinator's role (« you are the coordinator ») or asks for a review (it star
 « verify »). When the item is open in the graph of the project of the session's folder (the registered project at
 its root or the one that lists the repo, else the folder's own) and the transcript holds no turn yet, it is claimed as
 `brain claim` claims: this seat, this session, its branch, the note « taken at the session's first prompt ». The
-claim is taken detached (wi-brain-claimstart-detached), as the Stop hook's renewal is: the prompt waits on no git
-call, it starts the job and is told the claim is being taken in the background, and that `brain claims --fresh`
-shows it; the job's network calls are bounded by 120 s in all (a renew's four, 30 s each as `brain claim` gives
-one). A claim the prompt waited on (6.5 s, under the hook's 10 s) fitted an idle machine and failed every time on a
-loaded one, a push alone taking 5 to 7 s. The job leaves its line in `<BRAIN_HOME>/announce/<session>.claim-outcome`,
-which the session's next prompt says once: claimed (renewed by the Stop hook, released by `brain claim --release` or
-the merge that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder named: do not
-build it, tell whoever started the session), or not taken (why, and the `brain claim` line to run). A session the
+claim is taken detached (wi-brain-claimstart-detached), as the Stop hook's renewal is: the prompt waits on none of
+the claim's git calls (no push nor fetch), it starts the job, and the session is told the claim is being taken in the
+background and how `brain claims --fresh` reads meanwhile (this session listed: its own; another holder: do not build
+it; none yet: the job has not landed). The job's network calls are bounded by 120 s in all, sized as four of `brain
+claim`'s 30 s calls; a job that cannot start is said at once, as not taken. A claim the prompt waited on (6.5 s,
+under the hook's 10 s) fitted an idle machine and failed on all 7 loaded runs measured, a push alone taking 5 to 7 s.
+The job leaves its line in `<BRAIN_HOME>/announce/<session>.claim-outcome`, a file of the hook's own (no contract,
+no other reader), which the first prompt after it says once, then removes (one older than the session's
+`<session>.claim` is ignored): claimed (renewed by the Stop hook, released by `brain claim --release` or the merge
+that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder named: do not build it,
+tell whoever started the session), or not taken (why, and the `brain claim` line to run). A session the
 owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed over from
 another claims nothing (a turn is in its transcript), and one cleared (`/clear`: a new session id) is told its item
 is held by its former self: `brain claim ITEM --release` (a session of the seat releases its claims by name), then

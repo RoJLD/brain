@@ -48,14 +48,20 @@ def _run(jobs: list) -> None:
 
 def _claim(payload: dict, jobs: list, cfg_data=ON) -> str:
     """The first prompt's claim, its job run once the prompt returned: what the next prompt says ('' when nothing was
-    started, and then the prompt said nothing either)."""
+    started, and then the prompt said nothing either). The session judged first, as the hook does (<session>.claim):
+    an outcome older than that judgement is no job's of this session."""
+    judged = midsession.state_dir() / f"{payload['session_id']}{midsession.CLAIM_CHECKED}"
+    judged.parent.mkdir(parents=True, exist_ok=True)
+    judged.write_text("judged\n", encoding="utf-8")
     line = claimstart.at_start(payload, cfg_data=cfg_data)
     if not jobs:
         assert line == ""
         return ""
     assert STARTED in line and "brain claims --fresh" in line, line
     _run(jobs)
-    return midsession.pop_claim_outcome(payload["session_id"])
+    said = midsession.claim_outcome(payload["session_id"])
+    midsession.drop_claim_outcome(payload["session_id"])
+    return said
 
 
 class _Clock:
@@ -177,10 +183,12 @@ def test_a_remote_down_or_no_seat_says_the_claim_was_not_taken(remote, seats, br
     assert _remote_refs(bare) == {}
 
 
-def test_the_prompt_waits_on_no_git_call_and_starts_the_claim_detached(remote, seats, tmp_path, monkeypatch, jobs):
-    """The first prompt reads the graph and the transcript, starts the claim's job and returns: no git call holds it
-    (the measured claim, 7 of 7 loaded runs past its 6.5 s, held the prompt until wi-brain-claimstart-detached). The
-    job is the Stop hook renewal's spawn (claims._spawn: detached, no console window), its spec the claim's target."""
+def test_the_prompt_waits_on_none_of_the_claims_git_calls_and_starts_it_detached(remote, seats, tmp_path,
+                                                                                    monkeypatch, jobs):
+    """The first prompt reads the graph and the transcript, starts the claim's job and returns: none of the claim's
+    git calls (claims.git: its pushes and fetches) holds it (the measured claim, past its 6.5 s on all 7 loaded runs,
+    held the prompt until wi-brain-claimstart-detached). The job is the Stop hook renewal's spawn (claims._spawn:
+    detached, no console window), its spec the claim's target."""
     a, _, bare = remote
     _transcript(tmp_path, SID_A)
 
@@ -189,7 +197,7 @@ def test_the_prompt_waits_on_no_git_call_and_starts_the_claim_detached(remote, s
     monkeypatch.setattr(claims, "git", no_git)
     line = claimstart.at_start(_payload(a.repo), cfg_data=ON)
     assert line.startswith("Brain: the claim of repo/wi-a, this session's task, " + STARTED), line
-    assert "`brain claims --fresh`" in line and "next prompt" in line
+    assert "`brain claims --fresh`" in line and "a later prompt" in line and "do not build it" in line
     (argv,) = jobs
     assert argv[0] == sys.executable and argv[1] == "-I"
     spec = json.loads(argv[-1])
@@ -206,7 +214,7 @@ def test_the_job_runs_as_a_process_of_its_own(remote, seats, brain_home, tmp_pat
     assert STARTED in claimstart.at_start(_payload(a.repo), cfg_data=ON)
     (argv,) = jobs
     r = subprocess.run(argv, capture_output=True, text=True, timeout=4 * claims.GIT_TIMEOUT)
-    assert r.returncode == 0 and r.stdout == "" and r.stderr == "", r
+    assert r.returncode == 0, r   # its output is not read (the detached job's goes nowhere): a coverage hook may speak
     assert list(_remote_refs(bare)) == ["refs/claims/repo/wi-a"]
     out = brain_home / "announce" / f"{SID_A}{midsession.CLAIM_OUTCOME}"
     assert out.read_text(encoding="utf-8").startswith("Brain: claimed repo/wi-a for this session")
@@ -228,19 +236,94 @@ def test_the_job_says_what_went_wrong_and_never_leaves_the_session_without_an_ou
     assert "RuntimeError: boom" in (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
 
 
-def test_the_outcome_is_said_once_and_pruned_with_the_marks(brain_home):
-    assert midsession.pop_claim_outcome(SID_A) == ""   # none waits
+def test_the_outcome_is_removed_once_said_a_stale_one_ignored_and_old_ones_pruned(brain_home):
+    """The hook's own file (no contract): written whole, read until the hook said it, then removed; one older than
+    the session's judgement (<session>.claim, written before its job started), or with none, is no job's of this
+    session: ignored and removed."""
+    announce = brain_home / "announce"
+    announce.mkdir(parents=True)
+    judged = announce / f"{SID_A}{midsession.CLAIM_CHECKED}"
+    judged.write_text("judged\n", encoding="utf-8")
+    f = announce / f"{SID_A}{midsession.CLAIM_OUTCOME}"
+    assert midsession.claim_outcome(SID_A) == ""   # none waits
     midsession.put_claim_outcome(SID_A, "Brain: claimed repo/wi-a")
-    f = brain_home / "announce" / f"{SID_A}{midsession.CLAIM_OUTCOME}"
     assert f.read_text(encoding="utf-8") == "Brain: claimed repo/wi-a\n"
-    assert not list(f.parent.glob("*.tmp"))   # written whole: a prompt never reads half of it
-    assert midsession.pop_claim_outcome(SID_A) == "Brain: claimed repo/wi-a"
-    assert not f.exists() and midsession.pop_claim_outcome(SID_A) == ""   # said once
+    assert not list(announce.glob("*.tmp"))   # written whole: a prompt never reads half of it
+    assert midsession.claim_outcome(SID_A) == "Brain: claimed repo/wi-a" and f.exists()   # read, kept until said
+    midsession.drop_claim_outcome(SID_A)
+    assert not f.exists() and midsession.claim_outcome(SID_A) == ""
+    midsession.drop_claim_outcome(SID_A)   # already gone: nothing to say
+    # stale: older than the session's judgement, or with none beside it
+    midsession.put_claim_outcome(SID_A, "Brain: claimed repo/wi-a")
+    t = judged.stat().st_mtime - 60
+    os.utime(f, (t, t))
+    assert midsession.claim_outcome(SID_A) == "" and not f.exists()
+    midsession.put_claim_outcome(SID_B, "Brain: claimed repo/wi-a")
+    assert midsession.claim_outcome(SID_B) == "" and not (announce / f"{SID_B}{midsession.CLAIM_OUTCOME}").exists()
+    # pruned with the marks: a session that never prompted again
     midsession.put_claim_outcome(SID_A, "Brain: claimed repo/wi-a")
     old = __import__("time").time() - (midsession.KEEP_DAYS + 1) * 86400
     os.utime(f, (old, old))
     midsession._prune()
-    assert not f.exists()   # a session that never prompted again
+    assert not f.exists()
+
+
+def test_a_job_that_cannot_start_is_said_at_once_as_not_taken(remote, seats, brain_home, tmp_path, monkeypatch):
+    """No later prompt would say anything: the first prompt says the claim was not taken, and the log names it."""
+    a, _, bare = remote
+    _transcript(tmp_path, SID_A)
+
+    def no_spawn(argv):
+        raise OSError("no process")
+    monkeypatch.setattr(claims, "_spawn", no_spawn)
+    out = io.StringIO()
+    with monkeypatch.context() as m:
+        m.setattr("sys.stdout", out)
+        midsession.hook_main(["UserPromptSubmit"], stdin=io.StringIO(json.dumps(_payload(a.repo))))
+    said = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
+    assert "the claim of repo/wi-a, this session's task, was not taken (its background job did not start: OSError: " \
+           "no process)" in said and "brain claim wi-a --lot <lot>" in said, said
+    log = (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
+    assert "claim-detached" in log and f"repo/wi-a session {SID_A}" in log
+    assert _remote_refs(bare) == {}
+
+
+def test_an_outcome_left_unsaid_by_a_failing_prompt_is_said_at_the_next(remote, seats, brain_home, tmp_path,
+                                                                        monkeypatch, jobs):
+    a, _, _ = remote
+    _transcript(tmp_path, SID_A)
+
+    def hook(payload) -> str:
+        out = io.StringIO()
+        with monkeypatch.context() as m:
+            m.setattr("sys.stdout", out)
+            midsession.hook_main(["UserPromptSubmit"], stdin=io.StringIO(json.dumps(payload)))
+        return out.getvalue()
+    assert STARTED in hook(_payload(a.repo))
+    _run(jobs)
+
+    def broken(data):
+        raise OSError("the queue cannot be read")
+    with monkeypatch.context() as m:
+        m.setattr(midsession, "check", broken)
+        assert hook(_payload(a.repo, prompt="next")) == ""   # nothing printed: the error logged
+    assert "Brain: claimed repo/wi-a" in hook(_payload(a.repo, prompt="again"))   # kept, said now
+    assert hook(_payload(a.repo, prompt="then")) == ""
+
+
+def test_a_line_the_job_cannot_leave_is_logged_with_its_text(remote, seats, brain_home, tmp_path, monkeypatch, jobs):
+    a, _, bare = remote
+    _transcript(tmp_path, SID_A)
+    assert STARTED in claimstart.at_start(_payload(a.repo), cfg_data=ON)
+
+    def refused(sid, line):
+        raise PermissionError("the folder is locked")
+    monkeypatch.setattr(midsession, "put_claim_outcome", refused)
+    assert claimstart.job_main(jobs.pop()[-1]) == 1
+    log = (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
+    assert "its line was not left for the session (PermissionError: the folder is locked): Brain: claimed repo/wi-a" \
+        in log, log
+    assert list(_remote_refs(bare)) == ["refs/claims/repo/wi-a"]   # the claim itself was taken: brain claims says it
 
 
 def test_the_jobs_budget_bounds_its_git_calls_on_a_clock_of_the_tests_own(remote, seats, tmp_path, monkeypatch,
