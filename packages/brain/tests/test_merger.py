@@ -40,6 +40,107 @@ def test_the_merger_is_named_and_compared_by_machine_name(central, monkeypatch):
     assert merger.name({"merge": "junk"}) == "" and merger.name({}) == ""
 
 
+# --- a merger per repo (wi-brain-merger-per-repo) ---
+
+def _merge_cfg(central, merge: dict) -> None:
+    central.write_text(json.dumps({**json.loads(central.read_text(encoding="utf-8")), "merge": merge}),
+                       encoding="utf-8")
+
+
+def test_a_repos_own_merger_takes_precedence_over_the_brain_wide_one(central, monkeypatch):
+    _merge_cfg(central, {"merger": "PO-1", "repos": {"Acme/Engine": {"merger": "Box2", "ci": False}}})
+    assert merger.name(repo="acme/engine") == "box2" and merger.name(repo="acme/lab") == "po-1"
+    assert merger.elsewhere(repo="ACME/engine") == ""   # this machine (box2) merges the engine
+    why = merger.elsewhere(repo="acme/lab")
+    assert "config.json merge.merger names po-1" in why and "the merge is po-1's" in why
+    assert "merge is po-1's" in merger.elsewhere()   # no repo: the brain-wide answer, as before the key
+    assert merger.merges_nothing() == ""   # a repo names box2: its run starts
+    monkeypatch.setenv("BRAIN_MACHINE", "po-1")
+    why = merger.elsewhere(repo="acme/engine")
+    assert "config.json merge.repos.acme/engine.merger names box2" in why and "is box2's" in why
+    assert merger.elsewhere(repo="acme/lab") == "" and merger.elsewhere() == ""
+    monkeypatch.setenv("BRAIN_MACHINE", "box3")   # named by nothing: its run does not start
+    assert "merge is po-1's" in merger.merges_nothing()
+    assert merger.per_repo({"merge": {"repos": {"a/b": {"merger": None}, "c/d": "junk", "e/f": {"merger": ""}}}}) == {}
+
+
+def test_a_repo_no_merger_is_named_for_is_merged_anywhere(central, monkeypatch):
+    _merge_cfg(central, {"repos": {"acme/engine": {"merger": "box9"}}})
+    assert merger.central() and not merger.central({"merge": {"repos": {"acme/lab": {"ci": False}}}})
+    assert merger.name(repo="acme/lab") == "" and merger.elsewhere(repo="acme/lab") == ""
+    assert merger.elsewhere() == "" and merger.merges_nothing() == ""   # the guard and the run: as before
+    assert "acme/engine.merger names box9" in merger.elsewhere(repo="acme/engine")
+    repos = [("acme/lab", "/l"), ("acme/engine", "/e")]
+    assert merger.mine(repos) == []   # box2 merges no named repo: it reads no ship request
+    monkeypatch.setenv("BRAIN_MACHINE", "box9")
+    assert merger.mine(repos) == [("acme/engine", "/e")]   # acme/lab has no merger: nobody sends it a request
+
+
+def test_the_guard_still_reads_the_brain_wide_merger_alone(central):
+    """The guard asks elsewhere() with no repo (brain.guards.check_merger): a repo's own merger is not its yet."""
+    _merge_cfg(central, {"repos": {"acme/engine": {"merger": "box9"}}})
+    assert _judge("gh pr merge 12 --repo acme/engine") is None
+    _merge_cfg(central, {"merger": "po-1", "repos": {"acme/engine": {"merger": "box2"}}})
+    assert "refused" in (_judge("gh pr merge 12 --repo acme/engine") or "")
+
+
+def test_ship_pr_asks_by_the_prs_repo(central, tmp_path, capsys, monkeypatch):
+    _merge_cfg(central, {"repos": {"acme/engine": {"merger": "train-box"}}})
+    asked, queued = [], []
+    monkeypatch.setattr(merger, "ask", lambda *a, **k: asked.append(a[0]) or {
+        "repo": "acme/engine", "pr": 12, "label": merger.LABEL, "merger": "train-box", "status": "requested"})
+    monkeypatch.setattr(ship, "queue_pr", lambda *a, **k: queued.append(a[0]) or (
+        {"repo": "acme/lab", "pr": 13, "status": "queued", "title": "t"}, True, (1, 1), []))
+    monkeypatch.setattr(ship, "run", Fake(tmp_path, _locate_rules(tmp_path, "https://github.com/acme/engine.git")))
+    assert cli.main(["ship", "12", "--repo-dir", str(tmp_path / "lab")]) == 0
+    assert "ship request: acme/engine#12" in capsys.readouterr().out and asked == ["12"]
+    monkeypatch.setattr(ship, "run", Fake(tmp_path, _locate_rules(tmp_path)))   # acme/lab: no merger, queued here
+    assert cli.main(["ship", "13", "--repo-dir", str(tmp_path / "lab")]) == 0
+    assert "queued: acme/lab#13" in capsys.readouterr().out and queued == ["13"]
+    # an engine PR named from a lab checkout: no request; queue_pr gets it and refuses it, as before the key
+    url = "https://github.com/acme/engine/pull/14"
+    monkeypatch.setattr(ship, "run", Fake(tmp_path, _locate_rules(tmp_path)))
+    cli.main(["ship", url, "--repo-dir", str(tmp_path / "lab")])
+    assert asked == ["12"] and queued == ["13", url]
+    with pytest.raises(ship.ShipError, match="not a PR of this checkout's repo"):
+        merger.repo_of(url, tmp_path / "lab", runner=Fake(tmp_path, _locate_rules(tmp_path)))
+
+
+def test_merger_run_refuses_a_queued_pr_of_a_repo_merged_elsewhere(central, tmp_path, capsys, monkeypatch):
+    _merge_cfg(central, {"merger": "box7", "repos": {"acme/engine": {"merger": "train-box"}}})
+    monkeypatch.setenv("BRAIN_MACHINE", "train-box")
+    d = str(tmp_path / "lab")
+    ship.enqueue("acme/lab", 4, d, "origin", "an old entry", "feat-4")   # queued before the config named a merger
+    ship.enqueue("acme/engine", 5, d, "origin", "engine", "feat-5")
+    fake = Fake(tmp_path, [(r"pr list --repo acme/engine", _listed((6, "2026-12-22T10:00:00Z")))])
+    monkeypatch.setattr(ship, "run", fake)
+    monkeypatch.setattr(merger, "registry_repos", lambda say=None: [("acme/lab", d), ("acme/engine", d)])
+    seen = []
+    monkeypatch.setattr(ship, "merge_queue", lambda *a, **k: seen.append(
+        sorted((e["pr"], e["status"]) for e in ship.entries())) or ship.Report())
+    assert cli.main(["ship", "--run"]) == 0
+    assert seen == [[(4, "refused"), (5, "queued"), (6, "queued")]]
+    lab = next(e for e in ship.entries() if e["pr"] == 4)
+    assert "merge.merger names box7" in lab["reason"] and "acme/lab#4: REFUSED" in capsys.readouterr().out
+    assert not fake.ran(r"pr list --repo acme/lab")   # box7's ship requests are not read here
+    monkeypatch.setattr(ship, "merge_queue", lambda *a, **k: pytest.fail("ran on a machine that merges nothing"))
+    monkeypatch.setenv("BRAIN_MACHINE", "box3")
+    assert cli.main(["ship", "--run"]) == 1
+    assert "the merger does not run here" in capsys.readouterr().err
+
+
+def test_merge_ready_names_the_merger_of_the_prs_repo(central, tmp_path, capsys, monkeypatch):
+    from brain import mergeready
+    from brain.commands import merge_check
+
+    _merge_cfg(central, {"merger": "box2", "repos": {"acme/lab": {"merger": "train-box"}}})
+    monkeypatch.setattr(merge_check, "git_top", lambda d: str(tmp_path))
+    blocked = mergeready.Gate(12, "acme/lab", "a" * 40, "main", [{"check": "ci", "ok": False, "detail": "red"}])
+    monkeypatch.setattr(mergeready, "gate", lambda *a, **k: blocked)
+    assert cli.main(["merge-ready", "12", "--json"]) == 1
+    assert "merge.repos.acme/lab.merger names train-box" in json.loads(capsys.readouterr().out)["merger"]
+
+
 # --- the guard ---
 
 @pytest.mark.parametrize("command", [
