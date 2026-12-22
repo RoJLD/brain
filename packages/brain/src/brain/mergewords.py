@@ -69,6 +69,16 @@ unlock update-branch view""".split())
 LEADS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}   # before a command, in bash
 NAMED_ALONE = frozenset("[ [[ % ?".split())   # a program's whole name, though a shell expands these signs elsewhere
 ALIASES = frozenset("alias set-alias sal new-alias nal".split())   # what makes a name another command
+# An alias made anywhere in the call, git's too (alias.X, by -c, --config-env or GIT_CONFIG_KEY_n): beside gh's name
+# and the word merge, it may make a merge of words that are none
+ALIAS_TEXT = re.compile(r"(?i)\balias\b|BASH_ALIASES|--config-env|GIT_CONFIG_(?:KEY|PARAMETERS)|\b(?:set|new)-alias\b|\b(?:sal|nal)\s")
+
+
+def aliases(command: str) -> bool:
+    """Whether the call makes an alias while its text holds gh's name and the word merge, anywhere, git's own merge
+    included (``alias git='gh pr'; git merge 7``)."""
+    text = bare(command)
+    return bool(ALIAS_TEXT.search(command) and GH_WORD.search(text) and (MERGE_WORD.search(text) or MUTATION.search(text)))
 # PowerShell: what stands before a command or an expression: a keyword, an assignment's left side, a foreach's « $x in »
 PS_LEFT = re.compile(r"""(?ix) \s* (?: (?:return|throw|exit|else|do|try|finally|begin|process|end|default|:\w+)(?![\w-]) (?=[\s\x01]|\Z)
     | (?:if|elseif|while|until|switch|foreach|for|catch|param)(?![\w-]) (?:\s*\x01+|(?=\s|\Z)) | \$[\w:]+\s+in(?=[\s\x01])
@@ -482,7 +492,7 @@ def _call(command: str) -> _Call:
     text = bare(command)
     ways = {text, command, re.sub(rf"[{SINGLE}{DOUBLE}]", " ", command), bare(re.sub(r"\\[nrt]", " ", command)),
             bare(re.sub(r"`[0abefnrtv]", " ", command)),   # PowerShell's `n and `t: blanks in a string it runs
-            bare(re.sub(r"\$\{?IFS\}?", " ", command))}   # bash's ${IFS}: blanks between words it splits
+            bare(re.sub(r"\$\{[^}]*\}|\$\w+", " ", command))}   # what bash expands as blanks: ${IFS}, ${s}, $s
     return _Call(command, text, any(map(names, ways)), any(map(_says, ways)))
 
 

@@ -329,12 +329,13 @@ escapes dropped, quotes as blanks, as written, `\n` and `\t` as blanks, PowerShe
 read of a pull's `/merge` (`gh api repos/o/r/pulls/7/merge`) names one too: `gh pr view 7 --json merged` says the same.
 
 Measured on 289,870 shell calls of past sessions (28,047 distinct calls naming gh or merge), the engine's own repo
-asking and every stamp taken green: 96 distinct calls more are refused than before this rule (111 calls), none that
-was refused goes on. 13 of them are direct merges of that repo, sent to `brain ship`; 47 a text that names a merge (a
+asking and every stamp taken green: 99 distinct calls more are refused than before this rule (114 calls), none that
+was refused goes on (3 of them a text that speaks of an alias beside gh and merge). 13 of them are direct merges of that repo, sent to `brain ship`; 47 a text that names a merge (a
 search, a journal, an ADR's text, a body written in the call, 9 a `gh pr merge --help`); 32 a program held by a
 variable or a computed path (`$B`, `$TMPDIR/venv/bin/python`) beside gh's words; 4 a computed path to gh (`"$S/gh"`)
-before a computed word (`rm`, `chmod`, `grep`, `git grep`): it may be gh's words. An alias the call makes (`alias`,
-`BASH_ALIASES`, a git `alias.`, `Set-Alias`) beside gh's words is refused too, and `${IFS}` is read as a blank.
+before a computed word (`rm`, `chmod`, `grep`, `git grep`): it may be gh's words. A call that makes an alias
+(`alias`, `BASH_ALIASES`, a git `alias.` by `-c`, `--config-env` or `GIT_CONFIG_KEY_n`, `Set-Alias`) beside gh's name and
+the word merge is refused too, and what bash expands (`${IFS}`, `${s}`, `$s`) is read as a blank between words.
 
 The guard reads the call as its shell does (`brain.shelltext`), so it knows a merge written plainly from one in a string
 the shell runs. Three refusals surprise:

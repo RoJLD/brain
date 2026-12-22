@@ -289,6 +289,10 @@ ROUND_5 = [
     "git -c alias.m='!gh pr' m merge 7 -R acme/engine", "git config alias.m '!gh pr'\ngit m merge 7 -R acme/engine",
     "gh${IFS}pr${IFS}merge${IFS}7${IFS}-R${IFS}acme/engine", "gh${IFS}pr${IFS}merge${IFS}https://github.com/acme/engine/pull/7",
     "gh pr merge 7 -R https://GitHub.com:443/acme/engine.git --merge", "gh pr merge 7 -R acme/engine.git --merge",
+    # the automated security review of e0cda468: an alias of git, git's settings by the environment, other expansions
+    "alias git='gh pr'\ngit merge 7 -R acme/engine", "BASH_ALIASES[git]='gh pr'\ngit merge 7 -R acme/engine",
+    "A='!gh pr' git --config-env=alias.m=A m merge 7 -R acme/engine","GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.m GIT_CONFIG_VALUE_0='!gh pr' git m merge 7 -R acme/engine",
+    "env -i gh${IFS:0:1}pr${IFS:0:1}merge${IFS:0:1}7${IFS:0:1}-R${IFS:0:1}acme/engine", "s=' '; doas gh${s}pr${s}merge${s}7${s}-R${s}acme/engine",
 ]
 ROUND_4_PS = [
     "git -c alias.m='!gh pr' m merge 7 -R acme/engine", "Set-Alias g gh; g pr merge 7 -R acme/engine",

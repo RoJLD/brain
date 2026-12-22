@@ -262,7 +262,7 @@ def names_merge(command: str, powershell: bool, runs: list[list[str]]) -> bool:
     ``runs`` (the arguments of each gh it runs, as brain.guards reads them: nested shells, wrappers, quoted names
     too), or a text of it (brain.mergewords.named)."""
     return bool(mergewords.statements(command, powershell)) or any(mergewords.merges(r) for r in runs) or \
-        mergewords.named(command)
+        mergewords.named(command) or mergewords.aliases(command)
 
 
 @dataclass(frozen=True)
@@ -329,6 +329,9 @@ def call_refusal(command: str, powershell: bool, runs: list[list[str]]) -> str:
     found = mergewords.statements(command, powershell)
     if any(f.words is None and not f.program for f in found):
         return f"gh pr merge refused: it is not written plainly, or it stands in a string the shell runs; {way}"
+    if mergewords.aliases(command):
+        return ("refused: this call makes an alias (alias, BASH_ALIASES, git's alias., Set-Alias) beside gh's name and the "
+                f"word merge: the alias may make a merge of words that are none; make it in a call of its own. {way}")
     said = [m for m in (asked(list(f.words)) for f in found if f.words is not None) if m]
     for m in said:
         if m.slug and m.slug.lower() in repos:
