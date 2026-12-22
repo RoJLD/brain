@@ -2469,19 +2469,23 @@ greeting or a spec before it skipped, a glob `wi-x-*` never), none when that par
 coordinator's role (« you are the coordinator ») or asks for a review (it starts with « review », « audit »,
 « verify »). When the item is open in the graph of the project of the session's folder (the registered project at
 its root or the one that lists the repo, else the folder's own) and the transcript holds no turn yet, it is claimed as
-`brain claim` claims: this seat, this session, its branch, the note « taken at the session's first prompt », its
-network calls bounded by 6.5 s in all (the hook holds the prompt). The session is told in one line: claimed (renewed
-by the Stop hook, released by `brain claim --release` or the merge that closes it; `brain claim ITEM --lot L` names
-the lot), held by another worker (the holder named: do not build it, tell whoever started the session), or not taken
-(why, and the `brain claim` line to run). A session the owner starts by hand claims nothing this way (the next
-paragraph is its net). A session forked or handed over from another claims nothing (a turn is in its transcript), and
-one cleared (`/clear`: a new session id) is told its item is held by its former self: `brain claim ITEM --release`
-(a session of the seat releases its claims by name), then `brain claim ITEM`, settle both. Each session is judged
-once (`<BRAIN_HOME>/announce/<session>.claim`); the bash fast path starts Python for a payload that names a `wi-` id
-until then, with claims off too (one hook run and one mark per such session). The place is the first prompt because
-it is the one start every lot passes, token-free: `brain brief` runs in the coordinator (another session) and not
-for a hand-written brief, the session's start has no task yet, and the worktree's name and branch are the app's,
-which name no item.
+`brain claim` claims: this seat, this session, its branch, the note « taken at the session's first prompt ». The
+claim is taken detached (wi-brain-claimstart-detached), as the Stop hook's renewal is: the prompt waits on no git
+call, it starts the job and is told the claim is being taken in the background, and that `brain claims --fresh`
+shows it; the job's network calls are bounded by 120 s in all (a renew's four, 30 s each as `brain claim` gives
+one). A claim the prompt waited on (6.5 s, under the hook's 10 s) fitted an idle machine and failed every time on a
+loaded one, a push alone taking 5 to 7 s. The job leaves its line in `<BRAIN_HOME>/announce/<session>.claim-outcome`,
+which the session's next prompt says once: claimed (renewed by the Stop hook, released by `brain claim --release` or
+the merge that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder named: do not
+build it, tell whoever started the session), or not taken (why, and the `brain claim` line to run). A session the
+owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed over from
+another claims nothing (a turn is in its transcript), and one cleared (`/clear`: a new session id) is told its item
+is held by its former self: `brain claim ITEM --release` (a session of the seat releases its claims by name), then
+`brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`); the bash fast
+path starts Python for a payload that names a `wi-` id until then, with claims off too (one hook run and one mark per
+such session), and once more while a claim's outcome waits. The place is the first prompt because it is the one start
+every lot passes, token-free: `brain brief` runs in the coordinator (another session) and not for a hand-written
+brief, the session's start has no task yet, and the worktree's name and branch are the app's, which name no item.
 
 **One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for a session that did not claim:
 with claims on, a pull request opened while another open PR of the repo names an item its branch names is refused

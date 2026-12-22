@@ -21,8 +21,10 @@ prints nothing when none was.
   names a coordinator.
 - The first prompt of a session claims the item its task names, when claims are on (brain.claimstart,
   wi-brain-no-double-work): ``midsession.sh`` leaves its fast path for a prompt that names a ``wi-`` id until the
-  session's first one was judged (``<session>.claim``); the line it gets (claimed, held by another worker, not taken)
-  joins the announcement.
+  session's first one was judged (``<session>.claim``). The claim is taken detached (wi-brain-claimstart-detached):
+  the first prompt's announcement says it is being taken; the job leaves its line (claimed, held by another worker,
+  not taken) in ``<session>.claim-outcome``, whose presence makes ``midsession.sh`` leave its fast path, and the next
+  prompt's announcement says it, once.
 """
 
 from __future__ import annotations
@@ -135,7 +137,8 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
     try:
         with os.scandir(state_dir()) as it:
             for e in it:
-                if e.name.endswith((".json", ".mark", CLAIM_CHECKED)) and e.stat().st_mtime < limit:
+                if e.name.endswith((".json", ".mark", CLAIM_CHECKED, CLAIM_OUTCOME, f"{CLAIM_OUTCOME}.tmp")) \
+                        and e.stat().st_mtime < limit:
                     os.remove(e.path)
     except OSError:
         pass
@@ -272,14 +275,55 @@ def _start_claim(data: dict) -> str:
         return ""
 
 
+# <BRAIN_HOME>/announce/<session>.claim-outcome: the line of the claim the first prompt started detached
+# (brain.claimstart.job_main), said at the session's next prompt; while it is there, midsession.sh leaves its fast path
+CLAIM_OUTCOME = ".claim-outcome"
+
+
+def put_claim_outcome(sid: str, line: str) -> None:
+    """Leave the detached claim's ``line`` for the session's next prompt, written whole (a temporary file moved over
+    it: a prompt never reads half of it). An OSError raises (the job logs it)."""
+    if not _SID_RE.match(sid):
+        raise ValueError(f"not a session id: {sid!r}")
+    d = state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{sid}{CLAIM_OUTCOME}"
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(line.strip() + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, f)
+
+
+def pop_claim_outcome(sid: str) -> str:
+    """The detached claim's line waiting for the session, removed once read: '' when none waits. Never fails: a file
+    it cannot read or remove is logged (and, left in place, read again at the next prompt)."""
+    f = state_dir() / f"{sid}{CLAIM_OUTCOME}"
+    if not _SID_RE.match(sid) or not f.is_file():
+        return ""
+    from .capture import _log_error
+    try:
+        text = f.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        _log_error("claim-outcome", exc)
+        return ""
+    try:
+        f.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        _log_error("claim-outcome", exc)
+    return text[:CAP]
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
-    """UserPromptSubmit hook: the hook JSON on stdin, the announcement (and the first prompt's claim) as
-    additionalContext on stdout. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    """UserPromptSubmit hook: the hook JSON on stdin, the announcement (the first prompt's claim started, then its
+    outcome at a later prompt) as additionalContext on stdout. Never fails: an error goes to
+    <BRAIN_HOME>/ledger/errors.log."""
     try:
         data = read_payload(stdin)
         marked = _auto_root(data)
+        said = pop_claim_outcome(str(data.get("session_id") or ""))   # the claim an earlier prompt started
         claimed = _start_claim(data)
-        text = "\n".join(x for x in (check(data), claimed) if x)
+        text = "\n".join(x for x in (check(data), said, claimed) if x)
         out = {}
         if text:
             out["hookSpecificOutput"] = {"hookEventName": argv[0] if argv else "UserPromptSubmit",

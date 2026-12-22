@@ -21,23 +21,36 @@ claims nothing (its predecessor's claim, of the same seat, is released by name, 
 taken again), and one cleared (``/clear``, a new session id) is told its item is held by its former self, which the
 same two commands settle. Claimed as ``brain claim``
 claims (brain.claims.take): this seat, this session (the payload's ``session_id``), its folder's branch, the note
-:data:`NOTE`; its git calls bounded by :data:`BUDGET` seconds in all, since the prompt waits (midsession.sh's
-timeout is 10 s). The Stop hook renews it; ``brain claim --release`` or the merge that closes the item releases it.
+:data:`NOTE`. The Stop hook renews it; ``brain claim --release`` or the merge that closes the item releases it.
 
-**What the session is told**, one line: claimed; held by another worker (named: do not build it); or not taken (why,
-and the ``brain claim`` line to run). Nothing when claims are off or nothing was to claim.
+**Taken detached** (wi-brain-claimstart-detached). The prompt waits on no git call: it reads the graph and the
+transcript (:func:`target`), starts the claim's job (:func:`start`: :func:`job_argv`, run by ``claims._spawn``, the
+Stop hook renewal's spawn: detached, no console window) and returns. The job (:func:`job_main`) takes the claim, its
+git calls bounded by :data:`BUDGET` seconds in all, and leaves its line for the session's next prompt
+(``<BRAIN_HOME>/announce/<session>.claim-outcome``, brain.midsession). A claim the prompt waited on had 6.5 s, the hook
+holding the prompt for 10 s at most: it fitted an idle machine and failed 7 of 7 times on a loaded one, a push alone
+taking 5 to 7 s (wi-brain-claimstart-test-budget's measurement, 2026-12-22).
+
+**What the session is told.** At its first prompt, that the claim is being taken in the background, and that
+``brain claims --fresh`` shows it. At its next prompt, one line: claimed; held by another worker (named: do not build
+it); or not taken (why, and the ``brain claim`` line to run). Nothing when claims are off or nothing was to claim.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import claims
 
-BUDGET = 6.5   # seconds, all the git calls of the claim: it holds the prompt (midsession.sh's 10 s)
+# seconds, all the git calls of the detached claim: a renew's four network calls (push, fetch, fetch, push), each what
+# brain claim gives one (claims.GIT_TIMEOUT); nothing waits on it, it only bounds a hung git. A renew took 40 s on a
+# machine whose processors were all busy (2026-12-22)
+BUDGET = 4 * claims.GIT_TIMEOUT
 NOTE = "taken at the session's first prompt"
 ITEM = re.compile(r"wi-[a-z0-9]+(?:-[a-z0-9]+)*")
 SID = re.compile(r"[A-Za-z0-9._-]{1,128}")
@@ -135,7 +148,8 @@ def target(payload: dict, cfg_data: dict | None = None, env=None) -> Target | No
 
 
 def take(t: Target, env=None) -> str:
-    """The claim of ``t`` taken (brain.claims.take), within :data:`BUDGET`: the line said to the session."""
+    """The claim of ``t`` taken (brain.claims.take), its git calls within :data:`BUDGET`: the line the session's next
+    prompt says (run by the detached job, :func:`job_main`)."""
     seat = ""
     try:
         seat = claims.my_seat(env)
@@ -154,10 +168,52 @@ def take(t: Target, env=None) -> str:
 
 
 def at_start(payload: dict, env=None, cfg_data: dict | None = None) -> str:
-    """The claim of a session's first prompt (:func:`target`, then :func:`take`): the line said to the session, ''
-    when nothing was to claim. An unexpected error raises: the hook logs it (brain.midsession)."""
+    """The claim of a session's first prompt (:func:`target`, then :func:`start`): the line said to the session now,
+    '' when nothing was to claim. An unexpected error raises: the hook logs it (brain.midsession)."""
     t = target(payload, cfg_data, env)
-    return take(t, env) if t else ""
+    return start(t) if t else ""
+
+
+def start(t: Target) -> str:
+    """The claim of ``t`` started detached (:func:`job_main`), never waited on: the line said to the session now."""
+    claims._spawn(job_argv(t))
+    return (f"Brain: the claim of {t.project}/{t.item}, this session's task, is being taken in the background (claims "
+            f"are on): your next prompt says whether it was taken; `brain claims --fresh` shows its holder within "
+            f"seconds: run it before building {t.item}.")
+
+
+def job_argv(t: Target) -> list[str]:
+    """The detached claim's command: this engine's Python, isolated, its spec (the target as JSON) as last word."""
+    package_parent = str(Path(__file__).resolve().parents[1])
+    code = (f"import sys; sys.path.insert(0, {package_parent!r}); from brain.claimstart import job_main; "
+            "sys.exit(job_main(sys.argv[-1]))")
+    spec = {"session": t.session, "cwd": str(t.cwd), "item": t.item, "project": t.project, "store": str(t.store)}
+    return [sys.executable, "-I", "-c", code, json.dumps(spec, ensure_ascii=False)]
+
+
+def job_main(spec: str) -> int:
+    """The detached claim: :func:`take` for the target ``spec`` names, its line left for the session's next prompt
+    (brain.midsession.put_claim_outcome); an unexpected error is said as a claim not taken, and logged. 2 when the
+    spec cannot be read (nothing to say it to), 1 when the line cannot be written (both logged), else 0."""
+    from . import midsession
+    from .capture import _log_error
+    try:
+        d = json.loads(spec)
+        t = Target(str(d["session"]), Path(d["cwd"]), str(d["item"]), str(d["project"]), Path(d["store"]))
+    except (ValueError, KeyError, TypeError) as exc:
+        _log_error("claim-detached", exc)
+        return 2
+    try:
+        line = take(t)
+    except Exception as exc:   # noqa: BLE001 - the session is told, whatever went wrong
+        _log_error("claim-detached", exc)
+        line = not_taken(t, f"{type(exc).__name__}: {exc}")
+    try:
+        midsession.put_claim_outcome(t.session, line)
+    except OSError as exc:   # the claim stands or not on the remote; brain claims still says which
+        _log_error("claim-detached", exc)
+        return 1
+    return 0
 
 
 def not_taken(t: Target, why: str) -> str:
