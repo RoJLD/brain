@@ -1124,6 +1124,23 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   twice for the last PR of a set, 10 s at most each, within the guard's deadline. While no repo asks, a gh call costs the
   reading of config.json. Override, the owner's: `BRAIN_GUARD_ALLOW=merges:ready`.
 
+- **A second PR of one item** (`merges:same-item`; wi-brain-no-double-work, brain.sameitem): with claims on
+  (config.json `coordination.claims`, else two seats declared on the machine; off by default), a pull request opened
+  while another open PR of its repo names an item its branch names is refused, the other PR named. An item is named
+  by a changelog fragment the branch adds since its merge base with the base (`changes/<item>.md`,
+  `<item>-<suffix>.md`; without the graph, `wi-x.md` and `wi-x-2.md` count as one item, `wi-x-2.md` and
+  `wi-x-3.md` never), never by the title or the body; a slug-named fragment names none. The opening paths read: `gh
+  pr create` and its alias `gh pr new` (their `--head`, `--base`, `--repo`; else the folder's branch, origin's default
+  branch and origin), `gh api`'s POST on `repos/O/R/pulls` (its `head` and `base` fields, `-f head=x` or `-fhead=x`),
+  in the call or a command it runs (`bash -c`, a wrapper, PowerShell). Refused with claims on, since the guard does not
+  read their branch: `gh api`'s POST on `.../pulls` with a body (`--input`) and `gh api graphql`'s `createPullRequest`
+  (`gh pr create` is the door); a graphql mutation read from a file is not seen. An opening from a folder outside the
+  repo's checkout passes, logged. A PR stacked on the other's branch (`--base <its branch>`) passes. The open PRs
+  are one `gh pr list` (within what the call's deadline leaves); when it fails, is slow or answers garbage, the call
+  passes and the failure goes to `ledger/errors.log`: `brain merge-ready`'s `same-item` check, which fails closed,
+  still stands before the merge. Claims off, nothing is read. Override, the owner's:
+  `BRAIN_GUARD_ALLOW=merges:same-item`.
+
 ### How the guards read a diff
 
 The commit guards (secrets, conflict markers, the public check), `brain impact`, `brain check --public --history`,
@@ -1329,23 +1346,32 @@ check `token` (`brain.tokenguard`) refuses a session's call that reaches the fil
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | the token file (a session never chooses the machine's token either) | |
 | a shell call (Bash, PowerShell, the Terminal panel; wrappers, launchers, nested shells, `cmd /c`, `pwsh -Command`) | any program whose words name the file, its folder or `<BRAIN_HOME>` itself (`cat`, `Get-Content`, `type`, `cp -r ~/.brain`, `tar`, `grep -r . ~/.brain`, `Compress-Archive`, `rm`); an option's value (`-Path:x`, `--file=x`, `if=x`, `@x`, `f=@x`), a PowerShell list (`'x','T'`) or join (`Join-Path $h ipc token`, `[IO.Path]::Combine(...)`), an input or output redirection (`< T`, `> T`), a glob that matches it (part by part, without reading the disk), `${NAME}`, `${env:NAME}`, `${T}`, a WSL path (`/mnt/c/...`); a program that prints the path it names (`ls`, `echo`, `realpath`, `Get-Item`, `Get-ChildItem`) on the file or its folder (or on the home listed recursively, `gci -Recurse ~/.brain \| Get-Content`) in a call with a pipe or a substitution (`echo T \| xargs cat`, `ls -d ~/.brain/ipc/* \| xargs cat`, `Get-Item T \| Get-Content`); inline code, or a heredoc fed to an interpreter that reads its code from stdin (`python - <<X`, `cat <<X \| python`), that names `ipc/token` and does something with a path (`open('.../ipc/token')`, `Path(h) / 'ipc' / 'token'`), or uses brain.ipcauth; over ssh, any command that names `ipc/token` | `ls`, `dir`, `stat`, `test`, `file`, `du`, `Test-Path`, `Get-Item`, `Get-ChildItem`, `Get-Acl`, `icacls`, `attrib`, `realpath`, `echo` of the path (in a pipe, not on the file or its folder: `ls ~/.brain \| head`, `test -f T && echo yes \| cat`); `Join-Path $env:BRAIN_HOME handover`; a search's pattern (`grep -rn 'ipc/token' handover` from the home); a heredoc into anything but an interpreter (`git commit -F - <<X`); `brain ipc token` (it never prints the token); a mention in a search, a message or an argument (`grep -rn 'ipc/token' docs`, `git commit -m '... ipc/token'`, `pytest -k ipc/token`, `print('ipc/token')`) |
 
+A tool's own path (Read's, Grep's, an edit's) is read as Claude Code opens it (measured on Windows, 2026-12-20):
+trimmed of the spaces at either end (JavaScript's trim, exactly: a space, a tab, U+00A0, U+3000, U+FEFF...; not
+U+0085), `~` alone or before a `/` as the user's folder (`~x/y` and `~\y` are names in the working folder), no
+variable expanded, and on Windows Git Bash's `/c/x` as `C:/x` (a lone `/c` is `\c`), the call's working folder too
+(`brain.guards.tool_path`).
+Every guard that judges an edit's path reads it so: the production checkouts, the owner guard's override files (the
+usage allow file, the chain roots, the desktop app's session files) and the locked floor's config.json.
+
 The refusal names the owner and the key; `BRAIN_GUARD_ALLOW=owner` (or `owner:token`) lifts it for the owner. Nothing
 is queued: the owner reads their own token in their own terminal.
 
 **Its cost.** Read and Grep reach it through their own hook, `tokenguard.sh`, which `brain render --target claude`
 (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`): off, no Read or Grep pays anything.
 On, it starts Python only when the call names `ipc`, `token`, `.brain` or `$BRAIN_HOME`'s folder or the file
-`$BRAIN_IPC_TOKEN_FILE` names; when its path (a relative one read from the call's cwd; the cwd itself when there is
-none) is the token's file, its folder or the home under any other spelling
+`$BRAIN_IPC_TOKEN_FILE` names; when its path (trimmed as Claude Code trims it, on Windows `/c/x` and `/mnt/c/x` the
+drive C:, a relative one read from the call's cwd; the cwd itself when there is none) is the token's file, its folder
+or the home under any other spelling
 (an 8.3 name, a link or a junction, a dot segment, a doubled separator: bash's `-ef` compares the files themselves,
 a few milliseconds and no process), or a link that leads nowhere yet; when it is any folder of the home, looked for
 from where that folder really is, and the token's file may be deeper there (`$BRAIN_IPC_TOKEN_FILE` is set, through a
 link or not, or `<BRAIN_HOME>/ipc` or its `token` is itself a link), or a folder of the home above that file, compared
 with `-ef` from the variable's text and, on Windows, from the file's real folder (a drive letter mapped to a folder and
 a junction made with the volume's name, which Git Bash does not resolve); and when bash may not read the path as Python does
-(a JSON escape other than a backslash's, `~name`, more than 1024 characters; on Windows a device path, an admin share,
-`C:x`, a `:` after the drive, a name that ends in a dot or a space, a `..` in a path bash
-finds nowhere; elsewhere any `..`). Any other Read or Grep starts none, in a project opened through a link or a short name too. Three settings make it start for more: a relative
+(a JSON escape other than a backslash's, `~name`, more than 1024 characters, a space outside ASCII at either end;
+on Windows a device path, an admin share, `C:x`, a `:` after the drive, a name that ends in a dot or a space, a `..`
+in a path bash finds nowhere, `~\x`, a cwd of Git Bash's own such as `/tmp`; elsewhere any `..`). Any other Read or Grep starts none, in a project opened through a link or a short name too. Three settings make it start for more: a relative
 `$BRAIN_IPC_TOKEN_FILE` (every Grep of a folder); on Windows, the token's file itself a link, or `<BRAIN_HOME>/ipc` a link
 that Git Bash does not see lead into the home (every Grep of a folder too); and `$BRAIN_HOME` or
 `$BRAIN_IPC_TOKEN_FILE` written as bash may not read it (every call). Shell calls and edits are `guard.sh`'s: its pre-filter starts Python on the words `ipc` and `token`, and, only
