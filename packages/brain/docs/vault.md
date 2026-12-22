@@ -519,7 +519,7 @@ and why.
 | Windows | `wincred` (Credential Manager, DPAPI, this machine only) |
 | macOS | `keychain` |
 | Linux with a desktop | `secret-service` (`secret-tool`: GNOME Keyring, KWallet) |
-| Linux with a TPM2, without a desktop | `systemd-creds` (systemd 256 or later, `systemd-creds --user`): the key encrypted into `$BRAIN_HOME/vault/creds/device.cred`, bound to the TPM2 and to systemd's host key |
+| Linux with a TPM2, without a desktop | `systemd-creds` (systemd 256 to 263, `systemd-creds --user`): the key encrypted into `$BRAIN_HOME/vault/creds/device.cred`, bound to the TPM2 and to systemd's host key |
 | Linux without a desktop nor a TPM2, a container | none by itself: `file`, with `BRAIN_VAULT_IDENTITY_FILE` naming a key file readable by you only (mode 600) on an encrypted disk (the vault's key only, not the message keys), or `systemd-creds` on the host key alone, named with `BRAIN_KEYSTORE` |
 
 #### The keystore is chosen by itself
@@ -533,8 +533,8 @@ No variable to set. In this order:
    never looked for elsewhere because a desktop is closed or a program was installed since, and a key made with
    `BRAIN_KEYSTORE` set is found once the variable is gone.
 4. For a first key, the system's own: Credential Manager, the keychain; on Linux the Secret Service when a desktop is
-   there, then `systemd-creds` when systemd is 256 or later and can use a TPM2, then the Python `keyring` package when it has
-   a desktop's keyring behind it.
+   there, then `systemd-creds` when systemd is 256 to 263 and can use a TPM2, then the Python `keyring` package when it
+   has a desktop's keyring behind it (not the Secret Service just refused for having no keyring to write to).
 5. None: the commands that need a key stop, and say what is missing.
 
 "A desktop is there" means that a Secret Service answers **and** has a keyring to write to, or that a graphical session
@@ -546,8 +546,16 @@ it, or one that can keep nothing (gnome-keyring without a session).
 And it says nothing: `systemd-creds` exits 0 either way, and drops `--with-key` for an ordinary user. So the brain reads
 the header of each entry it has just made, and refuses one sealed without the TPM2, unless `BRAIN_KEYSTORE` names
 `systemd-creds`: that accepts the host key, on an encrypted disk for instance. `brain vault status` says which one seals
-the device key. `systemd-analyze has-tpm2` (`systemd-creds has-tpm2` before systemd 257) says what systemd lacks to use
-a chip: often the `libtss2` libraries.
+the device key, and what else binds it: a signed PCR policy, and from systemd 262 the chip's storage root key pinned
+into the entry (`TPM2 and host key (pinned SRK)`). `systemd-analyze has-tpm2` (`systemd-creds has-tpm2` before systemd
+257) says what systemd lacks to use a chip: often the `libtss2` libraries.
+
+**A systemd newer than the brain knows.** The brain knows the header of each kind of entry systemd 256 to 263 writes
+(`src/shared/creds-util.h`); systemd 262 gave a user's entry with the TPM2 a new id. On a newer systemd it does not
+choose `systemd-creds` by itself, since it could not tell that the TPM2 seals a key there; `brain vault status` says so.
+A key already there keeps opening. A new entry under a header the brain does not know is refused as such, and the entry
+it would replace is left as it is; `BRAIN_KEYSTORE` naming `systemd-creds` accepts it, as it accepts the host key alone.
+A brain that knows that systemd's headers chooses it again.
 
 **Going back to 0.12.0 or before** on such a machine: those engines look in `systemd-creds` only when `BRAIN_KEYSTORE`
 names it, and say "no keystore" or "no device key" otherwise. Set `BRAIN_KEYSTORE` to `systemd-creds` there, and make no

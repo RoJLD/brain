@@ -10,4 +10,5 @@ section: Fixes
 - `brain uninstall --purge` holds the vault's folder while it holds this machine's keys (`systemd-creds`) and
   `keystore` is not confirmed: it removed the keys it said it held.
 - The guard refuses `systemd-creds decrypt` in an agent's session, as the other keystores' readers (T05).
-- The Python `keyring` package is no longer taken by itself on a Linux where no desktop's keyring is behind it.
+- The Python `keyring` package is no longer taken by itself on a Linux where no desktop's keyring is behind it, nor
+  through its own backend to a Secret Service that has no keyring to write to (gnome-keyring on a server).

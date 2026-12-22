@@ -1,5 +1,5 @@
 """The keystore a Linux chooses by itself (wi-brain-vault-systemd-creds-proof): a desktop's Secret Service, else
-systemd-creds with systemd 256 or later and a TPM2, else none; a key stays where it was created; an entry that does not
+systemd-creds with systemd 256 to 263 and a TPM2, else none; a key stays where it was created; an entry that does not
 open is never read as no key. Every program is faked here (:class:`Linux`) and this machine's own keystores are made to
 refuse, so no test reaches them whatever the code under test picks."""
 
@@ -17,7 +17,10 @@ from brain import cli, config, keystore, msg, msgseal, uninstall, vault
 
 FAKE = Path(__file__).parent / "fixtures" / "fake_age.py"
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
-HOST, CHIP = "55b9ed1d38594d43a8319d2ebb332ac6", "ef4ac13679a9480ea7db68897f9f165d"   # systemd's creds-util.h
+# systemd's src/shared/creds-util.h: a user's entry under the host key alone, then with the TPM2 up to 261, then from 262
+# (its SRK pinned), then that with a signed PCR policy
+HOST, CHIP = "55b9ed1d38594d43a8319d2ebb332ac6", "ef4ac13679a9480ea7db68897f9f165d"
+PINNED, PINNED_PK = "2a1f877a4275431ab3f9ed1f5d8f6601", "16e492949f94400286758f94b7c52bc7"
 NO_BUS = "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY\n"
 
 
@@ -31,6 +34,7 @@ class Linux:
         self.opens = True           # False: an entry does not open (the TPM2 cleared, the service refuses)
         self.dead: set[str] = set()     # entries that do not open, the others do (made before the TPM2 was cleared)
         self.refuses = ""           # the entry systemd-creds fails to make
+        self.header = ""            # the id a new entry begins with, when not the one this systemd writes
         self.busctl = True          # False: a Linux without systemd's busctl
         self.locked = False         # the desktop's keyring: secret-tool then says nothing, as for no entry
         self.secrets: dict[str, str] = {}
@@ -113,7 +117,8 @@ class Linux:
         """An ordinary user's --with-key never reaches the service: it seals as it can."""
         if name == self.refuses:
             return 1, "", "Failed to encrypt: Connection reset by peer\n"
-        head = bytes.fromhex(CHIP if self.tpm and self.chip_works else HOST)
+        chip = CHIP if self.systemd < 262 else PINNED
+        head = bytes.fromhex(self.header or (chip if self.tpm and self.chip_works else HOST))
         blob = base64.b64encode(head + bytes(16) + json.dumps([name, value]).encode()).decode()
         Path(to).write_text("\n".join(blob[i:i + 69] for i in range(0, len(blob), 69)) + "\n", encoding="utf-8")
         return 0, "", ""
@@ -175,6 +180,9 @@ def status_text(cfg) -> str:
     (259, False, "no-service", "", None, "Cannot autolaunch D-Bus"),
     (259, True, "no-collection", "", "systemd-creds", "no keyring to write to"),      # gnome-keyring on a server
     (259, True, "no-collection", ":0", "secret-service", "Secret Service"),           # a desktop asks to create one
+    (262, True, "", "", "systemd-creds", "systemd 262 and a TPM2"),                   # the TPM2's SRK pinned
+    (263, True, "", "", "systemd-creds", "systemd 263 and a TPM2"),
+    (264, True, "", "", None, "systemd 264 is newer than the brain knows (256 to 263)"),
 ])
 def test_a_linux_chooses_its_keystore_and_says_why(linux, brain, monkeypatch, systemd, tpm, secret_tool, display,
                                                    chosen, why):
@@ -315,6 +323,28 @@ def test_the_keyring_package_needs_a_desktop_s_keyring(linux, brain, monkeypatch
     assert pick.name == ("keyring" if fits else None) and (fits or module in pick.why)
     with pytest.raises(keystore.KeystoreError, match="NoKeyringError"):
         keystore.backend("keyring").get("device")
+
+
+@pytest.mark.parametrize("module", ["keyring.backends.SecretService", "keyring.backends.libsecret"])
+@pytest.mark.parametrize("tool, display, chosen", [
+    (True, "", None), (True, ":0", "secret-service"), (False, "", None), (False, ":0", "keyring")])
+def test_the_keyring_package_is_not_taken_for_the_secret_service_just_refused(linux, monkeypatch, module, tool,
+                                                                              display, chosen):
+    """gnome-keyring on a server: secret-tool refused for no keyring to write to, then the package's own backend to the
+    same Secret Service (priority 5) was taken, and refused every write. Without secret-tool installed the package asks
+    the same; a desktop's session may create a keyring."""
+    linux.tpm, linux.secret_tool = False, "no-collection"
+    if not tool:
+        monkeypatch.setattr(shutil, "which", lambda name, *a, **k: "/usr/bin/busctl" if name == "busctl" else None)
+    if display:
+        monkeypatch.setenv("DISPLAY", display)
+    package = type("Package", (), {"get_keyring": staticmethod(
+        lambda: type("Keyring", (), {"__module__": module, "priority": 5})())})
+    monkeypatch.setattr(keystore.Keyring, "_mod", lambda self: package)
+    pick = keystore.choose()
+    assert pick.name == chosen
+    if not chosen:
+        assert "keyring: the keyring package's Secret Service: a Secret Service with no keyring to write to" in pick.why
 
 
 def test_a_key_in_the_keyring_package_stays_there(linux, monkeypatch):
@@ -502,6 +532,97 @@ def test_the_chip_seen_but_not_used_is_refused(linux, brain, brain_home):
     with pytest.raises(vault.VaultError, match="without the TPM2"):
         vault.device_init(cfg, found=fake_age(), rotate=True)
     assert entries(brain_home) == before
+
+
+@pytest.mark.parametrize("systemd, header, sealed", [
+    (259, "", "TPM2 and host key"),
+    (262, "", "TPM2 and host key (pinned SRK)"),
+    (263, "", "TPM2 and host key (pinned SRK)"),
+    (263, PINNED_PK, "TPM2 and host key (signed PCR policy, pinned SRK)"),
+    (259, "adbc4ca3efb64201ba881b6f2e4095ea", "TPM2 and host key (signed PCR policy)"),
+])
+def test_the_entries_systemd_seals_with_the_tpm2_are_kept_and_named(linux, brain, brain_home, systemd, header,
+                                                                     sealed):
+    """systemd 262 pins the TPM2's storage root key into a user's entry, under a new id: still the TPM2 and the host key.
+    The brain read only the ids before 262, and refused every key it chose to put there."""
+    linux.systemd, linux.header = systemd, header
+    cfg = brain()
+    vault.device_init(cfg, "box1", found=fake_age())
+    msg.key_init("box1", adapter=fake_age()["age"])
+    assert sorted(entries(brain_home)) == ["device.cred", "stream-msg.cred", "stream-sign.cred"]
+    assert vault.status(cfg, fake_age())["device"]["sealed_by"] == sealed and f", {sealed}," in status_text(cfg)
+    vault.device_init(cfg, found=fake_age(), rotate=True)
+    assert sorted(entries(brain_home))[:2] == ["device-previous.cred", "device.cred"]
+
+
+def test_a_key_made_before_systemd_262_rotates_after_it(linux, brain, brain_home):
+    """An upgrade: the entry made under the id of 261 opens, and a rotation writes both under the pinned SRK's."""
+    cfg = brain()
+    vault.device_init(cfg, "box1", found=fake_age())
+    old = vault.device_value(cfg)
+    linux.forget()
+    linux.systemd = 263
+    b = vault.machine_keystore()
+    assert b.name == "systemd-creds" and b.sealed_by("device") == "TPM2 and host key" and b.get("device") == old
+    vault.device_init(cfg, found=fake_age(), rotate=True)
+    assert b.get("device-previous") == old != b.get("device")
+    assert b.sealed_by("device-previous") == b.sealed_by("device") == "TPM2 and host key (pinned SRK)"
+
+
+def test_a_header_the_brain_does_not_know_is_refused_as_what_it_is(linux, brain, brain_home):
+    """A newer systemd's id: not "without the TPM2", which may be false, and neither a first key nor a rotation is
+    kept, the entry in place untouched."""
+    cfg = brain()
+    linux.header = "00112233445566778899aabbccddeeff"
+    with pytest.raises(vault.VaultError, match="a header the brain does not know") as exc:
+        vault.device_init(cfg, "box1", found=fake_age())
+    assert "without the TPM2" not in str(exc.value) and "256 to 263" in str(exc.value)
+    assert entries(brain_home) == {} and not vault.device_file().exists()
+    linux.header = ""
+    vault.device_init(cfg, "box1", found=fake_age())
+    before = entries(brain_home)
+    linux.header = "00112233445566778899aabbccddeeff"
+    with pytest.raises(vault.VaultError, match="a header the brain does not know"):
+        vault.device_init(cfg, found=fake_age(), rotate=True)
+    assert entries(brain_home) == before
+
+
+@pytest.mark.parametrize("text", ["*!not base64\n", "", "QUJD\n"])
+def test_a_file_that_is_no_header_is_unreadable_not_host_key(tmp_path, text):
+    f = tmp_path / "x.cred"
+    f.write_text(text, encoding="ascii")
+    seal = keystore.SystemdCreds._seal(f)
+    assert seal.startswith("a header the brain does not know") and not keystore.SystemdCreds._chip(seal)
+
+
+def test_a_header_the_brain_does_not_know_is_kept_when_the_owner_names_the_keystore(linux, brain, brain_home,
+                                                                                    monkeypatch):
+    """BRAIN_KEYSTORE=systemd-creds on a systemd newer than the brain: the owner's word, as for the host key alone;
+    status says it is not known, and a rotation stays under it once the variable is gone."""
+    linux.systemd, linux.header = 264, "00112233445566778899aabbccddeeff"
+    cfg = brain()
+    with monkeypatch.context() as m:
+        m.setenv("BRAIN_KEYSTORE", "systemd-creds")
+        vault.device_init(cfg, "box1", found=fake_age())
+    assert "a header the brain does not know (00112233445566778899aabbccddeeff)" in status_text(cfg)
+    vault.device_init(cfg, found=fake_age(), rotate=True)
+    assert sorted(entries(brain_home)) == ["device-previous.cred", "device.cred"]
+
+
+def test_an_entry_under_no_key_at_all_is_never_kept(linux, brain, brain_home, monkeypatch):
+    linux.header = "058469daf6f54324800549da0f8ea2fb"     # CRED_AES256_GCM_BY_NULL
+    monkeypatch.setenv("BRAIN_KEYSTORE", "systemd-creds")
+    with pytest.raises(vault.VaultError, match="no key at all"):
+        vault.device_init(brain(), "box1", found=fake_age())
+    assert entries(brain_home) == {}
+
+
+def test_the_ids_of_a_user_s_entry_with_the_tpm2(linux):
+    """The ids systemd-creds --user writes with a TPM2, as creds-util.h has them (v256 to v263): read independently
+    of the table, so a typo there fails here."""
+    assert {h: keystore.SystemdCreds.SEALS[h][:2] for h in (CHIP, PINNED, PINNED_PK, HOST)} == {
+        CHIP: (True, True), PINNED: (True, True), PINNED_PK: (True, True), HOST: (False, True)}
+    assert len(keystore.SystemdCreds.SEALS) == 15
 
 
 def test_a_new_entry_replaces_the_old_one_only_once_it_opens(linux, brain_home):

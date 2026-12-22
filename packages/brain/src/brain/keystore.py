@@ -10,7 +10,7 @@ One secret per name, readable by this machine's user only, never printed, never 
   into ``$BRAIN_HOME/vault/creds/<key>.cred`` with the TPM2 chip and systemd's host key: for a Linux without a desktop
   keyring (a server). Without a TPM2 systemd uses its host key alone, a file of the same disk: never by itself, only
   when ``BRAIN_KEYSTORE`` names this keystore; a fleet mixes machines with and without a TPM, since each machine's key
-  is its own;
+  is its own. Chosen by itself up to the newest systemd whose entries' headers the brain knows (263);
 - ``keyring``: the Python keyring package when it is importable (any system);
 - ``file``: ``$BRAIN_VAULT_IDENTITY_FILE``, a file the owner mounts (a container instance's Secret): read only;
 - ``memory``: a process-local dict, for the tests only (``BRAIN_KEYSTORE=memory``).
@@ -18,7 +18,7 @@ One secret per name, readable by this machine's user only, never printed, never 
 :func:`choose` picks ``$BRAIN_KEYSTORE`` when set, else the file when ``$BRAIN_VAULT_IDENTITY_FILE`` is set, else the
 keystore this machine's key was created in (its record, given by the caller), else the system's own: Credential Manager,
 the keychain, on Linux the Secret Service when one answers with a keyring to write to, then ``systemd-creds`` when
-systemd is 256 or later and a TPM2 is there, then keyring when it has a desktop's keyring behind it; none otherwise
+systemd is 256 to 263 and a TPM2 is there, then keyring when it has a desktop's keyring behind it; none otherwise
 (the vault is then "available, off" on this machine). It says why, and ``brain vault status`` shows it. On Linux a key
 that is there but does not open is an error (:class:`KeystoreError`), never read as no key: a caller would create
 another one over it.
@@ -247,14 +247,22 @@ class SecretService(Backend):
             return False, "secret-tool is not installed" if PLATFORM.startswith("linux") else ""
         try:
             self._lookup("probe", timeout=PROBE_S)       # no such entry: it reads nothing
-            graphical = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-            if not graphical and shutil.which("busctl"):
-                r = self._ask("ReadAlias", "s", "default", timeout=PROBE_S)
-                if r.returncode == 0 and r.stdout.strip() == 'o "/"':
-                    return False, "a Secret Service with no keyring to write to (no desktop session)"
+            if self.no_keyring():
+                return False, self.NO_KEYRING
         except KeystoreError as exc:
             return False, str(exc)
         return True, "a desktop's Secret Service answers"
+
+    NO_KEYRING = "a Secret Service with no keyring to write to (no desktop session)"
+
+    def no_keyring(self) -> bool:
+        """Whether the Secret Service answers with no keyring to write to and no desktop's session to create one
+        (gnome-keyring on a server): whoever writes to it through D-Bus, ``secret-tool`` or the keyring package."""
+        graphical = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        if graphical or not shutil.which("busctl"):
+            return False
+        r = self._ask("ReadAlias", "s", "default", timeout=PROBE_S)
+        return r.returncode == 0 and r.stdout.strip() == 'o "/"'
 
     def get(self, key):
         value = self._lookup(key)
@@ -308,16 +316,36 @@ class SystemdCreds(Backend):
     systemd seals with the TPM2 and its host key when it can, else with the host key alone, and exits 0 either way: an
     ordinary user's ``--with-key`` never reaches the service that seals. So each new entry's own header is read: one
     sealed without the TPM2 is refused, unless ``BRAIN_KEYSTORE`` named this keystore (``host_key``) or the entry it
-    replaces was already so."""
+    replaces was already so; one whose header the brain does not know is refused the same way, as what it is, never as
+    one without the TPM2."""
     name = "systemd-creds"
     run = staticmethod(_run)
     host_key = True      # an entry under the host key alone is accepted; False when the brain chose it (backend)
     VERSION = 256        # systemd-creds --user
-    # the first 16 bytes of an entry sealed for a user with the TPM2 and the host key: without, then with, a signed
-    # PCR policy (systemd's src/shared/creds-util.h, CRED_AES256_GCM_BY_HOST_AND_TPM2_HMAC[_WITH_PK]_SCOPED)
-    TPM2_IDS = ("ef4ac13679a9480ea7db68897f9f165d", "adbc4ca3efb64201ba881b6f2e4095ea")
-    HOST_ID = "55b9ed1d38594d43a8319d2ebb332ac6"     # CRED_AES256_GCM_BY_HOST_SCOPED: the host key alone
-    TPM2, HOST, UNKNOWN = "TPM2 and host key", "host key only, no TPM2", "its header is not one the brain knows"
+    NEWEST = 263         # the newest systemd whose headers SEALS was checked against: a newer one is not chosen
+    # An entry begins with the id of the key that seals it (struct encrypted_credential_header): every id systemd 256
+    # to 263 writes (src/shared/creds-util.h), whether the TPM2 then the host key seal it (CRED_KEY_REQUIRES_TPM2,
+    # CRED_KEY_REQUIRES_HOST), and what else binds it. systemd 262 pins the TPM2's storage root key into a new entry,
+    # under six new ids: a user's entry is BY_HOST_AND_TPM2_HMAC_SCOPED up to 261, ..._SCOPED_PINNED_SRK from 262.
+    PK, SRK, BOTH = "signed PCR policy", "pinned SRK", "signed PCR policy, pinned SRK"
+    SEALS: dict[str, tuple[bool, bool, str]] = {
+        # CRED_AES256_GCM_BY_HOST, then _SCOPED
+        "5a1c6a86df9d4096b1d5a65e0862f19a": (False, True, ""), "55b9ed1d38594d43a8319d2ebb332ac6": (False, True, ""),
+        # CRED_AES256_GCM_BY_TPM2_HMAC, then _WITH_PK
+        "0c7cc07b117645919c4b0bea08bc20fe": (True, False, ""), "faf7eb9341e3412ca1a436f95a29362f": (True, False, PK),
+        # CRED_AES256_GCM_BY_HOST_AND_TPM2_HMAC, _SCOPED, _WITH_PK, _WITH_PK_SCOPED
+        "93a894094874449090caf2fc93cab553": (True, True, ""), "ef4ac13679a9480ea7db68897f9f165d": (True, True, ""),
+        "af4950a849134eb1a73846304ff30c05": (True, True, PK), "adbc4ca3efb64201ba881b6f2e4095ea": (True, True, PK),
+        # from systemd 262: CRED_AES256_GCM_BY_TPM2_HMAC_PINNED_SRK, then _WITH_PK_PINNED_SRK
+        "d4062dfb71ad4c86804b40ef1180f1fc": (True, False, SRK), "5e2d5c7603724eaf843c6fb5f64098f5": (True, False, BOTH),
+        # CRED_AES256_GCM_BY_HOST_AND_TPM2_HMAC_PINNED_SRK, _SCOPED_PINNED_SRK, _WITH_PK_PINNED_SRK, _WITH_PK_SCOPED_...
+        "1414258818a240cd900bce862db5c7b9": (True, True, SRK), "2a1f877a4275431ab3f9ed1f5d8f6601": (True, True, SRK),
+        "afbfeaaceb6a4a3795419d135c47f37b": (True, True, BOTH), "16e492949f94400286758f94b7c52bc7": (True, True, BOTH),
+        # CRED_AES256_GCM_BY_NULL: no key at all
+        "058469daf6f54324800549da0f8ea2fb": (False, False, ""),
+    }
+    TPM2, HOST, NULL = "TPM2 and host key", "host key only, no TPM2", "no key at all (systemd's null key)"
+    UNKNOWN = "a header the brain does not know"
 
     def available(self):
         return PLATFORM.startswith("linux") and bool(shutil.which("systemd-creds"))
@@ -330,6 +358,9 @@ class SystemdCreds(Backend):
             version = int(m.group(1)) if m else 0
             if version < self.VERSION:
                 return False, f"systemd {version or '?'}, {self.VERSION} or later is needed"
+            if version > self.NEWEST:
+                return False, (f"systemd {version} is newer than the brain knows ({self.VERSION} to {self.NEWEST}): it "
+                               "could not tell that the TPM2 seals a key there; BRAIN_KEYSTORE=systemd-creds uses it")
             # 0 only when systemd itself can use the chip (firmware, driver, libraries); 257 moved the verb
             tool = "systemd-analyze" if version > 256 and shutil.which("systemd-analyze") else "systemd-creds"
             r = self.run([tool, "has-tpm2"], timeout=PROBE_S)
@@ -352,12 +383,21 @@ class SystemdCreds(Backend):
 
     @classmethod
     def _seal(cls, f) -> str:
-        """What an entry is sealed with: its header says it (base64, the key's type first)."""
+        """What an entry is sealed with, in words: its header's first 16 bytes name it (base64, as systemd writes)."""
         try:
-            head = base64.b64decode("".join(f.read_text(encoding="ascii").split())[:24])[:16].hex()
+            head = base64.b64decode("".join(f.read_text(encoding="ascii").split())[:24], validate=True)[:16].hex()
         except (OSError, ValueError):
-            return cls.UNKNOWN
-        return cls.TPM2 if head in cls.TPM2_IDS else cls.HOST if head == cls.HOST_ID else cls.UNKNOWN
+            head = ""
+        if head not in cls.SEALS:
+            return f"{cls.UNKNOWN} ({head or 'unreadable'})"
+        tpm2, host, extra = cls.SEALS[head]
+        said = cls.TPM2 if tpm2 and host else "TPM2 only, no host key" if tpm2 else cls.HOST if host else cls.NULL
+        return f"{said} ({extra})" if extra else said
+
+    @classmethod
+    def _chip(cls, seal: str) -> bool:
+        """Whether the TPM2 seals an entry, as :meth:`_seal` says it."""
+        return seal.startswith("TPM2")
 
     def sealed_by(self, key):
         f = self.file(key)
@@ -379,13 +419,26 @@ class SystemdCreds(Backend):
     def _decrypt(self, key, f):
         return self.run(["systemd-creds", "--user", "decrypt", f"--name={key}", str(f), "-"])
 
-    def _host_key_ok(self, key: str) -> bool:
-        """Whether ``key`` may be sealed without the TPM2: asked by name, or its entry already is (a rotation moves
-        ``<key>`` to ``<key>-previous``, as protected as it was)."""
+    def _refused(self, key: str, seal: str) -> str:
+        """Why a new entry sealed so is not kept ('' when it is): one sealed with the TPM2 always is; none without a
+        key at all; the host key alone, or a header the brain does not know, when asked by name or when the entry it
+        replaces was already so (a rotation moves ``<key>`` to ``<key>-previous``, as protected as it was)."""
+        if self._chip(seal):
+            return ""
+        if seal == self.NULL:
+            return "systemd-creds wrote the key with no key at all (its null key): refused, nothing kept"
         if self.host_key:
-            return True
+            return ""
         old = next((f for f in (self.file(key), self.file(key.removesuffix("-previous"))) if f.is_file()), None)
-        return old is not None and self._seal(old) == self.HOST
+        if old is not None and self._seal(old) == seal:
+            return ""
+        if seal == self.HOST:
+            return ("systemd-creds sealed the key without the TPM2 (its host key alone, a file of this disk): refused, "
+                    "nothing kept; BRAIN_KEYSTORE=systemd-creds accepts it")
+        return (f"systemd-creds wrote the key under {seal}: whether the TPM2 seals it cannot be told, so it is "
+                f"refused and nothing kept, the entry in place left as it is; the brain knows the headers of systemd "
+                f"{self.VERSION} to {self.NEWEST}. A brain that knows this one, or BRAIN_KEYSTORE=systemd-creds, "
+                "accepts it")
 
     def set(self, key, value):
         f = self.file(key)
@@ -396,9 +449,9 @@ class SystemdCreds(Backend):
                          stdin=_one_line(value))
             if r.returncode:
                 raise KeystoreError(f"systemd-creds: encrypt failed ({_said(r, value)})")
-            if self._seal(part) != self.TPM2 and not self._host_key_ok(key):
-                raise KeystoreError("systemd-creds sealed the key without the TPM2 (its host key alone, a file of this "
-                                    "disk): refused, nothing kept; BRAIN_KEYSTORE=systemd-creds accepts it")
+            refused = self._refused(key, self._seal(part))
+            if refused:
+                raise KeystoreError(refused)
             r = self._decrypt(key, part)
             if r.returncode or r.stdout.strip() != value.strip():
                 raise KeystoreError(f"systemd-creds: the new entry does not open (exit {r.returncode}): not kept")
@@ -441,7 +494,16 @@ class Keyring(Backend):
             return False, f"the keyring package does not answer ({type(exc).__name__})"
         if not good:
             return False, f"the keyring package has no desktop's keyring behind it ({type(first).__module__})"
+        if self.SECRET_SERVICE.search(type(first).__module__):
+            try:     # the same Secret Service secret-tool writes to: no keyring there is none for the package either
+                none = SecretService().no_keyring()
+            except KeystoreError as exc:
+                return False, f"the keyring package's Secret Service: {exc}"
+            if none:
+                return False, f"the keyring package's Secret Service: {SecretService.NO_KEYRING}"
         return True, "the Python keyring package"
+
+    SECRET_SERVICE = re.compile(r"(?i)secretservice|libsecret")    # keyring.backends.SecretService, .libsecret
 
     def _call(self, name, *args):
         """Any failure of the package or of its backend as a KeystoreError: its type only, never its text."""
@@ -543,9 +605,9 @@ def ways() -> str:
     """What gives a machine without a keystore one: its owner's choice."""
     if not PLATFORM.startswith("linux"):
         return "Credential Manager (Windows), the keychain (macOS) or the Python keyring package"
-    return ("a TPM2 systemd can use (turned on in the firmware, the libtss2 libraries installed) and systemd 256 or "
-            "later; or a key file you make and mount, for the vault only (BRAIN_VAULT_IDENTITY_FILE); or "
-            "BRAIN_KEYSTORE=systemd-creds, which accepts systemd's host key alone, a file of the same disk "
+    return ("a TPM2 systemd can use (turned on in the firmware, the libtss2 libraries installed) and systemd 256 to "
+            f"{SystemdCreds.NEWEST}; or a key file you make and mount, for the vault only (BRAIN_VAULT_IDENTITY_FILE); "
+            "or BRAIN_KEYSTORE=systemd-creds, which accepts systemd's host key alone, a file of the same disk "
             "(docs/vault.md, « Where each machine keeps its key »)")
 
 
