@@ -130,40 +130,46 @@ class Declared:
         self.machine: dict[Path, object] = {}   # a machine path -> its store (of two stores of one path, the first)
         for base, s in classes.machine_bases(self.stores):
             self.machine.setdefault(base, s)
-        self._folders: dict[Path, tuple[list[Path], list[str], object]] = {}
+        self._folders: dict[Path, list[tuple[Path, str | None, object]]] = {}
 
-    def _folder(self, d: Path) -> tuple[list[Path], list[str], object]:
-        """(``d`` resolved, then the same folder of the main checkout when ``d`` is in a linked worktree; their paths
-        in the config's repo, none outside it; the strictest machine store that holds one of them). A worktree's file
-        is classed as the same file of its main checkout, the stricter of the two kept: beside the checkout (outside
-        the config's folder) or inside it (``<repo>/.claude/worktrees/<name>``), a file there never falls below its
-        class in the main checkout (an export from a worktree, and the stores brain.projects.seen_from reads
-        there)."""
+    def _folder(self, d: Path) -> list[tuple[Path, str | None, object]]:
+        """The places of ``d``, each (resolved, its path in the config's repo or None outside it, the machine store
+        that holds it): ``d`` itself, then, when ``d`` is in a linked worktree, the same folder of the main checkout
+        (beside the checkout, outside the config's folder, or inside it, ``<repo>/.claude/worktrees/<name>``, where its
+        own path matches no glob). :meth:`store_of` classes a file at each place and keeps the strictest, so an export
+        from a worktree, and the stores brain.projects.seen_from reads there, never fall below the main checkout's
+        class, nor below private by default."""
         if d not in self._folders:
-            seen = [d.resolve()]
-            same = _in_main_checkout(seen[0])
+            places = [d.resolve()]
+            same = _in_main_checkout(places[0])
             if same is not None:
-                seen.append(same)
-            rels = [x.relative_to(self.root).as_posix() for x in seen if x.is_relative_to(self.root)]
-            held = _strictest(next((self.machine[x] for x in (y, *y.parents) if x in self.machine), None)
-                              for y in seen)
-            self._folders[d] = seen, rels, held
+                places.append(same)
+            self._folders[d] = [(p, p.relative_to(self.root).as_posix() if p.is_relative_to(self.root) else None,
+                                 next((self.machine[x] for x in (p, *p.parents) if x in self.machine), None))
+                                for p in places]
         return self._folders[d]
 
     def store_of(self, f: Path):
         """(the file's label, the declared store that classes it or None): the first store whose glob matches its
         path in the config's repo, or the store of the deepest machine path that holds it ($BRAIN_HOME/..., ~/...),
-        in or out of the repo, the stricter of the two; for a file of a linked worktree, the strictest of its own
-        and of the same file of the main checkout (:meth:`_folder`)."""
+        in or out of the repo, the stricter of the two. A file of a linked worktree is classed so at its own place
+        and at the same file of the main checkout (:meth:`_folder`), the strictest kept, a place no store declares
+        counting as private: None (private by default) when that is the strictest."""
         from . import classes
         if f.is_symlink():   # a link is classed where its file is
             f = f.resolve()
-        seen, inside, held = self._folder(f.parent)
-        rels = [f.name if r == "." else f"{r}/{f.name}" for r in inside]
-        by_glob = [classes.store_of(self.stores, r) for r in rels] if self.stores else []
-        # a machine path that is the file itself is deeper than any folder's
-        m = _strictest(self.machine.get(x / f.name) for x in seen) or held
-        return (rels[-1] if rels else (seen[0] / f.name).as_posix()), _strictest([*by_glob, m])
+        found, labels = [], []
+        for folder, inside, held in self._folder(f.parent):
+            p = folder / f.name
+            rel = "" if inside is None else f.name if inside == "." else f"{inside}/{f.name}"
+            s = classes.store_of(self.stores, rel) if rel and self.stores else None
+            m = self.machine.get(p, held)   # a machine path that is the file itself is deeper than any folder's
+            found.append(_strictest([s, m]))
+            labels.append(rel or p.as_posix())
+        best = _strictest(found)
+        if best is not None and None in found and _rank(best.cls) < _rank("private"):
+            best = None   # an undeclared place is private: never let a lower class through
+        return labels[-1], best
 
 
 def store_class(cfg, store: Path, project: str) -> tuple[str, str]:

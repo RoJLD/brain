@@ -9,7 +9,7 @@ section: Fixes
   load there (« unknown target », its sync failed, `brain views --write --commit` committed nothing), and a store that
   loaded got its board's blockers and its module views from the main checkout's statuses and `modules.yaml`. The main
   checkout's copy of a store no longer counts as another store for that store itself, so an id deleted on the tip no
-  longer resolves from it. `brain graph export` classes a worktree's file as the stricter of its own path and the same
-  file of the main checkout (`classes.stores` globs and machine paths, a worktree beside the checkout or inside it),
-  where it fell to « private by default », and leaves out a personal-sphere id that the tip alone holds
-  (`wi-brain-sigma-partial-load`).
+  longer resolves from it. `brain graph export` classes a worktree's file at its own place and as the same file of the
+  main checkout (`classes.stores` globs and machine paths, a worktree beside the checkout or inside it), the strictest
+  kept and an undeclared place counting as private, so a confidential store is refused from a worktree as it is from
+  the main checkout; it also leaves out a personal-sphere id that the tip alone holds (`wi-brain-sigma-partial-load`).

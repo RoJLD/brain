@@ -187,6 +187,20 @@ def test_a_file_of_a_worktree_is_classed_as_in_its_main_checkout(tmp_path, monke
     assert code == 2 and not (tmp_path / "lab.json").exists()
 
 
+@pytest.mark.parametrize("inside", [False, True], ids=["beside", "inside"])
+def test_a_worktree_file_never_falls_below_private_by_its_main_checkouts_class(tmp_path, monkeypatch, make_repo,
+                                                                                inside):
+    from brain import config
+    root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})
+    if inside:
+        wt = root / ".claude" / "worktrees" / "x"
+        run_git(root, "worktree", "add", "-q", "-b", "inside", str(wt))
+    _config(root, monkeypatch, classes={"stores": {"open": {"class": "public", "paths": ["prog/graph/**"]}}})
+    cfg = config.load(wt)
+    assert jsonld.store_class(cfg, root / "prog" / "graph", "prog")[0] == "public"
+    assert jsonld.store_class(cfg, wt / "prog" / "graph", "prog")[0] == "private"   # its own place is undeclared
+
+
 def test_a_machine_path_classes_a_worktree_of_the_checkout_it_holds(tmp_path, monkeypatch, make_repo):
     from brain import config
     root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})
