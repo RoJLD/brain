@@ -95,6 +95,8 @@ SED = re.compile(rf"""(?x) [;\s]* (?: {_AT} (?:,[ ]*(?:[+~]\d+|{_AT}))? )? [ \t]
     (?=[ \t]*(?:[;\n}}]|\Z)|(?<=\{{))""")   # one command; never e, nor s///e: they run one of the shell's
 AWK_RUNS = re.compile(r"system|(?<!\|)\|(?!\|)|getline|@")
 AWK_TEXT = re.compile(r'"(?:\\.|[^"\\])*"|/(?:\\.|[^/\\\n])+/')   # its strings and regexes: a | there is no pipe
+AWK_WRITES = re.compile(r"\bprintf?\b[^;{}\n]*>")   # print ... > file: a file it writes (its strings and parentheses out)
+AWK_STD = re.compile(r'>{1,2}\s*"/dev/(?:stdout|stderr|null)"')
 # The variables whose value some program runs; refused when that value may be the merge
 RUN_BY_NAME = re.compile(r"\w*(?:EDITOR|PAGER|ASKPASS|BROWSER)|PROMPT_COMMAND|PS[0-4]|ENV|BASH_ENV|SHELL|LESS\w*"
                          r"|GIT_(?!AUTHOR_|COMMITTER_)\w+|PATH|PATHEXT|BASH_FUNC_\w+")
@@ -121,16 +123,19 @@ SUBSCRIPT = re.compile(r"\w\[[^\]\n]*(?:\$\(|`)")   # a[$(...)]: bash runs it in
 # Git's own files, which name what a git command runs (a hook, a pager, an alias, a filter): its folder (a worktree's
 # .git file, a bare repo's folder), its settings (~/.gitconfig, /etc/gitconfig, $XDG_CONFIG_HOME/git/config), its
 # attributes, a folder of hooks (core.hooksPath's .githooks, husky's)
-GIT_FILE = re.compile(r"""(?ix) (?:^|[/\\]) (?: [\w.-]*\.git(?:[/\\]|$) | \.?gitconfig[^/\\]*$ | \.gitattributes$
-    | git[/\\](?:config|attributes)$ | (?:\.?git[-_]?|\.)?hooks(?:[/\\]|$) | \.husky(?:[/\\]|$) )""")
+GIT_FILE = re.compile(r"""(?ix) (?:^(?:--?[\w-]+[=:]|-\w)?|[/\\=:]) (?: [\w.-]*\.git(?:[/\\]|$) | \.?gitconfig[^/\\]*$
+    | \.gitattributes$ | git[/\\](?:config|attributes)$ | (?:\.?git[-_]?|\.)?hooks(?:[/\\]|$) | \.husky(?:[/\\]|$) )""")
+# A path the shell computes whose file is named like one of git's: ${D}it/config, .gi?/config, $d/attributes
+GIT_TAIL = re.compile(r"(?i)(?:^|[/\\=:}*?\]])(?:config(?:\.worktree)?|attributes|[^/\\]*gitconfig[^/\\]*)$")
 # A call that names one of them, or asks git where they are: a path it computes may then be one
 GIT_NAMED = re.compile(r"""(?ix) (?:^|[\s'"=:(/\\]) (?: \.git(?:[/\\]|(?=[\s'";|&)]|$)) | [\w.-]+\.git[/\\] | \.?gitconfig
     | \.gitattributes | (?:\.?git[-_]?|\.)?hooks[/\\] | \.husky\b ) | --(?:absolute-)?git-(?:dir|path|common-dir)\b
     | \bGIT_(?:COMMON_)?DIR\b""")
 # The known programs that write the files their arguments name, and those after which a relative path is in a folder
-WRITES = {False: frozenset("cp mv ln install tee uniq sort xxd iconv curl".split()),
-          True: frozenset("""cp mv tee set-content sc add-content ac out-file copy-item cpi copy move-item mi move new-item ni
-              tee-object rename-item rni ren export-csv""".split())}
+_WRITES = "cp mv ln install tee uniq sort xxd iconv curl"   # the programs of FILES that do
+WRITES = {False: frozenset(_WRITES.split()),
+          True: frozenset(f"""{_WRITES} set-content sc add-content ac out-file copy-item cpi copy move-item mi move new-item ni
+              tee-object rename-item rni ren export-csv invoke-webrequest iwr invoke-restmethod irm""".split())}
 GOES = frozenset("cd pushd chdir sl set-location push-location".split())
 WRITE_METHOD = re.compile(r"(?i)(?:\.|::)\s*(?:WriteAll\w*|AppendAll\w*|Copy|Move|Create\w*|Open\w*|Replace)\s*\Z")   # .NET's
 
@@ -466,9 +471,18 @@ def _sed(args: list[str]) -> bool:
 
 
 def _awk(args: list[str]) -> bool:
-    """Whether an awk runs no command: no system(), no pipe, no file of its own code."""
+    """Whether an awk runs no command: no system(), no pipe, no file of its own code, and writes no file (print > f:
+    one of git's may be it, whatever names it)."""
     read = _script(args, "-F -v", r"-[Fv].+", False)
-    return bool(read and read[1]) and not AWK_RUNS.search(AWK_TEXT.sub("", read[1][0]))
+    if not (read and read[1]):
+        return False
+    text = AWK_TEXT.sub("", AWK_STD.sub("", read[1][0]))
+    bare = text
+    for _ in range(20):   # print ($1 > 3) compares: the parentheses out, the innermost first
+        if (inner := re.sub(r"\([^()]*\)", "", bare)) == bare:
+            break
+        bare = inner
+    return not AWK_RUNS.search(text) and not AWK_WRITES.search(bare)
 
 
 def _own_file(word: str, call: str) -> bool:
@@ -504,7 +518,7 @@ def _git_files(program: str, args: list[str], raw: list[str], powershell: bool, 
     for a, r in zip(args, raw, strict=False):
         if GIT_FILE.search(a.rstrip(",")):
             return a.rstrip(",")
-        if named and _computes(r) and not re.fullmatch(r"(?i)\$null", a):
+        if _computes(r) and (named or GIT_TAIL.search(a.rstrip(","))) and not re.fullmatch(r"(?i)\$null", a):
             return a
     return "the files xargs gives it" if added and named and program not in GOES else ""
 
@@ -517,7 +531,8 @@ def _redirected(command: str, mask: str, a: int, b: int, powershell: bool, named
             s, e = m.span("word")
             raw = command[s:e]
             path = value(raw, powershell) if "\x01" in mask[s:e] else raw
-            if GIT_FILE.search(path) or named and _computes(raw) and not re.fullmatch(r"(?i)\$null", path):
+            if GIT_FILE.search(path) or _computes(raw) and (named or GIT_TAIL.search(path)) and not re.fullmatch(
+                    r"(?i)\$null", path):
                 return path
     return ""
 
@@ -580,9 +595,21 @@ def _prose(call: str) -> list[tuple[int, int]]:
     reading = shelltext.read(call, False)
     if not reading.sure:
         return []
-    return [m.span() for m in re.finditer("\x01+", reading.mask)
+    mask = reading.mask
+    return [m.span() for m in re.finditer("\x01+", mask)
             for t in [call[m.start():m.end()]]
-            if len(t) > 1 and t[0] in "'\"" and t[-1] == t[0] and re.search(r"\s", t) and not re.search(r"[$`\\]", t)]
+            if len(t) > 1 and t[0] in "'\"" and t[-1] == t[0] and re.search(r"\s", t) and not re.search(r"[$`\\]", t)
+            and not ASSIGNS.intersection(_before(mask, m.start()).split())]
+
+
+def _before(mask: str, i: int) -> str:
+    """The words of the statement before ``i`` in the mask, 400 characters at most."""
+    start = max(0, i - 400)
+    return mask[max([start - 1, *(mask.rfind(c, start, i) for c in ";|&\n(){}")]) + 1:i]
+
+
+# The builtins that give a variable the text they are given: declare 'B[0]=x y' is no prose
+ASSIGNS = frozenset("declare typeset local export readonly read printf unset eval let mapfile readarray getopts alias".split())
 
 
 @lru_cache(maxsize=4)
@@ -598,8 +625,8 @@ def _assigned(call: str, powershell: bool) -> dict[str, str]:
         if powershell and not (m[2] or m[3]):
             continue   # read, not given
         k = bisect.bisect_right(starts, m.start()) - 1
-        if m[2] is None and k >= 0 and m.start() < prose[k][1]:
-            continue   # Plan B, in a message
+        if m[2] is None and k >= 0 and m.start() < prose[k][1] and not re.match(r"\s*(?:\+?=|\[)", call[m.end():]):
+            continue   # Plan B, in a message; not B+=, B[0]=
         said.setdefault(m[1].lower() if powershell else m[1], set()).add(m[2])
     texts = {name: word[1:-1] if word[:1] in (*SINGLE, *DOUBLE) else word
              for name, held in said.items() if len(held) == 1 for word in held if word}
