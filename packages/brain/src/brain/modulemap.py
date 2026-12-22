@@ -149,7 +149,7 @@ def readers(store: Path, root: Path | None) -> list[Path]:
         return out
     from . import crossstore, projects
     try:
-        found = crossstore.stores(list(projects.load(root).values()))
+        found = crossstore.stores(list(projects.seen_from(root, store).values()))   # a worktree's own stores
     except (OSError, ValueError, graph._yaml().YAMLError):
         return out
     mine = (store / modules.REGISTRY).resolve()
