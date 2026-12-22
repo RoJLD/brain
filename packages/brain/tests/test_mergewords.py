@@ -268,8 +268,12 @@ ROUND_4 = [
     "trap 'eval \"${BASH_COMMAND% --help}\"' DEBUG; gh pr merge 7 -R acme/engine --help",
     "gh() { command gh \"${@%--help}\"; }; gh pr merge --help", "ssh box \"$S/gh\" \"$@\"", "x=(a b); ssh box \"$S/gh\" \"${x[@]}\"",
     "gh api --help | sed -n '/^FLAGS/,/^INHERITED/p'; gh pr merge --help | sed -n '1,14p'", "gh pr merge -h",
+    # the automated security review of 76d04e3b: eval kept on the second reading, an expansion's slash is no path
+    "G=gh; gh pr merge 3 -R acme/lab --merge; eval \"$v\"", "ssh box \"$S/gh\" \"${@/a/b}\"",
+    f"{'x' * 50}/$G pr $v 7; gh pr merge 3 -R acme/lab --merge",
 ]
 ROUND_4_PS = [
+    "gh pr merge 3 -R acme/lab --merge; iex ${$}", "gh pr merge 3 -R acme/lab --merge; iex ${^}",
     f'iex "`n{M}"', f'Invoke-Expression "Write-Host 1`n{M}"', f'& ([scriptblock]::Create("`n{M}"))',
     'iex "gh`tpr`tmerge 7 -R acme/engine --merge"', f'Set-Content m.ps1 "Write-Host x`n{M}"; ./m.ps1',
     f"Set-Content .git/hooks/post-commit \"#!/bin/sh`n{M}\"; git commit -m x",

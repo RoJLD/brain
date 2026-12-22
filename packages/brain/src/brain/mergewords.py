@@ -271,10 +271,12 @@ def value(raw: str, powershell: bool) -> str:
 
 class Found(NamedTuple):
     """A statement that runs gh on a merge, or may. ``words``: those after ``gh`` when it is written plainly, else None;
-    ``program``: the one that may run gh's merge, '' when the statement itself is gh's."""
+    ``program``: the one that may run gh's merge, '' when the statement itself is gh's; ``held``: that program is held
+    by a variable, or runs the text it is given (eval, iex)."""
     text: str
     words: tuple[str, ...] | None
     program: str = ""
+    held: bool = False
 
 class _Call(NamedTuple):
     """What the whole call says, for each statement of it, inside a string or not."""
@@ -369,14 +371,14 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
             return Found(command[spots[j][0]:b], plain if plain and merges(list(plain)) else None)   # by these words alone
         return Found(text, None, "gh") if (call.names or call.says) and (added or not _in_clear(args, args_raw)) else None
     if EXPANDS.search(program) and program not in NAMED_ALONE:   # a program the text does not say: $GH pr merge, & $c
-        return Found(text, None, word[:40]) if call.names or call.says or merges(args[:60], call.text, args_raw[:60]) else None
+        return Found(text, None, word[:40], True) if call.names or call.says or merges(args[:60], call.text, args_raw[:60]) else None
     if call.says and program in RUNS_TEXT and any(GH_WORD.search(a) or re.match(r'"?\$(?!\()', r) for a, r in zip(args, args_raw, strict=False)):
-        return Found(text, None, program[:40])
+        return Found(text, None, program[:40], True)
     seen = 0   # a program that may run the command after it: env gh $sub, ssh box gh $sub; echo's too, unread
     for k, w in enumerate(words[j + 1:], j + 1):
         after = words[k + 1:k + 61]
-        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (
-            bool(after) and not re.search(r"[/\\]", raw[k + 1])))   # gh, "$S/gh" "$@"; not the files "$S/gh" "$S/x"
+        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (   # gh, "$S/gh" "$@"; not the files "$S/gh" "$S/x"
+            bool(after) and not re.search(r"[/\\]", re.sub(r"\$\{[^}]*\}|\$\([^)]*\)", "", raw[k + 1]))))
         seen += named_gh
         if seen > 9:
             return Found(text, None, program[:40])
@@ -447,7 +449,7 @@ def statements(command: str, powershell: bool) -> tuple[Found, ...]:
     if plain and len(plain) < len(found):   # the words of a merge judged for itself are no text of the call
         call = _call(outside(command, plain))
         if not call.names:   # but a program held by a variable stays: $G pr $v may make those words again
-            held = [f for f in found if f.words is None and f.program and EXPANDS.search(f.program)]
+            held = [f for f in found if f.held]
             again = _read(command, powershell, call._replace(raw=command), 0)
             found = again + [f for f in held if f not in again]
     return tuple(found)
@@ -455,7 +457,7 @@ def statements(command: str, powershell: bool) -> tuple[Found, ...]:
 
 # What makes a statement's own words again in the next one: bash's last argument ($_), PowerShell's last and first
 # tokens of the line before ($$, $^)
-LAST_WORD = {False: re.compile(r"\$_(?![A-Za-z0-9_])|\$\{_(?![A-Za-z0-9_])"), True: re.compile(r"\$[$^]")}
+LAST_WORD = {False: re.compile(r"\$_(?![A-Za-z0-9_])|\$\{_(?![A-Za-z0-9_])"), True: re.compile(r"\$(?:[$^]|\{[$^]\})")}
 
 
 def outside(command: str, found: tuple[Found, ...] | list[Found]) -> str:

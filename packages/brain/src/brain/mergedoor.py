@@ -344,7 +344,7 @@ def call_refusal(command: str, powershell: bool, runs: list[list[str]]) -> str:
                 f"which may make it another merge: run the next command in a call of its own; {way}")
     runs_it = [f.program for f in found if f.words is None and f.program]
     held = next((f.program for f in found if f.words is None and f.program and mergewords.named(f.text) and (
-        f.program == "gh" or mergewords.EXPANDS.search(f.program))), "")   # $GH pr merge 7: what the text does not say
+        f.program == "gh" or f.held)), "")   # $GH pr merge 7: what the text does not say
     if held or (runs_it and not texts):
         return (f"refused: this call may merge by gh through {held or runs_it[0]!r}, which may run the command it is "
                 "given (gh's subcommand or the merge's words held by a variable, or another program before gh); "

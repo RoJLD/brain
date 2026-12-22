@@ -390,7 +390,9 @@ brain ship 152                     # the merger merges it, once its door holds
   that an earlier call or the Write tool wrote and that runs gh itself; a `gh` alias made before the call; a graphql
   query in a file, or in a variable the call does not set; a program the call does not name (`$TOOL` from the
   environment); gh's verb held by a variable of another language's code (`v='merge'; ['gh', 'pr', v]`) or the merge's
-  letters put together by the call (a decoded text); a repo named by its former name; a branch merged with no pull
+  letters put together by the call (a decoded text); the words of a plain merge elsewhere read back and rewritten by
+  another statement of the call by a way the guard does not list (bash's `BASH_COMMAND`, `fc`, `history`, `${!x}`, a
+  nameref; `$_`, `${_...}` and PowerShell's `$$` and `$^` are refused); a repo named by its former name; a branch merged with no pull
   request (a push to the base). And of the merger's own proof: a base that left the set's tree and came back to it with a
   commit the PR holds. The door on GitHub's side, below, closes the first ones.
 
