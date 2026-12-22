@@ -129,6 +129,32 @@ def test_merger_run_refuses_a_queued_pr_of_a_repo_merged_elsewhere(central, tmp_
     assert "the merger does not run here" in capsys.readouterr().err
 
 
+def test_a_running_entry_a_killed_run_left_is_refused_and_a_live_ones_kept(central, monkeypatch):
+    import os
+
+    from brain import filelock
+
+    _merge_cfg(central, {"repos": {"acme/engine": {"merger": "box9"}}})
+    live = {"host": filelock.host(), "pid": os.getpid(), "pstart": "", "token": "t-live"}
+    rows = [{"repo": "acme/engine", "pr": 1, "status": "running", "merger": {**live, "pid": 2 ** 22 + 12345}},
+            {"repo": "acme/engine", "pr": 2, "status": "running", "merger": live},
+            {"repo": "acme/engine", "pr": 3, "status": "merged"}, {"repo": "acme/lab", "pr": 4, "status": "queued"},
+            {"repo": "Acme/Engine", "pr": 5, "status": "queued"}, "junk"]
+    monkeypatch.setattr(filelock, "pid_alive", lambda pid, pstart="": pid == os.getpid())
+    assert [e["pr"] for e, why in merger.foreign(rows)] == [1, 5]
+    assert all("merge.repos.acme/engine.merger names box9" in why.replace("Acme/Engine", "acme/engine")
+               for _e, why in merger.foreign(rows))
+
+
+def test_the_prs_repo_behind_an_ssh_host_alias_is_read_from_gh(central, tmp_path):
+    rules = _locate_rules(tmp_path, "git@github-work:acme/engine.git")   # the URL names no github.com
+    view = ship.Result(0, json.dumps({"url": "https://github.com/acme/engine/pull/12"}))
+    assert merger.repo_of("12", tmp_path / "lab", runner=Fake(tmp_path, [*rules, (r"^gh pr view", view)])) == \
+        "acme/engine"
+    down = Fake(tmp_path, [*rules, (r"^gh pr view", ship.Result(124, "", "slow"))])
+    assert merger.repo_of("12", tmp_path / "lab", runner=down) == ""   # the brain-wide answer then
+
+
 def test_merge_ready_names_the_merger_of_the_prs_repo(central, tmp_path, capsys, monkeypatch):
     from brain import mergeready
     from brain.commands import merge_check

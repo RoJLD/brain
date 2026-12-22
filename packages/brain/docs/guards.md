@@ -1105,9 +1105,10 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   merge`, `gh api` with `PUT` on a pull request's `/merge` and `gh api graphql`'s `mergePullRequest`, in the call or
   a command it runs (`bash -c`, a wrapper), are refused on every other machine, the reason naming
   the ship request (`brain ship <pr>`: the label `brain-ship`, read by the merger's `brain ship --run`); `brain ship
-  --run` refuses to start there too. Without `merge.merger`, nothing changes. A repo's own merger
-  (`merge.repos.<owner/name>.merger`, wi-brain-merger-per-repo) is read by `brain ship`, `brain merge-ready` and the
-  night, not yet by this guard: it reads `merge.merger` alone, the repo of the merge left unread. Override, the
+  --run` refuses to start there too, unless a repo names that machine its merger. Without `merge.merger`, nothing
+  changes. A repo's own merger (`merge.repos.<owner/name>.merger`, wi-brain-merger-per-repo) is read by `brain
+  ship`, `brain merge-ready` and the night, not yet by this guard: it reads `merge.merger` alone, the repo of the
+  merge left unread. Override, the
   owner's: `BRAIN_GUARD_ALLOW=merges:merger`.
 
 - **A second PR of one item** (`merges:same-item`; wi-brain-no-double-work, brain.sameitem): with claims on

@@ -32,7 +32,7 @@ import re
 
 LABEL = "brain-ship"
 LABEL_COLOR = "0e8a16"
-LABEL_TEXT = "a ship request: the merger (config.json merge.merger) merges it through brain ship --run"
+LABEL_TEXT = "a ship request: the repo's merger (config.json merge) merges it through brain ship --run"
 MERGE_API = re.compile(r"(?:^|/)repos/[^/\s]+/[^/\s]+/pulls/\d+/merge/?$")
 
 
@@ -108,13 +108,17 @@ def merges_nothing(cfg_data: dict | None = None) -> str:
 
 
 def foreign(rows: list[dict], cfg_data: dict | None = None) -> list[tuple[dict, str]]:
-    """(entry, why) of each queued entry of ``rows`` whose repo's merger is another machine: queued before
-    config.json named that merger, it is not this machine's to merge."""
+    """(entry, why) of each open entry of ``rows`` whose repo's merger is another machine: queued before config.json
+    named that merger (or left running by a killed run), it is not this machine's to merge. A running entry a live
+    merger of this host holds is left to it."""
+    from . import ship
     data = _data(cfg_data)
     out = []
     for e in rows:
-        why = elsewhere(data, str(e.get("repo") or "")) if isinstance(e, dict) and e.get("status") == "queued" \
-            else ""
+        if not isinstance(e, dict) or e.get("status") not in ship.OPEN_STATES or \
+                (e.get("status") == "running" and ship._held_by_live(e, "")):
+            continue
+        why = elsewhere(data, str(e.get("repo") or ""))
         if why:
             out.append((e, why))
     return out
@@ -131,14 +135,21 @@ def mine(repos: list[tuple[str, str]], cfg_data: dict | None = None) -> list[tup
 
 
 def repo_of(pr_text: str, repo_dir, slug: str = "", remote: str = "origin", runner=None) -> str:
-    """The GitHub repo (owner/name) ``brain ship PR`` names: --slug, else the PR's URL, else the checkout's remote
-    (git only, no gh); '' when none says. ShipError as brain.ship.queue_pr gives it."""
+    """The GitHub repo (owner/name) ``brain ship PR`` names: --slug, else the PR's URL, else the checkout's remote,
+    else (a remote gh reads but its URL does not name, an SSH host alias) the PR's URL as gh reads it; '' when none
+    says. ShipError as brain.ship.queue_pr gives it."""
     from . import ship
     runner = runner or ship.run
     url_slug, pr = ship.parse_pr(pr_text)
-    _top, remote_slug = ship.locate(runner, repo_dir, remote)
+    top, remote_slug = ship.locate(runner, repo_dir, remote)
     ship._same_repo(pr, remote, remote_slug, slug, url_slug)
-    return slug or url_slug or remote_slug
+    found = slug or url_slug or remote_slug
+    if not found:
+        try:
+            found = ship._url_slug(ship.gh_pr(runner, pr, "", "url", top))
+        except ship.ShipError:
+            found = ""
+    return found
 
 
 # --- the ship request, written on another machine ---

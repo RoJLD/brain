@@ -38,8 +38,8 @@ USAGE = """\
                         merge.merger: refused on any other machine that no merge.repos.<owner/name>.merger names; on
                         a merger, a queued PR of a repo whose merger is another machine refused, and the ship
                         requests (label brain-ship) of the registry's repos it merges queued first. --dry-run: the
-                        plan, nothing run. Exit 1 when a PR failed
-                        or waits, or the views were not written. --train [N] (8): the merge train first, per repo and
+                        plan, nothing run. Exit 1 when a PR failed or waits, or the views were not written.
+                        --train [N] (8): the merge train first, per repo and
                         base: the queued PRs gated (fresh left to the proof; a CI with no success, skipped or neutral
                         only, goes one by one), integrated on the base's tip as GitHub merges them (a conflicting one
                         goes one by one), proved once on the train's head (the views and the store, the targeted
