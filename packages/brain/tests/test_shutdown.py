@@ -96,7 +96,7 @@ def test_brain_timed_passes_a_sigterm_to_its_command(brain_home, monkeypatch):
             sent.append(sig)
 
     monkeypatch.setattr(timing.subprocess, "Popen", Proc)
-    assert timing._execute(["python", "-c", "pass"], False)[1] == "interrupted"
+    assert timing._execute([sys.executable, "-c", "pass"], False)[1] == "interrupted"   # python3 alone on some Linux
     assert sent == [signal.SIGTERM]
 
 
