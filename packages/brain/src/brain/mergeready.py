@@ -11,7 +11,8 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
-  (default 600; 0, or ``--no-wait``: it blocks at once); past that it blocks naming the checks still running and the
+  (default 600; 0, or ``--no-wait``: it blocks at once; a repo's own ``merge.repos.<owner/name>.ci_wait_seconds``
+  wins for its PRs, wi-brain-ship-ci-wait-engine); past that it blocks naming the checks still running and the
   wait, and a head that changes during the wait blocks. A
   repo whose config.json says it has no CI (``merge.repos.<owner/name>.ci: false``) and whose head reports no check
   blocks here with a check marked :data:`LOCAL`: the merger's own local checks (brain ship: the views regenerated or
@@ -20,7 +21,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
-  and the stamp is valid now (the push guard's question);
+  and the stamp is valid now (the push guard's question); with none valid here (a stamp is one machine's file: the
+  PR checked on another one), the gate runs that check itself on the head (:func:`brain.public.check_head`: it is
+  deterministic) and, green, stamps it here (wi-brain-ship-stamps-across-machines);
 - **body**: the PR's title and body hold nothing ``brain check --public`` refuses (a private term, a secret, an
   address); public rules that do not load block too. For a private repo only a secret blocks: its PR may name its
   owner, projects and hosts;
@@ -181,13 +184,22 @@ def _running_only(rollup) -> bool:
 @dataclass
 class CiWait:
     """How long the gate awaits a check still running on the head (config.json ``merge.ci_wait_seconds``, 0: not at
-    all) and how often it reads the checks again (``merge.ci_poll_seconds``). ``clock`` and ``sleep`` are injectable:
-    the tests never sleep; ``say`` takes a progress line per read."""
+    all) and how often it reads the checks again (``merge.ci_poll_seconds``); ``repos``, the repos whose own
+    ``merge.repos.<owner/name>.ci_wait_seconds`` wins ({owner/name lowercase: seconds}, :meth:`for_repo`). ``clock``
+    and ``sleep`` are injectable: the tests never sleep; ``say`` takes a progress line per read."""
     seconds: float = CI_WAIT
     poll: float = CI_POLL
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     say: Callable[[str], None] | None = None
+    repos: dict[str, float] = field(default_factory=dict)
+
+    def for_repo(self, slug: str) -> tuple[float, str]:
+        """(the wait for the repo ``slug``, the config key it comes from): its own, else ``merge.ci_wait_seconds``."""
+        own = self.repos.get((slug or "").lower())
+        if own is not None:
+            return own, f"merge.repos.{slug}.ci_wait_seconds"
+        return self.seconds, "merge.ci_wait_seconds"
 
 
 def _number(v, default: float, low: float, high: float) -> float:
@@ -196,10 +208,16 @@ def _number(v, default: float, low: float, high: float) -> float:
 
 def ci_wait_of(cfg: config.Config | None = None, **kw) -> CiWait:
     """The gate's CI wait from config.json ``merge``: ``ci_wait_seconds`` (default :data:`CI_WAIT`, 0 to
-    :data:`CI_WAIT_MAX`) and ``ci_poll_seconds`` (default :data:`CI_POLL`, 1 to :data:`CI_POLL_MAX`); a value out of
-    range or of another type is the default (brain check reports it against the schema)."""
+    :data:`CI_WAIT_MAX`), ``ci_poll_seconds`` (default :data:`CI_POLL`, 1 to :data:`CI_POLL_MAX`) and each repo's own
+    ``repos.<owner/name>.ci_wait_seconds`` (0 to :data:`CI_WAIT_MAX`: a CI slower than the others', the engine's
+    Windows jobs); a value out of range or of another type is the default, and a repo's is then the global wait
+    (brain check reports it against the schema)."""
     cfg = cfg or config.load()
     merge = cfg.data.get("merge") if isinstance(cfg.data.get("merge"), dict) else {}
+    repos = merge.get("repos") if isinstance(merge.get("repos"), dict) else {}
+    own = {str(k).lower(): _number(v.get("ci_wait_seconds"), -1, 0, CI_WAIT_MAX) for k, v in repos.items()
+           if isinstance(v, dict) and "ci_wait_seconds" in v}
+    kw.setdefault("repos", {k: v for k, v in own.items() if v >= 0})
     return CiWait(_number(merge.get("ci_wait_seconds"), CI_WAIT, 0, CI_WAIT_MAX),
                   _number(merge.get("ci_poll_seconds"), CI_POLL, 1, CI_POLL_MAX), **kw)
 
@@ -208,7 +226,8 @@ def _awaitable(g: Gate, wait: CiWait | None, waived) -> dict | None:
     """The gate's ``ci`` check when a wait can turn it into a pass: blocked only by checks still running (none
     failed), a wait of more than 0 s, and no other block but ``waived``; else None."""
     c = next((x for x in g.checks if x["check"] == "ci"), None)
-    if not wait or wait.seconds <= 0 or c is None or c["ok"] or c.get(LOCAL) or not _running_only(g.rollup):
+    if (not wait or wait.for_repo(g.slug)[0] <= 0 or c is None or c["ok"] or c.get(LOCAL)
+            or not _running_only(g.rollup)):
         return None
     return None if any(x is not c and x["check"] not in waived for x in g.blocks) else c
 
@@ -239,12 +258,13 @@ def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -
     c = _awaitable(g, wait, waived)
     if c is None:
         return 0.0
+    seconds, key = wait.for_repo(g.slug)
     start = wait.clock()
-    deadline, last, detail = start + wait.seconds, "", c["detail"]
+    deadline, last, detail = start + seconds, "", c["detail"]
     while wait.clock() < deadline:
         if wait.say:
             wait.say(f"merge-ready {g.slug}#{g.pr}: {detail}; waiting for it ({int(wait.clock() - start)} s of "
-                     f"{int(wait.seconds)})")
+                     f"{int(seconds)})")
         wait.sleep(max(0.0, min(wait.poll, deadline - wait.clock())))
         head, rollup, last = _read_checks(view, g, repo)
         waited = wait.clock() - start
@@ -261,8 +281,8 @@ def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -
             return waited
         detail = why
     waited = wait.clock() - start
-    c.update(detail=f"{detail}: still running after waiting {int(waited)} s (merge.ci_wait_seconds "
-                    f"{int(wait.seconds)})" + (f"; the last read: {last}" if last else ""))
+    c.update(detail=f"{detail}: still running after waiting {int(waited)} s ({key} {int(seconds)})"
+             + (f"; the last read: {last}" if last else ""))
     return waited
 
 
@@ -421,11 +441,20 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
           "touched")
 
 
-def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> None:
+def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str, check_public: bool = True) -> None:
     pub = public.is_public(g.slug, cfg)
     if pub:
-        why = public.stamp_refusal(g.slug, g.head, cfg)
-        g.add("public", not why, f"the head {why} (brain check --public --history)" if why else "the head is stamped")
+        why, how = public.stamp_refusal(g.slug, g.head, cfg), "the head is stamped"
+        if why and check_public:   # no valid stamp here: the check is deterministic, the merger runs it itself
+            try:
+                again, _ = public.check_head(repo, g.slug, g.head, f"{remote}/{g.base}",
+                                             "\n".join([str(data.get("title") or ""), str(data.get("body") or "")]),
+                                             cfg, remote)
+            except public.PublicError as exc:
+                again = str(exc)
+            why, how = (f"{why}, and the check run here: {again}" if again else "",
+                        "checked here and stamped (no valid stamp of this machine)")
+        g.add("public", not why, f"the head {why} (brain check --public --history)" if why else how)
     else:
         g.add("public", True, "n/a: not a public repo")
     rules = public.rules(cfg)
@@ -485,10 +514,12 @@ def _same_item(g: Gate, data: dict, cfg: config.Config, repo: Path, mb: str, lis
 
 
 def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = True, view=gh_view,
-         cfg: config.Config | None = None, wait: CiWait | None = None, lister=None) -> Gate:
+         cfg: config.Config | None = None, wait: CiWait | None = None, lister=None,
+         check_public: bool = True) -> Gate:
     """Every check of the PR ``pr`` of the repo checked out at ``repo`` (``slug``: owner/name, default the remote's);
     ``wait``: a check still running on the head awaited, bounded, when nothing else blocks (:func:`await_ci`; None:
-    it blocks at once, as brain merge-ready --no-wait); ``lister``: the repo's open PRs (brain.sameitem.gh_list)."""
+    it blocks at once, as brain merge-ready --no-wait); ``lister``: the repo's open PRs (brain.sameitem.gh_list);
+    ``check_public`` off: a public repo's head without a valid stamp here blocks, the check not run here."""
     cfg = cfg or config.load()
     remote = remote or "origin"
     slug = slug or public.repo_slug(git(repo, "remote", "get-url", remote, allow=(0, 2)).strip())
@@ -510,12 +541,13 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
         g.add("ci", *ci(rollup))
     _review(g, repo, git(repo, "rev-parse", "--verify", f"{remote}/{g.base}^{{commit}}", allow=(0, 128)).strip(),
             review_exempt(slug, cfg, _names(repo, mb, g.head)))
-    _public(g, data, cfg, repo, remote)
+    _public(g, data, cfg, repo, remote, check_public)
     _pins(g, repo, data, remote)
     _same_item(g, data, cfg, repo, mb, lister)
     g.waited = await_ci(g, view, repo, wait)
     if g.waited and ci_ok(g):   # every other check is as old as the wait: the whole gate again, now, no wait
-        return regated(gate(repo, pr, slug, remote, fetch, view, cfg, lister=lister), g.waited)
+        return regated(gate(repo, pr, slug, remote, fetch, view, cfg, lister=lister, check_public=check_public),
+                       g.waited)
     return g
 
 

@@ -436,6 +436,21 @@ def test_the_first_gate_refuses_past_the_wait_or_when_the_head_moves(tmp_path):
     assert not fake.ran("pr merge 8 ")
 
 
+def test_the_first_gates_wait_keeps_each_repos_own_unless_the_caller_says(monkeypatch):
+    """wi-brain-ship-ci-wait-engine: config.json's per-repo waits reach the merger's gate; --no-wait (gate_wait 0)
+    or the caller's own wait wins over every repo's."""
+    from brain import config
+    cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": 600,
+                                                    "repos": {"acme/engine": {"ci_wait_seconds": 2700}}}})
+    real = mergeready.ci_wait_of
+    monkeypatch.setattr(mergeready, "ci_wait_of", lambda cfg_=None, **kw: real(cfg, **kw))
+    w = ship.Merger(lambda *a, **k: None, gate_wait=None)._ci_wait()
+    assert w.for_repo("acme/engine")[0] == 2700 and w.for_repo("acme/lab")[0] == 600
+    for given in (0, 90):
+        w = ship.Merger(lambda *a, **k: None, gate_wait=given)._ci_wait()
+        assert w.for_repo("acme/engine") == w.for_repo("acme/lab") == (given, "merge.ci_wait_seconds")
+
+
 def test_brain_ship_no_wait_goes_with_run_only(capsys):
     assert cli.main(["ship", "7", "--no-wait"]) == 2
     assert "--no-wait" in capsys.readouterr().err

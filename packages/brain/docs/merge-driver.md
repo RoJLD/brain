@@ -179,7 +179,8 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
   once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
-  (default 20) for `merge.ci_wait_seconds` at most (default 600), each read said on stderr. Done green, the check
+  (default 20) for `merge.ci_wait_seconds` at most (default 600; a repo's own
+  `merge.repos.<owner/name>.ci_wait_seconds` wins, below), each read said on stderr. Done green, the check
   passes, and the whole gate runs again once, at once and with no wait, since every other check is as old as the
   wait (`gated again after waiting N s for the CI`; main moved under the PR's files meanwhile blocks `fresh`); one
   failing meanwhile blocks at once; past the wait it blocks naming the checks still
@@ -197,7 +198,14 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head and the
-  stamp is still valid (the push guard's own question); n/a for another repo;
+  stamp is still valid (the push guard's own question); n/a for another repo. A stamp is one machine's file: a PR
+  checked on another machine has none on the merger's. The check being deterministic, the gate then runs it itself
+  on the head (wi-brain-ship-stamps-across-machines): a scratch detached worktree of the head (no checkout hook run,
+  removed after), its tracked files, the history of its commits beyond the base (`HEAD --not <remote>/<base>`: the
+  PR's commits are already pushed), the PR's title and body as gh read them, under this machine's rules. Green, it
+  writes the stamp `brain check --public --history` would (`checked here and stamped`), which answers the next gate
+  and the push guard; a finding blocks with its counts (`found denied 1`), and so does a check that cannot run.
+  About 25 s on the engine, once per head;
 - **body**: for a repo of `public.repos`, the PR's title and body hold nothing `brain check --public` refuses (a term
   of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
   machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad
@@ -210,12 +218,16 @@ name has a CI and every PR of it needs a review stamp:
 ```json
 "merge": {"ci_wait_seconds": 600, "ci_poll_seconds": 20,
           "repos": {"acme/notes": {"ci": false,
-                                   "review_exempt": ["notes/**", "records/**", "docs/**", "*.md"]}}}
+                                   "review_exempt": ["notes/**", "records/**", "docs/**", "*.md"]},
+                    "acme/engine": {"ci_wait_seconds": 2700}}}
 ```
 
 `merge.ci_wait_seconds` (0 to 7200, default 600) and `merge.ci_poll_seconds` (1 to 600, default 20) are the running
 check's wait, for every repo: `brain merge-ready`, its `--with`, and `brain ship --run`'s first gate of each PR
-(`--no-wait` there too). Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
+(`--no-wait` there too). A repo whose CI is slower than the others' (the engine's Windows jobs take 20 to 35 min)
+sets its own `merge.repos.<owner/name>.ci_wait_seconds` (0 to 7200), which wins for its PRs alone; a value out of
+range falls back to the global one, and a blocked wait names the key it waited by (wi-brain-ship-ci-wait-engine).
+`brain ship --run --no-wait` still refuses at once in every repo. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
 config set`.
 
 The repo is `--slug OWNER/NAME`, else the remote's GitHub URL, else the PR's own URL (gh runs in the checkout). A

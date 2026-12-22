@@ -563,9 +563,11 @@ def _dedupe(found: list[Finding]) -> list[Finding]:
 
 
 def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False, remote: str = "",
-          engine: bool = False, pr_body: str | None = None) -> dict:
+          engine: bool = False, pr_body: str | None = None, since: str = "", slug: str = "") -> dict:
     """The findings of ``repo``, with what was read: {repo, slug, remote, head, files, unread, commits, gitleaks,
-    findings, counts, notes}."""
+    findings, counts, notes}. ``since`` (a ref): the history read is ``HEAD --not since`` instead of the commits
+    not on the remote (:func:`check_head`: a PR's commits beyond its base, already pushed); ``slug``: the repo's
+    owner/name when the remote's URL does not say it."""
     cfg = cfg or config.load()
     top = _out(repo, "rev-parse", "--show-toplevel")
     if not top:
@@ -587,7 +589,8 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         name, slug = "", engine_repo(cfg)
     else:
         files = boundary.tracked(repo)
-        name, slug = remote_of(repo, cfg, remote)
+        name, found = remote_of(repo, cfg, remote)
+        slug = slug or found
         if not is_public(slug, cfg):
             notes.append(f"{slug or 'this checkout'} is not in config.json public.repos: checked all the same, "
                          "not stamped")
@@ -599,7 +602,8 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
     if history and not engine and head:
-        rev_range = ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
+        rev_range = (["HEAD", "--not", since] if since else ["HEAD", "--not", f"--remotes={name}"] if name
+                     else ["HEAD"])
         hist, commits = scan_history(repo, rev_range, r)
         found += hist
         pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")
@@ -642,6 +646,43 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
                                "gitleaks": data["gitleaks"]}, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, f)
     return f
+
+
+def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cfg: config.Config,
+               remote: str = "") -> tuple[str, Path | None]:
+    """The public check with its history run on this machine on ``head`` of the checkout ``repo`` (a commit already
+    fetched, a PR's head; wi-brain-ship-stamps-across-machines), for a merger that holds no valid stamp of it (one
+    made on another machine stays there): a scratch detached worktree of ``head`` (no checkout hook run), its
+    history the commits beyond ``base`` (the PR's base ref), ``body`` the PR's title and body (no gh call), the
+    repo ``slug``. Green, its stamp is written as ``brain check --public --history``'s would be: ('', the stamp).
+    Else (why, None): the counts of what it found, or gitleaks failing. The worktree is removed whatever happens;
+    :class:`PublicError` when it cannot be made or the check cannot run."""
+    if not (head and slug and is_public(slug, cfg)):
+        return "not a public repo's head", None
+    scratch = Path(tempfile.mkdtemp(prefix="brain-public-"))
+    hooks = Path(tempfile.mkdtemp(prefix="brain-public-hooks-"))
+    try:
+        r = subprocess.run(["git", "-c", f"core.hooksPath={hooks.as_posix()}", "worktree", "add", "--detach",
+                            "--quiet", str(scratch), head], cwd=repo, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=300)
+        if r.returncode != 0:
+            raise PublicError(f"git worktree add {head[:8]}: {(r.stderr or r.stdout).strip()[:200]}")
+        data = check(scratch, cfg, history=True, remote=remote, pr_body=body, since=base, slug=slug)
+        where = stamp(data, cfg)
+        if where:
+            return "", where
+        counts = ", ".join(f"{k} {n}" for k, n in data["counts"].items() if n)
+        return (f"found {counts} (brain check --public --history on the head)" if counts else
+                "gitleaks failed: nothing stamped" if data.get("gitleaks_failed") else "not stamped"), None
+    except (OSError, subprocess.SubprocessError, inventory.AuditError) as exc:
+        raise PublicError(f"the public check of {head[:8]} could not run here: {exc}") from None
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(scratch)], cwd=repo, capture_output=True,
+                       timeout=300)
+        if scratch.exists():
+            shutil.rmtree(scratch, ignore_errors=True)
+            subprocess.run(["git", "worktree", "prune"], cwd=repo, capture_output=True, timeout=300)
+        shutil.rmtree(hooks, ignore_errors=True)
 
 
 def render(data: dict, stamped_at: Path | None = None) -> list[str]:

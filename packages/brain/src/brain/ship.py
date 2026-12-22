@@ -20,7 +20,8 @@ twice or more).
      merger's job, and ``ci`` on a repo that declares no CI (config.json ``merge.repos.<owner/name>.ci: false``,
      brain.mergeready.LOCAL): steps 2 and 3, the merger's own local checks, stand for it. A check still running on
      the PR's head, none failed and nothing else blocking, is awaited first (brain.mergeready.await_ci: config.json
-     ``merge.ci_wait_seconds`` at most, default 600, read again every ``merge.ci_poll_seconds``; ``--no-wait`` or 0:
+     ``merge.ci_wait_seconds`` at most, default 600, or the repo's own ``merge.repos.<owner/name>.ci_wait_seconds``,
+     read again every ``merge.ci_poll_seconds``; ``--no-wait`` or 0:
      refused at once); a head that changes meanwhile is refused. A PR from a fork, or whose branch is the base or the
      default branch, is refused: the merger pushes to the base repo's PR branch only;
   2. a scratch worktree of the PR's head (no checkout hook run); main merged into it when the head lacks it, with
@@ -657,8 +658,8 @@ class Merger:
         from . import mergeready
         if self._gate_ci_wait is None:
             w = mergeready.ci_wait_of(clock=self.clock, sleep=self.sleep, say=self.say)
-            if self.gate_wait is not None:
-                w.seconds = max(0.0, float(self.gate_wait))
+            if self.gate_wait is not None:   # --no-wait (0) or the caller's: it wins over every repo's own
+                w.seconds, w.repos = max(0.0, float(self.gate_wait)), {}
             self._gate_ci_wait = w
         return self._gate_ci_wait
 

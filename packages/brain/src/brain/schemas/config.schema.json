@@ -537,11 +537,12 @@
         "ci_poll_seconds": {"type": "integer", "minimum": 1, "maximum": 600, "description": "While the merge gate awaits a running check (ci_wait_seconds), how often it reads the head's checks again with gh pr view. Default 20."},
         "repos": {
           "type": "object",
-          "description": "{owner/name: {ci, review_exempt}}, the repo named as its GitHub remote says (any case).",
+          "description": "{owner/name: {ci, review_exempt, ci_wait_seconds}}, the repo named as its GitHub remote says (any case).",
           "additionalProperties": {
             "type": "object", "additionalProperties": false,
             "properties": {
               "ci": {"type": "boolean", "description": "false: the repo has no CI. A head that reports no check does not block the merge gate's ci check in brain ship: the merger's own local checks (the views regenerated or the store checked, the targeted tests, on the tree it merges) stand for it, and no CI is awaited after a catch-up. brain merge-ready alone still blocks it (it runs no local check). Default true."},
+              "ci_wait_seconds": {"type": "integer", "minimum": 0, "maximum": 7200, "description": "This repo's own wait for a CI check still running on a PR's head (merge.ci_wait_seconds, for its PRs alone): a CI slower than the others', such as an engine's Windows jobs. 0: no wait for this repo. brain ship --run --no-wait still refuses at once. Default: merge.ci_wait_seconds."},
               "review_exempt": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Globs (** any folders, * within one name) of the files that are no code: records, docs, views. A PR every file of which one covers needs no review stamp (the review-every-pr rule asks code PRs only); a PR with one file none covers needs one. Default none: every PR needs one."}
             }
           }

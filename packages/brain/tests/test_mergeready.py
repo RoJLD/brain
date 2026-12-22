@@ -194,10 +194,49 @@ def test_review_exempt_and_has_ci_read_the_config_fail_closed():
 def test_a_public_repo_needs_the_public_checks_stamp(pr, monkeypatch):
     review.stamp(pr.data["headRefOid"], 0, 0)
     cfg = config.Config(None, Path("."), {"public": {"repos": ["owner/lab"]}})
-    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg, check_public=False)
     assert _blocks(g) == {"public"} and "brain check --public --history" in g.checks[5]["detail"]
     monkeypatch.setattr(mergeready.public, "stamp_refusal", lambda slug, sha, c: "")   # a valid stamp
-    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg).ready
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg, check_public=False).ready
+
+
+def _worktrees(repo):
+    return [x for x in run_git(repo, "worktree", "list", "--porcelain").splitlines() if x.startswith("worktree ")]
+
+
+def test_a_public_head_stamped_on_another_machine_is_checked_here_and_stamped(pr):
+    """wi-brain-ship-stamps-across-machines: a stamp is one machine's file; the merger holding none runs the
+    deterministic check itself on the head, in a scratch worktree it removes, and stamps it here when green."""
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    head = pr.data["headRefOid"]
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # no stamp on this machine
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert g.ready, g.checks
+    assert g.checks[5]["detail"] == "checked here and stamped (no valid stamp of this machine)"
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC) == ""   # the push guard's question too
+    assert _worktrees(pr.repo) == before   # the scratch worktree is gone
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC).checks[5]["detail"] == \
+        "the head is stamped"   # the stamp written here answers the next gate
+
+
+def test_a_public_head_with_a_private_term_in_its_commits_still_blocks_when_checked_here(pr):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    run_git(pr.repo, "switch", "-q", "feat")
+    (pr.repo / "c.txt").write_text("Zebulon wrote this\n", encoding="utf-8")
+    run_git(pr.repo, "add", "c.txt")
+    run_git(pr.repo, "commit", "-q", "-m", "a private name")
+    (pr.repo / "c.txt").unlink()
+    run_git(pr.repo, "commit", "-q", "-am", "the name removed from the tree, still in the history")
+    head = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    review.stamp(head, 0, 0)
+    pr.data["headRefOid"] = head
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC, fetch=False)
+    assert _blocks(g) == {"public"}, g.checks
+    assert "the check run here: found denied" in g.checks[5]["detail"]
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
+    assert _worktrees(pr.repo) == before
 
 
 def test_merge_check_runs_on_the_prs_head_once_it_merged_the_base(pr, make_repo):
@@ -467,6 +506,31 @@ def test_the_wait_reads_merge_ci_wait_seconds_and_ci_poll_seconds_bad_values_def
     for bad in ("600", True, -1, 10 ** 6, None):
         cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": bad, "ci_poll_seconds": bad}})
         assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (600, 20), bad
+
+
+def test_a_repos_own_ci_wait_seconds_wins_for_its_prs_alone(pr):
+    """wi-brain-ship-ci-wait-engine: the engine's Windows jobs outlast the global wait; merge.repos.<slug>'s own
+    ci_wait_seconds is that repo's (any case), a bad one falls back to the global wait, 0 is no wait."""
+    cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": 60, "repos": {
+        "Owner/Lab": {"ci_wait_seconds": 100}, "bad/one": {"ci_wait_seconds": "2700"},
+        "big/one": {"ci_wait_seconds": 10 ** 6}, "no/wait": {"ci_wait_seconds": 0}, "plain/one": {"ci": False}}}})
+    w = mergeready.ci_wait_of(cfg)
+    assert w.for_repo("owner/lab") == (100, "merge.repos.owner/lab.ci_wait_seconds")
+    assert w.for_repo("OWNER/LAB")[0] == 100 and w.for_repo("no/wait")[0] == 0
+    for other in ("bad/one", "big/one", "plain/one", "else/where", ""):
+        assert w.for_repo(other) == (60, "merge.ci_wait_seconds"), other
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    pr.data["statusCheckRollup"] = [DONE, RUNNING]
+    clock, gh = Clock(), Gh(pr, None)
+    w = mergeready.ci_wait_of(cfg, clock=clock, sleep=clock.sleep)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=gh, cfg=CFG, wait=w)
+    assert _blocks(g) == {"ci"} and sum(clock.slept) == 100   # the repo's 100 s, not the global 60
+    assert _ci(g)["detail"] == ("running: release-check: still running after waiting 100 s "
+                                "(merge.repos.owner/lab.ci_wait_seconds 100)")
+    clock, gh = Clock(), Gh(pr, None)
+    w = mergeready.CiWait(60, 20, clock=clock, sleep=clock.sleep, repos={"owner/lab": 0})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=gh, cfg=CFG, wait=w)
+    assert _blocks(g) == {"ci"} and gh.reads == 1 and clock.slept == []   # the repo's 0: no wait
 
 
 def test_brain_merge_ready_awaits_a_running_check_and_no_wait_refuses_at_once(pr, monkeypatch, capsys):
