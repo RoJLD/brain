@@ -86,6 +86,31 @@ def test_context_warned_once_at_80_and_once_at_100(session):
     assert budget.next_check(state) == budget.IDLE_S  # wi-a may still get an estimate
 
 
+def test_a_claim_outcome_waiting_is_said_with_the_notice_due_on_the_same_call(session, brain_home, monkeypatch):
+    """The outcome of the claim a lot's first prompt started detached (brain.claimstart, brain.midsession) is said by
+    this hook at the main thread's next tool call, before that call's notices, in one message: the notice due then is
+    not put off to the next call. The watch off (BRAIN_BUDGET_WATCH=0), the outcome alone; a subagent's call:
+    nothing."""
+    from brain import midsession
+    announce = brain_home / "announce"
+    announce.mkdir(parents=True, exist_ok=True)
+    (announce / f"s-1{midsession.CLAIM_CHECKED}").write_text("judged\n", encoding="utf-8")
+    outcome = announce / f"s-1{midsession.CLAIM_OUTCOME}"
+    midsession.put_claim_outcome("s-1", "Brain: claimed repo/wi-a for this session")
+    _append(session, _asst("m1", 330_000))
+    assert _run(session, agent_id="ag-1") == "" and outcome.is_file()   # a subagent's call: left, untold
+    note = _run(session)
+    assert note.startswith("Brain: claimed repo/wi-a for this session\n"), note
+    assert "82 % of its brief's context budget (400k)" in note and not outcome.exists()
+    assert _run(session) == ""   # both once
+    midsession.put_claim_outcome("s-1", "Brain: claimed repo/wi-a for this session")
+    _append(session, _asst("m2", 420_000))
+    monkeypatch.setenv("BRAIN_BUDGET_WATCH", "0")
+    assert _run(session) == "Brain: claimed repo/wi-a for this session"   # the watch off: the outcome alone
+    monkeypatch.delenv("BRAIN_BUDGET_WATCH")
+    assert "105 % of its brief's context budget" in _run(session)   # not given while off: given once on
+
+
 def test_a_session_started_past_the_budget_gets_one_notice(session):
     _append(session, _asst("m1", 450_000))
     note = _run(session)

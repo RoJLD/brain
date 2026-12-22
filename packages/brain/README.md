@@ -2478,10 +2478,11 @@ claim`'s 30 s calls; a job that cannot start is said at once, as not taken. A cl
 under the hook's 10 s) fitted an idle machine and failed on all 7 loaded runs measured, a push alone taking 5 to 7 s.
 The job leaves its line in `<BRAIN_HOME>/announce/<session>.claim-outcome`, a file of the hook's own (no contract,
 no other reader), which the first prompt or tool call after it says once, then removes (one older than the session's
-`<session>.claim` is ignored). The tool hook, `budget.sh`, says it too (wi-brain-claim-outcome-posttooluse): a lot
-started by another session or a brief has its task as its only prompt and then runs on tool calls, so it hears the
-outcome within one tool call of the job's end; a subagent's call leaves it to the main thread's, and
-`BRAIN_BUDGET_WATCH=0` does not silence it. The outcome is claimed (renewed by the Stop hook, released by `brain claim
+`<session>.claim` is ignored). The tool hook, `budget.sh`, says it too (wi-brain-claim-outcome-posttooluse), with
+the budget notices due at that call in one message: a lot started by another session or a brief has its task as its
+only prompt and then runs on tool calls, so it hears the outcome within one tool call of the job's end; a subagent's
+call (the payload's own `agent_id`) leaves it to the main thread's, and `BRAIN_BUDGET_WATCH=0` does not silence it.
+The outcome is claimed (renewed by the Stop hook, released by `brain claim
 --release` or the merge that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder
 named: do not build it, tell whoever started the session), or not taken (why, and the `brain claim` line to run). A
 session the owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed

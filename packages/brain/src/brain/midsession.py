@@ -280,8 +280,9 @@ def _start_claim(data: dict) -> str:
 
 # <BRAIN_HOME>/announce/<session>.claim-outcome: the line of the claim the first prompt started detached
 # (brain.claimstart.job_main), said at the first prompt or tool call after it was written; while it is there,
-# midsession.sh and budget.sh leave their fast paths. An internal file of this hook, like <session>.claim and
-# <session>.root: no contract, no other reader (budget.sh runs this hook for it)
+# midsession.sh and budget.sh leave their fast paths. An internal file of these hooks, like <session>.claim and
+# <session>.root: no contract, no other reader (the tool hook, brain.budget.hook_main, says it with this module's
+# claim_outcome and drop_claim_outcome)
 CLAIM_OUTCOME = ".claim-outcome"
 
 
@@ -303,8 +304,9 @@ def put_claim_outcome(sid: str, line: str) -> None:
 def claim_outcome(sid: str) -> str:
     """The detached claim's line waiting for the session, '' when none waits; read, not removed (the hook removes it
     once printed: :func:`drop_claim_outcome`). One older than the session's judgement (``<session>.claim``, written
-    before its job started), or with none beside it, was left by no job of this session: removed and ignored. Never
-    fails: an error is logged (a file left in place is read again at the next prompt)."""
+    before its job started), or with none beside it, was left by no job of this session: removed and ignored. One
+    removed between the look and the read (another hook said it: parallel tool calls) is no error. Never fails: an
+    error is logged (a file left in place is read again at the next prompt or tool call)."""
     from .capture import _log_error
     try:
         if not _SID_RE.match(sid):
@@ -317,44 +319,40 @@ def claim_outcome(sid: str) -> str:
             drop_claim_outcome(sid)
             return ""
         return f.read_text(encoding="utf-8").strip()[:CAP]
+    except FileNotFoundError:   # said and removed by another hook meanwhile
+        return ""
     except Exception as exc:   # noqa: BLE001 - the announcement goes on
         _log_error("claim-outcome", exc)
         return ""
 
 
 def drop_claim_outcome(sid: str) -> None:
-    """Remove the session's claim line once said. Never fails: an error is logged (the line is then said again)."""
+    """Remove the session's claim line once said, tried again while Windows refuses it (a reader holds it open), as
+    its write is (brain.stateio): a line left there would be said again at every call. Never fails: an error is
+    logged (the line is then said again)."""
     from .capture import _log_error
+    from .stateio import _unlink
     try:
-        (state_dir() / f"{sid}{CLAIM_OUTCOME}").unlink()
-    except FileNotFoundError:
-        pass
+        _unlink(state_dir() / f"{sid}{CLAIM_OUTCOME}")
     except Exception as exc:   # noqa: BLE001
         _log_error("claim-outcome", exc)
 
 
 def hook_main(argv: list[str], stdin=None) -> int:
     """UserPromptSubmit hook: the hook JSON on stdin, the announcement (the first prompt's claim started, then its
-    outcome at a later prompt) as additionalContext on stdout. At PostToolUse (``budget.sh`` runs it while
-    ``<session>.claim-outcome`` waits) that outcome only, so a lot whose task is its only prompt hears it at its next
-    tool call; a subagent's call (its payload names an ``agent_id``) leaves it to the main thread's next call or
-    prompt. Two hooks running at once may each say it: said twice, never lost. Never fails: an error goes to
-    <BRAIN_HOME>/ledger/errors.log."""
+    outcome at a later prompt, unless a tool call said it first: brain.budget.hook_main) as additionalContext on
+    stdout. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
     try:
         data = read_payload(stdin)
-        event = argv[0] if argv else "UserPromptSubmit"
         sid = str(data.get("session_id") or "")
-        if event == "PostToolUse":   # a tool call judges nothing and claims nothing: it says the outcome only
-            marked = ""
-            text = said = "" if data.get("agent_id") else claim_outcome(sid)
-        else:
-            marked = _auto_root(data)
-            said = claim_outcome(sid)   # the claim an earlier prompt started: removed once printed
-            claimed = _start_claim(data)
-            text = "\n".join(x for x in (check(data), said, claimed) if x)
+        marked = _auto_root(data)
+        said = claim_outcome(sid)   # the claim an earlier prompt started: removed once printed
+        claimed = _start_claim(data)
+        text = "\n".join(x for x in (check(data), said, claimed) if x)
         out = {}
         if text:
-            out["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": text}
+            out["hookSpecificOutput"] = {"hookEventName": argv[0] if argv else "UserPromptSubmit",
+                                         "additionalContext": text}
         if marked:   # shown to the owner, not to the model: the mark widens what the session may do
             out["systemMessage"] = marked
         if out:
