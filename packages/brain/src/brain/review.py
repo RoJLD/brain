@@ -744,13 +744,23 @@ def status_review(slug: str, head: str, signers, cwd: Path | None = None, read=N
         return None, f"GitHub's review status could not be read ({exc})"
     if not rows:
         return None, ""
+    top, why = _latest_signed(rows, want)
+    return _status_counts(top, head) if top else (None, why)
+
+
+def _latest_signed(rows: list[dict], want: set[str]) -> tuple[dict | None, str]:
+    """(the latest status posted by a login of ``want``, '') or (None, who posted the others)."""
     mine = sorted((r for r in rows if str(r.get("creator") or "").lower() in want),
                   key=lambda r: str(r.get("created_at") or ""), reverse=True)
-    if not mine:
-        who = sorted({str(r.get("creator") or "?") for r in rows})
-        return None, (f"a {STATUS_CONTEXT} status by {', '.join(who)}, not a signer (config.json "
-                      f"merge.review_signers: {', '.join(sorted(want)) or 'none'})")
-    top = mine[0]
+    if mine:
+        return mine[0], ""
+    who = sorted({str(r.get("creator") or "?") for r in rows})
+    return None, (f"a {STATUS_CONTEXT} status by {', '.join(who)}, not a signer (config.json "
+                  f"merge.review_signers: {', '.join(sorted(want)) or 'none'})")
+
+
+def _status_counts(top: dict, head: str) -> tuple[dict | None, str]:
+    """A signer's status read back as a stamp: its counts from its description, its state agreeing with them."""
     m = _STATUS_DESC.match(str(top.get("description") or ""))
     if not m:
         return None, f"the {STATUS_CONTEXT} status by {top.get('creator')} does not say its counts"

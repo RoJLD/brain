@@ -421,20 +421,33 @@ def review_signers(slug: str, cfg: config.Config | None) -> list[str]:
     return given or [(slug or "").partition("/")[0]]
 
 
-def _review(g: Gate, repo: Path | None = None, base_sha: str = "", exempt: str = "",
-            cfg: config.Config | None = None) -> None:
-    st, how, why = review.check(g.head), "", ""
+def _review_of(g: Gate, repo: Path | None, base_sha: str, exempt: str,
+               cfg: config.Config | None) -> tuple[dict | None, str, str]:
+    """(the head's review stamp, how it is held, why none): this machine's, else the head's brain/review status from
+    a signer (not read for an exempt PR), else one carried from a reviewed first parent (its stamp or its status),
+    never past a signer's status of the head that cannot be read."""
+    st = review.check(g.head)
+    if st:
+        return st, "", ""
     signers = review_signers(g.slug, cfg)
 
     def posted(sha: str) -> tuple[dict | None, str]:   # a stamp of another machine: the PR head's commit status
         return review.status_review(g.slug, sha, signers, repo)
-    if not st and not exempt:
+    why = ""
+    if not exempt:
         st, why = posted(g.head)
-        how = why if st else ""
-    unread = bool(why) and not st and "not a signer" not in why   # a signer's status unread: never carried past
-    if not st and not unread and repo is not None and base_sha:
-        st, how = carried_review(repo, g.head, base_sha,
-                                 stamp_of=lambda sha: review.check(sha) or (None if exempt else posted(sha)[0]))
+        if st:
+            return st, why, ""
+    if (why and "not a signer" not in why) or repo is None or not base_sha:   # a signer's status unread: no carry
+        return None, "", why
+    st, how = carried_review(repo, g.head, base_sha,
+                             stamp_of=lambda sha: review.check(sha) or (None if exempt else posted(sha)[0]))
+    return st, how, why
+
+
+def _review(g: Gate, repo: Path | None = None, base_sha: str = "", exempt: str = "",
+            cfg: config.Config | None = None) -> None:
+    st, how, why = _review_of(g, repo, base_sha, exempt, cfg)
     left = int((st or {}).get("open") or 0)
     if not st and exempt:   # a records, docs or views PR: no stamp asked (review_exempt); a local one is judged
         g.add("review", True, exempt)
