@@ -28,7 +28,7 @@
 
 needs_python() {
   [ "$1" = "shell" ] || return 0
-  case "$2" in *'gh '*) return 0 ;; esac
+  case "$2" in *'gh '*) return 0 ;; esac   # in any case, in quotes or with .exe: owner_power, on the command alone
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 redirect discard found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   # git that only reads is taken out of the text; any other git (another subcommand, -c, --git-dir, an alias) stays
@@ -60,7 +60,7 @@ needs_python() {
   # third-party guard's claude plugin and skills add (_kit_command; its downloaders and shells are in the lists
   # already): claude or skills, then plugin or add as a later word, whatever comes between (a quote after a quoted claude.exe, global
   # options such as --model opus, a line continuation).
-  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|new-service|set-service|remove-service|nssm|crontab|at|batch|atrm|systemctl|systemd-run|launchctl|reg|new-itemproperty|set-itemproperty|sp|install\.ps1|ssh-keygen|age-keygen|r?age|sops|get-secret|get-storedcredential|gpg2?|cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|security|secret-tool|docker|npm|pnpm|yarn|az|gcloud|aws|argocd|net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|setx|k3s|microk8s|kubectl|kubecolor|oc|helm|https?|xh|shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|stop-computer|restart-computer|init|telinit|loginctl|pmset|osascript|dbus-send|busctl|gdbus|rundll32|nircmd|wmic|invoke-cimmethod|invoke-wmimethod|bcdedit|efibootmgr|ipmitool|racadm|k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|sigma_node_power|forge_boot|pxe_router|telegram-send|tg|telegram|power|ssh|plink|start-process|saps|start|brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|--arm([^A-Za-z0-9_-]|$)|usage[^|;&]*allow([^A-Za-z0-9_-]|$)|handover([^A-Za-z0-9_-]|$)|midsession|auto_root|schedule[^|;&]*install([^A-Za-z0-9_-]|$)|night[^|;&]*run([^A-Za-z0-9_-]|$)|vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|secrets[^|;&]*(env|import|reseal)([^A-Za-z0-9_-]|$)|queue[^|;&]*apply([^A-Za-z0-9_-]|$)|release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|task[^|;&]*(add|done|defer)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|brain[^|;&]*[^A-Za-z0-9_-]launch([^A-Za-z0-9_-][^|;&]*)?--a|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|secrets|queue|handover|update|uninstall|launch|ipc|release|task)([^A-Za-z0-9_-]|$)|claudecode|claude_code_entrypoint|brain_agent_session|win32shutdown|setsuspendstate|exitwindowsex|initiatesystemshutdown|win32_operatingsystem|'"$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
+  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|new-service|set-service|remove-service|nssm|crontab|at|batch|atrm|systemctl|systemd-run|launchctl|reg|new-itemproperty|set-itemproperty|sp|install\.ps1|ssh-keygen|age-keygen|r?age|sops|get-secret|get-storedcredential|gpg2?|cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|security|secret-tool|docker|npm|pnpm|yarn|az|gcloud|aws|argocd|net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|setx|k3s|microk8s|kubectl|kubecolor|oc|helm|https?|xh|shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|stop-computer|restart-computer|init|telinit|loginctl|pmset|osascript|dbus-send|busctl|gdbus|rundll32|nircmd|wmic|invoke-cimmethod|invoke-wmimethod|bcdedit|efibootmgr|ipmitool|racadm|k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|sigma_node_power|forge_boot|pxe_router|telegram-send|tg|telegram|power|ssh|plink|start-process|saps|start|brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|'"$before"'pr([^A-Za-z0-9_-]|\\[nrt])[^|;&]*merge([^A-Za-z0-9_-]|$)|--arm([^A-Za-z0-9_-]|$)|usage[^|;&]*allow([^A-Za-z0-9_-]|$)|handover([^A-Za-z0-9_-]|$)|midsession|auto_root|schedule[^|;&]*install([^A-Za-z0-9_-]|$)|night[^|;&]*run([^A-Za-z0-9_-]|$)|vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|secrets[^|;&]*(env|import|reseal)([^A-Za-z0-9_-]|$)|queue[^|;&]*apply([^A-Za-z0-9_-]|$)|release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|task[^|;&]*(add|done|defer)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|brain[^|;&]*[^A-Za-z0-9_-]launch([^A-Za-z0-9_-][^|;&]*)?--a|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|secrets|queue|handover|update|uninstall|launch|ipc|release|task)([^A-Za-z0-9_-]|$)|claudecode|claude_code_entrypoint|brain_agent_session|win32shutdown|setsuspendstate|exitwindowsex|initiatesystemshutdown|win32_operatingsystem|'"$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
   # node-clis.txt: line 1 the alternation, line 2 its format (brain.guards.NODE_CLI_FORMAT; none before 0.3.2): with
   # another format the pre-filter cannot read the CLIs, so the guards read the command
   local clis='' form='' cache="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/cache/node-clis.txt"
@@ -78,11 +78,11 @@ needs_python() {
   [[ -n $homename && ( $rest == *[\\/]"$homename"[\\/\"]* || $rest == *[\\/]"$homename" ) ]] && named=1
   shopt -u nocasematch
   [ -n "$named" ] && [ -n "$(floor_setting "$(brain_config "${root:-}")" refuse_token_read guards)" ] && return 0
-  # plain: the text with its quotes (JSON's \" too), escaping backslashes and PowerShell backticks dropped (b\rain,
-  # ins''tall, "us"age, us`age: a shell reads brain usage), made only when the text holds one
+  # plain: the text with its line continuations, quotes (JSON's \" too), escaping backslashes and PowerShell backticks
+  # dropped (b\rain, ins''tall, "us"age, us`age: a shell reads brain usage), made only when the text holds one
   local plain=
   if [[ $rest == *\\* || $rest == *"'"* || $rest == *'`'* ]]; then
-    plain=${rest//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
+    plain=${rest//'\\\n'/}; plain=${plain//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
   fi
   # envset: what may set a variable the floor watches (brain/floor.py's watched, env_assign and ENV_DYNAMIC, any
   # case; tests/test_floor_watched.py checks that every refused shape starts Python): a watched name given a value
@@ -174,6 +174,51 @@ scheduled_tool() {
   [[ $2 =~ $tool ]]
 }
 
+# gated_merge KIND JSON: whether a shell command names gh and the words of a merge (pr and merge, a pull's /merge, a merging
+# mutation), in any order, any case, whatever quotes, escapes, tabs or line continuations are in or between them, while a
+# repo of config.json asks for the door of a merge (merge.repos.*.ready_required): what brain/guards.py's
+# check_merge_ready judges, refused when it cannot run. Wider than the guards on purpose: the repo is not read, nor
+# whether the words are a command or a text (a PR's body that says merge). Words the call computes are not seen here.
+# A backslash is read both ways: an escape (g\h, a line continuation), and a path's (C:\tools\gh.exe).
+gated_merge() {
+  [ "$1" = "shell" ] || return 1
+  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 read found=1
+  [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
+  text=${text//'\"'/}; text=${text//"'"/}; text=${text//'`'/}; text=${text//^/}
+  local escapes=${text//'\\\n'/} b='(^|[^A-Za-z0-9_-]|\\[nrt])' e='([^A-Za-z0-9_-]|$)'
+  shopt -s nocasematch
+  for read in "${escapes//'\\'/}" "${text//'\\'//}"; do
+    [[ $read =~ ${b}gh$e && ( ( $read =~ ${b}pr$e && $read =~ ${b}merge$e ) || $read =~ pulls/.*/merge ||
+       $read =~ mergepullrequest|enablepullrequestautomerge|enqueuepullrequest ) ]] && found=0
+  done
+  shopt -u nocasematch
+  [ "$found" = 0 ] && ready_required_on
+}
+
+# ready_required_on: whether a repo of config.json's merge.repos sets ready_required to anything but false, read once
+# (a subshell for the file's path) and kept; a config.json that cannot be read, or a personal brain that is named and
+# holds none, counts as one that does.
+ready_required=
+ready_required_on() {
+  if [ -z "$ready_required" ]; then
+    local c= json= key='"ready_required"[[:space:]]*:[[:space:]]*([^[:space:],}]+)'
+    ready_required=0
+    declare -F brain_config >/dev/null && c=$(brain_config "${root:-}")
+    if [ -n "$c" ]; then
+      [ -r "$c" ] && IFS= read -r -d '' json < "$c"
+      # not whole (empty, cut, UTF-16): it cannot be read
+      [[ $json =~ ^[^{]?[^{]?[^{]?\{.*\}[[:space:]]*$ ]] || ready_required=1
+      while [[ $json =~ $key ]]; do
+        [[ ${BASH_REMATCH[1]} == false* || ${BASH_REMATCH[1]} == null* ]] || ready_required=1
+        json=${json#*"${BASH_REMATCH[0]}"}
+      done
+    elif [ -n "${BRAIN_PERSONAL:-}" ] || [ -f "${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/personal.json" ]; then
+      ready_required=1
+    fi
+  fi
+  [ "$ready_required" = 1 ]
+}
+
 # refuse_cannot_run WHY: the refusal of a commit or push while the guards cannot run, one JSON line on stdout.
 refuse_cannot_run() {
   local why=${1//\\/\\\\}
@@ -210,7 +255,8 @@ session_tool() {
 # out_of_time KIND JSON SECONDS: the backstop's decision when guard.py did not finish in time (run_guard), the fail
 # modes of brain/guards.py's soft deadlines (DEADLINE_FAIL): while the locked floor is
 # on (floor_on), every call is refused; a session's Remote Control and permission mode, the scheduled-tasks tool, and a
-# shell command that names git and commit or push (commits_or_pushes) or an owner's gesture (owner_gesture, T29) are
+# shell command that names git and commit or push (commits_or_pushes), an owner's gesture (owner_gesture, T29) or a
+# merge that asks for a green merge-ready (gated_merge) are
 # refused (out of time, retry); archive_session asks the owner's card;
 # any other call gets nothing and goes through, as a harness kill lets it. config.json guards.deadline_fail is not
 # read here (bash reads no config but the floor's): a category it tightens fails closed at the Python's deadline only.
@@ -228,20 +274,22 @@ out_of_time() {
   elif [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
   elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || scheduled_tool "$1" "$2" || commits_or_pushes "$1" "$2" ||
-       owner_gesture "$1" "$2"; then
-    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
+       owner_gesture "$1" "$2" || gated_merge "$1" "$2"; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, a merge while a repo asks for the door, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
   fi
   return 0
 }
 
 # prime_decision KIND: out_of_time's reads started ahead, beside the Python, in a process substitution on run_guard's
 # $pf: the locked floor (floor_on) and, for a shell call, guards.owner_strict (owner_strict_on), each a subshell and
-# awk that a loaded Windows machine takes seconds to fork (3.5 s seen). One line, "FLOOR STRICT" (0 or 1 each).
+# awk that a loaded Windows machine takes seconds to fork (3.5 s seen), and ready_required_on. One line,
+# "FLOOR STRICT MERGES" (0 or 1 each).
 prime_decision() {
-  exec {pf}< <(exec 2>/dev/null; f=0 s=0
+  exec {pf}< <(exec 2>/dev/null; f=0 s=0 m=0
     if declare -F floor_on >/dev/null && floor_on; then f=1; fi
     if [ "$1" = "shell" ] && owner_strict_on; then s=1; fi
-    printf '%s %s\n' "$f" "$s") || pf=
+    if [ "$1" = "shell" ] && ready_required_on; then m=1; fi
+    printf '%s %s %s\n' "$f" "$s" "$m") || pf=
 }
 
 # primed: prime_decision's answer kept (floor, owner_strict), waited for until DECIDE_BY seconds after this script's
@@ -250,14 +298,15 @@ prime_decision() {
 # lets the call through unjudged).
 DECIDE_BY=29
 primed() {
-  local f= s= left t
+  local f= s= m= left t
   [ -n "${pf:-}" ] || return 0
   left=${EPOCHREALTIME//[.,]/}
   left=$((DECIDE_BY * 1000000 - (10#$left - 10#${brain_t0//[.,]/})))
   [ "$left" -gt 1000 ] || left=1000
   printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
-  IFS=' ' read -r -t "$t" -u "$pf" f s
-  if [[ $f == [01] && $s == [01] ]]; then floor=$f owner_strict=$s; else floor=unknown owner_strict=1; fi
+  IFS=' ' read -r -t "$t" -u "$pf" f s m
+  if [[ $f == [01] && $s == [01] && $m == [01] ]]; then floor=$f owner_strict=$s ready_required=$m
+  else floor=unknown owner_strict=1 ready_required=1; fi
   exec {pf}<&-
   pf=
 }
@@ -371,6 +420,11 @@ selftime_bash "hook guard ${1:-} [cannot run]" "$rc" cannot-run
 if floor_on; then refuse_floor "$why"; exit 0; fi
 session_tool "${1:-}" "$input" "$why" && exit 0
 commits_or_pushes "${1:-}" "$input" && { refuse_cannot_run "$why"; exit 0; }
+if gated_merge "${1:-}" "$input"; then
+  why=${why//\\/\\\\}; why=${why//\"/\\\"}
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so a merge is refused while config.json asks for the door of a merge (merge.repos.*.ready_required): run brain update (or the installer, install.ps1 -Apply), then retry."}}\n' "$why"
+  exit 0
+fi
 if owner_gesture "${1:-}" "$input" || scheduled_tool "${1:-}" "$input"; then   # T29: the owner's, never unjudged
   why=${why//\\/\\\\}; why=${why//\"/\\\"}
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so an owner'"'"'s gesture or a scheduled task is refused: run brain update (or the installer, install.ps1 -Apply), then retry, or run it in your own terminal."}}\n' "$why"

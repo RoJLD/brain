@@ -35,7 +35,8 @@ twice or more).
      fails; none for a repo that declares no CI), and the merge gate runs on it with no check waived but a no-CI
      repo's ``ci``, which the local checks on that same tree answered (its review stamp carried only when it is
      git's own merge of the base into the reviewed head, brain.mergeready.carried_review); then the gate's stamp is
-     written and ``gh pr merge N --match-head-commit <head>`` runs with the repo's allowed merge method, and the PR
+     written, a repo that asks for it (``merge.repos.<owner/name>.ready_required``) has the door's question asked too
+     (brain.mergedoor.own_refusal: main still the one the head holds; no session merges there), and ``gh pr merge N --match-head-commit <head>`` runs with the repo's allowed merge method, and the PR
      is read back: merged at that head, or failed while still open; any other answer stops the run.
   5. once merged, the claims of the items its merge commit closed in a project's graph released
      (brain.claims.release_merged: claims on, any seat's, the merge as the proof); a failure stops nothing.
@@ -678,6 +679,10 @@ class Merger:
         blocks = [c for c in g.blocks if c["check"] not in WAIVED and not c.get(mergeready.LOCAL)]
         if blocks or not g.checks:
             why = "; ".join(f"{c['check']}: {c['detail']}" for c in blocks) or "the gate ran no check"
+            try:
+                mergeready.unstamp(g)   # an earlier green answer is none for the merge guard either
+            except mergeready.GateError as exc:
+                why += f"; {exc}"
             return self._done(e, "refused", f"the merge gate: {why}")
         why = self._push_refusal(self._pr_data.get(_key(str(e["repo"]), int(e["pr"])), {}), g.base, top, remote)
         return self._done(e, "refused", why) if why else g
@@ -785,7 +790,12 @@ class Merger:
         repo, pr = str(e["repo"]), int(e["pr"])
         branch = str(self._pr_data.get(_key(repo, pr), {}).get("headRefName") or "")
         merged = self._catch_up(scratch, base_ref, branch)
-        self._checks(scratch, base_ref, merged)
+        tested_on = self._sha(scratch, base_ref)   # the base the checks run on: the regate below may fetch a newer one
+        try:
+            self._checks(scratch, base_ref, merged)
+        except StepFailed:
+            mergeready.forget(repo, g.head)   # red on its merge onto the base: its earlier green stamp is none either
+            raise
         head = self._sha(scratch, "HEAD") if merged else g.head
         no_ci = any(c.get(mergeready.LOCAL) for c in g.checks)   # the repo declares no CI: no check to await
         if merged:
@@ -800,9 +810,24 @@ class Merger:
         else:
             mergeready.answer_local(g, head)
         if g.ready:
+            if not g.tested and tested_on and tested_on == g.base_sha:   # no check of its own ran: these tests are its proof
+                g.tested = [{"how": "tests", "onto": tested_on, "commit": head, "by": "brain ship"}]
             with contextlib.suppress(OSError):
                 mergeready.stamp(g)
+        self._door(repo, pr, head)
         return merged, head, self._merge(top, repo, pr, head)
+
+    def _door(self, repo: str, pr: int, head: str) -> None:
+        """In a repo that asks for it (``merge.repos.<repo>.ready_required``), the door of the merge (brain.mergedoor:
+        the stamp, then GitHub's answer), at the merge: main moved while the CI ran is a failed ship."""
+        from . import mergedoor
+
+        def ask(argv: list[str]) -> tuple[bool, str, str]:
+            r = self.runner([_gh(), *argv], None, GH_TIMEOUT)
+            return r.ok, r.out, "" if r.ok else r.why()
+        why = mergedoor.own_refusal(repo, pr, head, ask)
+        if why:
+            raise StepFailed(f"the merge's door: {why}: queue it again (brain ship {pr})")
 
     def process(self, e: dict) -> str:
         repo, pr, remote = str(e["repo"]), int(e["pr"]), str(e.get("remote") or "origin")

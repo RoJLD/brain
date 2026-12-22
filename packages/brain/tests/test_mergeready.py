@@ -254,7 +254,7 @@ def test_brain_merge_ready_exits_1_with_the_blocks_and_0_when_ready(pr, monkeypa
     assert "BLOCK review" in capsys.readouterr().out
     review.stamp(pr.data["headRefOid"], 0, 0)
     assert cli.main(args) == 0
-    assert f"READY: gh pr merge 7 --match-head-commit {pr.data['headRefOid']}" in capsys.readouterr().out
+    assert f"READY: gh pr merge 7 -R owner/lab --merge --match-head-commit {pr.data['headRefOid']}" in capsys.readouterr().out
     assert cli.main([*args, "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ready"] and out["stamp"].endswith(f"{pr.data['headRefOid']}.json")

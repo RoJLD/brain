@@ -198,7 +198,17 @@ def test_a_red_proof_bisects_to_the_guilty_car_merges_the_prefix_and_the_rest_ri
 
 def test_a_guilty_first_car_merges_nothing_before_it(tmp_path):
     w = World(tmp_path, [1, 2])
-    m, _ = w.run(prove=w.prover(bad={1}))
+    f = mergeready.stamp(mergeready.Gate(1, "acme/lab", HEAD, "main", [{"check": "open", "ok": True, "detail": ""}]))
+    removed = []
+
+    def forget(slug, head, real=mergeready.forget):
+        removed.append((slug, head, f.is_file()))
+        real(slug, head)
+        removed.append(f.is_file())
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mergeready, "forget", forget)
+        m, _ = w.run(prove=w.prover(bad={1}))
+    assert removed == [("acme/lab", HEAD, True), False]   # its earlier green stamp is none for the merge guard
     assert w.status() == {1: "failed", 2: "merged"}
     assert m.report.trains[0].merged == [] and m.report.trains[0].culprit == 1
 

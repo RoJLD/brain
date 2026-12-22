@@ -146,7 +146,8 @@ def _merge_one(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> tupl
     --match-head-commit`` merges that head only, and the PR is read back: merged, or a failure (the night stops)."""
     from . import merger
     elsewhere = merger.elsewhere()
-    refused = f"not the merger: {elsewhere}" if elsewhere else _gate_refusal(pr, head, lot, st, runner)
+    refused = f"not the merger: {elsewhere}" if elsewhere else \
+        _gate_refusal(pr, head, lot, st, runner) or _door(pr, head, lot, runner)
     if refused:
         return "held", refused
     cwd = Path(lot["cwd"])
@@ -162,11 +163,28 @@ def _merge_one(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> tupl
     return "failed", f"gh pr merge did not merge it ({detail}; it reads {after.get('state') or 'unreadable'})"
 
 
+def _door(pr: dict, head: str, lot: dict, runner: Runner) -> str:
+    """What the merge guard asks of a session, in a repo that asks for it (brain.mergedoor): '' lets the merge go."""
+    from . import mergedoor
+
+    def ask(argv: list[str]) -> tuple[bool, str, str]:
+        r = runner(["gh", *argv], Path(lot["cwd"]), 120)
+        return r.rc == 0, r.out, r.err.strip()[-200:] or f"exit {r.rc}"
+    why = mergedoor.own_refusal(pr["repo"], int(pr["number"]), head, ask)
+    return f"the merge's door: {why}" if why else ""
+
+
 def _gate_refusal(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> str:
     """Why brain merge-ready does not let this PR's gated head merge ('' when it does): a check that blocks, or a
-    head that moved since the night read it."""
+    head that moved since the night read it. ``--test``, in a repo that asks for the door only: a PR behind its base
+    has its merged tree tested."""
+    from . import mergedoor
+    try:
+        test = ["--test"] if pr["repo"].lower() in mergedoor.required() else []
+    except mergedoor.DoorError as exc:
+        return f"the merge's door: {exc}"
     g = runner(brain_argv("merge-ready", str(pr["number"]), "--repo-dir", lot["cwd"], "--slug", pr["repo"],
-                          "--json"), Path(lot["cwd"]), st["lot_timeout_minutes"] * 60.0)
+                          *test, "--json"), Path(lot["cwd"]), st["lot_timeout_minutes"] * 60.0)
     gate = _json_result(g.out)
     if g.rc != 0 or gate.get("ready") is not True:
         blocks = [str(c.get("check")) for c in gate.get("checks") or [] if isinstance(c, dict) and not c.get("ok")]

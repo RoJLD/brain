@@ -19,10 +19,19 @@ first on PYTHONPATH, no git hook run), removed afterwards (pruned when its remov
 choice that failed is not ready. Ready means every PR ready alone, every head merged as it is, and the tests green
 when they ran; each head ready as it is gets its stamp (brain.mergeready.stamp), which names the PRs it was checked
 with, even when the set is not ready (the first ones may merge while a later one gets its new head).
+
+The merged tree, for the merge guard (brain.mergedoor): :func:`prove` is one PR's. A head that holds the base's tip is
+its own merged tree, once one of its checks ran there; a PR behind the base on other files is tested by ``brain merge-ready PR --test``, on the commit
+GitHub's merge makes. :func:`prove_set` is a set's: its green tests prove the last PR once the others merged, never
+the ones before it, whose own merge was not tested alone. Its proof names the tree the others leave and the commit
+where its head leaves them (``merge_base``): a PR stacked on one that GitHub then squashes or rebases leaves the base
+further back, and merges into another tree. Its own change has tests of its own, as alone. In a repo that asks for the
+proof (``merge.repos.<owner/name>.ready_required``) a PR without one blocks (``merged-tree``).
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -32,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import mergedriver, mergeready
+from . import mergedoor, mergedriver, mergeready
 from .inventory import AuditError, git
 
 TEXT_DRIVER = "git merge-file --marker-size=%L %A %O %B"   # a merge with no driver of its own, as GitHub's
@@ -66,6 +75,8 @@ class Together:
     tests_rc: int | None = None                          # pytest's exit, when --test ran them
     tests_error: str = ""                                # under --test: why no test could be chosen or run
     error: str = ""
+    tests_run: bool = False                              # --test: the chosen tests were run (none chosen: none to run)
+    own: list[str] = field(default_factory=list)         # under --test: those of the last PR's own change, run too
 
     @property
     def order(self) -> list[int]:
@@ -201,9 +212,9 @@ def _remove(repo: Path, scratch: Path) -> str:
     return f"the scratch worktree {scratch} could not be removed whole" if scratch.exists() else ""
 
 
-def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tuple[int, str]:
-    """pytest on ``tests`` in a scratch worktree of ``commit`` (removed afterwards): (its exit, its last lines);
-    127 when the Python does not start, 124 when pytest does not answer in time."""
+@contextlib.contextmanager
+def scratch_worktree(repo: Path, commit: str):
+    """A worktree of ``commit`` in the temp folder, no git hook run, removed afterwards."""
     scratch = Path(tempfile.mkdtemp(prefix="brain-together-wt-"))
     shutil.rmtree(scratch)
     hooks = tempfile.mkdtemp(prefix="brain-together-hooks-")   # no post-checkout hook runs in the scratch
@@ -213,6 +224,17 @@ def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tu
     finally:
         shutil.rmtree(hooks, ignore_errors=True)
     try:
+        yield scratch
+    finally:
+        left = _remove(repo, scratch)
+        if left:
+            print(f"brain merge-ready: warning: {left}", file=sys.stderr)
+
+
+def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tuple[int, str]:
+    """pytest on ``tests`` in a scratch worktree of ``commit`` (removed afterwards): (its exit, its last lines);
+    127 when the Python does not start, 124 when pytest does not answer in time."""
+    with scratch_worktree(repo, commit) as scratch:
         from .tempsweep import pytest_env   # pytest's temp root out of a shared /tmp, as brain test's (review of #465)
         argv = [python or sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests]
         env = {**pytest_env(os.environ, argv), "PYTHONPATH": os.pathsep.join(
@@ -226,10 +248,6 @@ def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tu
         except OSError as exc:
             return 127, f"{python or sys.executable}: {exc}"
         return r.returncode, "\n".join((r.stdout or r.stderr).strip().splitlines()[-5:])
-    finally:
-        left = _remove(repo, scratch)
-        if left:
-            print(f"brain merge-ready: warning: {left}", file=sys.stderr)
 
 
 def _gates(repo: Path, prs: list[str], slug: str, remote: str, fetch: bool, view, cfg,
@@ -265,6 +283,10 @@ def check(repo: Path, prs: list[str], slug: str = "", remote: str = "", fetch: b
     if t.left:
         return t
     t.tests, t.tests_note, failed = chosen_tests(repo, t.base, t.result, project)
+    t.tests_run = test
+    if test and not failed:   # what the last PR changes is tested whole, as alone: base..result may hide a file of it
+        t.own, _, failed = chosen_tests(repo, t.steps[-2].github, t.steps[-1].github, project)
+        t.tests = sorted({*t.tests, *t.own})
     if test and failed:
         t.tests_error = failed
     elif test and t.tests:
@@ -273,6 +295,180 @@ def check(repo: Path, prs: list[str], slug: str = "", remote: str = "", fetch: b
     elif test:
         t.tests_note += "; none to run"
     return t
+
+
+def _tree(repo: Path, commit: str) -> str:
+    return git(repo, "rev-parse", "--verify", f"{commit}^{{tree}}").strip() if commit else ""
+
+
+# What a change may hold for an empty choice of tests to prove its merge. No .txt: requirements.txt, constraints.txt,
+# CMakeLists.txt and the data files a program reads are no prose.
+PROSE = (".md", ".rst")
+
+
+def _fork(repo: Path, ours: str, head: str) -> str:
+    """The one commit where ``head`` leaves ``ours``, '' when there is none or more than one (a criss-cross merge)."""
+    found = git(repo, "merge-base", "--all", ours, head, allow=(0, 1, 128)).split()
+    return found[0] if len(found) == 1 else ""
+
+
+def _holds(p: dict, g: mergeready.Gate, repo: Path, tree: str) -> bool:
+    """Whether the proof ``p`` is of ``g``'s merge onto the base this gate read (brain.mergedoor.holds)."""
+    return mergedoor.holds(p, g.base_sha, tree, lambda: _fork(repo, g.base_sha, g.head))
+
+
+def untested_code(repo: Path, base: str, result: str, tests: list[str]) -> str:
+    """Why an empty choice of tests proves nothing: the change holds more than prose (a script, a schema, any language:
+    nothing ran on it). '' when tests were chosen, or it is prose alone."""
+    if tests:
+        return ""
+    code = sorted(f for f in mergeready._names(repo, base, result) if not f.lower().endswith(PROSE))
+    return (f"no test was chosen for {len(code)} file(s) that are not prose: {', '.join(code[:3])} (merge the base "
+            "into the PR: its own CI then runs on the merged tree)") if code else ""
+
+
+def carried(g: mergeready.Gate, repo: Path) -> list[dict]:
+    """The proofs an earlier stamp of this same head holds that still count: of a merge onto the base this gate read,
+    or of a set's (its tree is judged at the merge). [] when there is none, or it cannot be read."""
+    try:
+        rec = mergedoor.read_stamp(g.slug, g.head)
+        if rec is None or mergedoor._stamp_refusal(rec, g.slug, g.pr, g.head) or rec.get("base") != g.base:
+            return []
+        tree = _tree(repo, g.base_sha)
+    except (mergedoor.DoorError, AuditError):
+        return []
+    return [p for p in mergedoor.proofs(rec) if p["how"] == "together" or _holds(p, g, repo, tree)]
+
+
+def _proved_now(g: mergeready.Gate, repo: Path) -> str:
+    """How the merged tree of ``g`` is proved on the base it read, '' when it is not."""
+    tree = _tree(repo, g.base_sha)
+    p = next((p for p in g.tested if _holds(p, g, repo, tree)), None)
+    if p is None:
+        return ""
+    if p["how"] == "head":
+        return f"the head holds {g.base} at {g.base_sha[:8]}: its own checks ran on the merged tree"
+    before = ", ".join(f"#{n}" for n in p.get("after") or []) if p["how"] == "together" else ""
+    ran = f"{p['tests']} test module(s)" if "tests" in p else f"the targeted tests of {p.get('by') or 'a merger'}"
+    return (f"{ran} green on the merge onto {g.base} at {g.base_sha[:8]}"
+            + (f", with {before} before it" if before else ""))
+
+
+def _test_merge(g: mergeready.Gate, repo: Path, python: str, project: str) -> str:
+    """The tests of GitHub's merge of ``g``'s head onto the base it read: '' with the proof added, else what is not."""
+    result, steps = integrate(repo, g.base_sha, [(g.pr, g.head)])
+    s = steps[0]
+    if not s.merged or s.as_text:
+        return f"its merge conflicts on {', '.join(s.conflicts or s.as_text) or '(no tree)'}: merge {g.base} into it"
+    tests, note, failed = chosen_tests(repo, g.base_sha, s.github, project)
+    if not failed and _fork(repo, g.base_sha, g.head) != g.base_sha:   # else its own CI saw this tree, and skipped it
+        failed = untested_code(repo, g.base_sha, s.github, tests)
+    if failed:
+        return failed
+    if tests:
+        rc, tail = run_tests(repo, s.github, tests, python)
+        if rc:
+            return f"{note}; pytest exit {rc} on the merged tree: {tail}"
+    g.tested.append({"how": "tests", "onto": g.base_sha, "commit": s.github, "tests": len(tests)})
+    return ""
+
+
+def prove(g: mergeready.Gate, repo: Path, required: bool, test: bool = False, python: str = "",
+          project: str = "") -> None:
+    """The check ``merged-tree`` of one PR (module docstring), added when the repo asks for it (``required``) or under
+    ``test``; the tests run only when the head needs them and nothing else blocks it."""
+    _carry(g, repo)
+    if not (required or test):
+        return
+    if not _proved_now(g, repo):
+        if not test:
+            holds = _fork(repo, g.base_sha, g.head) == g.base_sha
+            why = ((f"it holds {g.base} at {g.base_sha[:8]}, but none of its checks ran (all skipped or neutral)" if holds else
+                    f"behind {g.base}, and its merge onto {g.base_sha[:8]} was not tested") + f": brain merge-ready {g.pr} --test")
+        elif not g.ready:
+            why = "not tested: what blocks above comes first"
+        else:
+            why = _test_merge(g, repo, python, project)
+        if why:
+            g.add(mergeready.MERGED_TREE, False, why)
+            return
+    g.add(mergeready.MERGED_TREE, True, _proved_now(g, repo))
+
+
+def _carry(g: mergeready.Gate, repo: Path) -> None:
+    g.tested += [p for p in carried(g, repo) if p not in g.tested]
+
+
+def _set_proof(t: Together, repo: Path) -> tuple[dict | None, str]:
+    """(the proof the set's green tests give its last head, why there is none): its merge onto the tree the ones before
+    it leave, from the commit where it leaves them. None without ``--test``, with red tests, when the last head's own
+    change has no test (another PR's prove nothing of it), when GitHub's merges make another tree, or when the head
+    leaves the others at more than one commit."""
+    if len(t.steps) < 2 or t.left or not t.tests_run or t.tests_error or t.tests_rc not in (None, 0):
+        return None, ""
+    before, last = t.steps[-2].github, t.steps[-1]
+    if last.as_text or _tree(repo, last.github) != _tree(repo, t.result):
+        return None, ("GitHub merges with no driver, into another tree than the one tested here: once they merged, merge "
+                      f"{t.gates[-1].base} into it")
+    why, fork = untested_code(repo, before, last.github, t.own), _fork(repo, before, last.head)
+    if why or not fork:
+        return None, why or f"it leaves the PRs before it at more than one commit: once they merged, merge {t.gates[-1].base} into it"
+    return {"how": "together", "onto_tree": _tree(repo, before), "merge_base": fork, "commit": t.result,
+            "tests": len(t.tests), "after": [s.pr for s in t.steps[:-1]]}, ""
+
+
+def _proved_in_order(g: mergeready.Gate, t: Together, repo: Path) -> str:
+    """How ``g`` is proved once the PRs before it in the set's order merged onto the base as this check read it, '' when
+    it is not: a proof of the same set on an older base is of another tree."""
+    merged = [s for s in t.steps if s.merged]
+    i = next((k for k, s in enumerate(merged) if s.pr == g.pr), 0)
+    before = [s.pr for s in merged[:i]]
+    ok = before and any(p["how"] == "together" and p["onto_tree"] == _tree(repo, merged[i - 1].github)
+                        and p["merge_base"] == _fork(repo, merged[i - 1].github, g.head) for p in g.tested)
+    return f"tests green with {', '.join(f'#{n}' for n in before)} before it: it merges after them" if ok else ""
+
+
+NOT_RUN = (124, 127)   # run_tests: no answer in time, no Python: nothing was seen red
+
+
+def _red_again(t: Together, repo: Path) -> None:
+    """The set's tests are red: an earlier green run on the same merged tree, in whatever order, proves nothing any
+    more, so the stamp of each head that holds such a proof is removed."""
+    if not t.tests_run or t.tests_rc in (None, 0, *NOT_RUN) or len(t.steps) < 2 or t.left:
+        return
+    red, before = _tree(repo, t.result), _tree(repo, t.steps[-2].github)
+    last = t.steps[-1].pr
+
+    def same(p: dict, pr: int) -> bool:   # the same order by its tree (a commit of another clone may not be here), or any
+        if pr == last and p["onto_tree"] == before:
+            return True
+        with contextlib.suppress(AuditError):
+            return _tree(repo, str(p.get("commit") or "")) == red
+        return False
+    for g in t.gates:
+        with contextlib.suppress(mergedoor.DoorError):
+            if any(p["how"] == "together" and same(p, g.pr) for p in mergedoor.proofs(mergedoor.read_stamp(g.slug, g.head))):
+                mergeready.forget(g.slug, g.head)
+
+
+def prove_set(t: Together, repo: Path, required: bool) -> None:
+    """The proofs of a set (module docstring): its last head's, then, in a repo that asks for one, the check
+    ``merged-tree`` of each head."""
+    if t.error:
+        return
+    _red_again(t, repo)
+    proof, why = _set_proof(t, repo)
+    if why:
+        t.tests_note += f"; #{t.steps[-1].pr} gets no proof of its merge after the others: {why}"
+    for g in t.gates:
+        _carry(g, repo)
+        if proof and g.pr == t.steps[-1].pr and proof not in g.tested:
+            g.tested.append(proof)
+        if required:
+            how = _proved_now(g, repo) or _proved_in_order(g, t, repo)
+            said = f"; in the set, {why}" if why and g.pr == t.steps[-1].pr else ""
+            g.add(mergeready.MERGED_TREE, bool(how), how or f"its own merge onto {g.base} at {g.base_sha[:8]} was not "
+                                                            f"tested: brain merge-ready {g.pr} --test{said}")
 
 
 def stamps(t: Together) -> list[Path]:

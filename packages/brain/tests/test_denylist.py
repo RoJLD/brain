@@ -120,7 +120,20 @@ def test_the_public_check_refuses_a_derived_name_and_a_new_spec_unstamps(brain, 
     assert public.stamp_refusal("acme/engine", head, cfg) == ""
     (brain.root / "docs" / "specs" / "2026-02-03-new-idea.md").write_text("# New\n", encoding="utf-8")
     why = public.stamp_refusal("acme/engine", head, config.load(brain.root))
-    assert "under other rules" in why and "a registry public.derive reads" in why
+    assert "under other denied terms" in why and "a registry public.derive reads" in why
+
+
+def test_a_registry_change_that_adds_no_term_keeps_the_stamps_key(brain):
+    """wi-brain-public-stamp-derived-hash: the key is the terms as they match, not the registries' state: a spec named
+    as a term the list already holds, in another spelling, changes nothing the check would find."""
+    cfg = brain()
+    before = public.terms_hash(cfg)
+    assert "kestrel-wsl" in {t for _, t in config.deny_terms(cfg)}
+    (brain.root / "docs" / "specs" / "Kestrel_WSL.md").write_text("# A spec named as a host\n", encoding="utf-8")
+    after = config.load(brain.root)
+    assert public.terms_hash(after) == before
+    (brain.root / "docs" / "specs" / "2026-02-03-new-idea.md").write_text("# New\n", encoding="utf-8")
+    assert public.terms_hash(config.load(brain.root)) != before
 
 
 def test_the_engines_own_names_are_never_derived(brain):

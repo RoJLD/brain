@@ -4885,6 +4885,49 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
     return f"{what} refused: {why}" if why else None
 
 
+# --- the door of a merge: none by a session in a repo that asks, brain ship merges there (brain.mergedoor) --------
+
+MERGE_QUOTES = re.compile(r"[\\`'\"^\r\n\u2018-\u201e]")   # what a shell drops inside a word: g\\h, "g"h
+
+
+def _gh_merges(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> list | None:
+    """The arguments of each gh the call runs, or a command it runs (bash -c, a wrapper, ssh: :func:`actions`), when the
+    call merges a pull request by gh, or may, or names a merge in a text, while some repo of config.json asks for the
+    door (or may: it cannot be read); None for any other call. The cheap tests first: the text, then the config, then the whole reading."""
+    text = MERGE_QUOTES.sub("", command).lower()
+    if not ("merge" in text or "enqueue" in text or "gh" in text or "$'" in command):
+        return None   # wider than may_merge, and it imports nothing
+    from . import mergedoor, mergewords
+    if not mergewords.may_merge(command):
+        return None
+    try:
+        if not mergedoor.required():
+            return None
+    except mergedoor.DoorError:
+        pass   # which repos ask is unknown: a merge is refused
+    runs = [words[1:] for words, *_ in actions(cmds, "ps" if powershell else "bash", command=command)
+            if _prog(words[0]) == "gh"]
+    return runs if mergedoor.names_merge(command, powershell, runs) else None
+
+
+def check_merge_ready(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
+    """While a repo of config.json asks for the door (``merge.repos.<owner/name>.ready_required``): a session's merge
+    of a pull request of that repo is refused, its way out ``brain ship <pr>`` (the merge train or the merger merges
+    it); a merge elsewhere goes on written plainly, its repo named, and a text of the call that names a merge is
+    refused (brain.mergedoor.call_refusal). Nothing is asked of GitHub. An error of the check itself refuses too
+    (:func:`protected` names the call)."""
+    runs = _gh_merges(cmds, powershell, command)
+    if runs is None:
+        return None
+    from . import mergedoor
+    return mergedoor.call_refusal(command, powershell, runs) or None
+
+
+def _asked_merge(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> bool:
+    """Whether the call merges a pull request by gh while some repo asks for a merge-ready, or may (:func:`_gh_merges`)."""
+    return _gh_merges(cmds, powershell, command) is not None
+
+
 # --- one item, one open PR (wi-brain-no-double-work) --------------------------------------------------------------
 
 PULLS_API = re.compile(r"^(?:repos/)?([^/\s]+)/([^/\s]+)/pulls/?$")
@@ -5172,7 +5215,7 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
     """What the floor and the owner-only registry protect in a shell call (T29, wi-brain-guard-error-fail-closed), as
     a refusal names it, else '': a push or a commit (shell_category), else a gesture of brain.gestures' registry
     (a strict one under guards.owner_strict only) among its simple commands and those it runs (actions: wrappers,
-    launchers, nested shells, ssh). An internal error of the guard, and its deadline, refuse such a call; any other
+    launchers, nested shells, ssh), else a merge, or a text naming one, while a repo asks for the door (_asked_merge). An internal error of the guard, and its deadline, refuse such a call; any other
     goes through, logged. May raise: its caller counts a call it cannot read as protected."""
     cat = shell_category(cmds)
     if cat == "shell:push":
@@ -5186,6 +5229,8 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
         g = gestures.match(words)
         if g is not None and (g.guard == "always" or gestures.strict()):
             return f"an owner's gesture ({g.name})"
+    if _asked_merge(cmds, powershell, command):
+        return "a merge while a repo asks for the door (brain ship merges there)"
     return ""
 
 
@@ -5652,6 +5697,7 @@ def refusals(payload: dict, strict: bool = False):
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds, powershell, command)),
                ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
+               ("merges", "ready", lambda: check_merge_ready(cmds, powershell, command)),
                ("merges", "same-item", lambda: check_same_item(cmds, powershell, command, cfg)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
     for guard, check, run in (*checks, *floor_checks):

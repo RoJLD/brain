@@ -20,7 +20,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
-  and the stamp is valid now (the push guard's question);
+  and the stamp is valid now (the push guard's question); a head stamped once and whose stamp's inputs moved since (a
+  term more, another engine) is checked again here, whole, in a scratch worktree, and stamped anew when it is green
+  (:func:`_rechecked`); one never stamped, or with a stamp that cannot be read, blocks;
 - **body**: the PR's title and body hold nothing ``brain check --public`` refuses (a private term, a secret, an
   address); public rules that do not load block too. For a private repo only a secret blocks: its PR may name its
   owner, projects and hosts;
@@ -32,15 +34,23 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   PR's changelog fragments name, a PR stacked on the other's branch excepted; the open PRs read by ``gh pr list``,
   and when they cannot be read whole it blocks (fail closed).
 
-A green answer writes the stamp ``<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json`` (what a merge guard
-will ask; a push after it is a new head) and names the head to merge: ``gh pr merge N --match-head-commit <sha>``
-refuses a head pushed since. gh reads the PR (``gh pr view --json``, run in the checkout); the repo is ``--slug``,
+- **merged-tree** (:func:`brain.mergetogether.prove`, the command's, not this gate's): in a repo whose
+  ``merge.repos.<owner/name>.ready_required`` is true, or under ``--test``, the PR's merge onto the base was tested: the
+  head holds the base's tip (its CI ran on that tree), or ``--test`` ran the tests of the merge, or an earlier stamp
+  of this head says so for this same base.
+
+A green answer writes the stamp ``<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json`` (``v`` 2: the base's commit
+and the proofs of the merged tree, ``tested``; what the door of brain ship and the night queue asks, brain.mergedoor;
+a push after it is a new head; a later answer that blocks removes it) and names the head to merge: ``gh pr merge N
+--match-head-commit <sha>`` refuses a head pushed since; in a repo that asks for the door it names ``brain ship N``. gh reads the PR (``gh pr view --json``, run in the checkout); the repo is ``--slug``,
 the remote's, else the PR's URL's.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -54,6 +64,8 @@ from . import config, mergecheck, paths, privatecopy, public, resume, review
 from .inventory import AuditError, git
 
 FOLDER = "merge-ready"
+STAMP_V = 2         # 1: no base commit, no proof of the merged tree (up to 0.12.0); 2: base_sha and tested
+MERGED_TREE = "merged-tree"   # the check brain.mergetogether.prove adds
 FIELDS = "number,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,title,body,statusCheckRollup,url"
 GH_TIMEOUT = 120
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -77,6 +89,8 @@ class Gate:
     checks: list[dict] = field(default_factory=list)   # {"check", "ok", "detail"}
     rollup: list = field(default_factory=list)          # the head's checks as gh last read them (await_ci)
     waited: float = 0.0                                 # the seconds this gate awaited a running check (await_ci)
+    base_sha: str = ""                                  # the base's commit this gate read
+    tested: list[dict] = field(default_factory=list)    # the proofs of the merged tree (brain.mergedoor.holds)
 
     def add(self, check: str, ok: bool, detail: str, local: bool = False) -> None:
         self.checks.append({"check": check, "ok": ok, "detail": detail, **({LOCAL: True} if local else {})})
@@ -90,8 +104,8 @@ class Gate:
         return [c for c in self.checks if not c["ok"]]
 
     def to_json(self) -> dict:
-        return {"pr": self.pr, "repo": self.slug, "head": self.head, "base": self.base, "ready": self.ready,
-                "checks": self.checks}
+        return {"pr": self.pr, "repo": self.slug, "head": self.head, "base": self.base, "base_sha": self.base_sha,
+                "ready": self.ready, "tested": self.tested, "checks": self.checks}
 
 
 def gh_view(pr: str, slug: str, cwd: Path | None = None) -> dict:
@@ -319,15 +333,33 @@ def stamp(g: Gate, together: dict | None = None) -> Path:
     """The head's stamp; ``together`` (brain merge-ready --with): the PRs it was checked with, the order, the tests."""
     f = stamp_path(g.slug, g.head)
     f.parent.mkdir(parents=True, exist_ok=True)
-    rec = {"v": 1, "pr": g.pr, "repo": g.slug, "head": g.head, "base": g.base,
-           "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "checks": [c["check"] for c in g.checks]}
+    rec = {"v": STAMP_V, "pr": g.pr, "repo": g.slug, "head": g.head, "base": g.base, "base_sha": g.base_sha,
+           "tested": g.tested, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "checks": [c["check"] for c in g.checks]}
     local = [c["check"] for c in g.checks if c.get(LOCAL)]
     if local:   # answered by the merger's local checks, not a CI (a repo that declares none)
         rec["local"] = local
     if together:
         rec["together"] = together
-    f.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8", newline="\n")
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, f)   # the merge guard may read it meanwhile
     return f
+
+
+def unstamp(g: Gate) -> None:
+    """The head's stamp removed once the gate blocks it: a finding left open, a check or a test red since is no green
+    answer for the merge guard. Kept when only the merged tree blocks: the guard judges its proofs on the base as it is."""
+    if g.head and any(c["check"] != MERGED_TREE for c in g.blocks):
+        try:
+            stamp_path(g.slug, g.head).unlink(missing_ok=True)
+        except OSError as exc:
+            raise GateError(f"the stamp of a head that blocks now could not be removed: {exc}") from None
+
+
+def forget(slug: str, head: str) -> None:
+    """The stamp of a head whose tests were just seen red, whoever ran them, removed: no green answer any more."""
+    with contextlib.suppress(OSError):
+        stamp_path(slug, head).unlink(missing_ok=True)
 
 
 def _open(g: Gate, data: dict) -> None:
@@ -347,6 +379,9 @@ def _fresh(g: Gate, repo: Path, base_ref: str) -> str:
     else:
         why = f"behind {base_ref} on other files only" if mb != base_sha else f"up to date with {base_ref}"
     g.add("fresh", not stale, why)
+    g.base_sha = base_sha
+    if mb == base_sha:   # the head holds the base's tip: its merge is its own tree, the one its CI ran on
+        g.tested = [{"how": "head", "onto": base_sha}]
     return mb
 
 
@@ -421,11 +456,26 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
           "touched")
 
 
+def _rechecked(g: Gate, repo: Path, cfg: config.Config) -> str:
+    """The public check run again on the head in a scratch worktree (brain.public.recheck): '' once stamped anew, else
+    why it is not."""
+    from . import mergetogether
+    try:
+        with mergetogether.scratch_worktree(repo, g.head) as scratch:
+            return public.recheck(scratch, g.slug, g.head, g.base_sha, cfg)
+    except (AuditError, OSError) as exc:
+        return f"the public check could not run again: {exc}"
+
+
 def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> None:
     pub = public.is_public(g.slug, cfg)
     if pub:
-        why = public.stamp_refusal(g.slug, g.head, cfg)
-        g.add("public", not why, f"the head {why} (brain check --public --history)" if why else "the head is stamped")
+        why, again = public.stamp_refusal(g.slug, g.head, cfg), ""
+        if why and g.base_sha and public.stamped_before(g.slug, g.head):
+            moved, why = why, _rechecked(g, repo, cfg)
+            again = f": it {moved}, so the check ran again here and is green"
+        g.add("public", not why, f"the head {why} (brain check --public --history)" if why and not again else
+              why or f"the head is stamped{again}")
     else:
         g.add("public", True, "n/a: not a public repo")
     rules = public.rules(cfg)
@@ -504,6 +554,10 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
     _merge_check(g, repo, mb)
     rollup = data.get("statusCheckRollup") or []
     g.rollup = rollup if isinstance(rollup, list) else []
+    if rollup and g.tested:
+        from .mergetrain import ci_proved   # mergetrain imports this module
+        if ci(rollup)[0] and not ci_proved(rollup):   # all skipped or neutral: green, and nothing ran on its tree
+            g.tested = []
     if not rollup and not has_ci(slug, cfg):   # no CI declared: the merger's local checks answer it (LOCAL)
         g.add("ci", False, no_ci_detail(slug), local=True)
     else:
@@ -534,8 +588,22 @@ def regated(g: Gate, waited: float) -> Gate:
 
 
 def lines(g: Gate) -> list[str]:
-    """The answer in text; a ready one names the full head to merge, so that no later push is merged unchecked."""
+    """The answer in text; a ready one names the full head to merge, so that no later push is merged unchecked. In a
+    repo that asks for the door (config.json ``merge.repos.<owner/name>.ready_required``) the merge is the merge
+    train's or the merger's: it names ``brain ship N`` (brain.mergedoor)."""
     out = [f"merge-ready {g.slug}#{g.pr} at {g.head[:8]} onto {g.base}: "
-           + (f"READY: gh pr merge {g.pr} --match-head-commit {g.head}" if g.ready else f"{len(g.blocks)} block(s)")]
+           + ((f"READY: brain ship {g.pr} (merge.repos.{g.slug.lower()}.ready_required: the merge train or the merger "
+               "merges it)" if _asks(g.slug) else
+               f"READY: gh pr merge {g.pr} -R {g.slug} --merge --match-head-commit {g.head}") if g.ready else
+              f"{len(g.blocks)} block(s)")]
     out += [f"  {'ok   ' if c['ok'] else 'BLOCK'} {c['check']:<11} {c['detail']}" for c in g.checks]
     return out
+
+
+def _asks(slug: str) -> bool:
+    """Whether ``slug`` asks for the door; a config.json that cannot be read is taken to ask, as the guard does."""
+    from . import mergedoor
+    try:
+        return slug.lower() in mergedoor.required()
+    except mergedoor.DoorError:
+        return True

@@ -381,6 +381,7 @@ class Trains:
         rep.culprit = guilty.pr
         self._finished(guilty.entry, "failed", f"the merge train's bisection: the proof fails from its car on "
                                                f"({chain[hi][:8]}): {rep.detail}")
+        mergeready.forget(str(guilty.entry["repo"]), guilty.head)   # red after the cars before it: no green stamp stands
         self._log(f"{name}: GUILTY #{guilty.pr}")
         self._back(cars[hi + 1:], f"#{guilty.pr} left the train", rep)
         if hi:
