@@ -435,10 +435,10 @@ class SystemdCreds(Backend):
         if seal == self.HOST:
             return ("systemd-creds sealed the key without the TPM2 (its host key alone, a file of this disk): refused, "
                     "nothing kept; BRAIN_KEYSTORE=systemd-creds accepts it")
+        kept = ", the entry in place left as it is" if self.file(key).is_file() else ""
         return (f"systemd-creds wrote the key under {seal}: whether the TPM2 seals it cannot be told, so it is "
-                f"refused and nothing kept, the entry in place left as it is; the brain knows the headers of systemd "
-                f"{self.VERSION} to {self.NEWEST}. A brain that knows this one, or BRAIN_KEYSTORE=systemd-creds, "
-                "accepts it")
+                f"refused and nothing kept{kept}; the brain knows the headers of systemd {self.VERSION} to "
+                f"{self.NEWEST}. A brain that knows this one, or BRAIN_KEYSTORE=systemd-creds, accepts it")
 
     def set(self, key, value):
         f = self.file(key)

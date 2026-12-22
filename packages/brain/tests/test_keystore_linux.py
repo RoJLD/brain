@@ -17,8 +17,8 @@ from brain import cli, config, keystore, msg, msgseal, uninstall, vault
 
 FAKE = Path(__file__).parent / "fixtures" / "fake_age.py"
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
-# systemd's src/shared/creds-util.h: a user's entry under the host key alone, then with the TPM2 up to 261, then from 262
-# (its SRK pinned), then that with a signed PCR policy
+# systemd's src/shared/creds-util.h: a user's entry under the host key alone, then with the TPM2 up to 261, then
+# from 262 (its SRK pinned), then that with a signed PCR policy
 HOST, CHIP = "55b9ed1d38594d43a8319d2ebb332ac6", "ef4ac13679a9480ea7db68897f9f165d"
 PINNED, PINNED_PK = "2a1f877a4275431ab3f9ed1f5d8f6601", "16e492949f94400286758f94b7c52bc7"
 NO_BUS = "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY\n"
@@ -543,8 +543,8 @@ def test_the_chip_seen_but_not_used_is_refused(linux, brain, brain_home):
 ])
 def test_the_entries_systemd_seals_with_the_tpm2_are_kept_and_named(linux, brain, brain_home, systemd, header,
                                                                      sealed):
-    """systemd 262 pins the TPM2's storage root key into a user's entry, under a new id: still the TPM2 and the host key.
-    The brain read only the ids before 262, and refused every key it chose to put there."""
+    """systemd 262 pins the TPM2's storage root key into a user's entry, under a new id: still the TPM2 and the host
+    key. The brain read only the ids before 262, and refused every key it chose to put there."""
     linux.systemd, linux.header = systemd, header
     cfg = brain()
     vault.device_init(cfg, "box1", found=fake_age())
@@ -577,6 +577,7 @@ def test_a_header_the_brain_does_not_know_is_refused_as_what_it_is(linux, brain,
     with pytest.raises(vault.VaultError, match="a header the brain does not know") as exc:
         vault.device_init(cfg, "box1", found=fake_age())
     assert "without the TPM2" not in str(exc.value) and "256 to 263" in str(exc.value)
+    assert "entry in place" not in str(exc.value)     # there is none yet
     assert entries(brain_home) == {} and not vault.device_file().exists()
     linux.header = ""
     vault.device_init(cfg, "box1", found=fake_age())
@@ -584,6 +585,9 @@ def test_a_header_the_brain_does_not_know_is_refused_as_what_it_is(linux, brain,
     linux.header = "00112233445566778899aabbccddeeff"
     with pytest.raises(vault.VaultError, match="a header the brain does not know"):
         vault.device_init(cfg, found=fake_age(), rotate=True)
+    b = vault.machine_keystore()
+    with pytest.raises(keystore.KeystoreError, match="the entry in place left as it is"):
+        b.set("device", "value-10")
     assert entries(brain_home) == before
 
 
