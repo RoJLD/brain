@@ -15,9 +15,9 @@
 # Then the outcome of the claim the session's first prompt started detached (brain.claimstart): while
 # <BRAIN_HOME>/announce/<session>.claim-outcome waits, bash leaves its fast path, the watch off too, and Python says
 # it once, with the notices due at that call (brain.budget.hook_main), as the next prompt would (midsession.sh): a lot
-# whose task is its only prompt hears it at its next tool call. Python, not bash, tells a subagent's call (the
-# payload's own agent_id, which leaves it to the main thread's) from one whose tool input names an agent_id.
-# BRAIN_BUDGET_WATCH=0 does not turn it off.
+# whose task is its only prompt hears it at its next tool call. A subagent's call (its own agent_id, before
+# tool_input) leaves it to the main thread's and keeps the fast path; Python settles any doubt (the payload's own
+# agent_id, not one in the tool's input). BRAIN_BUDGET_WATCH=0 does not turn it off.
 watch=${BRAIN_BUDGET_WATCH:-1}
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python
 IFS= read -r -d '' payload
@@ -38,7 +38,13 @@ if [[ -d $rules_dir && ! -f $rules_dir/$sid.seen ]]; then
 fi
 home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
 waits=
-[[ -f $home/announce/$sid.claim-outcome ]] && waits=1
+if [[ -f $home/announce/$sid.claim-outcome ]]; then
+  # a subagent's call (its own agent_id, a top-level key Claude Code writes before tool_input) leaves it to the main
+  # thread's, starting no Python; an agent_id only after tool_input's start (inside it, or a payload in another
+  # order) goes to Python, which reads the payload's own
+  head=${payload%%'"tool_input"'*}
+  [[ $head == *'"agent_id"'* ]] || waits=1
+fi
 [[ $watch == 0 && -z $waits ]] && exit 0
 mark="$home/budget/$sid.mark"
 if [[ -z $waits && -f $mark ]]; then

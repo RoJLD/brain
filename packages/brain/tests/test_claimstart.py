@@ -515,8 +515,10 @@ def test_the_bash_fast_path_leaves_for_an_item_until_the_session_was_judged(tmp_
 def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_once(tmp_path, brain_home):
     """budget.sh, the PostToolUse hook: while <session>.claim-outcome waits it leaves its fast path and runs the
     watch's Python (hooks/budget.py, brain.budget.hook_main), which says it and removes it, with the budget watch off
-    too (the outcome is no budget notice); Python, not bash, tells a subagent's call (the payload's own agent_id)
-    from a main-thread call whose tool input names one. budget.sh runs ``python -I``: the brain it imports is the
+    too (the outcome is no budget notice). A subagent's call, its own agent_id a top-level key before tool_input (as
+    Claude Code writes the payload), keeps the fast path: no Python, the outcome kept for the main thread's next call;
+    Python settles any other (an agent_id after tool_input, or inside it: a main-thread call, told). budget.sh runs
+    ``python -I``: the brain it imports is the
     interpreter's installed one, this checkout's in CI and in an editable install; an older one has no outcome to
     say, so the test is skipped when the installed brain is not this checkout's."""
     bash = _bash()
@@ -533,9 +535,9 @@ def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_
     fake.write_text(f"#!/usr/bin/env bash\necho ran >> '{ran.as_posix()}'\n", encoding="utf-8", newline="\n")
     fake.chmod(0o755)
 
-    def run(payload, python=sys.executable) -> dict:
+    def run(payload, python=sys.executable, watch="0") -> dict:
         env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PYTHON=python, CLAUDE_PLUGIN_ROOT=str(PLUGIN),
-                   BRAIN_BUDGET_WATCH="0")
+                   BRAIN_BUDGET_WATCH=watch)
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "budget.sh")], input=json.dumps(payload),
                              capture_output=True, text=True, env=env, timeout=60)
         assert out.returncode == 0 and out.stderr == ""
@@ -550,7 +552,19 @@ def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_
     midsession.put_claim_outcome("s-1", "Brain: claimed repo/wi-a for this session")
     outcome = brain_home / "announce" / f"s-1{midsession.CLAIM_OUTCOME}"
     assert run(payload, fake.as_posix()) == {} and started() == 1   # it waits: Python decides, the watch off too
-    assert run({**payload, "agent_id": "ag-1"}) == {} and outcome.is_file()   # a subagent's call: left
+    sub = {"session_id": "s-1", "transcript_path": payload["transcript_path"], "cwd": str(tmp_path),
+           "agent_id": "ag-1", "agent_type": "general-purpose", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+           "tool_input": {"command": "ls"}, "tool_response": {"stdout": ""}}   # Claude Code's order: agent_id first
+    assert run(sub, fake.as_posix()) == {} and started() == 1 and outcome.is_file()   # no Python, kept
+    transcript = Path(payload["transcript_path"])
+    transcript.write_text("", encoding="utf-8")
+    mark = brain_home / "budget" / "s-1.mark"   # the watch on, its check not due: the fast path
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(f"{transcript.as_posix()}\n{budget.MARK_FORMAT}\n", encoding="utf-8", newline="\n")
+    ahead = transcript.stat().st_mtime + 120
+    os.utime(mark, (ahead, ahead))
+    assert run(sub, fake.as_posix(), watch="1") == {} and started() == 1 and outcome.is_file()
+    assert run({**payload, "agent_id": "ag-1"}) == {} and outcome.is_file()   # after tool_input: Python, left
     said = {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                    "additionalContext": "Brain: claimed repo/wi-a for this session"}}
     assert run({**payload, "tool_input": {"command": "ls", "agent_id": "ag-1"}}) == said   # its input's key

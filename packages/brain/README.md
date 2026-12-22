@@ -2491,9 +2491,10 @@ its item is held by its former self: `brain claim ITEM --release` (a session of 
 name), then `brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`);
 the bash fast path starts Python for a payload that names a `wi-` id until then, with claims off too (one hook run and
 one mark per such session), and once more while a claim's outcome waits (`budget.sh` too, at the main thread's next
-tool call). The place is the first prompt because it is the one start every lot passes, token-free: `brain brief`
-runs in the coordinator (another session) and not for a hand-written brief, the session's start has no task yet, and
-the worktree's name and branch are the app's, which name no item.
+tool call; a subagent's call, its own `agent_id` before `tool_input` in the payload, keeps the fast path, and Python
+settles a payload bash cannot tell). The place is the first prompt because it is the one start every lot passes,
+token-free: `brain brief` runs in the coordinator (another session) and not for a hand-written brief, the session's
+start has no task yet, and the worktree's name and branch are the app's, which name no item.
 
 **One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for a session that did not claim:
 with claims on, a pull request opened while another open PR of the repo names an item its branch names is refused
