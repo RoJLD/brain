@@ -11,8 +11,8 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
-  (default 600; 0, or ``--no-wait``: it blocks at once; a repo's own ``merge.repos.<owner/name>.ci_wait_seconds``
-  wins for its PRs, wi-brain-ship-ci-wait-engine); past that it blocks naming the checks still running and the
+  (default 2700, the engine's Windows jobs taking 20 to 35 min, wi-brain-ship-ci-wait-engine; 0, or ``--no-wait``:
+  it blocks at once); past that it blocks naming the checks still running and the
   wait, and a head that changes during the wait blocks. A
   repo whose config.json says it has no CI (``merge.repos.<owner/name>.ci: false``) and whose head reports no check
   blocks here with a check marked :data:`LOCAL`: the merger's own local checks (brain ship: the views regenerated or
@@ -61,7 +61,7 @@ FIELDS = "number,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,titl
 GH_TIMEOUT = 120
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 LOCAL = "local"   # a check's key: a block the merger's own local checks answer (brain ship), not this gate
-CI_WAIT = 600       # config.json merge.ci_wait_seconds: a check still running on the head awaited this long at most
+CI_WAIT = 2700      # config.json merge.ci_wait_seconds: a check still running on the head awaited this long at most
 CI_WAIT_MAX = 7200
 CI_POLL = 20        # merge.ci_poll_seconds: the head's checks read again this often while awaited
 CI_POLL_MAX = 600
@@ -195,22 +195,13 @@ def _running_only(rollup) -> bool:
 @dataclass
 class CiWait:
     """How long the gate awaits a check still running on the head (config.json ``merge.ci_wait_seconds``, 0: not at
-    all) and how often it reads the checks again (``merge.ci_poll_seconds``); ``repos``, the repos whose own
-    ``merge.repos.<owner/name>.ci_wait_seconds`` wins ({owner/name lowercase: seconds}, :meth:`for_repo`). ``clock``
-    and ``sleep`` are injectable: the tests never sleep; ``say`` takes a progress line per read."""
+    all) and how often it reads the checks again (``merge.ci_poll_seconds``). ``clock`` and ``sleep`` are injectable:
+    the tests never sleep; ``say`` takes a progress line per read."""
     seconds: float = CI_WAIT
     poll: float = CI_POLL
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     say: Callable[[str], None] | None = None
-    repos: dict[str, float] = field(default_factory=dict)
-
-    def for_repo(self, slug: str) -> tuple[float, str]:
-        """(the wait for the repo ``slug``, the config key it comes from): its own, else ``merge.ci_wait_seconds``."""
-        own = self.repos.get((slug or "").lower())
-        if own is not None:
-            return own, f"merge.repos.{slug}.ci_wait_seconds"
-        return self.seconds, "merge.ci_wait_seconds"
 
 
 def _number(v, default: float, low: float, high: float) -> float:
@@ -219,16 +210,10 @@ def _number(v, default: float, low: float, high: float) -> float:
 
 def ci_wait_of(cfg: config.Config | None = None, **kw) -> CiWait:
     """The gate's CI wait from config.json ``merge``: ``ci_wait_seconds`` (default :data:`CI_WAIT`, 0 to
-    :data:`CI_WAIT_MAX`), ``ci_poll_seconds`` (default :data:`CI_POLL`, 1 to :data:`CI_POLL_MAX`) and each repo's own
-    ``repos.<owner/name>.ci_wait_seconds`` (0 to :data:`CI_WAIT_MAX`: a CI slower than the others', the engine's
-    Windows jobs); a value out of range or of another type is the default, and a repo's is then the global wait
-    (brain check reports it against the schema)."""
+    :data:`CI_WAIT_MAX`) and ``ci_poll_seconds`` (default :data:`CI_POLL`, 1 to :data:`CI_POLL_MAX`); a value out of
+    range or of another type is the default (brain check reports it against the schema)."""
     cfg = cfg or config.load()
     merge = cfg.data.get("merge") if isinstance(cfg.data.get("merge"), dict) else {}
-    repos = merge.get("repos") if isinstance(merge.get("repos"), dict) else {}
-    own = {str(k).lower(): _number(v.get("ci_wait_seconds"), -1, 0, CI_WAIT_MAX) for k, v in repos.items()
-           if isinstance(v, dict) and "ci_wait_seconds" in v}
-    kw.setdefault("repos", {k: v for k, v in own.items() if v >= 0})
     return CiWait(_number(merge.get("ci_wait_seconds"), CI_WAIT, 0, CI_WAIT_MAX),
                   _number(merge.get("ci_poll_seconds"), CI_POLL, 1, CI_POLL_MAX), **kw)
 
@@ -237,8 +222,7 @@ def _awaitable(g: Gate, wait: CiWait | None, waived) -> dict | None:
     """The gate's ``ci`` check when a wait can turn it into a pass: blocked only by checks still running (none
     failed), a wait of more than 0 s, and no other block but ``waived``; else None."""
     c = next((x for x in g.checks if x["check"] == "ci"), None)
-    if (not wait or wait.for_repo(g.slug)[0] <= 0 or c is None or c["ok"] or c.get(LOCAL)
-            or not _running_only(g.rollup)):
+    if not wait or wait.seconds <= 0 or c is None or c["ok"] or c.get(LOCAL) or not _running_only(g.rollup):
         return None
     return None if any(x is not c and x["check"] not in waived for x in g.blocks) else c
 
@@ -269,7 +253,7 @@ def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -
     c = _awaitable(g, wait, waived)
     if c is None:
         return 0.0
-    seconds, key = wait.for_repo(g.slug)
+    seconds = wait.seconds
     start = wait.clock()
     deadline, last, detail = start + seconds, "", c["detail"]
     while wait.clock() < deadline:
@@ -292,7 +276,7 @@ def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -
             return waited
         detail = why
     waited = wait.clock() - start
-    c.update(detail=f"{detail}: still running after waiting {int(waited)} s ({key} {int(seconds)})"
+    c.update(detail=f"{detail}: still running after waiting {int(waited)} s (merge.ci_wait_seconds {int(seconds)})"
              + (f"; the last read: {last}" if last else ""))
     return waited
 

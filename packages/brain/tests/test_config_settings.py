@@ -218,17 +218,6 @@ def test_guards_archive_waits_is_a_key_of_the_schema(tmp_path, monkeypatch, caps
     assert not guards.archive_waits_on()   # what the gate reads stays off: only true turns it on
 
 
-def test_a_repos_own_ci_wait_seconds_is_a_key_of_the_schema(tmp_path, monkeypatch, capsys):
-    """wi-brain-ship-ci-wait-engine: merge.repos.<owner/name>.ci_wait_seconds passes the check from 0 to 7200; past
-    7200, or a string, fails it."""
-    for i, (value, ok) in enumerate(((2700, True), (0, True), (7200, True), (7201, False), ("2700", False))):
-        cfg = {**CFG, "merge": {"repos": {"someone/brain": {"ci_wait_seconds": value}}}}
-        root = _brain(tmp_path / str(i), monkeypatch, cfg)
-        capsys.readouterr()
-        assert _run(root, "--check") == (0 if ok else 1), (value, capsys.readouterr().out)
-        if not ok:
-            assert "merge.repos.someone/brain.ci_wait_seconds" in capsys.readouterr().out
-
 
 def test_merge_review_signers_is_a_key_of_the_schema(tmp_path, monkeypatch, capsys):
     """wi-brain-ship-stamps-across-machines: merge.review_signers, GitHub logins whose brain/review status the gate

@@ -555,37 +555,13 @@ def test_gh_down_or_answering_garbage_during_the_wait_is_retried_then_named(pr):
 
 def test_the_wait_reads_merge_ci_wait_seconds_and_ci_poll_seconds_bad_values_default():
     w = mergeready.ci_wait_of(CFG)
-    assert (w.seconds, w.poll) == (mergeready.CI_WAIT, mergeready.CI_POLL) == (600, 20)
+    assert (w.seconds, w.poll) == (mergeready.CI_WAIT, mergeready.CI_POLL) == (2700, 20)   # the engine's Windows CI
     cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": 0, "ci_poll_seconds": 5}})
     assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (0, 5)
     for bad in ("600", True, -1, 10 ** 6, None):
         cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": bad, "ci_poll_seconds": bad}})
-        assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (600, 20), bad
+        assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (2700, 20), bad
 
-
-def test_a_repos_own_ci_wait_seconds_wins_for_its_prs_alone(pr):
-    """wi-brain-ship-ci-wait-engine: the engine's Windows jobs outlast the global wait; merge.repos.<slug>'s own
-    ci_wait_seconds is that repo's (any case), a bad one falls back to the global wait, 0 is no wait."""
-    cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": 60, "repos": {
-        "Owner/Lab": {"ci_wait_seconds": 100}, "bad/one": {"ci_wait_seconds": "2700"},
-        "big/one": {"ci_wait_seconds": 10 ** 6}, "no/wait": {"ci_wait_seconds": 0}, "plain/one": {"ci": False}}}})
-    w = mergeready.ci_wait_of(cfg)
-    assert w.for_repo("owner/lab") == (100, "merge.repos.owner/lab.ci_wait_seconds")
-    assert w.for_repo("OWNER/LAB")[0] == 100 and w.for_repo("no/wait")[0] == 0
-    for other in ("bad/one", "big/one", "plain/one", "else/where", ""):
-        assert w.for_repo(other) == (60, "merge.ci_wait_seconds"), other
-    review.stamp(pr.data["headRefOid"], 0, 0)
-    pr.data["statusCheckRollup"] = [DONE, RUNNING]
-    clock, gh = Clock(), Gh(pr, None)
-    w = mergeready.ci_wait_of(cfg, clock=clock, sleep=clock.sleep)
-    g = mergeready.gate(pr.repo, "7", "owner/lab", view=gh, cfg=CFG, wait=w)
-    assert _blocks(g) == {"ci"} and sum(clock.slept) == 100   # the repo's 100 s, not the global 60
-    assert _ci(g)["detail"] == ("running: release-check: still running after waiting 100 s "
-                                "(merge.repos.owner/lab.ci_wait_seconds 100)")
-    clock, gh = Clock(), Gh(pr, None)
-    w = mergeready.CiWait(60, 20, clock=clock, sleep=clock.sleep, repos={"owner/lab": 0})
-    g = mergeready.gate(pr.repo, "7", "owner/lab", view=gh, cfg=CFG, wait=w)
-    assert _blocks(g) == {"ci"} and gh.reads == 1 and clock.slept == []   # the repo's 0: no wait
 
 
 def test_brain_merge_ready_awaits_a_running_check_and_no_wait_refuses_at_once(pr, monkeypatch, capsys):

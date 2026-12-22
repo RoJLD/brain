@@ -179,16 +179,14 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
   once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
-  (default 20) for `merge.ci_wait_seconds` at most (default 600; a repo's own
-  `merge.repos.<owner/name>.ci_wait_seconds` wins, below), each read said on stderr. Done green, the check
+  (default 20) for `merge.ci_wait_seconds` at most (default 2700), each read said on stderr. Done green, the check
   passes, and the whole gate runs again once, at once and with no wait, since every other check is as old as the
   wait (`gated again after waiting N s for the CI`; main moved under the PR's files meanwhile blocks `fresh`); one
   failing meanwhile blocks at once; past the wait it blocks naming the checks still
   running and the wait; a head that changes during the wait blocks (gate the new head); a read that fails or answers
-  garbage is retried until the wait ends, then named. `--no-wait`, or a wait of 0 for the repo (its own
-  `merge.repos.<owner/name>.ci_wait_seconds`, else `merge.ci_wait_seconds`), blocks a running check at once, as
-  before. The command can then take up to that wait more: a session whose shell call has a shorter timeout runs it
-  in the background with a bound, or passes `--no-wait`. A repo whose `config.json` says it has no CI
+  garbage is retried until the wait ends, then named. `--no-wait`, or `merge.ci_wait_seconds: 0`, blocks a running
+  check at once, as before. The command can then take up to `merge.ci_wait_seconds` more: a session whose shell
+  call has a shorter timeout runs it in the background with a bound, or passes `--no-wait`. A repo whose `config.json` says it has no CI
   (`merge.repos.<owner/name>.ci: false`, below) and whose head reports no check blocks marked `local`: `brain ship`'s
   merger answers it with its own local checks (step 2 and 3 of the merge queue), `brain merge-ready` alone never;
 - **review**: `brain review stamp` recorded the review of this very head ([review.md](review.md)), with no finding left
@@ -216,18 +214,16 @@ The repo's merge settings are `config.json`'s `merge.repos`, keyed by `owner/nam
 name has a CI and every PR of it needs a review stamp:
 
 ```json
-"merge": {"ci_wait_seconds": 600, "ci_poll_seconds": 20,
+"merge": {"ci_wait_seconds": 2700, "ci_poll_seconds": 20,
           "repos": {"acme/notes": {"ci": false,
-                                   "review_exempt": ["notes/**", "records/**", "docs/**", "*.md"]},
-                    "acme/engine": {"ci_wait_seconds": 2700}}}
+                                   "review_exempt": ["notes/**", "records/**", "docs/**", "*.md"]}}}
 ```
 
-`merge.ci_wait_seconds` (0 to 7200, default 600) and `merge.ci_poll_seconds` (1 to 600, default 20) are the running
+`merge.ci_wait_seconds` (0 to 7200, default 2700) and `merge.ci_poll_seconds` (1 to 600, default 20) are the running
 check's wait, for every repo: `brain merge-ready`, its `--with`, and `brain ship --run`'s first gate of each PR
-(`--no-wait` there too). A repo whose CI is slower than the others' (the engine's Windows jobs take 20 to 35 min)
-sets its own `merge.repos.<owner/name>.ci_wait_seconds` (0 to 7200), which wins for its PRs alone; a value out of
-range falls back to the global one, and a blocked wait names the key it waited by (wi-brain-ship-ci-wait-engine).
-`brain ship --run --no-wait` still refuses at once in every repo. `merge.review_signers` (a list of GitHub logins,
+(`--no-wait` there too). The default is 2700 s since the engine's Windows jobs take 20 to 35 min (600 s before:
+the first train refused an engine PR for that alone, wi-brain-ship-ci-wait-engine); the wait only runs while a check
+is still running and nothing else blocks, so a green or failed CI answers at once. `merge.review_signers` (a list of GitHub logins,
 default the repo's owner, which for an organization's repo matches no one) are those whose `brain/review` status the
 review check trusts. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
 config set`.

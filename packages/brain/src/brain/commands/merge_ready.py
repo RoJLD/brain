@@ -19,8 +19,7 @@ USAGE = """\
                         moved under a file the PR touches; brain merge-check on the head against that merge base;
                         every CI check green on it (one failed blocks at once; one still running, when nothing else
                         blocks, is awaited: read again every config.json merge.ci_poll_seconds, default 20, for
-                        merge.ci_wait_seconds at most, default 600 (a repo's own merge.repos.<owner/name>.
-                        ci_wait_seconds wins), then it blocks naming the checks still running; a
+                        merge.ci_wait_seconds at most, default 2700, then it blocks naming the checks still running; a
                         head that changes meanwhile blocks; --no-wait: it blocks at once; a repo whose config.json
                         merge.repos.<owner/name>.ci is false and whose head reports none: a local block, which only
                         brain ship's local checks answer); the review's stamp for the head (or, none here, its
@@ -135,8 +134,7 @@ def register(sub, ctx) -> None:
     mr.add_argument("--remote", help="the remote the base and the head are fetched from (default: origin)")
     mr.add_argument("--no-fetch", action="store_true", help="the base and the head as last fetched")
     mr.add_argument("--no-wait", action="store_true", help="a CI check still running on the head blocks at once "
-                                                           "(default: awaited, config.json merge.ci_wait_seconds or "
-                                                           "the repo's merge.repos.<owner/name>.ci_wait_seconds)")
+                                                           "(default: awaited, config.json merge.ci_wait_seconds)")
     mr.add_argument("--with", dest="with_", action="append", metavar="PR",
                     help="another PR merged with it, in this order (repeatable, or comma-separated)")
     mr.add_argument("--test", action="store_true", help="--with: run the tests brain impact chooses for the set in a "
