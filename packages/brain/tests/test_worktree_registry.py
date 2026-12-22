@@ -217,6 +217,19 @@ def test_a_worktree_that_reads_its_own_config_classes_its_files_there(tmp_path, 
     assert cls == "public", why   # the main checkout's copy, outside its config's folder, is not a place of it
 
 
+@pytest.mark.parametrize("inside", [False, True], ids=["beside", "inside"])
+def test_a_file_of_another_worktree_is_classed_by_this_worktrees_config(tmp_path, monkeypatch, make_repo, inside):
+    from brain import config
+    root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})
+    other = root / ".claude" / "worktrees" / "b" if inside else tmp_path / "wt-b"
+    run_git(root, "worktree", "add", "-q", "-b", "b", str(other))
+    monkeypatch.delenv("BRAIN_CONFIG")
+    _config(wt, monkeypatch, classes={"stores": {"programme": {"class": "confidential", "paths": ["prog/graph/**"]}}})
+    monkeypatch.delenv("BRAIN_CONFIG")   # config.json read in worktree a, the store in worktree b
+    cls, why = jsonld.store_class(config.load(wt), other / "prog" / "graph", "prog")
+    assert cls == "confidential", why
+
+
 def test_a_store_the_worktree_lacks_is_read_where_it_is(tmp_path, monkeypatch, make_repo):
     from research_graph.cli import main as research_graph
     root, wt = _ahead(tmp_path, monkeypatch, make_repo, {})

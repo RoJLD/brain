@@ -141,8 +141,11 @@ class Declared:
         if same is not None:
             out.append(same)
         top, main = self._config_wt
-        if main is not None and not own.is_relative_to(self.root) and own.is_relative_to(main):
-            out.append(top / own.relative_to(main))
+        base = same if same is not None else own   # another worktree's file: through the main checkout first
+        if main is not None and not own.is_relative_to(self.root) and base.is_relative_to(main):
+            twin = top / base.relative_to(main)
+            if twin != own:
+                out.append(twin)
         return out
 
     def _folder(self, d: Path) -> list[tuple[Path, str | None, object, bool]]:
