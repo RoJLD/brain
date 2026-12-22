@@ -388,11 +388,15 @@ def scan_tree(repo: Path, files: list[str], r: Rules) -> tuple[list[Finding], li
         f = file_finding(path, r)
         if f:
             out.append(f)
+        full = repo / path
         try:
-            if (repo / path).stat().st_size > MAX_FILE:
+            if full.is_symlink():   # git keeps a link's target as its text: scanned, never followed
+                out += scan_lines(path, [(1, os.readlink(full))], r)
+                continue
+            if not full.is_file() or full.stat().st_size > MAX_FILE:
                 unread.append(path)
                 continue
-            text = (repo / path).read_text(encoding="utf-8")
+            text = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             unread.append(path)
             continue
@@ -400,14 +404,25 @@ def scan_tree(repo: Path, files: list[str], r: Rules) -> tuple[list[Finding], li
     return out, unread
 
 
-def scan_history(repo: Path, rev_range: list[str], r: Rules) -> tuple[list[Finding], int]:
-    """The findings of the lines and files the commits of ``rev_range`` add, and how many commits it holds."""
-    shas = _out(repo, "rev-list", *rev_range).split()
+def _log(repo: Path, args: list[str]) -> str:
+    """git's output for ``args``; :class:`PublicError` when git fails (a history that cannot be read is never read
+    as empty: it would stamp what was not checked)."""
+    r = _git(repo, *args, timeout=300)
+    if r.returncode != 0:
+        raise PublicError(f"git {' '.join(diffs.shown(args))}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def scan_history(repo: Path, rev_range: list[str], r: Rules, text: bool = False) -> tuple[list[Finding], int]:
+    """The findings of the lines and files the commits of ``rev_range`` add, and how many commits it holds.
+    ``text``: every file's patch as text, whatever its attributes say (``-diff`` would show « Binary files differ »
+    and hide its lines: a PR's own .gitattributes, when the check runs on someone else's head)."""
+    shas = _log(repo, ["rev-list", *rev_range]).split()
     if not shas:
         return [], 0
     out: list[Finding] = []
-    log = _git(repo, *diffs.argv("log", "-p", "--cc", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
-               timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, diffs.argv("log", "-p", *(["--text"] if text else []), "--cc", "-U0", "--no-renames",
+                                "--format=%x00%H", *rev_range))
     for commit, files in diffs.log_records(log):   # brain.diffs: the engine's one reader
         for f in files:
             if f.new and (lines := f.added()):
@@ -452,13 +467,13 @@ def _messages(repo: Path, rev_range: list[str]) -> list[tuple[str, str]]:
     return [(sha, body) for sha, _, body in parts if sha]
 
 
-def passages(repo: Path, rev_range: list[str]) -> list[privatecopy.Passage]:
+def passages(repo: Path, rev_range: list[str], text: bool = False) -> list[privatecopy.Passage]:
     """What the commits of ``rev_range`` publish: each file's added lines (a merge's own, ``--cc``: what resolving a
-    conflict wrote), and each message."""
+    conflict wrote), and each message; ``text`` as :func:`scan_history`'s."""
     out = [privatecopy.Passage("<message>", tuple(enumerate(body.splitlines(), 1)), sha)
            for sha, body in _messages(repo, rev_range)]
-    log = _git(repo, *diffs.argv("log", "-p", "--cc", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
-               timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, diffs.argv("log", "-p", *(["--text"] if text else []), "--cc", "-U0", "--no-renames",
+                                "--format=%x00%H", *rev_range))
     return out + [privatecopy.Passage(f.new, tuple(f.added()), commit) for commit, files in diffs.log_records(log)
                   for f in files if f.new]
 
@@ -563,9 +578,11 @@ def _dedupe(found: list[Finding]) -> list[Finding]:
 
 
 def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False, remote: str = "",
-          engine: bool = False, pr_body: str | None = None) -> dict:
+          engine: bool = False, pr_body: str | None = None, since: str = "", slug: str = "") -> dict:
     """The findings of ``repo``, with what was read: {repo, slug, remote, head, files, unread, commits, gitleaks,
-    findings, counts, notes}."""
+    findings, counts, notes}. ``since`` (a ref): the history read is ``HEAD --not since`` instead of the commits
+    not on the remote (:func:`check_head`: a PR's commits beyond its base, already pushed); ``slug``: the repo's
+    owner/name when the remote's URL does not say it."""
     cfg = cfg or config.load()
     top = _out(repo, "rev-parse", "--show-toplevel")
     if not top:
@@ -587,7 +604,8 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         name, slug = "", engine_repo(cfg)
     else:
         files = boundary.tracked(repo)
-        name, slug = remote_of(repo, cfg, remote)
+        name, found = remote_of(repo, cfg, remote)
+        slug = slug or found
         if not is_public(slug, cfg):
             notes.append(f"{slug or 'this checkout'} is not in config.json public.repos: checked all the same, "
                          "not stamped")
@@ -599,14 +617,16 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
     if history and not engine and head:
-        rev_range = ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
-        hist, commits = scan_history(repo, rev_range, r)
+        rev_range = (["HEAD", "--not", since] if since else ["HEAD", "--not", f"--remotes={name}"] if name
+                     else ["HEAD"])
+        hist, commits = scan_history(repo, rev_range, r, text=bool(since))
         found += hist
         pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")
         # a PR's text may name a decision: the Contract: line CONTRIBUTING asks for holds an ADR's id
         text_rules = replace(r, graph=None, drafts=None)
         found += [f for p in pr for f in scan_lines(p.path, p.rows, text_rules)]
-        copies, compared = copied((passages(repo, rev_range) if commits else []) + pr, r, cfg, slug, repo, name)
+        copies, compared = copied((passages(repo, rev_range, text=bool(since)) if commits else []) + pr, r, cfg,
+                                  slug, repo, name)
         found += copies
         notes += [n for n in (unseen, compared) if n]
         # no commit to read: gitleaks counts as run when it is there (the stamp's key says what the push will find)
@@ -642,6 +662,85 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
                                "gitleaks": data["gitleaks"]}, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, f)
     return f
+
+
+GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them from the tree it scans
+
+
+def _scratch(repo: Path, head: str) -> Path:
+    """A detached worktree of ``head`` under the merger's scratch folder (brain.ship.scratch_root: its sweep removes
+    what a killed gate left), no checkout hook run, no LFS smudge (a PR's .lfsconfig names no server to call)."""
+    from .ship import scratch_root   # ship imports this module
+    root = scratch_root()
+    root.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="public-", dir=root))
+    shutil.rmtree(scratch, ignore_errors=True)
+    hooks = Path(tempfile.mkdtemp(prefix="brain-public-hooks-"))
+    try:
+        r = subprocess.run(["git", "-c", f"core.hooksPath={hooks.as_posix()}", "worktree", "add", "--detach",
+                            "--quiet", str(scratch), head], cwd=repo, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=300, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
+    finally:
+        shutil.rmtree(hooks, ignore_errors=True)
+    if r.returncode != 0:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise PublicError(f"git worktree add {head[:8]}: {(r.stderr or r.stdout).strip()[:200]}")
+    return scratch
+
+
+def _drop(repo: Path, scratch: Path) -> None:
+    """The scratch worktree removed, whatever happens (a cleanup that fails never hides the check's answer)."""
+    try:
+        subprocess.run(["git", "worktree", "remove", "--force", str(scratch)], cwd=repo, capture_output=True,
+                       timeout=300, stdin=subprocess.DEVNULL)
+        if scratch.exists():
+            shutil.rmtree(scratch, ignore_errors=True)
+            subprocess.run(["git", "worktree", "prune"], cwd=repo, capture_output=True, timeout=300,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _base_gitleaks(scratch: Path, base: str) -> None:
+    """gitleaks' own files as the base has them: a PR's .gitleaks.toml or .gitleaksignore never silences the check
+    of its own commits (their text is still scanned in its history)."""
+    for name in GITLEAKS_FILES:
+        f = scratch / name
+        r = _git(scratch, "show", f"{base}:{name}")
+        if r.returncode == 0:
+            f.write_bytes(r.stdout)
+        elif f.is_file() or f.is_symlink():
+            f.unlink()
+
+
+def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cfg: config.Config,
+               remote: str = "") -> tuple[str, str]:
+    """The public check with its history run on this machine on ``head`` of the checkout ``repo`` (a commit already
+    fetched, a PR's head; wi-brain-ship-stamps-across-machines), for a merger that holds no valid stamp of it (one
+    made on another machine stays there): a scratch detached worktree of ``head`` (:func:`_scratch`), its history the
+    commits beyond ``base`` (the PR's base, a full ref: refs/remotes/<remote>/<base>), read as text whatever the PR's
+    attributes say, gitleaks with the base's own config, ``body`` the PR's title and body (no gh call), the repo
+    ``slug``. Green, its stamp is written as ``brain check --public --history``'s would be: ('', its notes, such as
+    the private repos not on this machine). Else (why, ''): the first findings, or gitleaks failing. The worktree is
+    removed whatever happens; :class:`PublicError` when it cannot be made or the check cannot run."""
+    if not (head and slug and is_public(slug, cfg)):
+        return "not a public repo's head", ""
+    scratch = _scratch(repo, head)
+    try:
+        _base_gitleaks(scratch, base)
+        data = check(scratch, cfg, history=True, remote=remote, pr_body=body, since=base, slug=slug)
+        if stamp(data, cfg):
+            return "", "; ".join(data["notes"])[:300]
+        found = [Finding(**f).text() for f in data["findings"]]
+        if found:
+            more = f" (and {len(found) - 3} more)" if len(found) > 3 else ""
+            return f"{len(found)} finding(s): " + "; ".join(found[:3]) + more, ""
+        return ("gitleaks failed: nothing stamped" if data.get("gitleaks_failed") else "not stamped"), ""
+    except (OSError, ValueError, subprocess.SubprocessError, inventory.AuditError) as exc:
+        raise PublicError(f"the public check of {head[:8]} could not run here: {exc}") from None
+    finally:
+        _drop(repo, scratch)
 
 
 def render(data: dict, stamped_at: Path | None = None) -> list[str]:

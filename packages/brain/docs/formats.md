@@ -610,7 +610,8 @@ unset, the health says when more than one of `Path.home()`, `%USERPROFILE%` and 
 
 ## Public-check stamps: a derived file with its whole key
 
-A green `brain check --public --history` on a public repo writes `$BRAIN_HOME/public-check/<owner>/<repo>/<sha>`
+A green `brain check --public --history` on a public repo (or the merge gate, running that check on a PR's head it
+holds no valid stamp of, merge-driver.md) writes `$BRAIN_HOME/public-check/<owner>/<repo>/<sha>`
 (atomically), which the `public` guard reads before a `git push` (wi-brain-public-stamp-binding, spec-brain-data-compat
 N2). It is a cache, so it carries every input it depends on:
 

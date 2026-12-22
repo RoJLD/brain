@@ -1556,7 +1556,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
   block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open (none for a PR
   whose every file `merge.repos.<owner/name>.review_exempt` covers: records, docs, views), the public check's stamp
-  for a public repo, nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
+  for a public repo (none valid on this machine: the gate runs the check itself on the head's commits beyond the
+  base and stamps it), nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
   with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
   PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks

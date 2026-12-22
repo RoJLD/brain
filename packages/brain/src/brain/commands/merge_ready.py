@@ -25,7 +25,9 @@ USAGE = """\
                         brain ship's local checks answer); the review's stamp for the head (or, none here, its
                         commit status brain/review from a login of merge.review_signers, default the owner)
                         with no finding open (none for a PR whose every file merge.repos.<owner/name>.review_exempt
-                        covers); for a public repo, the public check's stamp; nothing private in the PR's title and
+                        covers); for a public repo, the public check's stamp (none valid here: the check run on the
+                        head in a scratch worktree, its commits beyond the base, and stamped when green); nothing
+                        private in the PR's title and
                         body (a private repo's: no secret); with claims on (config.json coordination.claims), no
                         earlier open PR naming an item its changelog fragments name (same-item; gh pr list, fail
                         closed). Exit 0, a stamp under

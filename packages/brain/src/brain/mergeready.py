@@ -23,7 +23,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
-  and the stamp is valid now (the push guard's question);
+  and the stamp is valid now (the push guard's question); with none valid here (a stamp is one machine's file: the
+  PR checked on another one), the gate runs that check itself on the head (brain.public.check_head: deterministic
+  for this machine's rules) and, green, stamps it here (wi-brain-ship-stamps-across-machines);
 - **body**: the PR's title and body hold nothing ``brain check --public`` refuses (a private term, a secret, an
   address); public rules that do not load block too. For a private repo only a secret blocks: its PR may name its
   owner, projects and hosts;
@@ -456,11 +458,27 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
           "touched")
 
 
+def _public_head(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> tuple[bool, str]:
+    """(whether a public repo's head may merge, why): its stamp valid on this machine, else the check run here on it
+    (a stamp made on another machine stays there, wi-brain-ship-stamps-across-machines) and stamped when green; its
+    findings, or why it could not run, block."""
+    why = public.stamp_refusal(g.slug, g.head, cfg)
+    if not why:
+        return True, "the head is stamped"
+    text = "\n".join([str(data.get("title") or ""), str(data.get("body") or "")])
+    try:
+        found, notes = public.check_head(repo, g.slug, g.head, f"refs/remotes/{remote}/{g.base}", text, cfg, remote)
+    except public.PublicError as exc:
+        return False, f"the head {why}, and the check could not run here: {exc}"
+    if found:
+        return False, f"the head {why}; the check run here on its commits beyond {g.base}: {found}"
+    return True, "checked here and stamped (no valid stamp of this machine)" + (f"; {notes}" if notes else "")
+
+
 def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> None:
     pub = public.is_public(g.slug, cfg)
     if pub:
-        why = public.stamp_refusal(g.slug, g.head, cfg)
-        g.add("public", not why, f"the head {why} (brain check --public --history)" if why else "the head is stamped")
+        g.add("public", *_public_head(g, data, cfg, repo, remote))
     else:
         g.add("public", True, "n/a: not a public repo")
     rules = public.rules(cfg)

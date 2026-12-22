@@ -203,7 +203,20 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head and the
-  stamp is still valid (the push guard's own question); n/a for another repo;
+  stamp is still valid (the push guard's own question); n/a for another repo. A stamp is one machine's file: a PR
+  checked on another machine has none on the merger's, and until this change such a head blocked `public` until
+  someone ran the check on the merger by hand. The gate now runs it itself on the head (the owner's choice of
+  2026-12-22, wi-brain-ship-stamps-across-machines): a scratch detached worktree of the head under the merger's
+  scratch folder (no checkout hook, no LFS smudge, removed after; `brain ship --run`'s sweep removes one a killed gate
+  left), its tracked files (a symlink scanned as its target's text, never followed), the history of its commits
+  beyond the base (`HEAD --not refs/remotes/<remote>/<base>`: a PR's commits are pushed already, so the manual
+  check's range would read none of them), every patch read as text whatever the PR's `.gitattributes` say, gitleaks
+  with the base's own `.gitleaks.toml` and `.gitleaksignore`, the PR's title and body as gh read them, under this
+  machine's rules. Green, it writes the stamp `brain check --public --history` would (`checked here and stamped`,
+  with the check's notes, such as the private repos not on this machine and so not compared), which answers the
+  next gate and the push guard; a finding blocks with the first ones (`1 finding(s): <commit>:c.txt:1: denied:
+  ...`), and so does a check that cannot run or a history git cannot read. About 25 s on the engine, once per
+  head;
 - **body**: for a repo of `public.repos`, the PR's title and body hold nothing `brain check --public` refuses (a term
   of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
   machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad

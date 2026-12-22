@@ -194,10 +194,100 @@ def test_review_exempt_and_has_ci_read_the_config_fail_closed():
 def test_a_public_repo_needs_the_public_checks_stamp(pr, monkeypatch):
     review.stamp(pr.data["headRefOid"], 0, 0)
     cfg = config.Config(None, Path("."), {"public": {"repos": ["owner/lab"]}})
+    ran = []
+    monkeypatch.setattr(mergeready.public, "check_head", lambda *a: ran.append(a) or ("1 finding(s): x", ""))
     g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)
-    assert _blocks(g) == {"public"} and "brain check --public --history" in g.checks[5]["detail"]
+    assert _blocks(g) == {"public"} and "the check run here on its commits beyond main: 1 finding(s)" in \
+        g.checks[5]["detail"]
+    assert ran[0][3] == "refs/remotes/origin/main"   # the base as a full ref: no tag or branch named origin/main
     monkeypatch.setattr(mergeready.public, "stamp_refusal", lambda slug, sha, c: "")   # a valid stamp
-    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg).ready
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg).ready and len(ran) == 1
+
+
+def _worktrees(repo):
+    return [x for x in run_git(repo, "worktree", "list", "--porcelain").splitlines() if x.startswith("worktree ")]
+
+
+def _pushed_commits(pr, *changes):
+    """Commits on feat, pushed (a PR's commits are on its remote before any merger reads them); the new head."""
+    run_git(pr.repo, "switch", "-q", "feat")
+    for files in changes:
+        for rel, text in files.items():
+            if text is None:
+                (pr.repo / rel).unlink()
+            else:
+                (pr.repo / rel).write_text(text, encoding="utf-8")
+        run_git(pr.repo, "add", "-A")
+        run_git(pr.repo, "commit", "-q", "-m", "a change")
+    run_git(pr.repo, "push", "-q", "origin", "feat")
+    run_git(pr.repo, "fetch", "-q", "origin")
+    head = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    pr.data["headRefOid"] = head
+    review.stamp(head, 0, 0)
+    return head
+
+
+def test_a_public_head_stamped_on_another_machine_is_checked_here_and_stamped(pr):
+    """wi-brain-ship-stamps-across-machines: a stamp is one machine's file; the merger holding none runs the check
+    itself on the head, its commits beyond the base only (already pushed: the manual check's range would read none),
+    in a scratch worktree it removes, and stamps it here when green."""
+    head = pr.data["headRefOid"]
+    review.stamp(head, 0, 0)
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # no stamp on this machine
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert g.ready, g.checks
+    assert g.checks[5]["detail"].startswith("checked here and stamped (no valid stamp of this machine)")
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC) == ""   # the push guard's question too
+    rec = json.loads(mergeready.public.stamp_path("owner/lab", head).read_text(encoding="utf-8"))
+    assert rec["commits"] == 1   # feat's one commit: not main's, not none
+    assert _worktrees(pr.repo) == before   # the scratch worktree is gone
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC).checks[5]["detail"] == \
+        "the head is stamped"   # the stamp written here answers the next gate
+
+
+def test_a_pushed_private_line_removed_from_the_tree_still_blocks_when_checked_here(pr):
+    head = _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"}, g.checks
+    assert "the check run here on its commits beyond main: 1 finding(s): " in g.checks[5]["detail"]
+    assert "c.txt:1: denied" in g.checks[5]["detail"]
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
+    assert _worktrees(pr.repo) == before
+
+
+def test_the_prs_attributes_hide_no_line_of_its_history_from_the_check_run_here(pr):
+    """A PR that adds a private line, then removes it and marks the file -diff: git log -p would say « Binary files
+    differ »; the check run here reads every patch as text."""
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None, ".gitattributes": "*.txt -diff\n"})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "c.txt:1: denied" in g.checks[5]["detail"], g.checks
+
+
+def test_a_tracked_symlink_is_scanned_as_its_target_never_followed(pr, tmp_path):
+    secret = tmp_path / "outside.txt"
+    secret.write_text("Zebulon\n", encoding="utf-8")
+    run_git(pr.repo, "switch", "-q", "feat")
+    (pr.repo / "link").symlink_to(secret)
+    found, unread = mergeready.public.scan_tree(pr.repo, ["link"], mergeready.public.rules(PUBLIC))
+    assert unread == [] and all("Zebulon" not in f.what for f in found), found   # the link text, not the file
+    (pr.repo / "link2").symlink_to("/dev/zero")
+    found, unread = mergeready.public.scan_tree(pr.repo, ["link2"], mergeready.public.rules(PUBLIC))
+    assert unread == []   # its target's name read, the device never opened
+
+
+def test_a_public_check_that_cannot_run_here_blocks_and_leaves_no_worktree(pr, monkeypatch):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+
+    def broken(*a, **k):
+        raise mergeready.public.PublicError("the deny terms cannot be derived")
+    monkeypatch.setattr(mergeready.public, "check", broken)
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "the check could not run here" in g.checks[5]["detail"]
+    assert _worktrees(pr.repo) == before
+    assert mergeready.public.stamp_refusal("owner/lab", pr.data["headRefOid"], PUBLIC)
 
 
 def _posted_statuses(monkeypatch, *rows):
