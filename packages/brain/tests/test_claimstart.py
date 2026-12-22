@@ -197,7 +197,7 @@ def test_the_prompt_waits_on_none_of_the_claims_git_calls_and_starts_it_detached
     monkeypatch.setattr(claims, "git", no_git)
     line = claimstart.at_start(_payload(a.repo), cfg_data=ON)
     assert line.startswith("Brain: the claim of repo/wi-a, this session's task, " + STARTED), line
-    assert "`brain claims --fresh`" in line and "a later prompt" in line and "do not build it" in line
+    assert "`brain claims --fresh`" in line and "the next prompt or tool call" in line and "do not build it" in line
     (argv,) = jobs
     assert argv[0] == sys.executable and argv[1] == "-I"
     spec = json.loads(argv[-1])
@@ -397,6 +397,36 @@ def test_the_prompt_hook_says_the_claim_at_the_next_prompt_once_and_judges_each_
     assert (brain_home / "announce" / f"{SID_B}.claim").is_file()   # its later prompts keep the fast path
 
 
+def test_a_lot_whose_task_is_its_only_prompt_hears_the_claim_at_its_next_tool_call(remote, seats, brain_home,
+                                                                                    tmp_path, monkeypatch, jobs):
+    """A lot started by start_session or a brief gets its task as its only prompt, then runs on tool calls: the tool
+    hook (budget.sh runs midsession.py PostToolUse while the outcome waits) says it, once, as a prompt would; a
+    subagent's call leaves it to the main thread's; a tool call judges nothing and claims nothing."""
+    a, _, bare = remote
+    _transcript(tmp_path, SID_A)
+
+    def hook(event, payload) -> dict:
+        out = io.StringIO()
+        with monkeypatch.context() as m:
+            m.setattr("sys.stdout", out)
+            assert midsession.hook_main([event], stdin=io.StringIO(json.dumps(payload))) == 0
+        return json.loads(out.getvalue()) if out.getvalue() else {}
+    tool = {"session_id": SID_A, "cwd": str(a.repo), "hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "git status"}, "tool_response": {"stdout": "", "stderr": ""}}
+    assert STARTED in hook("UserPromptSubmit", _payload(a.repo))["hookSpecificOutput"]["additionalContext"]
+    assert hook("PostToolUse", tool) == {}   # the job not done yet: nothing to say
+    _run(jobs)
+    outcome = brain_home / "announce" / f"{SID_A}{midsession.CLAIM_OUTCOME}"
+    assert hook("PostToolUse", {**tool, "agent_id": "ag-1"}) == {} and outcome.is_file()   # a subagent's call
+    said = hook("PostToolUse", tool)["hookSpecificOutput"]   # no second prompt: the next tool call says it
+    assert said["hookEventName"] == "PostToolUse"
+    assert said["additionalContext"].startswith("Brain: claimed repo/wi-a for this session"), said
+    assert not outcome.exists() and hook("PostToolUse", tool) == {}   # once
+    assert hook("PostToolUse", {**tool, "session_id": SID_B, "tool_input": {"command": "build wi-a"}}) == {}
+    assert not (brain_home / "announce" / f"{SID_B}.claim").exists() and jobs == []   # judges nothing
+    assert set(_remote_refs(bare)) == {"refs/claims/repo/wi-a"}
+
+
 def test_the_bash_fast_path_leaves_for_an_item_until_the_session_was_judged(tmp_path, brain_home):
     bash = _bash()
     if not bash:
@@ -428,3 +458,41 @@ def test_the_bash_fast_path_leaves_for_an_item_until_the_session_was_judged(tmp_
     assert runs(plain) == 2                                    # its outcome waits: Python says it
     outcome.unlink()
     assert runs(plain) == 2                                    # said: the fast path again
+
+
+def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_once(tmp_path, brain_home):
+    """budget.sh, the PostToolUse hook: while <session>.claim-outcome waits it runs midsession.py PostToolUse, which
+    says it and removes it, with the budget watch off too (the outcome is no budget notice); a subagent's call (its
+    payload names an agent_id) leaves it, bash starting no Python for it."""
+    bash = _bash()
+    if not bash:
+        pytest.skip("no bash")
+    payload = {"session_id": "s-1", "transcript_path": str(tmp_path / "s-1.jsonl"), "cwd": str(tmp_path),
+               "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+    ran = tmp_path / "python-ran"
+    fake = tmp_path / "fake-python"
+    fake.write_text(f"#!/usr/bin/env bash\necho ran >> '{ran.as_posix()}'\n", encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+
+    def run(payload, python=sys.executable) -> dict:
+        env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PYTHON=python, CLAUDE_PLUGIN_ROOT=str(PLUGIN),
+                   BRAIN_BUDGET_WATCH="0")
+        out = subprocess.run([bash, str(PLUGIN / "hooks" / "budget.sh")], input=json.dumps(payload),
+                             capture_output=True, text=True, env=env, timeout=60)
+        assert out.returncode == 0 and out.stderr == ""
+        return json.loads(out.stdout) if out.stdout else {}
+
+    def started() -> int:
+        return ran.read_text(encoding="utf-8").count("ran") if ran.exists() else 0
+    assert run(payload, fake.as_posix()) == {} and started() == 0   # no outcome, the watch off: no Python
+    judged = brain_home / "announce" / f"s-1{midsession.CLAIM_CHECKED}"
+    judged.parent.mkdir(parents=True, exist_ok=True)
+    judged.write_text("judged\n", encoding="utf-8")
+    midsession.put_claim_outcome("s-1", "Brain: claimed repo/wi-a for this session")
+    outcome = brain_home / "announce" / f"s-1{midsession.CLAIM_OUTCOME}"
+    assert run({**payload, "agent_id": "ag-1"}, fake.as_posix()) == {} and started() == 0   # a subagent's: left
+    assert outcome.is_file()
+    assert run(payload) == {"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                   "additionalContext": "Brain: claimed repo/wi-a for this session"}}
+    assert not outcome.exists()
+    assert run(payload, fake.as_posix()) == {} and started() == 0   # said: the fast path again

@@ -27,13 +27,14 @@ claims (brain.claims.take): this seat, this session (the payload's ``session_id`
 fetch): it reads the graph and the transcript (:func:`target`; finding the folder's project may run one local ``git
 rev-parse``, paths.main_checkout), starts the claim's job (:func:`start`: :func:`job_argv`, run by ``claims._spawn``,
 the Stop hook renewal's spawn: detached, no console window) and returns. The job (:func:`job_main`) takes the claim,
-its network calls bounded by :data:`BUDGET` seconds in all, and leaves its line for a later prompt of the session (an
-internal file of the hook, brain.midsession.CLAIM_OUTCOME). A claim the prompt waited on had 6.5 s, the hook holding
-the prompt for 10 s at most: it fitted an idle machine and failed on all 7 loaded runs measured, a push alone taking
-5 to 7 s (wi-brain-claimstart-test-budget, brain#500).
+its network calls bounded by :data:`BUDGET` seconds in all, and leaves its line for a later prompt or tool call of
+the session (an internal file of the hook, brain.midsession.CLAIM_OUTCOME). A claim the prompt waited on had 6.5 s,
+the hook holding the prompt for 10 s at most: it fitted an idle machine and failed on all 7 loaded runs measured, a
+push alone taking 5 to 7 s (wi-brain-claimstart-test-budget, brain#500).
 
 **What the session is told.** At its first prompt, that the claim is being taken in the background, and how ``brain
-claims --fresh`` reads meanwhile. At the first prompt after the job is done, one line: claimed; held by another
+claims --fresh`` reads meanwhile. At the first prompt or tool call after the job is done (the tool hook, budget.sh,
+for a lot whose task is its only prompt: wi-brain-claim-outcome-posttooluse), one line: claimed; held by another
 worker (named: do not build it); or not taken (why, and the ``brain claim`` line to run): a job that could not start
 is said at once, as not taken. Nothing when claims are off or nothing was to claim.
 """
@@ -152,7 +153,7 @@ def target(payload: dict, cfg_data: dict | None = None, env=None) -> Target | No
 
 def take(t: Target, env=None) -> str:
     """The claim of ``t`` taken (brain.claims.take), its network calls within :data:`BUDGET`: the line a later prompt
-    of the session says (run by the detached job, :func:`job_main`)."""
+    or tool call of the session says (run by the detached job, :func:`job_main`)."""
     seat = ""
     try:
         seat = claims.my_seat(env)
@@ -179,16 +180,17 @@ def at_start(payload: dict, env=None, cfg_data: dict | None = None) -> str:
 
 def start(t: Target) -> str:
     """The claim of ``t`` started detached (:func:`job_main`), never waited on: the line said to the session now; a
-    job that cannot start is said as a claim not taken (and logged), since no later prompt would say anything."""
+    job that cannot start is said as a claim not taken (and logged), since no later prompt nor tool call would say
+    anything."""
     try:
         claims._spawn(job_argv(t))
     except Exception as exc:   # noqa: BLE001 - said to the session, whatever stopped the spawn
         _log(t, f"its job did not start: {type(exc).__name__}: {exc}")
         return not_taken(t, f"its background job did not start: {type(exc).__name__}: {exc}")
     return (f"Brain: the claim of {t.project}/{t.item}, this session's task, is being taken in the background (claims "
-            f"are on): a later prompt says whether it was taken, once its job is done (seconds, a minute or more on a "
-            f"loaded machine). Meanwhile `brain claims --fresh`: this session listed on {t.item}, it is yours; another "
-            f"holder, do not build it; none yet, the job has not landed.")
+            f"are on): the next prompt or tool call after its job is done says whether it was taken (seconds, a minute "
+            f"or more on a loaded machine). Meanwhile `brain claims --fresh`: this session listed on {t.item}, it is "
+            f"yours; another holder, do not build it; none yet, the job has not landed.")
 
 
 def _log(t: Target, text: str) -> None:
@@ -207,9 +209,9 @@ def job_argv(t: Target) -> list[str]:
 
 
 def job_main(spec: str) -> int:
-    """The detached claim: :func:`take` for the target ``spec`` names, its line left for the session's next prompt
-    (brain.midsession.put_claim_outcome); an unexpected error is said as a claim not taken, and logged. 2 when the
-    spec cannot be read (nothing to say it to), 1 when the line cannot be written (both logged), else 0."""
+    """The detached claim: :func:`take` for the target ``spec`` names, its line left for the session's next prompt or
+    tool call (brain.midsession.put_claim_outcome); an unexpected error is said as a claim not taken, and logged. 2
+    when the spec cannot be read (nothing to say it to), 1 when the line cannot be written (both logged), else 0."""
     from . import midsession
     from .capture import _log_error
     try:

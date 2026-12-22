@@ -23,9 +23,10 @@ prints nothing when none was.
   wi-brain-no-double-work): ``midsession.sh`` leaves its fast path for a prompt that names a ``wi-`` id until the
   session's first one was judged (``<session>.claim``). The claim is taken detached (wi-brain-claimstart-detached):
   the first prompt's announcement says it is being taken; the job leaves its line (claimed, held by another worker,
-  not taken) in ``<session>.claim-outcome``, whose presence makes ``midsession.sh`` leave its fast path, and the first
-  prompt after it says it, once, then removes it (one older than ``<session>.claim`` is ignored). Those files are the
-  hook's own, not contracts: nothing else reads them.
+  not taken) in ``<session>.claim-outcome``, whose presence makes ``midsession.sh`` and the tool hook ``budget.sh``
+  leave their fast paths, and the first prompt or tool call after it says it, once, then removes it (one older than
+  ``<session>.claim`` is ignored): a lot whose task is its only prompt hears it within one tool call of the job's end
+  (wi-brain-claim-outcome-posttooluse). Those files are the hook's own, not contracts: nothing else reads them.
 """
 
 from __future__ import annotations
@@ -252,9 +253,10 @@ CLAIM_CHECKED = ".claim"   # <BRAIN_HOME>/announce/<session>.claim: the session'
 
 def _start_claim(data: dict) -> str:
     """The claim of the item the session's first prompt names (brain.claimstart), judged once a session: the line
-    said to the session ('' when nothing was tried), that it is being taken in the background. brain.claimstart is loaded only for a prompt that names a ``wi-`` id;
-    once judged, ``<session>.claim`` lets midsession.sh keep its fast path for the session's later prompts. Never
-    fails: an error goes to the errors log, the announcement goes on."""
+    said to the session ('' when nothing was tried), that it is being taken in the background. brain.claimstart is
+    loaded only for a prompt that names a ``wi-`` id; once judged, ``<session>.claim`` lets midsession.sh keep its
+    fast path for the session's later prompts. Never fails: an error goes to the errors log, the announcement goes
+    on."""
     sid = str(data.get("session_id") or "")
     if not _SID_RE.match(sid):
         return ""
@@ -277,8 +279,9 @@ def _start_claim(data: dict) -> str:
 
 
 # <BRAIN_HOME>/announce/<session>.claim-outcome: the line of the claim the first prompt started detached
-# (brain.claimstart.job_main), said at the first prompt after it was written; while it is there, midsession.sh leaves
-# its fast path. An internal file of this hook, like <session>.claim and <session>.root: no contract, no other reader
+# (brain.claimstart.job_main), said at the first prompt or tool call after it was written; while it is there,
+# midsession.sh and budget.sh leave their fast paths. An internal file of this hook, like <session>.claim and
+# <session>.root: no contract, no other reader (budget.sh runs this hook for it)
 CLAIM_OUTCOME = ".claim-outcome"
 
 
@@ -332,19 +335,26 @@ def drop_claim_outcome(sid: str) -> None:
 
 def hook_main(argv: list[str], stdin=None) -> int:
     """UserPromptSubmit hook: the hook JSON on stdin, the announcement (the first prompt's claim started, then its
-    outcome at a later prompt) as additionalContext on stdout. Never fails: an error goes to
+    outcome at a later prompt) as additionalContext on stdout. At PostToolUse (``budget.sh`` runs it while
+    ``<session>.claim-outcome`` waits) that outcome only, so a lot whose task is its only prompt hears it at its next
+    tool call; a subagent's call (its payload names an ``agent_id``) leaves it to the main thread's next call or
+    prompt. Two hooks running at once may each say it: said twice, never lost. Never fails: an error goes to
     <BRAIN_HOME>/ledger/errors.log."""
     try:
         data = read_payload(stdin)
+        event = argv[0] if argv else "UserPromptSubmit"
         sid = str(data.get("session_id") or "")
-        marked = _auto_root(data)
-        said = claim_outcome(sid)   # the claim an earlier prompt started: removed once printed
-        claimed = _start_claim(data)
-        text = "\n".join(x for x in (check(data), said, claimed) if x)
+        if event == "PostToolUse":   # a tool call judges nothing and claims nothing: it says the outcome only
+            marked = ""
+            text = said = "" if data.get("agent_id") else claim_outcome(sid)
+        else:
+            marked = _auto_root(data)
+            said = claim_outcome(sid)   # the claim an earlier prompt started: removed once printed
+            claimed = _start_claim(data)
+            text = "\n".join(x for x in (check(data), said, claimed) if x)
         out = {}
         if text:
-            out["hookSpecificOutput"] = {"hookEventName": argv[0] if argv else "UserPromptSubmit",
-                                         "additionalContext": text}
+            out["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": text}
         if marked:   # shown to the owner, not to the model: the mark widens what the session may do
             out["systemMessage"] = marked
         if out:

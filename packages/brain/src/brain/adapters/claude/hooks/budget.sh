@@ -12,6 +12,10 @@
 # owner's rules may be missing. <session>.seen marks the check done: one test of a file per later call. Checked only
 # where the folder exists (a machine whose inject-rules writes the mark). Not seen: a subagent's start (its calls carry
 # its parent's session id) and a re-injection after a compaction (the session was checked at its first call).
+# Then the outcome of the claim the session's first prompt started detached (brain.claimstart): while
+# <BRAIN_HOME>/announce/<session>.claim-outcome waits, midsession.py PostToolUse says it, once, as the next prompt
+# would (midsession.sh), so a lot whose task is its only prompt hears it at its next tool call; a subagent's call (its
+# payload names an agent_id) leaves it to the main thread's. BRAIN_BUDGET_WATCH=0 does not turn it off.
 watch=${BRAIN_BUDGET_WATCH:-1}
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python
 IFS= read -r -d '' payload
@@ -30,6 +34,12 @@ if [[ -d $rules_dir && ! -f $rules_dir/$sid.seen ]]; then
     exit 0
   fi
 fi
+home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
+if [[ -f $home/announce/$sid.claim-outcome && $payload != *'"agent_id"'* ]]; then
+  root="${CLAUDE_PLUGIN_ROOT:-${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/..}"
+  brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/midsession.py" PostToolUse <<<"$payload" 2>/dev/null
+  exit 0
+fi
 [ "$watch" = "0" ] && exit 0
 mark="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/budget/$sid.mark"
 if [[ -f $mark ]]; then
@@ -41,6 +51,5 @@ if [[ -f $mark ]]; then
 fi
 
 root="${CLAUDE_PLUGIN_ROOT:-${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/..}"
-home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
 brain_python "${BRAIN_PYTHON:-}" "$home/venv/Scripts/python.exe" "$home/venv/bin/python" python3 python && BRAIN_HOOK_T0=$brain_t0 "$brain_py" -X utf8 -I "$root/hooks/budget.py" PostToolUse <<<"$payload" 2>/dev/null
 exit 0

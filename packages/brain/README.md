@@ -2477,18 +2477,22 @@ it; none yet: the job has not landed). The job's network calls are bounded by 12
 claim`'s 30 s calls; a job that cannot start is said at once, as not taken. A claim the prompt waited on (6.5 s,
 under the hook's 10 s) fitted an idle machine and failed on all 7 loaded runs measured, a push alone taking 5 to 7 s.
 The job leaves its line in `<BRAIN_HOME>/announce/<session>.claim-outcome`, a file of the hook's own (no contract,
-no other reader), which the first prompt after it says once, then removes (one older than the session's
-`<session>.claim` is ignored): claimed (renewed by the Stop hook, released by `brain claim --release` or the merge
-that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder named: do not build it,
-tell whoever started the session), or not taken (why, and the `brain claim` line to run). A session the
-owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed over from
-another claims nothing (a turn is in its transcript), and one cleared (`/clear`: a new session id) is told its item
-is held by its former self: `brain claim ITEM --release` (a session of the seat releases its claims by name), then
-`brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`); the bash fast
-path starts Python for a payload that names a `wi-` id until then, with claims off too (one hook run and one mark per
-such session), and once more while a claim's outcome waits. The place is the first prompt because it is the one start
-every lot passes, token-free: `brain brief` runs in the coordinator (another session) and not for a hand-written
-brief, the session's start has no task yet, and the worktree's name and branch are the app's, which name no item.
+no other reader), which the first prompt or tool call after it says once, then removes (one older than the session's
+`<session>.claim` is ignored). The tool hook, `budget.sh`, says it too (wi-brain-claim-outcome-posttooluse): a lot
+started by another session or a brief has its task as its only prompt and then runs on tool calls, so it hears the
+outcome within one tool call of the job's end; a subagent's call leaves it to the main thread's, and
+`BRAIN_BUDGET_WATCH=0` does not silence it. The outcome is claimed (renewed by the Stop hook, released by `brain claim
+--release` or the merge that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder
+named: do not build it, tell whoever started the session), or not taken (why, and the `brain claim` line to run). A
+session the owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed
+over from another claims nothing (a turn is in its transcript), and one cleared (`/clear`: a new session id) is told
+its item is held by its former self: `brain claim ITEM --release` (a session of the seat releases its claims by
+name), then `brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`);
+the bash fast path starts Python for a payload that names a `wi-` id until then, with claims off too (one hook run and
+one mark per such session), and once more while a claim's outcome waits (`budget.sh` too, at the main thread's next
+tool call). The place is the first prompt because it is the one start every lot passes, token-free: `brain brief`
+runs in the coordinator (another session) and not for a hand-written brief, the session's start has no task yet, and
+the worktree's name and branch are the app's, which name no item.
 
 **One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for a session that did not claim:
 with claims on, a pull request opened while another open PR of the repo names an item its branch names is refused
