@@ -276,6 +276,7 @@ ROUND_4 = [
     "gh pr merge 3 -R acme/lab --merge; gh -R $v", "gh pr merge 3 -R acme/lab --merge; env gh api -X PUT \"repos/acme/engine/$p\"",
     "ssh box \"$S/gh\" $a/engine", "ssh box \"$S/gh\" \"$x${y/$(printf /)/}\"", "ssh box \"$S/gh\" --header=Accept:application/json api -X PUT $p",
     "rm -f \"$S/gh\" \"$S/gh_all\"",   # a computed path after it: it may be gh's words, refused
+    "doas \"$S/gh\" -Racme/engine pr $v 7", "doas \"$S/gh\" --repo=/x/acme/engine pr $v 7", "doas gh -R acme/engine pr $v 7",
 ]
 ROUND_4_PS = [
     "gh pr merge 3 -R acme/lab --merge; iex ${$}", "gh pr merge 3 -R acme/lab --merge; iex ${^}",

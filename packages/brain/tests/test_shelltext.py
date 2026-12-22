@@ -1,7 +1,7 @@
 """What a shell runs in a call's text (brain.shelltext, brain.mergewords), held against the shells themselves: each text
-is run by a real bash, or by Windows PowerShell where there is one, with a gh that only writes its arguments down, and
-the door of a merge must say the same: what ran a merge is refused, what only named one goes on. No stamp, no network,
-no real gh."""
+is run by a real bash, or by Windows PowerShell where there is one, with a gh that only writes its arguments down. What
+ran a merge is refused by the door of a merge; since 2026-12-22 what only named one is refused too, while a repo asks,
+as a text that names a merge (the guard no longer reads which program may run it). No stamp, no network, no real gh."""
 
 import json
 import os
@@ -127,11 +127,13 @@ def _unix(p):
 
 
 @pytest.mark.skipif(not BASH, reason="no bash")
-def test_what_bash_runs_is_refused_and_what_it_only_names_goes_on(tmp_path):
+def test_what_bash_runs_or_only_names_is_refused(tmp_path):
     ran = _ran(tmp_path, BASH_RUNS + BASH_NAMES, False)
     for command, yes in zip(BASH_RUNS + BASH_NAMES, ran, strict=True):
         assert yes is (command in BASH_RUNS), f"bash says otherwise: {command!r}"
-        assert bool(_judge(command)) is yes, command
+        assert _judge(command), command
+    for command in BASH_NAMES:
+        assert "refused" in _judge(command), command
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="no Windows PowerShell")
@@ -141,9 +143,11 @@ def test_what_powershell_runs_is_refused_and_what_it_only_names_goes_on(tmp_path
         assert yes is (command in PS_RUNS), f"PowerShell says otherwise: {command!r}"
 
 
-@pytest.mark.parametrize("command,refused", [*((c, True) for c in PS_RUNS), *((c, False) for c in PS_NAMES)])
-def test_powershells_texts_are_judged_so_on_any_machine(command, refused):
-    assert bool(_judge(command, True)) is refused, command
+@pytest.mark.parametrize("command,names", [*((c, False) for c in PS_RUNS), *((c, True) for c in PS_NAMES)])
+def test_powershells_texts_are_judged_so_on_any_machine(command, names):
+    said = _judge(command, True)
+    assert said, command
+    assert not names or "names a merge by gh in a text" in said, (command, said)
 
 
 @pytest.mark.skipif(not BASH, reason="no bash")
