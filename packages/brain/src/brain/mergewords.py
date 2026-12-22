@@ -377,9 +377,8 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
     seen = 0   # a program that may run the command after it: env gh $sub, ssh box gh $sub; echo's too, unread
     for k, w in enumerate(words[j + 1:], j + 1):
         after = words[k + 1:k + 61]
-        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (   # gh, "$S/gh" "$@"; not the files "$S/gh" "$S/x"
-            bool(after) and (bool(re.match(r"""['"]?(?:\$[{(@*]|`)""", raw[k + 1])) or not re.search(
-                r"[/\\]", re.sub(r"\$\{[^}]*\}|\$\([^)]*\)", "", raw[k + 1])))))
+        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (   # gh, "$S/gh" $x; not the files "$S/gh" /tmp/x
+            bool(after) and not (re.search(r"[/\\]", raw[k + 1]) and not EXPANDS.search(raw[k + 1]))))
         seen += named_gh
         if seen > 9:
             return Found(text, None, program[:40])

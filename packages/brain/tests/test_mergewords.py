@@ -274,6 +274,8 @@ ROUND_4 = [
     # the automated security review of 5c618c25: nested expansions after "$S/gh", findings kept beside a plain merge
     "ssh box \"$S/gh\" \"${x/$(printf /)/}\"", "ssh box \"$S/gh\" `cat args`", "ssh box \"$S/gh\" \"${a[@]%/}\"",
     "gh pr merge 3 -R acme/lab --merge; gh -R $v", "gh pr merge 3 -R acme/lab --merge; env gh api -X PUT \"repos/acme/engine/$p\"",
+    "ssh box \"$S/gh\" $a/engine", "ssh box \"$S/gh\" \"$x${y/$(printf /)/}\"", "ssh box \"$S/gh\" --header=Accept:application/json api -X PUT $p",
+    "rm -f \"$S/gh\" \"$S/gh_all\"",   # a computed path after it: it may be gh's words, refused
 ]
 ROUND_4_PS = [
     "gh pr merge 3 -R acme/lab --merge; iex ${$}", "gh pr merge 3 -R acme/lab --merge; iex ${^}",
