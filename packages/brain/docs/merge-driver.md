@@ -185,9 +185,10 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   wait (`gated again after waiting N s for the CI`; main moved under the PR's files meanwhile blocks `fresh`); one
   failing meanwhile blocks at once; past the wait it blocks naming the checks still
   running and the wait; a head that changes during the wait blocks (gate the new head); a read that fails or answers
-  garbage is retried until the wait ends, then named. `--no-wait`, or `merge.ci_wait_seconds: 0`, blocks a running
-  check at once, as before. The command can then take up to `merge.ci_wait_seconds` more: a session whose shell
-  call has a shorter timeout runs it in the background with a bound, or passes `--no-wait`. A repo whose `config.json` says it has no CI
+  garbage is retried until the wait ends, then named. `--no-wait`, or a wait of 0 for the repo (its own
+  `merge.repos.<owner/name>.ci_wait_seconds`, else `merge.ci_wait_seconds`), blocks a running check at once, as
+  before. The command can then take up to that wait more: a session whose shell call has a shorter timeout runs it
+  in the background with a bound, or passes `--no-wait`. A repo whose `config.json` says it has no CI
   (`merge.repos.<owner/name>.ci: false`, below) and whose head reports no check blocks marked `local`: `brain ship`'s
   merger answers it with its own local checks (step 2 and 3 of the merge queue), `brain merge-ready` alone never;
 - **review**: `brain review stamp` recorded the review of this very head ([review.md](review.md)), with no finding left
@@ -198,14 +199,7 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head and the
-  stamp is still valid (the push guard's own question); n/a for another repo. A stamp is one machine's file: a PR
-  checked on another machine has none on the merger's. The check being deterministic, the gate then runs it itself
-  on the head (wi-brain-ship-stamps-across-machines): a scratch detached worktree of the head (no checkout hook run,
-  removed after), its tracked files, the history of its commits beyond the base (`HEAD --not <remote>/<base>`: the
-  PR's commits are already pushed), the PR's title and body as gh read them, under this machine's rules. Green, it
-  writes the stamp `brain check --public --history` would (`checked here and stamped`), which answers the next gate
-  and the push guard; a finding blocks with its counts (`found denied 1`), and so does a check that cannot run.
-  About 25 s on the engine, once per head;
+  stamp is still valid (the push guard's own question); n/a for another repo;
 - **body**: for a repo of `public.repos`, the PR's title and body hold nothing `brain check --public` refuses (a term
   of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
   machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad

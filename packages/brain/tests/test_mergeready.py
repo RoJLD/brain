@@ -194,49 +194,10 @@ def test_review_exempt_and_has_ci_read_the_config_fail_closed():
 def test_a_public_repo_needs_the_public_checks_stamp(pr, monkeypatch):
     review.stamp(pr.data["headRefOid"], 0, 0)
     cfg = config.Config(None, Path("."), {"public": {"repos": ["owner/lab"]}})
-    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg, check_public=False)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)
     assert _blocks(g) == {"public"} and "brain check --public --history" in g.checks[5]["detail"]
     monkeypatch.setattr(mergeready.public, "stamp_refusal", lambda slug, sha, c: "")   # a valid stamp
-    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg, check_public=False).ready
-
-
-def _worktrees(repo):
-    return [x for x in run_git(repo, "worktree", "list", "--porcelain").splitlines() if x.startswith("worktree ")]
-
-
-def test_a_public_head_stamped_on_another_machine_is_checked_here_and_stamped(pr):
-    """wi-brain-ship-stamps-across-machines: a stamp is one machine's file; the merger holding none runs the
-    deterministic check itself on the head, in a scratch worktree it removes, and stamps it here when green."""
-    review.stamp(pr.data["headRefOid"], 0, 0)
-    head = pr.data["headRefOid"]
-    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # no stamp on this machine
-    before = _worktrees(pr.repo)
-    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
-    assert g.ready, g.checks
-    assert g.checks[5]["detail"] == "checked here and stamped (no valid stamp of this machine)"
-    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC) == ""   # the push guard's question too
-    assert _worktrees(pr.repo) == before   # the scratch worktree is gone
-    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC).checks[5]["detail"] == \
-        "the head is stamped"   # the stamp written here answers the next gate
-
-
-def test_a_public_head_with_a_private_term_in_its_commits_still_blocks_when_checked_here(pr):
-    review.stamp(pr.data["headRefOid"], 0, 0)
-    run_git(pr.repo, "switch", "-q", "feat")
-    (pr.repo / "c.txt").write_text("Zebulon wrote this\n", encoding="utf-8")
-    run_git(pr.repo, "add", "c.txt")
-    run_git(pr.repo, "commit", "-q", "-m", "a private name")
-    (pr.repo / "c.txt").unlink()
-    run_git(pr.repo, "commit", "-q", "-am", "the name removed from the tree, still in the history")
-    head = run_git(pr.repo, "rev-parse", "HEAD").strip()
-    review.stamp(head, 0, 0)
-    pr.data["headRefOid"] = head
-    before = _worktrees(pr.repo)
-    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC, fetch=False)
-    assert _blocks(g) == {"public"}, g.checks
-    assert "the check run here: found denied" in g.checks[5]["detail"]
-    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
-    assert _worktrees(pr.repo) == before
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg).ready
 
 
 def test_merge_check_runs_on_the_prs_head_once_it_merged_the_base(pr, make_repo):

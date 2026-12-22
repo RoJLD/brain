@@ -21,9 +21,7 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
-  and the stamp is valid now (the push guard's question); with none valid here (a stamp is one machine's file: the
-  PR checked on another one), the gate runs that check itself on the head (:func:`brain.public.check_head`: it is
-  deterministic) and, green, stamps it here (wi-brain-ship-stamps-across-machines);
+  and the stamp is valid now (the push guard's question);
 - **body**: the PR's title and body hold nothing ``brain check --public`` refuses (a private term, a secret, an
   address); public rules that do not load block too. For a private repo only a secret blocks: its PR may name its
   owner, projects and hosts;
@@ -441,28 +439,11 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
           "touched")
 
 
-def _public_head(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str,
-                 check_public: bool) -> tuple[str, str]:
-    """(why a public repo's head may not merge, '' when it may; how it may): its stamp valid on this machine, else,
-    with ``check_public``, the check run here on it (deterministic: a stamp made on another machine stays there,
-    wi-brain-ship-stamps-across-machines) and stamped when green."""
-    why = public.stamp_refusal(g.slug, g.head, cfg)
-    if not why or not check_public:
-        return why, "the head is stamped"
-    text = "\n".join([str(data.get("title") or ""), str(data.get("body") or "")])
-    try:
-        again, _ = public.check_head(repo, g.slug, g.head, f"{remote}/{g.base}", text, cfg, remote)
-    except public.PublicError as exc:
-        again = str(exc)
-    return (f"{why}, and the check run here: {again}" if again else "",
-            "checked here and stamped (no valid stamp of this machine)")
-
-
-def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str, check_public: bool = True) -> None:
+def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> None:
     pub = public.is_public(g.slug, cfg)
     if pub:
-        why, how = _public_head(g, data, cfg, repo, remote, check_public)
-        g.add("public", not why, f"the head {why} (brain check --public --history)" if why else how)
+        why = public.stamp_refusal(g.slug, g.head, cfg)
+        g.add("public", not why, f"the head {why} (brain check --public --history)" if why else "the head is stamped")
     else:
         g.add("public", True, "n/a: not a public repo")
     rules = public.rules(cfg)
@@ -522,12 +503,10 @@ def _same_item(g: Gate, data: dict, cfg: config.Config, repo: Path, mb: str, lis
 
 
 def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = True, view=gh_view,
-         cfg: config.Config | None = None, wait: CiWait | None = None, lister=None,
-         check_public: bool = True) -> Gate:
+         cfg: config.Config | None = None, wait: CiWait | None = None, lister=None) -> Gate:
     """Every check of the PR ``pr`` of the repo checked out at ``repo`` (``slug``: owner/name, default the remote's);
     ``wait``: a check still running on the head awaited, bounded, when nothing else blocks (:func:`await_ci`; None:
-    it blocks at once, as brain merge-ready --no-wait); ``lister``: the repo's open PRs (brain.sameitem.gh_list);
-    ``check_public`` off: a public repo's head without a valid stamp here blocks, the check not run here."""
+    it blocks at once, as brain merge-ready --no-wait); ``lister``: the repo's open PRs (brain.sameitem.gh_list)."""
     cfg = cfg or config.load()
     remote = remote or "origin"
     slug = slug or public.repo_slug(git(repo, "remote", "get-url", remote, allow=(0, 2)).strip())
@@ -549,13 +528,12 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
         g.add("ci", *ci(rollup))
     _review(g, repo, git(repo, "rev-parse", "--verify", f"{remote}/{g.base}^{{commit}}", allow=(0, 128)).strip(),
             review_exempt(slug, cfg, _names(repo, mb, g.head)))
-    _public(g, data, cfg, repo, remote, check_public)
+    _public(g, data, cfg, repo, remote)
     _pins(g, repo, data, remote)
     _same_item(g, data, cfg, repo, mb, lister)
     g.waited = await_ci(g, view, repo, wait)
     if g.waited and ci_ok(g):   # every other check is as old as the wait: the whole gate again, now, no wait
-        return regated(gate(repo, pr, slug, remote, fetch, view, cfg, lister=lister, check_public=check_public),
-                       g.waited)
+        return regated(gate(repo, pr, slug, remote, fetch, view, cfg, lister=lister), g.waited)
     return g
 
 

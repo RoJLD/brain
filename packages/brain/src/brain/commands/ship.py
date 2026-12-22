@@ -25,7 +25,8 @@ USAGE = """\
                         in order: the merge gate (its fresh check answered by the catch-up, a no-CI repo's ci by the
                         local checks below; a CI check still running on the head, nothing else blocking, awaited for
                         config.json merge.ci_wait_seconds at most, default 600, or the repo's own
-                        merge.repos.<owner/name>.ci_wait_seconds, then refused naming it; --no-wait: refused at once; a fork PR or a branch that is the base refused), main merged in, the
+                        merge.repos.<owner/name>.ci_wait_seconds, then refused naming it; --no-wait: refused at
+                        once; a fork PR or a branch that is the base refused), main merged in, the
                         views regenerated once and brain check (then put back as main has them: the PR carries
                         none), merge-check, the targeted tests (--strict); a
                         caught-up head gets the public check before its push, its CI awaited (none for a no-CI repo)
