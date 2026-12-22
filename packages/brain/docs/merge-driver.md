@@ -329,10 +329,12 @@ escapes dropped, quotes as blanks, as written, `\n` and `\t` as blanks, PowerShe
 read of a pull's `/merge` (`gh api repos/o/r/pulls/7/merge`) names one too: `gh pr view 7 --json merged` says the same.
 
 Measured on 289,870 shell calls of past sessions (28,047 distinct calls naming gh or merge), the engine's own repo
-asking and every stamp taken green: 89 distinct calls more are refused than before this rule (104 calls), none that
+asking and every stamp taken green: 96 distinct calls more are refused than before this rule (111 calls), none that
 was refused goes on. 13 of them are direct merges of that repo, sent to `brain ship`; 47 a text that names a merge (a
-search, a journal, an ADR's text, a body written in the call, 9 a `gh pr merge --help`); 26 a `$B` held program beside
-gh's words; 3 a computed path to gh (`"$S/gh"`) before a computed word (`rm`, `chmod`, `grep`): it may be gh's words.
+search, a journal, an ADR's text, a body written in the call, 9 a `gh pr merge --help`); 32 a program held by a
+variable or a computed path (`$B`, `$TMPDIR/venv/bin/python`) beside gh's words; 4 a computed path to gh (`"$S/gh"`)
+before a computed word (`rm`, `chmod`, `grep`, `git grep`): it may be gh's words. An alias the call makes (`alias`,
+`BASH_ALIASES`, a git `alias.`, `Set-Alias`) beside gh's words is refused too, and `${IFS}` is read as a blank.
 
 The guard reads the call as its shell does (`brain.shelltext`), so it knows a merge written plainly from one in a string
 the shell runs. Three refusals surprise:

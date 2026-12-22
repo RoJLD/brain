@@ -35,8 +35,8 @@ twice or more).
      fails; none for a repo that declares no CI), and the merge gate runs on it with no check waived but a no-CI
      repo's ``ci``, which the local checks on that same tree answered (its review stamp carried only when it is
      git's own merge of the base into the reviewed head, brain.mergeready.carried_review); then the gate's stamp is
-     written, a repo that asks for it (``merge.repos.<owner/name>.ready_required``) has the merge guard's question
-     asked too (brain.mergedoor: main still the one the head holds), and ``gh pr merge N --match-head-commit <head>`` runs with the repo's allowed merge method, and the PR
+     written, a repo that asks for it (``merge.repos.<owner/name>.ready_required``) has the door's question asked too
+     (brain.mergedoor.own_refusal: main still the one the head holds; no session merges there), and ``gh pr merge N --match-head-commit <head>`` runs with the repo's allowed merge method, and the PR
      is read back: merged at that head, or failed while still open; any other answer stops the run.
   5. once merged, the claims of the items its merge commit closed in a project's graph released
      (brain.claims.release_merged: claims on, any seat's, the merge as the proof); a failure stops nothing.
@@ -818,8 +818,8 @@ class Merger:
         return merged, head, self._merge(top, repo, pr, head)
 
     def _door(self, repo: str, pr: int, head: str) -> None:
-        """In a repo that asks for it (``merge.repos.<repo>.ready_required``), what the merge guard asks of a session
-        (brain.mergedoor), at the merge: main moved while the CI ran is a failed ship."""
+        """In a repo that asks for it (``merge.repos.<repo>.ready_required``), the door of the merge (brain.mergedoor:
+        the stamp, then GitHub's answer), at the merge: main moved while the CI ran is a failed ship."""
         from . import mergedoor
 
         def ask(argv: list[str]) -> tuple[bool, str, str]:

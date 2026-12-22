@@ -281,6 +281,7 @@ def _named(text: str) -> str:
     if re.search(r"[?#%]", text):
         return ""
     slug = public.repo_slug(text) or "/".join(text.strip().split("/")[-2:])
+    slug = re.sub(r"(?i)\.git$", "", slug)   # gh trims it, as it drops a URL's port and lowers its host
     return slug if SLUG.fullmatch(slug) else ""
 
 
@@ -338,7 +339,9 @@ def call_refusal(command: str, powershell: bool, runs: list[list[str]]) -> str:
     rest = mergewords.outside(command, found)
     texts = mergewords.named(rest) or any(   # a body, a subject: $_ may run it, with gh's name or without
         mergewords.named(w) or (re.search(r"\s", w) and mergewords.named(f"gh {w}"))
-        for f in found if f.words is not None and f.words[:2] != ("api", "graphql") for w in f.words)
+        for f in found if f.words is not None and f.words[:2] != ("api", "graphql") for w in f.words) or any(
+        mergewords.named(re.sub(r"^\S+", " ", f.text, count=1))   # its redirections' files and its comment, gh's name out
+        for f in found if f.words is not None)
     if any(f.words is not None for f in found) and mergewords.LAST_WORD[powershell].search(rest):
         return (f"refused: this call merges written plainly and then reads back a word of it ({'$$ or $^' if powershell else '$_'}), "
                 f"which may make it another merge: run the next command in a call of its own; {way}")

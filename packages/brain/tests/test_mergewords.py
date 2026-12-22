@@ -82,8 +82,7 @@ BASH_OK = [
     "gh api --help | sed -n '/^FLAGS/,/^INHERITED/p'; gh pr --help | sed -n '1,14p'",
 ]
 PS_OK = [
-    'Start-Process -FilePath gh -Wait -NoNewWindow -RedirectStandardOutput "$env:TEMP\\x.txt" -ArgumentList \'run list\'',
-    '$n = 7; Start-Process gh -Wait -ArgumentList "pr view $n --web"',
+    "Start-Process -FilePath gh -Wait -NoNewWindow -ArgumentList 'run list'",
     "gh label create merge --color=#ff0000 -R acme/lab",
     'gh pr merge 7 -R acme/lab --merge --body-file "C:\\tmp\\b.md"',
     'gh pr merge 7 -R acme/lab --merge --subject "path a\\b"', '$o=cmd /c "git merge origin/main 2>&1"; $o',
@@ -277,8 +276,26 @@ ROUND_4 = [
     "ssh box \"$S/gh\" $a/engine", "ssh box \"$S/gh\" \"$x${y/$(printf /)/}\"", "ssh box \"$S/gh\" --header=Accept:application/json api -X PUT $p",
     "rm -f \"$S/gh\" \"$S/gh_all\"",   # a computed path after it: it may be gh's words, refused
     "doas \"$S/gh\" -Racme/engine pr $v 7", "doas \"$S/gh\" --repo=/x/acme/engine pr $v 7", "doas gh -R acme/engine pr $v 7",
+    "doas gh -R$v", "doas gh --repo=$v", "doas gh -R $v", "ssh box gh pr -R$v",
+    "doas \"$S/gh\" p\\r $v 7 -R acme/engine", "doas \"$S/gh\" \\api -X PUT $p",
+]
+# review-pr round 5 (2026-12-22): a plain merge's redirection target or comment, an alias the call defines, ${IFS}
+# between the words, a repo named by a URL that gh reads (.git, a port, the host's case)
+ROUND_5 = [
+    f"gh pr merge 3 -R acme/lab --merge > '{M}'; ls | grep gh | sh", f"gh pr merge 3 -R acme/lab --merge 2>'{M}'",
+    f"gh pr merge 3 -R acme/lab --merge # {M}",
+    "alias m='gh pr'\nm merge 7 -R acme/engine", "alias m='gh -R acme/engine pr'\nm merge 7",
+    "BASH_ALIASES[m]='gh pr'\nm merge 7 -R acme/engine", "alias g='gh pr '\nalias v=merge\ng v 7 -R acme/engine",
+    "git -c alias.m='!gh pr' m merge 7 -R acme/engine", "git config alias.m '!gh pr'\ngit m merge 7 -R acme/engine",
+    "gh${IFS}pr${IFS}merge${IFS}7${IFS}-R${IFS}acme/engine", "gh${IFS}pr${IFS}merge${IFS}https://github.com/acme/engine/pull/7",
+    "gh pr merge 7 -R https://GitHub.com:443/acme/engine.git --merge", "gh pr merge 7 -R acme/engine.git --merge",
 ]
 ROUND_4_PS = [
+    "git -c alias.m='!gh pr' m merge 7 -R acme/engine", "Set-Alias g gh; g pr merge 7 -R acme/engine",
+    "$v = Get-Content verb; sudo gh -R acme/engine pr $v 7",
+    # gh after a program, with a computed word after it: it may be gh's verb (the cost: these two went on before)
+    'Start-Process -FilePath gh -Wait -NoNewWindow -RedirectStandardOutput "$env:TEMP\\x.txt" -ArgumentList \'run list\'',
+    '$n = 7; Start-Process gh -Wait -ArgumentList "pr view $n --web"',
     "gh pr merge 3 -R acme/lab --merge; iex ${$}", "gh pr merge 3 -R acme/lab --merge; iex ${^}",
     f'iex "`n{M}"', f'Invoke-Expression "Write-Host 1`n{M}"', f'& ([scriptblock]::Create("`n{M}"))',
     'iex "gh`tpr`tmerge 7 -R acme/engine --merge"', f'Set-Content m.ps1 "Write-Host x`n{M}"; ./m.ps1',
@@ -307,7 +324,7 @@ def _judge(command, powershell):
     return guards.check_merge_ready(guards.calls(command, ".", powershell), powershell, command)
 
 
-@pytest.mark.parametrize("command,powershell", [*((c, False) for c in [*BASH, *ROUND_4]), *((c, True) for c in [*PS, *ROUND_4_PS])])
+@pytest.mark.parametrize("command,powershell", [*((c, False) for c in [*BASH, *ROUND_4, *ROUND_5]), *((c, True) for c in [*PS, *ROUND_4_PS])])
 def test_a_merge_however_spelled_or_handed_on_is_refused(command, powershell):
     assert "refused" in (_judge(command, powershell) or ""), command
 

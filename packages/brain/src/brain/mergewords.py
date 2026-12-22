@@ -68,6 +68,7 @@ unlock update-branch view""".split())
 
 LEADS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}   # before a command, in bash
 NAMED_ALONE = frozenset("[ [[ % ?".split())   # a program's whole name, though a shell expands these signs elsewhere
+ALIASES = frozenset("alias set-alias sal new-alias nal".split())   # what makes a name another command
 # PowerShell: what stands before a command or an expression: a keyword, an assignment's left side, a foreach's « $x in »
 PS_LEFT = re.compile(r"""(?ix) \s* (?: (?:return|throw|exit|else|do|try|finally|begin|process|end|default|:\w+)(?![\w-]) (?=[\s\x01]|\Z)
     | (?:if|elseif|while|until|switch|foreach|for|catch|param)(?![\w-]) (?:\s*\x01+|(?=\s|\Z)) | \$[\w:]+\s+in(?=[\s\x01])
@@ -343,6 +344,8 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
     j, added = 0, False
     if not powershell:
         while j < len(words) and (words[j] in LEADS or ASSIGNED.match(words[j])):
+            if call.says and words[j].startswith("BASH_ALIASES["):   # an alias by its array: what it holds is a command
+                return Found(text, None, "BASH_ALIASES", True)
             j += 1
     through = 0
     while j < len(words) and _program(words[j]) in THROUGH and raw[j] == words[j]:
@@ -370,20 +373,22 @@ def _statement(command: str, mask: str, span: "_Span", powershell: bool, call: _
             plain = _plain(command, spots[j][1], powershell) if clear else None
             return Found(command[spots[j][0]:b], plain if plain and merges(list(plain)) else None)   # by these words alone
         return Found(text, None, "gh") if (call.names or call.says) and (added or not _in_clear(args, args_raw)) else None
-    if EXPANDS.search(program) and program not in NAMED_ALONE:   # a program the text does not say: $GH pr merge, & $c
+    if (EXPANDS.search(program) or EXPANDS.search(word)) and word not in NAMED_ALONE:   # $GH pr merge, gh${IFS}pr, & $c
         return Found(text, None, word[:40], True) if call.names or call.says or merges(args[:60], call.text, args_raw[:60]) else None
+    if call.says and (program in ALIASES or program == "git" and any(re.match(r"(?i)alias\.", a) for a in args)):
+        return Found(text, None, program[:40], True)   # an alias the call makes may hold gh's words: alias m='gh pr'
     if call.says and program in RUNS_TEXT and any(GH_WORD.search(a) or re.match(r'"?\$(?!\()', r) for a, r in zip(args, args_raw, strict=False)):
         return Found(text, None, program[:40], True)
     seen = 0   # a program that may run the command after it: env gh $sub, ssh box gh $sub; echo's too, unread
     for k, w in enumerate(words[j + 1:], j + 1):
         after = words[k + 1:k + 61]
-        path = bool(after) and not after[0].startswith("-") and bool(re.search(r"[/\\]", raw[k + 1])) and not EXPANDS.search(raw[k + 1])
-        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (bool(after) and not path))   # not the files "$S/gh" /tmp/x
+        path = bool(after) and not after[0].startswith("-") and after[0] not in GH_KNOWN and bool(re.search(
+            r"[/\\]" if powershell else "/", after[0])) and not EXPANDS.search(raw[k + 1])   # a file, written as it is
+        named_gh = _program(w) == "gh" and (not EXPANDS.search(raw[k]) or (bool(after) and not path))   # not "$S/gh" /tmp/x
         seen += named_gh
         if seen > 9:
             return Found(text, None, program[:40])
-        verb = after if powershell else options(after, MERGE_VALUES)[0]   # bash: gh's verb after its options (-R x)
-        if named_gh and (EXPANDS.search("".join(verb[verb[:1] == ["pr"]:][:1])) or merges(after, call.text, raw[k + 1:k + 61])):
+        if named_gh and (any(EXPANDS.search(r) for r in raw[k + 1:k + 61]) or merges(after, call.text, raw[k + 1:k + 61])):
             return Found(text, None, program[:40])
     return None
 
@@ -476,7 +481,8 @@ def _call(command: str) -> _Call:
         command = re.sub(r"\$(?=')", "", NUMBERED.sub(_escaped, command))
     text = bare(command)
     ways = {text, command, re.sub(rf"[{SINGLE}{DOUBLE}]", " ", command), bare(re.sub(r"\\[nrt]", " ", command)),
-            bare(re.sub(r"`[0abefnrtv]", " ", command))}   # PowerShell's `n and `t: blanks in a string it runs
+            bare(re.sub(r"`[0abefnrtv]", " ", command)),   # PowerShell's `n and `t: blanks in a string it runs
+            bare(re.sub(r"\$\{?IFS\}?", " ", command))}   # bash's ${IFS}: blanks between words it splits
     return _Call(command, text, any(map(names, ways)), any(map(_says, ways)))
 
 

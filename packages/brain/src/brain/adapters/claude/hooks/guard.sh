@@ -275,7 +275,7 @@ out_of_time() {
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
   elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || scheduled_tool "$1" "$2" || commits_or_pushes "$1" "$2" ||
        owner_gesture "$1" "$2" || gated_merge "$1" "$2"; then
-    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, a merge that asks for a green brain merge-ready, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, a merge while a repo asks for the door, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
   fi
   return 0
 }
@@ -422,7 +422,7 @@ session_tool "${1:-}" "$input" "$why" && exit 0
 commits_or_pushes "${1:-}" "$input" && { refuse_cannot_run "$why"; exit 0; }
 if gated_merge "${1:-}" "$input"; then
   why=${why//\\/\\\\}; why=${why//\"/\\\"}
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so a merge is refused while config.json asks for a green brain merge-ready (merge.repos.*.ready_required): run brain update (or the installer, install.ps1 -Apply), then retry."}}\n' "$why"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so a merge is refused while config.json asks for the door of a merge (merge.repos.*.ready_required): run brain update (or the installer, install.ps1 -Apply), then retry."}}\n' "$why"
   exit 0
 fi
 if owner_gesture "${1:-}" "$input" || scheduled_tool "${1:-}" "$input"; then   # T29: the owner's, never unjudged

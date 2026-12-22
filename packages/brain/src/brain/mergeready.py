@@ -40,9 +40,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   of this head says so for this same base.
 
 A green answer writes the stamp ``<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json`` (``v`` 2: the base's commit
-and the proofs of the merged tree, ``tested``; what the merge guard asks, brain.mergedoor; a push after it is a new
-head; a later answer that blocks removes it) and names the head to merge: ``gh pr merge N --match-head-commit <sha>``
-refuses a head pushed since. gh reads the PR (``gh pr view --json``, run in the checkout); the repo is ``--slug``,
+and the proofs of the merged tree, ``tested``; what the door of brain ship and the night queue asks, brain.mergedoor;
+a push after it is a new head; a later answer that blocks removes it) and names the head to merge: ``gh pr merge N
+--match-head-commit <sha>`` refuses a head pushed since; in a repo that asks for the door it names ``brain ship N``. gh reads the PR (``gh pr view --json``, run in the checkout); the repo is ``--slug``,
 the remote's, else the PR's URL's.
 """
 
