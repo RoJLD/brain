@@ -637,12 +637,12 @@ def seen_from(root: Path | None, at: Path | None = None) -> dict[str, Project]:
     when the main checkout holds it untracked (an ignored or untracked folder, a repo of its own: :func:`_tracked`),
     and labelled as the main checkout labels it (brain.crossstore._rel); one the main checkout tracks is not at the
     worktree's commit (deleted on its branch, added after it) and is not read. :func:`load` itself for a folder of a
-    main checkout, one in no git repo, None,
-    or when git cannot say the worktree's main checkout. What the stores an edge names (brain.crossstore) and the
-    registry of modules another store keeps (brain.modules, brain.modulemap) are read from: the one writer of the
-    views runs in a worktree at origin's tip while the main checkout lags (wi-brain-worktree-crossstore-read). Every other
-    read of the registry keeps :func:`load`: the checks of this machine (a project absent here, brain.partial), the
-    registry check and ``--all``, and the fail-closed reads of private ids (which take both, brain.commands.graph)."""
+    main checkout, one in no git repo, None, or when git cannot say the worktree's main checkout. What the stores an
+    edge names (brain.crossstore) and the registry of modules another store keeps (brain.modules, brain.modulemap) are
+    read from: the one writer of the views runs in a worktree at origin's tip while the main checkout lags
+    (wi-brain-worktree-crossstore-read). Every other read of the registry keeps :func:`load`: the checks of this machine
+    (a project absent here, brain.partial), the registry check and ``--all``, and the fail-closed reads of private ids
+    (which take both, brain.commands.graph)."""
     reg = load(root)
     where = at if at is not None else root
     top = paths.worktree_top(where) if where is not None else None

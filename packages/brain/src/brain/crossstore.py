@@ -59,7 +59,8 @@ def _rel(store: Path, root: Path) -> str:
 
 
 def _main_twin(root: Path) -> Path | None:
-    """The folder ``root`` (in a linked worktree) is in that worktree's main checkout; None outside a linked worktree."""
+    """The folder ``root`` (in a linked worktree) is in that worktree's main checkout; None outside a linked
+    worktree."""
     top = paths.worktree_top(root)
     main = paths.linked_main(top)
     if top is None or main is None:
