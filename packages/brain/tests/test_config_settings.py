@@ -230,6 +230,16 @@ def test_a_repos_own_ci_wait_seconds_is_a_key_of_the_schema(tmp_path, monkeypatc
             assert "merge.repos.someone/brain.ci_wait_seconds" in capsys.readouterr().out
 
 
+def test_merge_review_signers_is_a_key_of_the_schema(tmp_path, monkeypatch, capsys):
+    """wi-brain-ship-stamps-across-machines: merge.review_signers, GitHub logins whose brain/review status the gate
+    trusts; a login GitHub would not allow, or another type, fails the check."""
+    for i, (value, ok) in enumerate(((["someone", "a-bot"], True), ([], True), (["two words"], False),
+                                     ("someone", False))):
+        root = _brain(tmp_path / str(i), monkeypatch, {**CFG, "merge": {"review_signers": value}})
+        capsys.readouterr()
+        assert _run(root, "--check") == (0 if ok else 1), (value, capsys.readouterr().out)
+
+
 def test_the_old_flags_still_work(tmp_path, monkeypatch, capsys):
     root = _brain(tmp_path, monkeypatch, CFG)
     assert _run(root, "--json") == 0 and _json(capsys)["errors"] == []

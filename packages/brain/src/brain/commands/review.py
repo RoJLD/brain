@@ -26,7 +26,9 @@ USAGE = """\
                  finding lines: findings, fixed, contested, refuted, a refuted one never open), the note's finding
                  lines, its place, its high findings (--high, else the note's high lines). Refused while the worktree
                  holds a change HEAD lacks, and with --pr (a GitHub remote) unless the head is the PR's pushed head;
-                 the same note stamped on the PR's next head is a re-stamp of its round, not a new round
+                 the same note stamped on the PR's next head is a re-stamp of its round, not a new round. With --pr
+                 in a GitHub repo, also posted on the head as the commit status brain/review (its counts only),
+                 which the merge gate of another machine reads (exit 1 when gh cannot post it)
   brain review rounds PR [--rounds N] [--json]   the review rounds of a PR from its stamps (one per head: findings,
                  high, fixed, contested, open) and the stop rule: not converging when the high findings have not halved
                  over the last N rounds (default 3): ask the owner a structural decision instead of another round; it
@@ -128,6 +130,23 @@ def _stamp(args, repo: Path) -> int:
                      item=args.item or "", stream=args.stream or "", wave=wave, wave_id=wave_id, project=project,
                      repo_slug=_slug(repo) if args.pr else "", high=args.high, refuted=c["refuted"])
     _said(args, c, f, wave, note)
+    return _posted(args, repo, head, f)
+
+
+def _posted(args, repo: Path, head: str, f: Path) -> int:
+    """With --pr in a GitHub repo, the stamp posted on the PR's head as the commit status brain/review (the counts
+    only), so that a merger on another machine reads it (wi-brain-ship-stamps-across-machines); 1 when gh cannot:
+    the stamp stays this machine's."""
+    if not args.pr or not _github(repo):
+        return 0
+    slug = _slug(repo)
+    try:
+        review.post_status(slug, head, json.loads(f.read_text(encoding="utf-8")), repo)
+    except (review.ReviewError, OSError, ValueError) as exc:
+        print(f"brain review: the stamp is written here but not on GitHub ({exc}): a merger on another machine "
+              f"does not see it; run brain review stamp again once gh can post", file=sys.stderr)
+        return 1
+    print(f"review: posted on {slug}@{head[:12]} as the status {review.STATUS_CONTEXT}")
     return 0
 
 

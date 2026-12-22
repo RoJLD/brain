@@ -210,6 +210,9 @@ def brain_home(tmp_path, monkeypatch):
     from brain import public  # nor a branch's open PR for the public check
 
     monkeypatch.setattr(public, "gh_prs", lambda *args: [])
+    from brain import review  # nor posts or reads a review stamp's commit status: gh api answers nothing
+
+    monkeypatch.setattr(review, "_gh_api", lambda args, cwd, what: "")
     from brain import denylist  # nor the name of the machine that runs the suite in a deny list
 
     monkeypatch.setattr(denylist, "_this_machine", lambda: [])

@@ -710,7 +710,7 @@ class Merger:
             except ShipError as exc:
                 last = str(exc)
             else:
-                rollup = data.get("statusCheckRollup") or []
+                rollup = mergeready.ci_checks(data.get("statusCheckRollup") or [])
                 if data.get("headRefOid") != head:
                     last = f"GitHub reads the head {str(data.get('headRefOid'))[:8]} still"
                 elif not checks:

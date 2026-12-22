@@ -500,6 +500,85 @@ def test_stamp_refuses_head_with_a_dirty_worktree_or_a_head_the_pr_has_not(pr, b
     assert review.stamp_refusal(repo, head, "7", github=False) == ""   # no GitHub remote: no PR to read
 
 
+def test_a_stamp_with_its_pr_in_a_github_repo_is_posted_as_the_heads_review_status(pr, brain_home, tmp_path,
+                                                                                    capsys, monkeypatch):
+    """wi-brain-ship-stamps-across-machines: a merger on another machine reads the stamp from GitHub; the status
+    carries the counts only (no note, no lens, no item: a public repo publishes it), success only with none open."""
+    import subprocess
+    repo, base, head = pr
+    note = tmp_path / "review.md"
+    note.write_text("- high correctness fixed: a secret line\n- low docs open: Zebulon's private aside\n",
+                    encoding="utf-8")
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/acme/eng.git"], cwd=repo, check=True,
+                   timeout=60)
+    monkeypatch.setattr(review, "pr_head", lambda r, n: head)
+    calls = []
+    monkeypatch.setattr(review, "_gh_api", lambda args, cwd, what: calls.append(args) or "")
+    assert cli.main(["review", "stamp", "HEAD", "--note", str(note), "--pr", "7", "--item", "wi-x", "--repo",
+                     str(repo)]) == 0
+    assert calls == [["-X", "POST", f"repos/acme/eng/statuses/{head}", "-f", "state=failure", "-f",
+                      "context=brain/review", "-f",
+                      "description=reviewed: 2 finding(s), 1 fixed, 0 contested, 1 open"]]
+    assert "posted on acme/eng@" in capsys.readouterr().out
+    calls.clear()
+    assert cli.main(["review", "stamp", "HEAD", "--findings", "2", "--fixed", "2", "--pr", "7", "--repo",
+                     str(repo)]) == 0
+    assert "state=success" in calls[0]
+    assert cli.main(["review", "stamp", "HEAD", "--findings", "0", "--fixed", "0", "--repo", str(repo)]) == 0
+    assert len(calls) == 1   # no --pr: this machine's stamp only
+
+    def down(args, cwd, what):
+        raise review.ReviewError(f"{what}: HTTP 403")
+    monkeypatch.setattr(review, "_gh_api", down)
+    assert cli.main(["review", "stamp", "HEAD", "--findings", "1", "--fixed", "1", "--pr", "7", "--repo",
+                     str(repo)]) == 1
+    assert "written here but not on GitHub" in capsys.readouterr().err
+    assert review.check(head)["findings"] == 1   # the local stamp stays
+
+
+def test_the_status_review_trusts_the_latest_status_of_a_signer_only():
+    def rows(*r):
+        return lambda slug, head, cwd=None: list(r)
+    ok = {"state": "success", "description": "reviewed: 3 finding(s), 2 fixed, 1 contested, 0 open",
+          "created_at": "2026-12-22T10:00:00Z", "creator": "Acme"}
+    st, how = review.status_review("acme/eng", "a" * 40, ["acme"], read=rows(ok))
+    assert (st["findings"], st["fixed"], st["contested"], st["open"], st["by"]) == (3, 2, 1, 0, "Acme")
+    assert how == "GitHub's brain/review status by Acme"
+    later = {**ok, "state": "failure", "description": "reviewed: 3 finding(s), 2 fixed, 0 contested, 1 open",
+             "created_at": "2026-12-22T11:00:00Z"}
+    assert review.status_review("acme/eng", "a" * 40, ["acme"], read=rows(ok, later))[0]["open"] == 1
+    stranger = {**ok, "creator": "mallory", "created_at": "2026-12-22T12:00:00Z"}
+    assert review.status_review("acme/eng", "a" * 40, ["acme"], read=rows(later, stranger))[0]["open"] == 1
+    st, why = review.status_review("acme/eng", "a" * 40, ["acme"], read=rows(stranger))
+    assert st is None and "by mallory, not a signer (config.json merge.review_signers: acme)" in why
+    assert review.status_review("acme/eng", "a" * 40, ["acme"], read=rows()) == (None, "")
+    for bad in ({**ok, "description": "LGTM"}, {**ok, "state": "success", "description": later["description"]},
+                {**ok, "state": "pending"}):
+        st, why = review.status_review("acme/eng", "a" * 40, ["acme"], read=rows(bad))
+        assert st is None and why, bad
+
+    def down(slug, head, cwd=None):
+        raise review.ReviewError("gh: offline")
+    st, why = review.status_review("acme/eng", "a" * 40, ["acme"], read=down)
+    assert st is None and "could not be read (gh: offline)" in why
+
+
+def test_the_review_statuses_keep_the_review_context_of_gh_apis_lines(monkeypatch):
+    seen = []
+
+    def api(args, cwd, what):
+        seen.append(args)
+        return ('{"state":"success","description":"d","created_at":"t","creator":"acme"}\n'
+                '{"state":"failure","description":"e","created_at":"u","creator":""}\n')
+    monkeypatch.setattr(review, "_gh_api", api)
+    assert [r["state"] for r in review.review_statuses("acme/eng", "a" * 40)] == ["success", "failure"]
+    assert seen[0][:2] == ["--paginate", f"repos/acme/eng/commits/{'a' * 40}/statuses"]
+    assert 'select(.context == "brain/review")' in seen[0][3]
+    monkeypatch.setattr(review, "_gh_api", lambda args, cwd, what: "not json\n")
+    with pytest.raises(review.ReviewError, match="not JSON"):
+        review.review_statuses("acme/eng", "a" * 40)
+
+
 def test_the_same_note_on_the_prs_next_head_is_a_re_stamp_not_a_new_round():
     first = review.parse_note(ROUND_NOTE)
     recs = [{**_round("a" * 40, 3, at="2026-11-17T10:00:00+00:00", rows=first), "note": ROUND_NOTE},

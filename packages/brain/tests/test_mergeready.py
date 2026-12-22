@@ -200,6 +200,76 @@ def test_a_public_repo_needs_the_public_checks_stamp(pr, monkeypatch):
     assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg).ready
 
 
+def _posted_statuses(monkeypatch, *rows):
+    """The head's brain/review statuses as gh api reads them (review.review_statuses)."""
+    seen = []
+
+    def read(slug, head, cwd=None):
+        seen.append((slug, head))
+        return [dict(r) for r in rows]
+    monkeypatch.setattr(review, "review_statuses", read)
+    return seen
+
+
+SIGNED = {"state": "success", "description": "reviewed: 2 finding(s), 2 fixed, 0 contested, 0 open",
+          "created_at": "2026-12-22T10:00:00Z", "creator": "owner"}
+
+
+def test_a_head_reviewed_on_another_machine_passes_by_its_review_status_from_a_signer(pr, monkeypatch):
+    """wi-brain-ship-stamps-across-machines: no stamp of this machine; the head's brain/review status, posted by the
+    repo's owner (the default signer) or a login of merge.review_signers, answers the review check."""
+    head = pr.data["headRefOid"]
+    seen = _posted_statuses(monkeypatch, SIGNED)
+    g = _gate(pr)
+    assert g.ready, g.checks
+    assert g.checks[4]["detail"] == ("reviewed: 2 finding(s), 2 fixed (GitHub's brain/review status by owner)")
+    assert seen == [("owner/lab", head)]
+    _posted_statuses(monkeypatch, {**SIGNED, "state": "failure",
+                         "description": "reviewed: 2 finding(s), 1 fixed, 0 contested, 1 open"})
+    assert _blocks(_gate(pr)) == {"review"} and _gate(pr).checks[4]["detail"] == "1 finding(s) left open"
+    _posted_statuses(monkeypatch, {**SIGNED, "creator": "mallory"})
+    g = _gate(pr)
+    assert _blocks(g) == {"review"}
+    assert g.checks[4]["detail"] == ("no review stamp for the head (brain review stamp); a brain/review status by "
+                                     "mallory, not a signer (config.json merge.review_signers: owner)")
+    signed = config.Config(None, Path("."), {**CFG.data, "merge": {"review_signers": ["Mallory"]}})
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=signed).ready   # the owner's list
+    _posted_statuses(monkeypatch, SIGNED)
+    assert _blocks(mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=signed)) == {"review"}
+    review.stamp(head, 1, 0)   # this machine's own stamp wins: GitHub is not read
+    seen = _posted_statuses(monkeypatch, SIGNED)
+    assert _gate(pr).checks[4]["detail"] == "1 finding(s) left open" and seen == []
+
+
+def test_statuses_that_cannot_be_read_blocks_the_review_and_an_exempt_pr_never_reads_it(pr, monkeypatch):
+    def down(slug, head, cwd=None):
+        raise review.ReviewError("gh: HTTP 502")
+    monkeypatch.setattr(review, "review_statuses", down)
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and "could not be read (gh: HTTP 502)" in g.checks[4]["detail"]
+    seen = _posted_statuses(monkeypatch, SIGNED)
+    cfg = config.Config(None, Path("."), {**CFG.data, "merge": {"repos": {"owner/lab": {"review_exempt": ["*.txt"]}}}})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)
+    assert g.ready and g.checks[4]["detail"].startswith("n/a:") and seen == []
+
+
+def test_the_review_status_is_no_ci_check(pr, monkeypatch):
+    """The status brain review stamp posts never counts as a CI check: neither green alone, nor failed, nor awaited."""
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    status = {"__typename": "StatusContext", "context": "brain/review", "state": "FAILURE", "targetUrl": "",
+              "startedAt": "2026-12-11T03:27:42Z"}
+    pr.data["statusCheckRollup"] = [*GREEN, status]
+    g = _gate(pr)
+    assert g.ready and g.checks[3]["detail"] == "2 check(s) green", g.checks
+    pr.data["statusCheckRollup"] = [{**status, "state": "SUCCESS"}]
+    assert _blocks(_gate(pr)) == {"ci"} and _gate(pr).checks[3]["detail"] == "no check reported on the head"
+    assert mergeready.ci_checks([status, *GREEN]) == GREEN and mergeready.ci_checks("garbage") == "garbage"
+    assert not mergeready._running_only([status]) and mergeready._running_only([status, RUNNING])
+    cfg = config.Config(None, Path("."), {**CFG.data, "merge": {"repos": {"owner/lab": {"ci": False}}}})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)   # no CI declared, only the status
+    assert _blocks(g) == {"ci"} and g.checks[3].get("local"), g.checks
+
+
 def test_merge_check_runs_on_the_prs_head_once_it_merged_the_base(pr, make_repo):
     pr.on_main({"CHANGELOG.md": "# Changes\n\n- main's line\n"})
     run_git(pr.repo, "fetch", "-q", "origin")
