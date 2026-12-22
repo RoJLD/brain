@@ -40,10 +40,12 @@ home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
 waits=
 if [[ -f $home/announce/$sid.claim-outcome ]]; then
   # a subagent's call (its own agent_id, a top-level key Claude Code writes before tool_input) leaves it to the main
-  # thread's, starting no Python; an agent_id only after tool_input's start (inside it, or a payload in another
-  # order) goes to Python, which reads the payload's own
+  # thread's, starting no Python; the key form, quote then colon, which no string value holds (its quotes are
+  # escaped); an agent_id only after tool_input's start (inside it, or a payload in another order) goes to Python,
+  # which reads the payload's own
   head=${payload%%'"tool_input"'*}
-  [[ $head == *'"agent_id"'* ]] || waits=1
+  re_agent='"agent_id"[[:space:]]*:'
+  [[ $head =~ $re_agent ]] || waits=1
 fi
 [[ $watch == 0 && -z $waits ]] && exit 0
 mark="$home/budget/$sid.mark"

@@ -517,7 +517,8 @@ def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_
     watch's Python (hooks/budget.py, brain.budget.hook_main), which says it and removes it, with the budget watch off
     too (the outcome is no budget notice). A subagent's call, its own agent_id a top-level key before tool_input (as
     Claude Code writes the payload), keeps the fast path: no Python, the outcome kept for the main thread's next call;
-    Python settles any other (an agent_id after tool_input, or inside it: a main-thread call, told). budget.sh runs
+    Python settles any other (an agent_id after tool_input, or inside it: a main-thread call, told); « agent_id » in a
+    string value before tool_input is no key (bash matches the key form, quote and colon). budget.sh runs
     ``python -I``: the brain it imports is the
     interpreter's installed one, this checkout's in CI and in an editable install; an older one has no outcome to
     say, so the test is skipped when the installed brain is not this checkout's."""
@@ -570,3 +571,8 @@ def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_
     assert run({**payload, "tool_input": {"command": "ls", "agent_id": "ag-1"}}) == said   # its input's key
     assert not outcome.exists()
     assert run(payload, fake.as_posix()) == {} and started() == 1   # said: the fast path again
+    midsession.put_claim_outcome("s-1", "Brain: claimed repo/wi-a for this session")
+    worded = {"session_id": "s-1", "transcript_path": payload["transcript_path"], "cwd": f'{tmp_path}"agent_id',
+              "permission_mode": "agent_id", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+              "tool_input": {"command": "ls"}}   # "agent_id" in string values before tool_input: no key of its own
+    assert run(worded) == said and not outcome.exists()   # a main-thread call: said
