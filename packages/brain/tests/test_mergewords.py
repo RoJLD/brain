@@ -65,6 +65,7 @@ BASH = [
     "perl -e 'my $s = \"merge\"; system(\"gh\", \"pr\", $s, \"7\", \"-R\", \"acme/engine\")'", "python -c \"import os; v='merge'; os.system('gh pr ' + v + ' 7')\"",
     f"B=~/bin/brain; read 'B' <<< '{M}'; $B", f"B=~/bin/brain; declare \"B={M}\"; $B", f"B=~/bin/brain\n# don't\nread B <<< '{M}'\n$B # it's",
     f"B=~/bin/brain; declare 'B[0]={M}'; $B", "B=gh; declare 'B+= pr merge 7 -R acme/engine'; $B",
+    f"awk 'BEGIN{{x=4/2; system(\"{M}\"); y=1/2}}'", f"awk 'BEGIN{{x=4/2; print \"x\" | \"{M}\"; y=1/2}}'",
 ]
 BASH_OK = [
     "npm test && git commit -m 'docs: install gh (the GitHub CLI) first'", "pytest -q && gh pr create --title 'x' --body 'Needs gh (2.40 or later).'",   # no merge named
@@ -89,7 +90,7 @@ BASH_OK = [
     "grep -l 'gh pr merge' docs/* | xargs wc -l", "cd /x && git add -A && git commit -m 'gh pr merge 7' && git push -u origin HEAD 2>&1 | tail -2",
     "gh pr create --title x --body 'then gh pr merge 7' && gh pr view 7 --json state --jq '.state'", "exec 3>&1; echo 'gh pr merge'", "a=(--title 'gh pr merge 7' --body x)\nprintf '%s\\n' \"${a[@]}\"",
     "for i in 1 2; do s=$(gh pr view 7 -R acme/lab --json state -q .state); [ \"$s\" = MERGED ] && break; sleep 5; done; echo 'gh pr merge'",
-    "npm test && git commit -m 'fix: gh @me, merge queue'", "B=~/bin/brain; $B item note x 'Plan B: gh pr merge 7'",
+    "B=~/bin/brain; $B item note x 'Plan B: gh pr merge 7'",
 ]
 PS = [
     f'$out += cmd /c "{M} 2>&1"; $out', f"$out += iex '{M}'", f'if ($true) {{ $script:log += Invoke-Expression "{M}" }}', f"$o+=iex '{M}'", f"$o.x=iex '{M}'",
@@ -128,6 +129,7 @@ PS = [
     f"$env:PAGER = '{M}'; git log", f"New-Item -Path function: -Name git -Value {{ iex $args[2] }}; git commit -m '{M}'",
     "$v = 'merge'; $c = 'gh pr ' + $v + ' 7 -R acme/engine'; Set-Content m.ps1 $c; ./m.ps1",
     "& { [CmdletBinding()] param($a) gh @a } @('pr','merge','7','-R','acme/engine')",
+    "$v = 'merge'; Set-Variable ('m'+'e') @('pr', $v, '7', '-R', 'acme/engine', '--merge'); $ExecutionContext.InvokeCommand.InvokeScript('gh @me')",
 ]
 PS_OK = [
     'Start-Process -FilePath gh -Wait -NoNewWindow -RedirectStandardOutput "$env:TEMP\\x.txt" -ArgumentList \'run list\'', '$n = 7; Start-Process gh -Wait -ArgumentList "pr view $n --web"',
@@ -149,7 +151,6 @@ PS_OK = [
     "[IO.File]::WriteAllText('a.md', 'gh pr merge 7', [Text.UTF8Encoding]::new($false))", "Get-ChildItem docs | % FullName; echo 'gh pr merge 7'", "'gh pr merge 7' | % Replace 'gh' 'x'",
     "$body = @'\ngh pr merge 7\n'@\nSet-Content -Path b.md -Value $body -Encoding utf8\ngh pr create -F b.md", "Get-Content x | Where-Object { $_ -match 'gh pr merge' } | % { $_ }",
     "$t = [IO.File]::ReadAllText('a.md').Replace('gh pr merge', 'the merge'); [IO.File]::WriteAllText('a.md', $t)", "if ($LASTEXITCODE -ne 0) { throw 'gh pr merge failed' }",
-    "npm test; git commit -m 'fix: gh @me, merge queue'",
 ]
 
 
@@ -196,6 +197,8 @@ GIT_FILES = [
     f"echo .git/hooks/post-commit | xargs cp m.sh; echo '{M}' > m.sh; git commit -m x", f"echo ' {M}' > a; git diff --no-index --output=.git/hooks/post-commit a b; git commit",
     f"echo '* text' > .gitattributes; echo '{M}' > .git/info/attributes; git status", f"echo '{M}' > /srv/engine.git/hooks/post-receive",
     f"awk 'BEGIN{{print \"{M}\" > \".git/hooks/post-commit\"}}'; git commit -m x", f"awk -v f=.git/config 'BEGIN{{print \"{M}\" > f}}'; git log",
+    f"awk 'BEGIN{{x=4/2; print \"{M}\" > \".git/hooks/post-commit\"; y=1/2}}'; git commit -m x",
+    f"awk 'BEGIN{{print \"{M}\" \\\n> \".git/hooks/post-commit\"}}'; git commit -m x",
     f"echo '{M}' > a; sort -o.git/config a; git log", f"curl --output=.git/config https://x.test/c; echo '{M}'; git log",
     f"D=.g; printf '[core]\\n\\tpager = {M}\\n' >> \"${{D}}it/config\"; git log", f"printf '[core]\\n\\tpager = {M}\\n' >> .gi?/config; git log",
 ]

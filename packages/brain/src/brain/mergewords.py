@@ -285,15 +285,7 @@ def names(call: str) -> bool:
     says merge."""
     return bool(COMPUTED_GH.search(call) or GH_WORD.search(call) and (
         _pr_merge(call) or MUTATION.search(call) or PULLS_MERGE.search(call) or all(p.search(call) for p in PUT_MERGE)
-        or (_gh_computed(call) or LISTED.search(call) or JOINED.search(call)) and MERGE_WORD.search(GIT.sub("", call))))
-
-
-def _gh_computed(call: str) -> bool:
-    """Whether gh's own subcommand is computed in a text (:data:`GH_COMPUTED`). GitHub's ``@me`` (gh @me, in prose) is
-    no splat while nothing else in the text says me: no $me, no me = ..., no Set-Variable me."""
-    alone = not re.search(r"(?i)(?<!@)\bme\b", call)
-    return any(not (alone and m[0].endswith("@") and re.match(r"(?i)me\b", call[m.end():]))
-               for m in GH_COMPUTED.finditer(call))
+        or (GH_COMPUTED.search(call) or LISTED.search(call) or JOINED.search(call)) and MERGE_WORD.search(GIT.sub("", call))))
 
 
 def _says(call: str) -> bool:
@@ -470,14 +462,54 @@ def _sed(args: list[str]) -> bool:
     return True
 
 
+AWK_WORD = re.compile(r"[A-Za-z_]\w*|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|\$\w*")
+AWK_EXPECTS = frozenset("print printf return in getline case do else".split())   # an operand follows them
+
+
+def _awk_code(script: str) -> str | None:
+    """awk's code with its strings, regexes and comments blanked; a / starts a regex only where an operand is expected
+    (x=4/2 divides). None when a string or a regex does not end on its line: no safe reading."""
+    out, i, operand, n = [], 0, False, len(script)
+    while i < n:
+        c = script[i]
+        if c == '"' or (c == "/" and not operand):
+            j = i + 1
+            while j < n and script[j] != c:
+                if script[j] == "\n":
+                    return None
+                j += 2 if script[j] == "\\" else 1
+            if j >= n:
+                return None
+            out.append(" " * (j + 1 - i))
+            i, operand = j + 1, True
+        elif c == "#":
+            j = script.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif m := AWK_WORD.match(script, i):
+            out.append(m[0])
+            i, operand = m.end(), m[0] not in AWK_EXPECTS
+        else:
+            out.append(c)
+            i += 1
+            if c in ")]":
+                operand = True
+            elif not c.isspace() or c == "\n":
+                operand = c in "+-" and script[i - 2:i] in ("++", "--") and operand
+    return "".join(out)
+
+
 def _awk(args: list[str]) -> bool:
     """Whether an awk runs no command: no system(), no pipe, no file of its own code, and writes no file (print > f:
     one of git's may be it, whatever names it)."""
     read = _script(args, "-F -v", r"-[Fv].+", False)
     if not (read and read[1]):
         return False
-    text = AWK_TEXT.sub("", AWK_STD.sub("", read[1][0]))
-    bare = text
+    text = _awk_code(AWK_STD.sub("", read[1][0]))
+    if text is None:
+        return False
+    bare = re.sub(r"(?:\\|,|&&|\|\|)[ \t]*\r?\n", " ", text)   # what continues on the next line
     for _ in range(20):   # print ($1 > 3) compares: the parentheses out, the innermost first
         if (inner := re.sub(r"\([^()]*\)", "", bare)) == bare:
             break

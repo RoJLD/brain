@@ -315,8 +315,9 @@ one (`git rebase -x`, `sed`'s `e`, `find -exec python`) counts as another progra
 files**, which name what git runs (a hook, a pager, an alias, a filter): `.git/` (its hooks, its config, its attributes;
 a worktree's `.git` file, a bare repo's folder), a `.gitconfig`, `git/config` under `XDG_CONFIG_HOME`, a
 `.gitattributes`, a hooks folder (`hooks/`, `.githooks/`, `.husky/`), by a redirection, `cp`, `mv`, `ln`, `tee`, `sed
--i`, git's `--output`, `Set-Content` and their kin, or into a folder `cd` went to. Where the call names one of them, or
-asks git where they are (`git rev-parse --git-path hooks`), a path it computes counts too:
+-i`, git's `--output`, `Set-Content` and their kin, or into a folder `cd` went to. An awk that prints into any file
+(`print > f`, but `/dev/stdout`, `stderr` and `null`) counts as another program, whatever names that file. Where the call
+names one of git's files, or asks git where they are (`git rev-parse --git-path hooks`), a path it computes counts too:
 
 ```bash
 echo 'gh pr merge 7 -R acme/engine' > .git/hooks/post-commit; git commit -m x   # refused: the hook would merge
@@ -335,8 +336,8 @@ refusals surprise:
   "..."` is such a merge: write the text in single quotes, or after `<<'EOF'`.
 - **gh's own subcommand is written in clear**: `gh $sub`, `gh pr "$what"` and `gh @args` are refused, whatever they
   hold. So are a text that puts gh's verb in a list after `"gh", "pr"` (Python's `["gh", "pr", sub]` or `base + [...]`,
-  Perl's `("gh", "pr", $s)`) or joins it to `'gh pr ' +`, beside the word merge. GitHub's own `@me` (`gh @me` in a
-  message) is no such splat while nothing else in the call says me.
+  Perl's `("gh", "pr", $s)`) or joins it to `'gh pr ' +`, beside the word merge, and `gh @me` in a message beside
+  the word merge: in PowerShell `@me` may be a splat the call makes.
 - **A call whose quotes cannot be followed** is refused when its text names gh and a merge, or may: a quote or a heredoc
   never closed, a heredoc closed by `EOF)` inside `$( )`, a `case` there, bash's `${ cmd; }`, PowerShell's `--%`, a `#`
   glued to a bracket or, before a quote, to a word (a comment or not, by what is before it).
