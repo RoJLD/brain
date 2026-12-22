@@ -1,25 +1,72 @@
 """wi-brain-no-double-work, the second layer (brain.claimstart): the claim is taken by the work's start, the
 session's first prompt (the UserPromptSubmit hook, brain.midsession), for the item its task names, with claims on;
 a second worker on that item is told not to build it. Real git, a bare repository as the remote; invented seats and
-sessions; the transcripts are a temporary CLAUDE_CONFIG_DIR's."""
+sessions; the transcripts are a temporary CLAUDE_CONFIG_DIR's. The claim's git calls run under the tests' own budget
+(_own_budget); the real one is checked only on a clock of the test's own (_Clock), on which git's real time does not
+count: no test fails on a slow git, only on one that hangs."""
 
 import io
 import json
 import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 import test_claims
 from brain import claims, claimstart, midsession
 from conftest import run_git
 from test_capture import PLUGIN, _bash
-from test_midsession import _age
 from test_claims import SID_A, SID_B, _remote_refs
+from test_midsession import _age
 
 remote, seats = test_claims.remote, test_claims.seats   # the fixtures
 ON, OFF = {"coordination": {"claims": "on"}}, {"coordination": {"claims": "off"}}
 TASK = ("Background (from the session that started this one):\nRobin chose this lot; the coordinator merges.\n\n"
         "Task:\nLot, item `wi-a` (P1, size S). Context budget: 400k. Read wi-b first.\n")
+BUDGET = claimstart.BUDGET   # the real one, read before _own_budget gives each test its own
+# the longest claim claimstart takes in these tests is a renew, four network calls (push, fetch, fetch, push) on one
+# deadline, the local calls between them counted against it: the budget gives the four what any other claims test
+# gives one git call each (claims.GIT_TIMEOUT), and it is each git call's own bound too (claimstart passes it as the
+# store's timeout): only a git that hangs runs out of it
+OWN_BUDGET = 4 * claims.GIT_TIMEOUT
+
+
+@pytest.fixture(autouse=True)
+def _own_budget(monkeypatch):
+    """The tests' own budget for the claim's git calls. The real one is short, since the claim holds a prompt, so a
+    test run under it read a slow runner as a claim not taken: on loaded Windows runners a fresh claim's push, or a
+    renew's last push, did not answer in time (the first attempts of brain #495's CI, run 50804869510, and of main's at
+    3d95b903, run 50816270817, 2026-12-21)."""
+    monkeypatch.setattr(claimstart, "BUDGET", OWN_BUDGET)
+
+
+class _Clock:
+    """claims' and claimstart's clock, the test's own, and claims' subprocess.run on it: each push or fetch takes
+    ``net`` seconds of it (a local call none), then the real git runs, its real time not counted; a call whose bound
+    is shorter than its cost spends its bound and raises TimeoutExpired, as subprocess.run does, and git never runs.
+    Nothing waits; ``given`` holds each git call's subcommand and bound."""
+
+    def __init__(self, monkeypatch):
+        self.now, self.net, self.given = 1000.0, 0.0, []
+        mono = SimpleNamespace(monotonic=lambda: self.now)
+        monkeypatch.setattr(claims, "time", mono)
+        monkeypatch.setattr(claimstart, "time", mono)
+        monkeypatch.setattr(claims, "subprocess", SimpleNamespace(
+            run=self.run, TimeoutExpired=subprocess.TimeoutExpired,
+            CREATE_NO_WINDOW=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+
+    def run(self, cmd, *args, timeout, **kw):
+        sub = cmd[3]   # git -C <repo> <subcommand> ...
+        self.given.append((sub, timeout))
+        cost = self.net if sub in ("push", "fetch") else 0.0
+        if cost > timeout:
+            self.now += timeout
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        self.now += cost
+        return subprocess.run(cmd, *args, timeout=claims.GIT_TIMEOUT, **kw)
+
+    def network(self) -> list:
+        return [(sub, t) for sub, t in self.given if sub in ("push", "fetch")]
 
 
 def _transcript(tmp_path, sid: str, turns: bool = False) -> None:
@@ -110,6 +157,50 @@ def test_a_remote_down_or_no_seat_says_the_claim_was_not_taken(remote, seats, br
     line = claimstart.at_start(_payload(a.repo), cfg_data=ON)
     assert "was not taken" in line and "no seat" in line
     assert _remote_refs(bare) == {}
+
+
+def test_the_real_budget_bounds_the_claims_git_calls_on_a_clock_of_the_tests_own(remote, seats, tmp_path,
+                                                                                 monkeypatch):
+    """claimstart's real BUDGET, checked with no slow git and no real wait: each git call of the claim is bounded by
+    it and its network calls (push, fetch) by what is left of it, so a git that outlasts it is named and the claim
+    said not taken; and the budget is shorter than the prompt hook's timeout (midsession.sh)."""
+    a, _, bare = remote
+    monkeypatch.setattr(claimstart, "BUDGET", BUDGET)
+    whole, left = pytest.approx(BUDGET), pytest.approx(BUDGET - 2.0)   # any budget's sums, read on a float clock
+    clock = _Clock(monkeypatch)
+    clock.net = 2.0
+    _transcript(tmp_path, SID_A)
+    assert claimstart.at_start(_payload(a.repo), cfg_data=ON).startswith("Brain: claimed repo/wi-a")
+    # the push had all of it, and the local calls after it keep their own bound (claims.Store: a claim whose push
+    # landed late is recorded, not said lost)
+    assert clock.network() == [("push", whole)] and [t for _, t in clock.given] == [whole] * len(clock.given)
+    assert claims.read(a)[0].session == SID_A   # the claim itself reached the remote, not only its line
+    # the same session's prompt again, a renew: its four network calls share the one deadline, the last just fits
+    clock.given.clear()
+    clock.net = BUDGET / 4
+    assert claimstart.at_start(_payload(a.repo), cfg_data=ON).startswith("Brain: claimed repo/wi-a")
+    assert clock.network() == [(sub, pytest.approx(BUDGET - i * clock.net))
+                               for i, sub in enumerate(("push", "fetch", "fetch", "push"))]
+    clock.net = 2.0
+    # another worker: its push refused (2 s), then the fetch that names the holder, bounded by what the push left
+    clock.given.clear()
+    _transcript(tmp_path, SID_B)
+    monkeypatch.setenv("BRAIN_SEAT", "second")
+    line = claimstart.at_start(_payload(a.repo, SID_B), cfg_data=ON)
+    assert "is held by another worker" in line and "box1/claude-code/main" in line, line
+    assert clock.network() == [("push", whole), ("fetch", left)]
+    # a push slower than the whole budget: cut at it and said (nothing on the remote, since the clock cuts it before
+    # git runs; a real push cut late may have landed, claims.Store says)
+    monkeypatch.delenv("BRAIN_SEAT")
+    run_git(bare, "update-ref", "-d", "refs/claims/repo/wi-a")
+    clock.net = BUDGET + 1
+    clock.given.clear()
+    line = claimstart.at_start(_payload(a.repo), cfg_data=ON)
+    assert "was not taken (git push did not answer in" in line, line
+    assert clock.network() == [("push", whole)] and _remote_refs(bare) == {}
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"]
+    (prompt_hook,) = [h for g in hooks for h in g["hooks"] if "midsession.sh" in h["command"]]
+    assert BUDGET < prompt_hook["timeout"]
 
 
 def test_the_prompt_hook_says_the_claim_once_and_judges_each_session_once(remote, seats, brain_home, tmp_path,
