@@ -27,25 +27,29 @@ the releasing brain's own file, copied as is (`brain identity allowed-signers` g
 the `releaser` role, [`packages/brain/docs/identity.md`](packages/brain/docs/identity.md), « Signed releases »). Its
 first line is that generator's header: it speaks of the releasing brain's `members.yaml`, not of this repository, where
 the file changes only when the owner copies it again (« When a key changes »). Each key is valid for the namespace
-`git` only. Today the file holds one key, whose fingerprint is:
+`git` only. Today the file holds two keys. Their fingerprints, in the file's order:
 
 ```text
 SHA256:cN3wUb2pr3nIc51eO5eeUxvB8wrMf+LVbtvrRmAH1Bs
+SHA256:nPkYdkQuq2+rlLXe/6c5nSZEBkLAeS/7uQr4Z5UqFzs
 ```
+
+The first signed every tag from v0.3.2 to v0.12.0, the second signed v0.12.1 (« When a key changes » says what is
+particular to it).
 
 This page sits in the same repository as the file, so it is no second source: it says what to compare.
 
 A file read from the repository you are checking proves nothing on its own: whoever could push a forged tag could push
-a forged file too. Take it once, compare its fingerprint with a copy you got another way (one you kept from an earlier
-release, or one held by someone you trust), keep your copy outside the clone, and verify every later tag against your
-copy, never against the file that tag carries.
+a forged file too. Take it once, compare both fingerprints with a copy you got another way (one you kept from an
+earlier release, or one held by someone you trust), keep your copy outside the clone, and verify every later tag
+against your copy, never against the file that tag carries.
 
 In Git Bash (Git for Windows ships it) or any POSIX shell, with git 2.34 or later and OpenSSH 8.2 or later:
 
 ```bash
 git clone https://github.com/RoJLD/brain.git && cd brain
 cp allowed_signers ~/brain-allowed_signers                                   # once; then keep this copy
-awk '!/^#/ {print $3, $4}' ~/brain-allowed_signers | ssh-keygen -lf -        # 256 SHA256:cN3w... (ED25519)
+awk '!/^#/ {print $3, $4}' ~/brain-allowed_signers | ssh-keygen -lf -        # SHA256:cN3w..., then SHA256:nPkY...
 
 git -c gpg.ssh.allowedSignersFile="$HOME/brain-allowed_signers" -c gpg.ssh.program=ssh-keygen \
     verify-tag v0.12.0                     # Good "git" signature for <principal> with ED25519 key SHA256:cN3w...
@@ -85,6 +89,11 @@ in the changelog of the release it concerns and in the repository's Discussions.
   `allowed_signers` holds the new key too. Verify that tag with your copy, then take the file it carries, and only
   from such a tag: `git show vX.Y.Z:allowed_signers > ~/brain-allowed_signers`. The chain of tags vouches for the new
   key; the announcement only tells you to look.
+- **The second key did not arrive that way.** v0.12.1 is signed with `SHA256:nPkY...`, and no release had carried that
+  key before: no release up to v0.12.1 holds an `allowed_signers` at all, and v0.12.1's changelog does not name the
+  key. So no tag signed with the first key vouches for the second one. What you can check instead: the
+  `allowed_signers` of this repository's `main` branch holds both keys, with the two fingerprints written above
+  (« Verifying a release »); compare both with a source outside this repository before you trust them.
 - **A key lost, revoked or compromised** cannot vouch for its successor: it is announced at once, not with the next
   release. Such an announcement is only as safe as the account that makes it: compare the new fingerprint with a
   source outside this repository before you trust it.
