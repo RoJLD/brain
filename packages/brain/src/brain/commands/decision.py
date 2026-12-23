@@ -45,7 +45,7 @@ USAGE = """\
                  holds (asked there, not merged yet) is committed and pushed on that branch, whose PR carries it,
                  both in one run (--dry-run says where each goes); its commits hold the DDRs answered alone, never a
                  file the refresh rewrote; refused with an engine other than engine.pin; an answer whose DDR the
-                 default branch changed since the asking one left it is left, its file named; in an agent's session
+                 default branch removed or renamed cannot be recorded: left captured and said; in an agent's session
                  an answer relayed by a message is never recorded (apply it, then ack)
   brain decision defaulted [--all] [--apply] [--seen [ID...]] [--on-main] [--json]   the review list: the decisions
                  taken by default, the provisional ones, the reversed ones (reverse one: answer ID <option> --again);

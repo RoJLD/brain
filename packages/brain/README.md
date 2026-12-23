@@ -1406,9 +1406,9 @@ The session that asks the owner records the answers, in one PR per batch (wi-bra
    generated graph file, another DDR) is left out of it, and put back but for the views. It refuses before anything
    is written when the running engine is not the `engine.pin` its refresh checks, naming the `config.json` it read
    (`$BRAIN_PERSONAL`'s checkout, which may have a pin to pull). An asking branch behind the default one is recorded
-   on all the same, but for a DDR the default branch changed since (removed, renamed): that answer alone is left
-   captured, its file named (`brain views --reset`, `git merge origin/<default>`, then again), and the command exits
-   non-zero. A record that conflicts stops it. A
+   on all the same. An answer whose DDR the default branch removed or renamed cannot be recorded there: that one
+   alone is left captured and said on every run, its DDR named (merging the default branch would not help: ask it
+   again on the DDR that replaces it), and the command exits non-zero. A record that conflicts stops it. A
    decision answered meanwhile is left (`--again` replaces it). A
    capture names its DDR by its full id: one neither the default branch nor the asking checkout holds yet (asked on
    a branch not merged, recorded from elsewhere) is left captured and said, the others recorded; a DDR whose id

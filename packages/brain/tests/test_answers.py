@@ -980,17 +980,45 @@ def test_captured_refuses_only_the_ddr_main_changed_since_the_asking_branch_left
     monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
     monkeypatch.setattr(answers, "refresh", _refresh)
     _cap(gone, "2026-11-02T10:00:00Z", choices=["Yes"])
-    why = f"origin/main changed records/ddr/{gone}.yaml since feat/asking left it"
+    why = f"{gone}: origin/main removed or renamed records/ddr/{gone}.yaml: its answer cannot be recorded there"
     with pytest.raises(answers.AnswersError, match=f"nothing to record: {why}"):
         answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
     _nothing_recorded(root, wt, head)
+    ((_, planned),) = answers.plan(_project(root), answers.unrecorded("s-1"), here=wt)
+    assert "cannot be recorded" in planned   # --dry-run says it too
     _cap(new, "2026-11-02T10:05:00Z", n=1, choices=["Yes"])
     _cap(LONE, "2026-11-02T10:10:00Z", n=2, choices=["Yes"])
     out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
     assert out["in_pr"] == [LONE] and out["in_branch"]["recorded"] == [new]
     (err,) = out["errors"]
-    assert why in err and "git merge origin/main" in err
+    assert why in err and "git merge" not in err   # merging main removes the DDR here too: no way to a recording
     assert _status(wt, gone)["status"] == "pending" and [c["ddr"] for c in answers.unrecorded("s-1")] == [gone]
+
+
+def test_captured_says_a_removed_ddr_is_gone_once_main_is_merged_too(rendered, monkeypatch, brain_home, tmp_path):
+    """Once the asking branch merged main, no checkout holds the removed DDR: still said for what it is, on every run,
+    never « not on main yet » (which no later run would make true); its answer stays captured. A DDR no history of
+    main holds is the one that may still come."""
+    root, _ = rendered
+    gone = _ask(root, "Gone", "Removed from main later?", ["Yes: go", "No: wait"])["id"]
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-qm", "one more decision")
+    run_git(root, "push", "-q", "origin", "main")
+    wt, _ = _asking(root, tmp_path, "Asked here")
+    run_git(root, "rm", "-q", f"records/ddr/{gone}.yaml")
+    run_git(root, "commit", "-qm", "main removed that decision")
+    run_git(root, "push", "-q", "origin", "main")
+    run_git(wt, "merge", "-q", "--no-edit", "origin/main")
+    monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+    _cap(gone, "2026-11-02T10:00:00Z", choices=["Yes"])
+    _cap("ddr-2026-11-01-elsewhere", "2026-11-02T10:05:00Z", n=1, choices=["Yes"])
+    for _ in range(2):
+        with pytest.raises(answers.AnswersError, match=f"{gone}: origin/main removed or renamed") as exc:
+            answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+        assert f"{gone} (not on main yet)" not in str(exc.value)
+        assert "ddr-2026-11-01-elsewhere (not on main yet)" in str(exc.value)
+    assert gone in {c["ddr"] for c in answers.unrecorded("s-1")} and answers.read(answers.RECORDED) == []
 
 
 @pytest.mark.parametrize("asked_on", ["main", "branch"])
@@ -1015,6 +1043,7 @@ def test_captured_refuses_an_engine_off_the_pin_its_refresh_checks(rendered, mon
     wt, (new,) = _asking(root, tmp_path, "Asked here")
     head = run_git(wt, "rev-parse", "HEAD").strip()
     _cap(new if asked_on == "branch" else LONE, "2026-11-02T10:00:00Z", choices=["Yes"])
+    _cap(PLAT, "2026-11-02T10:05:00Z", n=1, answer=PLACEHOLDER, other=PLACEHOLDER)   # refused: not retired either
     refreshed = []
     monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
     monkeypatch.setattr(answers, "refresh", lambda w: refreshed.append(w) or _refresh(w))
@@ -1028,3 +1057,4 @@ def test_captured_refuses_an_engine_off_the_pin_its_refresh_checks(rendered, mon
     monkeypatch.setattr(skew, "running", lambda: [skew.Engine("brain", "1.2.3", "v1.2.3")])
     out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
     assert len(out["recorded"]) == 1 and out["errors"] == []
+    assert out["retired"] == [PLAT] and not answers.unrecorded("s-1")   # retired once, by the run that records

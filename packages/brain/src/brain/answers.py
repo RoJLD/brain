@@ -28,10 +28,11 @@ plugin file or a carried stub included, is put back, the views excepted), pushed
 retries (main moved: the views put back at HEAD, main merged in, refresh again, push, retry; a DDR that conflicts stops
 it); once merged, the one writer writes the default branch's views (``brain views --pr``, brain.views.land;
 wi-brain-views-single-writer). Refused before anything is written: a running engine other than the ``engine.pin`` its
-refresh checks; and, that answer alone, a DDR of the asking branch the default one changed since. One
-writer per batch: the session that asked the owner records. A
-capture older than the answer the DDR already holds is stale: never written, even with ``--again``, and retired; an
-answer captured before a low-stakes deadline replaces the default taken meanwhile (the owner answered in time).
+refresh checks. An answer whose DDR the default branch removed or renamed cannot be recorded: that one alone is left
+captured and said on every run, its DDR named, the asking branch holding it still or not. One writer per batch: the
+session that asked the owner records. A capture older than the answer the DDR already holds is stale: never written,
+even with ``--again``, and retired; an answer captured before a low-stakes deadline replaces the default taken
+meanwhile (the owner answered in time).
 Each answer goes where its DDR lives (wi-brain-captured-in-branch): run in the asking session's own checkout (a checkout
 of the project's repo on a branch other than the default one), an answer whose DDR only that checkout holds (asked on
 its branch, not merged yet) is written, refreshed, committed on that branch and pushed, carried by that branch's own
@@ -506,8 +507,9 @@ def session_branch(root: Path, here: Path | None, base: str) -> tuple[Path, str]
 def _where(root: Path, top: Path | None, c: dict, base: str) -> str:
     """Where a capture goes: ``refused`` (never recorded), ``here`` (the asking session's checkout ``top`` holds its
     DDR, the default branch does not: asked on that branch, not merged yet), ``main`` (the default flow, from the
-    default branch), ``missing`` (neither seems to hold it: the default flow leaves it captured)."""
-    from . import decisions, records
+    default branch), ``gone`` (the default branch held it and removed or renamed it since, ``top`` still holding it
+    or not: left captured, and said), ``missing`` (neither seems to hold it: the default flow leaves it captured)."""
+    from . import decisions
     if refused(c):
         return "refused"
     if top is not None:
@@ -517,12 +519,27 @@ def _where(root: Path, top: Path | None, c: dict, base: str) -> str:
         except (decisions.QueueError, ValueError):
             rel = ""
         if rel:
-            return "main" if _on(root, base, rel) else "here"
-    return "main" if _on(root, base, f"{records.RECORDS_DIR}/ddr/{c['ddr']}.yaml") else "missing"
+            if _on(root, base, rel):
+                return "main"
+            # changed there since the branch left it, and not there now: removed (a DDR of the branch's own is not)
+            left = _git(top, "diff", "--name-only", "--no-renames", f"HEAD...origin/{base}", "--", rel, check=False)
+            return "gone" if left.stdout.strip() else "here"
+    rel = _ddr_file(c)
+    if _on(root, base, rel):
+        return "main"
+    held = _git(root, "log", "-1", "--format=%H", f"origin/{base}", "--", rel, check=False).stdout.strip()
+    return "gone" if held else "missing"
 
 
 def _on(root: Path, base: str, rel: str) -> bool:
     return _git(root, "cat-file", "-e", f"origin/{base}:{rel}", check=False).returncode == 0
+
+
+def _gone(c: dict, base: str) -> str:
+    """What is said of an answer whose DDR the default branch removed, on every run: merging that branch would remove
+    the DDR here too, so no later run records it, and only the owner drops an answer."""
+    return (f"{c['ddr']}: origin/{base} removed or renamed {_ddr_file(c)}: its answer cannot be recorded there, and "
+            "is left captured; ask it again on the DDR that replaces it, if there is one")
 
 
 def _split(root: Path, caps: list[dict], here: Path | None, base: str) -> tuple[tuple[Path, str] | None, list]:
@@ -542,6 +559,7 @@ def plan(project, caps: list[dict], here: Path | None = None) -> list[tuple[dict
     words = {"refused": "retired, never recorded",
              "here": f"committed on {branch}, the branch that asked it (its own PR carries it)",
              "main": f"in one PR from {base}",
+             "gone": f"left captured: {base} removed or renamed its DDR, so it cannot be recorded there",
              "missing": f"left captured: {base} does not hold its DDR yet (record it from the checkout of the branch "
                         "that asked it, or once that branch is merged)"}
     return [(c, words[w]) for c, w in where]
@@ -600,18 +618,18 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
     found, where = _split(root, caps, Path.cwd() if here is None else here, base)
     mine = [c for c, w in where if w == "here"]
     others = [c for c, w in where if w in ("main", "missing")]
+    dead = [c for c, w in where if w == "refused"]
+    out.errors += [_gone(c, base) for c, w in where if w == "gone"]
     if mine:
         _refuse_dirty(*found)
-        mine = _leave_moved(*found, mine, base, out)
-    if mine:
         _refuse_engine(found[0])
     try:
-        for c, w in where:
-            if w == "refused":
-                out.retire(c, refused(c))
-        if others:
-            _record_from_main(root, others, out, owner=owner, session=session, merge=merge, retries=retries,
+        if others:   # the refused ones with them: retired once its engine check passed (:func:`_write_answers`)
+            _record_from_main(root, dead + others, out, owner=owner, session=session, merge=merge, retries=retries,
                               wait=wait, again=again, base=base)
+        else:
+            for c in dead:
+                out.retire(c, refused(c))
         if mine:
             try:
                 _record_in_branch(found[0], found[1], mine, out, owner=owner, again=again, base=base)
@@ -744,18 +762,6 @@ def _ddr_file(c: dict) -> str:
     """The file a capture's answer is written in, relative to its checkout."""
     from . import records
     return records.record_path(Path(), "ddr", {"id": c["ddr"]}).as_posix()
-
-
-def _leave_moved(top: Path, branch: str, caps: list[dict], base: str, out: _Batch) -> list[dict]:
-    """Those of ``caps`` the asking branch may record: one whose DDR the default branch changed since the branch left
-    it (removed or renamed there, for it holds it no more: :func:`_where`) is left captured and said, its file named.
-    Being behind on any other file is no reason: the commit holds the DDRs alone."""
-    files = {_ddr_file(c) for c in caps}
-    moved = set(_git(top, "diff", "--name-only", "--no-renames", "-z", f"HEAD...origin/{base}", "--", *sorted(files),
-                     check=False).stdout.split("\0")) & files
-    out.errors += [f"origin/{base} changed {f} since {branch} left it: its answer is left captured; merge it first "
-                   f"(brain views --reset, git merge origin/{base}), then --captured again" for f in sorted(moved)]
-    return [c for c in caps if _ddr_file(c) not in moved]
 
 
 def _refuse_engine(where: Path) -> None:
