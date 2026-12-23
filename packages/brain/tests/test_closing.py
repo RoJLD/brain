@@ -5,6 +5,7 @@ Fixtures only: the PR is a dict as gh gives it, the repo built here."""
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 
@@ -450,28 +451,92 @@ def _commands(out: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.startswith("    ")]
 
 
+def _run(tmp_path, commands: list[str]) -> int:
+    """The commands run as printed, as a shell reads them: git's, then brain's; brain's exit code."""
+    rc = 0
+    for cmd in commands:
+        words = shlex.split(cmd)
+        if words[0] == "git":
+            run_git(tmp_path, *words[1:])
+        else:
+            rc = cli.main(words[1:])
+    return rc
+
+
 @needs_git
-def test_the_plan_warns_in_a_stale_main_checkout_and_its_commands_give_a_clean_one(records, tmp_path, monkeypatch, capsys):
-    """The commands are run as printed: the close they lead to is recorded in a worktree of a fresh origin/main, and
-    says nothing of its checkout."""
-    assert cli.main(_base(records, tmp_path)) == 0   # told, never refused
+def test_the_plan_warns_in_a_stale_main_checkout_and_its_commands_give_a_clean_one(records, tmp_path, monkeypatch,
+                                                                                   capsys):
+    """The commands are run as printed, whatever $BRAIN_ROOT says: the close they lead to is recorded in a worktree of a
+    fresh origin/main, and says nothing of its checkout."""
+    outcome = "it's `done` $(now)"   # what a shell would act on stays one word
+    assert cli.main(_base(records, tmp_path, "--outcome", outcome)) == 0   # told, never refused
     out = capsys.readouterr().out
     warned = [line for line in out.splitlines() if line.startswith("WARNING: ")]
     assert len(warned) == 1 and "--write would record this close in" in warned[0]
     assert "the main checkout, 1 commit(s) behind origin/main" in warned[0]   # fetched: the clone did not know it
     assert out.splitlines().index(warned[0]) == 1   # under the head line, before the plan it is about
-    fetch, add, cd, again = _commands(out)
+    monkeypatch.setenv("BRAIN_ROOT", str(records))
+    assert len(_commands(out)) == 3 and _run(tmp_path, _commands(out)) == 0
     fresh = tmp_path / "brain-close-close"
-    for cmd in (fetch, add):
-        assert cmd.startswith(f"git -C {records.as_posix()} ")
-        run_git(tmp_path, *cmd.split()[1:])
-    assert cd == f"cd {fresh.as_posix()}" and (fresh / "later.txt").is_file()
-    assert again.startswith('brain close wi-close --pr "engine #7" ') and again.endswith(" --no-tidy --write")
-    monkeypatch.chdir(fresh)
-    assert cli.main(["close", "wi-close", "--pr", "engine #7", "--repo-dir", str(tmp_path), "--no-tidy", "--write"]) == 0
     out = capsys.readouterr().out
-    assert "closed: wi-close" in out and "WARNING" not in out
-    assert _nodes(fresh)["wi-close"]["status"] == "done" and _nodes(records)["wi-close"]["status"] == "doing"
+    assert "closed: wi-close" in out and "WARNING" not in out and (fresh / "later.txt").is_file()
+    assert _nodes(fresh)["wi-close"]["props"]["done"] == f"2030-01-05 {outcome}"
+    assert _nodes(records)["wi-close"]["status"] == "doing"
+
+
+@needs_git
+@pytest.mark.parametrize("given", [[], ["--store"]])
+def test_the_commands_close_an_item_of_a_project_in_a_subfolder(records, tmp_path, monkeypatch, capsys, given):
+    """Its root is not the repo's top, and one close names its store: both at their places in the fresh worktree."""
+    lab = records / "projects" / "lab"
+    shutil.copytree(records / "notes", lab / "notes")
+    run_git(records, "pull", "-q", "--ff-only")
+    run_git(records, "add", "-A")
+    run_git(records, "commit", "-q", "-m", "lab")
+    run_git(records, "push", "-q", "origin", "main")
+    (tmp_path / "projects.yaml").write_text(f"lab: {{root: {lab.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
+    store = [given[0], str(lab / "notes" / "graph")] if given else []
+    assert cli.main(["--project", "lab", *store, "close", "wi-close", "--pr", "engine #7", "--repo-dir", str(tmp_path),
+                     "--no-tidy"]) == 0
+    commands = _commands(capsys.readouterr().out)
+    assert " --project lab " in commands[-1] and _run(tmp_path, commands) == 0
+    fresh = tmp_path / "brain-close-close" / "projects" / "lab"
+    assert _nodes(fresh)["wi-close"]["status"] == "done" and _nodes(lab)["wi-close"]["status"] == "doing"
+    assert "WARNING" not in capsys.readouterr().out
+
+
+@needs_git
+def test_a_linked_worktree_of_a_bare_repo_is_no_main_checkout(records, tmp_path, capsys):
+    hub, wt = tmp_path / "hub.git", tmp_path / "hub-wt"
+    run_git(tmp_path, "clone", "-q", "--bare", str(tmp_path / "origin.git"), str(hub))
+    run_git(hub, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    run_git(hub, "fetch", "-q", "origin")
+    run_git(hub, "worktree", "add", "-q", "-b", "claude/records", str(wt), "origin/main")
+    assert cli.main(_base(wt, tmp_path)) == 0
+    assert "WARNING" not in capsys.readouterr().out   # before: its own commands led to the same warning, for ever
+
+
+@needs_git
+def test_an_item_the_base_does_not_hold_yet_has_no_fresh_worktree_to_go_to(records, tmp_path, capsys):
+    work = records / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text("utf-8") + '- {id: wi-close-2, type: WorkItem, status: todo, title: "New"}\n',
+                    encoding="utf-8")
+    args = _base(records, tmp_path)
+    args[args.index("wi-close")] = "wi-close-2"   # an id main's « wi-close » only starts like
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "origin/main does not hold the item yet" in out and _commands(out) == []
+
+
+@needs_git
+def test_a_default_branch_named_master_is_compared_too(records, tmp_path, capsys):
+    run_git(records, "push", "-q", "origin", "origin/main:refs/heads/master")
+    run_git(records, "fetch", "-q", "origin")
+    run_git(records, "update-ref", "-d", "refs/remotes/origin/main")
+    run_git(tmp_path / "origin.git", "update-ref", "-d", "refs/heads/main")
+    assert cli.main(_base(records, tmp_path)) == 0
+    assert "WARNING: " in capsys.readouterr().out
 
 
 @needs_git
@@ -481,7 +546,7 @@ def test_a_write_in_the_main_checkout_is_made_and_said(records, tmp_path, capsys
     out = capsys.readouterr().out
     assert "WARNING: this close was recorded in" in out and "the main checkout, 1 commit(s) behind origin/main" in out
     assert "closed: wi-close" in out and _nodes(records)["wi-close"]["status"] == "done"
-    assert len(_commands(out)) == 4
+    assert "record it again in a fresh worktree, then drop these edits:" in out and len(_commands(out)) == 3
 
 
 @needs_git
@@ -496,10 +561,9 @@ def test_an_up_to_date_main_checkout_still_warns_and_a_linked_worktree_only_when
     out = capsys.readouterr().out
     warned = next(line for line in out.splitlines() if line.startswith("WARNING"))
     assert "1 commit(s) behind origin/main" in warned and "main checkout" not in warned
-    assert _commands(out)[1].startswith(f"git -C {records.as_posix()} worktree add ")   # from the main checkout
-    run_git(wt, "merge", "-q", "origin/main")
-    assert cli.main(_base(wt, tmp_path)) == 0
-    assert "WARNING" not in capsys.readouterr().out
+    assert "merge origin/main into it first:" in out   # it is a place of its own: no other worktree needed
+    assert _run(tmp_path, _commands(out)) == 0
+    assert "WARNING" not in capsys.readouterr().out and _nodes(wt)["wi-close"]["status"] == "done"
 
 
 @needs_git
@@ -529,7 +593,11 @@ def test_an_origin_that_does_not_answer_is_said(records, tmp_path, capsys):
     run_git(records, "worktree", "add", "-q", "-b", "claude/records", str(wt), "origin/main")
     assert cli.main(_base(wt, tmp_path)) == 0
     out = capsys.readouterr().out
-    assert "WARNING" not in out and "whether this checkout is behind origin/main is not known" in out
+    assert "WARNING" not in out and "whether it is behind origin/main is not known" in out
+    run_git(records, "merge", "-q", "--ff-only", "origin/main")   # the main checkout, not behind as last fetched
+    assert cli.main(_base(records, tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "WARNING" in out and "whether it is behind origin/main is not known" in out
 
 
 def test_outside_git_the_plan_says_nothing_of_a_checkout(root, gh, tmp_path, capsys):

@@ -33,18 +33,21 @@ The plan first; ``--write`` applies it, refused while the PR is not merged or th
 **Where it is recorded** (wi-brain-close-write-stale-checkout): ``--write`` edits the store and the journal of the
 checkout it runs from. In the main checkout, or in one behind origin's default branch, those edits stay uncommitted in
 a folder others pull, or miss what main brought: the plan opens with a WARNING that says which it is and the commands
-that record the close in a fresh worktree instead (:func:`checkout_of`; origin is fetched first, within
-:data:`FETCH_S` seconds). It refuses nothing, and says nothing when nothing would be recorded: tidying is left alone.
+of the way out, as typed: the close in a fresh worktree, or, in a linked worktree that is only behind, the merge that
+comes first (:func:`checkout_of`; origin is fetched before, within :data:`FETCH_S` seconds). It refuses nothing, and
+says nothing when nothing would be recorded: tidying is left alone.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
+from typing import Callable
 
 from . import claims, closemerged, features, graph, milestones, notes, tidy, typologies
 
@@ -95,23 +98,33 @@ class Checkout:
     behind: int              # the commits of base it lacks
     base: str                # origin's default branch
     unread: str              # why origin was not fetched ('': fetched), so base is as last fetched
-    commands: list[str]      # what records the close in a fresh worktree of base
+    way: str                 # the way out: a fresh worktree, a merge into this one, or none: base lacks the item
+    commands: list[str]      # what takes it, as typed
 
     def lines(self, written: bool) -> list[str]:
         """What the plan (``written``: what --write) says of it, the commands four spaces in."""
-        asof = f" as last fetched ({self.unread})" if self.unread else ""
+        unknown = f"origin did not answer ({self.unread}): whether it is behind {self.base} is not known"
         if not self.main and not self.behind:
-            return [f"note: origin did not answer ({self.unread}): whether this checkout is behind {self.base} is not "
-                    "known"]
-        where = [*(["the main checkout"] if self.main else []),
-                 *([f"{self.behind} commit(s) behind {self.base}{asof}"] if self.behind else [])]
-        left = [*(["its edits stay there uncommitted and can block the next git pull"] if self.main else []),
-                *([f"it lacks what {self.base} brought since"] if self.behind else [])]
+            return [f"note: {self.top}: {unknown}"]
+        where = ["the main checkout"] if self.main else []
+        left = ["its edits stay there uncommitted and can block the next git pull"] if self.main else []
+        if self.behind:
+            asof = f" as last fetched ({self.unread})" if self.unread else ""
+            where.append(f"{self.behind} commit(s) behind {self.base}{asof}")
+            left.append(f"it lacks what {self.base} brought since")
+        elif self.unread:
+            left.append(unknown)
         said = "this close was recorded in" if written else "--write would record this close in"
-        then = ("record it again in a fresh worktree, then drop these edits:" if written
-                else "record it in a fresh worktree instead:")
+        then = {(FRESH, False): "record it in a fresh worktree instead:",
+                (FRESH, True): "record it again in a fresh worktree, then drop these edits:",
+                (MERGE, False): f"merge {self.base} into it first:",
+                (MERGE, True): f"commit these edits, then merge {self.base} into it:",
+                (ABSENT, False): f"{self.base} does not hold the item yet: merge the pull request that adds it first",
+                (ABSENT, True): f"{self.base} does not hold the item yet: commit these edits with the item itself",
+                }[self.way, written]
+        todo = self.commands[:1] if self.way == MERGE and written else self.commands
         return [f"WARNING: {said} {self.top}, {', '.join(where)}: {'; '.join(left)}", f"  {then}",
-                *(f"    {c}" for c in self.commands)]
+                *(f"    {c}" for c in todo)]
 
 
 @dataclass
@@ -164,48 +177,64 @@ class Plan:
                 "checkout": asdict(self.checkout) if self.checkout else None}
 
 
-def checkout_of(store: Path, root: Path, item: str, again: str) -> Checkout | None:
+FRESH, MERGE, ABSENT = "fresh", "merge", "absent"   # the ways out of a checkout that is not the place (Checkout.way)
+
+
+def checkout_of(store: Path, root: Path, item: str, again: Callable[[str, str], list[str]]) -> Checkout | None:
     """The checkout that holds ``store`` when a close recorded there would go astray: the repo's main checkout, one
     behind origin's default branch (fetched first, within FETCH_S seconds), or one origin did not answer for. None for
     a linked worktree that holds a fresh base, and where there is nothing to compare with: no git repo, no origin, a
-    default branch never fetched. ``again`` is the command that records the close, run from ``root``'s place in the
-    fresh worktree."""
-    from . import mergecheck, paths
+    default branch git cannot name (no origin/HEAD, nor origin/main or origin/master fetched). ``again`` gives the
+    words of the command that records the close, for the places of ``root`` and ``store`` in the checkout it goes to."""
+    from . import mergecheck, paths, ship
     from .inventory import AuditError, git
     try:
         top = Path(git(store, "rev-parse", "--show-toplevel").strip()).resolve()
-        base = mergecheck.default_base(top)
-        if "origin" not in git(top, "remote").split() or not mergecheck._rev(top, base):
+        names = (mergecheck.default_base(top), "origin/master")
+        base = next((b for b in names if mergecheck._rev(top, b)), "")
+        if "origin" not in git(top, "remote").split() or not base:
             return None
-        unread = mergecheck._fetch(top, base, FETCH_S)
+        name = base.partition("/")[2]
+        got = ship.run(["git", "-C", str(top), "fetch", "--quiet", "origin",
+                        f"+refs/heads/{name}:refs/remotes/{base}"], top, FETCH_S)   # its helpers stopped with it
         behind = int(git(top, "rev-list", "--count", f"HEAD..{base}").strip())
+        # git's own word: a worktree of a bare repo, a submodule and a --separate-git-dir checkout read right too
+        own, common = git(top, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines()
+        held = _held(top, base, _inside(store, top), item)
     except (AuditError, OSError, ValueError):   # no git, no repo, no commit yet: nothing to compare
         return None
-    linked = paths.linked_main(paths.worktree_top(top))
-    if linked and not behind and not unread:
+    main, unread = own == common, "" if got.ok else " ".join(got.why().split())[:120]
+    if not main and not behind and not unread:
         return None
-    return Checkout(top.as_posix(), linked is None, behind, base, unread,
-                    _fresh(linked or top, _place(root, top), base, item, again))
 
-
-def _place(root: Path, top: Path) -> str:
-    """``root``'s place in its checkout: ``/sub`` for a project in a folder of the repo, '' at its top or elsewhere."""
-    root = root.resolve()
-    rel = root.relative_to(top).as_posix() if root.is_relative_to(top) else "."
-    return "" if rel == "." else f"/{rel}"
-
-
-def _fresh(main: Path, place: str, base: str, item: str, again: str) -> list[str]:
-    """The commands that make a worktree of a fresh ``base`` beside the main checkout and record the close there."""
+    def typed(checkout: str) -> str:
+        """The close in ``checkout``: the root and the store at their places there."""
+        return shlex.join(again(checkout + _inside(root, top), checkout + _inside(store, top)))
+    here = (paths.linked_main(paths.worktree_top(top)) or top).as_posix()
     slug = re.sub(r"[^\w.-]+", "-", item.removeprefix("wi-"))
-    folder = f"{main.as_posix()}-close-{slug}"
-    return [f"git -C {_quoted(main.as_posix())} fetch origin",
-            f"git -C {_quoted(main.as_posix())} worktree add --no-track -b claude/close-{slug} {_quoted(folder)} {base}",
-            f"cd {_quoted(folder + place)}", again]
+    fresh = f"{here}-close-{slug}"
+    if not main:
+        way, commands = MERGE, [shlex.join(["git", "-C", top.as_posix(), "merge", base]), typed(top.as_posix())]
+    elif not held:
+        way, commands = ABSENT, []
+    else:
+        way, commands = FRESH, [shlex.join(["git", "-C", here, "fetch", "origin"]),
+                                shlex.join(["git", "-C", here, "worktree", "add", "--no-track", "-b",
+                                            f"claude/close-{slug}", fresh, base]), typed(fresh)]
+    return Checkout(top.as_posix(), main, behind, base, unread, way, commands)
 
 
-def _quoted(text: str) -> str:
-    return f'"{text}"' if " " in text else text
+def _inside(path: Path, top: Path) -> str:
+    """``path``'s place in the checkout ``top``: ``/sub/folder``, '' at its top or outside it."""
+    path = Path(path).resolve()
+    return f"/{path.relative_to(top).as_posix()}" if path != top and path.is_relative_to(top) else ""
+
+
+def _held(top: Path, base: str, store: str, item: str) -> bool:
+    """Whether ``base`` holds the node ``item`` in the store at ``store`` (its place in the repo)."""
+    from .inventory import git
+    written = r'id"?:[[:space:]]*"?' + item.replace(".", r"\.") + r'("|,|}|[[:space:]]|$)'
+    return bool(git(top, "grep", "-l", "-E", "-e", written, base, "--", f"{store}/nodes"[1:], allow=(0, 1)))
 
 
 def parse_ref(text: str, repo: str = "") -> tuple[str, int]:
