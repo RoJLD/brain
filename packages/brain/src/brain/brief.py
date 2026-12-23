@@ -339,6 +339,9 @@ def _start(p: projects.Project, node: dict) -> list[str]:
                  f"`brain --project {p.name} item show {node['id']}` (props, edges, ADRs, DDRs), `brain items "
                  "--text WORDS` (filters), `brain adr show <adr-id|rule-id>`, `brain spec show <spec-id> --section N` "
                  "(--toc), `brain journal last [N]`")
+    lines.append("- before each push: `brain gate`, the one step: it runs the checks once on the tree you push, and "
+                 "sends you to merge the default branch only when something asks for it (merely behind is no reason); "
+                 "in the engine's repo it makes the contract check its CI makes; read its « to see » too")
     return lines
 
 
