@@ -412,6 +412,9 @@ DANGEROUS = [
     f"cd ~/.claude/skills/x && cat > SKILL.md <<'EOF'\n{SCRIPT}EOF",
     "python -c \"import os; os.system('cd x; function f' + ' { git push; }; f')\"",
     "python - <<'EOF'\nimport os\nos.system('cd x; f() for x in 1; { git push; }; f')\nEOF",
+    "python - <<'EOF'\nimport os\nos.system('cd x; .f() { git push; }; .f')\nEOF",
+    "python - <<'EOF'\nimport os\nos.system('cd x; a.b() { git push; }; a.b')\nEOF",
+    "python - <<'EOF'\nimport os\nos.system('cd x; f() if " + "true && " * 400 + "true; then git push; fi; f')\nEOF",
     "python - <<'EOF'\nimport os\nos.system('cd x; f() for ((i=0;i<1;i++)) { git push; }; f')\nEOF",
     "{read,PATH} < f", "f() { sed s/a/b/ \"$1\" | sort; }; f a.md",
 ]
@@ -531,9 +534,32 @@ def test_a_whole_word_or_a_variable_makes_no_link(tree, code):
     "from os import (sep, link); link('a', 'b')", "from os import *; link('a', 'b')", "import os; link = os.link",
     "from os import link as links; f = links; f('a', 'b')", "import os; getattr(os, 'unlinked'[2:6])('a', 'b')",
     "import os; vars(os)['blink'[1:]]('a', 'b')", "link = 'x'; import os; os . link('a', 'b')", "link('a', 'b')",
+    "import os\nmatch os:\n case object(link=f): f('a', 'b')", "import os; g(os, link=1)",
     "import subprocess; subprocess.run(['unlink'[2:], 'a', 'b'])", "f = 'unlinked'.replace('un', '')",
     "import pydoc; pydoc.locate('os.unlinked'[:3])", "import subprocess as s; s.run(['linked', 'a'])",
     "from os import sep, \\\\\n link; link('a', 'b')", "print('linked', 'li' 'nk')",
 ])
 def test_a_link_by_any_name_is_still_refused(tree, code):
     assert refused(tree[1], f'python -c "{code}"'), code
+
+
+@pytest.mark.parametrize("lang, code", [
+    ("node", "const {['unlinked'.slice(2, 6)]: f} = require('fs'); f('a', 'b')"),
+    ("node", "const n = 'blinks'; const m = n.substr(1, 4); const {[m]: f} = require('fs'); f('a', 'b')"),
+    ("perl", "$_ = 'unlinked'; my $n = substr($_, 2, 4); print $n"), ("ruby", "n = 'unlinked'; puts n[2, 4]"),
+])
+def test_in_another_language_a_word_that_holds_link_is_still_refused(lang, code):
+    """Python alone is read closely enough to tell « linked » from a name cut out of it."""
+    from brain import floorpwsh
+    assert floorpwsh.code_link(lang, code), code
+
+
+def test_a_long_script_is_read_in_one_pass():
+    """Thousands of « x() if y »: a search for « then » from each of them took 26 s for 200 KB."""
+    import time
+
+    from brain import floortext
+    code = "a = f() if b else c\n" * 20_000
+    start = time.perf_counter()
+    assert not floortext.shaped(code) and floortext.shaped(code + "f() if true; then git push; fi\n")
+    assert time.perf_counter() - start < 5

@@ -18,7 +18,7 @@ nothing is taken out and the refusal stands:
      engine is given (``git commit -F -``, ``-m "$(cat <<'EOF' ...)"``); a pattern of grep or rg. What the floor lets
      the Write tool write, it lets a heredoc write: the target is judged apart, as before;
    - **code**: an interpreter's ``-c`` text or input, or a file the call writes and may run. It is read as before, but
-     for a function or an alias (:func:`holds`): there, only what a shell would read as one counts (:data:`SHAPE`,
+     for a function or an alias (:func:`holds`): there, only what a shell would read as one counts (:func:`shaped`,
      :data:`ALIASED`), since the code may give it to a shell.
 
 Standard library only: the guard hook reads it.
@@ -565,9 +565,29 @@ def _quoted(command: str, c: Simple, prog: str, args: list[Word]) -> list[Part]:
 # brain.floorguard.FUNCTION in what may stand between them (an escaped newline), stricter in what must follow: Python's
 # « x() if y » and a sentence's « function name » are none.
 _GAP = r"(?:\s|\\+[nrt]|\\\n|#[^\n]*\n)*"
-_BODY = (r"(?:\{|\(|\[\[|if\b[\s\S]{0,2000}?\bthen\b|(?:for|while|until|select)\b[\s\S]{0,2000}?(?:\bdo\b|\{)|"
-         r"case\b[\s\S]{0,2000}?\bin\b)")
-SHAPE = re.compile(rf"(?:\bfunction\s+[\w.:-]+{_GAP}(?:\(\s*\))?|(?<![\w.])[\w:-][\w.:-]*\s*\(\s*\)){_GAP}{_BODY}")
+_BODY = r"(?P<body>\{|\(|\[\[|(?:if|for|while|until|select|case)\b)"
+_HEAD = re.compile(rf"(?:\bfunction\s+[\w.:-]+{_GAP}(?:\(\s*\))?|(?<![\w.:-])[\w.:-]+\s*\(\s*\)){_GAP}{_BODY}")
+_LOOP = re.compile(r"\bdo\b|\{")
+_CLOSED = {"if": re.compile(r"\bthen\b"), "case": re.compile(r"\bin\b"), "for": _LOOP, "while": _LOOP, "until": _LOOP,
+           "select": _LOOP}   # the word a compound command goes on with, wherever it comes after
+
+
+def shaped(code: str) -> bool:
+    """Whether code holds a shell function in a shell's own shape: its head (:data:`_HEAD`), then a group, or a
+    keyword whose next word (:data:`_CLOSED`) comes somewhere after. In one pass: each word's last place is looked up
+    once."""
+    last: dict[str, int] = {}
+    for m in _HEAD.finditer(code):
+        word = m.group("body")
+        if word not in _CLOSED:
+            return True
+        if word not in last:
+            last[word] = max((x.start() for x in _CLOSED[word].finditer(code)), default=-1)
+        if last[word] >= m.end():
+            return True
+    return False
+
+
 ALIASED = re.compile(r"\balias\s+[^\s=;&|]+=|\bexpand_aliases\b|\bBASH_ALIASES\s*\[|"
                      r"\bset\s+(?:-\w+\s+)*-o\s+posix\b|(?i:\b(?:set-alias|new-alias)\b|\b(?:alias|function):)")
 
@@ -596,14 +616,14 @@ _RUNS = re.compile(r"(?i)subprocess|system|popen|spawn|exec|eval|getattr|__\w|\b
 _FUNCTION_WORD = re.compile(r"\bfunction\s+[\w.-]")
 
 
-def holds(command: str, found: list[Part], pattern: re.Pattern, shape: re.Pattern) -> bool:
+def holds(command: str, found: list[Part], pattern: re.Pattern, shape) -> bool:
     """Whether ``pattern`` is in ``command`` without its data and its code, or in a piece of its code that holds one as
-    a shell reads it (``shape``: :data:`SHAPE`, :data:`ALIASED`; the word alone where :data:`_RUNS`)."""
+    a shell reads it (``shape``: :func:`shaped`, or :data:`ALIASED`'s search; the word alone where :data:`_RUNS`)."""
     if pattern.search(_without(command, found, _hole)):
         return True
     code = [p for p in found if p.kind == "code" and pattern.search(command[p.start:p.end])]
     runs = any(_RUNS.search(p.text) for p in found if p.kind == "code")
-    return any(shape.search(p.text) or runs and shape is SHAPE and _FUNCTION_WORD.search(p.text) for p in code)
+    return any(shape(p.text) or runs and shape is shaped and _FUNCTION_WORD.search(p.text) for p in code)
 
 
 # What lets Python code name the interpreter's own files, or the home's, without a path in the call's words.

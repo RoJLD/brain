@@ -262,9 +262,9 @@ def _opaque(cmds, acts, command: str = "", found=()) -> str | None:
     unwrapped), a shell function the call defines (its body runs with arguments the floor does not follow), an alias
     it defines or turns on (``found``: the call's parts no shell runs, where only what a shell would read as one
     counts)."""
-    if floortext.holds(command, list(found), FUNCTION, floortext.SHAPE):
+    if floortext.holds(command, list(found), FUNCTION, floortext.shaped):
         return "a shell function refused: the floor does not follow what it runs with its arguments"
-    if floortext.holds(command, list(found), ALIAS, floortext.ALIASED):
+    if floortext.holds(command, list(found), ALIAS, floortext.ALIASED.search):
         return "an alias refused: the floor reads a command by its program's name, not by what an alias makes it"
     for words, _ in cmds:
         if g._prog(words[0]) == "xargs" and _xargs_writes(words):

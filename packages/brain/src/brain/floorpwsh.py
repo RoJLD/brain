@@ -430,7 +430,8 @@ def code_link(lang: str, code: str) -> str:
     if m:
         return " ".join(m.group(0).split())
     named = any(LINK_TOKEN.search(s) for s in literals)
-    whole = [s.lower().count("link") for s in literals]   # « linked » is a word, 'li' + 'nk' a name in pieces
+    # « linked » is a word, 'li' + 'nk' a name in pieces; in another language than Python, any « link » in a string
+    whole = [s.lower().count("link") if lang == "python" else 0 for s in literals]
     if not named and "".join(literals).lower().count("link") > sum(whole):
         return "a link name spelled in pieces"
     if (named or any(whole)) and INDIRECT.get(lang, re.compile("$^")).search(stripped):
@@ -455,13 +456,14 @@ def _link_token(lang: str, stripped: str) -> re.Match | None:
     called link or links makes none: no member (os.link), no call of it, no import that names a link nor imports
     everything (LINK_IMPORT)."""
     flat = re.sub(r"\\\r?\n", "  ", stripped)
-    own = lang == "python" and not LINK_IMPORT.search(flat)
+    own = lang == "python" and not LINK_IMPORT.search(flat) and not re.search(r"\b(?:match|case)\b", flat)
     for m in LINK_TOKEN.finditer(flat):
         word = re.compile(r"\w*").match(flat, m.start()).group(0)
         before = flat[:m.start()].rstrip()
         if not (own and word.lower() in ("link", "links") and not re.search(r"[.\w]$", flat[:m.start()])
-                and not before.endswith(".") and not re.match(r"\s*\(", flat[m.start() + len(word):])):
-            return m
+                and not before.endswith(".") and not re.match(r"\s*\(", flat[m.start() + len(word):])
+                and not (before.endswith(("(", ",")) and re.match(r"\s*=(?!=)", flat[m.start() + len(word):]))):
+            return m   # called, or named to another (a keyword, a class pattern: case object(link=f))
     return None
 
 
