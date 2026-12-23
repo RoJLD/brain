@@ -859,6 +859,22 @@ def test_a_run_sweeps_the_scratch_worktrees_a_killed_merger_left(tmp_path):
     assert not left.exists() and other.exists() and fake.ran("worktree prune")
 
 
+def test_the_sweep_removes_a_gates_public_scratch_only_once_it_is_old(tmp_path):
+    """A public- folder is a gate's check run here (brain.public.check_head), which a merge-ready may hold outside the
+    merger's lock: a recent one is kept, one older than PUBLIC_SCRATCH_AGE was left by a gate killed hard."""
+    root = ship.scratch_root()
+    fresh, old = root / "public-fresh", root / "public-old"
+    for d in (fresh, old):
+        (d / "sub").mkdir(parents=True)
+    then = time.time() - ship.PUBLIC_SCRATCH_AGE - 60
+    os.utime(old, (then, then))
+    _queue(tmp_path, 1)
+    fake = Fake(tmp_path)
+    ship.Merger(runner=fake, say=lambda line: None).sweep()
+    assert fresh.is_dir() and not old.exists() and fake.ran("worktree prune")
+    assert ship.PUBLIC_SCRATCH_AGE == 2 * ship.CHECK_TIMEOUT
+
+
 def test_a_dry_run_says_the_plan_and_calls_nothing(tmp_path, capsys, monkeypatch):
     _queue(tmp_path, 1, 2, 3)
     called = []

@@ -665,11 +665,61 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
 
 
 GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them from the tree it scans
+LFS_POINTER = (b"version https://git-lfs.github.com/spec/", b"version https://hawser.github.com/spec/")
+LFS_POINTER_MAX = 1024   # git-lfs never writes a larger pointer
+
+
+def _git_input(repo: Path, args: list[str], data: bytes) -> bytes:
+    r = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, timeout=300)
+    if r.returncode != 0:
+        raise PublicError(f"git {args[0]}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return r.stdout
+
+
+def lfs_files(repo: Path, base: str) -> list[str]:
+    """What the scratch of :func:`check_head` reads only as an LFS pointer, its content on a server never called: the
+    tracked paths of ``repo`` whose attributes (as its tree sets them) say ``filter=lfs``, then the blobs of its
+    commits beyond ``base`` that are LFS pointers, whatever the attributes say (their paths, else their object
+    names). Fail closed: :class:`PublicError` when git cannot answer."""
+    ls = _git(repo, "ls-files", "-z", timeout=300)
+    if ls.returncode != 0:
+        raise PublicError(f"git ls-files: {ls.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    found: list[str] = []
+    if ls.stdout:
+        f = _git_input(repo, ["check-attr", "--stdin", "-z", "filter"], ls.stdout).split(b"\0")
+        found += [f[i].decode("utf-8", "replace") for i in range(0, len(f) - 2, 3) if f[i + 2] == b"lfs"]
+    objs = _git(repo, "rev-list", "--objects", "HEAD", "--not", base, timeout=300)
+    if objs.returncode != 0:
+        raise PublicError(f"git rev-list --objects: {objs.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    names = {}
+    for line in objs.stdout.decode("utf-8", "replace").splitlines():
+        sha, _, path = line.partition(" ")
+        if sha:
+            names.setdefault(sha, path)
+    if not names:
+        return found
+    small = []
+    for row in _git_input(repo, ["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+                          "".join(f"{s}\n" for s in names).encode()).decode("ascii", "replace").splitlines():
+        sha, kind, size = (row.split() + ["", "", ""])[:3]
+        if kind == "blob" and size.isdigit() and int(size) <= LFS_POINTER_MAX:
+            small.append(sha)
+    if small:
+        out, at = _git_input(repo, ["cat-file", "--batch"], "".join(f"{s}\n" for s in small).encode()), 0
+        while at < len(out):
+            end = out.index(b"\n", at)
+            sha, _, size = out[at:end].decode("ascii", "replace").split(" ")
+            body = out[end + 1:end + 1 + int(size)]
+            at = end + 1 + int(size) + 1
+            if body.startswith(LFS_POINTER):
+                found.append(names[sha] or sha)
+    return list(dict.fromkeys(found))
 
 
 def _scratch(repo: Path, head: str) -> Path:
     """A detached worktree of ``head`` under the merger's scratch folder (brain.ship.scratch_root: its sweep removes
-    what a killed gate left), no checkout hook run, no LFS smudge (a PR's .lfsconfig names no server to call)."""
+    one a gate killed hard left, once older than brain.ship.PUBLIC_SCRATCH_AGE), no checkout hook run, no LFS smudge
+    (a PR's .lfsconfig names no server to call: :func:`lfs_files` then refuses what only a pointer stands for)."""
     from .ship import scratch_root   # ship imports this module
     root = scratch_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -722,14 +772,22 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
     commits beyond ``base`` (the PR's base, a full ref: refs/remotes/<remote>/<base>), read as text whatever the PR's
     attributes say, gitleaks with the base's own config, ``body`` the PR's title and body (no gh call), the repo
     ``slug``. Green, its stamp is written as ``brain check --public --history``'s would be: ('', its notes, such as
-    the private repos not on this machine). Else (why, ''): the first findings, or gitleaks failing. The worktree is
-    removed whatever happens; :class:`PublicError` when it cannot be made or the check cannot run."""
+    the private repos not on this machine). Else (why, ''): an LFS file (:func:`lfs_files`: the scratch has only its
+    pointer, so nothing is checked), the first findings, or gitleaks failing. The worktree is removed whatever
+    happens; :class:`PublicError` when it cannot be made, goes missing before the stamp, or the check cannot run."""
     if not (head and slug and is_public(slug, cfg)):
         return "not a public repo's head", ""
     scratch = _scratch(repo, head)
     try:
+        lfs = lfs_files(scratch, base)
+        if lfs:
+            more = f" (and {len(lfs) - 3} more)" if len(lfs) > 3 else ""
+            return (f"{len(lfs)} LFS file(s): {', '.join(lfs[:3])}{more}: only a pointer is read here; stamp the head "
+                    "with brain check --public --history on a machine that has the content"), ""
         _base_gitleaks(scratch, base)
         data = check(scratch, cfg, history=True, remote=remote, pr_body=body, since=base, slug=slug)
+        if not (scratch / ".git").exists():   # removed under the check (a sweep): a file it missed is no finding
+            raise PublicError("the scratch worktree went missing during the check")
         if stamp(data, cfg):
             return "", "; ".join(data["notes"])[:300]
         found = [Finding(**f).text() for f in data["findings"]]

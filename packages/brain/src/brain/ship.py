@@ -99,6 +99,7 @@ WAIVED = ("fresh",)         # the gate's checks the merger answers itself (by ca
 GIT_TIMEOUT = 300
 GH_TIMEOUT = 120
 CHECK_TIMEOUT = 900
+PUBLIC_SCRATCH_AGE = 2 * CHECK_TIMEOUT   # a gate's public scratch older than this was left by a gate killed hard
 TEST_TIMEOUT = 3600
 SUITE_TIMEOUT = 3600
 VIEWS_TIMEOUT = 3600        # brain views --pr: its writer, its PR merged, up to three rounds
@@ -585,11 +586,17 @@ class Merger:
     def sweep(self) -> None:
         """The scratch worktrees a killed merger left: their folders removed, each queued repo's worktrees pruned
         (one merger per machine: under the lock, none is in use). A ``public-`` one is the public check's of a gate
-        (brain.public.check_head), which a brain merge-ready may hold outside the lock: left, as it removes its own."""
+        (brain.public.check_head), which a brain merge-ready may hold outside the lock: removed only once older than
+        :data:`PUBLIC_SCRATCH_AGE` (a gate removes its own; one that old was left by a gate killed hard)."""
         root = scratch_root()
+        now = time.time()
         for d in (root.iterdir() if root.is_dir() else ()):
-            if d.is_dir() and not d.name.startswith("public-"):
-                shutil.rmtree(d, ignore_errors=True)
+            try:
+                if not d.is_dir() or (d.name.startswith("public-") and now - d.stat().st_mtime < PUBLIC_SCRATCH_AGE):
+                    continue
+            except OSError:   # gone meanwhile: its gate removed it
+                continue
+            shutil.rmtree(d, ignore_errors=True)
         for top in sorted({str(e.get("dir")) for e in entries() if e.get("dir")}):
             if Path(top).is_dir():
                 self._git(Path(top), "worktree", "prune")

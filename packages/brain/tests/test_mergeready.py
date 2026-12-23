@@ -266,6 +266,48 @@ def test_the_prs_attributes_hide_no_line_of_its_history_from_the_check_run_here(
     assert _blocks(g) == {"public"} and "c.txt:1: denied" in g.checks[5]["detail"], g.checks
 
 
+POINTER = ("version https://git-lfs.github.com/spec/v1\n"
+           "oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n")
+
+
+def test_an_lfs_file_is_never_stamped_by_the_check_run_here(pr):
+    """The scratch skips the LFS smudge: an LFS file's content is on a server the merger never calls, so the check
+    would read its pointer only and stamp a private text green. Its attribute in the tree refuses, as a pointer blob
+    in the PR's commits does whatever the attributes say; nothing is stamped and the worktree is gone."""
+    head = _pushed_commits(pr, {".gitattributes": "*.bin filter=lfs diff=lfs merge=lfs -text\n", "x.bin": POINTER})
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"}, g.checks
+    detail = g.checks[5]["detail"]
+    assert "1 LFS file(s): x.bin: only a pointer is read here" in detail, detail
+    assert "brain check --public --history on a machine that has the content" in detail
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
+    assert _worktrees(pr.repo) == before
+
+
+def test_an_lfs_pointer_in_the_prs_history_refuses_without_its_attribute(pr):
+    """A pointer committed, then deleted, its attribute never set: the history holds it, so the check refuses."""
+    _pushed_commits(pr, {"y.dat": POINTER}, {"y.dat": None})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "1 LFS file(s): y.dat" in g.checks[5]["detail"], g.checks
+
+
+def test_lfs_files_names_a_tracked_lfs_path_never_a_quoted_pointer_and_fails_closed(pr):
+    """A text that merely quotes the pointer's first words is no pointer; an LFS path the base already had refuses
+    (the head's tree holds it, its content unread)."""
+    run_git(pr.repo, "switch", "-q", "feat")
+    (pr.repo / "note.txt").write_text("a pointer reads: version https://git-lfs.github.com/spec/v1\n",
+                                      encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "a note")
+    assert mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/main") == []
+    (pr.repo / ".git" / "info").mkdir(exist_ok=True)
+    (pr.repo / ".git" / "info" / "attributes").write_text("a.txt filter=lfs\n", encoding="utf-8")
+    assert mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/main") == ["a.txt"]
+    with pytest.raises(mergeready.public.PublicError):
+        mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/no-such-base")
+
+
 @pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
 def test_a_tracked_symlink_is_scanned_as_its_target_never_followed(pr, tmp_path):
     secret = tmp_path / "outside.txt"
