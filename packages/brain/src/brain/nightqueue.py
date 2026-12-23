@@ -13,7 +13,8 @@ auth status`` and refuses to start without a login; logging the machine in (``cl
 setup-token``) is the owner's gesture, in their own terminal.
 
 **The queue**: ``<BRAIN_HOME>/night/queue.json`` (``{"v": 1, "lots": [...]}``, brain.stateio), written by ``brain
-night add`` and ``remove``, one entry per lot in its order: ``id`` (its item), ``cwd`` (the lot's worktree, made by
+night add`` and ``remove`` and by the run itself, each edit under the lock ``night-queue`` (two writers at once keep
+both their edits), one entry per lot in its order: ``id`` (its item), ``cwd`` (the lot's worktree, made by
 the evening coordinator), ``brief`` (the brief file the session reads), ``kind`` (``lot`` or ``coordinator``),
 ``budget`` (its context budget in tokens), and optionally ``model`` and ``effort``. A lot that ran leaves the queue
 (the digest keeps it); one that failed, or that the run never reached, stays for the morning.
@@ -38,7 +39,9 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
    the threshold a **coordinator** writes its hand-over note in one more turn and a fresh session, its successor,
    carries on from the note (at most ``night.max_restarts`` times); a **lot** stops there, checkpointed, for the
    morning to expand. An error, a timeout, an exit code other than 0, a turn with no result file or ``failed`` is a
-   failure: the run stops;
+   failure: the run stops. A turn that met the account's usage limit, or found the machine's login ended
+   (:func:`no_more_turns`), is no failure of the lot: the run stops for the ``quota``, or ``blocked`` until the owner
+   logs in, and the lot stays queued. Each session starts with ``gh pr merge`` denied (:data:`NO_MERGE`);
 3. the merge gate (brain.nightgate), per PR of the result: held for the morning when its lot stopped checkpointed,
    when it is a draft or not open, when gh lists 100 files or more, when it touches a one-way door (a
    contract lock, a schema, a licence, a version, tag or pin PR, a ``Contract:`` line, the lot's own word,
@@ -51,7 +54,9 @@ Only a PR the lot made is gated (its worktree's branch and head commit), only in
 itself is flagged (a one-way door there stops the run). A lot that ran to its end leaves the queue before its PRs are
 gated (it never runs twice). The digest (:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<run id>.json`` (``v``
 1, every string through brain.secretscan) and its Markdown beside it, is written
-after each lot and at the end, a crash included (its stop ``crash``); ``brain night digest`` prints the latest. v1 is bounded: one machine, one lot at a time; the scheduled task that
+at each turn's start (the lot's row ``running``), after each lot and at the end, a crash included (its stop
+``crash``): one with no end is a run still going, or killed outright, and its first line says so; ``brain night
+digest`` prints the latest. v1 is bounded: one machine, one lot at a time; the scheduled task that
 starts it is planned and applied apart (wi-brain-night-test-phase), never by this module.
 """
 
@@ -64,6 +69,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -71,7 +77,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import config, paths, stateio
+from . import config, filelock, paths, proctree, stateio
 
 V = 1
 KINDS = ("lot", "coordinator")
@@ -89,6 +95,10 @@ PROBE_TIMEOUT = 30
 # reading for that long at most): past either, the quota is unknown and the night stops (fail closed)
 QUOTA_MAX_AGE = timedelta(hours=12)
 QUOTA_FRESH = timedelta(minutes=60)   # brain.governor.DEFAULTS fresh_minutes
+RUN_LOCK = "night"   # one run at a time: brain night run holds it from its start to its digest
+QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds; an edit of the queue file
+# what a night's session may not run, whatever its permission mode: the night's own gate merges (brain.nightgate)
+NO_MERGE = ("Bash(gh pr merge *)", "PowerShell(gh pr merge *)")
 
 
 class NightError(RuntimeError):
@@ -108,27 +118,30 @@ Runner = Callable[[list, "Path | None", float], Result]
 
 def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
     """Run ``argv`` with no shell and no stdin, bounded by ``timeout`` seconds; past it the whole process tree is
-    stopped (its own process group on POSIX, ``taskkill /T`` on Windows), so a session's tools do not run on."""
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    stopped (brain.proctree: a job object on Windows, its descendants and process group on POSIX), so a session's
+    tools do not run on."""
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     try:
-        p = subprocess.Popen([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
+        tree = proctree.Tree([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
                              errors="replace", **group)
     except OSError as exc:
         return Result(127, "", str(exc))
-    try:
-        out, err = p.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        with _shielded():
-            _kill_tree(p)
-            out, err = _drain(p)
-        return Result(124, out, err, timed_out=True)
-    except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
-        with _shielded():
-            _kill_tree(p)
-            _drain(p)
-        raise
-    return Result(p.returncode, out or "", err or "")
+    with tree:
+        p = tree.child
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with _shielded():
+                tree.kill(KILL_WAIT)
+                out, err = _drain(p)
+            return Result(124, out, err, timed_out=True)
+        except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
+            with _shielded():
+                tree.kill(KILL_WAIT)
+                _drain(p)
+            raise
+        return Result(p.returncode, out or "", err or "")
 
 
 class Interrupted(BaseException):
@@ -136,7 +149,7 @@ class Interrupted(BaseException):
     KeyboardInterrupt): the running session's tree is stopped and the digest written with the stop ``crash``."""
 
 
-KILL_WAIT = 10   # seconds the pipes are read after a kill: a descendant holding them open never blocks the night
+KILL_WAIT = 10   # seconds a killed session is waited for, then its pipes read: one held open never blocks the night
 SHIELDED = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 
 
@@ -165,54 +178,6 @@ def _drain(p: subprocess.Popen) -> tuple[str, str]:
     except (subprocess.TimeoutExpired, OSError, ValueError):
         return "", ""
     return out or "", err or ""
-
-
-def _kill_tree(p: subprocess.Popen) -> None:
-    """Stop ``p`` and every process under it: ``taskkill /T`` on Windows; elsewhere its descendants read first (Linux:
-    /proc, by parent pid, so one that moved to another process group or session is found while it is still a
-    child), then its process group and each descendant killed; ``p.kill()`` when that cannot run."""
-    if os.name == "nt":
-        try:
-            done = subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            done = None
-        if done is None or done.returncode != 0:
-            _kill(p.kill)
-        return
-    under = descendants(p.pid)
-    _kill(lambda: os.killpg(p.pid, signal.SIGKILL))
-    for pid in under:
-        _kill(lambda pid=pid: os.kill(pid, signal.SIGKILL))
-    _kill(p.kill)
-
-
-def _kill(fn) -> None:
-    try:
-        fn()
-    except (OSError, ProcessLookupError):
-        pass
-
-
-def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
-    """Every process under ``pid``, read from /proc's parent pids ([] where there is no /proc)."""
-    children: dict[int, list[int]] = {}
-    try:
-        entries = [e for e in proc.iterdir() if e.name.isdigit()]
-    except OSError:
-        return []
-    for e in entries:
-        try:
-            ppid = int((e / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            continue
-        children.setdefault(ppid, []).append(int(e.name))
-    out, todo = [], [pid]
-    while todo:
-        for c in children.get(todo.pop(), []):
-            if c not in out:
-                out.append(c)
-                todo.append(c)
-    return out
 
 
 def _now() -> datetime:
@@ -308,28 +273,54 @@ def make_lot(lot_id: str, cwd: str, brief: str, kind: str = "lot", budget: int =
     return lot
 
 
+def _edit(change: Callable[[list[dict]], "list[dict] | None"]) -> None:
+    """The queue's lots replaced by ``change(lots)`` (None: nothing written), read and written under one lock: of two
+    writers at once, a session's ``brain night add`` and the run that takes a lot out, neither loses the other's edit.
+    :class:`NightError` when another writer holds it for :data:`QUEUE_LOCK_WAIT` seconds. Where no lock can be trusted
+    (a BRAIN_HOME on a network share), the edit is made without it and that is said."""
+    lock = filelock.Lock(QUEUE_LOCK, QUEUE_LOCK_TTL, what="brain night (the queue file)")
+    try:
+        lock.acquire(wait=QUEUE_LOCK_WAIT)
+    except filelock.Held as exc:
+        raise NightError(f"{exc}: the queue was not changed") from exc
+    except filelock.LockError as exc:
+        print(f"brain night: warning: the queue is edited without its lock, one writer at a time ({exc})",
+              file=sys.stderr)
+    try:
+        state = load_queue()
+        lots = change(lots_of(state))
+        if lots is not None:
+            _save(state, lots)
+    finally:
+        left = lock.release()
+        if left:
+            print(f"brain night: warning: {left}", file=sys.stderr)
+
+
 def add(lot: dict) -> int:
     """Queue ``lot`` at the end (one entry per id: an id queued again is replaced in place); its place, from 1."""
-    state = load_queue()
-    lots = lots_of(state)
-    for i, x in enumerate(lots):
-        if x.get("id") == lot["id"]:
-            lots[i] = lot
-            _save(state, lots)
-            return i + 1
-    lots.append(lot)
-    _save(state, lots)
-    return len(lots)
+    place = 0
+
+    def put(lots: list[dict]) -> list[dict]:
+        nonlocal place
+        i = next((i for i, x in enumerate(lots) if x.get("id") == lot["id"]), len(lots))
+        lots[i:i + 1] = [lot]
+        place = i + 1
+        return lots
+    _edit(put)
+    return place
 
 
 def remove(lot_id: str) -> bool:
-    state = load_queue()
-    lots = lots_of(state)
-    kept = [x for x in lots if x.get("id") != lot_id]
-    if len(kept) == len(lots):
-        return False
-    _save(state, kept)
-    return True
+    found = False
+
+    def drop(lots: list[dict]) -> "list[dict] | None":
+        nonlocal found
+        kept = [x for x in lots if x.get("id") != lot_id]
+        found = len(kept) < len(lots)
+        return kept if found else None
+    _edit(drop)
+    return found
 
 
 # --- the launcher, the quota ----------------------------------------------------------------------------------------
@@ -446,8 +437,9 @@ def lot_problems(lot: dict) -> list[str]:
 
 def base_argv(st: dict, lot: dict, path: str) -> list[str]:
     """The headless session's command, its prompt or ``--resume`` added by the caller: one JSON result, nobody to
-    answer a permission prompt (denied), the lot's model and effort."""
+    answer a permission prompt (denied), ``gh pr merge`` denied in both shells, the lot's model and effort."""
     argv = [path or "claude", "-p", "--output-format", "json", "--permission-prompts", "none",
+            "--disallowedTools", ",".join(NO_MERGE),   # takes several values: another option always follows it
             "--name", f"night-{lot.get('id')}"]
     if st.get("permission_mode"):
         argv += ["--permission-mode", st["permission_mode"]]
@@ -561,8 +553,9 @@ def prs_of(res: dict) -> list[dict]:
 class LotRun:
     id: str
     kind: str
-    state: str = "running"      # done, checkpoint, failed, stopped (the quota, between turns)
+    state: str = "running"      # done, checkpoint, failed, stopped (no turn can run: the quota, an ended login)
     why: str = ""
+    stop: str = field(default="quota", repr=False)   # the night's stop when the state is stopped: quota or blocked
     sessions: list[str] = field(default_factory=list)
     turns: int = 0
     restarts: int = 0
@@ -581,8 +574,37 @@ class LotRun:
                 "context": self.context, "prs": self.prs, "one_way_door": self.one_way_door, "note": self.note}
 
 
+# How a turn that ended on an error says that no turn can run now. ``api_error`` names it in Claude Code's own words (the
+# CLI's list of them); else its text, from its start only, as Claude Code writes it: a lot whose own words speak of a
+# limit or of a login has met neither
+NO_TURN_ERRORS = {"usage_limit_reached": "quota",
+                  **dict.fromkeys(("no_credential", "authentication_failed", "provider_credentials",
+                                   "invalid_credential_header", "gateway_signin_required", "gateway_session_expired",
+                                   "api_key_auth_disabled", "org_disabled_credential"), "blocked")}
+NO_TURN_TEXTS = (
+    ("quota", re.compile(r"\s*(?:you[\u2019']ve (?:hit|reached) your (?:[^\n.]{1,60} )?(?:limit|budget)\b"
+                         r"|you[\u2019']re out of usage credits|your \S{1,40} is out of usage\b|(?:claude (?:ai )?)?usage limit reached)", re.I)),
+    ("blocked", re.compile(r"\s*(?:not logged in\b|invalid api key\b|failed to authenticate\b|please run /login\b)", re.I)))
+NO_TURN_SAID = {"quota": "the account's usage limit is reached",
+                "blocked": "Claude Code's login on this machine ended: the owner logs it in, in their own terminal "
+                           "(claude auth login)"}
+
+
+def no_more_turns(res: dict, err: str = "") -> str:
+    """Why no turn can run after one that ended on an error (``res`` its JSON result, ``err`` its stderr when it
+    printed none): ``quota``, the account's usage limit; ``blocked``, a login that ended; '' when neither is said, a
+    failure of the turn itself (an overload, a 429 with no limit named)."""
+    named = NO_TURN_ERRORS.get(str(res.get("api_error") or ""))
+    if named:
+        return named
+    text = str(res.get("result") or "") if res else (err.strip().splitlines() or [""])[-1]
+    said = next((stop for stop, pattern in NO_TURN_TEXTS if pattern.match(text)), "")
+    return said or ("blocked" if res.get("api_error_status") == 401 else "")
+
+
 def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Path, run: LotRun) -> dict | None:
-    """One headless turn: its JSON result read, its cost added; None (and ``run`` failed) on an error."""
+    """One headless turn: its JSON result read, its cost added; None on an error, ``run`` failed, or stopped when no
+    turn can run now (:func:`no_more_turns`)."""
     try:
         result_file.unlink()
     except OSError:
@@ -596,7 +618,11 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
     _count(res, run)
     if r.rc != 0 or not res or res.get("is_error"):
         detail = _clean(str(res.get("result") or res.get("api_error") or r.err.strip()[-300:] or "")[:300])
-        run.state, run.why = "failed", f"the session failed (exit {r.rc}): {detail or 'no JSON result'}"
+        stop = no_more_turns(res, r.err)
+        if stop:
+            run.state, run.stop, run.why = "stopped", stop, f"{NO_TURN_SAID[stop]}: {detail}"
+        else:
+            run.state, run.why = "failed", f"the session failed (exit {r.rc}): {detail or 'no JSON result'}"
         return None
     run.context = context_tokens(res)
     return res
@@ -629,9 +655,11 @@ def _count(res: dict, run: LotRun) -> None:
 
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
             quota: Callable[[], dict] = quota_now, say: Callable[[str], None] = lambda _l: None,
-            spend: list | None = None, clock: Callable[[], datetime] = _now, live: dict | None = None) -> LotRun:
+            spend: list | None = None, clock: Callable[[], datetime] = _now, live: dict | None = None,
+            tick: Callable[[str], None] = lambda _sid: None) -> LotRun:
     """Run one lot to its end (:data:`LotRun` states); the coordinator's restart at its threshold included. Each
-    turn's cost goes to ``spend`` (the night's), stamped by ``clock``; ``live["run"]`` is the run while it goes."""
+    turn's cost goes to ``spend`` (the night's), stamped by ``clock``; ``live["run"]`` is the run while it goes, and
+    ``tick`` is called with the session's id before each turn (a hand-over's own turn apart)."""
     s = _Session(lot, st, path, out_dir, runner, say)
     s.run.spend = spend if spend is not None else s.run.spend
     s.run.clock = clock
@@ -639,7 +667,9 @@ def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = defa
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
     while argv:
+        tick(s.sid)
         if _turn(argv, s.cwd, s.timeout, runner, s.result, s.run) is None:
+            s.cut_short()
             return s.run
         if not s.absorb():
             return s.run
@@ -676,6 +706,17 @@ class _Session:
             run.why = "the session reported failed" if status == "failed" else \
                 f"the session wrote no result at {self.result}"
         return False
+
+    def cut_short(self) -> None:
+        """What a turn that ended on an error had already written to its result file: its PRs, listed as never gated. A
+        turn that said ``done`` and only then met the usage limit, or a login that ended, is done: its lot does not
+        run again."""
+        res, run = read_result(self.result), self.run
+        run.prs += [p for p in prs_of(res) if p not in run.prs]
+        run.one_way_door = run.one_way_door or res.get("one_way_door") is True
+        run.note = str(res.get("note") or run.note)[:300]
+        if run.state == "stopped" and res.get("status") == "done":
+            run.state, run.why = "done", ""
 
     def bound(self, quota: Callable[[], dict]) -> tuple[str, str]:
         """(state, why) when the lot gets no further turn for the quota or its turns; ('', '') when it may."""
@@ -720,6 +761,7 @@ class _Session:
                  f"{run.restarts + 1}")
         hand = self.argv("--resume", handover_prompt(lot, self.result, note, pct))
         if _turn(hand, self.cwd, self.timeout, self.runner, self.result, run) is None:
+            self.cut_short()
             return []
         if not note.is_file():
             run.state, run.why = "failed", f"the hand-over note was not written at {note}"
@@ -769,10 +811,18 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
          "stop": {"reason": "", "detail": ""}, "lots": []}
     d["stop"] = _blocked(st, state, plan(st, lots, launch, d["quota_start"], start), launch, d["quota_start"])
     live: dict = {}
+
+    def tick(sid: str) -> None:
+        """The digest with the lot in flight, before each of its turns and before its PRs are gated: all that a run
+        killed outright leaves."""
+        row = dict(live.get("rec") or live["run"].to_json())
+        row["sessions"] = [*row["sessions"], *([sid] if sid and sid not in row["sessions"] else [])]
+        with contextlib.suppress(OSError):   # said when the lot's row is written, or at the end
+            write_digest({**d, "lots": [*d["lots"], row]})
     try:
         for lot in lots:
             live.clear()
-            d["lots"].append(_one_lot(lot, d, st, (launch["path"], out_dir, runner, q, say, spend, now), live))
+            d["lots"].append(_one_lot(lot, d, st, (launch["path"], out_dir, runner, q, say, spend, now, tick), live))
             live.clear()
             write_digest(d)
     except BaseException as exc:
@@ -781,6 +831,10 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
             d["lots"].append(_in_flight(live, d["stop"]["detail"]))
         raise
     finally:
+        ran = {r.get("id") for r in _states(d["lots"], "done", "checkpoint")}
+        ran = [x for x in lots if x.get("id") in ran]
+        if any(x in ran for x in lots_of(load_queue(aside=False))):   # another writer held the queue then: a lot left
+            _dequeue(d, ran)                                         # in it would run again the next night
         d["quota_end"] = q()
         d["ended"] = iso(now())
         write_digest(d)
@@ -811,19 +865,21 @@ def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
 def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
     """One lot's row of the digest: run when it may (the night's stop updated), out of the queue once it ran to its
     end, before its PRs are gated (a lot that pushed is never run again). ``live`` holds the lot in flight for a
-    crash's row; ``ctx`` is (claude's path, the runs folder, the runner, the quota, say, the night's spend, clock)."""
-    path, out_dir, runner, quota, say, spend, clock = ctx
+    crash's row; ``ctx`` is (claude's path, the runs folder, the runner, the quota, say, the night's spend, clock,
+    tick)."""
+    path, out_dir, runner, quota, say, spend, clock, tick = ctx
     rec = _lot_row(lot, d, st, quota)
     if rec is not None:
         return rec
     say(f"night: {lot['id']} starts")
     live["lot"] = lot
-    lr = run_lot(lot, st, path, out_dir, runner, quota, say, spend=spend, clock=clock, live=live)
+    lr = run_lot(lot, st, path, out_dir, runner, quota, say, spend=spend, clock=clock, live=live, tick=tick)
     rec = live["rec"] = lr.to_json()
     rec["gate"] = []
     if lr.state in ("done", "checkpoint"):
         from . import nightgate
-        _dequeue(d, {lot["id"]})
+        tick("")   # its row on the disk before it leaves the queue: a run killed here loses neither
+        _dequeue(d, [lot])
         for p in lr.prs:
             rec["gate"].append(nightgate.gate_pr(p, lot, lr, st, runner))
     d["stop"] = _stop_after(lot, lr, rec["gate"]) or d["stop"]
@@ -864,11 +920,11 @@ def _lot_row(lot: dict, d: dict, st: dict, quota: Callable[[], dict]) -> dict | 
 
 
 def _stop_after(lot: dict, lr: LotRun, gates: list[dict]) -> dict | None:
-    """The night's stop after a lot ran: its failure, the quota between its turns, a merge the merger failed."""
+    """The night's stop after a lot ran: its failure, the quota or a login that ended, a merge the merger failed."""
     if lr.state == "failed":
         return {"reason": "failure", "detail": f"{lot['id']}: {lr.why}"}
     if lr.state == "stopped":
-        return {"reason": "quota", "detail": lr.why}
+        return {"reason": lr.stop, "detail": lr.why}
     if any(g["state"] == "failed" for g in gates):
         return {"reason": "failure", "detail": f"{lot['id']}: a merge failed"}
     if any(g.get("lot_merged") and g.get("doors") for g in gates):
@@ -876,13 +932,14 @@ def _stop_after(lot: dict, lr: LotRun, gates: list[dict]) -> dict | None:
     return None
 
 
-def _dequeue(d: dict, finished: set[str]) -> None:
-    """The lots that ran to their end taken out of the queue; a queue that cannot be written is said in the digest."""
+def _dequeue(d: dict, finished: list[dict]) -> None:
+    """The lots that ran to their end taken out of the queue, each only as it ran: one queued again under its id
+    meanwhile, with another brief, stays. A queue that cannot be written is said in the digest."""
     if not finished:
         return
-    fresh = load_queue()
     try:
-        _save(fresh, [x for x in lots_of(fresh) if x.get("id") not in finished])
+        _edit(lambda lots: [x for x in lots if x not in finished])
+        d.pop("queue_note", None)
     except (NightError, stateio.StateError, OSError) as exc:
         d["queue_note"] = f"the finished lots were left in the queue: {exc}"
 
@@ -898,24 +955,32 @@ def _states(rows: list[dict], *states: str) -> list[dict]:
 
 def summary(d: dict) -> dict:
     """The digest's sections: merged (by the night), merged by a lot itself (against its brief), held, the PRs of a
-    lot that failed, stopped or crashed (never gated), failed, the lots that wait (checkpointed, stopped), not run."""
+    lot that failed, stopped, crashed or still ran (never gated), failed, the lots that wait (checkpointed, stopped),
+    not run."""
     lots = d.get("lots") or []
     gates = [g for r in lots for g in r.get("gate") or []]
     by_lot = [g for g in gates if g.get("lot_merged")]
     ungated = [{**p, "lot": r.get("id"), "lot_state": r.get("state")} for r in lots
-               if r.get("state") in ("failed", "stopped", "crashed") and not r.get("gate") for p in r.get("prs") or []]
+               if (r.get("state") in ("failed", "stopped", "crashed", "running") or r.get("crashed") or not d.get("ended"))
+               and not r.get("gate") for p in r.get("prs") or []]
     return {"merged": [g for g in _states(gates, "merged") if not g.get("lot_merged")], "lot_merged": by_lot,
             "held": _states(gates, "held"), "ungated": ungated,
             "failed": _states(lots, "failed", "crashed") + _states(gates, "failed"),
             "checkpoint": _states(lots, "checkpoint", "stopped"), "not_run": _states(lots, "not_run", "skipped")}
 
 
+LEFT_AS = {"running": "was running", "done": "was done", "checkpoint": "was checkpointed"}   # a lot whose PRs no gate saw
+
+
 def _digest_head(d: dict) -> list[str]:
     qs, qe = d.get("quota_start") or {}, d.get("quota_end") or {}
     stop = d.get("stop") or {}
-    end = f"stopped: {stop.get('reason')}: {stop.get('detail')}" if stop.get("reason") else "ran to its end"
+    end = f"stopped: {stop.get('reason')}: {stop.get('detail')}" if stop.get("reason") else \
+        "ran to its end" if d.get("ended") else "the lots below are what it had written"
+    span = f"{d.get('started')} to {d.get('ended')}" if d.get("ended") else \
+        f"NOT ENDED (it is still running, or it was killed); started {d.get('started')}"
     return [f"# Night digest {str(d.get('started'))[:10]}", "",
-            f"{d.get('started')} to {d.get('ended')} on {d.get('host') or '-'}; merges "
+            f"{span} on {d.get('host') or '-'}; merges "
             f"{'on' if d.get('merge') else 'off'}; quota {qs.get('pct', '?')} % to {qe.get('pct', '?')} %; {end}", ""]
 
 
@@ -935,11 +1000,14 @@ def _lot_line(r: dict) -> str:
 def render_digest(d: dict) -> list[str]:
     s = summary(d)
     waiting = [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["held"]] + \
-        [f"- {p['repo']}#{p['number']}: pushed by {p['lot']}, which {p['lot_state']}: never gated" for p in s["ungated"]] + \
+        [f"- {p['repo']}#{p['number']}: pushed by {p['lot']}, which "
+         f"{LEFT_AS.get(p['lot_state'], p['lot_state'])}: never gated" for p in s["ungated"]] + \
         [f"- {r['id']} {'checkpointed' if r.get('state') == 'checkpoint' else r.get('state')}: {r.get('why')}"
          for r in s["checkpoint"]]
     by_lot = [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["lot_merged"]]
-    return [*_digest_head(d),
+    note = [f"The queue: {d['queue_note']}. The next night would run them again: brain night remove ID", ""] \
+        if d.get("queue_note") else []
+    return [*_digest_head(d), *note,
             f"## Merged ({len(s['merged'])})",
             *([f"- {g['repo']}#{g['number']} {g.get('head', '')[:8]}".rstrip() for g in s["merged"]] or ["- none"]),
             *(["", f"## Merged by a lot itself, against its brief ({len(by_lot)})", *by_lot] if by_lot else []),
@@ -973,6 +1041,20 @@ def latest_digest(day: str = "") -> tuple[Path | None, dict]:
     except (OSError, ValueError) as exc:
         raise NightError(f"{f}: {exc}") from None
     return f, data if isinstance(data, dict) else {}
+
+
+def running() -> set[str] | None:
+    """The ids of the sessions this machine's night run started so far, the one in flight included (its digest's);
+    None when no run holds the lock (brain.governor counts them)."""
+    lock = filelock.Lock(RUN_LOCK, 0)
+    holder = lock.holder()
+    if not holder or lock.stale(holder):
+        return None
+    try:
+        _f, d = latest_digest()
+    except (NightError, OSError):
+        return set()
+    return {str(x) for r in d.get("lots") or [] if isinstance(r, dict) for x in r.get("sessions") or []}
 
 
 def refused(env=None) -> str:
