@@ -15,7 +15,8 @@ part_of WAVE`, `brain wave plan`) and answers its questions.
 | placements | brain.placement ([placements.md](placements.md)): pinned, a choice, earliest, latest, before or after an era's stage, with an item, its own lot, out |
 | the rank | brain.ranking: the owner's priority, the owner's order, value over effort |
 | points | the size: S 1, M 2, L 4, XL 8 (none: M) |
-| the capacity | `--items` and `--points`, else the median of what the last 3 reached waves closed (their done items and points), else 12 items and 32 points |
+| the capacity | `--items` and `--points`, else the median of what the last 3 reached waves closed (their done items and points), else 12 items and 32 points (a hosted slice: always these defaults, its host's waves never measured its own) |
+| the scope | a hosted project (`backlog:` in the registry, `brain.hosted`): its slice of its host's store alone, drafted in that store's wave places; a store with no wave is drafted from the first place, with no release to count from |
 | the lots | brain.lots' cutter (weighted surfaces, hot files, lot and chain caps), then gathered into 6 sessions at most |
 
 ## How it fills

@@ -70,8 +70,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import (closemerged, collisions, governor, lotpolicy, planclaims, quota, ready, resume, typologies, wavegate,
-               waveretro, waves)
+from . import (closemerged, collisions, governor, hosted, lotpolicy, planclaims, quota, ready, resume, typologies,
+               wavegate, waveretro, waves)
 from .lotpolicy import (CARRY_DAYS, POINTS, Ceiling, Params, budget_of, is_code, module_history, params_of,
                         points_of, split_command, starvation_line, starvation_slot)
 
@@ -164,9 +164,15 @@ class WavePlan:
     modules: dict = field(default_factory=dict)          # the modules' merged PRs read (:func:`module_history`)
     gate: dict = field(default_factory=dict)             # the pinned release read (brain.releasedeps.Gate.as_dict)
     gate_lines: list[str] = field(default_factory=list)  # what the plan says of it (none when it was read)
+    scope: dict = field(default_factory=dict)            # the project's slice planned (brain.hosted.Scope.as_dict)
+
+    @property
+    def open(self) -> bool:
+        """The open items in no wave (--open), not a wave's."""
+        return self.wid == waves.OPEN_WAVE
 
     def as_dict(self) -> dict:
-        return {"wave": self.wave, "id": self.wid, "caps": self.caps, "slot": self.slot, "merged": self.merged,
+        return {"wave": self.wave, "id": self.wid, "open": self.open, "scope": self.scope, "caps": self.caps, "slot": self.slot, "merged": self.merged,
                 "ceiling": {"items": self.params.ceiling.items, "points": self.params.ceiling.points},
                 "starvation": self.starvation, "carried": self.carried, "monoliths": self.monoliths,
                 "module_history": self.modules,
@@ -720,15 +726,40 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]],
     a gesture awaited: closemerged.kept_open) stay open, said ``kept`` (the wave's) and ``kept_outside`` (another
     wave's: close-merged --write would close them too, so the close advice weighs both, :func:`all_kept`). The life
     items (by ``kinds``) stay open too, said ``owner``, any wave's: close-merged leaves them to their owner as well, so
-    the close advice does not weigh them."""
-    ov = closemerged.overlay(pl, repos, pl.label(wid), kinds)
+    the close advice does not weigh them. A hosted slice (``pl.scope``) lists its own items alone; its host's merged
+    items still count done (the second part), its host's life items still stay open."""
+    ov = closemerged.overlay(pl, repos, _cycle(pl) if wid == waves.OPEN_WAVE else pl.label(wid), kinds)
     found = {i: [p.ref for p in prs] for i, prs in ov.to_close.items()}
     members = set(pl.items_of(wid))
-    return {"release": ov.version, "items": {i: v for i, v in found.items() if i in members},
-            "outside": {i: v for i, v in found.items() if i not in members}, "ranges": ov.ranges,
-            "skipped": ov.skipped, "kept": {i: why for i, why in ov.kept.items() if i in members},
-            "kept_outside": {i: why for i, why in ov.kept.items() if i not in members}, "owner": ov.owner,
-            "counted": "done"}, found
+    listed = {i for i in (*found, *ov.kept, *ov.owner) if pl.scope is None or pl.is_item(i)}   # a slice's own alone
+    away = listed - members
+    return {"release": ov.version, "items": _among(found, members), "outside": _among(found, away),
+            "ranges": ov.ranges, "skipped": ov.skipped, "kept": _among(ov.kept, members),
+            "kept_outside": _among(ov.kept, away), "owner": _among(ov.owner, listed), "counted": "done",
+            "slice": pl.scope is not None}, found
+
+
+def _among(said: dict, ids: set[str]) -> dict:
+    """``said`` for the items of ``ids`` alone, in its order."""
+    return {i: v for i, v in said.items() if i in ids}
+
+
+def open_merged(pl: waves.Plan, repos: list[tuple[str, Path]],
+                kinds: typologies.Kinds | None = None) -> tuple[dict, dict[str, list[str]]]:
+    """:func:`merged_of` for the open items in no wave, read on a copy of ``pl`` (left as it is): what brain wave plan
+    --open reads, for brain next's lots of a hosted slice. ({}, {}) without a repo."""
+    if not repos:
+        return {}, {}
+    cp = waves.build(dict(pl.nodes), pl.edges, pl.ddrs)
+    cp.claims, cp.foreign, cp.gate, cp.scope = pl.claims, pl.foreign, pl.gate, pl.scope
+    return merged_of(hosted.with_open(cp), waves.OPEN_WAVE, repos, kinds)
+
+
+def _cycle(pl: waves.Plan) -> str:
+    """The release whose PRs the open items' merges are read in (--open): the current wave's, else the last wave's
+    shipped one, else none (every repo skipped, the items open)."""
+    pend = waves.pending_waves(pl)
+    return pl.label(pend[0]) if pend else pl.shipped(pl.live[-1]) if pl.live else ""
 
 
 def as_done(pl: waves.Plan, ids) -> waves.Plan:
@@ -747,6 +778,7 @@ def as_done(pl: waves.Plan, ids) -> waves.Plan:
     nodes = {k: (done(k, n) if k in ids else n) for k, n in pl.nodes.items()}
     out = waves.build(nodes, pl.edges, pl.ddrs)
     out.claims, out.foreign, out.gate = pl.claims, pl.foreign, pl.gate   # what was read stays on the plan
+    out.scope = pl.scope
     return out
 
 
@@ -754,7 +786,8 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
          hot: tuple[str, ...] = (), repos: list[tuple[str, Path]] | None = None,
          include_merged: bool = False, merged: tuple[dict, dict] | None = None,
          read_merged: bool = True, workers: int | None = None, claims=None, today: date | None = None,
-         settings: Params | None = None, gate=None, kinds: typologies.Kinds | None = None) -> WavePlan:
+         settings: Params | None = None, gate=None, kinds: typologies.Kinds | None = None, scope=None,
+         open_: bool = False) -> WavePlan:
     """The plan of ``wave`` (its release or id; default the current wave, brain next's) in ``store``. With ``repos``
     ((name, checkout)), the items their merged PRs deliver and not closed yet count as done (:func:`merged_of`; or
     ``merged``, that pair already read; none read when ``read_merged`` is false), unless ``include_merged`` keeps them
@@ -765,15 +798,17 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     convergence ceiling and the starvation slot's
     share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot). A
     prerequisite another store holds is read there, and one merged in the engine counts as met only once the pinned
-    release holds it (brain.ready.link; ``gate``, brain.releasedeps.Gate, when already read).
-    :class:`ValueError` when the store holds no such wave."""
+    release holds it (brain.ready.link; ``gate``, brain.releasedeps.Gate, when already read). ``scope``
+    (brain.hosted.Scope): the project's slice of the store alone is planned (brain.hosted.Scope.narrow); ``open_``: the
+    open items in no wave instead of a wave's (brain.hosted.with_open: lots outside any wave, no release label, no slot
+    to fill). :class:`ValueError` when the store holds no such wave."""
     pl = ready.link(planclaims.mark(waves.load(store, root), claims), root, store, gate)
-    wid = _wave_id(pl, wave, store)
+    wid = _planned(pl, scope, open_, wave, store)
     prm = settings if settings is not None else params_of(root)
     day = today or datetime.now(timezone.utc).date()
     if merged is None and repos and read_merged:
         merged = merged_of(pl, wid, repos, kinds)
-    pl, said = _overlaid(pl, merged, include_merged)
+    pl, said = _overlaid(pl, merged, include_merged, open_)
     history = history_hot(repos) if repos else {}
     st = resume.Store.load(store)
     mods = module_history(repos, st.nodes) if repos else {}
@@ -792,20 +827,25 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     wp = WavePlan(pl.label(wid), wid, units, numbered, [[lot.n for lot in g] for g in rounds], c.conflicts,
                   _hot_shared(units, numbered), caps, slot, said, c.possible, c.cuts,
                   _history_of(history, units), *_claims_of(pl, wid, claims), params=prm, modules=mods,
-                  gate=pl.gate.as_dict(), gate_lines=pl.gate.lines())
+                  gate=pl.gate.as_dict(), gate_lines=pl.gate.lines(),
+                  scope=hosted.as_dict(scope))
     _policy(wp, pl, st, c, (tuple(hot), hot_hist), day, project)
     return wp
 
 
 def _policy(wp: WavePlan, pl: waves.Plan, st: resume.Store, c: Cut, hot: tuple, day: date, project: str) -> None:
     """The plan's policy parts (brain.lotpolicy): carry-with, then the quick-win slot without the items carried, the
-    starvation slot without either's (no item proposed twice), the monolith candidates with their split items."""
+    starvation slot without either's (no item proposed twice), the monolith candidates with their split items. The
+    open items in no wave (--open) fill no wave's places: no carry-with, no slot."""
+    wp.monoliths = [{**m, "split": split_command(project, m["file"])} for m in c.monoliths]
+    if wp.open:
+        wp.slot = {}
+        return
     wp.carried = carry_with(pl, st, wp.wid, wp.lots, wp.units, wp.params.ceiling, *hot, day)
     if wp.carried:
         wp.slot = waves.quickwin_slot(pl, wp.wid, exclude=set(wp.carried))
     wp.starvation = starvation_slot(pl, wp.wid, wp.params.starvation, day,
                                     exclude={*wp.carried, *wp.slot.get("candidates", ())})
-    wp.monoliths = [{**m, "split": split_command(project, m["file"])} for m in c.monoliths]
 
 
 def carry_with(pl: waves.Plan, st: resume.Store, wid: str, lots: list[Lot], units: dict[str, Unit],
@@ -876,16 +916,26 @@ def _history_of(history: dict, units: dict[str, Unit]) -> dict:
     return {"files": touched, "read": history.get("read") or {}, "skipped": history.get("skipped") or {}}
 
 
-def _overlaid(pl: waves.Plan, merged: tuple[dict, dict] | None, include_merged: bool) -> tuple[waves.Plan, dict]:
+def _planned(pl: waves.Plan, scope, open_: bool, wave: str, store: Path) -> str:
+    """The id of what is planned: ``pl`` narrowed to ``scope`` (brain.hosted.Scope, when given), then the open items
+    in no wave (``open_``: brain.hosted.with_open) or the wave named, else the current one."""
+    if scope is not None:
+        scope.narrow(pl)
+    return waves.OPEN_WAVE if open_ and hosted.with_open(pl) else _wave_id(pl, wave, store)
+
+
+def _overlaid(pl: waves.Plan, merged: tuple[dict, dict] | None, include_merged: bool,
+              open_: bool = False) -> tuple[waves.Plan, dict]:
     """(the plan the lots are cut from, what the plan says of the merged items): them counted done, or kept open and
-    said so with ``include_merged``."""
+    said so with ``include_merged``; with ``open_``, the open set read again (the items counted done leave it)."""
     if not merged:
         return pl, {}
     said, found = dict(merged[0]), merged[1]
     if include_merged:
         said["counted"] = "open"
         return pl, said
-    return as_done(pl, found), said
+    done = as_done(pl, found)
+    return (hosted.with_open(done) if open_ else done), said
 
 
 def _wave_id(pl: waves.Plan, wave: str, store: Path) -> str:
@@ -897,7 +947,7 @@ def _wave_id(pl: waves.Plan, wave: str, store: Path) -> str:
         return wid
     pend = waves.pending_waves(pl)
     if not pend:
-        raise ValueError(f"no open wave in {store} (brain wave add)")
+        raise ValueError(f"no open wave in {store} (brain wave add; --open plans the open items in no wave)")
     return pend[0]
 
 
@@ -999,7 +1049,7 @@ def merged_lines(wp: WavePlan) -> list[str]:
     items = m.get("items") or {}
     how = ("still in the lots (--include-merged)" if m.get("counted") == "open"
            else "out of the lots, counted done")
-    advice = close_advice(m["release"], all_kept(m))
+    advice = advice_of(m)
     head = f"Merged, to close ({len(items)}): " + (
         ", ".join(f"{i} ({', '.join(v)})" for i, v in items.items()) + f"; {how}; {advice}" if items else "none")
     return [head] + _merged_tail(m)
@@ -1038,9 +1088,18 @@ def kept_lines(m: dict) -> list[str]:
     return out + ([f"merged, left to their owner, open ({len(owner)}): {', '.join(owner)}"] if owner else [])
 
 
-def close_advice(release: str, kept: dict) -> str:
+def advice_of(m: dict) -> str:
+    """:func:`close_advice` for what :func:`merged_of` said: a slice's (a hosted project, --where) by hand, always."""
+    return close_advice(m["release"], all_kept(m), bool(m.get("slice")))
+
+
+def close_advice(release: str, kept: dict, part: bool = False) -> str:
     """The command that closes the merged items: close-merged's --write, or, while some are kept open (it would close
-    them too), each closed by hand."""
+    them too), each closed by hand; a slice's (``part``: a hosted project, --where) by hand too, close-merged acting
+    on the whole wave, the items outside the slice kept open with it."""
+    if part:
+        return (f"brain item close each (a slice of the store: brain wave close-merged {release} acts on the whole "
+                "wave, its kept items too)")
     if not kept:
         return f"brain wave close-merged {release} --write"
     return (f"brain item close each (brain wave close-merged {release} --write would close the kept ones too, with "
@@ -1050,8 +1109,9 @@ def close_advice(release: str, kept: dict) -> str:
 def render(wp: WavePlan) -> list[str]:
     c = wp.caps
     ce = wp.params.ceiling
-    lines = [f"Wave {wp.wave} ({wp.wid}): {len(wp.units)} open item(s) in {len(wp.lots)} lot(s) over "
-             f"{len(wp.rounds)} round(s) (zero token; brain wave plan)",
+    head = "Open items in no wave (--open, no release label)" if wp.open else f"Wave {wp.wave} ({wp.wid})"
+    lines = [f"{head}: {len(wp.units)} open item(s) in {len(wp.lots)} lot(s) over "
+             f"{len(wp.rounds)} round(s) (zero token; brain wave plan)", *_scope_lines(wp.scope),
              f"Convergence: items share a lot on a code file, at most {ce.items} item(s) and {ce.points} size "
              f"point(s) a lot (S 1, M 2, L 4; config.json wave_plan.max_items, max_points); a lot's budget from its "
              "points: 400k up to 2, 600k up to 4", *_caps_lines(c)]
@@ -1059,6 +1119,17 @@ def render(wp: WavePlan) -> list[str]:
     if c.get("streams"):
         lines.append(f"Streams that fit now: {c['streams']['line']}")
     return _render_tail(wp, lines)
+
+
+def _scope_lines(scope: dict) -> list[str]:
+    """The slice planned, in one line ([] for a project's own store, whole)."""
+    if not scope or (not scope.get("host") and scope.get("where") is None):
+        return []
+    from . import hosted
+    where = f", where {hosted.describe(scope['where'])}" if scope.get("where") is not None else ""
+    if not scope.get("host"):
+        return [f"Scope: {scope['project']}'s store{where}"]
+    return [f"Scope: {scope['project']}, in {scope['host']}'s store {scope['store']}{where}"]
 
 
 def _caps_lines(c: dict) -> list[str]:
@@ -1143,12 +1214,13 @@ def _list(head: str, rows: list[str], n: int = 12) -> list[str]:
 
 def summary(wp: WavePlan) -> list[str]:
     """brain next's lines: the first round's lots and the count of the rest."""
+    what = "--open" if wp.open else wp.wave
     if not wp.rounds:
-        return [f"Lots (brain wave plan {wp.wave}): nothing open"]
+        return [f"Lots (brain wave plan {what}): nothing open"]
     first = wp.rounds[0]
     n_merged = len((wp.merged or {}).get("items") or {})
     merged = f", {n_merged} merged to close apart" if n_merged and wp.merged.get("counted") == "done" else ""
-    out = [f"Lots (brain wave plan {wp.wave}): {len(wp.lots)} lot(s) over {len(wp.rounds)} round(s){merged}; "
+    out = [f"Lots (brain wave plan {what}): {len(wp.lots)} lot(s) over {len(wp.rounds)} round(s){merged}; "
            "round 1:"]
     out += [f"  Lot {n}: {', '.join(wp.lots[n - 1].items)}" + ("" if wp.lots[n - 1].checked else " (unchecked)")
             + (f" (waits, {wp.lots[n - 1].waits})" if wp.lots[n - 1].waits else "") for n in first]
