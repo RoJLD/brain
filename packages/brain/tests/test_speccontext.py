@@ -125,7 +125,7 @@ def test_the_decisions_in_force_and_the_missing_sections_of_its_spec(bakery):
     got = parts(bakery, "wi-oven-brainstorm")
     assert ids(got["decisions"]) == ["adr-2026-10-05-two-ovens", "adr-2026-10-01-one-oven"]   # none far
     assert got["decisions"][0].endswith("(decides it)")
-    assert got["its"][0].endswith("Lessons applied, Backlog convergences, Vision fit, Build path")
+    assert got["its"][0].endswith(", ".join(speccontext.SECTIONS)) and len(speccontext.SECTIONS) == 4
     assert got["its"][1:] == ["- spec-oven: no section for Vision fit"]   # advice, on this line alone
 
 

@@ -37,7 +37,10 @@ from . import graph, lint, paths, projects, resume, targets, waves
 LINES = 190
 CAPS = {"lessons": 6, "revisit": 5, "reversals": 3, "memory": 4, "backlog": 14, "done": 4, "features": 10,
         "milestones": 5, "decisions": 8, "ddrs": 4}
-SECTIONS = ("Lessons applied", "Backlog convergences", "Vision fit", "Build path")
+SECTIONS = ("Lessons applied",        # what past work taught on the subject, and what it changes here
+            "Backlog convergences",   # the filed items it extends rather than doubles
+            "Vision fit",             # the milestone or the intent it serves
+            "Build path")             # the items it makes, in the order they can be built
 BRAINSTORM = re.compile(r"^\W*brainstorm\b", re.I)   # an item's title (brain.governor's, a session's)
 MIN_SHARED = 2     # the words two titles share before they are called close (one for a subject of one word)
 SUBJECT_WORDS = 14   # the rarest words of a long title: the others only bring noise

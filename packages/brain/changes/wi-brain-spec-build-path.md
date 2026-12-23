@@ -5,5 +5,5 @@ section: Added
   features that exist or are promised, the parts of the vision that are data (a missing one is said as a gap) and the
   decisions in force; each row says why it is there, the whole under 200 lines. `brain brief` writes it into the brief
   of an item that is a brainstorm (its title starts with the word, or its id ends with it). It also says which of a
-  brainstorm spec's four sections (Lessons applied, Backlog convergences, Vision fit, Build path) an existing spec of
+  brainstorm spec's four sections (what the lessons say, the backlog it meets, the vision, how to build it) a spec of
   the item lacks: advice on one line, no finding of `brain check` (`wi-brain-spec-build-path`).
