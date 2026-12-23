@@ -3,8 +3,8 @@
 samples (brain.sampletick) by time with the exec, events, guards and token ledgers. All is local and read only, at zero
 token, and UTC. Default: today.
 
-**What is known comes first**: the samples, their span and gaps (GAP_S without one), and each ledger. What is not known
-is said, and is ``null`` in ``--json``; it is never shown as 0:
+**What is known comes first**: the samples, their span and gaps (more than GAP_S, 15 min, without one), and each ledger.
+What is not known is said, and is ``null`` in ``--json``; it is never shown as 0:
 
 - a ledger that holds nothing for the period is ``missing``, with the reason; one that lacks some of its days or months
   has them in ``absent``, and a peak there, or before the ledger's first line, is unknown in it (:meth:`Ledger.knows`);
@@ -67,7 +67,7 @@ from .timing import fmt_duration
 
 HIGH = 0.9                         # of the period's highest value: from here a sample belongs to a peak
 MERGE_S = 300.0                    # two stretches this close are one peak
-GAP_S = sampletick.GAP_MAX_S       # this long without a sample is a gap: the tick gives no rate over it either
+GAP_S = sampletick.GAP_MAX_S       # longer than this without a sample is a gap: the tick gives no rate over it either
 BUSY_PCT = 70.0                    # the machine is busy: the module's docstring says where it comes from
 COVERED = 0.5                      # of a run's time in samples, for its CPU to be known
 PEAKS_SHOWN, LABEL_OWNERS, TASKS_SHOWN, SESSIONS_SHOWN, GAPS_SHOWN, ABSENT_SHOWN = 5, 3, 4, 3, 6, 5
@@ -153,7 +153,8 @@ def period(day: str | None, since: str | None, now: datetime) -> tuple[datetime,
             d = date.fromisoformat(day) if day else now.date()
             start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
             until = min(start + timedelta(days=1), now) if start <= now else now
-        start - timedelta(days=perf.SINCE_DAYS) - NAMES_BACK   # what is read before it: OverflowError in the year 1
+        if start - timedelta(days=perf.SINCE_DAYS) - NAMES_BACK < datetime(1970, 1, 1, tzinfo=timezone.utc):
+            raise OverflowError   # what is read before it too: Windows has no time before 1970
     except OverflowError:
         raise perf.PerfError(f"{said}: too far back") from None
     except ValueError:

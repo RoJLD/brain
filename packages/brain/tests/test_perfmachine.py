@@ -61,8 +61,13 @@ def _minutes(first="08:00", last="12:00", hot=("10:01", "10:05"), day=DAY, **kw)
     return out
 
 
+def _json(x):
+    """Compact, as the ledgers are written (brain.timing.line): the raw prefilters read that form."""
+    return json.dumps(x, separators=(",", ":"))
+
+
 def _write(path, lines, packed=False):
-    text = "".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines)
+    text = "".join((x if isinstance(x, str) else _json(x)) + "\n" for x in lines)
     path.parent.mkdir(parents=True, exist_ok=True)
     if packed:
         path.with_name(path.name + ".gz").write_bytes(gzip.compress(text.encode("utf-8")))
@@ -94,7 +99,7 @@ def _guards(home, rows, month="2026-11"):
 
 
 def _tokens(home, rows):
-    _write(home / "usage" / "sessions.json", [json.dumps({"v": 2, "rows": rows})])
+    _write(home / "usage" / "sessions.json", [_json({"v": 2, "rows": rows})])
 
 
 def _start(sid, at, name=None):
@@ -466,7 +471,7 @@ def test_another_hosts_samples_and_runs_are_never_joined(brain_home):
     mine, theirs = _minutes(), _minutes(hot=("11:01", "11:05"), host="box-b")
     _machine(brain_home, [x for pair in zip(mine, theirs, strict=True) for x in pair])
     with open(brain_home / "ledger" / "engine" / "exec-2026-11-10.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(_run("brain views", _t("10:01"), 200, host="box-b")) + "\n")
+        fh.write(_json(_run("brain views", _t("10:01"), 200, host="box-b")) + "\n")
     rep = _report()
     assert rep["cpu"] == want["cpu"] and rep["commands"] == want["commands"]
     assert rep["hosts"] == {HOST: 241, "box-b": 241} and rep["ledgers"]["exec"]["other_hosts"] == 1
@@ -633,7 +638,7 @@ def test_a_number_that_is_none_costs_its_own_measure(brain_home, where, number):
                  "interval_s": (line, "interval_s"), "owner": (line["processes"]["owners"][0], "cpu_pct"),
                  "disk": (line["disk_io"], "read_bps")}[where]
     part[key] = "@"
-    raw = json.dumps(line).replace('"@"', number)
+    raw = _json(line).replace('"@"', number)
     _machine(brain_home, [*_minutes(last="10:00"), raw, *_minutes("10:01")])
     rep = _report()                                                       # strict JSON: no NaN in it either
     assert rep["cpu"]["highest"] == 97.0 and rep["coverage"]["samples"] == 242 and "10:00-10:05" in _text()
@@ -646,7 +651,7 @@ def test_a_run_without_a_length_is_skipped(brain_home, number):
     _day(brain_home)
     want = _report()
     f = brain_home / "ledger" / "engine" / "exec-2026-11-10.jsonl"
-    bad = json.dumps(_run("brain check", _t("10:01"), 77)).replace(": 77", f": {number}")
+    bad = _json(_run("brain check", _t("10:01"), 77)).replace(":77", f":{number}")
     f.write_text(f.read_text(encoding="utf-8") + bad + "\n", encoding="utf-8")
     rep = _report()
     assert rep["cpu"] == want["cpu"] and rep["commands"] == want["commands"] and rep["ledgers"]["exec"]["skipped"] == 1
@@ -673,7 +678,8 @@ def test_a_machine_that_hardly_worked_has_its_peak_too(brain_home):
 
 
 @pytest.mark.parametrize("argv", [["--day", "0001-01-01"], ["--since", "99999999d"], ["--since", "99999999999999d"],
-                                  ["--since", "0001-01-01T00:00:00+14:00"]])
+                                  ["--since", "0001-01-01T00:00:00+14:00"], ["--day", "1969-12-31"],
+                                  ["--day", "1970-01-20"], ["--since", "1960-01-01"]])
 def test_a_period_out_of_the_calendar_is_exit_2(brain_home, capsys, argv):
     assert perfmachine.main(argv, out=io.StringIO(), now=NOW) == 2
     assert argv[1] in capsys.readouterr().err
@@ -738,7 +744,7 @@ def test_a_damaged_packed_file_beside_a_good_one_costs_itself(brain_home):
 # --- the lines each number draws ------------------------------------------------------------------------------------
 
 def test_busy_is_from_70_percent(brain_home):
-    lines = [_sample(_t("08:00") + timedelta(minutes=i), 65.0 if i < 60 else 75.0) for i in range(120)]
+    lines = [_sample(_t("08:00") + timedelta(minutes=i), 69.9 if i < 60 else 70.0) for i in range(120)]
     _machine(brain_home, lines)
     _exec(brain_home, _some("brain next", "08:10", 6, 3) + _some("brain next", "09:10", 6, 9))
     row = _row(_report(), "brain next")
@@ -746,10 +752,10 @@ def test_busy_is_from_70_percent(brain_home):
 
 
 def test_a_run_counts_when_half_of_it_is_in_samples(brain_home):
-    """Samples to 08:10:00, then none for an hour: 60 % of the first runs is covered, 40 % of the others."""
+    """Samples to 08:10:00, then none for an hour: 50 % of the first run is covered, 49 % of the others."""
     _machine(brain_home, [*_minutes("08:00", "08:10", hot=None), *_minutes("09:10", "10:00", hot=None)])
-    _exec(brain_home, [_run("brain next", _t("08:09"), 100), _run("brain next", _t("08:09:20"), 100),
-                       _run("brain next", _t("08:09:20"), 100)])
+    _exec(brain_home, [_run("brain next", _t("08:09:10"), 100), _run("brain next", _t("08:09:11"), 100),
+                       _run("brain next", _t("08:09:11"), 100)])
     row = _row(_report(), "brain next")
     assert (row["runs"], row["quiet"]["runs"], row["uncovered"]) == (3, 1, 2)
 
@@ -773,10 +779,66 @@ def test_the_busy_runs_are_the_periods_and_the_quiet_ones_of_its_versions(brain_
     assert row["quiet"] == {"runs": 10, "median_s": 3.0}
 
 
-def test_stretches_ten_minutes_apart_are_two_peaks(brain_home):
-    _machine(brain_home, [_sample(_t("09:00") + timedelta(minutes=i), 90.0 if i in (10, 20) else 10.0)
-                          for i in range(30)])
-    assert _report()["cpu"]["count"] == 2
+@pytest.mark.parametrize("again, count", [("09:16", 1), ("09:16:01", 2)])
+def test_stretches_five_minutes_apart_are_one_peak_and_no_more(brain_home, again, count):
+    """High to 09:10, then again over the minute before ``again``: 300 s apart, or 301."""
+    _machine(brain_home, [*_minutes("09:00", "09:09", hot=None), _sample(_t("09:10"), 90.0),
+                          *_minutes("09:11", "09:15", hot=None), _sample(_t(again), 90.0)])
+    assert _report()["cpu"]["count"] == count
+
+
+@pytest.mark.parametrize("cpu, label", [(80.0, "tool 40 %, unattributed 40 %"),
+                                        (80.2, "mostly unattributed 40 %; named: tool 40 %")])
+def test_mostly_is_strictly_more_than_the_named_owners(brain_home, cpu, label):
+    owners = [{"kind": "other", "name": "tool.exe", "count": 1, "cpu_pct": 40.0, "rss_mb": 10}]
+    _line_day(brain_home, _sample(_t("10:00:30"), cpu, owners, interval=30.0))
+    assert _report()["cpu"]["peaks"][0]["label"] == label
+
+
+@pytest.mark.parametrize("grown, mostly", [(10_000, False), (9_999, True)])
+def test_a_memory_peak_is_told_by_half_of_its_growth(brain_home, grown, mostly):
+    """The commit charge grew by 20,000 MiB, from 40,000."""
+    held = [{"kind": "other", "name": "tool.exe", "count": 1, "cpu_pct": 1.0, "rss_mb": 1000}]
+    _machine(brain_home, [*(_sample(_t("09:00") + timedelta(minutes=i), owners=held) for i in range(9)),
+                          _sample(_t("09:09"), owners=[{**held[0], "rss_mb": 1000 + grown}], mem=60.0)])
+    assert _report()["memory"]["peaks"][0]["label"].startswith("mostly unattributed") is mostly
+
+
+@pytest.mark.parametrize("last, gaps", [("08:16", []), ("08:16:01", [["08:00", "08:15", 901]])])
+def test_a_gap_is_more_than_fifteen_minutes(brain_home, last, gaps):
+    """From 08:00 to the minute that ends at ``last``; one without an interval covers what is no gap."""
+    now = _t(last)
+    _machine(brain_home, [_sample(_t("00:00") + timedelta(minutes=i)) for i in range(481)] + [_sample(now)])
+    got = _report("--day", "2026-11-10", now=now + timedelta(seconds=1))["coverage"]
+    assert [[g["from"][11:16], g["to"][11:16], g["seconds"]] for g in got["gaps"]] == gaps
+    bare = now - timedelta(minutes=1)            # 900 s after 08:00, or 901
+    _machine(brain_home, [_sample(_t("08:00")), _sample(bare, interval=None)])
+    got = _report("--day", "2026-11-10", now=bare + timedelta(seconds=1))["coverage"]
+    assert got["covered_s"] == (60 if gaps else 960)
+
+
+def test_the_usual_memory_is_the_median_an_unnamed_owner_counting_0(brain_home):
+    rows = [{"a": 30.0, "b": 9.0, "c": 8.0}, {"a": 10.0, "b": 3.0}, {"a": 40.0, "c": 2.0, "d": 7.0},
+            {"a": 20.0, "b": 6.0}]
+    pts = [perfmachine.Point(i, i, 1.0, commit=float(10 * i), owners=tuple(
+        (("other", k, ""), "", 1.0, v) for k, v in row.items())) for i, row in enumerate(rows)]
+    pts.append(perfmachine.Point(9, 9, 1.0, commit=99.0))        # it names no process: it is no sample of theirs
+    usual, commit = perfmachine.usual_memory(pts)
+    assert {k[1]: v for k, v in usual.items()} == {"a": 25.0, "b": 4.5, "c": 1.0} and commit == 20.0
+    assert {k[1]: v for k, v in perfmachine.usual_memory(pts[:3])[0].items()} == {"a": 30.0, "b": 3.0, "c": 2.0}
+
+
+def test_only_the_runs_of_the_period_are_counted_and_none_after_it_is_judged(brain_home):
+    """The day has 6 runs and one that ends on its first instant; the eve's have no sample, the next day's have."""
+    eve, morrow = DAY - timedelta(days=1), DAY + timedelta(days=1)
+    _machine(brain_home, _minutes(hot=None))
+    _machine(brain_home, _minutes(hot=None, day=morrow), "2026-11-11")
+    _exec(brain_home, _some("brain next", "08:10", 6, 3) + [_run("brain next", eve + timedelta(hours=23.75), 900)])
+    _exec(brain_home, _some("brain next", "08:10", 4, 3, day=eve), "2026-11-09")
+    _exec(brain_home, [_run("brain next", _t("23:45"), 900), *_some("brain next", "08:10", 5, 50, day=morrow)],
+          "2026-11-11")
+    row = _row(_report(), "brain next")
+    assert (row["runs"], row["uncovered"], row["quiet"]) == (7, 1, {"runs": 6, "median_s": 3.0})
 
 
 def test_the_tokens_are_those_of_every_hour_the_peak_touches(brain_home):

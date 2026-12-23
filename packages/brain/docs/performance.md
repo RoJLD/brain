@@ -65,13 +65,15 @@ python -m brain.perfmachine [--day YYYY-MM-DD | --since 7d] [--host HOST] [--top
 
 It answers « what are we doing when the machine is at its highest? »: the samples of `brain sample --tick` joined by
 time with the exec, events, guards and token ledgers (`brain.perfmachine`, `wi-brain-perf-machine-join`), for today by
-default. Local, read only, at zero token, in UTC. Measured on a loaded machine: 5 to 8 s for a day, 12 s for 28 days;
-most of it reads the exec ledger's last 28 days, so it grows with what that ledger holds.
+default. Local, read only, at zero token, in UTC. On a loaded machine it takes about 9 s for a day and 10 to 25 s for 28
+days: even for one day it reads the last 28 days of the exec ledger and of the raw samples, so it grows with what they
+hold.
 
-- **What is known comes first**: the samples, the time they cover, the gaps of 15 min or more, and each ledger. What is
-  not known is said, and is `null` in `--json`, never 0: a ledger that is not there (« no guards ledger for 2026-12 »,
-  listed in `missing`), a peak on a day or in a month the ledger has no file for (its `absent`) or before its first
-  line, a measure a sample lacks, the tokens after the token ledger's last write (« token ledger as of 10:30 »).
+- **What is known comes first**: the samples, the time they cover, the gaps of more than 15 min, and each ledger. What
+  is not known is said, and is `null` in `--json`, never 0: a ledger that is not there (« no guards ledger for
+  2026-12 », listed in `missing`), a peak on a day or in a month the ledger has no file for (its `absent`) or before
+  its first line, a measure a sample lacks, the tokens after the token ledger's last write (« token ledger as of
+  10:30 »).
 - **A peak** is the samples within a tenth of the period's highest value, those 5 min apart or less taken as one, for
   the CPU and for the committed memory. The longest come first, and the one with the highest value is always shown. The
   line follows the period, so a quiet day has its peaks too.
