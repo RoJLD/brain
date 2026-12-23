@@ -220,7 +220,8 @@ def test_brain_next_cuts_its_lots_without_the_history(tmp_path, engine, monkeypa
     """brain next's summary leaves history_hot aside: one git log --numstat a repo on every call, in an MCP tool's
     time budget."""
     root = _store(tmp_path, [{"id": "wi-a", "title": "registry.py"}, {"id": "wi-b", "title": "registry.py"}])
-    monkeypatch.setattr(next_cmd, "_repos", lambda args, root: [SimpleNamespace(name="engine", path=engine)])
+    monkeypatch.setattr(next_cmd, "_repos",
+                        lambda args, root, pl, errors: [SimpleNamespace(name="engine", path=engine)])
     read = []
     monkeypatch.setattr(lots, "history_hot",
                         lambda *a, **kw: read.append(a) or {"files": {}, "read": {}, "skipped": {}})

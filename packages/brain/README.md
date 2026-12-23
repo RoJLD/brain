@@ -824,7 +824,11 @@ branch); so does a repo with no changelog fragment folder (a planning repo, whos
 which `close-merged` itself still reads. A merged item that still holds work stays open, listed as « merged, work left,
 kept open » with why: a standing item (`props.audit_repo` or `props.standing`), a step left (`props.left`) or a
 gesture awaited (`props.external_blocker`), another wave's apart (« kept open outside the wave », e.g. its standing debt item a fragment of a batch maps); while one is kept, of this wave or another, the plan says to close the others by hand, as
-`close-merged --write` would close the kept ones too. `--include-merged` keeps them in the lots, said merged;
+`close-merged --write` would close the kept ones too. A merged item that takes the owner's clause (a life item: its
+`props.typology`, else its project's `lifecycle.typologies`) stays open too, a prerequisite still to meet, listed as
+« merged, left to its owner, open » with the owner's command (`--json`: `merged.owner`); `close-merged` leaves it open
+as well, so the closing advice stays the same. `brain next`, `brain next --all` and `brain wave propose` read the same
+mapping. `--include-merged` keeps them in the lots, said merged;
 `--no-merged` reads no PR. Then each open item's predicted surface, weighted (`brain.collisions.weighted`): **strong** what says what it edits (a file, or a `brain.x`
 module read as `brain/x.py`, that its title, `props.where`, `props.size_reason` or `props.files` name; the CodeRefs of
 a feature it delivers with 6 CodeRefs or fewer; what a surface hook adds), **weak** what only stands near it (a file its
@@ -871,8 +875,12 @@ lots, and the plan says how many streams fit now: this session's live streams un
 round's lots, each at the sum of its items' recorded estimates (`props.cost_estimate`; none: the median session's),
 under `ask_over_pct` at the week's reset (docs/guards.md, « The wave quota gate »). `brain next` shows the current
 wave's first round, and that line; it counts the merged items done too (its wave's counts, its startable and open
-groups), said in one line, and the ones kept open in another. Its lots leave the hot files by history aside (one
-`git log --numstat` a repo on every call: `brain wave plan` reads them).
+groups), said in one line, and the ones kept open, or left to their owner, in others. When the typology catalog
+cannot be read (a broken install), no life item can be told: `brain next` goes on with every merged item counted open
+and says so on stderr (`--json`: `errors`), as `brain next --all` does in its own `errors`, while `brain wave plan` and
+`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:` the
+same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
+reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
 measures a wave at its close, at zero token (`brain.waveretro`, [docs/wave-retro.md](docs/wave-retro.md)): over the
@@ -902,7 +910,8 @@ a composed item waits on, those due before an era's
 exit, then by rank (`brain.ranking`), each after its open prerequisites (or stacked in the same wave within a chain
 of 3; an item its placement is `after`, in an earlier wave), within its placement's waves (a choice: one of its
 waves), within a capacity in items and points (S 1, M 2, L 4, XL 8: given, else what the last reached waves closed),
-a fifth of the places kept for quick wins; the items merged but not closed count done. Each wave gets its release (a
+a fifth of the places kept for quick wins; the items merged but not closed count done, but those that still hold work
+and the life items, left to their owner. Each wave gets its release (a
 minor when it holds a one-way door; a pending wave already composed keeps the plan's), its standing batches, its lots
 and rounds (`brain wave plan`'s cutter, gathered into six sessions at most), its size against the capacity and what
 waits on the owner; then the eras' due items, the items left out, the questions (a `with` pair split among them), the

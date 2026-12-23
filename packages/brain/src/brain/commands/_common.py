@@ -87,6 +87,13 @@ def _print_json(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
 
+def _kinds(args, root: Path, store: Path):
+    """What the typologies of ``store``'s items are read with (brain.typologies.Kinds): the project's lifecycle when the
+    store is its own, the brain's catalog. CatalogError, a ValueError, on a broken install."""
+    from .. import config, typologies
+    return typologies.Kinds(projects.lifecycle_for(_project(args, root), store), typologies.load(config.load(root)))
+
+
 def _repos(args, root: Path) -> list[projects.Repo]:
     try:
         return projects.repos_of(_project(args, root))

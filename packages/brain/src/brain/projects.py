@@ -513,6 +513,11 @@ def stores_of(p: Project) -> list[Path]:
     return list(p.stores) or [p.root / "notes" / "graph"]
 
 
+def lifecycle_for(p: Project, store: Path) -> dict | None:
+    """``p``'s lifecycle when ``store`` is one of its own, else None: another project's items read their own props."""
+    return p.lifecycle if store.resolve() in {s.resolve() for s in stores_of(p)} else None
+
+
 def _files(p: Project) -> dict[str, list[Path]]:
     """The files a project writes at its root, by kind (:func:`stores_of`); its decision logs are those research_graph
     covers for its first store (its defaults when it gets no option: brain.projects.layout)."""

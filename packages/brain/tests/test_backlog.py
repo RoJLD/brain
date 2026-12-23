@@ -7,7 +7,8 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from brain import alerts, backlog, cli, closemerged, config, contracts, faults, lots, planclaims, projects, ready, releasedeps, waves
+from brain import (alerts, backlog, cli, closemerged, config, contracts, faults, lots, planclaims, projects, ready,
+                   releasedeps, typologies, waves)
 
 TODAY = date(2026, 11, 10)
 MERGED_OF = lots.merged_of
@@ -146,6 +147,37 @@ def test_the_items_merged_and_not_closed_of_a_project_with_a_wave_count_done(bra
     monkeypatch.setattr(lots, "merged_of", lambda *a: ({}, {"wi-now": ["alpha #3"]}))
     a = by(data(brain)["projects"], "project")["alpha"]
     assert a["doing"] == 0 and a["wave"]["done"] == 1 and a["open"] == 8
+
+
+def test_a_merged_item_of_a_life_project_stays_open_to_its_owner(brain, monkeypatch):
+    monkeypatch.setattr(lots, "merged_of", MERGED_OF)
+    pr = closemerged.MergedPR("alpha", 3, "wi-now: a first part", "", "2026-11-09")
+    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, [pr], "v0.0.9..main"))
+    assert by(data(brain)["projects"], "project")["alpha"]["doing"] == 0   # counted done
+    (brain / "projects.yaml").write_text(REGISTRY.replace("{root: .}", "{root: ., lifecycle: {typologies: [life]}}"),
+                                         encoding="utf-8")
+    d = data(brain)
+    assert by(d["projects"], "project")["alpha"]["doing"] == 1 and d["errors"] == []
+
+
+def test_a_merged_item_is_read_with_the_brains_own_catalog(brain, monkeypatch):
+    """A sub-profile of life the brain's config.json declares is the owner's too; a catalog that cannot be read leaves
+    the merged items open, said."""
+    monkeypatch.setattr(lots, "merged_of", MERGED_OF)
+    pr = closemerged.MergedPR("alpha", 3, "wi-now: a first part", "", "2026-11-09")
+    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, [pr], "v0.0.9..main"))
+    write(brain, [node("wi-now", "doing", typology="health") if n["id"] == "wi-now" else n for n in ALPHA], ALPHA_EDGES)
+    assert by(data(brain)["projects"], "project")["alpha"]["doing"] == 0   # the engine's catalog alone: unknown
+    (brain / config.FILE).write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}, "typologies": {
+        "health": {"en": "Health", "parent": "life"}}}), encoding="utf-8")
+    assert by(data(brain)["projects"], "project")["alpha"]["doing"] == 1
+
+    def broken(cfg=None):
+        raise typologies.CatalogError("typologies.yaml: not readable")
+    monkeypatch.setattr(typologies, "load", broken)
+    d = data(brain)
+    assert by(d["projects"], "project")["alpha"]["doing"] == 1
+    assert "alpha: the merged items could not be read (typologies.yaml: not readable)" in d["errors"]
 
 
 def test_git_that_fails_leaves_the_items_open_and_is_said(brain, monkeypatch):
