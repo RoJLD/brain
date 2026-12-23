@@ -340,7 +340,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     and by the machine's scheduled tick, and ``sample-hour`` by a tick 30 days later: the upgrade arms no task, so
     both are read from their fixtures (tests/test_sampletick.py). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0);
     ``ack`` the acks ledger the hooks append to (brain.acks, since the release after 0.10.0); ``loops`` the brain's
-    loops.yaml, written by hand (brain.loops, since the release after 0.11.0)."""
+    loops.yaml, written by hand (brain.loops, since the release after 0.11.0); ``owner-card`` and ``owner-dossier``
+    the owner's card and the sections of their dossier, by hand too (brain.owner, since the release after 0.12.0)."""
     def found(base: Path, pattern: str) -> list[Path]:
         return sorted(base.glob(pattern)) if base.is_dir() else []
     return {"ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
@@ -355,7 +356,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
             "sample-hour": [],
             "brain-api": [], "msg": [], "lifecycle-report": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
-            "loops": found(root, "loops.yaml")}
+            "loops": found(root, "loops.yaml"), "owner-card": found(root, "notes/owner/card.yaml"),
+            "owner-dossier": found(root, "notes/owner/dossier/*.yaml")}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample", "sample-hour",
@@ -650,6 +652,11 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     # the brain's loops (brain.loops): written by hand; an engine before it never reads it, HEAD's sync renders its
     # view
     shutil.copyfile(fixture("loops", "older"), root / "loops.yaml")
+    # the owner's card and a section of their dossier (brain.owner): by hand; an engine before it never reads them
+    # (the template's boundary.yaml already sends notes/** to the personal side)
+    (root / "notes" / "owner" / "dossier").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(fixture("owner-card", "older"), root / "notes" / "owner" / "card.yaml")
+    shutil.copyfile(fixture("owner-dossier", "older"), root / "notes" / "owner" / "dossier" / "home.yaml")
     with (root / "boundary.yaml").open("a", encoding="utf-8", newline="\n") as fh:    # the template has no rule
         fh.write('  - {glob: "loops.yaml", side: personal, why: "the brain\'s loops as data"}\n')
         fh.write('  - {glob: "notes/loops_graph.md", side: generated, why: "brain sync (brain.loops)"}\n')

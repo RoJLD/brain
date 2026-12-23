@@ -19,7 +19,8 @@ repo. It refuses, one finding per line, exit code 1:
   placeholder; a line that carries ``public-check:allow`` passes;
 - ``file``: a data or sealed file: Parquet, Feather, Arrow, SQLite, DuckDB anywhere; CSV, TSV, JSONL under a data
   folder (``data/``, ``datasets/``, ``raw/``, ``exports/``, ``dumps/``, ``ledger/``); ``*.age``, ``*.gpg``, ``*.pgp``;
-  the vault's ``heirs.yaml`` and ``members.yaml``; ``.env`` files and key files (``*.pem``, ``*.key``, ``*.p12``,
+  the vault's ``heirs.yaml`` and ``members.yaml``; any file under a ``notes/owner/`` folder, the owner's card and
+  dossier (brain.owner: the engine's fixtures of them live elsewhere, with an invented owner); ``.env`` files and key files (``*.pem``, ``*.key``, ``*.p12``,
   ``*.pfx``, ``id_rsa``, ``id_ed25519``); the reference library's binaries, PDF and EPUB (spec-brain-second-brain
   §3.13; a document meant to be published goes under ``public.allow``);
 - ``domain``: a domain's own refusals, from its template: ``public.patterns`` (``{name: regex}`` a line must not
@@ -363,6 +364,9 @@ def with_drafts(r: Rules, cfg: config.Config, files: list[str], history: bool) -
         r.drafts = fragmenttitles.drafts(cfg, r.graph)
 
 
+_OWNERS = re.compile(r"/notes/owner/(?:card\.|dossier/)")   # brain.owner's two formats, in clear or sealed
+
+
 def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
     """The finding of the file ``path`` itself: a data, sealed or key file, or a path a domain refuses."""
     if r.allowed(path):
@@ -371,6 +375,8 @@ def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
     name = parts[-1]
     ext = os.path.splitext(name)[1]
     what = _NAMES.get(name) or ("an environment file" if name.startswith(".env.") else "") or _ALWAYS.get(ext, "")
+    if not what and _OWNERS.search(f"/{path.lower()}"):
+        what = "the owner's card or dossier"
     if not what and ext in _UNDER_DATA and _DATA_DIRS & set(parts[:-1]):
         what = f"{_UNDER_DATA[ext]} under a data folder"
     if what:

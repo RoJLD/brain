@@ -196,7 +196,7 @@ class Finder:
         out = []
         name = self._store_path(f)
         if name is not None:
-            store = classes.store_of(self.stores(), name)
+            store = classes.store_of(self.stores(), name, Path(self.cfg.root))
             shown = name or str(f)
             if store is None:
                 out.append(f"{shown}, a file of the personal brain no store classes (private)")

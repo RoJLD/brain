@@ -21,6 +21,8 @@ BROKEN = [("unreadable", '{"v": 1, "identity": {"owner": "Ada"},}', "brain confi
           ("v above the known one", json.dumps({**GOOD, "v": 99}), "brain update"),
           ("public.repos not a list", json.dumps({**GOOD, "public": {"repos": "acme/engine"}}), "public.repos is a str"),
           ("public.deny not an object", json.dumps({**GOOD, "public": {"deny": ["Ada"]}}), "public.deny is a list"),
+          ("public.message_guard not a yes or no", json.dumps({**GOOD, "public": {"message_guard": "true"}}),
+           "public.message_guard is a str, not true or false"),
           ("v not a whole number", json.dumps({**GOOD, "v": 99.0}), "v is 99.0"),
           ("v a string", json.dumps({**GOOD, "v": "2"}), "v is '2'")]
 

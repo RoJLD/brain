@@ -1,0 +1,25 @@
+# notes/owner/card.yaml as the first engine that reads it writes it (v 1): an invented owner, Ada, who runs a tea house.
+v: 1
+person: ada
+updated: 2026-01-12
+level:
+  masters: [tea blending, bookkeeping]
+  discovering: [pottery glazes]
+  evidence: [docs/tea-house.md]
+way_of_working: rules/global.md
+priority:
+  now: open the second tea house
+  detours: [new pottery kilns]
+  except: [a leaking kettle]
+  set: 2026-01-10
+pushback: {state: on}
+goals:
+  short: open the second tea house
+  mid: train two apprentices
+  long: write the tea book
+  source: docs/tea-house.md
+constraints:
+  - no task on a market morning
+sources:
+  - {ref: docs/tea-house.md, class: private, read: 2026-01-10}
+  - {ref: "https://example.com/ada", class: public, read: 2026-01-10}
