@@ -230,8 +230,11 @@ def _checkout(folder: str, dot: str) -> tuple[Path, Path] | None:
             return None
         if os.path.basename(common) != ".git":   # a bare repo's worktree
             return None
-    if not (_HEAD.fullmatch(_short(os.path.join(gitdir, "HEAD"))) and os.path.isdir(os.path.join(common, "objects"))
-            and os.path.isdir(os.path.join(common, "refs")) and _plain(os.path.join(common, "config"))
+    # git takes a .git for a repo's when its HEAD is one and its objects and refs can be entered (is_git_directory: any
+    # name it may access); a folder is asked of them here, which is stricter: git reads the rest
+    held = [os.path.join(common, name) for name in ("objects", "refs")]
+    if not (all(os.path.isdir(f) and os.access(f, os.X_OK) for f in held)
+            and _HEAD.fullmatch(_short(os.path.join(gitdir, "HEAD"))) and _plain(os.path.join(common, "config"))
             and _mine(folder, dot, gitdir)):
         return None
     return Path(folder), Path(os.path.realpath(common)).parent

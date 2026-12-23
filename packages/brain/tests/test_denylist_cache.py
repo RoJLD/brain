@@ -1,5 +1,5 @@
-"""What a cold guard asks of git (wi-brain-guard-push-deadline-under-load): the checkout of a folder and its main one are
-read from the file system when its shape leaves no doubt, and asked of git for any other; the answer is git's own."""
+"""What a cold guard asks of git (wi-brain-guard-push-deadline-under-load): the checkout of a folder and its main one
+are read from the file system when its shape leaves no doubt, and asked of git for any other; the answer is git's own."""
 import os
 import shutil
 import subprocess
@@ -72,8 +72,9 @@ def test_a_folder_in_no_repo_and_a_missing_one_start_no_git(lab, tmp_path, runs)
     missing = tmp_path / "plain" / "gone" / "deeper"
     assert paths.main_checkout(missing) is None and paths.main_checkout(missing) is None
     assert paths.main_checkout(lab / "notes" / "graph" / "a.yaml") is None   # a file is no folder: git says so too
-    assert _said(tmp_path / "plain" / "in") == (None, None) == _asked(tmp_path / "plain" / "in")
-    assert runs[:0] == [] and [c for c in runs if "rev-parse" in c and str(missing) in c] == []
+    assert _said(tmp_path / "plain" / "in") == (None, None)
+    assert runs == []
+    assert _asked(tmp_path / "plain" / "in") == (None, None)   # and it is what git says
 
 
 def test_a_repo_made_later_is_seen(tmp_path, make_repo, cold):
@@ -126,6 +127,14 @@ def _shapes(lab: Path, tmp_path: Path, make_repo) -> dict[str, Path]:
     inside = lab / "notes" / "empty"
     (inside / ".git").mkdir(parents=True)
     out["an empty .git folder in a repo"] = inside
+    for name, has in (("neither objects nor refs", ()), ("no objects", ("refs",)), ("no refs", ("objects",))):
+        stub = lab / "notes" / name.replace(" ", "-")   # a HEAD and a plain config alone: git goes on up to the repo
+        (stub / ".git").mkdir(parents=True)
+        for f in ("HEAD", "config"):
+            shutil.copy(lab / ".git" / f, stub / ".git" / f)
+        for folder in has:
+            (stub / ".git" / folder).mkdir()
+        out[f"a stub .git with {name}"] = stub
     out["a .git file that points nowhere"] = _git_file(lab, tmp_path / "lost", "gitdir: ../nowhere\n")
     out["a .git file that is none"] = _git_file(lab, tmp_path / "text", "a note\n")
     return out
@@ -150,6 +159,21 @@ def test_a_folder_that_tells_cases_apart_is_read_as_it_is_spelled(make_repo, tmp
         pytest.skip("no case-sensitive folder on this file system")
     repo = make_repo("cs/Work/Engine", {"Notes/a": "a\n"})
     assert paths.main_checkout(repo / "Notes") == repo == _asked(repo / "Notes")[1]
+
+
+def test_a_configuration_given_to_git_alone_is_git_s_to_read(lab, tmp_path, monkeypatch, runs):
+    """git -c core.worktree=X gives it to its children by a variable: the folder that holds .git is not the top."""
+    moved = f"core.worktree={(tmp_path / 'plain').as_posix()}"
+    for given in ({"GIT_CONFIG_PARAMETERS": f"'{moved}'"},
+                  {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.worktree",
+                   "GIT_CONFIG_VALUE_0": moved.partition("=")[2]}):
+        with monkeypatch.context() as m:
+            for name, value in given.items():
+                m.setenv(name, value)
+            m.setattr(denylist, "_TOP", {})
+            m.setattr(paths, "_MAIN", {})
+            assert paths.git_place(lab) is None, given
+            assert _said(lab) == _asked(lab), given
 
 
 @pytest.mark.parametrize("name", ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES"])
