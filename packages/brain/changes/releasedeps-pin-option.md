@@ -1,5 +1,5 @@
 section: Fixes
 
-- `brain next`, `brain wave plan` and the alerts no longer hand `config.json`'s `engine.pin` to git as it is: a pin that
-  starts with `-` (say `--output=FILE`), now or in the file's history, was read by `git log` as an option. No such pin
-  reaches git; the releases then read « not checked », with the reason.
+- A pin of `config.json` (`engine.pin`, or one the file's history holds) that looks like an option is no longer passed
+  to git when the pinned release is read (`brain next`, `brain wave plan`, the alerts): the releases read « not
+  checked », with the reason, as for a tag the clone does not hold.
