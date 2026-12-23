@@ -629,7 +629,7 @@ def test_a_linked_worktree_shows_a_session_no_personal_store(brain, capsys, monk
         "garden: {root: garden, parent: personal, lifecycle: {typologies: [life]}}\n", encoding="utf-8")
     for argv in (["init", "-q"], ["add", "-A"], ["-c", "user.name=Ada", "-c", "user.email=ada@example.org",
                  "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"], ["worktree", "add", "-q", str(wt)]):
-        subprocess.run(["git", "-C", str(me), *argv], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(me), *argv], check=True, capture_output=True, timeout=60)
     monkeypatch.setenv("BRAIN_CONFIG", str(me / "config.json"))
     monkeypatch.setenv("BRAIN_PROJECTS", str(me / "projects.yaml"))
 
