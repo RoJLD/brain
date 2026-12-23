@@ -43,8 +43,9 @@ class Bare:
         self.repo(source, "config.json")
         self.git("config", "--global", f"url.{tmp}/github/.insteadOf", "https://github.com/")
 
-    def git(self, *args: str) -> None:
-        subprocess.run(["git", *args], env=self.env, check=True, capture_output=True)
+    def git(self, *args: str, stdin: str = "") -> str:
+        return subprocess.run(["git", *args], env=self.env, check=True, capture_output=True, text=True,
+                              input=stdin).stdout.strip()
 
     def repo(self, path: Path, *files: str) -> None:
         path.mkdir(parents=True, exist_ok=True)
@@ -131,25 +132,85 @@ def test_no_downloader_names_the_root_line(bare):
     assert not (bare.home / ".local" / "installed").exists()
 
 
-@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen signs the tag")
-@pytest.mark.parametrize("known", [True, False])
-def test_the_engines_tag_is_verified_against_the_brains_keys(bare, known):
+@pytest.mark.parametrize("fails, downloads, said", [("PowerShell", 1, "a home install failed"),
+                                                    ("cli/cli", 2, "a home install failed"),
+                                                    ("nothing", 2, "gh is missing")])
+def test_any_of_the_preflights_own_installs_failing_stops_before_the_next(bare, fails, downloads, said):
+    """The real preflight.sh on a machine with neither pwsh nor gh prints two installs, each an && chain, which sh -e
+    does not stop at: the first one's failure must not be covered by the second's success."""
+    shutil.copy(SCRIPT.with_name("preflight.sh"), bare.installer / "preflight.sh")
+    (bare.bin / "gh").unlink()
+    bare.stub("uname", 'case $1 in -m) echo x86_64 ;; *) echo Linux ;; esac')
+    bare.stub("curl", f'case "$*" in *{fails}*) exit 22 ;; esac')
+    for util in ("sha256sum", "tar", "chmod", "ln"):   # nothing real is unpacked: gh is still missing at the end
+        bare.stub(util)
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert r.returncode == 1 and said in r.stderr, r.stderr
+    assert len(bare.calls("curl")) == downloads
+    assert len(bare.calls("ln")) == downloads - (fails != "nothing")
+
+
+needs_ssh = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen signs the tag")
+
+
+def signed_engine(bare, key: str = "release", options: str = 'namespaces="git" ') -> None:
+    """The engine at v9.9.9, signed with the test's own `release` key; `key` is the one the brain's allowed_signers
+    holds."""
     (bare.bin / "ssh-keygen").symlink_to(shutil.which("ssh-keygen"))
-    keys = {}
     for name in ("release", "other"):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(bare.tmp / name)], check=True)
-        keys[name] = (bare.tmp / f"{name}.pub").read_text(encoding="utf-8")
     source = bare.tmp / "github" / "ada" / "my-brain.git"
-    (source / "allowed_signers").write_text("ada " + keys["release" if known else "other"], encoding="utf-8")
+    (source / "allowed_signers").write_text(f"ada {options}" + (bare.tmp / f"{key}.pub").read_text(encoding="utf-8"),
+                                            encoding="utf-8")
     bare.repo(source, "config.json")
     bare.repo(bare.engine)
     bare.git("-C", str(bare.engine), "-c", "gpg.format=ssh", "-c", f"user.signingkey={bare.tmp / 'release'}",
              "tag", "-s", "v9.9.9", "-m", "v9.9.9")
+
+
+@needs_ssh
+@pytest.mark.parametrize("key, options, known", [("release", 'namespaces="git" ', True), ("release", "", True),
+                                                 ("release", 'namespaces="brain-decision" ', False),
+                                                 ("other", 'namespaces="git" ', False)])
+def test_the_engines_tag_is_verified_against_the_brains_keys(bare, key, options, known):
+    signed_engine(bare, key, options)
+    bare.git("config", "--global", "gpg.ssh.program", "/nonexistent/op-ssh-sign")   # an agent's: it cannot verify
     r = bare.run("--repo", "ada/my-brain", "--apply")
     assert r.returncode == 1
-    assert ("v9.9.9 is signed by" in r.stdout) is known
+    assert ("v9.9.9 is signed by" in r.stdout) is known, r.stderr
     assert ("NOT verified" in r.stderr) is not known
     assert len(bare.calls("preflight")) == (2 if known else 1)
+
+
+@needs_ssh
+def test_a_signed_tag_under_another_name_is_refused(bare):
+    """The signature covers the tag object, not the ref: v10.0.0 pointed at v9.9.9's signed tag object is a rollback,
+    even with v9.9.9 itself on the same commit."""
+    signed_engine(bare)
+    bare.git("-C", str(bare.engine), "update-ref", "refs/tags/v10.0.0", "refs/tags/v9.9.9")
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert r.returncode == 1 and "v10.0.0 is NOT verified" in r.stderr, r.stdout
+    assert len(bare.calls("preflight")) == 1
+
+
+@pytest.mark.parametrize("armor, program", [("PGP SIGNATURE", "gpg"), ("SIGNED MESSAGE", "gpgsm")])
+def test_a_signature_the_machines_keyring_calls_good_is_not_one_by_the_brains_keys(bare, armor, program):
+    """git picks the verifier from the signature's own type, whatever gpg.format says: an OpenPGP or X.509 signature by
+    anyone in the keyring ends verify-tag with 0 (here the signer's name even reads as ssh-keygen's answer)."""
+    bare.stub("ssh-keygen", "exit 1")
+    bare.stub(program, "cat > /dev/null\n"   # what git pipes, read: else git may meet a broken pipe
+                       "printf '\\n[GNUPG:] GOODSIG 0123456789ABCDEF Good \"git\" signature for ada with\\n'")
+    bare.repo(bare.tmp / "github" / "ada" / "my-brain.git", "allowed_signers")
+    bare.repo(bare.engine)
+    head = bare.git("-C", str(bare.engine), "rev-parse", "HEAD")
+    tag = bare.git("-C", str(bare.engine), "hash-object", "-t", "tag", "-w", "--stdin", stdin=(
+        f"object {head}\ntype commit\ntag v9.9.9\ntagger Ada <ada@example.com> 1700000000 +0000\n\nv9.9.9\n"
+        f"-----BEGIN {armor}-----\n\nAAAA\n-----END {armor}-----\n"))
+    bare.git("-C", str(bare.engine), "update-ref", "refs/tags/v9.9.9", tag)
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert bare.calls(program)   # git did ask the keyring
+    assert r.returncode == 1 and "v9.9.9 is NOT verified" in r.stderr, r.stdout
+    assert "is signed by" not in r.stdout and len(bare.calls("preflight")) == 1
 
 
 @pytest.mark.parametrize("args", [(), ("--repo",), ("--repo", "my-brain"), ("--repo", "a/b/c"), ("--repo", "a/$(b)"),

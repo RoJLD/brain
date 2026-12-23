@@ -140,6 +140,10 @@ def test_a_car_whose_ci_is_skipped_or_neutral_only_goes_one_by_one(tmp_path):
     ([{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SKIPPED"},
       {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}], True),
     ([{"__typename": "StatusContext", "state": "SUCCESS"}], True),
+    # wi-brain-ship-stamps-across-machines: the review stamp's status (brain review stamp --pr) is no CI run
+    ([{"__typename": "StatusContext", "context": "brain/review", "state": "SUCCESS"},
+      {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SKIPPED"}], False),
+    ([{"__typename": "StatusContext", "context": "brain/review", "state": "SUCCESS"}], False),
     ([], False), (None, False), ("garbage", False), ([None, 3], False)])
 def test_a_ci_proves_a_head_only_with_one_success(rollup, proved):
     assert mergetrain.ci_proved(rollup) is proved

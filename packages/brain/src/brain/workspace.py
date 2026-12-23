@@ -454,11 +454,11 @@ HOOK_EVENTS = ("SessionStart", "SubagentStart")
 
 def session_project(cwd: str | Path) -> projects.Project | None:
     """The registered project a session in ``cwd`` works on: the deepest whose root, or one of its repos, holds
-    ``cwd`` or the main checkout of the worktree ``cwd`` is in; None outside every one (today's session: nothing to
+    ``cwd``, or what ``cwd`` is in the main checkout of the worktree it lies in; None outside every one (today's session: nothing to
     add)."""
     here = Path(cwd).resolve()
-    main = paths.main_checkout(here)
-    places = [here] + ([main.resolve()] if main and main.resolve() != here else [])
+    main, twin = paths.main_checkout(here), paths.main_twin(here)
+    places = [here, twin] + ([main.resolve()] if main else [])
     best, depth = None, -1
     for p in projects.load().values():
         roots = [p.root]

@@ -19,7 +19,8 @@ repo. It refuses, one finding per line, exit code 1:
   placeholder; a line that carries ``public-check:allow`` passes;
 - ``file``: a data or sealed file: Parquet, Feather, Arrow, SQLite, DuckDB anywhere; CSV, TSV, JSONL under a data
   folder (``data/``, ``datasets/``, ``raw/``, ``exports/``, ``dumps/``, ``ledger/``); ``*.age``, ``*.gpg``, ``*.pgp``;
-  the vault's ``heirs.yaml`` and ``members.yaml``; ``.env`` files and key files (``*.pem``, ``*.key``, ``*.p12``,
+  the vault's ``heirs.yaml`` and ``members.yaml``; any file under a ``notes/owner/`` folder, the owner's card and
+  dossier (brain.owner: the engine's fixtures of them live elsewhere, with an invented owner); ``.env`` files and key files (``*.pem``, ``*.key``, ``*.p12``,
   ``*.pfx``, ``id_rsa``, ``id_ed25519``); the reference library's binaries, PDF and EPUB (spec-brain-second-brain
   §3.13; a document meant to be published goes under ``public.allow``);
 - ``domain``: a domain's own refusals, from its template: ``public.patterns`` (``{name: regex}`` a line must not
@@ -363,6 +364,9 @@ def with_drafts(r: Rules, cfg: config.Config, files: list[str], history: bool) -
         r.drafts = fragmenttitles.drafts(cfg, r.graph)
 
 
+_OWNERS = re.compile(r"/notes/owner/(?:card\.|dossier/)")   # brain.owner's two formats, in clear or sealed
+
+
 def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
     """The finding of the file ``path`` itself: a data, sealed or key file, or a path a domain refuses."""
     if r.allowed(path):
@@ -371,6 +375,8 @@ def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
     name = parts[-1]
     ext = os.path.splitext(name)[1]
     what = _NAMES.get(name) or ("an environment file" if name.startswith(".env.") else "") or _ALWAYS.get(ext, "")
+    if not what and _OWNERS.search(f"/{path.lower()}"):
+        what = "the owner's card or dossier"
     if not what and ext in _UNDER_DATA and _DATA_DIRS & set(parts[:-1]):
         what = f"{_UNDER_DATA[ext]} under a data folder"
     if what:
@@ -388,11 +394,15 @@ def scan_tree(repo: Path, files: list[str], r: Rules) -> tuple[list[Finding], li
         f = file_finding(path, r)
         if f:
             out.append(f)
+        full = repo / path
         try:
-            if (repo / path).stat().st_size > MAX_FILE:
+            if full.is_symlink():   # git keeps a link's target as its text: scanned, never followed
+                out += scan_lines(path, [(1, os.readlink(full))], r)
+                continue
+            if not full.is_file() or full.stat().st_size > MAX_FILE:
                 unread.append(path)
                 continue
-            text = (repo / path).read_text(encoding="utf-8")
+            text = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             unread.append(path)
             continue
@@ -400,20 +410,31 @@ def scan_tree(repo: Path, files: list[str], r: Rules) -> tuple[list[Finding], li
     return out, unread
 
 
-def scan_history(repo: Path, rev_range: list[str], r: Rules) -> tuple[list[Finding], int]:
-    """The findings of the lines and files the commits of ``rev_range`` add, and how many commits it holds."""
-    shas = _out(repo, "rev-list", *rev_range).split()
+def _log(repo: Path, args: list[str]) -> str:
+    """git's output for ``args``; :class:`PublicError` when git fails (a history that cannot be read is never read
+    as empty: it would stamp what was not checked)."""
+    r = _git(repo, *args, timeout=300)
+    if r.returncode != 0:
+        raise PublicError(f"git {' '.join(diffs.shown(args))}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def scan_history(repo: Path, rev_range: list[str], r: Rules, text: bool = False) -> tuple[list[Finding], int]:
+    """The findings of the lines and files the commits of ``rev_range`` add, and how many commits it holds.
+    ``text``: every file's patch as text, whatever its attributes say (``-diff`` would show « Binary files differ »
+    and hide its lines: a PR's own .gitattributes, when the check runs on someone else's head)."""
+    shas = _log(repo, ["rev-list", *rev_range]).split()
     if not shas:
         return [], 0
     out: list[Finding] = []
-    log = _git(repo, *diffs.argv("log", "-p", "--cc", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
-               timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, diffs.argv("log", "-p", *(["--text"] if text else []), "--cc", "-U0", "--no-renames",
+                                "--format=%x00%H", *rev_range))
     for commit, files in diffs.log_records(log):   # brain.diffs: the engine's one reader
         for f in files:
             if f.new and (lines := f.added()):
                 out.extend(scan_lines(f.new, lines, r, commit))
-    names = _git(repo, *diffs.CONFIG, "log", "--name-only", "--diff-filter=AMR", "--no-renames", "--format=%x00%H",
-                 *rev_range, timeout=300).stdout.decode("utf-8", "replace")
+    names = _log(repo, [*diffs.CONFIG, "log", "--name-only", "--diff-filter=AMR", "--no-renames", "--format=%x00%H",
+                        *rev_range])
     commit = ""
     for raw in names.splitlines():
         if raw.startswith("\0"):
@@ -429,8 +450,7 @@ def scan_messages(repo: Path, rev_range: list[str], r: Rules) -> list[Finding]:
     """The findings of the commits' messages (path ``<message>``: every check of a line) and of their author's and
     committer's e-mail addresses (path ``<author>``: the generic e-mail shape; a no-reply address passes). A name is
     not checked: the owner signs a public commit as they sign its licence."""
-    log = _git(repo, "log", "--format=%x00%H%x00%ae%x00%ce%x00%B%x01", *rev_range,
-               timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, ["log", "--format=%x00%H%x00%ae%x00%ce%x00%B%x01", *rev_range])
     out: list[Finding] = []
     for record in log.split("\x01"):
         parts = record.lstrip("\r\n").split("\0")
@@ -447,18 +467,18 @@ def scan_messages(repo: Path, rev_range: list[str], r: Rules) -> list[Finding]:
 
 def _messages(repo: Path, rev_range: list[str]) -> list[tuple[str, str]]:
     """(sha, message) of the commits of ``rev_range``."""
-    log = _git(repo, "log", "--format=%H%x00%B%x01", *rev_range, timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, ["log", "--format=%H%x00%B%x01", *rev_range])
     parts = (r.lstrip("\r\n").partition("\0") for r in log.split("\x01"))
     return [(sha, body) for sha, _, body in parts if sha]
 
 
-def passages(repo: Path, rev_range: list[str]) -> list[privatecopy.Passage]:
+def passages(repo: Path, rev_range: list[str], text: bool = False) -> list[privatecopy.Passage]:
     """What the commits of ``rev_range`` publish: each file's added lines (a merge's own, ``--cc``: what resolving a
-    conflict wrote), and each message."""
+    conflict wrote), and each message; ``text`` as :func:`scan_history`'s."""
     out = [privatecopy.Passage("<message>", tuple(enumerate(body.splitlines(), 1)), sha)
            for sha, body in _messages(repo, rev_range)]
-    log = _git(repo, *diffs.argv("log", "-p", "--cc", "-U0", "--no-renames", "--format=%x00%H", *rev_range),
-               timeout=300).stdout.decode("utf-8", "replace")
+    log = _log(repo, diffs.argv("log", "-p", *(["--text"] if text else []), "--cc", "-U0", "--no-renames",
+                                "--format=%x00%H", *rev_range))
     return out + [privatecopy.Passage(f.new, tuple(f.added()), commit) for commit, files in diffs.log_records(log)
                   for f in files if f.new]
 
@@ -563,9 +583,11 @@ def _dedupe(found: list[Finding]) -> list[Finding]:
 
 
 def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False, remote: str = "",
-          engine: bool = False, pr_body: str | None = None) -> dict:
+          engine: bool = False, pr_body: str | None = None, since: str = "", slug: str = "") -> dict:
     """The findings of ``repo``, with what was read: {repo, slug, remote, head, files, unread, commits, gitleaks,
-    findings, counts, notes}."""
+    findings, counts, notes}. ``since`` (a ref): the history read is ``HEAD --not since`` instead of the commits
+    not on the remote (:func:`check_head`: a PR's commits beyond its base, already pushed); ``slug``: the repo's
+    owner/name when the remote's URL does not say it."""
     cfg = cfg or config.load()
     top = _out(repo, "rev-parse", "--show-toplevel")
     if not top:
@@ -587,7 +609,8 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         name, slug = "", engine_repo(cfg)
     else:
         files = boundary.tracked(repo)
-        name, slug = remote_of(repo, cfg, remote)
+        name, found = remote_of(repo, cfg, remote)
+        slug = slug or found
         if not is_public(slug, cfg):
             notes.append(f"{slug or 'this checkout'} is not in config.json public.repos: checked all the same, "
                          "not stamped")
@@ -599,18 +622,21 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
     if history and not engine and head:
-        rev_range = ["HEAD", "--not", f"--remotes={name}"] if name else ["HEAD"]
-        hist, commits = scan_history(repo, rev_range, r)
+        rev_range = (["HEAD", "--not", since] if since else ["HEAD", "--not", f"--remotes={name}"] if name
+                     else ["HEAD"])
+        hist, commits = scan_history(repo, rev_range, r, text=bool(since))
         found += hist
         pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")
         # a PR's text may name a decision: the Contract: line CONTRIBUTING asks for holds an ADR's id
         text_rules = replace(r, graph=None, drafts=None)
         found += [f for p in pr for f in scan_lines(p.path, p.rows, text_rules)]
-        copies, compared = copied((passages(repo, rev_range) if commits else []) + pr, r, cfg, slug, repo, name)
+        copies, compared = copied((passages(repo, rev_range, text=bool(since)) if commits else []) + pr, r, cfg,
+                                  slug, repo, name)
         found += copies
         notes += [n for n in (unseen, compared) if n]
         # no commit to read: gitleaks counts as run when it is there (the stamp's key says what the push will find)
-        leaks = gitleaks_history(repo, rev_range) if commits else ([] if gitleaks_exe() else None)
+        leaks = (gitleaks_history(repo, (["--text"] if since else []) + rev_range) if commits   # attributes: as above
+                 else ([] if gitleaks_exe() else None))
         found += leaks or []
         failed = leaks is None and gitleaks_exe() is not None
         if failed:
@@ -639,9 +665,486 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
     tmp = f.with_name(f.name + ".tmp")
     tmp.write_text(json.dumps({"v": STAMP_V, "key": stamp_key(cfg, data["gitleaks"]), "at": at, "repo": data["repo"],
                                "remote": data["remote"], "files": data["files"], "commits": data["commits"],
-                               "gitleaks": data["gitleaks"]}, sort_keys=True) + "\n", encoding="utf-8")
+                               "gitleaks": data["gitleaks"], **({"base": data["base"]} if data.get("base") else {})},
+                              sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, f)
     return f
+
+
+def base_refusal(repo: Path, slug: str, sha: str, base: str) -> str:
+    """Why the stamp of ``sha`` does not answer for a PR whose base is now ``base`` (a ref of ``repo``), '' when it
+    does. A stamp of :func:`check_head` read the commits beyond the base it was checked against (its ``base``): it
+    answers only while that base is an ancestor of ``base``, so a PR stacked on another branch, checked against it,
+    then retargeted to main is checked again. A stamp without a base (``brain check --public --history`` before a
+    push, which read every commit the remote lacked) answers for any. Anything unreadable refuses."""
+    try:
+        data = json.loads(stamp_path(slug, sha).read_text(encoding="utf-8"))
+        old = data.get("base") if isinstance(data, dict) else None
+    except FileNotFoundError:
+        return ""   # no stamp: stamp_refusal says so
+    except (OSError, ValueError) as exc:
+        return f"has an unreadable stamp ({type(exc).__name__})"
+    if not old:
+        return ""
+    if not (isinstance(old, str) and re.fullmatch(r"[0-9a-f]{40,64}", old)):
+        return "has a stamp whose base cannot be read"
+    r = _git(repo, "merge-base", "--is-ancestor", old, base)
+    if r.returncode == 0:
+        return ""
+    name = base.rsplit("/", 1)[-1] if base.startswith("refs/remotes/") else base
+    if r.returncode == 1:
+        return f"was stamped by a check against another base ({old[:8]}, not in {name})"
+    return f"has a stamp whose base {old[:8]} git cannot compare with {name} here"
+
+
+GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them from the tree it scans
+# git-lfs's own pointer decoder (lfs/pointer.go, DecodeFrom and decodeKVData): the first 1024 bytes of a blob, trimmed
+# of Unicode white space, holding one of these words, its first line not an extension's the version, of these values
+LFS_READ = 1024
+LFS_HEADER = re.compile(r"git-media|hawser|git-lfs")
+LFS_VERSIONS = ("https://git-lfs.github.com/spec/v1", "https://hawser.github.com/spec/v1", "http://git-media.io/v/2")
+ATTR_KEPT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.~")   # what is left of a name compared to .gitattributes
+SCRATCH_BEAT = 60   # seconds between the touches of a check's scratch folder (brain.ship.Merger.sweep reads its age)
+CAT_TIMEOUT = 300   # seconds git cat-file --batch may take for one call
+
+
+def _git_input(repo: Path, args: list[str], data: bytes) -> bytes:
+    r = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, timeout=300)
+    if r.returncode != 0:
+        what = " ".join(a for a in args if not a.startswith("-"))[:40]
+        raise PublicError(f"git {what}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return r.stdout
+
+
+def _git_out(repo: Path, *args: str) -> bytes:
+    r = _git(repo, *args, timeout=300)
+    if r.returncode != 0:
+        raise PublicError(f"git {args[0]}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return r.stdout
+
+
+def lfs_pointer(head: bytes) -> bool:
+    """Whether git-lfs may read ``head``, a blob's first :data:`LFS_READ` bytes, as a pointer: wider than its decoder,
+    never narrower (what it reads as a pointer, a checkout replaces by the LFS object's content). It trims every
+    Unicode space (Python's set holds Go's unicode.IsSpace), needs one of its header words, skips the blank lines and
+    the lines of an extension (``ext-N-name ...``, before the version too), then the first line must be the version,
+    one of git-lfs's three. Its oid, size and the lines after are not judged: one git-lfs would refuse is refused
+    here too (fail closed). The empty blob is git-lfs's empty pointer, whose content is empty: no."""
+    text = head[:LFS_READ].decode("utf-8", "replace").strip()
+    if not text or not LFS_HEADER.search(text):
+        return False
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        key, _, value = line.partition(" ")
+        if not line or key.startswith("ext-"):
+            continue
+        return key == "version" and value.strip() in LFS_VERSIONS
+    return False
+
+
+class _Head:
+    """A blob's first :data:`LFS_READ` bytes (what git-lfs reads of it)."""
+
+    def __init__(self) -> None:
+        self.data = b""
+
+    def feed(self, chunk: bytes) -> None:
+        if len(self.data) < LFS_READ:
+            self.data += chunk[:LFS_READ - len(self.data)]
+
+    def result(self) -> bytes:
+        return self.data
+
+
+ATTR_WORDS = (b"filter", b"lfs", b"encoding")
+
+
+ATTR_LINE = 2048   # git skips a longer attribute line (2.39 and later; older ones apply it)
+ATTR_SIZE = 100 << 20   # git skips a larger attribute file
+
+
+class _AttrWords:
+    """Which of :data:`ATTR_WORDS` a blob holds, any case, its NUL bytes dropped (a UTF-16 text), and whether some git
+    may read it otherwise than as it is (a NUL byte, a line over :data:`ATTR_LINE` bytes, over :data:`ATTR_SIZE`):
+    (words, odd). Git reads an attribute file's bytes as they are (no escape, a macro's value written out), so one
+    that sets filter=lfs holds ``filter`` and ``lfs``; one whose bytes a checkout converts first (working-tree-encoding)
+    is set by one that holds ``encoding``. Read whole, never held."""
+
+    def __init__(self) -> None:
+        self.tail, self.seen, self.odd, self.line, self.size = b"", set(), False, 0, 0
+
+    def feed(self, chunk: bytes) -> None:
+        low = chunk.lower()
+        parts = low.split(b"\n")
+        first = self.line + len(parts[0])   # the line the last chunk left open goes on
+        longest = max([first, *map(len, parts[1:])])
+        self.line = first if len(parts) == 1 else len(parts[-1])
+        self.size += len(chunk)
+        self.odd = self.odd or b"\0" in low or longest >= ATTR_LINE or self.size > ATTR_SIZE
+        text = self.tail + low.replace(b"\0", b"")
+        self.seen.update(w for w in ATTR_WORDS if w in text)
+        self.tail = text[-(max(map(len, ATTR_WORDS)) - 1):]
+
+    def result(self) -> tuple[frozenset[bytes], bool]:
+        return frozenset(self.seen), self.odd
+
+
+def _blob_heads(repo: Path, shas: list[str], reader=_Head) -> dict[str, object]:
+    """{sha: what ``reader`` (a class: feed(chunk), result()) made of the blob}, by default its first LFS_READ bytes;
+    git cat-file --batch streamed by chunks of 1 MiB: a large blob is never held whole. :class:`PublicError` when an
+    object is missing, the output is cut, git fails or takes over :data:`CAT_TIMEOUT` s (fail closed)."""
+    import threading
+    found: dict[str, object] = {}
+    killed = threading.Event()
+    with tempfile.TemporaryFile() as feed:
+        feed.write("".join(f"{s}\n" for s in shas).encode("ascii"))
+        feed.seek(0)
+        p = subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"], stdin=feed, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+
+        def kill() -> None:
+            killed.set()
+            p.kill()
+        timer = threading.Timer(CAT_TIMEOUT, kill)
+        timer.daemon = True
+        try:
+            timer.start()
+            out = p.stdout
+            for _ in shas:
+                row = out.readline().split()
+                if len(row) != 3 or not row[2].isdigit():
+                    raise PublicError(f"git cat-file --batch: {b' '.join(row).decode('ascii', 'replace')[:80]}")
+                left, blob = int(row[2]), reader()
+                while left > 0:
+                    chunk = out.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    blob.feed(chunk)
+                    left -= len(chunk)
+                if left or out.read(1) != b"\n":
+                    raise PublicError("git cat-file --batch: its output was cut")
+                found[row[0].decode("ascii")] = blob.result()
+        except PublicError:
+            if killed.is_set():
+                raise PublicError(f"git cat-file --batch: over {CAT_TIMEOUT} s reading {len(shas)} blob(s)") from None
+            raise
+        finally:
+            p.stdout.close()
+            try:
+                rc = p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                rc = p.wait()
+            timer.cancel()
+        if rc != 0:
+            raise PublicError(f"git cat-file --batch failed ({rc})")
+    return found
+
+
+def attr_file(path: bytes) -> bool:
+    """Whether a checkout may read the file at ``path`` as a .gitattributes, on any file system: its last part (``/``
+    or ``\\``), NFKC and case folded (folded as it is and as upper case: ``ı`` is ``i`` there), less what is not in
+    :data:`ATTR_KEPT` (HFS+ ignores some characters, NTFS drops trailing dots and spaces and reads a stream after
+    ``:``), starts with ``.gitattributes``, or is an NTFS short name (``gi...~N``). Wider than git, never narrower."""
+    import unicodedata
+    name = unicodedata.normalize("NFKC", re.split(rb"[/\\]", path)[-1].decode("utf-8", "replace"))
+    for folded in (name.casefold(), name.upper().casefold()):
+        kept = "".join(c for c in folded if c in ATTR_KEPT)
+        if kept.startswith(".gitattributes") or (kept.startswith("gi") and "~" in kept):
+            return True
+    return False
+
+
+def _attr_lfs(repo: Path, paths: list[bytes], source: str) -> set[bytes]:
+    """The ``paths`` whose ``filter`` attribute is ``lfs`` in the tree-ish ``source`` (check-attr --source, git 2.40),
+    under either case rule (a clone on a case-insensitive file system matches ``*.DAT`` to ``x.dat``). It only names
+    files: :func:`lfs_files` decides by the attribute files' own bytes."""
+    if not paths:
+        return set()
+    found: set[bytes] = set()
+    for case in ("false", "true"):
+        args = ["-c", f"core.ignorecase={case}", "check-attr", "--stdin", "-z", f"--source={source}", "filter"]
+        f = _git_input(repo, args, b"\0".join(paths) + b"\0").split(b"\0")
+        found |= {f[i] for i in range(0, len(f) - 2, 3) if f[i + 2] == b"lfs"}
+    return found
+
+
+def _told(repo: Path, paths: list[bytes], source: str) -> set[bytes]:
+    """:func:`_attr_lfs`, or nothing when git cannot tell (older than 2.40): the refusal then names the attribute
+    files (it stands either way)."""
+    try:
+        return _attr_lfs(repo, paths, source)
+    except PublicError:
+        return set()
+
+
+def _tree_blobs(repo: Path, tree: str) -> list[tuple[bytes, str, bool]]:
+    """(path, blob sha, a symbolic link) of every blob of the tree-ish ``tree``."""
+    rows = []
+    for row in _git_out(repo, "ls-tree", "-r", "-z", tree).split(b"\0"):
+        meta, _, path = row.partition(b"\t")
+        parts = meta.split()
+        if len(parts) == 3 and parts[1] == b"blob":
+            rows.append((path, parts[2].decode("ascii"), parts[0] == b"120000"))
+    return rows
+
+
+def _commit_trees(repo: Path, base: str) -> list[tuple[str, str]]:
+    """(commit, its tree) of every commit beyond ``base``, the newest first."""
+    words = _git_out(repo, "rev-list", "--format=%T", "HEAD", "--not", base).decode("ascii").split()
+    if len(words) % 3 or any(w != "commit" for w in words[::3]):
+        raise PublicError(f"git rev-list --format: {' '.join(words[:6])[:80]}")
+    return [(words[i + 1], words[i + 2]) for i in range(0, len(words), 3)]
+
+
+def _untold(path: bytes, link: bool, encoding: bool, commit: str = "") -> str:
+    at = f"@{commit[:8]}" if commit else ""
+    why = (" (a symbolic link)" if link else " (names an encoding: what a checkout makes of the files is not told "
+           "here)" if encoding else " (names filter and lfs: its files not all told here)")
+    return path.decode("utf-8", "replace") + at + why
+
+
+def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
+    """What the scratch of :func:`check_head` may read only as an LFS pointer, its content on a server never called:
+    (the head's, the PR's history's), both empty when nothing is. It decides without emulating git's attributes (a
+    machine's own info/attributes, a config, an encoding or a case rule would fool that). A tree may set filter=lfs
+    only through an attribute file (:func:`attr_file`) whose bytes name filter and lfs, one whose bytes name an
+    encoding (a checkout may convert another attribute file, or a blob, into what git-lfs reads), or a symbolic link
+    of that name; a blob git-lfs may read as a pointer (:func:`lfs_pointer`) is one whatever the attributes say
+    (git-lfs's pre-push finds the objects to send by such blobs). So: HEAD's tree holding such an attribute file, or a
+    new blob of it (beyond ``base``) shaped as a pointer, gives the head's list; a commit beyond ``base`` holding one
+    HEAD's tree does not, or a new blob shaped as a pointer HEAD's tree does not hold, the history's. The files are
+    named by check-attr --source (both case rules; a history one with its blob's short sha when the head's list names
+    the path too, or the history names it twice); an attribute file some git may read otherwise than check-attr here
+    (any but the top .gitattributes, a NUL byte, a line or a size git skips, an encoding, a link) is named itself, in
+    the history too when its commit holds a new blob HEAD's tree does not, as one is where git names no file. Each
+    distinct tree is listed once (only its attribute files kept), and once more when it holds a flagged one. Fail
+    closed: :class:`PublicError` when git cannot answer."""
+    kinds: dict[bytes, bool] = {}
+
+    def attrs_of(rows: list[tuple[bytes, str, bool]]) -> list[tuple[bytes, str, bool]]:
+        out = []
+        for p, s, link in rows:
+            part = p.rsplit(b"/", 1)[-1]
+            if part not in kinds:
+                kinds[part] = attr_file(part)
+            if kinds[part]:
+                out.append((p, s, link))
+        return out
+    head_rows = _tree_blobs(repo, "HEAD")
+    commits = _commit_trees(repo, base)
+    tree_attrs: dict[str, list[tuple[bytes, str, bool]]] = {}
+    for _, t in commits:
+        if t not in tree_attrs:
+            tree_attrs[t] = attrs_of(_tree_blobs(repo, t))
+    head_attrs = attrs_of(head_rows)
+    shas = sorted({s for rows in (head_attrs, *tree_attrs.values()) for _, s, link in rows if not link})
+    words = _blob_heads(repo, shas, _AttrWords) if shas else {}
+
+    def flagged(rows: list[tuple[bytes, str, bool]]) -> list[tuple[bytes, str, bool]]:
+        return [(p, s, link) for p, s, link in rows if link or {b"filter", b"lfs"} <= words[s][0]
+                or b"encoding" in words[s][0]]
+
+    def readable(p: bytes, s: str, link: bool) -> bool:   # every git reads it as it is: check-attr names its files
+        return not link and p == b".gitattributes" and not words[s][1] and b"encoding" not in words[s][0]
+        # the top one only: a folder's may match its files' folder under another case rule than check-attr's
+
+    def note(f: tuple[bytes, str, bool], commit: str = "") -> str:
+        return _untold(f[0], f[2], not f[2] and b"encoding" in words[f[1]][0], commit)
+    head = {p: s for p, s, link in head_rows}
+    by_sha: dict[str, list[bytes]] = {}
+    for path, sha in head.items():
+        by_sha.setdefault(sha, []).append(path)
+    names: dict[str, str] = {}
+    for line in _git_out(repo, "rev-list", "--objects", "HEAD", "--not", base).decode("utf-8", "replace").split("\n"):
+        sha, _, path = line.partition(" ")   # split on newlines only: a file name may hold \r or \u2028
+        if sha:
+            names.setdefault(sha, path)
+    new: set[str] = set()
+    if names:
+        for row in _git_input(repo, ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                              "".join(f"{s}\n" for s in names).encode("ascii")).decode("ascii", "replace").split("\n"):
+            sha, _, kind = row.partition(" ")
+            if kind == "blob":
+                new.add(sha)
+    tree: set[bytes] = set()
+    history: dict[tuple[str, str], None] = {}
+    for sha, first in (_blob_heads(repo, sorted(new)) if new else {}).items():
+        if lfs_pointer(first):
+            if sha in by_sha:
+                tree.update(by_sha[sha])
+            else:
+                history[(names.get(sha) or sha, sha)] = None
+    head_flags = flagged(head_attrs)
+    tree_notes: list[str] = []
+    if head_flags:
+        told = _told(repo, [p for p, _, link in head_rows if not link], "HEAD")
+        tree |= told
+        tree_notes = [note(f) for f in head_flags if not told or not readable(*f)]
+    history_notes: dict[tuple[bytes, str, bool], str] = {}
+    done: set[str] = set()
+    for commit, t in commits:
+        flags = flagged(tree_attrs[t])
+        if not flags or t in done:   # a tree read once: its newest commit names it
+            continue
+        done.add(t)
+        fresh = {p: s for p, s, link in _tree_blobs(repo, t) if s in new and not link}
+        told = _told(repo, list(fresh), t)
+        for path in told:   # its blob an LFS file of the head, at any path (a rename): the head's list names it
+            if not any(q in tree for q in by_sha.get(fresh[path], ())):
+                history[(path.decode("utf-8", "replace"), fresh[path])] = None
+        beyond = any(s not in by_sha for s in fresh.values())   # a new blob HEAD's tree does not hold
+        for f in flags:   # one HEAD's tree holds as it is: the head's list names it, unless git cannot read it and
+            if (f not in head_flags or (beyond and not readable(*f))) and (not told or not readable(*f)):
+                history_notes.setdefault(f, note(f, commit))   # this commit holds what the head does not
+    shown = sorted(p.decode("utf-8", "replace") for p in tree)
+    paths = [p for p, _ in history]
+    listed = [f"{p}@{s[:8]}" if p in shown or paths.count(p) > 1 else p for p, s in history]
+    return shown + tree_notes, listed + list(history_notes.values())
+
+
+def _beat(scratch: Path, stop) -> None:
+    """The scratch folder's time renewed while its check runs: the sweep removes only one no live check touches. A
+    renewal that fails is tried again at the next beat; the beat ends with the check, or the folder."""
+    while not stop.wait(SCRATCH_BEAT):
+        try:
+            os.utime(scratch)
+        except OSError:
+            if not scratch.exists():
+                return
+
+
+def _scratch(repo: Path, head: str) -> Path:
+    """A detached worktree of ``head`` under the merger's scratch folder (brain.ship.scratch_root: its sweep removes
+    one a gate killed hard left: no live check renews its time for brain.ship.PUBLIC_SCRATCH_AGE), no checkout hook
+    run, no LFS smudge (a PR's .lfsconfig names no server to call: :func:`lfs_files` then refuses what only a
+    pointer stands for)."""
+    from .ship import scratch_root   # ship imports this module
+    root = scratch_root()
+    root.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="public-", dir=root))
+    shutil.rmtree(scratch, ignore_errors=True)
+    hooks = Path(tempfile.mkdtemp(prefix="brain-public-hooks-"))
+    try:
+        r = subprocess.run(["git", "-c", f"core.hooksPath={hooks.as_posix()}", "worktree", "add", "--detach",
+                            "--quiet", str(scratch), head], cwd=repo, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=300, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
+    finally:
+        shutil.rmtree(hooks, ignore_errors=True)
+    if r.returncode != 0:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise PublicError(f"git worktree add {head[:8]}: {(r.stderr or r.stdout).strip()[:200]}")
+    return scratch
+
+
+def _drop(repo: Path, scratch: Path) -> None:
+    """The scratch worktree removed, whatever happens (a cleanup that fails never hides the check's answer)."""
+    try:
+        subprocess.run(["git", "worktree", "remove", "--force", str(scratch)], cwd=repo, capture_output=True,
+                       timeout=300, stdin=subprocess.DEVNULL)
+        if scratch.exists():
+            shutil.rmtree(scratch, ignore_errors=True)
+            subprocess.run(["git", "worktree", "prune"], cwd=repo, capture_output=True, timeout=300,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _base_gitleaks(scratch: Path, base: str) -> None:
+    """gitleaks' own files as the base has them: a PR's .gitleaks.toml or .gitleaksignore never silences the check
+    of its own commits (their text is still scanned in its history)."""
+    for name in GITLEAKS_FILES:
+        f = scratch / name
+        if f.is_symlink() or f.is_file():   # first: a PR's link here would carry the write outside the scratch
+            f.unlink()
+        r = _git(scratch, "show", f"{base}:{name}")
+        if r.returncode == 0:
+            f.write_bytes(r.stdout)   # a directory of that name fails closed: OSError, the check does not run
+
+
+def _merger_name(cfg: config.Config, slug: str) -> str:
+    """The machine whose stamp the gate reads: config.json's merger of ``slug`` (brain.merger), else this machine."""
+    from . import machine, merger
+    return merger.name(cfg.data, slug) or machine.name()
+
+
+def _lfs_refusal(tree: list[str], history: list[str], cfg: config.Config, slug: str, base: str) -> str:
+    """Why an LFS file blocks: no check here reads its content. A file of the head: the owner's decision, by a stamp
+    made on the merger with the content there, which reads the head's text files under 1 MB but none of its pushed
+    commits; an LFS
+    object only in the history: no check reads it, so the PR's branch is rebuilt without it, or the owner decides."""
+    def few(names: list[str]) -> str:
+        return ", ".join(names[:3]) + (f" (and {len(names) - 3} more)" if len(names) > 3 else "")
+    host, why = _merger_name(cfg, slug), []
+    if tree:
+        why.append(f"{len(tree)} LFS file(s) in the head: {few(tree)}: the check reads their pointers only, so the "
+                   f"owner decides: on the merger ({host}), the head checked out with its LFS content (git lfs pull), "
+                   "brain check --public --history writes the stamp the gate reads, which reads the head's text files "
+                   "under 1 MB but none of the PR's commits (they are pushed)")
+    if history:
+        why.append(f"{len(history)} LFS object(s) only in the PR's history: {few(history)}: no check reads the "
+                   f"content of a commit's LFS object, and commits added on top never clear it; the PR's branch must "
+                   f"be rebuilt without the commits that add them (a new branch from {base}, a new PR), or the "
+                   "owner decides")
+    return "; ".join(why)
+
+
+def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cfg: config.Config,
+               remote: str = "") -> tuple[str, str]:
+    """The public check with its history run on this machine on ``head`` of the checkout ``repo`` (a commit already
+    fetched, a PR's head; wi-brain-ship-stamps-across-machines), for a merger that holds no valid stamp of it (one
+    made on another machine stays there): a scratch detached worktree of ``head`` (:func:`_scratch`, its folder's time
+    renewed every :data:`SCRATCH_BEAT` s while the check runs), its history the commits beyond ``base`` (the PR's
+    base, a full ref: refs/remotes/<remote>/<base>, resolved once and recorded in the stamp: :func:`base_refusal`),
+    read as text whatever the PR's attributes say (but a merge commit's own combined patch, where git leaves --text
+    out), gitleaks with the
+    base's own config, ``body`` the PR's title and body (no gh call), the repo ``slug``. Green, its stamp is written
+    as ``brain check --public --history``'s would be: ('', its notes, such as the private repos not on this machine).
+    Else (why, ''): an LFS file (:func:`lfs_files`: the scratch has only its pointer, so nothing is checked; the why
+    names the merger, and tells a file of the head from an LFS object only in the history), the first findings, or
+    gitleaks failing. The worktree is removed whatever happens; :class:`PublicError` when it cannot be made, loses a
+    file or its .git link during the check, or the check cannot run."""
+    import threading
+    if not (head and slug and is_public(slug, cfg)):
+        return "not a public repo's head", ""
+    prefix = f"refs/remotes/{remote or 'origin'}/"
+    branch = base[len(prefix):] if base.startswith(prefix) else base
+    scratch, stop, beat = None, threading.Event(), None
+    try:
+        scratch = _scratch(repo, head)
+        beat = threading.Thread(target=_beat, args=(scratch, stop), daemon=True)
+        beat.start()
+        base = _git_out(repo, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode(
+            "ascii").strip()   # the base as read, once: the stamp records it (base_refusal)
+        tree, history = lfs_files(scratch, base)
+        if tree or history:
+            return _lfs_refusal(tree, history, cfg, slug, branch), ""
+        _base_gitleaks(scratch, base)
+        data = check(scratch, cfg, history=True, remote=remote, pr_body=body, since=base, slug=slug)
+        if not (scratch / ".git").is_file():   # its git link gone: git would answer for a folder above
+            raise PublicError("the scratch worktree lost its .git link during the check")
+        gone = _git(scratch, "ls-files", "--deleted", "-z", timeout=300)   # a sweep under the check: a file it
+        missing = [f for f in gone.stdout.decode("utf-8", "replace").split("\0") if f and f not in GITLEAKS_FILES]
+        if gone.returncode != 0 or missing:   # missed is unread, no finding: the tree was not read whole
+            raise PublicError("the scratch worktree lost files during the check"
+                              + (f" ({', '.join(missing[:3])})" if missing else ""))
+        data["base"] = base
+        if stamp(data, cfg):
+            return "", "; ".join(data["notes"])[:300]
+        found = [Finding(**f).text() for f in data["findings"]]
+        if found:
+            more = f" (and {len(found) - 3} more)" if len(found) > 3 else ""
+            return f"{len(found)} finding(s): " + "; ".join(found[:3]) + more, ""
+        return ("gitleaks failed: nothing stamped" if data.get("gitleaks_failed") else "not stamped"), ""
+    except (OSError, ValueError, RuntimeError, MemoryError, subprocess.SubprocessError, inventory.AuditError) as exc:
+        raise PublicError(f"the public check of {head[:8]} could not run here: {exc}") from None
+    finally:
+        stop.set()
+        if beat is not None and beat.is_alive():
+            beat.join(timeout=5)
+        if scratch is not None:
+            _drop(repo, scratch)
 
 
 def render(data: dict, stamped_at: Path | None = None) -> list[str]:

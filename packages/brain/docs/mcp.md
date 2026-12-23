@@ -41,7 +41,8 @@ tool runs the `brain` command in a child process with a deadline (`BRAIN_MCP_TIM
 arguments are validated first: an id never starts with `-`, a free text goes as `--text=VALUE`, an argument the tool
 does not declare is refused, and nothing runs when one is wrong. `brain_spec_show`'s `ref` stays inside the project's
 repos: a Spec id, a Doc id or a relative path, never an absolute path, a drive, a backslash or a `..` part
-(`brain spec show` reads the path it is given). `memory_propose` refuses a note whose text matches a secret pattern,
+(`brain spec show` reads the full or `..` path a person gives it); a Doc id's path and a node's anchor stay inside the
+project too. `memory_propose` refuses a note whose text matches a secret pattern,
 and a project folder that does not exist on this machine.
 
 **No secret in an answer.** Every answer (a tool's, a resource's, a prompt's) passes `brain.secretscan.clean` before

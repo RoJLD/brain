@@ -3,6 +3,8 @@ the files the PR touches, merge-check, CI green on the head, the review's stamp,
 private in the body."""
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -194,10 +196,936 @@ def test_review_exempt_and_has_ci_read_the_config_fail_closed():
 def test_a_public_repo_needs_the_public_checks_stamp(pr, monkeypatch):
     review.stamp(pr.data["headRefOid"], 0, 0)
     cfg = config.Config(None, Path("."), {"public": {"repos": ["owner/lab"]}})
+    ran = []
+    monkeypatch.setattr(mergeready.public, "check_head", lambda *a: ran.append(a) or ("1 finding(s): x", ""))
     g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)
-    assert _blocks(g) == {"public"} and "brain check --public --history" in g.checks[5]["detail"]
+    assert _blocks(g) == {"public"} and "the check run here on its commits beyond main: 1 finding(s)" in \
+        g.checks[5]["detail"]
+    assert ran[0][3] == "refs/remotes/origin/main"   # the base as a full ref: no tag or branch named origin/main
     monkeypatch.setattr(mergeready.public, "stamp_refusal", lambda slug, sha, c: "")   # a valid stamp
-    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg).ready
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg).ready and len(ran) == 1
+
+
+def _worktrees(repo):
+    return [x for x in run_git(repo, "worktree", "list", "--porcelain").splitlines() if x.startswith("worktree ")]
+
+
+def _pushed_commits(pr, *changes):
+    """Commits on feat, pushed (a PR's commits are on its remote before any merger reads them); the new head."""
+    run_git(pr.repo, "switch", "-q", "feat")
+    for files in changes:
+        for rel, text in files.items():
+            if text is None:
+                (pr.repo / rel).unlink()
+            elif isinstance(text, bytes):
+                (pr.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (pr.repo / rel).write_bytes(text)
+            else:
+                (pr.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (pr.repo / rel).write_text(text, encoding="utf-8")
+        run_git(pr.repo, "add", "-A")
+        run_git(pr.repo, "commit", "-q", "-m", "a change")
+    run_git(pr.repo, "push", "-q", "origin", "feat")
+    run_git(pr.repo, "fetch", "-q", "origin")
+    head = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    pr.data["headRefOid"] = head
+    review.stamp(head, 0, 0)
+    return head
+
+
+def test_a_public_head_stamped_on_another_machine_is_checked_here_and_stamped(pr):
+    """wi-brain-ship-stamps-across-machines: a stamp is one machine's file; the merger holding none runs the check
+    itself on the head, its commits beyond the base only (already pushed: the manual check's range would read none),
+    in a scratch worktree it removes, and stamps it here when green."""
+    head = pr.data["headRefOid"]
+    review.stamp(head, 0, 0)
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # no stamp on this machine
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert g.ready, g.checks
+    assert g.checks[5]["detail"].startswith("checked here and stamped (no valid stamp of this machine)")
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC) == ""   # the push guard's question too
+    rec = json.loads(mergeready.public.stamp_path("owner/lab", head).read_text(encoding="utf-8"))
+    assert rec["commits"] == 1   # feat's one commit: not main's, not none
+    assert _worktrees(pr.repo) == before   # the scratch worktree is gone
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC).checks[5]["detail"] == \
+        "the head is stamped"   # the stamp written here answers the next gate
+
+
+def test_a_pushed_private_line_removed_from_the_tree_still_blocks_when_checked_here(pr):
+    head = _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"}, g.checks
+    assert "the check run here on its commits beyond main: 1 finding(s): " in g.checks[5]["detail"]
+    assert "c.txt:1: denied" in g.checks[5]["detail"]
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
+    assert _worktrees(pr.repo) == before
+
+
+def test_the_prs_attributes_hide_no_line_of_its_history_from_the_check_run_here(pr):
+    """A PR that adds a private line, then removes it and marks the file -diff: git log -p would say « Binary files
+    differ »; the check run here reads every patch as text."""
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None, ".gitattributes": "*.txt -diff\n"})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "c.txt:1: denied" in g.checks[5]["detail"], g.checks
+
+
+POINTER = ("version https://git-lfs.github.com/spec/v1\n"
+           "oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n")
+POINTER2 = POINTER.replace("4d7a", "5e8b")
+BASE = "refs/remotes/origin/main"
+
+
+def test_an_lfs_file_is_never_stamped_by_the_check_run_here_and_the_merger_is_named(pr, monkeypatch):
+    """The scratch skips the LFS smudge: an LFS file's content is on a server the merger never calls, so the check
+    would read its pointer only and stamp a private text green. Its attribute in the tree refuses; only a stamp made
+    on the merger counts, so the why names it (the repo's own merger first), and says what that stamp skips; nothing
+    is stamped and the worktree is gone."""
+    monkeypatch.setenv("BRAIN_MACHINE", "the-merger")
+    head = _pushed_commits(pr, {".gitattributes": "*.bin filter=lfs diff=lfs merge=lfs -text\n", "x.bin": POINTER})
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"}, g.checks
+    detail = g.checks[5]["detail"]
+    assert "1 LFS file(s) in the head: x.bin: the check reads their pointers only, so the owner decides" in detail
+    assert "on the merger (the-merger)" in detail and "git lfs pull" in detail and "only in the" not in detail
+    assert "reads the head's text files under 1 MB but none of the PR's commits" in detail
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
+    assert _worktrees(pr.repo) == before
+    central = config.Config(None, Path("."), {**PUBLIC.data, "merge": {"merger": "central-box"}})
+    assert "on the merger (central-box)" in mergeready.public._lfs_refusal(["x.bin"], [], central, "owner/lab", BASE)
+    own = config.Config(None, Path("."), {**PUBLIC.data, "merge": {"merger": "central-box",
+                                                                   "repos": {"owner/lab": {"merger": "repo-box"}}}})
+    assert "on the merger (repo-box)" in mergeready.public._lfs_refusal(["x.bin"], [], own, "owner/lab", "main")
+
+
+def test_lfs_objects_only_in_the_prs_history_refuse_as_no_check_reads_them(pr):
+    """The coordinator's case: a commit adds the attribute and pointers (one canonical, one after a no-break space,
+    one past git-lfs's 1024 bytes) and a file no pointer at all, under the attribute (a checkout converts it before
+    git-lfs reads it); the next commit removes them all. No stamp holds a commit's LFS object: the PR's branch must be
+    rebuilt without them."""
+    padded = POINTER + " " * 1100 + "X"   # git-lfs reads 1024 bytes and trims: a pointer; the blob is 1245 bytes
+    _pushed_commits(pr, {".gitattributes": "*.bin filter=lfs\n", "a.bin": POINTER, "b.bin": "\u00a0" + POINTER,
+                         "c.bin": padded, "d.bin": "not a pointer as stored\n"},
+                    {".gitattributes": None, "a.bin": None, "b.bin": None, "c.bin": None, "d.bin": None})
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == [] and sorted(history) == ["a.bin", "b.bin", "c.bin", "d.bin"], (tree, history)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    detail = g.checks[5]["detail"]
+    assert _blocks(g) == {"public"} and "4 LFS object(s) only in the PR's history: " in detail, g.checks
+    assert "(and 1 more): no check reads" in detail and "commits added on top never clear it" in detail
+    assert "rebuilt without the commits that add them (a new branch from main, a new PR)" in detail
+    assert "in the head" not in detail
+
+
+def test_a_history_lfs_object_at_a_path_the_head_holds_is_named_with_its_blob(pr):
+    """x.bin's first pointer is replaced by a second: the head holds the second, the history still the first, whose
+    content no check reads; both are listed, the history's with its blob's short sha."""
+    _pushed_commits(pr, {".gitattributes": "*.bin filter=lfs\n", "x.bin": POINTER}, {"x.bin": POINTER2})
+    old = run_git(pr.repo, "rev-parse", "HEAD~1:x.bin").strip()
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["x.bin"], [f"x.bin@{old[:8]}"])
+
+
+def test_the_refusal_lists_three_names_then_a_count_and_joins_both_kinds(pr):
+    refusal = mergeready.public._lfs_refusal
+    assert ": a, b, c: the check" in refusal(["a", "b", "c"], [], PUBLIC, "owner/lab", "main")
+    assert ": a, b, c (and 1 more): the check" in refusal(["a", "b", "c", "d"], [], PUBLIC, "owner/lab", "main")
+    both = refusal(["x.bin"], ["y.bin"], PUBLIC, "owner/lab", "main")
+    assert "1 LFS file(s) in the head: x.bin" in both and "; 1 LFS object(s) only in the PR's history: y.bin" in both
+
+
+def test_the_refusal_names_a_base_branch_whose_name_holds_a_slash(pr, monkeypatch):
+    monkeypatch.setattr(mergeready.public, "lfs_files", lambda scratch, base: ([], ["y.bin"]))
+    run_git(pr.repo, "update-ref", "refs/remotes/origin/release/1.0", BASE)
+    why, _ = mergeready.public.check_head(pr.repo, "owner/lab", pr.data["headRefOid"],
+                                          "refs/remotes/origin/release/1.0", "", PUBLIC, "origin")
+    assert "a new branch from release/1.0, a new PR" in why, why
+
+
+def test_a_pointer_without_its_attribute_in_the_tree_is_a_file_of_the_head(pr):
+    """A pointer blob the head still holds counts as the head's file, in a subfolder too, whatever the attributes say
+    (a later attribute, or a clone's, smudges it)."""
+    _pushed_commits(pr, {"y.dat": POINTER, "sub/z.dat": POINTER2})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["sub/z.dat", "y.dat"], [])
+
+
+def test_an_attribute_a_case_insensitive_clone_matches_is_an_lfs_file(pr):
+    """*.DAT matches x.dat in a clone on a case-insensitive file system (core.ignorecase): the filter applies there."""
+    _pushed_commits(pr, {".gitattributes": "*.DAT filter=lfs\n", "x.dat": "plain\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["x.dat"], [])
+
+
+def test_lfs_files_never_takes_a_quoted_pointer_and_fails_closed(pr):
+    """A text that merely quotes the pointer's first words is no pointer; git failing refuses."""
+    run_git(pr.repo, "switch", "-q", "feat")
+    (pr.repo / "note.txt").write_text("a pointer reads: version https://git-lfs.github.com/spec/v1\n",
+                                      encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "a note")
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [])
+    with pytest.raises(mergeready.public.PublicError):
+        mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/no-such-base")
+
+
+UNTOLD = " (names filter and lfs: its files not all told here)"
+
+
+def test_the_merger_checkouts_own_attributes_never_hide_a_prs_lfs_file(pr):
+    """info/attributes outranks every .gitattributes here, never in a clone: the decision reads the PR's attribute
+    files themselves, so a merger's ``* -filter`` changes nothing."""
+    _pushed_commits(pr, {".gitattributes": "*.dat filter=lfs\n", "x.dat": "plain\n"})
+    (pr.repo / ".git" / "info").mkdir(exist_ok=True)
+    (pr.repo / ".git" / "info" / "attributes").write_text("* -filter\n[attr]x -filter\n", encoding="utf-8")
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree and history == [], tree
+
+
+def test_a_base_file_a_pr_puts_under_lfs_is_refused_in_the_head_and_in_the_history(pr):
+    """b.txt is the base's: a PR's attribute alone makes a clone smudge it. In the head, check-attr names it; an
+    attribute only in the history (removed after) names no new file there, so the attribute file itself is named."""
+    _pushed_commits(pr, {".gitattributes": "b.txt filter=lfs\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["b.txt"], [])
+    first = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    _pushed_commits(pr, {".gitattributes": None})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [f".gitattributes@{first[:8]}" + UNTOLD])
+
+
+def test_an_attribute_file_git_cannot_read_here_still_refuses(pr):
+    """A UTF-16 .gitattributes, a ``Docs/`` folder's for ``docs/x.dat`` (one folder on a case-insensitive file
+    system), a ``.GitAttributes``: check-attr here sees no filter, a clone may; the bytes name it, so it refuses, the
+    attribute file named."""
+    _index_commit(pr, {".gitattributes": "*.dat filter=lfs\n".encode("utf-16"), "x.dat": b"plain\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([".gitattributes" + UNTOLD], [])
+    _index_commit(pr, {".gitattributes": None, "Docs/.gitattributes": b"*.dat filter=lfs\n",
+                       "docs/x.dat": b"plain\n"})
+    tree, _ = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == ["Docs/.gitattributes" + UNTOLD], tree
+    _index_commit(pr, {"Docs/.gitattributes": None, ".GitAttributes": b"* filter=lfs\n"})
+    tree, _ = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == [".GitAttributes" + UNTOLD], tree
+
+
+def _index_commit(pr, files):
+    """A commit on feat made in the index alone (names a case-insensitive file system would merge stay apart)."""
+    run_git(pr.repo, "switch", "-q", "feat")
+    for rel, data in files.items():
+        if data is None:
+            run_git(pr.repo, "update-index", "--force-remove", rel)
+            continue
+        data, mode = data if isinstance(data, tuple) else (data, "100644")
+        blob = pr.repo.parent / "blob.tmp"
+        blob.write_bytes(data)
+        sha = run_git(pr.repo, "hash-object", "-w", "--no-filters", str(blob)).strip()
+        run_git(pr.repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{rel}")
+    run_git(pr.repo, "commit", "-q", "-m", "an index change")
+    return run_git(pr.repo, "rev-parse", "HEAD").strip()
+
+
+ENCODED = " (names an encoding: what a checkout makes of the files is not told here)"
+
+
+def _utf16_disguise(text):
+    """``text``'s ASCII read as UTF-16LE, stored as UTF-8: no ASCII left, and a checkout that encodes it back to
+    UTF-16LE writes ``text``."""
+    raw = text.encode("ascii") + (b" " if len(text) % 2 else b"")
+    return raw.decode("utf-16-le").encode("utf-8")
+
+
+def test_an_encoding_that_turns_bytes_into_an_lfs_attribute_or_pointer_refuses(pr):
+    """r8-bypass-1: the root file only re-encodes SUB/.GITATTRIBUTES, whose blob holds no ASCII; a checkout writes
+    '*.bin filter=lfs working-tree-encoding=UTF-16LE' there (read from the worktree where the index misses, a folder
+    differing by case), and sub/x.bin becomes a pointer. The one file git reads as it is names an encoding: it
+    refuses."""
+    head = _index_commit(pr, {
+        ".gitattributes": b"SUB/.GITATTRIBUTES working-tree-encoding=UTF-16LE\n",
+        "SUB/.GITATTRIBUTES": _utf16_disguise("\n*.bin filter=lfs working-tree-encoding=UTF-16LE\n"),
+        "sub/x.bin": _utf16_disguise(POINTER)})
+    blob = subprocess.run(["git", "-C", str(pr.repo), "cat-file", "blob", "HEAD:sub/x.bin"], capture_output=True,
+                          check=True).stdout   # bytes: no locale decodes them
+    assert not mergeready.public.lfs_pointer(blob)
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([".gitattributes" + ENCODED], [])
+    _index_commit(pr, {".gitattributes": None, "SUB/.GITATTRIBUTES": None, "sub/x.bin": None})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [f".gitattributes@{head[:8]}" + ENCODED])
+
+
+def test_a_history_attribute_file_git_cannot_read_is_named_even_when_another_tells_head_files(pr):
+    """r8-robust-2: c1's sub/.git\u200cattributes (a name git never reads, a checkout on HFS+ may) puts sub/z under
+    lfs; c1's .gitattributes tells a.bin, a file of the head. The odd file is named in the history all the same; a
+    .gitattributes git reads whose files the head holds adds nothing there."""
+    odd = "sub/.git\u200cattributes"
+    c1 = _index_commit(pr, {".gitattributes": b"*.bin filter=lfs\n", "a.bin": b"plain\n",
+                            odd: b"* filter=lfs\n", "sub/z": b"private\n"})
+    _index_commit(pr, {odd: None, "sub/z": None})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["a.bin"], [f"{odd}@{c1[:8]}" + UNTOLD])
+    _index_commit(pr, {".gitattributes": b"*.bin filter=lfs diff=lfs\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["a.bin"], [f"{odd}@{c1[:8]}" + UNTOLD])
+    _index_commit(pr, {"sub/.gitattributes": "* filter=lfs\n".encode("utf-16"), "sub/y": b"private\n"})
+    tree, _ = mergeready.public.lfs_files(pr.repo, BASE)   # git names a.bin, never the UTF-16 file's own
+    assert tree == ["a.bin", "sub/.gitattributes" + UNTOLD], tree
+
+
+def test_an_attribute_file_in_many_commits_is_named_at_the_newest_and_each_tree_read_once(pr, monkeypatch):
+    """The same .gitattributes in c1 and c2, gone in c3: named at c2. Thirty empty commits share one tree: it is
+    listed once (memory and time follow the trees, not the commits)."""
+    _index_commit(pr, {".gitattributes": b"b.txt filter=lfs\n"})
+    c2 = _index_commit(pr, {"y.txt": b"plain\n"})
+    _index_commit(pr, {".gitattributes": None})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [f".gitattributes@{c2[:8]}" + UNTOLD])
+    for _ in range(30):
+        run_git(pr.repo, "commit", "-q", "--allow-empty", "-m", "empty")
+    reads = []
+    real = mergeready.public._tree_blobs
+    monkeypatch.setattr(mergeready.public, "_tree_blobs", lambda repo, t: reads.append(t) or real(repo, t))
+    mergeready.public.lfs_files(pr.repo, BASE)
+    assert len(set(reads)) == 5 and max(map(reads.count, reads)) <= 2, reads   # HEAD and 4 trees, a flagged one twice
+
+
+def test_what_check_attr_says_beyond_lfs_and_an_executable_attribute_file(pr, monkeypatch):
+    """-filter names no file; an executable .gitattributes is no link; a check-attr failing otherwise than git's own
+    error is never taken for an old git."""
+    _index_commit(pr, {".gitattributes": b"*.dat filter=lfs\n*.txt -filter\n", "x.dat": b"plain\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["x.dat"], [])
+    _index_commit(pr, {".gitattributes": (b"*.txt text\n", "100755"), "x.dat": None})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], ["x.dat"])   # the history's, not the head's
+    _index_commit(pr, {".gitattributes": b"*.dat filter=lfs\n"})
+
+    def broken(repo, paths, source):
+        raise OSError("no git")
+    monkeypatch.setattr(mergeready.public, "_attr_lfs", broken)
+    with pytest.raises(OSError):
+        mergeready.public.lfs_files(pr.repo, BASE)
+
+
+def test_a_history_object_behind_an_attribute_file_the_head_keeps_is_still_the_historys(pr):
+    """r9-bypass-1: c adds SUB/.GITATTRIBUTES (a name check-attr never reads here) and sub/x.bin, which a checkout
+    turns into a pointer; the head drops sub/x.bin only. Its object is the history's: named there, not only in the
+    head's line."""
+    attr = b"*.bin filter=lfs working-tree-encoding=UTF-16LE\n"
+    c = _index_commit(pr, {"SUB/.GITATTRIBUTES": attr, "sub/x.bin": _utf16_disguise(POINTER)})
+    _index_commit(pr, {"sub/x.bin": None})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["SUB/.GITATTRIBUTES" + ENCODED],
+                                                          [f"SUB/.GITATTRIBUTES@{c[:8]}" + ENCODED])
+
+
+def test_attribute_files_check_attr_reads_otherwise_than_a_clone_are_named_beside_what_it_tells(pr):
+    """r9-robust-docs-1: git names a.bin, so the attribute files would go unnamed: a folder's .gitattributes whose
+    files sit in a folder differing by case (one folder on a case-insensitive file system), a top one whose line git
+    2.39 and later skip (older ones apply it), and a symbolic link of that name."""
+    long = b"*.bin filter=lfs\ny" + b" " * mergeready.public.ATTR_LINE + b"filter=lfs\n"
+    _index_commit(pr, {".gitattributes": long, "a.bin": b"plain\n", "SUB/.gitattributes": b"x filter=lfs\n",
+                       "sub/x": b"private\n", "y": b"private\n", "z/.gitattributes": (b"elsewhere", "120000")})
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == ["a.bin", ".gitattributes" + UNTOLD, "SUB/.gitattributes" + UNTOLD,
+                    "z/.gitattributes (a symbolic link)"] and history == [], tree
+    _index_commit(pr, {".gitattributes": (b"elsewhere", "120000"), "SUB/.gitattributes": None,
+                       "sub/.gitattributes": b"x filter=lfs\n", "z/.gitattributes": None})
+    tree, _ = mergeready.public.lfs_files(pr.repo, BASE)   # a top link beside a folder's file git reads
+    assert tree == ["sub/x", ".gitattributes (a symbolic link)", "sub/.gitattributes" + UNTOLD], tree
+
+
+def test_a_flagged_tree_many_commits_share_is_read_twice_and_named_at_the_newest(pr, monkeypatch):
+    _index_commit(pr, {".gitattributes": b"b.txt filter=lfs\n"})
+    for _ in range(5):
+        run_git(pr.repo, "commit", "-q", "--allow-empty", "-m", "empty")
+    newest = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    _index_commit(pr, {".gitattributes": None})
+    reads = []
+    real = mergeready.public._tree_blobs
+    monkeypatch.setattr(mergeready.public, "_tree_blobs", lambda repo, t: reads.append(t) or real(repo, t))
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [f".gitattributes@{newest[:8]}" + UNTOLD])
+    assert max(map(reads.count, reads)) <= 2, reads
+
+
+@pytest.mark.parametrize("out", [b"commit abc\n", b"tree abc def\n"])
+def test_a_rev_list_answer_out_of_shape_fails_closed(pr, monkeypatch, out):
+    monkeypatch.setattr(mergeready.public, "_git_out", lambda repo, *args: out)
+    with pytest.raises(mergeready.public.PublicError, match="rev-list --format"):
+        mergeready.public._commit_trees(pr.repo, BASE)
+
+
+def test_a_stacked_pr_checked_against_its_parent_branch_is_checked_again_once_retargeted(pr):
+    """M2 of the delta review of 8333dacc: feat holds a private line (added, then removed); feat-b, stacked on it,
+    is checked against feat and stamped. Retargeted to main, its stamp read none of feat's commits: it is checked
+    again, against main, and blocks."""
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})
+    run_git(pr.repo, "switch", "-q", "-c", "feat-b")
+    (pr.repo / "d.txt").write_text("plain\n", encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "stacked")
+    run_git(pr.repo, "push", "-q", "origin", "feat-b")
+    run_git(pr.repo, "fetch", "-q", "origin")
+    head = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    pr.data.update(headRefName="feat-b", headRefOid=head, baseRefName="feat")
+    review.stamp(head, 0, 0)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert "public" not in _blocks(g) and "checked here and stamped" in g.checks[5]["detail"], g.checks
+    pr.data["baseRefName"] = "main"
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    detail = g.checks[5]["detail"]
+    assert _blocks(g) == {"public"} and "was stamped by a check against another base" in detail, g.checks
+    assert "c.txt:1: denied" in detail
+
+
+def test_the_stamps_base_answers_while_it_is_an_ancestor_of_the_current_one(pr):
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    f = mergeready.public.stamp_path("owner/lab", head)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    base = run_git(pr.repo, "rev-parse", BASE).strip()
+    refusal = mergeready.public.base_refusal
+
+    def stamped(**extra):
+        f.write_text(json.dumps({"v": mergeready.public.STAMP_V, **extra}), encoding="utf-8")
+        return refusal(pr.repo, "owner/lab", head, BASE)
+    assert stamped() == ""   # brain check --public --history before a push: every commit the remote lacked
+    assert stamped(base=base) == ""
+    assert stamped(base=run_git(pr.repo, "rev-parse", BASE + "~0").strip()) == ""
+    assert "against another base" in stamped(base=run_git(pr.repo, "rev-parse", "origin/feat").strip())
+    assert "cannot be read" in stamped(base="main; rm -rf /")
+    assert "git cannot compare" in stamped(base="0" * 40)
+    f.write_text("{", encoding="utf-8")
+    assert "unreadable" in refusal(pr.repo, "owner/lab", head, BASE)
+    f.unlink()
+    assert refusal(pr.repo, "owner/lab", head, BASE) == ""   # none: stamp_refusal says so
+
+
+def test_a_type_check_git_fails_never_lets_a_pointer_through(pr, monkeypatch):
+    """M3: git cat-file --batch-check failing (its answer empty) would leave every blob unread: it raises."""
+    _pushed_commits(pr, {"x.bin": POINTER})
+    real = subprocess.run
+
+    def failing(args, *a, **k):
+        if any(str(x).startswith("--batch-check") for x in args):
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: broken")
+        return real(args, *a, **k)
+    monkeypatch.setattr(mergeready.public.subprocess, "run", failing)
+    with pytest.raises(mergeready.public.PublicError, match="broken"):
+        mergeready.public.lfs_files(pr.repo, BASE)
+
+
+def test_the_scratch_checkout_runs_no_hook_and_no_lfs_smudge_of_the_merger(pr, tmp_path):
+    """M4: the scratch's checkout of a PR head runs none of the merger checkout's hooks (an empty core.hooksPath)
+    and asks git-lfs's smudge to skip (GIT_LFS_SKIP_SMUDGE): a smudge stand-in that writes unless asked to skip, and
+    a post-checkout hook that writes, leave nothing."""
+    hooked, smudged = tmp_path / "hooked", tmp_path / "smudged"
+    hook = pr.repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text(f"#!/bin/sh\necho x > '{hooked.as_posix()}'\n", encoding="utf-8")
+    hook.chmod(0o755)
+    run_git(pr.repo, "config", "filter.lfs.smudge",
+            f"test -n \"$GIT_LFS_SKIP_SMUDGE\" || echo x > '{smudged.as_posix()}'; cat")
+    run_git(pr.repo, "config", "filter.lfs.clean", "cat")
+    run_git(pr.repo, "switch", "-q", "feat")
+    run_git(pr.repo, "checkout", "-q", "feat")   # the hook works here: it is the scratch that must not run it
+    assert hooked.exists()
+    hooked.unlink()
+    head = _pushed_commits(pr, {".gitattributes": "*.bin filter=lfs\n", "x.bin": "content\n"})
+    smudged.unlink(missing_ok=True)   # the commits' own checkout here
+    hooked.unlink(missing_ok=True)
+    why, _ = mergeready.public.check_head(pr.repo, "owner/lab", head, BASE, "", PUBLIC, "origin")
+    assert "LFS file(s) in the head" in why and not hooked.exists() and not smudged.exists(), why
+
+
+def test_a_head_already_in_the_base_is_read_from_its_own_tree(pr):
+    head = _pushed_commits(pr, {".gitattributes": "*.dat filter=lfs\n", "x.dat": "plain\n"})
+    assert mergeready.public.lfs_files(pr.repo, head) == (["x.dat"], [])
+
+
+def test_a_git_too_old_to_tell_the_files_still_refuses_and_names_the_attribute_file(pr, monkeypatch):
+    def old_git(repo, paths, source):
+        raise mergeready.public.PublicError("git check-attr: unknown option `source'")
+    monkeypatch.setattr(mergeready.public, "_attr_lfs", old_git)
+    _pushed_commits(pr, {"sub/.gitattributes": "*.dat filter=lfs\n", "sub/x.dat": "plain\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["sub/.gitattributes" + UNTOLD], [])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_a_symlinked_attribute_file_refuses_and_a_symlink_under_lfs_is_no_file(pr):
+    """Where a .gitattributes link leads is not read: it refuses. A link a filter=lfs pattern matches is no LFS
+    file (filters never apply to links)."""
+    run_git(pr.repo, "switch", "-q", "feat")
+    (pr.repo / ".gitattributes").symlink_to("elsewhere")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "a link")
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([".gitattributes (a symbolic link)"], [])
+    (pr.repo / ".gitattributes").unlink()
+    (pr.repo / ".gitattributes").write_text("*.dat filter=lfs\n", encoding="utf-8")
+    (pr.repo / "x.dat").symlink_to("a.txt")
+    (pr.repo / "y.dat").write_text("plain\n", encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "a link under lfs")
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == ["y.dat"] and history == [f".gitattributes@{run_git(pr.repo, 'rev-parse', 'HEAD~1').strip()[:8]}"
+                                              " (a symbolic link)"], (tree, history)
+
+
+def test_no_attribute_naming_the_filter_reads_no_attribute_at_all(pr, monkeypatch):
+    """An attribute file naming other attributes (or a filter for another tool) leaves check-attr unrun."""
+    def never(*a):
+        raise AssertionError("check-attr run")
+    monkeypatch.setattr(mergeready.public, "_attr_lfs", never)
+    _pushed_commits(pr, {".gitattributes": "*.txt text eol=lf\n*.ipynb filter=nbstripout\n"},
+                    {".gitattributes": "*.psd diff=lfs\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [])
+
+
+@pytest.mark.parametrize("name, yes", [
+    (b".gitattributes", True), (b"sub/.GITATTRIBUTES", True), (b".gitattributes.", True),
+    (b".gitattributes ", True), (b".gitattributes::$DATA", True), (".git\u200cattributes".encode(), True),
+    ("\uff0egitattributes".encode(), True), (b"GITATT~1", True), (b"GITATT~2", True), (b"gi7d29~1", True),
+    (b"sub\\.gitattributes", True), (".g\u0131tattributes".encode(), True), (".gitattr\u0131butes".encode(), True),
+    (b"gitattributes", False), (b"x.gitattributes", False), (b"attributes", False), (b".gitignore", False),
+    (b"x~1", False), (b"g~1", False), (b".gitattribute", False), (b"1gi~", False),
+])
+def test_attr_file_takes_every_name_a_checkout_may_read_as_gitattributes(name, yes):
+    assert mergeready.public.attr_file(name) is yes
+
+
+def test_the_attribute_words_are_found_across_chunks_any_case_and_in_utf16():
+    def words(*chunks):
+        r = mergeready.public._AttrWords()
+        for c in chunks:
+            r.feed(c)
+        return r.result()
+    lfs, enc = frozenset({b"filter", b"lfs"}), frozenset({b"encoding"})
+    assert words(b"*.bin fil", b"ter=l", b"fs\n") == (lfs, False) == words(b"* filte", b"r=lfs\n")
+    assert words("* FILTER=LFS".encode("utf-16-le")) == (lfs, True)
+    assert words(b"x working-tree-encod", b"ing=UTF-16\n") == (enc, False) == words(b"x encodin", b"g=UTF-16\n")
+    assert words(b"*.bin filter=nbstripout\n")[0] == {b"filter"} and words(b"")[0] == frozenset()
+    assert words(b"a\0", b"* filter=lfs\n")[1] and not words(b"x" * 100 + b"\n", b"y" * 100 + b"\n")[1]
+    line = mergeready.public.ATTR_LINE
+    assert words(b"x" * (line - 10), b"y" * 20 + b"\n")[1] and words(b"a\n" + b"x" * line + b"\nb\n")[1]
+    assert not words(b"x" * (line - 10), b"\n", b"y" * 20 + b"\n")[1]
+
+
+def test_the_history_names_each_lfs_object_a_path_held_twice_and_every_path_of_one_blob(pr):
+    """x.bin holds two pointers in turn, then goes: both listed with their blob's short sha; one pointer blob at two
+    paths of the head lists both."""
+    _pushed_commits(pr, {"x.bin": POINTER}, {"x.bin": POINTER2}, {"x.bin": None})
+    _, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert len(history) == 2 and all(h.startswith("x.bin@") for h in history), history
+    _pushed_commits(pr, {"a.dat": POINTER, "b.dat": POINTER})
+    tree, _ = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == ["a.dat", "b.dat"], tree
+
+
+def test_each_pass_splits_the_head_from_the_history_by_blob(pr):
+    """A pointer replaced (no attribute), a file under the attribute changed, an LFS file renamed: the head names its
+    file, the history the old blob only, a rename's blob not at all (the head's list names it)."""
+    _pushed_commits(pr, {"x.dat": POINTER}, {"x.dat": POINTER2})
+    old = run_git(pr.repo, "rev-parse", "HEAD~1:x.dat").strip()
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["x.dat"], [f"x.dat@{old[:8]}"])
+    _pushed_commits(pr, {"x.dat": None, ".gitattributes": "*.bin filter=lfs\n", "x.bin": "v1\n"}, {"x.bin": "v2\n"})
+    old = run_git(pr.repo, "rev-parse", "HEAD~1:x.bin").strip()
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == ["x.bin"] and f"x.bin@{old[:8]}" in history, (tree, history)
+    run_git(pr.repo, "mv", "x.bin", "y.bin")
+    run_git(pr.repo, "commit", "-q", "-m", "a rename")
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == ["y.bin"] and [h for h in history if h.startswith("x.bin")] == ["x.bin"], history   # v1 only
+
+
+def test_a_history_attribute_names_the_prs_new_files_never_the_bases(pr):
+    """The base's own LFS file and attribute, merged into the PR, then deleted by it: the merge commit holds the
+    attribute (it refuses), but its x.bin is the base's, no object of the PR's: the attribute file is named."""
+    pr.on_main({".gitattributes": "*.bin filter=lfs\n", "x.bin": POINTER})
+    run_git(pr.repo, "fetch", "-q", "origin")
+    run_git(pr.repo, "switch", "-q", "feat")
+    run_git(pr.repo, "merge", "-q", "--no-edit", "origin/main")
+    merge = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    _pushed_commits(pr, {".gitattributes": None, "x.bin": None, "y.txt": "plain\n"})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [f".gitattributes@{merge[:8]}" + UNTOLD])
+
+
+def test_the_refusal_names_the_base_of_another_remote(pr, monkeypatch):
+    monkeypatch.setattr(mergeready.public, "lfs_files", lambda scratch, base: ([], ["y.bin"]))
+    run_git(pr.repo, "update-ref", "refs/remotes/upstream/release/1.0", BASE)
+    why, _ = mergeready.public.check_head(pr.repo, "owner/lab", pr.data["headRefOid"],
+                                          "refs/remotes/upstream/release/1.0", "", PUBLIC, "upstream")
+    assert "a new branch from release/1.0, a new PR" in why, why
+
+
+@pytest.mark.parametrize("harm", ["scratch", "thread", "memory"])
+def test_a_scratch_or_a_thread_that_fails_to_start_is_a_check_that_could_not_run(pr, monkeypatch, harm):
+    if harm == "scratch":
+        def broken(repo, head):
+            raise OSError("no room")
+        monkeypatch.setattr(mergeready.public, "_scratch", broken)
+    elif harm == "memory":
+        def huge(scratch, base):
+            raise MemoryError()
+        monkeypatch.setattr(mergeready.public, "lfs_files", huge)
+    else:
+        import threading
+        real_start = threading.Thread.start
+
+        def refused(self):   # the beat's thread only: subprocess starts threads of its own on Windows
+            if getattr(self, "_target", None) is mergeready.public._beat:
+                raise RuntimeError("can't start new thread")
+            return real_start(self)
+        monkeypatch.setattr(threading.Thread, "start", refused)
+    before = _worktrees(pr.repo)
+    with pytest.raises(mergeready.public.PublicError, match="could not run here"):
+        mergeready.public.check_head(pr.repo, "owner/lab", pr.data["headRefOid"], BASE, "", PUBLIC, "origin")
+    assert _worktrees(pr.repo) == before
+
+
+class _StuckCatFile:
+    """A git cat-file --batch that answers nothing until it is killed."""
+
+    def __init__(self):
+        import threading
+        self.gone = threading.Event()
+        outer = self
+
+        class Out:
+            def readline(self):
+                outer.gone.wait(10)
+                return b""
+
+            def close(self):
+                pass
+        self.stdout = Out()
+
+    def kill(self):
+        self.gone.set()
+
+    def wait(self, timeout=None):
+        return -9 if self.gone.is_set() else 0
+
+
+def test_blob_heads_says_a_cat_file_killed_at_its_timeout(pr, monkeypatch):
+    monkeypatch.setattr(mergeready.public, "CAT_TIMEOUT", 0.05)
+    monkeypatch.setattr(mergeready.public.subprocess, "Popen", lambda *a, **k: _StuckCatFile())
+    with pytest.raises(mergeready.public.PublicError, match=r"over 0\.05 s reading 1 blob\(s\)"):
+        mergeready.public._blob_heads(pr.repo, ["1" * 40])
+
+
+def test_the_beat_tries_again_after_a_failed_touch_and_ends_with_its_folder(tmp_path, monkeypatch):
+    import threading
+    monkeypatch.setattr(mergeready.public, "SCRATCH_BEAT", 0.01)
+    calls, real = [], os.utime
+
+    def flaky(path, *a):
+        calls.append(path)
+        if len(calls) == 1:
+            raise OSError("busy")
+        if len(calls) == 3:
+            Path(path).rmdir()
+            raise OSError("gone")
+        return real(path, *a)
+    monkeypatch.setattr(mergeready.public.os, "utime", flaky)
+    folder = tmp_path / "public-x"
+    folder.mkdir()
+    t = threading.Thread(target=mergeready.public._beat, args=(folder, threading.Event()))
+    t.start()
+    t.join(5)
+    assert not t.is_alive() and len(calls) == 3, calls   # retried after "busy", ended once the folder went
+
+
+def test_lfs_files_reads_a_subfolders_attributes_a_macro_and_a_name_with_a_line_separator(pr):
+    """A subfolder's .gitattributes and a macro (defined in the top file: git reads macros there only) set the filter
+    as much as the top one; a file name may hold a line separator; a large blob is streamed past, not held."""
+    _pushed_commits(pr, {"odd\u2028name.dat": POINTER, "big.txt": "plain text\n" * 400_000})
+    (pr.repo / ".gitattributes").write_text("[attr]big filter=lfs\n", encoding="utf-8")
+    (pr.repo / "sub").mkdir()
+    (pr.repo / "sub" / ".gitattributes").write_text("*.raw big\n", encoding="utf-8")
+    (pr.repo / "sub" / "x.raw").write_text("plain\n", encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "a macro")
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert sorted(tree) == ["odd\u2028name.dat", "sub/x.raw"] and history == [], tree
+    big = run_git(pr.repo, "rev-parse", "HEAD:big.txt").strip()
+    assert len(mergeready.public._blob_heads(pr.repo, [big])[big]) == mergeready.public.LFS_READ
+
+
+class _FakeCatFile:
+    """A git cat-file --batch whose output is given, and its exit code."""
+
+    def __init__(self, out, rc=0):
+        import io
+        self.stdout, self.rc = io.BytesIO(out), rc
+
+    def kill(self):
+        pass
+
+    def wait(self, timeout=None):
+        return self.rc
+
+
+def test_blob_heads_fails_closed_on_a_missing_object_a_cut_output_or_git_failing(pr, monkeypatch):
+    with pytest.raises(mergeready.public.PublicError, match="missing"):
+        mergeready.public._blob_heads(pr.repo, ["0" * 40])
+    sha = "1" * 40
+    monkeypatch.setattr(mergeready.public.subprocess, "Popen", lambda *a, **k: _FakeCatFile(
+        f"{sha} blob 10\nabc".encode()))
+    with pytest.raises(mergeready.public.PublicError, match="cut"):
+        mergeready.public._blob_heads(pr.repo, [sha])
+    monkeypatch.setattr(mergeready.public.subprocess, "Popen", lambda *a, **k: _FakeCatFile(
+        f"{sha} blob 3\nabc\n".encode(), rc=1))
+    with pytest.raises(mergeready.public.PublicError, match=r"failed \(1\)"):
+        mergeready.public._blob_heads(pr.repo, [sha])
+
+
+NBSP, NEL, EN_QUAD, IDEOGRAPHIC = "\u00a0", "\u0085", "\u2000", "\u3000"
+
+
+@pytest.mark.parametrize("text", [
+    POINTER,
+    POINTER.replace("https://git-lfs.github.com/spec/v1", "https://hawser.github.com/spec/v1"),
+    POINTER.replace("https://git-lfs.github.com/spec/v1", "http://git-media.io/v/2"),
+    "\n\n  " + POINTER, NBSP + POINTER, NEL + POINTER, EN_QUAD + POINTER, IDEOGRAPHIC + POINTER + IDEOGRAPHIC,
+    POINTER.replace("\n", "\r\n"),
+    "ext-0-foo sha256:" + "a" * 64 + "\n" + POINTER,   # git-lfs takes an extension's line before the version too
+    POINTER.replace("\noid", "\next-1-bar sha256:" + "b" * 64 + "\noid"),
+    POINTER + " " * 1100 + "X",   # git-lfs reads the first 1024 bytes only
+    "\n" * 800 + POINTER,   # within the 1024 bytes git-lfs reads, once trimmed
+    "ext-0-foo sha256:" + "a" * 64 + "\n\n" + POINTER,   # its blank lines skipped
+    ("ext-0-foo sha256:" + "a" * 64 + "\r\n\r\n" + POINTER).replace("\n", "\r\n").replace("\r\r", "\r"),
+    "version https://git-lfs.github.com/spec/v1\n",   # no oid: git-lfs refuses it, refused here all the same
+])
+def test_lfs_pointer_reads_what_git_lfs_reads_as_a_pointer(text):
+    assert mergeready.public.lfs_pointer(text.encode("utf-8"))
+
+
+@pytest.mark.parametrize("text", [
+    "", "   \n", "a pointer reads: version https://git-lfs.github.com/spec/v1\n",
+    "a" * 1100 + POINTER,   # past the 1024 bytes git-lfs reads
+    " " * 1100 + POINTER,   # only spaces in the 1024 bytes git-lfs reads
+    POINTER.replace("spec/v1", "spec/v2"),   # no version git-lfs knows
+    "version 2.0\noid sha256:x\nsize 1\n",   # none of git-lfs's header words
+    "oid sha256:" + "a" * 64 + "\n" + POINTER,   # its first line not the version
+])
+def test_lfs_pointer_leaves_what_git_lfs_never_reads_as_a_pointer(text):
+    assert not mergeready.public.lfs_pointer(text.encode("utf-8"))
+
+
+def _swept_check(monkeypatch, harm, after=False):
+    """public.check wrapped: ``harm`` done to the scratch before the real check runs, or ``after`` it (a sweep)."""
+    real = mergeready.public.check
+
+    def swept(root, *a, **k):
+        if not after:
+            harm(Path(root))
+        data = real(root, *a, **k)
+        if after:
+            harm(Path(root))
+        return data
+    monkeypatch.setattr(mergeready.public, "check", swept)
+
+
+def test_a_scratch_that_loses_a_file_during_the_check_is_never_stamped(pr, monkeypatch):
+    """A sweep removing a gate's scratch under its check: a file gone is unread, no finding; the check refuses."""
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    _swept_check(monkeypatch, lambda root: (root / "b.txt").unlink())
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"}, g.checks
+    assert "the scratch worktree lost files during the check (b.txt)" in g.checks[5]["detail"]
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)
+    assert _worktrees(pr.repo) == before
+
+
+def test_a_scratch_that_loses_its_git_link_or_whose_git_fails_is_never_stamped(pr, monkeypatch):
+    """A real sweep removes the .git link too, and git cannot list the scratch: both refuse (git would otherwise
+    answer for a folder above, or not at all)."""
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    with monkeypatch.context() as m:
+        _swept_check(m, lambda root: (root / ".git").unlink(), after=True)
+        g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "lost its .git link" in g.checks[5]["detail"], g.checks
+    real = mergeready.public._git
+
+    def failing(repo, *args, **k):
+        if args[:2] == ("ls-files", "--deleted"):
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: not a git repository")
+        return real(repo, *args, **k)
+    monkeypatch.setattr(mergeready.public, "_git", failing)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "the scratch worktree lost files during the check" in \
+        g.checks[5]["detail"], g.checks
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)
+
+
+def test_a_prs_gitleaks_files_the_base_lacks_are_taken_out_and_no_lost_file(pr, monkeypatch):
+    """The base's gitleaks files replace the PR's (taken out where the base has none, so a PR's .gitleaksignore never
+    silences its own leak): gitleaks sees neither, and neither counts as a file lost."""
+    seen = []
+    monkeypatch.setattr(mergeready.public, "gitleaks_exe", lambda: "gitleaks")   # a machine without it too
+
+    def leaks(repo, rev_range):
+        seen.append(sorted(n for n in mergeready.public.GITLEAKS_FILES if (Path(repo) / n).exists()))
+        return []
+    monkeypatch.setattr(mergeready.public, "gitleaks_history", leaks)
+    head = _pushed_commits(pr, {".gitleaks.toml": "title = 'the PR'\n", ".gitleaksignore": "abc:c.txt:generic:1\n"})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert "public" not in _blocks(g), g.checks
+    assert seen == [[]] and set(mergeready.public.GITLEAKS_FILES) == {".gitleaks.toml", ".gitleaksignore"}
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC) == ""
+
+
+def test_a_live_check_renews_its_scratch_folders_time_for_the_sweep(pr, monkeypatch):
+    """brain.ship's sweep removes a public- folder by its age: a check running longer keeps renewing it."""
+    import time
+    monkeypatch.setattr(mergeready.public, "SCRATCH_BEAT", 0.05)
+    seen = []
+
+    def slow(root):
+        os.utime(root, (1_000_000, 1_000_000))   # as old as a killed gate's
+        time.sleep(0.5)
+        seen.append(Path(root).stat().st_mtime)
+    _pushed_commits(pr, {"c.txt": "plain\n"})
+    _swept_check(monkeypatch, slow)
+    stops = []
+    real = mergeready.public._beat
+    monkeypatch.setattr(mergeready.public, "_beat", lambda scratch, stop: stops.append(stop) or real(scratch, stop))
+    mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert seen and seen[0] > time.time() - 60, seen
+    assert stops and stops[0].is_set()   # the beat ends with the check
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_a_tracked_symlink_is_scanned_as_its_target_never_followed(pr, tmp_path):
+    secret = tmp_path / "outside.txt"
+    secret.write_text("Zebulon\n", encoding="utf-8")
+    run_git(pr.repo, "switch", "-q", "feat")
+    (pr.repo / "link").symlink_to(secret)
+    found, unread = mergeready.public.scan_tree(pr.repo, ["link"], mergeready.public.rules(PUBLIC))
+    assert unread == [] and all("Zebulon" not in f.what for f in found), found   # the link text, not the file
+    (pr.repo / "link2").symlink_to("/dev/zero")
+    found, unread = mergeready.public.scan_tree(pr.repo, ["link2"], mergeready.public.rules(PUBLIC))
+    assert unread == []   # its target's name read, the device never opened
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_gitleaks_reads_the_bases_config_and_every_patch_as_text_never_writing_through_a_prs_link(pr, tmp_path,
+                                                                                                  monkeypatch):
+    pr.on_main({".gitleaks.toml": "title = 'the base'\n"})
+    run_git(pr.repo, "fetch", "-q", "origin")
+    run_git(pr.repo, "switch", "-q", "feat")
+    run_git(pr.repo, "merge", "-q", "--no-edit", "origin/main")
+    outside = tmp_path / "outside.toml"
+    outside.write_text("untouched\n", encoding="utf-8")
+    (pr.repo / ".gitleaks.toml").unlink()
+    (pr.repo / ".gitleaks.toml").symlink_to(os.path.relpath(outside, pr.repo))   # relative: no home folder in it
+    seen = []
+
+    def leaks(repo, rev_range):
+        seen.append((rev_range, (Path(repo) / ".gitleaks.toml").read_text(encoding="utf-8"),
+                     (Path(repo) / ".gitleaks.toml").is_symlink()))
+        return []
+    monkeypatch.setattr(mergeready.public, "gitleaks_history", leaks)
+    _pushed_commits(pr, {"a.txt": "a, again\n"})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert "public" not in _blocks(g), g.checks
+    assert seen and seen[0][0][:2] == ["--text", "HEAD"] and seen[0][1:] == ("title = 'the base'\n", False)
+    assert outside.read_text(encoding="utf-8") == "untouched\n"   # the PR's link was never written through
+
+
+def test_a_public_check_that_cannot_run_here_blocks_and_leaves_no_worktree(pr, monkeypatch):
+    review.stamp(pr.data["headRefOid"], 0, 0)
+
+    def broken(*a, **k):
+        raise mergeready.public.PublicError("the deny terms cannot be derived")
+    monkeypatch.setattr(mergeready.public, "check", broken)
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "the check could not run here" in g.checks[5]["detail"]
+    assert _worktrees(pr.repo) == before
+    assert mergeready.public.stamp_refusal("owner/lab", pr.data["headRefOid"], PUBLIC)
+
+
+def _posted_statuses(monkeypatch, *rows):
+    """The head's brain/review statuses as gh api reads them (review.review_statuses)."""
+    seen = []
+
+    def read(slug, head, cwd=None):
+        seen.append((slug, head))
+        return [dict(r) for r in rows]
+    monkeypatch.setattr(review, "review_statuses", read)
+    return seen
+
+
+SIGNED = {"state": "success", "description": "reviewed: 2 finding(s), 2 fixed, 0 contested, 0 open",
+          "created_at": "2026-12-22T10:00:00Z", "creator": "owner"}
+
+
+def test_a_head_reviewed_on_another_machine_passes_by_its_review_status_from_a_signer(pr, monkeypatch):
+    """wi-brain-ship-stamps-across-machines: no stamp of this machine; the head's brain/review status, posted by the
+    repo's owner (the default signer) or a login of merge.review_signers, answers the review check."""
+    head = pr.data["headRefOid"]
+    seen = _posted_statuses(monkeypatch, SIGNED)
+    g = _gate(pr)
+    assert g.ready, g.checks
+    assert g.checks[4]["detail"] == ("reviewed: 2 finding(s), 2 fixed (GitHub's brain/review status by owner)")
+    assert seen == [("owner/lab", head)]
+    _posted_statuses(monkeypatch, {**SIGNED, "state": "failure",
+                         "description": "reviewed: 2 finding(s), 1 fixed, 0 contested, 1 open"})
+    assert _blocks(_gate(pr)) == {"review"} and _gate(pr).checks[4]["detail"] == "1 finding(s) left open"
+    _posted_statuses(monkeypatch, {**SIGNED, "creator": "mallory"})
+    g = _gate(pr)
+    assert _blocks(g) == {"review"}
+    assert g.checks[4]["detail"] == ("no review stamp for the head (brain review stamp); a brain/review status by "
+                                     "mallory, not a signer (config.json merge.review_signers: owner)")
+    signed = config.Config(None, Path("."), {**CFG.data, "merge": {"review_signers": ["Mallory"]}})
+    assert mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=signed).ready   # the owner's list
+    _posted_statuses(monkeypatch, SIGNED)
+    assert _blocks(mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=signed)) == {"review"}
+    review.stamp(head, 1, 0)   # this machine's own stamp wins: GitHub is not read
+    seen = _posted_statuses(monkeypatch, SIGNED)
+    assert _gate(pr).checks[4]["detail"] == "1 finding(s) left open" and seen == []
+
+
+def test_statuses_that_cannot_be_read_blocks_the_review_and_an_exempt_pr_never_reads_it(pr, monkeypatch):
+    def down(slug, head, cwd=None):
+        raise review.ReviewError("gh: HTTP 502")
+    monkeypatch.setattr(review, "review_statuses", down)
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and "could not be read (gh: HTTP 502)" in g.checks[4]["detail"]
+    seen = _posted_statuses(monkeypatch, SIGNED)
+    cfg = config.Config(None, Path("."), {**CFG.data, "merge": {"repos": {"owner/lab": {"review_exempt": ["*.txt"]}}}})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)
+    assert g.ready and g.checks[4]["detail"].startswith("n/a:") and seen == []
+
+
+def test_a_catch_up_merge_carries_the_review_status_of_its_first_parent_unless_the_heads_own_is_unread(pr,
+                                                                                                    monkeypatch):
+    """brain ship's catch-up on a merger that never stamped the PR: the review the first parent's brain/review
+    status records is carried, as a local stamp is; a signer's status on the head itself that cannot be read or does
+    not say its counts blocks instead of being carried past."""
+    stamped = pr.data["headRefOid"]
+    pr.on_main({"b.txt": "b, on main\n"})
+    head = _merge_main(pr)
+    by_sha = {stamped: [SIGNED]}
+    monkeypatch.setattr(review, "review_statuses", lambda slug, sha, cwd=None: [dict(r) for r in by_sha.get(sha, [])])
+    g = _gate(pr)
+    assert g.ready and f"carried from {stamped[:8]}" in g.checks[4]["detail"], g.checks
+    by_sha[stamped] = [{**SIGNED, "state": "failure", "description": "reviewed: 2 finding(s), 1 fixed, 0 contested, "
+                                                                      "1 open"}]
+    assert _gate(pr).checks[4]["detail"] == "1 finding(s) left open"
+    by_sha[stamped] = [{**SIGNED, "creator": "mallory"}]
+    assert _blocks(_gate(pr)) == {"review"}
+    by_sha.update({stamped: [SIGNED], head: [{**SIGNED, "description": "LGTM"}]})
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and "does not say its counts" in g.checks[4]["detail"]
+    by_sha[head] = [{**SIGNED, "creator": "mallory"}]   # a stranger's status on the head: the parent's still counts
+    assert _gate(pr).ready and head != stamped
+
+
+def test_the_review_status_is_no_ci_check(pr, monkeypatch):
+    """The status brain review stamp posts never counts as a CI check: neither green alone, nor failed, nor awaited."""
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    status = {"__typename": "StatusContext", "context": "brain/review", "state": "FAILURE", "targetUrl": "",
+              "startedAt": "2026-12-11T03:27:42Z"}
+    pr.data["statusCheckRollup"] = [*GREEN, status]
+    g = _gate(pr)
+    assert g.ready and g.checks[3]["detail"] == "2 check(s) green", g.checks
+    pr.data["statusCheckRollup"] = [{**status, "state": "SUCCESS"}]
+    assert _blocks(_gate(pr)) == {"ci"} and _gate(pr).checks[3]["detail"] == "no check reported on the head"
+    assert mergeready.ci_checks([status, *GREEN]) == GREEN and mergeready.ci_checks("garbage") == "garbage"
+    assert not mergeready._running_only([status]) and mergeready._running_only([status, RUNNING])
+    cfg = config.Config(None, Path("."), {**CFG.data, "merge": {"repos": {"owner/lab": {"ci": False}}}})
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=cfg)   # no CI declared, only the status
+    assert _blocks(g) == {"ci"} and g.checks[3].get("local"), g.checks
 
 
 def test_merge_check_runs_on_the_prs_head_once_it_merged_the_base(pr, make_repo):
@@ -461,12 +1389,13 @@ def test_gh_down_or_answering_garbage_during_the_wait_is_retried_then_named(pr):
 
 def test_the_wait_reads_merge_ci_wait_seconds_and_ci_poll_seconds_bad_values_default():
     w = mergeready.ci_wait_of(CFG)
-    assert (w.seconds, w.poll) == (mergeready.CI_WAIT, mergeready.CI_POLL) == (600, 20)
+    assert (w.seconds, w.poll) == (mergeready.CI_WAIT, mergeready.CI_POLL) == (2700, 20)   # the engine's Windows CI
     cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": 0, "ci_poll_seconds": 5}})
     assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (0, 5)
     for bad in ("600", True, -1, 10 ** 6, None):
         cfg = config.Config(None, Path("."), {"merge": {"ci_wait_seconds": bad, "ci_poll_seconds": bad}})
-        assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (600, 20), bad
+        assert (mergeready.ci_wait_of(cfg).seconds, mergeready.ci_wait_of(cfg).poll) == (2700, 20), bad
+
 
 
 def test_brain_merge_ready_awaits_a_running_check_and_no_wait_refuses_at_once(pr, monkeypatch, capsys):
