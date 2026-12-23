@@ -167,10 +167,7 @@ class Call:
         while words and words[0] in guards.RESERVED:
             words = words[1:]
         self.into = self.into if piped else None
-        if not self.ps and words[:1] == ["for"] and words[2:3] == ["in"]:
-            self._each(words[1], [self._value(w) for w in words[3:]])
-            return ""
-        words = self._ps_assigned(words) if self.ps else self._assigned(words)
+        words = self._ps_assigned(words) if self.ps else self._assigned(self._each(words))
         if words and words != [""]:
             out = self._command(words, stdin)
         if self.into:
@@ -179,10 +176,15 @@ class Call:
             self._write(name, self.cwd, out, append)
         return "" if outs else out
 
-    def _each(self, name: str, values: list[str]) -> None:
-        """Bash's ``for NAME in ...``: its body is read once, with the one value there is, else one that may be any."""
-        self.env[name] = values[0] if len(values) == 1 else \
-            self.unknown(f"for {name}", self._spent("\n".join(values)))
+    def _each(self, words: list[str]) -> list[str]:
+        """Bash's ``for NAME in ...`` done, [] left of it, or the ``words`` of another command: the loop's body is read
+        once, with the one value there is, else one that may be any."""
+        if words[:1] != ["for"] or words[2:3] != ["in"]:
+            return words
+        values = [self._value(w) for w in words[3:]]
+        self.env[words[1]] = values[0] if len(values) == 1 else \
+            self.unknown(f"for {words[1]}", self._spent("\n".join(values)))
+        return []
 
     def _ps_assigned(self, words: list[str]) -> list[str]:
         """PowerShell's ``$x = ...`` before a command: its variable takes what the pipeline prints (``into``)."""

@@ -170,7 +170,7 @@ def _check(args, root: Path) -> int:
     docs = [card, *(e.doc for e in entries)]
     errors = list(dict.fromkeys(e for d in docs for e in d.errors)) + strays   # an unread folder: one for all
     warnings = [w for d in docs for w in d.warnings]
-    files = sum([card.present, *(e.doc.present or e.state == "sealed" for e in entries)])
+    files = card.present + sum(map(owner.is_there, entries))
     if args.json:
         print(json.dumps({"files": files, "errors": errors, "warnings": warnings}, indent=2, ensure_ascii=False))
         return int(bool(errors))

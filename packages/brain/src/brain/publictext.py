@@ -195,22 +195,29 @@ class _Written(Call):
         """Keep the texts ``gh api`` writes in a repo: the fields of _API_TEXTS, --input's file; of GraphQL a mutation's
         only, whose repo no word names."""
         pos, opts = guards._getopt(args, *_API)
-        path, given, graphql = "".join(pos[1:2]), [], pos[1:2] == ["graphql"]
-        if any(o in ("-X", "--method") and (v or "").upper() == "GET" for o, v in opts):
+        path, graphql = "".join(pos[1:2]), pos[1:2] == ["graphql"]
+        if any(o in ("-X", "--method") and v.upper() == "GET" for o, v in opts):
             return
-        for o, v in opts:
-            key, _, value = (v or "").partition("=")
-            if o == "--input":
-                given.append(self._read(v or "", folder, stdin))
-            elif o in ("-f", "--raw-field", "-F", "--field") and (graphql or key in _API_TEXTS):
-                typed = o in ("-F", "--field") and value.startswith("@")   # -F body=@file, @- for stdin
-                given.append(self._read(value[1:], folder, stdin) if typed else value)
-        named = _API_REPO.match(path)
-        if graphql and any("mutation" in t for t in given):
-            self.found.append(Text("gh api graphql", folder, UNKNOWN, given))
-        elif named or UNKNOWN in path:
-            slug = named[1] if named else UNKNOWN
-            self.found.append(Text("gh api", folder, self._gh_repo(before) if "{" in slug else slug, given))
+        given = [t for o, v in opts for t in self._field(o, v, graphql, folder, stdin)]
+        if graphql:
+            slug = UNKNOWN if any("mutation" in t for t in given) else None
+        else:
+            named = _API_REPO.match(path)
+            slug = named[1] if named else UNKNOWN if UNKNOWN in path else None
+        if slug is not None:
+            slug = self._gh_repo(before) if "{" in slug else slug   # gh's own {owner}/{repo}
+            self.found.append(Text("gh api", folder, slug, given))
+
+    def _field(self, option: str, value: str, every: bool, folder: str, stdin: str) -> list[str]:
+        """The text an option of gh api gives, [] for none: a field's of _API_TEXTS, or of ``every`` name, --input's."""
+        if option == "--input":
+            return [self._read(value, folder, stdin)]
+        key, _, text = value.partition("=")
+        if option not in ("-f", "--raw-field", "-F", "--field") or not (every or key in _API_TEXTS):
+            return []
+        if option in ("-F", "--field") and text.startswith("@"):   # -F body=@file, @- for stdin
+            return [self._read(text[1:], folder, stdin)]
+        return [text]
 
     def _prints(self, run: list[str], folder: str, stdin: str) -> str:
         """As Call, and the checkout's repo for ``gh repo view --json nameWithOwner -q ...``."""

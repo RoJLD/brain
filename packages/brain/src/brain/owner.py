@@ -402,6 +402,11 @@ def unread(entries: list[Entry]) -> bool:
     return entries[0].doc is entries[-1].doc
 
 
+def is_there(entry: Entry) -> bool:
+    """Whether the section has a file, in clear or sealed."""
+    return entry.doc.present or entry.state == "sealed"
+
+
 def _section_of(f: Path) -> str:
     """The section a file of the dossier's folder is named after ('' for any other file)."""
     m = _SECTION_FILE.fullmatch(f.name)
