@@ -361,30 +361,6 @@ def test_floorguard_reads_the_worktrees_of_both_configs(tree):
     assert floorguard.g._real(str(checkout)) in trees and floorguard.g._real(str(w)) in trees
 
 
-# --- a word that only starts like a builtin, and merge-tree (wi-brain-guard-floor-misreads-edits) --------------------
-
-def test_a_longer_word_of_a_plain_call_sets_no_variable(tree):
-    for command in ("brain item show w-read-alike-x --home y", "brain item add wi-x --note read-only --path docs",
-                    "cat docs/read.md; ls path", "git log --oneline | grep read-only; ls home"):
-        assert not refused(tree[1], command), command
-
-
-@pytest.mark.parametrize("command", [
-    # a builtin after the longer word, or run by its own name
-    "brain show w-read-alike; export PATH=/x", "brain show w-read-alike export PATH=/x", "command read PATH < f",
-    "brain show read-alike | read HOME", "read -r HOME < f", "x=1 read HOME < f", "{read,PATH} < f",
-    # bash cuts the longer word back to the builtin: it did in each of these
-    "read`/usr/bin/printf ' -r '`HOME < f; git status", "read`(echo ' -r ')`HOME < f",
-    "export`/usr/bin/echo ' '`{a,PATH=/x}; git status", "declare`/usr/bin/echo ' -n '`ref=PATH; ref=/x",
-    "\"export\" + \"-x\" {a,HOME=/x}; git status", "export'' + ''-x {a,PATH=/x}; git status",
-    "set -- read-r HOME; ${1%-r} $2 < f; git status", "X=read-r bash -c 'command ${X%-r} HOME < f'",
-    "$(echo read-r HOME | tr - ' ') < f",
-    "perl -e 'read(STDIN, $ENV{ HOME }, 8); system(\"git status\")' < f",
-])
-def test_a_builtin_in_any_other_call_is_still_refused(tree, command):
-    assert refused(tree[1], command), command
-
-
 def test_git_merge_tree_passes_in_the_checkout_that_holds_config_json(tree):
     repo, _ = tree
     assert not refused(repo, "git merge-tree --write-tree main feat/x")

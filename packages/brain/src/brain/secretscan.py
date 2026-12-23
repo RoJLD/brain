@@ -75,13 +75,17 @@ _EMPTY_CELL = re.compile(r"(?i)^(?:|-+|—|n/?a|none|\(none\)|\*+|<[^>]*>|\$\{?\
 _WORD = r"[\w.\-]*(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|private[_\-]?key|access[_\-]?key)[\w.\-]*"
 _VALUE = r"[A-Za-z0-9_\-+/=.]{16,}"
 ASSIGNMENT = re.compile(rf"(?i)\b{_WORD}['\"]?\s*[:=]\s*(?:(['\"]){_VALUE}\1|{_VALUE}\s*$)")
-# A value that is a secret's name, not one (wi-brain-secretscan-flags-secret-names): words of letters, all in one case,
-# joined by hyphens, dots, slashes or underscores (hub-notebook-vapid, secrets/ntfy_topic.v2.json, LAB_NTFY_TOPIC),
-# that can be said and say what they name: the last is a secret's noun, or one is and a file's extension ends them. A
-# key mixes digits, cases or symbols in a run, or holds more than four digits; a passphrase's words (tiger-lamp-ocean)
-# name nothing. After a password's own word, no value is a name. Known limit: a key of letters alone that can be said
-# and ends in such a noun.
-_NAME_WORD = re.compile(r"[a-z]{2,14}\d{0,2}|v?\d{1,4}")
+# A value that is a secret's name, not one (wi-brain-secretscan-flags-secret-names), alone on its line with its key
+# (_NAMED): words of letters, all in one case, joined by hyphens, dots, slashes or underscores (hub-notebook-vapid,
+# secrets/ntfy_topic.v2.json, LAB_NTFY_TOPIC), that can be said and say what they name: the last is a secret's noun, or
+# one is and a file's extension ends them. No digit but a version's: a key mixes digits, cases or symbols; a
+# passphrase's words (tiger-lamp-ocean) name nothing. Under a password's key no value is a name, and with anything else
+# on the line (another value, a comment) nothing is spared. Known limit: a key of letters alone that can be said and
+# ends in such a noun.
+_NAME_WORD = re.compile(r"[a-z]{2,14}|v\d{1,2}")
+_NAMED = re.compile(r"\s{0,80}(?:-\s{1,4})?(['\"]?)(?P<key>[A-Za-z][\w.\-]{0,60})\1\s{0,20}[:=]\s{0,20}"
+                    r"(['\"]?)(?P<value>[A-Za-z0-9_\-/.]{1,80})\3\s{0,20},?\s{0,20}")
+_PASS_KEY = re.compile(r"(?i)pass|pwd|mdp|mot[._-]?de")
 _NOUNS = frozenset(("key", "keys", "token", "tokens", "secret", "secrets", "vapid", "topic", "password", "passwords",
                     "passphrase", "credential", "credentials", "cert", "certificate", "auth", "oauth", "webhook",
                     "signing", "keyring", "keystore", "hmac"))
@@ -108,22 +112,19 @@ def is_name(value: str) -> bool:
         value = value.lower()
     stem = _FILE_END.sub("", value)
     words = re.split(r"[-_./]", stem.lstrip("./"))
-    if len(re.findall(r"\d", stem)) > 4 or not all(_NAME_WORD.fullmatch(w) for w in words):
-        return False
-    spelled = [re.sub(r"\d+$", "", w) for w in words if re.match(r"[a-z]{2}", w)]
-    if len(spelled) < 2 or not all(_said(w) for w in spelled):
+    spelled = [w for w in words if w[1:].isalpha()]
+    if not all(_NAME_WORD.fullmatch(w) for w in words) or len(spelled) < 2 or not all(_said(w) for w in spelled):
         return False
     return bool(_NOUNS & set(spelled if stem != value else spelled[-1:]))
 
 
 def _assigned(line: str) -> bool:
-    """Whether a line gives a secret's word (api key, secret, token...) a value that is no name (:func:`is_name`)."""
-    said = re.search(rf"(?i)passw|{_PW}|pwd", line)   # once: a long line may hold thousands of names
-    for m in ASSIGNMENT.finditer(line):
-        word, _, value = m.group(0).replace(":", "=").partition("=")
-        if said and said.start() < m.start() + len(word) or not is_name(value.strip().strip("'\"")):
-            return True
-    return False
+    """Whether a line gives a secret's word (api key, secret, token...) a value, but for a key alone on its line with a
+    secret's name (:func:`is_name`)."""
+    if not ASSIGNMENT.search(line):
+        return False
+    m = _NAMED.fullmatch(line)
+    return m is None or bool(_PASS_KEY.search(m.group("key"))) or not is_name(m.group("value"))
 
 
 def find(text: str) -> list[str]:

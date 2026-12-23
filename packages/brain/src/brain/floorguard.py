@@ -186,7 +186,7 @@ def _shell(cmds, sub: str, command: str, kept: Kept) -> str | None:
     dot = "dotglob" if floorpwsh.DOTGLOB.search(command) else "bash"   # bash's dot rule off (review round 14 #6)
     shells = [dot if s in ("bash", "ssh") else s for _, _, s, _ in full]
     plain = floor.unspelled(_code(command))
-    checks = (lambda: _opaque(cmds, acts, command), lambda: floorenv.env(_code(command), sub, kept.configs, command),
+    checks = (lambda: _opaque(cmds, acts, command), lambda: floorenv.env(_code(command), sub, kept.configs),
               lambda: _registry(plain), lambda: _removals(acts, kept), lambda: _acl(acts, kept), lambda: _writes(cmds, sub, kept),
               lambda: _copies(acts, kept, shells), lambda: floorpwsh.extractions(acts, kept, shells),
               lambda: floorpwsh.archived_settings(acts, SETTINGS), lambda: floorpwsh.links(full, cmds, sub, command, kept),

@@ -172,7 +172,7 @@ def test_the_private_text_check_finds_eight_words_copied(private, capsys):
 @pytest.mark.parametrize("line", [x.replace("~", "") for x in (
     's~ecret: "hub-notebook-vapid"', "s~ecret: hub-notebook-vapid", "a~pi_key_file = 's~ecrets/openai_a~pi_key.txt'",
     "t~oken_file: s~ecrets/ntfy-topic.v2.json", "t~oken_env: LAB_PHONE_NTFY_TOPIC", '"s~ecret_name": "lab-release-signing-key"',
-    "p~rivate_key: ../keys/release-2026.pem", "s~ecret = 'web-push/hub-vapid.yaml'",
+    "p~rivate_key: ../keys/release.pem", "s~ecret = 'web-push/hub-vapid.yaml'",
 )])
 def test_a_secrets_name_passes(line):
     assert secretscan.find_in_line(line) == []
@@ -197,6 +197,13 @@ def test_a_secrets_name_passes(line):
     '"Wi-Fi p~assword t~oken": "main-release-' + 'signing-key"', 'm~dp s~ecret = "main-release-' + 'signing-key"',
     'p~assword: "release-signing-key"', "p~asswd = 'hub-notebook-vapid'", 'db_p~wd: "main-t~oken-s~ecret"',
     '{"s~ecret": "hub-notebook-vapid", "t~oken": "x9q2k7m4p1w8z5r3"}',
+    '{"s~ecret": "hub-notebook-vapid", "value": "Zk3f9Qx' + 'Lm2Vt8RbN4wYs"}', '{"s~ecret": "hub-notebook-vapid", "pin": "4821"}',
+    'set --s~ecret-name="hub-notebook-key" --value="Zk3f9Qx' + 'Lm2Vt8RbN4wYs"', 'value="Zk3f9Qx' + 'Lm2Vt8" t~oken="hub-notebook-key"',
+    'T~OKEN = "hub-notebook-key"  # was Zk3f9Qx' + 'Lm2Vt8RbN4wYs', 's~ecret = "otter-violin-key"  # passphrase of the vault',
+    "db_pass_t~oken=otter-lamp-s~ecret", 't~oken: "hub-notebook-key" x9q2',
+    # a secret someone made up, with digits
+    "JWT_S~ECRET=acme-prod-s~ecret-2031", "S~ECRET_KEY=MY_SUPER_S~ECRET_KEY_9137", "A~PI_KEY=tiger42-lamp7-s~ecret",
+    'a~pi_key: "zebra-9041-ocean-t~oken"', "T~OKEN=lamp4-otter-violin-topic9", "T~OKEN=v9-1-4-7-lamp-key",
 )])
 def test_a_value_in_the_same_place_is_still_refused(line):
     assert secretscan.find_in_line(line), line
@@ -206,10 +213,11 @@ def test_the_ledgers_cleaning_still_drops_both():
     assert secretscan.clean_text('s' + 'ecret: "hub-notebook-vapid"')[1] == 1   # losing a line there is cheap
 
 
-def test_a_long_line_of_names_is_read_in_one_pass():
-    """99 KB of names took 13.6 s, each one searching the line before it again."""
+def test_a_long_line_costs_what_it_did():
+    """One look at the whole line, bounded: a loop over 99 KB of names took 13.6 s."""
     import time
-    line = 'to~ken="hub-notebook-vapid" '.replace("~", "") * 3_700
-    start = time.perf_counter()
-    assert not secretscan._assigned(line) and secretscan._assigned("the passw~ord: ".replace("~", "") + line)
-    assert time.perf_counter() - start < 3
+    name = 'to~ken="hub-notebook-vapid" '.replace("~", "")
+    for line in (name * 3_700, " " * 90_000 + name, name + " " * 90_000, name[:-1] + "x" * 90_000):
+        start = time.perf_counter()
+        assert secretscan._assigned(line)
+        assert time.perf_counter() - start < 3

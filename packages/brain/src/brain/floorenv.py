@@ -49,7 +49,7 @@ def repo_of(folder: str) -> str:
 
 # --- the environment -------------------------------------------------------------------------------------------------
 
-def env(code: str, sub: str, configs: list[str], command: str = "") -> str | None:
+def env(code: str, sub: str, configs: list[str]) -> str | None:
     """A variable of brain.floor.watched assigned in any form, or an assignment whose name the guard cannot read, in
     ``code`` (a call's text, its prose out: brain.floorguard._code; unspelled here), once the assignments of
     brain.floor.WORKTREE_VARS that pass are taken out (:func:`read_paths`; ``configs``: the config.json files the guard
@@ -57,28 +57,10 @@ def env(code: str, sub: str, configs: list[str], command: str = "") -> str | Non
     kept = read_paths(code, sub, configs)
     watched = floor.assignments()
     for plain in (floor.unspelled(kept), floor.unspelled(unescaped(kept))):
-        m = _set(watched, plain, sub == "bash" and bool(command) and bool(PLAIN.fullmatch(command)))
-        m = m or floor.ENV_DYNAMIC.search(plain)
+        m = watched.search(plain) or floor.ENV_DYNAMIC.search(plain)
         if m:
             return f"{m.group(0).strip()[:60]!r} refused: a variable the floor watches (or one it cannot read) set"
     return None
-
-
-# A call of plain characters alone: no quote, expansion, brace, glob, escape, group or redirection. Bash cuts its words
-# at blanks and operators and changes none of them.
-PLAIN = re.compile(r"[A-Za-z0-9_ \t\n./:=@,;&|-]*")
-# export, read... as the start of a longer word: wi-read-alike, read-only, read.py
-LONGER = re.compile(r"(?:export|declare|typeset|readonly|read)[-./][\w.-]", re.I)
-
-
-def _set(watched: re.Pattern, text: str, plain: bool) -> re.Match | None:
-    """The first assignment of ``watched`` in ``text``; in a ``plain`` call (:data:`PLAIN`) not one whose builtin is
-    only the start of a longer word: ``w-read-alike --path x`` runs no read. The search goes on from the next
-    character: what follows such a word (``read-alike export PATH=x``) is read."""
-    m = watched.search(text)
-    while plain and m and LONGER.match(text, m.start()):
-        m = watched.search(text, m.start() + 1)
-    return m
 
 
 def unescaped(text: str) -> str:
