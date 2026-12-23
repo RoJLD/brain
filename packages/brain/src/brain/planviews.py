@@ -405,7 +405,9 @@ def collect(st: resume.Store, fc: dict | None, project: str, at_once: int = AT_O
     """One project's part of the cockpit's ``plan`` panel: the forecast's heading and the tree on each axis
     (``at_once``: the lots a round holds, the caps in force, brain.lots.caps_in_force). What could not be read of the
     prerequisites is said in the heading, which the app and its text twin both show."""
+    from . import ready
     plan, unread = linked(st, project)   # once for both axes: it reads other stores and git
+    unread = ready.plain(unread).replace("[", "(").replace("]", ")")   # « [Errno 2] »: the app reads markup in a heading
     return {"project": project, "forecast": "; ".join(x for x in (heading(fc), unread) if x),
             "as_of": (fc or {}).get("as_of"),
             "trees": {a: tree(st, fc, a, project, at_once, plan) for a in AXES}}

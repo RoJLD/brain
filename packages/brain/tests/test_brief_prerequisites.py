@@ -142,12 +142,13 @@ def heading(project="beta"):
 
 def test_prerequisites_that_cannot_be_linked_leave_the_brief_standing(brain, monkeypatch):
     def boom(*a, **k):
-        raise ValueError("bad registry")
+        raise ValueError("[Errno 2] bad \x1b[31mregistry")
     monkeypatch.setattr(ready, "link", boom)
     assert said("wi-far")[0] == "it depends on open item(s): wi-root"
-    assert any("bad registry" in w for w in the_brief("wi-far").warnings)
+    assert any("[Errno 2] bad" in w for w in the_brief("wi-far").warnings)
     assert not rows()["wi-use"]["waves"]["after"] and rows()["wi-far"]["waves"]["after"]   # today's reading
-    assert "prerequisites read in this store alone (ValueError: bad registry)" in heading()
+    assert "prerequisites read in this store alone (ValueError: (Errno 2) bad" in heading()   # no markup in it
+    assert "\x1b" not in heading() and "[" not in heading()
 
 
 def test_a_name_the_registry_does_not_hold_keeps_the_store_s_own_reading_and_says_so(brain):
