@@ -219,18 +219,35 @@ def test_spec_show_reads_only_the_project_s_files_by_an_id(store, capsys):
     _link(root / "docs" / "linked", away)
     full = (away / "o.md").as_posix()
     rooted = full.removeprefix(away.drive)
-    anchors = {"spec-up": "../away/o.md#top", "spec-full": full, "spec-rooted": rooted, "spec-linked": "docs/linked/o.md"}
+    anchors = {"spec-up": "../away/o.md#top", "spec-full": full, "spec-rooted": rooted,
+               "spec-linked": "docs/linked/o.md"}
     with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
         for nid, anchor in anchors.items():
             f.write(f'- {{id: {nid}, type: Spec, status: active, title: "S", anchor: "{anchor}"}}\n')
-    refs = [*anchors, "docs/linked/o.md", *(f"doc:root:{p}" for p in ("../away/o.md", full, rooted, "docs/linked/o.md",
-                                                                     "docs/linked/none.md", rooted + "x"))]
-    for ref in refs:
-        rc, out, err = _run(capsys, root, "spec", "show", ref)
-        assert rc == 1 and "not the project's" not in out + err and "no such file" in err, ref
+    there = [*anchors, *(f"doc:root:{p}" for p in ("../away/o.md", full, rooted, "docs/linked/o.md"))]
+    none = [f"doc:root:{p}" for p in ("../away/none.md", full + "x", rooted + "x", "docs/linked/none.md")]
+    for refs in (there + none, ["docs/linked/o.md", "docs/linked/none.md"]):   # by an id, then by a path
+        said = set()
+        for ref in refs:
+            rc, out, err = _run(capsys, root, "spec", "show", ref)
+            assert rc == 1 and out == "" and "no such file" in err, ref
+            said.add(err.replace(ref, "REF"))
+        assert len(said) == 1, said   # the same words for a file that is there and for one that is not
     for typed in (full, "../away/o.md"):   # what a person types in a terminal is read, as before
         rc, out, _ = _run(capsys, root, "spec", "show", typed)
         assert rc == 0 and "not the project's" in out, typed
+
+
+def test_the_path_that_was_checked_is_the_one_opened(store, capsys):
+    """A link inside the project is followed once, at the check: what is opened holds no link to change after it. A root
+    that is itself reached by a link still names its files from the root."""
+    root = _brain(store)
+    _link(root / "docs" / "again", root / "docs")
+    path = reads.inside(root, "docs/again/x.md")
+    assert path == (root / "docs" / "x.md").resolve() and "again" not in path.parts
+    assert _run(capsys, root, "spec", "show", "doc:root:docs/again/x.md")[1].startswith("<!-- docs/x.md -->")
+    _link(root.parent / "alias", root)
+    assert reads.spec_show(root.parent / "alias", [], "docs/x.md")["file"] == "docs/x.md"
 
 
 @pytest.mark.parametrize("rel", ["/x.md", "\\x.md", "C:x.md", "C:/x.md", "//host/share/x.md", "\\\\host\\share\\x.md"])

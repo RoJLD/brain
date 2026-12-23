@@ -341,15 +341,16 @@ def _node_entry(stores: list[Path], ref: str):
 
 
 def inside(root: Path, rel: str) -> Path | None:
-    """The file ``rel`` names under ``root``, its links and ``..`` parts followed; None when it leads out of it. A path
-    with a root, a drive or a share is refused by its text, on every system, and never followed: joined to ``root`` it
-    would replace it, and a share would be asked for."""
+    """The file ``rel`` names under ``root``, its links and ``..`` parts followed: the path that was checked, no link
+    left in it, so it is the one to open. None when it leads out of the root. A path with a root, a drive or a share is
+    refused by its text, on every system, and never followed: joined to ``root`` it would replace it, and a share would
+    be asked for."""
     text = PureWindowsPath(rel)   # reads /x, \\x, C:x, C:/x and //host/share as Windows does, on a POSIX system too
     if text.drive or text.root:
         return None
-    path = root / rel
     try:
-        return path if path.resolve().is_relative_to(root.resolve()) else None
+        path = (root / rel).resolve()
+        return path if path.is_relative_to(root.resolve()) else None
     except (OSError, ValueError, RuntimeError):   # a name the system refuses, a loop of links
         return None
 
@@ -426,7 +427,9 @@ def spec_show(root: Path, stores: list[Path], ref: str, sec: str = "", toc: bool
     if not path.is_file():
         raise ReadError(f"{ref}: {path} is not on this machine")
     text = notes.read(path)[0]
-    out = {"file": _rel(root, path), "section": "", "title": "", "text": "", "toc": []}
+    real = root.resolve()   # inside gives a path with its links followed, the root's too
+    out = {"file": _rel(real if path.is_relative_to(real) else root, path), "section": "", "title": "", "text": "",
+           "toc": []}
     if toc:
         out["toc"] = headings(text)
         return out
