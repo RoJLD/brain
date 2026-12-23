@@ -29,6 +29,12 @@ From the merged PR (``gh pr view``: its title, body, merge date, head branch and
   a squash or rebase merge leaves no ancestry; a tip with commits the PR did not merge is kept.
 
 The plan first; ``--write`` applies it, refused while the PR is not merged or the item is unknown.
+
+**Where it is recorded** (wi-brain-close-write-stale-checkout): ``--write`` edits the store and the journal of the
+checkout it runs from. In the main checkout, or in one behind origin's default branch, those edits stay uncommitted in
+a folder others pull, or miss what main brought: the plan opens with a WARNING that says which it is and the commands
+that record the close in a fresh worktree instead (:func:`checkout_of`; origin is fetched first, within
+:data:`FETCH_S` seconds). It refuses nothing, and says nothing when nothing would be recorded: tidying is left alone.
 """
 
 from __future__ import annotations
@@ -36,7 +42,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -45,6 +51,7 @@ from . import claims, closemerged, features, graph, milestones, notes, tidy, typ
 REF = re.compile(r"^\s*(?:(?P<repo>[\w.-]+)\s+)?#?(?P<n>\d+)\s*$")
 OPEN = ("todo", "doing", "blocked", "pending")   # an open member keeps its milestone from being reached
 FIELDS = "number,title,body,state,mergedAt,headRefName,headRefOid,files"
+FETCH_S = 10   # the time origin gets to answer: past it, its default branch is compared as last fetched
 
 
 class CloseError(RuntimeError):
@@ -81,6 +88,33 @@ class Milestone:
 
 
 @dataclass
+class Checkout:
+    """The checkout a close would be recorded in, when it is not the place for it (:func:`checkout_of`)."""
+    top: str
+    main: bool               # the repo's main checkout, not a linked worktree
+    behind: int              # the commits of base it lacks
+    base: str                # origin's default branch
+    unread: str              # why origin was not fetched ('': fetched), so base is as last fetched
+    commands: list[str]      # what records the close in a fresh worktree of base
+
+    def lines(self, written: bool) -> list[str]:
+        """What the plan (``written``: what --write) says of it, the commands four spaces in."""
+        asof = f" as last fetched ({self.unread})" if self.unread else ""
+        if not self.main and not self.behind:
+            return [f"note: origin did not answer ({self.unread}): whether this checkout is behind {self.base} is not "
+                    "known"]
+        where = [*(["the main checkout"] if self.main else []),
+                 *([f"{self.behind} commit(s) behind {self.base}{asof}"] if self.behind else [])]
+        left = [*(["its edits stay there uncommitted and can block the next git pull"] if self.main else []),
+                *([f"it lacks what {self.base} brought since"] if self.behind else [])]
+        said = "this close was recorded in" if written else "--write would record this close in"
+        then = ("record it again in a fresh worktree, then drop these edits:" if written
+                else "record it in a fresh worktree instead:")
+        return [f"WARNING: {said} {self.top}, {', '.join(where)}: {'; '.join(left)}", f"  {then}",
+                *(f"    {c}" for c in self.commands)]
+
+
+@dataclass
 class Plan:
     item: str
     status: str              # the item's status before the close ('' when unknown)
@@ -102,10 +136,16 @@ class Plan:
     project: str = ""        # the project whose claim of the item the merge releases ('' : none looked for)
     root: Path | None = None   # the brain whose config.json says whether claims are on
     claims: list[str] = field(default_factory=list)          # the claim step's lines (brain.claims.release_on_merge)
+    checkout: Checkout | None = None   # where --write would record it, when that is not the place (checkout_of)
 
     @property
     def closes(self) -> bool:
         return self.status in OPEN and not self.owner
+
+    @property
+    def records(self) -> bool:
+        """Whether --write would edit the store or the journal (the rest is the claim's and tidy's)."""
+        return not self.problems and (self.closes or bool(self.features))
 
     def as_dict(self) -> dict:
         steps = [{"kind": s.kind, "target": s.target, "remove": s.remove, "why": s.why}
@@ -120,7 +160,52 @@ class Plan:
                 "fragments": self.fragments, "other_fragments": self.other_fragments,
                 "milestones": [{"id": m.id, "title": m.title, "trigger": m.trigger, "open": m.open}
                                for m in self.milestones],
-                "tidy": steps, "tidy_note": self.tidy_note, "claims": self.claims, "problems": self.problems}
+                "tidy": steps, "tidy_note": self.tidy_note, "claims": self.claims, "problems": self.problems,
+                "checkout": asdict(self.checkout) if self.checkout else None}
+
+
+def checkout_of(store: Path, root: Path, item: str, again: str) -> Checkout | None:
+    """The checkout that holds ``store`` when a close recorded there would go astray: the repo's main checkout, one
+    behind origin's default branch (fetched first, within FETCH_S seconds), or one origin did not answer for. None for
+    a linked worktree that holds a fresh base, and where there is nothing to compare with: no git repo, no origin, a
+    default branch never fetched. ``again`` is the command that records the close, run from ``root``'s place in the
+    fresh worktree."""
+    from . import mergecheck, paths
+    from .inventory import AuditError, git
+    try:
+        top = Path(git(store, "rev-parse", "--show-toplevel").strip()).resolve()
+        base = mergecheck.default_base(top)
+        if "origin" not in git(top, "remote").split() or not mergecheck._rev(top, base):
+            return None
+        unread = mergecheck._fetch(top, base, FETCH_S)
+        behind = int(git(top, "rev-list", "--count", f"HEAD..{base}").strip())
+    except (AuditError, OSError, ValueError):   # no git, no repo, no commit yet: nothing to compare
+        return None
+    linked = paths.linked_main(paths.worktree_top(top))
+    if linked and not behind and not unread:
+        return None
+    return Checkout(top.as_posix(), linked is None, behind, base, unread,
+                    _fresh(linked or top, _place(root, top), base, item, again))
+
+
+def _place(root: Path, top: Path) -> str:
+    """``root``'s place in its checkout: ``/sub`` for a project in a folder of the repo, '' at its top or elsewhere."""
+    root = root.resolve()
+    rel = root.relative_to(top).as_posix() if root.is_relative_to(top) else "."
+    return "" if rel == "." else f"/{rel}"
+
+
+def _fresh(main: Path, place: str, base: str, item: str, again: str) -> list[str]:
+    """The commands that make a worktree of a fresh ``base`` beside the main checkout and record the close there."""
+    slug = re.sub(r"[^\w.-]+", "-", item.removeprefix("wi-"))
+    folder = f"{main.as_posix()}-close-{slug}"
+    return [f"git -C {_quoted(main.as_posix())} fetch origin",
+            f"git -C {_quoted(main.as_posix())} worktree add --no-track -b claude/close-{slug} {_quoted(folder)} {base}",
+            f"cd {_quoted(folder + place)}", again]
+
+
+def _quoted(text: str) -> str:
+    return f'"{text}"' if " " in text else text
 
 
 def parse_ref(text: str, repo: str = "") -> tuple[str, int]:
@@ -411,6 +496,7 @@ def _milestone_line(p: Plan, m: Milestone) -> str:
 def render(p: Plan, written: list[str] | None = None) -> list[str]:
     lines = [f"close {p.item} by {p.pr.ref}: {p.pr.title}" + (f" (merged {p.pr.day})" if p.pr.day else "")]
     lines += [f"refused: {x}" for x in p.problems]
+    lines += p.checkout.lines(written is not None) if p.checkout else []
     lines += written if written is not None else _plan_lines(p)
     lines += [f"feature already applied: {f}" for f in p.features_done]
     lines += [f"feature named, unknown: {f}" for f in p.features_unknown]

@@ -416,3 +416,122 @@ def test_close_keeps_a_worktree_holding_what_git_ignores(root, gh, tmp_path, mon
     out = capsys.readouterr().out
     assert f"tidy: kept worktree {wt} (it holds 1 ignored path(s) git would delete with it: .env)" in out
     assert (wt / ".env").is_file() and "feat/close" in run_git(repo, "branch", "--format=%(refname:short)").split()
+
+
+# --- the checkout a close is recorded in (wi-brain-close-write-stale-checkout) ---
+
+needs_git = pytest.mark.skipif(not shutil.which("git"), reason="git not available")
+
+
+@pytest.fixture
+def records(root, gh, tmp_path, monkeypatch):
+    """The planning repo as a clone of a bare origin whose main moved on by one commit since the clone last fetched:
+    its main checkout, one commit behind and not knowing it."""
+    for k, v in GIT_ENV.items():
+        monkeypatch.setenv(k, v)
+    origin = git_init(tmp_path / "origin.git", bare=True)
+    git_init(root)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "store")
+    run_git(root, "remote", "add", "origin", str(origin))
+    run_git(root, "push", "-q", "-u", "origin", "main")
+    other = tmp_path / "other"
+    run_git(tmp_path, "clone", "-q", str(origin), str(other))
+    (other / "later.txt").write_text("x\n", encoding="utf-8")
+    run_git(other, "add", "-A")
+    run_git(other, "commit", "-q", "-m", "later")
+    run_git(other, "push", "-q", "origin", "main")
+    monkeypatch.chdir(tmp_path)
+    return root
+
+
+def _commands(out: str) -> list[str]:
+    """The commands the warning prints, in their order."""
+    return [line.strip() for line in out.splitlines() if line.startswith("    ")]
+
+
+@needs_git
+def test_the_plan_warns_in_a_stale_main_checkout_and_its_commands_give_a_clean_one(records, tmp_path, monkeypatch, capsys):
+    """The commands are run as printed: the close they lead to is recorded in a worktree of a fresh origin/main, and
+    says nothing of its checkout."""
+    assert cli.main(_base(records, tmp_path)) == 0   # told, never refused
+    out = capsys.readouterr().out
+    warned = [line for line in out.splitlines() if line.startswith("WARNING: ")]
+    assert len(warned) == 1 and "--write would record this close in" in warned[0]
+    assert "the main checkout, 1 commit(s) behind origin/main" in warned[0]   # fetched: the clone did not know it
+    assert out.splitlines().index(warned[0]) == 1   # under the head line, before the plan it is about
+    fetch, add, cd, again = _commands(out)
+    fresh = tmp_path / "brain-close-close"
+    for cmd in (fetch, add):
+        assert cmd.startswith(f"git -C {records.as_posix()} ")
+        run_git(tmp_path, *cmd.split()[1:])
+    assert cd == f"cd {fresh.as_posix()}" and (fresh / "later.txt").is_file()
+    assert again.startswith('brain close wi-close --pr "engine #7" ') and again.endswith(" --no-tidy --write")
+    monkeypatch.chdir(fresh)
+    assert cli.main(["close", "wi-close", "--pr", "engine #7", "--repo-dir", str(tmp_path), "--no-tidy", "--write"]) == 0
+    out = capsys.readouterr().out
+    assert "closed: wi-close" in out and "WARNING" not in out
+    assert _nodes(fresh)["wi-close"]["status"] == "done" and _nodes(records)["wi-close"]["status"] == "doing"
+
+
+@needs_git
+def test_a_write_in_the_main_checkout_is_made_and_said(records, tmp_path, capsys):
+    """No new refusal before 1.0: --write still writes there, exit 0, and says what it left."""
+    assert cli.main(_base(records, tmp_path, "--write")) == 0
+    out = capsys.readouterr().out
+    assert "WARNING: this close was recorded in" in out and "the main checkout, 1 commit(s) behind origin/main" in out
+    assert "closed: wi-close" in out and _nodes(records)["wi-close"]["status"] == "done"
+    assert len(_commands(out)) == 4
+
+
+@needs_git
+def test_an_up_to_date_main_checkout_still_warns_and_a_linked_worktree_only_when_behind(records, tmp_path, capsys):
+    run_git(records, "pull", "-q", "--ff-only")
+    assert cli.main(_base(records, tmp_path)) == 0
+    warned = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING"))
+    assert "the main checkout" in warned and "behind" not in warned
+    wt = tmp_path / "wt"
+    run_git(records, "worktree", "add", "-q", "-b", "claude/records", str(wt), "origin/main~1")
+    assert cli.main(_base(wt, tmp_path)) == 0
+    out = capsys.readouterr().out
+    warned = next(line for line in out.splitlines() if line.startswith("WARNING"))
+    assert "1 commit(s) behind origin/main" in warned and "main checkout" not in warned
+    assert _commands(out)[1].startswith(f"git -C {records.as_posix()} worktree add ")   # from the main checkout
+    run_git(wt, "merge", "-q", "origin/main")
+    assert cli.main(_base(wt, tmp_path)) == 0
+    assert "WARNING" not in capsys.readouterr().out
+
+
+@needs_git
+def test_nothing_to_record_or_no_origin_warns_of_no_checkout(records, gh, tmp_path, capsys):
+    """Tidying alone is left alone: an item already closed writes nothing in the store."""
+    gh["pr"] = _pr(body="")
+    args = ["--root", str(records), "close", "wi-done", "--pr", "engine #1", "--repo-dir", str(tmp_path), "--no-tidy"]
+    assert cli.main(args) == 0
+    assert "WARNING" not in capsys.readouterr().out
+    gh["pr"] = _pr(state="OPEN", mergedAt=None)   # refused: nothing would be written either
+    assert cli.main(_base(records, tmp_path)) == 1
+    assert "WARNING" not in capsys.readouterr().out
+    gh["pr"] = _pr()
+    run_git(records, "remote", "remove", "origin")
+    assert cli.main(_base(records, tmp_path)) == 0
+    assert "WARNING" not in capsys.readouterr().out
+
+
+@needs_git
+def test_an_origin_that_does_not_answer_is_said(records, tmp_path, capsys):
+    run_git(records, "fetch", "-q", "origin")
+    run_git(records, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    assert cli.main(_base(records, tmp_path, "--json")) == 0
+    d = json.loads(capsys.readouterr().out)["checkout"]
+    assert (d["main"], d["behind"], d["base"]) == (True, 1, "origin/main") and d["unread"]
+    wt = tmp_path / "wt"
+    run_git(records, "worktree", "add", "-q", "-b", "claude/records", str(wt), "origin/main")
+    assert cli.main(_base(wt, tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "WARNING" not in out and "whether this checkout is behind origin/main is not known" in out
+
+
+def test_outside_git_the_plan_says_nothing_of_a_checkout(root, gh, tmp_path, capsys):
+    assert cli.main(_base(root, tmp_path, "--json")) == 0
+    assert json.loads(capsys.readouterr().out)["checkout"] is None
