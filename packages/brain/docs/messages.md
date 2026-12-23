@@ -96,7 +96,8 @@ never reaches a session's start; `brain msg inbox` still lists it, flagged, its 
 
 ## The keys
 
-Each machine holds two **message keys** in its OS keystore (`brain.keystore`), apart from the vault's device key:
+Each machine holds two **message keys** in its OS keystore (`brain.keystore`, chosen by itself:
+[vault.md](vault.md#the-keystore-is-chosen-by-itself)), apart from the vault's device key:
 
 - `stream-msg`, an age identity: it opens the bodies sealed to this machine;
 - `stream-sign`, an ed25519 seed (32 bytes): it signs every line this machine writes.

@@ -227,7 +227,7 @@ def test_systemd_creds_keeps_the_value_off_the_command_line(brain_home, monkeypa
     monkeypatch.setattr(b, "run", run)
     assert b.get("device") is None
     b.set("device", "AGE-SECRET-KEY-1FAKE")
-    argv, stdin = calls[-1]
+    argv, stdin = calls[0]           # the next call opens the new entry, before it is kept
     assert argv[:5] == ["systemd-creds", "--user", "encrypt", "--with-key=auto", "--name=device"]
     assert stdin == "AGE-SECRET-KEY-1FAKE" and not any("AGE-SECRET" in a for a in argv)
     assert (brain_home / "vault" / "creds" / "device.cred").is_file()
