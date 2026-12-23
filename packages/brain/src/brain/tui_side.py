@@ -142,7 +142,7 @@ class DetailBeside:
             self._side_follow()
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        if event.data_table.id == self._side_list():
+        if self.screen_stack and event.data_table.id == self._side_list():  # no screen: the app is closing
             self._side_follow()
             self.refresh_bindings()  # a, d, A wait for the row's own detail
 
