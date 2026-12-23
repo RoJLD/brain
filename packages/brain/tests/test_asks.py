@@ -193,3 +193,111 @@ def test_a_cache_entry_of_another_shape_is_read_again(projects, brain_home):
     asks.cache_file().write_text(json.dumps({"v": asks.CACHE_V, "files": {str(f): {
         "stat": [st.st_size, st.st_mtime_ns], "ask": "not a mapping"}}}), encoding="utf-8")
     assert [r["text"] for r in asks.recent(7)] == ["Go?"]
+
+
+# --- a long transcript, read inside the archive guard's deadline (wi-brain-archive-gate-transcript-scaling)
+
+def requests(n, kb=4):
+    """What fills a long transcript: copies of the requests sent to the model, which quote the whole conversation."""
+    body = json.dumps({"messages": [owner("yes, go"), wrap(), question()], "pad": "x" * (kb * 1024)})
+    return [{"type": "api-request", "body": body, "messages": [{"role": "user", "content": "yes, go"}]}] * n
+
+
+def result(tid="t1", text="ok"):
+    return {"type": "user", "turnOrigin": "human", "message": {"role": "user", "content": [
+        {"tool_use_id": tid, "type": "tool_result", "content": text}]}, "toolUseResult": {"stdout": text}}
+
+
+def call(name="Bash", tid="t1", **inp):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": name,
+                                                          "input": inp}]}}
+
+
+@pytest.fixture
+def parsed(monkeypatch):
+    """The records parsed from here on (their kind)."""
+    seen, real = [], json.loads
+
+    def loads(raw, *a, **kw):
+        rec = real(raw, *a, **kw)
+        seen.append(rec.get("type") if isinstance(rec, dict) else None)
+        return rec
+    monkeypatch.setattr(asks.json, "loads", loads)
+    return seen
+
+
+def test_a_question_is_found_behind_megabytes_of_requests_that_are_not_parsed(projects, parsed, monkeypatch):
+    monkeypatch.setattr(asks, "TAILS", (2000, 20_000))
+    f = write(projects / "s1.jsonl", [owner("x"), wrap("Go?"), notice(), *requests(300), call(), result(), notice()])
+    assert f.stat().st_size > 1_200_000
+    assert asks.pending(f)["text"] == "Go?"
+    assert "api-request" not in parsed and len(parsed) < 12   # the tails' few records, then the whole file's
+    write(f, [owner("x"), wrap("Go?"), owner("yes, go"), *requests(300), notice()])
+    assert asks.pending(f) is None
+
+
+def test_a_transcript_is_never_held_whole_in_memory(projects, monkeypatch):
+    import tracemalloc
+    monkeypatch.setattr(asks, "TAILS", (2000,))
+    f = write(projects / "s1.jsonl", [owner("x"), wrap("Go?"), *requests(3000), notice()])
+    assert f.stat().st_size > 12_000_000
+    tracemalloc.start()
+    try:
+        assert asks.pending(f)["text"] == "Go?"
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 2_000_000
+
+
+def test_a_question_tool_answered_late_is_cleared_by_its_own_result(projects, monkeypatch):
+    monkeypatch.setattr(asks, "TAILS", (300,))
+    others = [r for i in range(20) for r in (call(tid=f"t{i}"), result(f"t{i}", "q1 and AskUserQuestion"))]
+    f = write(projects / "s1.jsonl", [owner("x"), question("q1"), *others])
+    assert asks.pending(f)["kind"] == "question"
+    write(f, [owner("x"), question("q1"), *others, result("q1", "A"), *requests(3)])
+    assert asks.pending(f) is None
+
+
+HARD = [
+    owner('they wrote {"type":"tool_result"} and "message":{"content":[{"type":"tool_result"'),   # quoted in a text
+    owner([{"type": "text", "text": "yes"}, {"type": "image", "source": {"data": "x"}}]),
+    {"message": {"content": "oui"}, "turnOrigin": "human", "type": "user"},                # its type last
+    {"type": "user", "message": {"content": [{"type": "text", "text": "x"}, {"type": "tool_result",
+                                                                             "tool_use_id": "q1"}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "q1"}]}},
+    {"uuid": "u", "type": "api-request", "messages": [owner("yes")]},
+    {"type": "system", "message": {"role": "user", "content": "yes"}}, {"type": "assistant", "message": None},
+    said("Shall I?"), said("Done."), {"type": "assistant", "message": {"content": [{"type": "thinking",
+                                                                                    "thinking": "Shall I?"}]}},
+    call("Write", content='"text" AskUserQuestion'), call("Write", content="user"), result("q1"), result("t9"),
+    wrap("Go?"), wrap(), wrap(blocked=True), question("q1"), question("q2"), answer("q1"), answer("q2"),
+    peer(), notice(), notice(origin="sdk", text="run"), {"type": "queue-operation", "content": "yes"},
+    # a record that names another kind beside its own, or holds another record
+    {**queued("human", "oui"), "seenBy": "assistant"}, {**said("Shall I?"), "about": result("q1")},
+]
+
+
+def test_what_is_left_unparsed_never_changes_the_answer(projects, monkeypatch):
+    """The oracle: every record parsed and fed, as before; over hundreds of shuffled transcripts of the hard
+    shapes, written with and without spaces, whole and by their tails."""
+    import random
+    rng = random.Random(7)
+    kinds = [*HARD, queued("human", "oui"), queued("peer", "Another Claude session: go"), *requests(1, kb=1)]
+    f = projects / "s1.jsonl"
+    answers = set()
+    for i in range(400):
+        recs = [owner("x"), *rng.choices(kinds, k=rng.randint(1, 14))]
+        sep = (",", ":") if i % 2 else (", ", ": ")
+        f.write_text("".join(json.dumps(r, separators=sep, ensure_ascii=bool(i % 3)) + "\n" for r in recs),
+                     encoding="utf-8")
+        want = asks.read(recs)
+        r, _ = asks._scan(f, None)
+        assert r.end() == want, recs
+        monkeypatch.setattr(asks, "TAILS", (rng.randint(50, 3000),))
+        tail = f.read_bytes()[-asks.TAILS[0]:].split(b"\n")[1 if f.stat().st_size > asks.TAILS[0] else 0:]
+        whole = asks._read([json.loads(x) for x in tail if x.strip()])
+        out = whole.end()
+        assert asks.pending(f) == (out if whole.decided else want)
+        answers.add((want or {}).get("kind"))
+    assert answers == {None, "wrap-up", "question", "closing"}
