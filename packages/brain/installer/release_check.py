@@ -117,6 +117,8 @@ SCHEMAS = {
     "brain-api": (f"{SRC}/schemas/brain-api.schema.json",),   # an answer of brain serve (brain.readapi)
     # what a lifecycle verb prints, brain release verify --json (brain.lifecycle)
     "lifecycle-report": (f"{SRC}/schemas/lifecycle-report.schema.json",),
+    # what a tenant's brain tells the operator that mounts it (docs/tenant-export.md)
+    "tenant-export": (f"{SRC}/schemas/tenant-export.schema.json",),
     # the workspace document, brain workspace explain --json and its cache (brain.workspace)
     "workspace": (f"{SRC}/schemas/workspace.schema.json",),
     "packs": (f"{SRC}/templates/generic/packs.yaml",),

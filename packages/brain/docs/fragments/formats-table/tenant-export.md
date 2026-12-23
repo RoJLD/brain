@@ -1,0 +1,1 @@
+| tenant export | the file a tenant mount names (`projects.yaml` `tenant: {export: ...}`), written by the tenant's brain ([tenant-export.md](tenant-export.md)) | `v` (`tenant-export.schema.json`) | dropped by the reader and counted, never printed; a writer adds none (strict) | refused; the last export read is kept |

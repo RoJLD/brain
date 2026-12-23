@@ -355,13 +355,15 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "personas": found(root, "notes/graph/personas.yaml"),
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
             "sample-hour": [],
-            "brain-api": [], "msg": [], "lifecycle-report": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
+            "brain-api": [], "msg": [], "lifecycle-report": [], "tenant-export": [],
+            "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
             "loops": found(root, "loops.yaml"), "owner-card": found(root, "notes/owner/card.yaml"),
             "owner-dossier": found(root, "notes/owner/dossier/*.yaml")}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample", "sample-hour",
               "brain-api", "msg",
+              "tenant-export",      # dropped in $BRAIN_HOME by a tenant's brain; the engine writes none yet
               "lifecycle-report")   # what a lifecycle verb prints (brain release verify --json), never a file
 # of the brain; brain-api: what brain serve answers, never a file; msg: lines of a machine's
 # branch in the seat stream's bare repo (brain.stream), read through git, never a file of the brain
