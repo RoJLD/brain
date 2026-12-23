@@ -545,13 +545,20 @@ def test_a_file_of_the_dossier_that_is_no_sections_is_an_error_and_a_foreign_nam
         (folder / name).write_text("x", encoding="utf-8")
     assert owner.strays(brain) == []
     (folder / "sub").mkdir()
-    near = ("health.yml", "Mental.yaml", "home.yaml.bak")
+    near = ("health.yml", "Mental.yml", "home.yaml.bak")
     for name in (*near, "divorce papers.txt", "health-divorce.yml", "sub/home.yaml"):
         (folder / name).write_text("x", encoding="utf-8")
     code, out, _ = _run(brain, capsys, "check")
     assert code == 1 and "divorce" not in out and "sub" not in out
     assert all(f"error: {owner.DOSSIER}/{n}: no section's file" in out for n in near)
     assert "3 other file(s) that are no section's" in out and "4 error(s)" in out
+
+
+def test_a_sections_name_in_another_case_is_no_sections(brain):
+    """Its file alone: where the system tells no case apart (Windows, macOS) it is read as the section's too."""
+    (brain / owner.DOSSIER / "Mental.yaml").write_text("x", encoding="utf-8")
+    (said,) = owner.strays(brain)
+    assert said.startswith(f"{owner.DOSSIER}/Mental.yaml: no section's file")
 
 
 def test_a_readme_is_text_and_gits_own_files_go_one_folder_up(brain):
