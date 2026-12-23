@@ -455,3 +455,26 @@ def test_the_same_detail_keeps_its_scroll_and_another_row_starts_at_its_top(monk
         await _rest(pilot, app)
         assert body.scroll_y == 0
     _run(check)
+
+
+def test_a_row_highlighted_as_the_app_stops_is_let_go():
+    """wi-brain-tui-tabs-flaky: a table's last « row highlighted » may reach the app once its screens are gone (the app
+    busy with another message while they close, as on a loaded runner): it is dropped, never « No screens on stack ».
+    The race made to happen: the event is posted between the last screen's end and the end of the app's own queue."""
+    late = []
+
+    async def check(app, pilot, fake):
+        await pilot.press("3")
+        await _rest(pilot, app)
+        table = app.query_one("#frontier", DataTable)
+        event = DataTable.RowHighlighted(table, 0, table.coordinate_to_cell_key((0, 0)).row_key)
+        close = app._close_all
+
+        async def closing():
+            await close()
+            late.append((app, len(app.screen_stack), app.post_message(event)))
+        app._close_all = closing
+    _run(check)  # raises what a handler raised
+    [(app, screens, queued)] = late
+    assert screens == 0 and queued  # the event did come after the screens, on a queue still read
+    assert app.side_timer is None  # and no wait was started on an app that stopped

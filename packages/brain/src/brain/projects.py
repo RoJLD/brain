@@ -513,6 +513,11 @@ def stores_of(p: Project) -> list[Path]:
     return list(p.stores) or [p.root / "notes" / "graph"]
 
 
+def lifecycle_for(p: Project, store: Path) -> dict | None:
+    """``p``'s lifecycle when ``store`` is one of its own, else None: another project's items read their own props."""
+    return p.lifecycle if store.resolve() in {s.resolve() for s in stores_of(p)} else None
+
+
 def _files(p: Project) -> dict[str, list[Path]]:
     """The files a project writes at its root, by kind (:func:`stores_of`); its decision logs are those research_graph
     covers for its first store (its defaults when it gets no option: brain.projects.layout)."""
@@ -609,9 +614,14 @@ def get(name: str, root: Path | None = None) -> Project:
         why = unloaded(name, root)
         if why:
             raise SystemExit(f"brain: {why}")
+        from . import scopes
         where = registry_file(root)
+        try:
+            tree = scopes.load(root)
+        except (OSError, ValueError):   # a tree not read: an agent's session is told no name
+            tree = None
         raise SystemExit(f"brain: unknown project {name!r} (registry {where or 'not found'}; known: "
-                         f"{', '.join(reg) or 'none'})")
+                         f"{scopes.known(tree, reg)})")
     if root is None:
         return reg[name]
     return _moved(reg[name], raw(root).get(name), root)

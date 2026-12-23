@@ -11,16 +11,21 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
-  (default 600; 0, or ``--no-wait``: it blocks at once); past that it blocks naming the checks still running and the
+  (default 2700, the engine's Windows jobs taking 20 to 35 min, wi-brain-ship-ci-wait-engine; 0, or ``--no-wait``:
+  it blocks at once); past that it blocks naming the checks still running and the
   wait, and a head that changes during the wait blocks. A
   repo whose config.json says it has no CI (``merge.repos.<owner/name>.ci: false``) and whose head reports no check
   blocks here with a check marked :data:`LOCAL`: the merger's own local checks (brain ship: the views regenerated or
   the store checked, the targeted tests) answer it, never ``brain merge-ready`` alone;
-- **review**: ``brain review stamp`` recorded the review of this head, with no finding left open; a PR whose every
+- **review**: ``brain review stamp`` recorded the review of this head, with no finding left open (this machine's
+  stamp, else the head's commit status ``brain/review`` that ``brain review stamp --pr`` posts, trusted from a login
+  of ``merge.review_signers``, default the repo's owner: brain.review.status_review); a PR whose every
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
-  and the stamp is valid now (the push guard's question);
+  and the stamp is valid now (the push guard's question); with none valid here (a stamp is one machine's file: the
+  PR checked on another one), the gate runs that check itself on the head (brain.public.check_head: deterministic
+  for this machine's rules) and, green, stamps it here (wi-brain-ship-stamps-across-machines);
 - **body**: the PR's title and body hold nothing ``brain check --public`` refuses (a private term, a secret, an
   address); public rules that do not load block too. For a private repo only a secret blocks: its PR may name its
   owner, projects and hosts;
@@ -58,7 +63,7 @@ FIELDS = "number,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,titl
 GH_TIMEOUT = 120
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 LOCAL = "local"   # a check's key: a block the merger's own local checks answer (brain ship), not this gate
-CI_WAIT = 600       # config.json merge.ci_wait_seconds: a check still running on the head awaited this long at most
+CI_WAIT = 2700      # config.json merge.ci_wait_seconds: a check still running on the head awaited this long at most
 CI_WAIT_MAX = 7200
 CI_POLL = 20        # merge.ci_poll_seconds: the head's checks read again this often while awaited
 CI_POLL_MAX = 600
@@ -156,8 +161,18 @@ def _check_state(c: dict) -> str:
     return "ok" if str(c.get("conclusion") or "") in GREEN else "failed"
 
 
+def ci_checks(rollup) -> list:
+    """The head's CI checks: its rollup without the statuses brain posts itself (the review stamp,
+    brain.review.STATUS_CONTEXT), which say nothing of a CI having run on the tree."""
+    if not isinstance(rollup, list):
+        return rollup
+    return [c for c in rollup if not (isinstance(c, dict) and c.get("__typename") == "StatusContext"
+                                      and c.get("context") == review.STATUS_CONTEXT)]
+
+
 def ci(rollup: list[dict]) -> tuple[bool, str]:
-    """(green, what is not): every check completed with success, neutral or skipped."""
+    """(green, what is not): every check completed with success, neutral or skipped (:func:`ci_checks`)."""
+    rollup = ci_checks(rollup)
     if not rollup:
         return False, "no check reported on the head"
     by: dict[str, list[str]] = {"ok": [], "running": [], "failed": []}
@@ -172,6 +187,7 @@ def ci(rollup: list[dict]) -> tuple[bool, str]:
 
 def _running_only(rollup) -> bool:
     """Some check of the head still running and none failed: the one state a wait can change into a pass."""
+    rollup = ci_checks(rollup)
     if not isinstance(rollup, list) or not rollup or not all(isinstance(c, dict) for c in rollup):
         return False
     states = {_check_state(c) for c in rollup}
@@ -239,12 +255,13 @@ def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -
     c = _awaitable(g, wait, waived)
     if c is None:
         return 0.0
+    seconds = wait.seconds
     start = wait.clock()
-    deadline, last, detail = start + wait.seconds, "", c["detail"]
+    deadline, last, detail = start + seconds, "", c["detail"]
     while wait.clock() < deadline:
         if wait.say:
             wait.say(f"merge-ready {g.slug}#{g.pr}: {detail}; waiting for it ({int(wait.clock() - start)} s of "
-                     f"{int(wait.seconds)})")
+                     f"{int(seconds)})")
         wait.sleep(max(0.0, min(wait.poll, deadline - wait.clock())))
         head, rollup, last = _read_checks(view, g, repo)
         waited = wait.clock() - start
@@ -261,8 +278,8 @@ def await_ci(g: Gate, view, repo: Path | None, wait: CiWait | None, waived=()) -
             return waited
         detail = why
     waited = wait.clock() - start
-    c.update(detail=f"{detail}: still running after waiting {int(waited)} s (merge.ci_wait_seconds "
-                    f"{int(wait.seconds)})" + (f"; the last read: {last}" if last else ""))
+    c.update(detail=f"{detail}: still running after waiting {int(waited)} s (merge.ci_wait_seconds {int(seconds)})"
+             + (f"; the last read: {last}" if last else ""))
     return waited
 
 
@@ -363,11 +380,12 @@ def _merge_check(g: Gate, repo: Path, mb: str) -> None:
                                    "of the base lost" if lost else "nothing the base brought is lost")
 
 
-def carried_review(repo: Path, head: str, base_sha: str) -> tuple[dict | None, str]:
+def carried_review(repo: Path, head: str, base_sha: str, stamp_of=None) -> tuple[dict | None, str]:
     """(the review stamp ``head`` carries, how) when ``head`` is only the base merged into a reviewed head: a merge
     commit of two parents, the first one stamped, the second one on the base (``base_sha`` or before it), and its tree
     git's own merge of the two (the repo's merge driver, nothing resolved by hand: no conflict, no file changed after
-    the merge). (None, '') otherwise: such a head needs its own stamp."""
+    the merge). (None, '') otherwise: such a head needs its own stamp. ``stamp_of(sha)``: the first parent's
+    stamp (default brain.review.check, this machine's)."""
     import tempfile
 
     from . import inventory, mergetogether  # mergetogether imports this module
@@ -378,7 +396,7 @@ def carried_review(repo: Path, head: str, base_sha: str) -> tuple[dict | None, s
     if len(parents) != 2:
         return None, ""
     ours, theirs = parents
-    st = review.check(ours)
+    st = (stamp_of or review.check)(ours)
     if not st or inventory._run_git(repo, ["merge-base", "--is-ancestor", theirs, base_sha])[0] != 0:
         return None, ""
     try:
@@ -394,15 +412,47 @@ def carried_review(repo: Path, head: str, base_sha: str) -> tuple[dict | None, s
     return st, f"carried from {ours[:8]}: the head only merges the base into it, as git merges it"
 
 
-def _review(g: Gate, repo: Path | None = None, base_sha: str = "", exempt: str = "") -> None:
-    st, how = review.check(g.head), ""
-    if not st and repo is not None and base_sha:
-        st, how = carried_review(repo, g.head, base_sha)
+def review_signers(slug: str, cfg: config.Config | None) -> list[str]:
+    """The logins whose brain/review status the gate trusts: config.json ``merge.review_signers``, else the repo's
+    owner (the one who can grant write access to post a status)."""
+    merge = (cfg.data.get("merge") if cfg is not None and isinstance(cfg.data.get("merge"), dict) else {})
+    given = merge.get("review_signers")
+    given = [x for x in given if isinstance(x, str) and x.strip()] if isinstance(given, list) else []
+    return given or [(slug or "").partition("/")[0]]
+
+
+def _review_of(g: Gate, repo: Path | None, base_sha: str, exempt: str,
+               cfg: config.Config | None) -> tuple[dict | None, str, str]:
+    """(the head's review stamp, how it is held, why none): this machine's, else the head's brain/review status from
+    a signer (not read for an exempt PR), else one carried from a reviewed first parent (its stamp or its status),
+    never past a signer's status of the head that cannot be read."""
+    st = review.check(g.head)
+    if st:
+        return st, "", ""
+    signers = review_signers(g.slug, cfg)
+
+    def posted(sha: str) -> tuple[dict | None, str]:   # a stamp of another machine: the PR head's commit status
+        return review.status_review(g.slug, sha, signers, repo)
+    why = ""
+    if not exempt:
+        st, why = posted(g.head)
+        if st:
+            return st, why, ""
+    if (why and "not a signer" not in why) or repo is None or not base_sha:   # a signer's status unread: no carry
+        return None, "", why
+    st, how = carried_review(repo, g.head, base_sha,
+                             stamp_of=lambda sha: review.check(sha) or (None if exempt else posted(sha)[0]))
+    return st, how, why
+
+
+def _review(g: Gate, repo: Path | None = None, base_sha: str = "", exempt: str = "",
+            cfg: config.Config | None = None) -> None:
+    st, how, why = _review_of(g, repo, base_sha, exempt, cfg)
     left = int((st or {}).get("open") or 0)
-    if not st and exempt:   # a records, docs or views PR: no stamp asked (review_exempt); one given is judged
+    if not st and exempt:   # a records, docs or views PR: no stamp asked (review_exempt); a local one is judged
         g.add("review", True, exempt)
     elif not st:
-        g.add("review", False, "no review stamp for the head (brain review stamp)")
+        g.add("review", False, "no review stamp for the head (brain review stamp)" + (f"; {why}" if why else ""))
     else:
         g.add("review", not left, f"{left} finding(s) left open" if left else
               f"reviewed: {st.get('findings', 0)} finding(s), {st.get('fixed', 0)} fixed" + (f" ({how})" if how else ""))
@@ -421,11 +471,28 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
           "touched")
 
 
+def _public_head(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> tuple[bool, str]:
+    """(whether a public repo's head may merge, why): its stamp valid on this machine, else the check run here on it
+    (a stamp made on another machine stays there, wi-brain-ship-stamps-across-machines) and stamped when green; its
+    findings, or why it could not run, block."""
+    base = f"refs/remotes/{remote}/{g.base}"
+    why = public.stamp_refusal(g.slug, g.head, cfg) or public.base_refusal(repo, g.slug, g.head, base)
+    if not why:
+        return True, "the head is stamped"
+    text = "\n".join([str(data.get("title") or ""), str(data.get("body") or "")])
+    try:
+        found, notes = public.check_head(repo, g.slug, g.head, base, text, cfg, remote)
+    except public.PublicError as exc:
+        return False, f"the head {why}, and the check could not run here: {exc}"
+    if found:
+        return False, f"the head {why}; the check run here on its commits beyond {g.base}: {found}"
+    return True, "checked here and stamped (no valid stamp of this machine)" + (f"; {notes}" if notes else "")
+
+
 def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> None:
     pub = public.is_public(g.slug, cfg)
     if pub:
-        why = public.stamp_refusal(g.slug, g.head, cfg)
-        g.add("public", not why, f"the head {why} (brain check --public --history)" if why else "the head is stamped")
+        g.add("public", *_public_head(g, data, cfg, repo, remote))
     else:
         g.add("public", True, "n/a: not a public repo")
     rules = public.rules(cfg)
@@ -502,14 +569,14 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
     _fetched(repo, remote, g, str(data.get("headRefName") or ""), fetch)
     mb = _fresh(g, repo, f"{remote}/{g.base}")
     _merge_check(g, repo, mb)
-    rollup = data.get("statusCheckRollup") or []
+    rollup = ci_checks(data.get("statusCheckRollup") or [])
     g.rollup = rollup if isinstance(rollup, list) else []
     if not rollup and not has_ci(slug, cfg):   # no CI declared: the merger's local checks answer it (LOCAL)
         g.add("ci", False, no_ci_detail(slug), local=True)
     else:
         g.add("ci", *ci(rollup))
     _review(g, repo, git(repo, "rev-parse", "--verify", f"{remote}/{g.base}^{{commit}}", allow=(0, 128)).strip(),
-            review_exempt(slug, cfg, _names(repo, mb, g.head)))
+            review_exempt(slug, cfg, _names(repo, mb, g.head)), cfg)
     _public(g, data, cfg, repo, remote)
     _pins(g, repo, data, remote)
     _same_item(g, data, cfg, repo, mb, lister)

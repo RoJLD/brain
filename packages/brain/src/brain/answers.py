@@ -9,7 +9,8 @@ Three machine-local ledgers under $BRAIN_HOME/ledger (never the repo):
   hook (:func:`capture`): the DDR's id, the answer exactly as the tool returned it, the labels it names (the DDR's own,
   the ``(Recommandé)`` mark dropped), the owner's free text (``other``) and notes, the session and the tool call;
 - ``answer-recorded-<yyyy-mm>.jsonl``: the captures ``--captured`` recorded, with their PR, and the ones it retired
-  without writing them (``retired``: not answered, a label that names no option, older than the DDR's answer); and
+  without writing them (``retired``, why: not answered, a label that names no option, older than the DDR's answer, a
+  DDR the default branch removed, the answer given kept in the reason); and
   the captures of a DDR ``brain decision answer ID CHOICE`` or ``--batch`` answered by hand (:func:`settle`: no PR;
   ``retired`` when the answer differs).
 
@@ -23,16 +24,21 @@ turned into the owner's free text: ``--captured`` refuses it.
 
 ``record_captured`` (``brain decision answer --captured``): the session's captured answers not recorded yet, written in
 a worktree of the project's main checkout on a new branch from its default branch, refreshed (``brain refresh``),
-committed without the generated views, pushed, one PR opened, then merged with its retries (main moved: the views put
-back at HEAD, main merged in, its side of the conflicted files taken, refresh again, push, retry); once merged, the one
-writer writes the default branch's views (``brain views --pr``, brain.views.land; wi-brain-views-single-writer). One
-writer per batch: the session that asked the owner records. A
-capture older than the answer the DDR already holds is stale: never written, even with ``--again``, and retired; an
-answer captured before a low-stakes deadline replaces the default taken meanwhile (the owner answered in time).
+the DDRs answered committed alone (wi-brain-captured-no-merge-scope: whatever else the refresh rewrote, a rendered
+plugin file or a carried stub included, is put back, the views excepted), pushed, one PR opened, then merged with its
+retries (main moved: the views put back at HEAD, main merged in, refresh again, push, retry; a DDR that conflicts stops
+it); once merged, the one writer writes the default branch's views (``brain views --pr``, brain.views.land;
+wi-brain-views-single-writer). Refused before anything is written: a running engine other than the ``engine.pin`` its
+refresh checks. An answer whose DDR the default branch removed or renamed cannot be recorded, the asking branch
+holding it still or not: that one alone is said, with the answer given, exit 1, and retired in the same run; a run
+stopped for another reason says that reason alone and leaves it captured. One writer per batch: the
+session that asked the owner records. A capture older than the answer the DDR already holds is stale: never written,
+even with ``--again``, and retired; an answer captured before a low-stakes deadline replaces the default taken
+meanwhile (the owner answered in time).
 Each answer goes where its DDR lives (wi-brain-captured-in-branch): run in the asking session's own checkout (a checkout
 of the project's repo on a branch other than the default one), an answer whose DDR only that checkout holds (asked on
 its branch, not merged yet) is written, refreshed, committed on that branch and pushed, carried by that branch's own
-PR (its views left out of the commit too); the others take the PR from the default branch, both in one run. A checkout
+PR (its DDRs alone in the commit too); the others take the PR from the default branch, both in one run. A checkout
 with uncommitted changes (other than generated views) is refused, so the commit holds the answers alone, and a failure
 before that commit puts it back as it was.
 
@@ -406,11 +412,30 @@ def _views():
     return views
 
 
-def _stage_but_views(where: Path) -> None:
-    """Everything staged but the generated views (brain.views: the one writer writes them on the default branch
-    after the merge; the working tree keeps them refreshed)."""
-    _git(where, "add", "-A")
-    _views().unstage(where)
+def _commit_answers(where: Path, written: list[dict], message: str) -> None:
+    """The DDRs of ``written`` committed, and nothing else: whatever else the refresh rewrote (a view, a rendered
+    plugin file, the graph's stubs, another DDR) is no part of the owner's answers. Then the checkout keeps its
+    refreshed views alone (:func:`_put_back`)."""
+    files = [_ddr_file(c) for c in written]
+    _git(where, "add", "--", *files)
+    _git(where, "commit", "-q", "-m", message, "--only", "--", *files)
+    _put_back(where)
+
+
+def _put_back(where: Path) -> None:
+    """What the refresh rewrote besides the views put back at HEAD (a new file removed): left there, the session's
+    next commit would take it, and the next ``--captured`` would refuse the checkout for it. Only after
+    :func:`_refuse_dirty` found the checkout clean, or in a worktree of our own."""
+    left = _changes(where)
+    if not left:
+        return
+    _git(where, "reset", "-q", "--", *left, check=False)
+    held = [p for p in left if _git(where, "cat-file", "-e", f"HEAD:{p}", check=False).returncode == 0]
+    if held:
+        _git(where, "checkout", "-q", "HEAD", "--", *held, check=False)
+    new = [p for p in left if p not in held]
+    if new:
+        _git(where, "clean", "-fdq", "--", *new, check=False)
 
 
 def land_views(root: Path) -> dict:
@@ -433,8 +458,9 @@ def _land_after(root: Path) -> dict:
 
 
 def _merge(worktree: Path, pr: str, base: str, branch: str, retries: int, wait: float) -> tuple[bool, list[str]]:
-    """Merge the PR, retrying when main moved: merge it into the branch (its side of every conflicted file but the
-    records, then the views refreshed again), push, wait, try again. (merged, what happened)."""
+    """Merge the PR, retrying when main moved: merge it into the branch, refresh again (its check must pass; nothing
+    it writes is committed), push, wait, try again. The branch holds DDRs alone: a conflict is one of theirs, left to
+    a hand merge. (merged, what happened)."""
     log = []
     for attempt in range(retries + 1):
         p = gh(["pr", "merge", pr, "--merge"], worktree)
@@ -450,18 +476,13 @@ def _merge(worktree: Path, pr: str, base: str, branch: str, retries: int, wait: 
         m = _git(worktree, "merge", "--no-edit", f"origin/{base}", check=False)
         if m.returncode:
             conflicted = _git(worktree, "diff", "--name-only", "--diff-filter=U").stdout.split()
-            if any(f.startswith("records/") for f in conflicted):
-                _git(worktree, "merge", "--abort", check=False)
-                raise AnswersError(f"{pr}: a record conflicts with {base} ({', '.join(conflicted)}): merge it by hand")
-            for f in conflicted:
-                _git(worktree, "checkout", "--theirs", "--", f)
-            _git(worktree, "add", "-A")
-            _git(worktree, "commit", "-q", "--no-edit")
+            _git(worktree, "merge", "--abort", check=False)
+            why = f"a record conflicts with {base} ({', '.join(conflicted)})" if conflicted else \
+                f"{base} does not merge ({(m.stderr or m.stdout).strip()[:200]})"
+            raise AnswersError(f"{pr}: {why}: merge it by hand")
         if refresh(worktree):
             raise AnswersError(f"{pr}: brain refresh failed after merging {base}: the worktree {worktree} is kept")
-        _stage_but_views(worktree)
-        if _git(worktree, "diff", "--cached", "--quiet", check=False).returncode:
-            _git(worktree, "commit", "-q", "-m", f"Merge {base} into the answers: refreshed")
+        _put_back(worktree)
         _git(worktree, "push", "-q", "origin", branch)
         log.append(f"merged {base} into {branch}, refreshed, pushed")
         time.sleep(wait * (attempt + 1))
@@ -488,23 +509,46 @@ def session_branch(root: Path, here: Path | None, base: str) -> tuple[Path, str]
 def _where(root: Path, top: Path | None, c: dict, base: str) -> str:
     """Where a capture goes: ``refused`` (never recorded), ``here`` (the asking session's checkout ``top`` holds its
     DDR, the default branch does not: asked on that branch, not merged yet), ``main`` (the default flow, from the
-    default branch), ``missing`` (neither seems to hold it: the default flow leaves it captured)."""
-    from . import decisions, records
+    default branch), ``gone`` (the default branch held it and removed or renamed it since, ``top`` still holding it
+    or not: said, then retired), ``missing`` (neither seems to hold it, or that could not be read: the default flow
+    leaves it captured)."""
+    from . import decisions
     if refused(c):
         return "refused"
+    rel, held = _ddr_file(c), False
     if top is not None:
         try:
             f, _ = decisions.find(top, c["ddr"], exact=True)
-            rel = Path(f).resolve().relative_to(top.resolve()).as_posix()
+            rel, held = Path(f).resolve().relative_to(top.resolve()).as_posix(), True
         except (decisions.QueueError, ValueError):
-            rel = ""
-        if rel:
-            return "main" if _on(root, base, rel) else "here"
-    return "main" if _on(root, base, f"{records.RECORDS_DIR}/ddr/{c['ddr']}.yaml") else "missing"
+            if (top / rel).is_file() and not _on(root, base, rel):
+                return "missing"   # held here, not readable: nothing to judge it by
+    if _on(root, base, rel):
+        return "main"
+    if held:
+        # changed there since the branch left it, and not there now: removed (a DDR of the branch's own is not)
+        was = _git(top, "diff", "--name-only", "--no-renames", f"HEAD...origin/{base}", "--", rel, check=False)
+        if was.returncode or not was.stdout.strip():
+            return "here"
+    else:
+        was = _git(root, "log", "-1", "--format=%H", f"origin/{base}", "--", rel, check=False)
+    # _on says no for a branch it cannot read too: a capture is retired on proof only
+    now = _git(root, "ls-tree", "--full-tree", "--name-only", f"origin/{base}", "--", rel, check=False)
+    proved = not was.returncode and was.stdout.strip() and not now.returncode and not now.stdout.strip()
+    return "gone" if proved else "missing"
 
 
 def _on(root: Path, base: str, rel: str) -> bool:
     return _git(root, "cat-file", "-e", f"origin/{base}:{rel}", check=False).returncode == 0
+
+
+def _gone(c: dict, base: str) -> str:
+    """Why an answer whose DDR the default branch removed is retired: no later run could record it (merging that
+    branch would remove the DDR here too). It holds the answer given and its notes, so that the message and the
+    ledger's line both keep them."""
+    given = f"« {c.get('answer') or ''} »" + (f", notes « {c['notes']} »" if c.get("notes") else "")
+    return (f"origin/{base} removed or renamed {_ddr_file(c)}: the answer given, {given}, cannot be recorded there: "
+            "gone, retired")
 
 
 def _split(root: Path, caps: list[dict], here: Path | None, base: str) -> tuple[tuple[Path, str] | None, list]:
@@ -524,6 +568,7 @@ def plan(project, caps: list[dict], here: Path | None = None) -> list[tuple[dict
     words = {"refused": "retired, never recorded",
              "here": f"committed on {branch}, the branch that asked it (its own PR carries it)",
              "main": f"in one PR from {base}",
+             "gone": f"said, then retired, never recorded: {base} removed or renamed its DDR",
              "missing": f"left captured: {base} does not hold its DDR yet (record it from the checkout of the branch "
                         "that asked it, or once that branch is merged)"}
     return [(c, words[w]) for c, w in where]
@@ -545,8 +590,20 @@ class _Batch:
 
     def retire(self, c: dict, why: str) -> None:
         self.refusals.append(f"{c['ddr']} ({why})")
-        self.retired.append({"v": 1, "id": c["id"], "at": self.at, "ddr": c["ddr"], "captured_at": c.get("at") or "",
-                             "pr": "", "retired": why})
+        self.retired.append(self._row(c, why))
+
+    def lose(self, caps: list[dict], base: str) -> None:
+        """The captures whose DDR the default branch removed: said (an error: the run exits 1) and retired, both at
+        once and last, so that a run stopped for another reason, which says that reason alone, retires none."""
+        rows = [self._row(c, _gone(c, base)) for c in caps]
+        self.errors += [f"{r['ddr']}: {r['retired']}; ask it again on the DDR that replaces it, if there is one"
+                        for r in rows]
+        self.retired += rows
+        _append(RECORDED, rows)
+
+    def _row(self, c: dict, why: str) -> dict:
+        return {"v": 1, "id": c["id"], "at": self.at, "ddr": c["ddr"], "captured_at": c.get("at") or "", "pr": "",
+                "retired": why}
 
     def recorded(self) -> list[str]:
         return self.pr["recorded"] + self.here.get("recorded", [])
@@ -572,7 +629,8 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
     longer pending is left (``skipped``; ``again``: its answer replaced, a default reversed); one captured before a
     low-stakes DDR's deadline replaces the default taken meanwhile. The result holds both parts (``in_pr``, the PR's
     fields; ``in_branch``) and ``errors``: what failed once something was recorded (the asking branch's part, its
-    push); with nothing recorded, the failure is raised."""
+    push), and the answers whose DDR the default branch removed (:meth:`_Batch.lose`); with nothing recorded, the
+    failure is raised."""
     if not caps:
         raise AnswersError("no captured answer to record")
     root = Path(project.root)
@@ -582,15 +640,17 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
     found, where = _split(root, caps, Path.cwd() if here is None else here, base)
     mine = [c for c, w in where if w == "here"]
     others = [c for c, w in where if w in ("main", "missing")]
+    dead = [c for c, w in where if w == "refused"]
     if mine:
         _refuse_dirty(*found)
+        _refuse_engine(found[0])
     try:
-        for c, w in where:
-            if w == "refused":
-                out.retire(c, refused(c))
-        if others:
-            _record_from_main(root, others, out, owner=owner, session=session, merge=merge, retries=retries,
+        if others:   # the refused ones with them: retired once its engine check passed (:func:`_write_answers`)
+            _record_from_main(root, dead + others, out, owner=owner, session=session, merge=merge, retries=retries,
                               wait=wait, again=again, base=base)
+        else:
+            for c in dead:
+                out.retire(c, refused(c))
         if mine:
             try:
                 _record_in_branch(found[0], found[1], mine, out, owner=owner, again=again, base=base)
@@ -600,9 +660,10 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
                 out.errors.append(str(exc))
     finally:
         _append(RECORDED, out.retired)
+    out.lose([c for c, w in where if w == "gone"], base)
     if not out.recorded():
         raise AnswersError("nothing to record: " + "; ".join(
-            out.refusals + out.skipped + [f"{m} (not on {base} yet)" for m in out.missing]))
+            out.errors + out.refusals + out.skipped + [f"{m} (not on {base} yet)" for m in out.missing]))
     return out.result()
 
 
@@ -617,6 +678,7 @@ def _record_from_main(root: Path, caps: list[dict], out: _Batch, *, owner: str, 
     _git(root, "worktree", "add", "-q", "-b", branch, str(worktree), f"origin/{base}")
     written: list[dict] = []
     try:
+        _refuse_engine(worktree)
         written = _write_answers(worktree, caps, owner, again, out)
         title = _commit_and_push(worktree, branch, written, owner) if written else ""
     finally:
@@ -647,10 +709,9 @@ def _commit_and_push(worktree: Path, branch: str, written: list[dict], owner: st
     """The default flow's worktree, its answers written: refreshed, committed, pushed; the PR's title."""
     if refresh(worktree):
         raise AnswersError(f"brain refresh failed in {worktree}: fix it there, or remove the worktree")
-    _stage_but_views(worktree)
     heads = ", ".join(dict.fromkeys(c.get("header") or c["ddr"] for c in written))
     title = f"{owner}'s answers: {heads}"[:120]
-    _git(worktree, "commit", "-q", "-m", f"{title} (question tool, captured)")
+    _commit_answers(worktree, written, f"{title} (question tool, captured)")
     _git(worktree, "push", "-q", "-u", "origin", branch)
     return title
 
@@ -698,9 +759,9 @@ def _not_pending(c: dict, ddr: dict, again: bool, out: _Batch) -> bool:
     return True
 
 
-def _refuse_dirty(top: Path, branch: str) -> None:
-    """Refused when ``top`` holds a change of its own; the generated views a refresh left in the working tree (an
-    earlier answers' commit kept them out) are not one."""
+def _changes(top: Path) -> list[str]:
+    """The paths ``top`` changes from its HEAD (untracked ones included), but the generated views a refresh left in
+    the working tree (an answers' commit keeps them out)."""
     fields = iter(_git(top, "status", "--porcelain", "-z").stdout.split("\0"))
     paths = []
     for entry in fields:
@@ -709,9 +770,32 @@ def _refuse_dirty(top: Path, branch: str) -> None:
             if entry[0] in "RC":   # a rename or a copy: its original path follows, with no status
                 paths.append(next(fields, ""))
     views = {p for p in _views()._views_of(top, paths) if not _views().carried(p)}   # a carried stub is data
-    if [p for p in paths if p not in views]:
+    return [p for p in paths if p and p not in views]
+
+
+def _refuse_dirty(top: Path, branch: str) -> None:
+    """Refused when ``top`` holds a change of its own (:func:`_changes`)."""
+    if _changes(top):
         raise AnswersError(f"{top} ({branch}) holds uncommitted changes: commit them first, so that the answers' "
                            "commit holds the answers alone (its DDRs are on this branch only)")
+
+
+def _ddr_file(c: dict) -> str:
+    """The file a capture's answer is written in, relative to its checkout."""
+    from . import records
+    return records.record_path(Path(), "ddr", {"id": c["ddr"]}).as_posix()
+
+
+def _refuse_engine(where: Path) -> None:
+    """Refused before anything is written when the running engine is not the pinned one, as the refresh of ``where``
+    would refuse once the answers are written; the same pin, read the same way (brain.skew.of): in the checkout
+    ``$BRAIN_PERSONAL`` names when it is set, which may not have pulled a new pin yet."""
+    from . import config, skew
+    pin, diff, _ = skew.of(where)
+    if diff:
+        raise AnswersError(f"the running engine is not engine.pin {pin} of {config.load(where).file}: "
+                           f"{'; '.join(diff)}: nothing recorded; pull the checkout that holds it when its pin is an "
+                           "old one, else run the pinned engine (brain update, or its venv), then --captured again")
 
 
 def _restore(top: Path) -> None:
@@ -749,9 +833,8 @@ def _record_in_branch(top: Path, branch: str, caps: list[dict], out: _Batch, *, 
             return
         if refresh(top):
             raise AnswersError(f"brain refresh failed in {top}")
-        _stage_but_views(top)
         heads = ", ".join(dict.fromkeys(c.get("header") or c["ddr"] for c in written))
-        _git(top, "commit", "-q", "-m", f"{owner}'s answers: {heads}"[:120] + " (question tool, captured, in branch)")
+        _commit_answers(top, written, f"{owner}'s answers: {heads}"[:120] + " (question tool, captured, in branch)")
     except Exception as exc:
         _restore(top)
         if isinstance(exc, (AnswersError, decisions.QueueError, OSError)):
