@@ -59,6 +59,15 @@ def test_the_views_writer_stamps_from_its_own_branch(lab, capsys):
     assert _node(repo) == WRITTEN and "left as they are" not in capsys.readouterr().out
 
 
+def test_the_views_writer_on_a_branch_of_its_own_work_stamps_nothing(lab, capsys):
+    """brain views --write runs on any branch: only at the default branch's tip is it main's writer."""
+    repo, _ = lab
+    run_git(repo, "checkout", "-q", "-b", "feat")
+    run_git(repo, "commit", "-q", "--allow-empty", "-m", "Work of its own")
+    cli.main(["--root", str(repo), "views", "--write", "--no-audit"])
+    assert _node(repo) == LEFT and "on branch feat: the statuses that merged PRs name" in capsys.readouterr().out
+
+
 def test_a_detached_head_is_no_default_branch(lab, capsys):
     repo, asked = lab
     run_git(repo, "checkout", "-q", "--detach")

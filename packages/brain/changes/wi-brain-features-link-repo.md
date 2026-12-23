@@ -4,5 +4,5 @@ section: Fixes
   code first: a feature listed by the planning repo and written in the engine's got `code:<planning repo>:...` for a
   path of the engine. A file no checkout has yet (its PR still open) goes to the repo of the feature's code
   (of two, the one that has the most of its folders), or, for a feature with none, to the checkout that has the most
-  of them, with a warning that names the id made; an
-  explicit `code:<repo>:<path>` is kept as it is (`wi-brain-features-link-repo`).
+  of them; the feature's own repo keeps the path when it is not cloned here. Both come with a warning that names the
+  id made; an explicit `code:<repo>:<path>` is kept as it is (`wi-brain-features-link-repo`).

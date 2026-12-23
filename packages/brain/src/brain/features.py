@@ -483,12 +483,13 @@ def _held(folder: Path, path: str) -> int:
 def place_code(store: Path, fid: str, refs: list[str], checkouts: list[tuple[str, Path]],
                repo: str = "") -> tuple[list[str], list[str]]:
     """(the CodeRef ids of ``--code`` values, what to warn of) for a feature, written or about to be. An id
-    ``code:<repo>:...`` is kept. A path goes to the repo that has the file: the one the feature's code is in (its
-    ``repo`` prop, ``repo`` by default, only names the FEATURES.md that lists it: the planning repo's for many an
-    engine feature), then that prop's, then another checkout of the project. A file no checkout has (its PR still
-    open) is never refused: it goes to the repo the feature's code is in, the one that has the most of its folders
-    when there are several, or, for a feature with no code, to the checkout that has the most of them (its listed
-    repo when that one is not cloned here); it is said."""
+    ``code:<repo>:...`` is kept. The feature's own repo is the one its code is in (its ``repo`` prop, ``repo`` by
+    default, only names the FEATURES.md that lists it: the planning repo's for many an engine feature), else that
+    prop's. A path goes to the repo that has the file: the feature's own first, then another checkout of the project.
+    Not cloned here, its own repo cannot be looked in: it keeps the path, whatever another checkout holds. A file no
+    checkout has (its PR still open) is never refused: it goes to the repo the feature's code is in, the one that has
+    the most of its folders when there are several, or, for a feature with no code, to the checkout that has the most
+    of them. Both are said."""
     if all(ref.startswith("code:") for ref in refs):
         return list(refs), []
     m = load_store(store, repo, coverage=False)
@@ -506,7 +507,7 @@ def place_code(store: Path, fid: str, refs: list[str], checkouts: list[tuple[str
         held = {r: _held(known[r], path) for r in order if r in known}
         found = [r for r in held if held[r] == len(path.split("/"))]
         to, why = order[0], ""
-        if to not in known and (code or not found):
+        if to not in known:
             why = f"{to} has no checkout here to look in"
         elif found:
             to = found[0]
@@ -806,14 +807,20 @@ def sync_prs(store: Path, repos: list[tuple[str, Path]], fetch=fetch_prs, out=No
 
 def stamps_held(store: Path, writer: bool = False) -> str:
     """Why this checkout leaves the statuses the merged PRs name (:func:`sync_prs`) as they are, '' when it writes
-    them. They belong to the default branch's one writer (``writer``: brain views, whose own branch starts at that
-    branch's tip): written on every branch too, ``status_pr`` and ``status_merged`` made each open branch differ from
-    main on lines it never meant to touch. So the default branch writes them (with no remote: main, else master);
-    another branch and a detached HEAD do not; a checkout with no default branch to wait for, or outside git, does."""
-    from . import views
-    where = views.place(store) if not writer else views.Place("")
+    them. They belong to the default branch's one writer (``writer``: brain views, in a worktree at that branch's
+    tip): written on every branch too, ``status_pr`` and ``status_merged`` made each open branch differ from main on
+    lines it never meant to touch. So the default branch writes them (with no remote: main, else master); another
+    branch and a detached HEAD do not, brain views included once HEAD is not the default branch's tip; a checkout with
+    no default branch to wait for, or outside git, does."""
+    from . import actions, views
+    where = views.place(store)
     if where.where != "branch" or not where.default:
         return ""
+    if writer:
+        head, *tips = (actions.git(store, "rev-parse", "--verify", "-q", ref, timeout=30)
+                       for ref in ("HEAD", f"refs/remotes/origin/{where.default}", f"refs/heads/{where.default}"))
+        if head and head in tips:
+            return ""
     on = "a detached HEAD" if where.branch == "HEAD" else f"branch {where.branch}"
     return (f"features: on {on}: the statuses that merged PRs name are left as they are; brain views --pr (or brain "
             f"sync on {where.default}) writes them there")
@@ -879,7 +886,7 @@ def _fill(db: sqlite3.Connection, m: Model) -> bool:
                 db.execute("INSERT INTO links VALUES (?,?,?,?,?,?,?)",
                            (fid, d, etype, other, str(o.get("type", "")), str(o.get("status", "")),
                             str(o.get("title", ""))))
-                words += [etype, other.replace(":", " ").replace("/", " "), str(o.get("title", ""))]
+                words += [other.replace(":", " ").replace("/", " "), str(o.get("title", ""))]   # not the edge's type
         db.execute("INSERT INTO fts VALUES (?,?,?,?,?)", (fid, *map(_fold, (
             fid, str(n.get("title", "")), str(props.get("domain", "")), " ".join(words)))))
     db.execute("INSERT INTO meta VALUES ('fts', ?)", ("1" if fts else "0",))
@@ -966,8 +973,8 @@ def _scan_scores(db: sqlite3.Connection, terms: list[str], asked: list[str]) -> 
 
 def query_search(db: sqlite3.Connection, text: str, limit: int = 20) -> list[dict]:
     """Features with any word of ``text`` (a prefix each, accents and case folded), best first: the one whose id or
-    title it is, the one whose id it holds, those with every word, then by score (BM25), so that a common word neither hides nor drowns the rest. A
-    one-letter word finds nothing by itself beside a longer one: it only ranks."""
+    title it is, one whose id it holds (the longest first), those with every word, then by score (BM25), so that a
+    common word neither hides nor drowns the rest. Beside a longer word, a one-letter one only ranks."""
     whole = _fold(text or "")
     asked = list(dict.fromkeys(whole.split()))
     if not asked:
