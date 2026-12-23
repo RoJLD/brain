@@ -96,6 +96,14 @@ capabilities:
     provides: [machine facts, profiles]
     requires: []
     resources: {}
+  owner:
+    title: the owner's card and dossier, their formats, their check and what a session at a reach receives
+      (brain owner)
+    class: core
+    profile: lite
+    provides: [owner card, owner dossier]
+    requires: []
+    resources: {}
   tui:
     title: the cockpit's Textual app (brain tui)
     class: extra

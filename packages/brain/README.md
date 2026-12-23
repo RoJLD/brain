@@ -759,6 +759,12 @@ gesture an ADR decided in advance) and last run, with the measured-loop fields f
 code; `brain loops` lists them, `brain check` refuses one without a stop condition or a budget, `brain sync` renders
 `notes/loops_graph.md`, and a macro loop two periods past its last run raises an alert (source `loop`).
 
+What a session knows of its owner is data too ([`docs/owner.md`](docs/owner.md)): a short card in the personal brain,
+`notes/owner/card.yaml`, each field with the reach that says which sessions receive it (an employer's project gets the
+level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand.
+`brain owner show` prints them, `brain owner check` refuses what breaks their formats, and no command prints a
+confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
+
 `brain forecast --critical [<milestone>]` prints the critical chains its futures found: for each group (the backlog,
 each milestone, era and wave), the chain of items whose ends set its finish in the most futures, each item with its
 criticality index (the share of futures in which it lies on that chain, Van Slyke 1963), whether the chain is
@@ -1003,6 +1009,11 @@ brain loops [--check | --write] [--json]       # the brain's loops as data (loop
 brain next --all | --scope REF [--top N] [--explain] [--json]   # every project's wave and items by state, then the
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
+brain owner show [--reach everywhere|own|personal] [--section ID] | check | sections [--json]
+                                               # the owner's card as a session at that reach receives it, and their
+                                               # dossier's sections by state, a confidential one's lines never printed;
+                                               # check: both formats; sections: the frozen ids, floors and reaches
+                                               # (docs/owner.md)
 brain review-owed [--json]                     # the PRs merged without their review round, still to review
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```

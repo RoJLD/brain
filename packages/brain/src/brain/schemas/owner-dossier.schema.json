@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/owner-dossier.schema.json",
+  "title": "notes/owner/dossier/<section>.yaml, a section of the owner's dossier",
+  "description": "One file per section of the owner's dossier (brain.owner, docs/owner.md), named after its section, so that each file takes its own data class and a confidential one is sealed alone. A section without a file is empty. The section ids are frozen (brain.owner.SECTIONS: one may be added, none renamed), so this schema gives their form only: an id this engine does not know is a newer brain's, read with the floor confidential. A line is a short fact or a pointer, never a copy of a source. An unknown key is a note in read mode, kept, and an error in strict mode (CI); a higher v is refused in both modes.",
+  "type": "object",
+  "required": [
+    "v",
+    "section"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "The format's version: 1."
+    },
+    "section": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "The section's id, the file's name without .yaml."
+    },
+    "class": {
+      "enum": [
+        "private",
+        "confidential",
+        "sealed",
+        "resident"
+      ],
+      "description": "The file's data class when it is stricter than its section's floor; below the floor is an error."
+    },
+    "home": {
+      "enum": [
+        "local",
+        "anthropos"
+      ],
+      "description": "Where the section is kept: local (the default), or anthropos, this file being the copy last pulled."
+    },
+    "updated": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "The day a line last changed here."
+    },
+    "pulled": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "home anthropos: the day the copy was made."
+    },
+    "lines": {
+      "type": "array",
+      "description": "The section's lines, each a text, a ref or both.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A short fact."
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A pointer to its source: a path or a URL."
+          },
+          "set": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "The day the line was written."
+          }
+        }
+      }
+    }
+  }
+}
