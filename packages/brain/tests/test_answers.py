@@ -842,3 +842,290 @@ def test_a_capture_later_than_the_answer_by_hand_is_left_for_captured(registry, 
     (row,) = answers.settle("demo", [same])   # the same answer: recorded whatever its time
     assert "retired" not in row and answers.unrecorded("s-1") == []
     assert answers.settle("other", [same]) == [] and answers.settle("demo", []) == []
+
+
+# --- wi-brain-captured-no-merge-scope: the commit holds the DDRs it answered alone; two refusals before it ---
+
+HOOKS, CONTRACT = "plugins/demo-core/hooks/hooks.json", "plugins/demo-core/hooks/contract.txt"
+CARRIED = "notes/graph/edges/_generated_settings.yaml"   # a view a branch carries as data (brain.views.CARRIED)
+REWRITTEN = (HOOKS, CONTRACT, CARRIED)
+
+
+@pytest.fixture
+def rendered(origin):
+    """origin, main holding rendered plugin files and a carried generated file, as a personal brain's does."""
+    root, bare = origin
+    for rel in REWRITTEN:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("as main has it\n", encoding="utf-8", newline="\n")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-qm", "rendered files")
+    run_git(root, "push", "-q", "origin", "main")
+    return root, bare
+
+
+def _rewriting(worktree):
+    """A refresh that rewrites more than the views: the rendered hooks, a carried file, another DDR, a new file."""
+    for rel in REWRITTEN:
+        (worktree / rel).write_text("rewritten by the refresh\n", encoding="utf-8", newline="\n")
+    (worktree / "plugins" / "demo-core" / "new.txt").write_text("new\n", encoding="utf-8")
+    other = worktree / "records" / "ddr" / "ddr-2026-11-01-hosts.yaml"
+    other.write_text(other.read_text(encoding="utf-8") + "# touched by the refresh\n", encoding="utf-8")
+    return _refresh(worktree)
+
+
+def _files_of(bare, ref):
+    """Every file ``ref`` changes since it left main."""
+    return subprocess.run(["git", "--git-dir", str(bare), "diff", "--name-only", f"main...{ref}"], check=True,
+                          capture_output=True, text=True).stdout.split()
+
+
+def test_captured_no_merge_commits_only_the_ddrs_it_answered(rendered, monkeypatch, brain_home):
+    root, bare = rendered
+    _cap(LONE, "2026-11-02T10:00:00Z", choices=["Yes"])
+    _cap(PLAT, "2026-11-02T10:05:00Z", n=1, choices=[LONG])
+    monkeypatch.setattr(answers, "gh", _fake_gh([], []))
+    monkeypatch.setattr(answers, "refresh", _rewriting)
+    out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", merge=False, wait=0, at=AT)
+    assert not out["merged"] and sorted(out["recorded"]) == sorted([LONE, PLAT])
+    assert sorted(_files_of(bare, out["branch"])) == sorted(f"records/ddr/{d}.yaml" for d in (LONE, PLAT))
+
+
+def test_captured_in_the_asking_branch_commits_only_its_ddr_and_leaves_no_rewrite(rendered, monkeypatch, brain_home,
+                                                                                  tmp_path):
+    """The refresh's other rewrites are put back: left in the asking checkout, the session's next commit would take
+    them, and the next --captured would be refused for them."""
+    root, bare = rendered
+    wt, (new, later) = _asking(root, tmp_path, "Asked here", "Asked later")
+    monkeypatch.setattr(answers, "gh", _fake_gh([], []))
+    monkeypatch.setattr(answers, "refresh", _rewriting)
+    for n, ddr in enumerate((new, later)):
+        _cap(ddr, f"2026-11-02T1{n}:00:00Z", n=n, choices=["Yes"])
+        out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+        assert out["in_branch"]["recorded"] == [ddr] and out["errors"] == []
+        assert run_git(wt, "show", "--name-only", "--format=", "HEAD").split() == [f"records/ddr/{ddr}.yaml"]
+        left = [line[3:] for line in run_git(wt, "status", "--porcelain").splitlines()]
+        assert left == ["notes/decision_queue.md"]   # the refreshed view alone, as before
+
+
+def test_captured_retry_brings_main_and_no_rewrite(rendered, monkeypatch, brain_home, tmp_path):
+    """Main moved, on a file the refresh had rewritten too: the merge is not stopped by it, main's own version is
+    kept, and the branch still differs from main by its DDR alone."""
+    root, bare = rendered
+    _cap(LONE, "2026-11-02T10:00:00Z", choices=["Yes"])
+
+    def main_moved():
+        other = tmp_path / "other"
+        subprocess.run(["git", "clone", "-q", str(bare), str(other)], check=True, timeout=60)
+        (other / HOOKS).write_text("main's new hooks\n", encoding="utf-8", newline="\n")
+        run_git(other, "commit", "-qam", "new hooks")
+        run_git(other, "push", "-q", "origin", "main")
+
+    calls = []
+    gh = _fake_gh(calls, [False, False])
+    monkeypatch.setattr(answers, "gh", lambda args, cwd: (main_moved() if args[:2] == ["pr", "merge"] and
+                                                          len(calls) == 1 else None) or gh(args, cwd))
+    monkeypatch.setattr(answers, "refresh", _rewriting)
+    out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", retries=1, wait=0, at=AT)
+    assert not out["merged"] and any(line.startswith("merged main into ") for line in out["log"])
+    assert _files_of(bare, out["branch"]) == [f"records/ddr/{LONE}.yaml"]
+    assert subprocess.run(["git", "--git-dir", str(bare), "show", f"{out['branch']}:{HOOKS}"], check=True,
+                          capture_output=True, text=True).stdout == "main's new hooks\n"
+
+
+def test_captured_retry_stops_at_a_ddr_main_answered_meanwhile(rendered, monkeypatch, brain_home, tmp_path):
+    """The one conflict the answers' branch can meet: its DDR. The merge is undone and left to a hand."""
+    root, bare = rendered
+    _cap(LONE, "2026-11-02T10:00:00Z", choices=["Yes"])
+
+    def answered_by_hand():
+        other = tmp_path / "other"
+        subprocess.run(["git", "clone", "-q", str(bare), str(other)], check=True, timeout=60)
+        decisions.answer(other, "lone", ["No"], at="2026-11-02T11:00:00Z", by="Ada")
+        run_git(other, "commit", "-qam", "answered by hand")
+        run_git(other, "push", "-q", "origin", "main")
+
+    calls = []
+    gh = _fake_gh(calls, [False, True])
+    monkeypatch.setattr(answers, "gh", lambda args, cwd: (answered_by_hand() if args[:2] == ["pr", "merge"] else None)
+                        or gh(args, cwd))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+    with pytest.raises(answers.AnswersError, match=rf"a record conflicts with main \(records/ddr/{LONE}\.yaml\)"):
+        answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT)
+    (wt,) = (root / ".claude" / "worktrees").iterdir()   # kept for the hand merge, the merge undone
+    assert run_git(wt, "status", "--porcelain") == "" and _status(wt, LONE)["answer"]["choices"] == ["Yes"]
+    assert yaml.safe_load(_main(bare, f"records/ddr/{LONE}.yaml"))["answer"]["choices"] == ["No"]
+
+
+def _nothing_recorded(root, wt, head):
+    assert run_git(wt, "rev-parse", "HEAD").strip() == head and run_git(wt, "status", "--porcelain") == ""
+    assert answers.read(answers.RECORDED) == []
+    assert "claude/answers-" not in run_git(root, "branch", "-a")
+
+
+def _removed(root, tmp_path, merged=False, rename=False):
+    """(the asking worktree, the DDR it asked itself, one main held when it forked and removed or renamed since);
+    ``merged``: the asking branch merged main after that."""
+    gone = _ask(root, "Gone", "Removed from main later?", ["Yes: go", "No: wait"])["id"]
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-qm", "one more decision")
+    run_git(root, "push", "-q", "origin", "main")
+    wt, (new,) = _asking(root, tmp_path, "Asked here")
+    f = f"records/ddr/{gone}.yaml"
+    run_git(root, *(["mv", f, "records/moved.yaml"] if rename else ["rm", "-q", f]))
+    run_git(root, "commit", "-qm", "main removed that decision")
+    run_git(root, "push", "-q", "origin", "main")
+    if merged:
+        run_git(wt, "merge", "-q", "--no-edit", "origin/main")
+    return wt, new, gone
+
+
+def test_captured_leaves_only_the_ddr_main_removed_since_the_asking_branch_left_it(rendered, monkeypatch, brain_home,
+                                                                                   tmp_path):
+    """Main moves after each landing: being behind it is no reason to refuse, for the commit holds the DDRs alone. A
+    DDR main removed or renamed since is one: that answer alone is not recorded, and said; the others are recorded."""
+    root, _ = rendered
+    wt, new, gone = _removed(root, tmp_path, rename=True)
+    monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+    _cap(gone, "2026-11-02T10:00:00Z", choices=["Yes"])
+    _cap(new, "2026-11-02T10:05:00Z", n=1, choices=["Yes"])
+    _cap(LONE, "2026-11-02T10:10:00Z", n=2, choices=["Yes"])
+    out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+    assert out["in_pr"] == [LONE] and out["in_branch"]["recorded"] == [new] and out["retired"] == [gone]
+    (err,) = out["errors"]
+    assert f"{gone}: origin/main removed or renamed records/ddr/{gone}.yaml" in err and "git merge" not in err
+    assert run_git(wt, "show", "--name-only", "--format=", "HEAD").split() == [f"records/ddr/{new}.yaml"]
+    assert _status(wt, gone)["status"] == "pending" and answers.unrecorded("s-1") == []
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_captured_says_a_removed_ddr_is_gone_once_then_retires_it(rendered, monkeypatch, capsys, brain_home, tmp_path,
+                                                                  merged):
+    """No later run could record it, whether the asking branch merged main or not: said once, exit 1, its answer kept
+    in the message and in the ledger, then never proposed again. --dry-run says it and retires nothing."""
+    root, _ = rendered
+    wt, _, gone = _removed(root, tmp_path, merged)
+    monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+    _cap(gone, "2026-11-02T10:00:00Z", answer="Yes, but later", choices=["Yes"], notes="after the move")
+    monkeypatch.chdir(wt)
+    run = ["--project", "demo", "decision", "answer", "--captured"]
+    assert cli.main([*run, "--dry-run"]) == 0
+    planned = capsys.readouterr().out
+    assert f"{gone}: said, then retired, never recorded: main removed or renamed its DDR" in planned
+    assert answers.read(answers.RECORDED) == []
+    assert cli.main(run) == 1
+    said = capsys.readouterr().err
+    (row,) = answers.read(answers.RECORDED)
+    assert row["ddr"] == gone and row["pr"] == "" and "gone, retired" in row["retired"]
+    for text in (said, row["retired"]):
+        assert gone in text and "Yes, but later" in text and "after the move" in text
+    assert "not on main yet" not in said
+    assert cli.main(run) == 0 and "no captured answer to record" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("unread", ["ls-tree", "log", "the asking checkout's file", "never held"])
+def test_captured_never_retires_a_ddr_it_cannot_tell_main_removed(rendered, monkeypatch, brain_home, tmp_path, unread):
+    """Retired only on proof: main read, without the DDR, its history read, with it. Else it is left captured."""
+    root, _ = rendered
+    in_file = unread == "the asking checkout's file"
+    wt, _, ddr = _removed(root, tmp_path, merged=not in_file)
+    if in_file:
+        (wt / "records" / "ddr" / f"{ddr}.yaml").write_text("{not yaml", encoding="utf-8")
+    real = answers._git
+
+    def git(cwd, *args, check=True):
+        if args[0] == unread:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: cannot read")
+        return real(cwd, *args, check=check)
+    monkeypatch.setattr(answers, "_git", git)
+    ddr = "ddr-2026-11-01-elsewhere" if unread == "never held" else ddr
+    _cap(ddr, "2026-11-02T10:00:00Z", choices=["Yes"])
+    with pytest.raises(answers.AnswersError, match=rf"{ddr} \(not on main yet\)"):
+        answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+    assert answers.read(answers.RECORDED) == [] and [c["ddr"] for c in answers.unrecorded("s-1")] == [ddr]
+
+
+@pytest.mark.parametrize("run_from", ["the main checkout", "the asking branch"])
+def test_captured_never_retires_a_ddr_main_still_lists(rendered, monkeypatch, brain_home, tmp_path, run_from):
+    """The first look at main fails, as it does for a DDR main does not hold; the second lists the DDR: main holds it
+    still, whatever its history says, and its answer is recorded by the default flow, not retired."""
+    root, bare = rendered
+    here = root
+    if run_from == "the asking branch":   # which holds it too, as main had it before a later change
+        here, _ = _asking(root, tmp_path, "Asked here")
+        f = root / "records" / "ddr" / f"{LONE}.yaml"
+        f.write_text(f.read_text(encoding="utf-8") + "# changed on main since\n", encoding="utf-8", newline="\n")
+        run_git(root, "commit", "-qam", "main changed that decision")
+        run_git(root, "push", "-q", "origin", "main")
+    real = answers._git
+
+    def git(cwd, *args, check=True):
+        if args[0] == "cat-file" and args[-1].startswith("origin/"):
+            return subprocess.CompletedProcess(args, 128, "", "fatal: cannot read")
+        return real(cwd, *args, check=check)
+    monkeypatch.setattr(answers, "_git", git)
+    monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+    _cap(LONE, "2026-11-02T10:00:00Z", choices=["Yes"])
+    out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=here)
+    assert out["in_pr"] == [LONE] and out["retired"] == [] and out["errors"] == []
+    assert yaml.safe_load(_main(bare, f"records/ddr/{LONE}.yaml"))["answer"]["choices"] == ["Yes"]
+
+
+@pytest.mark.parametrize("stop", ["dirty checkout", "no PR"])
+def test_captured_retires_no_removed_ddr_in_a_run_that_did_not_say_it(rendered, monkeypatch, brain_home, tmp_path,
+                                                                      stop):
+    """A run stopped for another reason says that reason alone: the removed DDR is left for the run that says it."""
+    root, _ = rendered
+    wt, new, gone = _removed(root, tmp_path)
+    if stop == "dirty checkout":
+        (wt / "mine.txt").write_text("work in progress", encoding="utf-8")
+    monkeypatch.setattr(answers, "gh", lambda args, cwd: subprocess.CompletedProcess(args, 1, "", "no network"))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+    _cap(gone, "2026-11-02T10:00:00Z", choices=["Yes"])
+    _cap(new if stop == "dirty checkout" else LONE, "2026-11-02T10:05:00Z", n=1, choices=["Yes"])
+    with pytest.raises(answers.AnswersError, match="uncommitted changes|gh pr create: no network") as exc:
+        answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+    assert gone not in str(exc.value) and answers.read(answers.RECORDED) == []
+    assert gone in {c["ddr"] for c in answers.unrecorded("s-1")}
+
+
+@pytest.mark.parametrize("asked_on", ["main", "branch"])
+@pytest.mark.parametrize("tree, personal", [("v9.9.9", "v1.2.3"), ("v1.2.3", "")])
+def test_captured_refuses_an_engine_off_the_pin_its_refresh_checks(rendered, monkeypatch, brain_home, tmp_path,
+                                                                   asked_on, tree, personal):
+    """The pin is the one the refresh will check, read the same way ($BRAIN_PERSONAL's checkout when it is set, which
+    may not have pulled a new pin, else the tree the answers go to): read elsewhere, no engine might pass both. The
+    refusal names the file and the ways out; the refresh never runs."""
+    from brain import skew
+    root, _ = rendered
+    (root / "config.json").write_text(json.dumps({"v": 1, "engine": {"pin": tree}}), encoding="utf-8")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-qm", f"engine pinned at {tree}")
+    run_git(root, "push", "-q", "origin", "main")
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    if personal:
+        (tmp_path / "personal").mkdir()
+        (tmp_path / "personal" / "config.json").write_text(json.dumps({"v": 1, "engine": {"pin": personal}}),
+                                                           encoding="utf-8")
+        monkeypatch.setenv("BRAIN_PERSONAL", str(tmp_path / "personal"))
+    wt, (new,) = _asking(root, tmp_path, "Asked here")
+    head = run_git(wt, "rev-parse", "HEAD").strip()
+    _cap(new if asked_on == "branch" else LONE, "2026-11-02T10:00:00Z", choices=["Yes"])
+    _cap(PLAT, "2026-11-02T10:05:00Z", n=1, answer=PLACEHOLDER, other=PLACEHOLDER)   # refused: not retired either
+    refreshed = []
+    monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
+    monkeypatch.setattr(answers, "refresh", lambda w: refreshed.append(w) or _refresh(w))
+    monkeypatch.setattr(skew, "running", lambda: [skew.Engine("brain", "1.2.4", "v1.2.4")])
+    with pytest.raises(answers.AnswersError, match=r"brain 1\.2\.4 is ahead of the pin v1\.2\.3") as exc:
+        answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+    said = str(exc.value)
+    assert "pull the checkout that holds it" in said and "run the pinned engine" in said
+    assert (str(tmp_path / "personal") in said) == bool(personal) and refreshed == []
+    _nothing_recorded(root, wt, head)
+    monkeypatch.setattr(skew, "running", lambda: [skew.Engine("brain", "1.2.3", "v1.2.3")])
+    out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+    assert len(out["recorded"]) == 1 and out["errors"] == []
+    assert out["retired"] == [PLAT] and not answers.unrecorded("s-1")   # retired once, by the run that records

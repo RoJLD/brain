@@ -1409,9 +1409,18 @@ The session that asks the owner records the answers, in one PR per batch (wi-bra
    captured. A question the session wrote by hand stays an ad-hoc DDR of the capture (pending when unanswered).
 3. `brain decision answer --captured` records this session's captured answers: a worktree of the project's main
    checkout on `claude/answers-<stamp>` from origin's default branch, the answers written, `brain refresh --offline`,
-   one commit, one PR (`gh`), then merged; when the merge is refused because main moved, it merges main, takes main's
-   side of the generated files, refreshes again, pushes and retries (`--retries`, default 3; `--no-merge` stops at
-   the PR). A record that conflicts stops it. A decision answered meanwhile is left (`--again` replaces it). A
+   one commit, one PR (`gh`), then merged; when the merge is refused because main moved, it merges main, refreshes
+   again, pushes and retries (`--retries`, default 3; `--no-merge` stops at the PR). The commit holds the DDRs it
+   answered and nothing else: whatever else the refresh rewrote (a view, a rendered plugin file, `contract.txt`, a
+   generated graph file, another DDR) is left out of it, and put back but for the views. It refuses before anything
+   is written when the running engine is not the `engine.pin` its refresh checks, naming the `config.json` it read
+   (`$BRAIN_PERSONAL`'s checkout, which may have a pin to pull). An asking branch behind the default one is recorded
+   on all the same. An answer whose DDR the default branch removed or renamed cannot be recorded there, and merging
+   that branch would not help: that one alone is said, its DDR named and the answer given repeated, the command exits
+   non-zero, and the capture is retired, the answer kept in its ledger line (ask it again on the DDR that replaces
+   it). A run stopped for another reason says that reason alone and leaves it captured; so does a removal that git
+   could not confirm (« not on the default branch yet »). A record that conflicts stops it. A
+   decision answered meanwhile is left (`--again` replaces it). A
    capture names its DDR by its full id: one neither the default branch nor the asking checkout holds yet (asked on
    a branch not merged, recorded from elsewhere) is left captured and said, the others recorded; a DDR whose id
    merely contains it is never answered instead.

@@ -43,8 +43,10 @@ USAGE = """\
                  session's question tool captured (each tied to the DDR brain decision batch printed), recorded in a
                  worktree, one PR, merged with its retries; an answer whose DDR only the asking session's branch
                  holds (asked there, not merged yet) is committed and pushed on that branch, whose PR carries it,
-                 both in one run (--dry-run says where each goes); in an agent's session an answer relayed by a
-                 message is never recorded (apply it, then ack)
+                 both in one run (--dry-run says where each goes); its commits hold the DDRs answered alone, never a
+                 file the refresh rewrote; refused with an engine other than engine.pin; an answer whose DDR the
+                 default branch removed or renamed cannot be recorded: said once with the answer (exit 1), retired;
+                 in an agent's session an answer relayed by a message is never recorded (apply it, then ack)
   brain decision defaulted [--all] [--apply] [--seen [ID...]] [--on-main] [--json]   the review list: the decisions
                  taken by default, the provisional ones, the reversed ones (reverse one: answer ID <option> --again);
                  --apply and --seen never write a main checkout on main unless --on-main
@@ -702,7 +704,8 @@ def register(sub, ctx) -> None:
     # the answers' lane (wi-brain-answers-lane): the capture of the question tool, recorded in one PR
     dw.add_argument("--captured", action="store_true",
                     help="record the answers this session's question tool captured, in a worktree and one PR, "
-                         "merged with its retries")
+                         "merged with its retries; its commits hold the DDRs answered alone; refused with an engine "
+                         "other than engine.pin")
     dw.add_argument("--session", help="--captured: the asking session (default: this one, CLAUDE_CODE_SESSION_ID; "
                                       "in the owner's terminal, every session's)")
     dw.add_argument("--no-merge", action="store_true", help="--captured: open the PR, do not merge it")

@@ -238,8 +238,8 @@ class Source:
 def folder(root: Path) -> Path:
     """The neutral source of the brain at ``root``: config.json ``source`` (relative to its folder), else source/."""
     from . import config
-    cfg = config.load(root)
-    named = cfg.data.get("source") if cfg.file and cfg.root.resolve() == Path(root).resolve() else None
+    cfg = config.own(root)
+    named = cfg.data.get("source") if cfg else None
     return (Path(root) / (named if isinstance(named, str) and named else FOLDER)).resolve()
 
 
