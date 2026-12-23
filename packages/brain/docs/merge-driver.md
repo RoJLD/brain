@@ -244,6 +244,12 @@ default the repo's owner, which for an organization's repo matches no one) are t
 review check trusts. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
 config set`.
 
+`merge.repos.<owner/name>.merger` names the machine that merges that repo (wi-brain-merger-per-repo), before the
+brain-wide `merge.merger`: with `"acme/engine": {"merger": "box-2"}`, `brain ship PR` of acme/engine writes a ship
+request on every other machine and box-2's `brain ship --run` reads it, while the brain's own repo keeps
+`merge.merger`'s (or every machine's, when none is named). `brain merge-ready` warns on another machine that the
+merge is box-2's.
+
 The repo is `--slug OWNER/NAME`, else the remote's GitHub URL, else the PR's own URL (gh runs in the checkout). A
 green answer writes `<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json` and names the head it checked: merge
 with `--match-head-commit`, so that a push made since (a new head, unchecked) makes `gh pr merge` refuse.

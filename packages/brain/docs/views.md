@@ -106,7 +106,11 @@ brain --root <path> views --write --commit   # brain sync's writes, the audit vi
 # push the branch and merge it the project's way (a views-only PR), then remove the worktree
 ```
 
-`--write` runs what `brain refresh` runs (sync, then check) for each store of the project at that root, then
+`--write` runs what `brain refresh` runs (sync, then check) for each store of the projects registered at that root
+(the other stores their edges name, and the registry of modules another store keeps, are read in that worktree too,
+at its commit, when their project is registered at that checkout or in a folder of it, not in the main checkout,
+which may lag behind: `brain.projects.seen_from`; the registry check still reads them where the registry names
+them), then
 `brain audit --write` when the root keeps `notes/audit.md` (`--no-audit`: not), clears the merge driver's marks once
 it passes, and lists every file it changed: the views and what sync derives with them (the features' statuses from
 merged PRs, a spec turned active, a default taken). `--commit` commits those files alone (`git commit --only`): a file

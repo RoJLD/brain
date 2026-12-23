@@ -37,7 +37,9 @@ label `<project>:<store relative to its root>` (`programme:programme/graph`), or
 first store that keeps a `modules.yaml`). Only the stores under `config.json`'s folder read it: another project's
 store, at its own root, never does. The stores that read it keep every check of this page against that registry, and
 their view names it (``the registry `programme:programme/graph/modules.yaml` ``); a worktree of the checkout that
-holds `config.json` reads it the same way. Without the key a store reads only its own registry, as before; a key that
+holds `config.json` reads it the same way, in the worktree when the store that keeps it belongs to a project registered
+at that checkout (at the worktree's commit: `brain.projects.seen_from`), so the one writer's module views never come
+from a main checkout that lags. Without the key a store reads only its own registry, as before; a key that
 names no store keeping one is a warning of `brain check` and the reason `brain modules` gives when it finds no
 registry.
 

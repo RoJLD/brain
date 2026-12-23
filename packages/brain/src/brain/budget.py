@@ -606,17 +606,38 @@ def read_payload(stdin=None) -> dict:
 
 
 def hook_main(argv: list[str], stdin=None) -> int:
-    """PostToolUse hook: the hook JSON on stdin, the notices as additionalContext on stdout. Never fails: an error
-    goes to <BRAIN_HOME>/ledger/errors.log."""
+    """PostToolUse hook: the hook JSON on stdin, the notices as additionalContext on stdout. Before them, the outcome
+    of the claim the session's first prompt started detached (brain.claimstart), while it waits: budget.sh leaves its
+    fast path for it, the watch off (BRAIN_BUDGET_WATCH=0) too, and it is said with the notices due at that call, in
+    one message, then removed (brain.midsession.claim_outcome, drop_claim_outcome: a stale one ignored), so a lot
+    whose task is its only prompt hears it at its next tool call (wi-brain-claim-outcome-posttooluse). A subagent's
+    call (the payload's own ``agent_id``) leaves it to the main thread's next call or prompt; two hooks at once may
+    each say it: said twice, never lost. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    def _log_error(where: str, exc: BaseException) -> None:   # loaded on an error only, as before
+        from .capture import _log_error as log
+        log(where, exc)
     try:
         data = read_payload(stdin)
-        out = check(data)
-        if out:
+        sid = str(data.get("session_id") or "")
+        said = ""
+        if not data.get("agent_id"):
+            from . import midsession
+            said = midsession.claim_outcome(sid)
+        out = ""
+        if os.environ.get("BRAIN_BUDGET_WATCH", "1") != "0":
+            try:
+                out = check(data)
+            except Exception as exc:   # noqa: BLE001 - the watch's error never keeps the outcome unsaid
+                _log_error("budget-watch", exc)
+        text = "\n".join(x for x in (said, out) if x)
+        if text:
             event = argv[0] if argv else str(data.get("hook_event_name") or "PostToolUse")
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": out}},
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
                              ensure_ascii=True))
+            sys.stdout.flush()
+        if said:   # said: never before, so an error above leaves it for the next call
+            midsession.drop_claim_outcome(sid)
     except BaseException as exc:  # noqa: BLE001 - a hook never blocks a tool call, SystemExit included
-        from .capture import _log_error
         _log_error("budget-watch", exc)
     return 0
 

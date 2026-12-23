@@ -192,7 +192,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `secrets-env` | launcher | manual | manual | keys | `brain secrets env` (a launch's own call, each opening logged; never a session's tool call) |
 | `secrets-import` | terminal | manual | manual | keys | `brain secrets import` |
 | `secrets-reseal` | terminal | manual | manual | keys | `brain secrets reseal --apply` |
-| `decrypt` | terminal | manual | manual | keys | `age -d`, `gpg -d`, `sops -d`, `sops decrypt`, `sops exec-env`, `sops exec-file`, `secret-tool lookup`, `secret-tool search`, `security find-generic-password -w`, `security find-internet-password -w`, `get-secret`, `get-storedcredential` (no agent decrypts: T05) |
+| `decrypt` | terminal | manual | manual | keys | `age -d`, `gpg -d`, `sops -d`, `sops decrypt`, `sops exec-env`, `sops exec-file`, `secret-tool lookup`, `secret-tool search`, `systemd-creds decrypt`, `security find-generic-password -w`, `security find-internet-password -w`, `get-secret`, `get-storedcredential` (no agent decrypts: T05) |
 | `elevated` | elevated | manual | manual | elevated | `brain floor lock --apply`, `brain floor unlock --apply` |
 | `rules-text` | terminal | manual | manual | rules | |
 | `automation-raise` | terminal | manual | manual | raise | |

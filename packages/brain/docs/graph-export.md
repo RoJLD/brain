@@ -37,7 +37,12 @@ store's class is the strictest of:
 
 - each file the load reads (`schema.yaml`, `edges.yaml`, `nodes/*.yaml`, `edges/*.yaml`): the class of the store of
   `config.json` `classes.stores` whose glob matches it first ([vault.md](vault.md)); a file no store classes, or one
-  outside the brain's repo, is `private`;
+  outside the brain's repo, is `private`. A file is also classed at its twins, the same file in the other checkouts
+  of its repo, the strictest kept: in the main checkout for a file of a linked worktree (beside the checkout or
+  inside it, `<repo>/.claude/worktrees/<name>`), in the config's worktree for a main checkout's file when
+  `config.json` is read in a linked worktree. A twin in the brain's repo is classed by its globs and machine paths,
+  a place no store declares counting as `private`; a twin outside it only by a machine path that holds it (`~/...`).
+  A worktree's file never exports below the class of the same file in another checkout, nor below `private`;
 - the project's floor along the scope tree (`projects.yaml` `classes: {floor}`, `scopes.yaml`).
 
 A store of the **personal sphere** (the rule of `brain serve`, [serve.md](serve.md)) is refused as well, exit 2,
@@ -46,7 +51,11 @@ hold its id, the count said on stderr. `--personal` writes both, in the owner's 
 agent's session.
 
 The stores whose nodes its edges name (another project's, brain.crossstore) are held to the same ceiling, since their
-ids leave as references; a `--store` outside the root that no registered project lists is refused (its floor is
+ids leave as references; from a linked worktree, those of the projects registered at its main checkout are the
+worktree's (`brain.projects.seen_from`), except a store the worktree lacks and the main checkout holds untracked
+(ignored, a repo of its own), read in the main checkout. Each is classed by the rule above (a store read in the main
+checkout at its place there and at its twin in the config's worktree), and the personal sphere's ids left out are those
+of both checkouts' stores (fail closed); a `--store` outside the root that no registered project lists is refused (its floor is
 unknown: name its project with `--project`). A floor that cannot be read refuses the export (fail closed). The refusal names the class, the file or the scope that
 sets it, and writes nothing.
 

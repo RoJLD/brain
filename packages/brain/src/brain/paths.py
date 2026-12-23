@@ -188,6 +188,43 @@ def main_checkout(d: str | Path) -> Path | None:
     return _MAIN[key]
 
 
+def worktree_top(d: str | Path) -> Path | None:
+    """The nearest folder at or above ``d`` whose ``.git`` is a file, resolved: a linked worktree's top (also a
+    submodule's or a ``--separate-git-dir`` checkout's, which a caller tells apart with :func:`main_checkout`); None
+    when the nearest ``.git`` is a folder (a main checkout), for a folder in no git repo or one that cannot be read.
+    Read from the file system alone, no git run: brain.projects.seen_from asks it on every read of the registry's
+    other stores."""
+    try:
+        here = Path(d).resolve()
+    except (OSError, RuntimeError):
+        return None
+    for folder in (here, *here.parents):
+        dot = folder / ".git"
+        try:
+            if dot.is_file():
+                return folder
+            if dot.is_dir():
+                return None
+        except OSError:
+            return None
+    return None
+
+
+def linked_main(top: str | Path | None) -> Path | None:
+    """The main checkout (resolved) of the linked worktree whose top is ``top`` (:func:`worktree_top`); None for None,
+    when git cannot say it, for ``top`` itself, and for a submodule's or a ``--separate-git-dir`` checkout (the folder
+    git names holds no ``.git`` folder of a main checkout)."""
+    if top is None:
+        return None
+    main = main_checkout(top)
+    if main is None:
+        return None
+    main = main.resolve()
+    if os.path.normcase(str(main)) == os.path.normcase(str(Path(top).resolve())) or not (main / ".git").is_dir():
+        return None
+    return main
+
+
 def main_checkouts(dirs, workers: int = 8) -> dict[str, Path | None]:
     """:func:`main_checkout` of each folder of ``dirs``, the git runs of those not known yet made side by side
     (``workers`` at once): a queue places its projects and folders by their main checkout, one git run each, ~0.1 s

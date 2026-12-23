@@ -157,7 +157,11 @@ def _outside_sphere(args, root: Path, store: Path, project: str) -> set[str]:
     try:
         reg = projects.load(root)
         sphere = scopes.personal_sphere(root, reg)
-        ids = scopes.personal_ids(reg, scopes.load(root)) if sphere.stores else set()
+        tree = scopes.load(root) if sphere.stores else None
+        # the main checkout's copies and the worktree's (brain.projects.seen_from, which the foreign nodes are read
+        # from): an id only the tip holds is left out too (fail closed)
+        ids = (scopes.personal_ids(reg, tree) | scopes.personal_ids(projects.seen_from(root, store), tree)
+               if tree is not None else set())
     except Exception as exc:   # noqa: BLE001 - whatever stops the rule from being read stops the export
         raise jsonld.Refused(f"the personal sphere cannot be read ({exc}): the store is not exported") from None
     if project in sphere.names or sphere.holds(store):

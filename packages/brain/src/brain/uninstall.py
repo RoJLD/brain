@@ -324,7 +324,13 @@ def store_step(entry: Path, home: Path, purge: bool, confirmed: set[str]) -> Ste
         return Step("store", store, "held", _line("held", f"{what}: {why}; --confirm-recovery {store} once its "
                                                           "recovery copy is confirmed (brain vault seal, brain spool "
                                                           "push)"))
-    return Step("store", store, "remove", _line("remove", what), lambda: remove(entry, home))
+    keys = sorted(f.stem for f in entry.glob("creds/*.cred")) if store == "vault" else []
+    if keys and not confirmed & {KEYSTORE, ALL}:
+        return Step("store", store, "held", _line("held", f"{what}: it holds this machine's keys (the systemd-creds "
+                                                          f"keystore: {', '.join(keys)}); --confirm-recovery keystore "
+                                                          "too once the recovery key is at hand"))
+    return Step("store", store, "remove", _line("remove", what + (f", this machine's keys in it: {', '.join(keys)}"
+                                                                  if keys else "")), lambda: remove(entry, home))
 
 
 def store_steps(home: Path, purge: bool, confirmed: set[str]) -> list[Step]:
@@ -353,7 +359,7 @@ def keystore_steps(cfg: config.Config, confirmed: set[str], backend=None) -> lis
     until their recovery is confirmed (the vault's sealed copies then open with the recovery key only)."""
     from . import keystore, vault
     try:
-        ks = backend if backend is not None else keystore.backend()
+        ks = backend if backend is not None else vault.machine_keystore()
         keys = [(k, w) for k, w in ((vault.keystore_key(cfg), "this machine's device key"),
                                     (vault.previous_key(cfg), "its previous key, a rotation not finished"))
                 if ks is not None and ks.get(k) is not None]

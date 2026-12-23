@@ -1589,7 +1589,12 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   --run` refuses to start, `brain merge-ready` warns that the merge is the merger's, and the guard refuses `gh pr
   merge` (`merges:merger`). The merger's `brain ship --run` first queues the open PRs labelled `brain-ship` of each
   GitHub repo of the registry it has a checkout of (a new one; a failed or refused one again once the PR changed
-  since), then ships as above. Without `merge.merger`, each machine merges as before.
+  since), then ships as above. Without `merge.merger`, each machine merges as before. **A merger per repo**
+  (wi-brain-merger-per-repo): `merge.repos.<owner/name>.merger` names the machine that merges that repo, before
+  `merge.merger`; so one machine runs the engine's train while another merges the brain's own repo. `brain ship PR`
+  and `brain merge-ready` judge by the PR's repo, the night holds a PR its machine does not merge, `brain ship --run`
+  starts on a machine some repo names (a queued PR of a repo merged elsewhere refused, naming its merger) and reads
+  the ship requests of the repos it merges. The guard still reads `merge.merger` alone.
 - **`brain lot check [SESSION] [--branch B]... [--keep B]... [--repo-dir D]... [--scratch GLOB]... [--lot NAME]
   [--offline] [--json]`** (brain.lotcheck): whether a finished lot (a session a coordinator started; default: this
   one) can be archived, read only. From the desktop app's file of the session (its worktree and branch, the branches
@@ -2464,7 +2469,7 @@ older engine checking config.json strictly (CI) refuses the key.
 
 **The claim taken by the work's start** (`brain.claimstart`, wi-brain-no-double-work). A claim a session must
 remember to take is a claim a lot started from a hand-written brief never takes (two machines built one item on
-2026-12-19). So, with claims on, a lot's first prompt takes it: the UserPromptSubmit hook (`midsession.sh`) reads the
+2026-12-19). So, with claims on, a lot's first prompt starts it: the UserPromptSubmit hook (`midsession.sh`) reads the
 item of a lot's task, and only a lot's: a session another session started (the app's « Background (from the session
 that started this one) » and « Task: », or its `CLAUDE_CODE_CHILD_SESSION`), or a prompt that is a brief `brain
 brief` wrote (« # Brief — wi-x »). The item is the first `wi-` id of the task's first paragraph that names an id (a
@@ -2472,19 +2477,32 @@ greeting or a spec before it skipped, a glob `wi-x-*` never), none when that par
 coordinator's role (« you are the coordinator ») or asks for a review (it starts with « review », « audit »,
 « verify »). When the item is open in the graph of the project of the session's folder (the registered project at
 its root or the one that lists the repo, else the folder's own) and the transcript holds no turn yet, it is claimed as
-`brain claim` claims: this seat, this session, its branch, the note « taken at the session's first prompt », its
-network calls bounded by 6.5 s in all (the hook holds the prompt). The session is told in one line: claimed (renewed
-by the Stop hook, released by `brain claim --release` or the merge that closes it; `brain claim ITEM --lot L` names
-the lot), held by another worker (the holder named: do not build it, tell whoever started the session), or not taken
-(why, and the `brain claim` line to run). A session the owner starts by hand claims nothing this way (the next
-paragraph is its net). A session forked or handed over from another claims nothing (a turn is in its transcript), and
-one cleared (`/clear`: a new session id) is told its item is held by its former self: `brain claim ITEM --release`
-(a session of the seat releases its claims by name), then `brain claim ITEM`, settle both. Each session is judged
-once (`<BRAIN_HOME>/announce/<session>.claim`); the bash fast path starts Python for a payload that names a `wi-` id
-until then, with claims off too (one hook run and one mark per such session). The place is the first prompt because
-it is the one start every lot passes, token-free: `brain brief` runs in the coordinator (another session) and not
-for a hand-written brief, the session's start has no task yet, and the worktree's name and branch are the app's,
-which name no item.
+`brain claim` claims: this seat, this session, its branch, the note « taken at the session's first prompt ». The
+claim is taken detached (wi-brain-claimstart-detached), as the Stop hook's renewal is: the prompt waits on none of
+the claim's git calls (no push nor fetch), it starts the job, and the session is told the claim is being taken in the
+background and how `brain claims --fresh` reads meanwhile (this session listed: its own; another holder: do not build
+it; none yet: the job has not landed). The job's network calls are bounded by 120 s in all, sized as four of `brain
+claim`'s 30 s calls; a job that cannot start is said at once, as not taken. A claim the prompt waited on (6.5 s,
+under the hook's 10 s) fitted an idle machine and failed on all 7 loaded runs measured, a push alone taking 5 to 7 s.
+The job leaves its line in `<BRAIN_HOME>/announce/<session>.claim-outcome`, a file of the hook's own (no contract,
+no other reader), which the first prompt or tool call after it says once, then removes (one older than the session's
+`<session>.claim` is ignored). The tool hook, `budget.sh`, says it too (wi-brain-claim-outcome-posttooluse), with
+the budget notices due at that call in one message: a lot started by another session or a brief has its task as its
+only prompt and then runs on tool calls, so it hears the outcome within one tool call of the job's end; a subagent's
+call (the payload's own `agent_id`) leaves it to the main thread's, and `BRAIN_BUDGET_WATCH=0` does not silence it.
+The outcome is claimed (renewed by the Stop hook, released by `brain claim
+--release` or the merge that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder
+named: do not build it, tell whoever started the session), or not taken (why, and the `brain claim` line to run). A
+session the owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed
+over from another claims nothing (a turn is in its transcript), and one cleared (`/clear`: a new session id) is told
+its item is held by its former self: `brain claim ITEM --release` (a session of the seat releases its claims by
+name), then `brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`);
+the bash fast path starts Python for a payload that names a `wi-` id until then, with claims off too (one hook run and
+one mark per such session), and once more while a claim's outcome waits (`budget.sh` too, at the main thread's next
+tool call; a subagent's call, its own `agent_id` before `tool_input` in the payload, keeps the fast path, and Python
+settles a payload bash cannot tell). The place is the first prompt because it is the one start every lot passes,
+token-free: `brain brief` runs in the coordinator (another session) and not for a hand-written brief, the session's
+start has no task yet, and the worktree's name and branch are the app's, which name no item.
 
 **One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for a session that did not claim:
 with claims on, a pull request opened while another open PR of the repo names an item its branch names is refused
@@ -3061,7 +3079,16 @@ decision log, and an edge of it to an ADR or SDR stub its first store derives (a
 `notes/decisions.md`) resolves there, accepted by `brain sync` and `brain check` since 0.3.2 (0.3.0 and 0.3.1
 refused it). `brain check --all` reads every edge of every store and refuses one whose end is in no
 store of the registry on this machine (the store's own check refuses it too, as before), and counts the edges between
-stores; a brain's own root, checking its registry without `--all`, warns of it.
+stores; a brain's own root, checking its registry without `--all`, warns of it. In a linked worktree of a registered
+checkout (the one writer of the views runs in one at origin's tip), the other stores a store's edges name
+(`--foreign-store`, the foreign nodes, the ids `brain item link` accepts) and the registry of modules another store
+keeps are those of the worktree, at its commit, for the projects registered at that checkout or in a folder of it
+(`brain.projects.seen_from`): not the main checkout's copies, which lag behind it while it is not pulled (an id only
+the tip holds was an « unknown target » there, and a status changed on the tip was the main checkout's on the board).
+A store the worktree lacks and the main checkout holds untracked (ignored, a repo of its own) is read in the main
+checkout, under the label it has there; one the main checkout tracks is not at the worktree's commit and is not read.
+The other projects' stores are read where the registry names them, and so are every store for `brain check --all` and
+the registry check.
 
 A CodeRef (`code:<repo>:<path>`) names a repo by its name or its checkout's folder. An active one whose repo no
 project of the registry lists in its `repos:` (cloned here or not) is never measured: `brain check --all` refuses it,

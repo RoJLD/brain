@@ -64,6 +64,13 @@ still written, so that the root's check stays green after the sync: the render o
 A store that does not load for another reason only (an edge to an alias of its own node, an unknown edge type, a YAML
 error, a missing file) is synced as before, and its check says why.
 
+An id that only a worktree's own stores hold is not a partial machine's case. In a linked worktree of a registered
+checkout (the one writer of the views runs in one, at origin's tip), the stores of the projects registered at that
+checkout are read in the worktree, at its commit (`brain.projects.seen_from`), not from the main checkout, which lags
+behind it until it is pulled: an edge to a spec the tip added resolves there, and only the absent projects' ids are
+left to the rules above (an engine that read the main checkout's copies there called such an edge an « unknown
+target », the store's sync failed, and `brain views --write --commit` committed nothing).
+
 ## A repo whose checkout is not here: its previous links kept
 
 The links graph (`brain.links`, `notes/graph/{nodes,edges}/_generated_links.yaml`) holds the Doc, Test and Workflow

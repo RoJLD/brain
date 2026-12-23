@@ -35,6 +35,9 @@ PASSTHROUGH = {
     "USERPROFILE": "the same on Windows",
     "APPDATA": "Windows' roaming folder: the keystore's and the cockpit's defaults, overridden where a test reads them",
     "XDG_CONFIG_HOME": "the POSIX config folder, read as HOME is",
+    "DISPLAY": "whether a Linux desktop can ask for its keyring (brain.keystore): never read under a test but the faked "
+               "Linux of test_keystore_linux.py, which clears it or sets it itself",
+    "WAYLAND_DISPLAY": "the same under Wayland",
     "USER": "the account's name, for a default display name: never a path to the owner's data",
     "USERNAME": "the same on Windows",
     "LOGNAME": "the same on POSIX",
