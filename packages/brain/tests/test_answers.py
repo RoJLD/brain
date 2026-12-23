@@ -963,62 +963,104 @@ def _nothing_recorded(root, wt, head):
     assert "claude/answers-" not in run_git(root, "branch", "-a")
 
 
-def test_captured_refuses_only_the_ddr_main_changed_since_the_asking_branch_left_it(rendered, monkeypatch, brain_home,
-                                                                                    tmp_path):
-    """Main moves after each landing: being behind it is no reason to refuse, for the commit holds the DDRs alone. A
-    DDR main removed or renamed since is one: only that answer is left, its file named; the others are recorded."""
-    root, _ = rendered
+def _removed(root, tmp_path, merged=False, rename=False):
+    """(the asking worktree, the DDR it asked itself, one main held when it forked and removed or renamed since);
+    ``merged``: the asking branch merged main after that."""
     gone = _ask(root, "Gone", "Removed from main later?", ["Yes: go", "No: wait"])["id"]
     run_git(root, "add", "-A")
     run_git(root, "commit", "-qm", "one more decision")
     run_git(root, "push", "-q", "origin", "main")
     wt, (new,) = _asking(root, tmp_path, "Asked here")
-    run_git(root, "mv", f"records/ddr/{gone}.yaml", "records/moved.yaml")
-    run_git(root, "commit", "-qm", "main moved that decision")
+    f = f"records/ddr/{gone}.yaml"
+    run_git(root, *(["mv", f, "records/moved.yaml"] if rename else ["rm", "-q", f]))
+    run_git(root, "commit", "-qm", "main removed that decision")
     run_git(root, "push", "-q", "origin", "main")
-    head = run_git(wt, "rev-parse", "HEAD").strip()
+    if merged:
+        run_git(wt, "merge", "-q", "--no-edit", "origin/main")
+    return wt, new, gone
+
+
+def test_captured_leaves_only_the_ddr_main_removed_since_the_asking_branch_left_it(rendered, monkeypatch, brain_home,
+                                                                                   tmp_path):
+    """Main moves after each landing: being behind it is no reason to refuse, for the commit holds the DDRs alone. A
+    DDR main removed or renamed since is one: that answer alone is not recorded, and said; the others are recorded."""
+    root, _ = rendered
+    wt, new, gone = _removed(root, tmp_path, rename=True)
     monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
     monkeypatch.setattr(answers, "refresh", _refresh)
     _cap(gone, "2026-11-02T10:00:00Z", choices=["Yes"])
-    why = f"{gone}: origin/main removed or renamed records/ddr/{gone}.yaml: its answer cannot be recorded there"
-    with pytest.raises(answers.AnswersError, match=f"nothing to record: {why}"):
-        answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
-    _nothing_recorded(root, wt, head)
-    ((_, planned),) = answers.plan(_project(root), answers.unrecorded("s-1"), here=wt)
-    assert "cannot be recorded" in planned   # --dry-run says it too
     _cap(new, "2026-11-02T10:05:00Z", n=1, choices=["Yes"])
     _cap(LONE, "2026-11-02T10:10:00Z", n=2, choices=["Yes"])
     out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
-    assert out["in_pr"] == [LONE] and out["in_branch"]["recorded"] == [new]
+    assert out["in_pr"] == [LONE] and out["in_branch"]["recorded"] == [new] and out["retired"] == [gone]
     (err,) = out["errors"]
-    assert why in err and "git merge" not in err   # merging main removes the DDR here too: no way to a recording
-    assert _status(wt, gone)["status"] == "pending" and [c["ddr"] for c in answers.unrecorded("s-1")] == [gone]
+    assert f"{gone}: origin/main removed or renamed records/ddr/{gone}.yaml" in err and "git merge" not in err
+    assert run_git(wt, "show", "--name-only", "--format=", "HEAD").split() == [f"records/ddr/{new}.yaml"]
+    assert _status(wt, gone)["status"] == "pending" and answers.unrecorded("s-1") == []
 
 
-def test_captured_says_a_removed_ddr_is_gone_once_main_is_merged_too(rendered, monkeypatch, brain_home, tmp_path):
-    """Once the asking branch merged main, no checkout holds the removed DDR: still said for what it is, on every run,
-    never « not on main yet » (which no later run would make true); its answer stays captured. A DDR no history of
-    main holds is the one that may still come."""
+@pytest.mark.parametrize("merged", [False, True])
+def test_captured_says_a_removed_ddr_is_gone_once_then_retires_it(rendered, monkeypatch, capsys, brain_home, tmp_path,
+                                                                  merged):
+    """No later run could record it, whether the asking branch merged main or not: said once, exit 1, its answer kept
+    in the message and in the ledger, then never proposed again. --dry-run says it and retires nothing."""
     root, _ = rendered
-    gone = _ask(root, "Gone", "Removed from main later?", ["Yes: go", "No: wait"])["id"]
-    run_git(root, "add", "-A")
-    run_git(root, "commit", "-qm", "one more decision")
-    run_git(root, "push", "-q", "origin", "main")
-    wt, _ = _asking(root, tmp_path, "Asked here")
-    run_git(root, "rm", "-q", f"records/ddr/{gone}.yaml")
-    run_git(root, "commit", "-qm", "main removed that decision")
-    run_git(root, "push", "-q", "origin", "main")
-    run_git(wt, "merge", "-q", "--no-edit", "origin/main")
+    wt, _, gone = _removed(root, tmp_path, merged)
     monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
     monkeypatch.setattr(answers, "refresh", _refresh)
+    _cap(gone, "2026-11-02T10:00:00Z", answer="Yes, but later", choices=["Yes"], notes="after the move")
+    monkeypatch.chdir(wt)
+    run = ["--project", "demo", "decision", "answer", "--captured"]
+    assert cli.main([*run, "--dry-run"]) == 0
+    assert "main removed or renamed its DDR" in capsys.readouterr().out and answers.read(answers.RECORDED) == []
+    assert cli.main(run) == 1
+    said = capsys.readouterr().err
+    (row,) = answers.read(answers.RECORDED)
+    assert row["ddr"] == gone and row["pr"] == "" and "gone, retired" in row["retired"]
+    for text in (said, row["retired"]):
+        assert gone in text and "Yes, but later" in text and "after the move" in text
+    assert "not on main yet" not in said
+    assert cli.main(run) == 0 and "no captured answer to record" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("unread", ["ls-tree", "log", "the asking checkout's file", "never held"])
+def test_captured_never_retires_a_ddr_it_cannot_tell_main_removed(rendered, monkeypatch, brain_home, tmp_path, unread):
+    """Retired only on proof: main read, without the DDR, its history read, with it. Else it is left captured."""
+    root, _ = rendered
+    in_file = unread == "the asking checkout's file"
+    wt, _, ddr = _removed(root, tmp_path, merged=not in_file)
+    if in_file:
+        (wt / "records" / "ddr" / f"{ddr}.yaml").write_text("{not yaml", encoding="utf-8")
+    real = answers._git
+
+    def git(cwd, *args, check=True):
+        if args[0] == unread:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: cannot read")
+        return real(cwd, *args, check=check)
+    monkeypatch.setattr(answers, "_git", git)
+    ddr = "ddr-2026-11-01-elsewhere" if unread == "never held" else ddr
+    _cap(ddr, "2026-11-02T10:00:00Z", choices=["Yes"])
+    with pytest.raises(answers.AnswersError, match=rf"{ddr} \(not on main yet\)"):
+        answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+    assert answers.read(answers.RECORDED) == [] and [c["ddr"] for c in answers.unrecorded("s-1")] == [ddr]
+
+
+@pytest.mark.parametrize("stop", ["dirty checkout", "no PR"])
+def test_captured_retires_no_removed_ddr_in_a_run_that_did_not_say_it(rendered, monkeypatch, brain_home, tmp_path,
+                                                                      stop):
+    """A run stopped for another reason says that reason alone: the removed DDR is left for the run that says it."""
+    root, _ = rendered
+    wt, new, gone = _removed(root, tmp_path)
+    if stop == "dirty checkout":
+        (wt / "mine.txt").write_text("work in progress", encoding="utf-8")
+    monkeypatch.setattr(answers, "gh", lambda args, cwd: subprocess.CompletedProcess(args, 1, "", "no network"))
+    monkeypatch.setattr(answers, "refresh", _refresh)
     _cap(gone, "2026-11-02T10:00:00Z", choices=["Yes"])
-    _cap("ddr-2026-11-01-elsewhere", "2026-11-02T10:05:00Z", n=1, choices=["Yes"])
-    for _ in range(2):
-        with pytest.raises(answers.AnswersError, match=f"{gone}: origin/main removed or renamed") as exc:
-            answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
-        assert f"{gone} (not on main yet)" not in str(exc.value)
-        assert "ddr-2026-11-01-elsewhere (not on main yet)" in str(exc.value)
-    assert gone in {c["ddr"] for c in answers.unrecorded("s-1")} and answers.read(answers.RECORDED) == []
+    _cap(new if stop == "dirty checkout" else LONE, "2026-11-02T10:05:00Z", n=1, choices=["Yes"])
+    with pytest.raises(answers.AnswersError, match="uncommitted changes|gh pr create: no network") as exc:
+        answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
+    assert gone not in str(exc.value) and answers.read(answers.RECORDED) == []
+    assert gone in {c["ddr"] for c in answers.unrecorded("s-1")}
 
 
 @pytest.mark.parametrize("asked_on", ["main", "branch"])

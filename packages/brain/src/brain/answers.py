@@ -9,7 +9,8 @@ Three machine-local ledgers under $BRAIN_HOME/ledger (never the repo):
   hook (:func:`capture`): the DDR's id, the answer exactly as the tool returned it, the labels it names (the DDR's own,
   the ``(Recommandé)`` mark dropped), the owner's free text (``other``) and notes, the session and the tool call;
 - ``answer-recorded-<yyyy-mm>.jsonl``: the captures ``--captured`` recorded, with their PR, and the ones it retired
-  without writing them (``retired``: not answered, a label that names no option, older than the DDR's answer); and
+  without writing them (``retired``, why: not answered, a label that names no option, older than the DDR's answer, a
+  DDR the default branch removed, the answer given kept in the reason); and
   the captures of a DDR ``brain decision answer ID CHOICE`` or ``--batch`` answered by hand (:func:`settle`: no PR;
   ``retired`` when the answer differs).
 
@@ -28,8 +29,9 @@ plugin file or a carried stub included, is put back, the views excepted), pushed
 retries (main moved: the views put back at HEAD, main merged in, refresh again, push, retry; a DDR that conflicts stops
 it); once merged, the one writer writes the default branch's views (``brain views --pr``, brain.views.land;
 wi-brain-views-single-writer). Refused before anything is written: a running engine other than the ``engine.pin`` its
-refresh checks. An answer whose DDR the default branch removed or renamed cannot be recorded: that one alone is left
-captured and said on every run, its DDR named, the asking branch holding it still or not. One writer per batch: the
+refresh checks. An answer whose DDR the default branch removed or renamed cannot be recorded, the asking branch
+holding it still or not: that one alone is said, with the answer given, exit 1, and retired in the same run; a run
+stopped for another reason says that reason alone and leaves it captured. One writer per batch: the
 session that asked the owner records. A capture older than the answer the DDR already holds is stale: never written,
 even with ``--again``, and retired; an answer captured before a low-stakes deadline replaces the default taken
 meanwhile (the owner answered in time).
@@ -508,27 +510,32 @@ def _where(root: Path, top: Path | None, c: dict, base: str) -> str:
     """Where a capture goes: ``refused`` (never recorded), ``here`` (the asking session's checkout ``top`` holds its
     DDR, the default branch does not: asked on that branch, not merged yet), ``main`` (the default flow, from the
     default branch), ``gone`` (the default branch held it and removed or renamed it since, ``top`` still holding it
-    or not: left captured, and said), ``missing`` (neither seems to hold it: the default flow leaves it captured)."""
+    or not: said, then retired), ``missing`` (neither seems to hold it, or that could not be read: the default flow
+    leaves it captured)."""
     from . import decisions
     if refused(c):
         return "refused"
+    rel, held = _ddr_file(c), False
     if top is not None:
         try:
             f, _ = decisions.find(top, c["ddr"], exact=True)
-            rel = Path(f).resolve().relative_to(top.resolve()).as_posix()
+            rel, held = Path(f).resolve().relative_to(top.resolve()).as_posix(), True
         except (decisions.QueueError, ValueError):
-            rel = ""
-        if rel:
-            if _on(root, base, rel):
-                return "main"
-            # changed there since the branch left it, and not there now: removed (a DDR of the branch's own is not)
-            left = _git(top, "diff", "--name-only", "--no-renames", f"HEAD...origin/{base}", "--", rel, check=False)
-            return "gone" if left.stdout.strip() else "here"
-    rel = _ddr_file(c)
+            if (top / rel).is_file() and not _on(root, base, rel):
+                return "missing"   # held here, not readable: nothing to judge it by
     if _on(root, base, rel):
         return "main"
-    held = _git(root, "log", "-1", "--format=%H", f"origin/{base}", "--", rel, check=False).stdout.strip()
-    return "gone" if held else "missing"
+    if held:
+        # changed there since the branch left it, and not there now: removed (a DDR of the branch's own is not)
+        was = _git(top, "diff", "--name-only", "--no-renames", f"HEAD...origin/{base}", "--", rel, check=False)
+        if was.returncode or not was.stdout.strip():
+            return "here"
+    else:
+        was = _git(root, "log", "-1", "--format=%H", f"origin/{base}", "--", rel, check=False)
+    # _on says no for a branch it cannot read too: a capture is retired on proof only
+    now = _git(root, "ls-tree", "--full-tree", "--name-only", f"origin/{base}", "--", rel, check=False)
+    proved = not was.returncode and was.stdout.strip() and not now.returncode and not now.stdout.strip()
+    return "gone" if proved else "missing"
 
 
 def _on(root: Path, base: str, rel: str) -> bool:
@@ -536,10 +543,12 @@ def _on(root: Path, base: str, rel: str) -> bool:
 
 
 def _gone(c: dict, base: str) -> str:
-    """What is said of an answer whose DDR the default branch removed, on every run: merging that branch would remove
-    the DDR here too, so no later run records it, and only the owner drops an answer."""
-    return (f"{c['ddr']}: origin/{base} removed or renamed {_ddr_file(c)}: its answer cannot be recorded there, and "
-            "is left captured; ask it again on the DDR that replaces it, if there is one")
+    """Why an answer whose DDR the default branch removed is retired: no later run could record it (merging that
+    branch would remove the DDR here too). It holds the answer given and its notes, so that the message and the
+    ledger's line both keep them."""
+    given = f"« {c.get('answer') or ''} »" + (f", notes « {c['notes']} »" if c.get("notes") else "")
+    return (f"origin/{base} removed or renamed {_ddr_file(c)}: the answer given, {given}, cannot be recorded there: "
+            "gone, retired")
 
 
 def _split(root: Path, caps: list[dict], here: Path | None, base: str) -> tuple[tuple[Path, str] | None, list]:
@@ -559,7 +568,7 @@ def plan(project, caps: list[dict], here: Path | None = None) -> list[tuple[dict
     words = {"refused": "retired, never recorded",
              "here": f"committed on {branch}, the branch that asked it (its own PR carries it)",
              "main": f"in one PR from {base}",
-             "gone": f"left captured: {base} removed or renamed its DDR, so it cannot be recorded there",
+             "gone": f"said, then retired, never recorded: {base} removed or renamed its DDR",
              "missing": f"left captured: {base} does not hold its DDR yet (record it from the checkout of the branch "
                         "that asked it, or once that branch is merged)"}
     return [(c, words[w]) for c, w in where]
@@ -581,8 +590,20 @@ class _Batch:
 
     def retire(self, c: dict, why: str) -> None:
         self.refusals.append(f"{c['ddr']} ({why})")
-        self.retired.append({"v": 1, "id": c["id"], "at": self.at, "ddr": c["ddr"], "captured_at": c.get("at") or "",
-                             "pr": "", "retired": why})
+        self.retired.append(self._row(c, why))
+
+    def lose(self, caps: list[dict], base: str) -> None:
+        """The captures whose DDR the default branch removed: said (an error: the run exits 1) and retired, both at
+        once and last, so that a run stopped for another reason, which says that reason alone, retires none."""
+        rows = [self._row(c, _gone(c, base)) for c in caps]
+        self.errors += [f"{r['ddr']}: {r['retired']}; ask it again on the DDR that replaces it, if there is one"
+                        for r in rows]
+        self.retired += rows
+        _append(RECORDED, rows)
+
+    def _row(self, c: dict, why: str) -> dict:
+        return {"v": 1, "id": c["id"], "at": self.at, "ddr": c["ddr"], "captured_at": c.get("at") or "", "pr": "",
+                "retired": why}
 
     def recorded(self) -> list[str]:
         return self.pr["recorded"] + self.here.get("recorded", [])
@@ -608,7 +629,8 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
     longer pending is left (``skipped``; ``again``: its answer replaced, a default reversed); one captured before a
     low-stakes DDR's deadline replaces the default taken meanwhile. The result holds both parts (``in_pr``, the PR's
     fields; ``in_branch``) and ``errors``: what failed once something was recorded (the asking branch's part, its
-    push); with nothing recorded, the failure is raised."""
+    push), and the answers whose DDR the default branch removed (:meth:`_Batch.lose`); with nothing recorded, the
+    failure is raised."""
     if not caps:
         raise AnswersError("no captured answer to record")
     root = Path(project.root)
@@ -619,7 +641,6 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
     mine = [c for c, w in where if w == "here"]
     others = [c for c, w in where if w in ("main", "missing")]
     dead = [c for c, w in where if w == "refused"]
-    out.errors += [_gone(c, base) for c, w in where if w == "gone"]
     if mine:
         _refuse_dirty(*found)
         _refuse_engine(found[0])
@@ -639,6 +660,7 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
                 out.errors.append(str(exc))
     finally:
         _append(RECORDED, out.retired)
+    out.lose([c for c, w in where if w == "gone"], base)
     if not out.recorded():
         raise AnswersError("nothing to record: " + "; ".join(
             out.errors + out.refusals + out.skipped + [f"{m} (not on {base} yet)" for m in out.missing]))
