@@ -290,7 +290,7 @@ def test_an_lfs_file_is_never_stamped_by_the_check_run_here_and_the_merger_is_na
     detail = g.checks[5]["detail"]
     assert "1 LFS file(s) in the head: x.bin: the check reads their pointers only, so the owner decides" in detail
     assert "on the merger (the-merger)" in detail and "git lfs pull" in detail and "only in the" not in detail
-    assert "reads the head's files but none of the PR's commits" in detail
+    assert "reads the head's text files under 1 MB but none of the PR's commits" in detail
     assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
     assert _worktrees(pr.repo) == before
     central = config.Config(None, Path("."), {**PUBLIC.data, "merge": {"merger": "central-box"}})
@@ -337,6 +337,7 @@ def test_the_refusal_lists_three_names_then_a_count_and_joins_both_kinds(pr):
 
 def test_the_refusal_names_a_base_branch_whose_name_holds_a_slash(pr, monkeypatch):
     monkeypatch.setattr(mergeready.public, "lfs_files", lambda scratch, base: ([], ["y.bin"]))
+    run_git(pr.repo, "update-ref", "refs/remotes/origin/release/1.0", BASE)
     why, _ = mergeready.public.check_head(pr.repo, "owner/lab", pr.data["headRefOid"],
                                           "refs/remotes/origin/release/1.0", "", PUBLIC, "origin")
     assert "a new branch from release/1.0, a new PR" in why, why
@@ -440,7 +441,9 @@ def test_an_encoding_that_turns_bytes_into_an_lfs_attribute_or_pointer_refuses(p
         ".gitattributes": b"SUB/.GITATTRIBUTES working-tree-encoding=UTF-16LE\n",
         "SUB/.GITATTRIBUTES": _utf16_disguise("\n*.bin filter=lfs working-tree-encoding=UTF-16LE\n"),
         "sub/x.bin": _utf16_disguise(POINTER)})
-    assert not mergeready.public.lfs_pointer(run_git(pr.repo, "cat-file", "blob", "HEAD:sub/x.bin").encode())
+    blob = subprocess.run(["git", "-C", str(pr.repo), "cat-file", "blob", "HEAD:sub/x.bin"], capture_output=True,
+                          check=True).stdout   # bytes: no locale decodes them
+    assert not mergeready.public.lfs_pointer(blob)
     assert mergeready.public.lfs_files(pr.repo, BASE) == ([".gitattributes" + ENCODED], [])
     _index_commit(pr, {".gitattributes": None, "SUB/.GITATTRIBUTES": None, "sub/x.bin": None})
     assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [f".gitattributes@{head[:8]}" + ENCODED])
@@ -539,6 +542,87 @@ def test_a_rev_list_answer_out_of_shape_fails_closed(pr, monkeypatch, out):
     monkeypatch.setattr(mergeready.public, "_git_out", lambda repo, *args: out)
     with pytest.raises(mergeready.public.PublicError, match="rev-list --format"):
         mergeready.public._commit_trees(pr.repo, BASE)
+
+
+def test_a_stacked_pr_checked_against_its_parent_branch_is_checked_again_once_retargeted(pr):
+    """M2 of the delta review of 8333dacc: feat holds a private line (added, then removed); feat-b, stacked on it,
+    is checked against feat and stamped. Retargeted to main, its stamp read none of feat's commits: it is checked
+    again, against main, and blocks."""
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})
+    run_git(pr.repo, "switch", "-q", "-c", "feat-b")
+    (pr.repo / "d.txt").write_text("plain\n", encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "stacked")
+    run_git(pr.repo, "push", "-q", "origin", "feat-b")
+    run_git(pr.repo, "fetch", "-q", "origin")
+    head = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    pr.data.update(headRefName="feat-b", headRefOid=head, baseRefName="feat")
+    review.stamp(head, 0, 0)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert "public" not in _blocks(g) and "checked here and stamped" in g.checks[5]["detail"], g.checks
+    pr.data["baseRefName"] = "main"
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    detail = g.checks[5]["detail"]
+    assert _blocks(g) == {"public"} and "was stamped by a check against another base" in detail, g.checks
+    assert "c.txt:1: denied" in detail
+
+
+def test_the_stamps_base_answers_while_it_is_an_ancestor_of_the_current_one(pr):
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    f = mergeready.public.stamp_path("owner/lab", head)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    base = run_git(pr.repo, "rev-parse", BASE).strip()
+    refusal = mergeready.public.base_refusal
+
+    def stamped(**extra):
+        f.write_text(json.dumps({"v": mergeready.public.STAMP_V, **extra}), encoding="utf-8")
+        return refusal(pr.repo, "owner/lab", head, BASE)
+    assert stamped() == ""   # brain check --public --history before a push: every commit the remote lacked
+    assert stamped(base=base) == ""
+    assert stamped(base=run_git(pr.repo, "rev-parse", BASE + "~0").strip()) == ""
+    assert "against another base" in stamped(base=run_git(pr.repo, "rev-parse", "origin/feat").strip())
+    assert "cannot be read" in stamped(base="main; rm -rf /")
+    assert "git cannot compare" in stamped(base="0" * 40)
+    f.write_text("{", encoding="utf-8")
+    assert "unreadable" in refusal(pr.repo, "owner/lab", head, BASE)
+    f.unlink()
+    assert refusal(pr.repo, "owner/lab", head, BASE) == ""   # none: stamp_refusal says so
+
+
+def test_a_type_check_git_fails_never_lets_a_pointer_through(pr, monkeypatch):
+    """M3: git cat-file --batch-check failing (its answer empty) would leave every blob unread: it raises."""
+    _pushed_commits(pr, {"x.bin": POINTER})
+    real = subprocess.run
+
+    def failing(args, *a, **k):
+        if any(str(x).startswith("--batch-check") for x in args):
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: broken")
+        return real(args, *a, **k)
+    monkeypatch.setattr(mergeready.public.subprocess, "run", failing)
+    with pytest.raises(mergeready.public.PublicError, match="broken"):
+        mergeready.public.lfs_files(pr.repo, BASE)
+
+
+def test_the_scratch_checkout_runs_no_hook_and_no_lfs_smudge_of_the_merger(pr, tmp_path):
+    """M4: the scratch's checkout of a PR head runs none of the merger checkout's hooks (an empty core.hooksPath)
+    and asks git-lfs's smudge to skip (GIT_LFS_SKIP_SMUDGE): a smudge stand-in that writes unless asked to skip, and
+    a post-checkout hook that writes, leave nothing."""
+    hooked, smudged = tmp_path / "hooked", tmp_path / "smudged"
+    hook = pr.repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text(f"#!/bin/sh\necho x > '{hooked.as_posix()}'\n", encoding="utf-8")
+    hook.chmod(0o755)
+    run_git(pr.repo, "config", "filter.lfs.smudge",
+            f"test -n \"$GIT_LFS_SKIP_SMUDGE\" || echo x > '{smudged.as_posix()}'; cat")
+    run_git(pr.repo, "config", "filter.lfs.clean", "cat")
+    run_git(pr.repo, "switch", "-q", "feat")
+    run_git(pr.repo, "checkout", "-q", "feat")   # the hook works here: it is the scratch that must not run it
+    assert hooked.exists()
+    hooked.unlink()
+    head = _pushed_commits(pr, {".gitattributes": "*.bin filter=lfs\n", "x.bin": "content\n"})
+    smudged.unlink(missing_ok=True)   # the commits' own checkout here
+    hooked.unlink(missing_ok=True)
+    why, _ = mergeready.public.check_head(pr.repo, "owner/lab", head, BASE, "", PUBLIC, "origin")
+    assert "LFS file(s) in the head" in why and not hooked.exists() and not smudged.exists(), why
 
 
 def test_a_head_already_in_the_base_is_read_from_its_own_tree(pr):
@@ -654,6 +738,7 @@ def test_a_history_attribute_names_the_prs_new_files_never_the_bases(pr):
 
 def test_the_refusal_names_the_base_of_another_remote(pr, monkeypatch):
     monkeypatch.setattr(mergeready.public, "lfs_files", lambda scratch, base: ([], ["y.bin"]))
+    run_git(pr.repo, "update-ref", "refs/remotes/upstream/release/1.0", BASE)
     why, _ = mergeready.public.check_head(pr.repo, "owner/lab", pr.data["headRefOid"],
                                           "refs/remotes/upstream/release/1.0", "", PUBLIC, "upstream")
     assert "a new branch from release/1.0, a new PR" in why, why
@@ -670,9 +755,14 @@ def test_a_scratch_or_a_thread_that_fails_to_start_is_a_check_that_could_not_run
             raise MemoryError()
         monkeypatch.setattr(mergeready.public, "lfs_files", huge)
     else:
-        def refused(self):
-            raise RuntimeError("can't start new thread")
-        monkeypatch.setattr("threading.Thread.start", refused)
+        import threading
+        real_start = threading.Thread.start
+
+        def refused(self):   # the beat's thread only: subprocess starts threads of its own on Windows
+            if getattr(self, "_target", None) is mergeready.public._beat:
+                raise RuntimeError("can't start new thread")
+            return real_start(self)
+        monkeypatch.setattr(threading.Thread, "start", refused)
     before = _worktrees(pr.repo)
     with pytest.raises(mergeready.public.PublicError, match="could not run here"):
         mergeready.public.check_head(pr.repo, "owner/lab", pr.data["headRefOid"], BASE, "", PUBLIC, "origin")
@@ -860,6 +950,7 @@ def test_a_prs_gitleaks_files_the_base_lacks_are_taken_out_and_no_lost_file(pr, 
     """The base's gitleaks files replace the PR's (taken out where the base has none, so a PR's .gitleaksignore never
     silences its own leak): gitleaks sees neither, and neither counts as a file lost."""
     seen = []
+    monkeypatch.setattr(mergeready.public, "gitleaks_exe", lambda: "gitleaks")   # a machine without it too
 
     def leaks(repo, rev_range):
         seen.append(sorted(n for n in mergeready.public.GITLEAKS_FILES if (Path(repo) / n).exists()))

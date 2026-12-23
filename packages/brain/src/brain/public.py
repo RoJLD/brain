@@ -659,9 +659,36 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
     tmp = f.with_name(f.name + ".tmp")
     tmp.write_text(json.dumps({"v": STAMP_V, "key": stamp_key(cfg, data["gitleaks"]), "at": at, "repo": data["repo"],
                                "remote": data["remote"], "files": data["files"], "commits": data["commits"],
-                               "gitleaks": data["gitleaks"]}, sort_keys=True) + "\n", encoding="utf-8")
+                               "gitleaks": data["gitleaks"], **({"base": data["base"]} if data.get("base") else {})},
+                              sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, f)
     return f
+
+
+def base_refusal(repo: Path, slug: str, sha: str, base: str) -> str:
+    """Why the stamp of ``sha`` does not answer for a PR whose base is now ``base`` (a ref of ``repo``), '' when it
+    does. A stamp of :func:`check_head` read the commits beyond the base it was checked against (its ``base``): it
+    answers only while that base is an ancestor of ``base``, so a PR stacked on another branch, checked against it,
+    then retargeted to main is checked again. A stamp without a base (``brain check --public --history`` before a
+    push, which read every commit the remote lacked) answers for any. Anything unreadable refuses."""
+    try:
+        data = json.loads(stamp_path(slug, sha).read_text(encoding="utf-8"))
+        old = data.get("base") if isinstance(data, dict) else None
+    except FileNotFoundError:
+        return ""   # no stamp: stamp_refusal says so
+    except (OSError, ValueError) as exc:
+        return f"has an unreadable stamp ({type(exc).__name__})"
+    if not old:
+        return ""
+    if not (isinstance(old, str) and re.fullmatch(r"[0-9a-f]{40,64}", old)):
+        return "has a stamp whose base cannot be read"
+    r = _git(repo, "merge-base", "--is-ancestor", old, base)
+    if r.returncode == 0:
+        return ""
+    name = base.rsplit("/", 1)[-1] if base.startswith("refs/remotes/") else base
+    if r.returncode == 1:
+        return f"was stamped by a check against another base ({old[:8]}, not in {name})"
+    return f"has a stamp whose base {old[:8]} git cannot compare with {name} here"
 
 
 GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them from the tree it scans
@@ -1038,7 +1065,8 @@ def _merger_name(cfg: config.Config, slug: str) -> str:
 
 def _lfs_refusal(tree: list[str], history: list[str], cfg: config.Config, slug: str, base: str) -> str:
     """Why an LFS file blocks: no check here reads its content. A file of the head: the owner's decision, by a stamp
-    made on the merger with the content there, which reads the head's files but none of its pushed commits; an LFS
+    made on the merger with the content there, which reads the head's text files under 1 MB but none of its pushed
+    commits; an LFS
     object only in the history: no check reads it, so the PR's branch is rebuilt without it, or the owner decides."""
     def few(names: list[str]) -> str:
         return ", ".join(names[:3]) + (f" (and {len(names) - 3} more)" if len(names) > 3 else "")
@@ -1046,8 +1074,8 @@ def _lfs_refusal(tree: list[str], history: list[str], cfg: config.Config, slug: 
     if tree:
         why.append(f"{len(tree)} LFS file(s) in the head: {few(tree)}: the check reads their pointers only, so the "
                    f"owner decides: on the merger ({host}), the head checked out with its LFS content (git lfs pull), "
-                   "brain check --public --history writes the stamp the gate reads, which reads the head's files but "
-                   "none of the PR's commits (they are pushed)")
+                   "brain check --public --history writes the stamp the gate reads, which reads the head's text files "
+                   "under 1 MB but none of the PR's commits (they are pushed)")
     if history:
         why.append(f"{len(history)} LFS object(s) only in the PR's history: {few(history)}: no check reads the "
                    f"content of a commit's LFS object, and commits added on top never clear it; the PR's branch must "
@@ -1062,7 +1090,9 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
     fetched, a PR's head; wi-brain-ship-stamps-across-machines), for a merger that holds no valid stamp of it (one
     made on another machine stays there): a scratch detached worktree of ``head`` (:func:`_scratch`, its folder's time
     renewed every :data:`SCRATCH_BEAT` s while the check runs), its history the commits beyond ``base`` (the PR's
-    base, a full ref: refs/remotes/<remote>/<base>), read as text whatever the PR's attributes say, gitleaks with the
+    base, a full ref: refs/remotes/<remote>/<base>, resolved once and recorded in the stamp: :func:`base_refusal`),
+    read as text whatever the PR's attributes say (but a merge commit's own combined patch, where git leaves --text
+    out), gitleaks with the
     base's own config, ``body`` the PR's title and body (no gh call), the repo ``slug``. Green, its stamp is written
     as ``brain check --public --history``'s would be: ('', its notes, such as the private repos not on this machine).
     Else (why, ''): an LFS file (:func:`lfs_files`: the scratch has only its pointer, so nothing is checked; the why
@@ -1079,6 +1109,8 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
         scratch = _scratch(repo, head)
         beat = threading.Thread(target=_beat, args=(scratch, stop), daemon=True)
         beat.start()
+        base = _git_out(repo, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode(
+            "ascii").strip()   # the base as read, once: the stamp records it (base_refusal)
         tree, history = lfs_files(scratch, base)
         if tree or history:
             return _lfs_refusal(tree, history, cfg, slug, branch), ""
@@ -1091,6 +1123,7 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
         if gone.returncode != 0 or missing:   # missed is unread, no finding: the tree was not read whole
             raise PublicError("the scratch worktree lost files during the check"
                               + (f" ({', '.join(missing[:3])})" if missing else ""))
+        data["base"] = base
         if stamp(data, cfg):
             return "", "; ".join(data["notes"])[:300]
         found = [Finding(**f).text() for f in data["findings"]]

@@ -475,12 +475,13 @@ def _public_head(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: st
     """(whether a public repo's head may merge, why): its stamp valid on this machine, else the check run here on it
     (a stamp made on another machine stays there, wi-brain-ship-stamps-across-machines) and stamped when green; its
     findings, or why it could not run, block."""
-    why = public.stamp_refusal(g.slug, g.head, cfg)
+    base = f"refs/remotes/{remote}/{g.base}"
+    why = public.stamp_refusal(g.slug, g.head, cfg) or public.base_refusal(repo, g.slug, g.head, base)
     if not why:
         return True, "the head is stamped"
     text = "\n".join([str(data.get("title") or ""), str(data.get("body") or "")])
     try:
-        found, notes = public.check_head(repo, g.slug, g.head, f"refs/remotes/{remote}/{g.base}", text, cfg, remote)
+        found, notes = public.check_head(repo, g.slug, g.head, base, text, cfg, remote)
     except public.PublicError as exc:
         return False, f"the head {why}, and the check could not run here: {exc}"
     if found:

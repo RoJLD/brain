@@ -211,7 +211,11 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   hard left: the check renews its folder's time every minute, and the sweep removes one untouched for twice the check
   timeout, 30 min), its tracked files (a symlink scanned as its target's text, never followed), the history of its
   commits beyond the base (`HEAD --not refs/remotes/<remote>/<base>`: a PR's commits are pushed already, so the manual
-  check's range would read none of them), every patch read as text whatever the PR's `.gitattributes` say, gitleaks
+  check's range would read none of them; the base is resolved once and recorded in the stamp, which answers only
+  while it is an ancestor of the PR's base: a PR stacked on another branch, then retargeted, is checked again), every
+  patch read as text whatever the PR's `.gitattributes` say (but a merge commit's own combined patch: git leaves
+  `--text` out there, so a binary or `-diff` file a merge itself adds is read only where the head's tree holds it),
+  gitleaks
   with the base's own `.gitleaks.toml` and `.gitleaksignore`, the PR's title and body as gh read them, under this
   machine's rules. Green, it writes the stamp `brain check --public --history` would (`checked here and stamped`, with
   the check's notes, such as the private repos not on this machine and so not compared), which answers the next gate

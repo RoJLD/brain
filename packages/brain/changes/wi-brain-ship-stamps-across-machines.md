@@ -8,8 +8,10 @@ section: Added
   (`wi-brain-ship-stamps-across-machines`).
 - `brain merge-ready` and `brain ship --run`'s gate run the public check themselves on a public repo's PR head when
   this machine holds no valid stamp of it (one made on another machine stays there): in a scratch worktree of the
-  head, its commits beyond the base read as text whatever the PR's attributes say, gitleaks with the base's config,
-  the PR's title and body; green, they stamp it here, and a finding blocks with the first ones. An LFS file refuses,
+  head, its commits beyond the base read as text whatever the PR's attributes say (a merge commit's own combined
+  patch aside), gitleaks with the base's config, the PR's title and body; green, they stamp it here with the base
+  they read against (a PR retargeted to a base that does not hold it is checked again), and a finding blocks with
+  the first ones. An LFS file refuses,
   since the scratch reads its pointer only (an attribute file of the head or of a PR's commit whose bytes name
   `filter` and `lfs`, or `encoding`, under any name a checkout may read as `.gitattributes`, or a symbolic link of
   that name, or a pointer as git-lfs's decoder reads one; the files named by `git check-attr --source`, git 2.40,
