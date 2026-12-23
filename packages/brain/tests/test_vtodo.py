@@ -333,7 +333,7 @@ def test_an_id_two_projects_share_is_written_once_and_said(brain, capsys):
 def test_a_store_not_read_or_missing_is_said(brain, capsys):
     (brain / "garden" / "notes" / "graph" / "nodes" / "work.yaml").write_text("- {id: [\n", encoding="utf-8")
     code, _, err = _run(capsys, "--ics", str(brain / "tasks.ics"), "--all")
-    assert code == 0 and set(_read(brain / "tasks.ics")) == {"wi-lab"}
+    assert code == 1 and not (brain / "tasks.ics").exists()
     assert [x for x in err.splitlines() if "not read, " in x and x.endswith(": garden")]
     _swap(brain / "lab" / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, more/graph],")
     code, _, err = _run(capsys, "--ics", str(brain / "tasks.ics"))
@@ -424,12 +424,71 @@ def test_a_floor_is_read_along_the_whole_chain(brain, capsys, old, new):
     assert code == 0 and "UID:wi-prune" in out and "bill" not in out + err and f"{KEPT}: purse\n" in err
 
 
-def test_every_store_a_confidential_project_lists_is_kept(brain, capsys):
+@pytest.mark.parametrize("name, old, new", [
+    ("projects.yaml", "parent: drawer", "parent: pro, clases: {floor: confidential}"),
+    ("projects.yaml", "parent: drawer", "parnt: drawer"), ("projects.yaml", "root: ../purse", "root: [../purse]"),
+    ("projects.yaml", "purse: {root: ../purse, parent: drawer, lifecycle: {typologies: [life]}}", "purse: ../purse"),
+    ("projects.yaml", None, "[]\n"), ("projects.yaml", None, ""), ("projects.yaml", None, None),
+    ("scopes.yaml", "classes: {floor", "clases: {floor"), ("scopes.yaml", "classes: {floor: confidential}",
+                                                         "class: confidential")])
+@pytest.mark.parametrize("strict", [None, "0", "1"])
+def test_any_doubt_on_the_registry_or_the_scopes_refuses_in_every_mode(brain, capsys, monkeypatch, name, old, new,
+                                                                       strict):
+    """The owner's machine reads in read mode, where an unknown key is a note: an export is refused all the same."""
+    _purse(brain)
+    for var in ("CI", "BRAIN_STRICT"):
+        monkeypatch.delenv(var, raising=False)
+    if strict:
+        monkeypatch.setenv("BRAIN_STRICT", strict)
+    if name == "projects.yaml":   # lab lists purse's store too: nothing but the refusal keeps it
+        _swap(brain / "lab" / name, "lab: {root: .,", "lab: {root: ., stores: [notes/graph, ../purse/notes/graph],")
+    if old:
+        _swap(brain / "lab" / name, old, new)
+    elif new is None:
+        (brain / "lab" / name).unlink()
+    else:
+        (brain / "lab" / name).write_text(new, encoding="utf-8")
+    monkeypatch.chdir(brain / "purse")
+    for root in ("lab", "purse"):
+        capsys.readouterr()
+        code = cli.main(["--root", str(brain / root), "agenda", "--ics", "-"])
+        out, err = capsys.readouterr()
+        assert code == 1 and out == "" and "cannot be told, nothing is exported" in err, (root, err)
+
+
+def test_a_brain_with_no_registry_nor_scope_tree_exports_its_tasks(brain, capsys, monkeypatch):
+    for f in ("projects.yaml", "scopes.yaml"):
+        (brain / "lab" / f).unlink()
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 0 and "UID:wi-lab" in out and err == ""
+
+
+def test_an_export_that_writes_nothing_says_what_the_file_before_still_holds(brain, capsys):
+    out_file = brain / "tasks.ics"
+    assert _run(capsys, "--ics", str(out_file), "--project", "garden")[0] == 0
+    before = out_file.read_bytes()
+    garden = brain / "garden" / "notes" / "graph" / "nodes" / "work.yaml"
+    whole = garden.read_text(encoding="utf-8")
+    garden.write_text("- {id: [\n", encoding="utf-8")
+    code, _, err = _run(capsys, "--ics", str(out_file), "--all")   # never a partial file over a whole one
+    assert code == 1 and "a store does not parse, the file would be partial, nothing written" in err
+    assert out_file.read_bytes() == before
+    garden.write_text(whole, encoding="utf-8")
+    _swap(brain / "lab" / "projects.yaml", "parent: personal", "parent: drawer")   # confidential since
+    code, _, err = _run(capsys, "--ics", str(out_file), "--project", "garden")
+    assert code == 1 and f"{out_file} still holds the export before, its titles in clear: delete it" in err
+
+
+def test_every_store_a_confidential_project_lists_is_kept(brain, capsys, monkeypatch):
     _store(brain / "shared", _task("wi-shared", "The invented secret", "typology: life"))
     _swap(brain / "lab" / "projects.yaml", "purse: {root: ../purse,",
           "purse: {root: ../purse, stores: [notes/graph, ../shared/notes/graph],")
     _swap(brain / "lab" / "projects.yaml", "garden: {root: ../garden,",
           "garden: {root: ../garden, stores: [../shared/notes/graph, notes/graph],")
+    code, out, err = _run(capsys, "--ics", "-", "--all")   # two projects that write one views folder: refused already
+    assert code == 1 and out == ""
+    monkeypatch.setattr(vtodo, "_doubts", lambda cfg, root: [])
     code, out, err = _run(capsys, "--ics", "-", "--all")
     assert code == 0 and "UID:wi-prune" in out and "secret" not in out and f"{KEPT}: 1 store(s) of garden, purse\n" in err
 

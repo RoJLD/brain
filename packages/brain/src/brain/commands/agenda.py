@@ -85,7 +85,8 @@ def show(what: str, args, root: Path, collect=None, lines=agenda.lines) -> int:
 
 
 def _ics(args, root: Path) -> int:
-    """The scope's tasks into a file: exit 1 when nothing was written (no task, a floor not read), 2 when refused."""
+    """The scope's tasks into a file: exit 1 when nothing was written (no task, a store that does not parse,
+    a doubt on what is confidential), 2 when refused."""
     from .. import classes, stateio, vtodo
     if args.json:
         print("brain agenda: --ics writes a calendar file: it has no --json", file=sys.stderr)
@@ -103,8 +104,11 @@ def _ics(args, root: Path) -> int:
         return _refused("brain agenda")
     for note in vtodo.notes(doc):
         print(f"brain agenda: {note}", file=sys.stderr)
-    if not doc["tasks"]:
-        print("brain agenda: no task to export, nothing written", file=sys.stderr)
+    if doc["broken"] or not doc["tasks"]:
+        why = "a store does not parse, the file would be partial" if doc["broken"] else "no task to export"
+        old = f"; {path} still holds the export before, its titles in clear: delete it if they must not stay there" \
+            if path and path.exists() else ""
+        print(f"brain agenda: {why}, nothing written{old}", file=sys.stderr)
         return 1
     text = vtodo.render(doc["tasks"])
     if path is None:

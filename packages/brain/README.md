@@ -1108,7 +1108,8 @@ is behind an item not done); the tasks that have waited on the same person or ev
 the first seven days of a month, the tasks put aside (status `deferred`), to thaw, keep or drop. It ends with the count
 of the week ahead, and its first line says how many projects could not be read. How long a task has waited is read from
 the store's git history, on the branch checked out: a store with no history to read there (no repository, a store git
-ignores or that has moved since, a shallow clone) gives « waiting since an unknown day ». An item another project's store holds is not seen as a
+ignores or that has moved since, a shallow clone), or a wait not committed yet (`brain task` commits nothing), gives
+« waiting since an unknown day ». An item another project's store holds is not seen as a
 goal's action. In an agent's session the inbox is read from a project of the personal sphere only. On the owner's yes,
 an agent may propose next actions, five at most in one pull request; it never ticks, moves or drops a task:
 
@@ -1123,11 +1124,13 @@ fields », holds the mapping). It is one way: a task is ticked in the brain, and
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
 said (a project under such a class floor; every store it lists, wherever else it is listed; a store `config.json`
 classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
-written, for there is no task, or `brain check` finds an error in `config.json`'s classes or in the scope tree, and what
-is confidential cannot be told:
+written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check` finds
+an error in `config.json`'s classes, the registry or the scope tree (a key it does not know is one), and what is
+confidential cannot be told; an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
+where `git add` would take the titles:
 
 ```bash
-brain agenda --ics tasks.ics --scope personal
+brain agenda --ics ~/Documents/tasks.ics --scope personal
 ```
 
 Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest of the definition of done at zero

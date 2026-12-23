@@ -197,6 +197,8 @@ def test_a_store_that_waited_on_no_one_then_has_young_waits(brain):
     _commit(garden, "2026-11-02")
     assert lifereview.waits_on(garden / "notes" / "graph", date(2026, 11, 3)) == {}
     _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    assert _waits(brain) == {"wi-quote": None}   # written, not committed
+    _commit(garden, "2026-12-08")
     assert _waits(brain) == {"wi-quote": False}
 
 
@@ -228,7 +230,8 @@ def test_a_node_file_git_ignores_has_waits_of_an_unknown_age(brain):
     (garden / ".gitignore").write_text("private.yaml\n", encoding="utf-8")
     _git(brain, "init", "-q", str(garden))
     _commit(garden, "2026-01-01")
-    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])   # just written, not committed
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    _commit(garden, "2026-12-08")
     assert _waits(brain) == {"wi-loan": None, "wi-quote": False}
 
 
@@ -342,7 +345,7 @@ def test_the_review_reads_as_it_is_meant_to(brain, capsys):
         "personal / garden:", "  overdue:", "    2026-12-01  --  wi-prune: [outside] Prune the roses (8 d late)",
         "  goals with no next action:", "    2027-06-01  --  ms-g: A bigger garden (no open item) (due 2027-06-01)",
         "    no date  --  ms-h: Honey (its 1 open item(s) wait or are blocked)",
-        "  waiting since an unknown day (no git history to read):",
+        "  waiting since an unknown day (not committed, or no history to read):",
         "    no date  --  wi-bees: Buy the hive (waits on Bob)", "",
         "the week to 2026-12-15: 1 due (brain agenda --week)",
         "an agent proposes next actions for these goals only when you ask it to: 5 at most, in one pull request"]
@@ -384,6 +387,9 @@ def test_a_young_wait_is_counted(brain, capsys):
     _git(brain, "init", "-q", str(garden))
     _commit(garden, "2026-11-02")
     _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    out = _run(capsys, "--project", "garden")[1]   # not committed: as old as the file may be
+    assert "1 waiting since an unknown day" in out.splitlines()[0] and "not listed" not in out
+    _commit(garden, "2026-12-08")
     assert "  not listed: 1 waiting for 7 days or less" in _run(capsys, "--project", "garden")[1].splitlines()
 
 
@@ -470,7 +476,21 @@ def test_a_sessions_worktree_names_no_personal_store(brain, capsys, monkeypatch)
         capsys.readouterr()
         assert cli.main(["agenda", *argv]) == 0
         said = "".join(capsys.readouterr())
-        assert "1 store(s) of the personal sphere left out" in said and "garden" not in said
+        assert "no graph to read at a store outside the project's folder" in said and "garden" not in said
+
+
+@pytest.mark.parametrize("session", [True, False])
+def test_a_project_whose_only_store_is_absent_is_not_read_never_empty(brain, capsys, monkeypatch, session):
+    (brain / "lab" / "projects.yaml").write_text(
+        "lab: {root: ., stores: [../bench/notes/graph], parent: pro, lifecycle: {typologies: [life]}}\n",
+        encoding="utf-8")
+    if session:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--project", "lab")
+    assert code == 0 and "1 project(s) not read" in out.splitlines()[0] and "personal sphere" not in out + err
+    assert f"pro / lab: {agenda.NO_GRAPH}" in out
+    doc = json.loads(_run(capsys, "--project", "lab", "--json")[1])["projects"][0]
+    assert doc["left_out"] == 0 and doc["error"] == agenda.NO_GRAPH and ("bench" in str(doc)) != session
 
 
 def test_a_session_of_a_personal_project_reads_its_own_and_the_inbox(brain, capsys, monkeypatch):

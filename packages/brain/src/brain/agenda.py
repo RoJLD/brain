@@ -50,6 +50,7 @@ WORDS = {"overdue": "overdue", "due": "due", "scheduled": "scheduled", "next": "
 MILESTONE_CLOSED = ("reached", "dropped", "done", "deferred")   # deferred: put aside; a work item: brain.tasks.OPEN
 PRIORITIES = ("P0", "P1", "P2", "P3")
 NO_AREA = "(no area)"
+OUTSIDE = "a store outside the project's folder"
 NOT_HERE = "not on this machine"
 NO_GRAPH = "no graph to read here, its tasks are unknown"   # never « nothing »: a hosted project, a store missing here
 WIDTH = 118
@@ -238,20 +239,18 @@ def _left_out(store: Path, without: scopes.Sphere) -> bool:
 
 def seen(p: projects.Project, without: scopes.Sphere) -> projects.Project:
     """``p`` with the stores the caller sees (projects ``stores_of``: its root's own when it lists none): one of the
-    personal sphere is left out where another project lists it. In an agent's session so is one outside the project's
-    root that is not there (a linked worktree moves a relative path off its registered place): its path may name a
-    project of that sphere."""
-    def unsure(s: Path) -> bool:
-        return without is not scopes.NO_SPHERE and not s.resolve().is_relative_to(p.root.resolve()) \
-            and not (s / "nodes").is_dir()
-    stores = [s for s in projects.stores_of(p) if not _left_out(s, without) and not unsure(s)]
+    personal sphere is left out where another project lists it."""
+    stores = [s for s in projects.stores_of(p) if not _left_out(s, without)]
     return p if stores == p.stores else replace(p, stores=stores)
 
 
-def missing(p: projects.Project) -> list[str]:
-    """The stores of ``p`` that hold no graph here, as its root names them: their tasks are unknown, not none."""
-    return [s.relative_to(p.root).as_posix() if s.is_relative_to(p.root) else str(s)
-            for s in p.stores if not (s / "nodes").is_dir()]
+def missing(p: projects.Project, session: bool = False) -> list[str]:
+    """The stores of ``p`` that hold no graph here, as its root names them: their tasks are unknown, not none. In an
+    agent's ``session`` one outside the project's root is not named (:data:`OUTSIDE`): in a linked worktree its path is
+    not the registered one, and may name a project of the personal sphere."""
+    gone = [s for s in p.stores if not (s / "nodes").is_dir()]
+    return [s.relative_to(p.root).as_posix() if s.is_relative_to(p.root) and ".." not in s.parts
+            else OUTSIDE if session else str(s) for s in gone]
 
 
 def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere) -> dict[str, str]:
@@ -288,7 +287,7 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
             "left_out": len(projects.stores_of(p)) - len(mine.stores)}
     if not p.root.is_dir():   # whatever was read of it before it left
         return {**base, "error": NOT_HERE}
-    base["missing"] = missing(mine)
+    base["missing"] = missing(mine, without is not scopes.NO_SPHERE)
     if mine.stores and len(base["missing"]) == len(mine.stores):
         return {**base, "error": NO_GRAPH}
     try:

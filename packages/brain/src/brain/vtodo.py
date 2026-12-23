@@ -27,8 +27,10 @@ stricter (brain.scopes ``withheld``), an unregistered one inside such a project'
 where another project lists it too; a store config.json classes as confidential or stricter (brain.jsonld
 ``store_class``, as ``brain graph export``); those an agent's session does not see (brain.agenda ``unseen``); a second
 task with an id already written (an id is a UID). A task put aside (``deferred``) has no VTODO status: it is not
-exported. **Nothing at all is written** while ``brain check`` finds an error in config.json's classes or in the scope
-tree (:func:`_trusted`): a class or a place that is not understood would protect nothing.
+exported. **Nothing at all is written** while the brain's strict checks find an error in config.json's classes, the
+registry or the scope tree (:func:`_trusted`; an unknown key is one, in every mode): a class or a place that is not
+understood would protect nothing. Nor is it while a store of the scope does not parse (``broken``): a whole file would
+give way to a partial one.
 """
 
 from __future__ import annotations
@@ -39,7 +41,9 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
-from . import agenda, classes, config, faults, gestures, jsonld, projects, scopes, tasks
+import yaml
+
+from . import agenda, classes, config, faults, gestures, jsonld, projects, schema, scopes, tasks
 
 PRODID = "-//brain//brain agenda --ics//EN"
 FOLD = 75   # octets a line holds at most, its line break left out (3.1)
@@ -217,9 +221,26 @@ def _open_stores(cfg: config.Config, p: projects.Project, kept: scopes.Sphere) -
 
 
 def _doubts(cfg: config.Config, root: Path | None) -> list[str]:
-    """What the brain's own checks refuse in config.json, its classes and its scope tree: a class or a place written so
-    is passed over by every reader, so what it protects cannot be told."""
-    return ([cfg.error] if cfg.error else []) + classes.stores(cfg)[1] + scopes.check(root, cfg)[0]
+    """What the brain's own checks refuse, read strictly wherever it runs, in config.json, its classes, its registry and
+    its scope tree: a class or a place written so is passed over by every reader, so what it protects cannot be told."""
+    out = [cfg.error] if cfg.error else []
+    with schema.strictly():   # an unknown key is a mistyped classes: or parent: as much as a newer brain's
+        try:
+            return out + classes.stores(cfg)[1] + _registry_doubts(cfg, root) + scopes.check(root, cfg)[0]
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            return [*out, f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"]
+
+
+def _registry_doubts(cfg: config.Config, root: Path | None) -> list[str]:
+    """The registry's errors; one that is missing beside a scope tree, or holds no project, is one too. A brain with
+    neither declares no class floor: nothing is in doubt."""
+    f = projects.registry_file(root)
+    if f is None:
+        tree = scopes.scopes_file(cfg)
+        return [f"{projects.REGISTRY} is missing beside {tree.name}"] if tree and tree.is_file() else []
+    if not f.is_file() or not projects.raw(root):
+        return [f"{f.name} is missing, or holds no project"]
+    return projects.check(root)
 
 
 def _trusted(root: Path | None) -> config.Config:
@@ -228,8 +249,8 @@ def _trusted(root: Path | None) -> config.Config:
     doubts = _doubts(cfg, root)
     if doubts:
         why = "" if gestures.agent_session() else f" ({doubts[0]})"   # its words may name a project of any sphere
-        raise classes.ClassError(f"the classes and the scope tree hold {len(doubts)} error(s){why}: what is confidential "
-                                 "cannot be told, nothing is exported (brain check)")
+        raise classes.ClassError(f"the classes, the registry and the scope tree hold {len(doubts)} error(s){why}: what is "
+                                 "confidential cannot be told, nothing is exported (BRAIN_STRICT=1 brain check)")
     return cfg
 
 
@@ -263,13 +284,14 @@ def _part(read: agenda.Read) -> dict:
 
 def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict:
     """What the file holds and what it does not: ``{tasks, left_out, stores_left_out, kept, twice, unread, errors,
-    seen}``. ``left_out`` and ``stores_left_out``: how many projects and stores this caller does not see; ``kept``: what
+    seen, broken}``. ``broken``: the projects whose store is here and does not parse. ``left_out`` and ``stores_left_out``: how many projects and stores this caller does not see; ``kept``: what
     its class keeps in the brain; ``errors``: {why: the projects not read whole}; ``seen``: how many were looked at.
     ClassError when what is confidential cannot be told (:func:`_trusted`)."""
     may, kept = _may_leave(list(projs), root)
     doc = agenda.collect(may, root, more=_part)
     out: dict = {"tasks": [], "left_out": doc["left_out"], "kept": kept, "twice": [], "unread": [], "errors": {},
-                 "stores_left_out": sum(p["left_out"] for p in doc["projects"]), "seen": len(doc["projects"])}
+                 "stores_left_out": sum(p["left_out"] for p in doc["projects"]), "seen": len(doc["projects"]),
+                 "broken": [p["project"] for p in doc["projects"] if p["error"] and p["error"] not in agenda.AWAY]}
     ids: set[str] = set()
     for p in doc["projects"]:
         if p["error"] or p["missing"]:

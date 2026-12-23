@@ -12,8 +12,8 @@ nothing. ``brain agenda --review`` prints it.
   of the goal's own project;
 - **waiting for more than seven days**: a task whose ``waiting_for`` said the same in the commit its store was at then
   (git, first parents). The younger ones are counted. Where git cannot tell (:func:`waits_on`: no repository, a store
-  git ignores or that has moved since, a shallow clone, a version that does not parse), each is listed with its age
-  said unknown, never taken for a recent one;
+  git ignores or that has moved since, a shallow clone, a version that does not parse; a wait not committed yet), each
+  is listed with its age said unknown, never taken for a recent one;
 - **the icebox's turn**, once a month: the tasks put aside (status ``deferred``) are listed by a review made in the
   first seven days of a month, so that a weekly one meets them once; the rest of the time they are counted.
 
@@ -78,6 +78,11 @@ def waits_on(store: Path, day: date) -> dict[str, str] | None:
     sha = commit.strip()
     if not sha:
         return {} if (_git(store, "rev-parse", "--is-shallow-repository") or "").strip() == "false" else None
+    return _held_at(store, sha)
+
+
+def _held_at(store: Path, sha: str) -> dict[str, str] | None:
+    """{id: its ``waiting_for``} in the store as ``sha`` holds it, None when git or a file of it cannot be read."""
     # the flags: whatever the user's git configuration says of colours and paths
     found = _git(store, "grep", "--no-color", "--no-full-name", "-l", "-z", "-e", "waiting_for", sha, "--", "nodes")
     if found is None:
@@ -112,20 +117,24 @@ def _waiting(read: agenda.Read) -> list[dict]:
             if agenda._text(agenda._props(n).get("waiting_for"))]
     if not mine:
         return []
-    then: dict[str, dict[str, str] | None] = {}   # each id with what its own store said, the last store's as the graph
+    # each id with what its own store said then and says in its last commit, the last store's as the graph
+    said: dict[str, tuple[dict[str, str] | None, dict[str, str] | None]] = {}
     for store in read.project.stores:
         if (store / "nodes").is_dir():
-            said = waits_on(store, read.first - timedelta(days=WAIT_DAYS + 1))
-            # a file git ignores in a store it tracks has no history either
-            ignored = (_git(store, "ls-files", "-z", "-o", "-i", "--exclude-standard", "--", "nodes") or "").split("\0")
-            then.update({i: None if f"nodes/{f.name}" in ignored else said
-                         for i, (f, _) in graph.node_index(store).items()})
-    out = [{**r, "old": _old(then.get(r["id"]), r)} for r in mine]
+            both = waits_on(store, read.first - timedelta(days=WAIT_DAYS + 1)), _held_at(store, "HEAD")
+            said.update(dict.fromkeys(graph.node_index(store), both))
+    out = [{**r, "old": _old(*said.get(r["id"], (None, None)), r)} for r in mine]
     return sorted(out, key=lambda r: (r["day"] or "9999", r["priority"] or "P9", r["id"]))
 
 
-def _old(said: dict[str, str] | None, r: dict) -> bool | None:
-    return None if said is None else said.get(r["id"]) == r["waiting_for"]
+def _old(then: dict[str, str] | None, now: dict[str, str] | None, r: dict) -> bool | None:
+    """True when the store said the same ``then``; False when only its last commit does; None when git cannot tell, a
+    wait no commit holds (brain task writes and commits nothing) included: it may be as old as the file."""
+    if then is None or now is None:
+        return None
+    if then.get(r["id"]) == r["waiting_for"]:
+        return True
+    return False if now.get(r["id"]) == r["waiting_for"] else None
 
 
 # --- one project ----------------------------------------------------------------------------------------------------
@@ -199,7 +208,7 @@ def _parts(p: dict, turn: bool) -> list[tuple[str, str, list[dict]]]:
     found = [("overdue", "overdue", [r for r in p["rows"] if r["bucket"] == "overdue"]),
              ("goal(s) with no next action", "goals with no next action", p.get("goals", [])),
              (late, late, [r for r in waiting if r["old"]]),
-             ("waiting since an unknown day", "waiting since an unknown day (no git history to read)",
+             ("waiting since an unknown day", "waiting since an unknown day (not committed, or no history to read)",
               [r for r in waiting if r["old"] is None]),
              ("in the icebox", "in the icebox, its turn this month (thaw, keep or drop)",
               p.get("icebox", []) if turn else [])]
