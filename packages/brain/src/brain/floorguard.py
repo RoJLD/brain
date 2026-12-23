@@ -28,7 +28,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import config, floor, floorenv, floorpwsh, paths
+from . import config, floor, floorenv, floorpwsh, floortext, paths
 from . import guards as g
 
 TAIL = ("; that breaks the locked floor (no push to main or master, no force-push: merge by a pull request; the "
@@ -134,7 +134,7 @@ def check_files(tool: str, inp: dict, cmds, cwd: str, fl: dict, cfg_file, comman
         return None
     kept = Kept(cfg_file, anchor_file)
     what = _edit(tool, inp, cwd, kept) if tool in g.EDIT_TOOLS else \
-        _shell(cmds, "ps" if tool == "PowerShell" else "bash", command, kept)
+        _shell(cmds, "ps" if tool == "PowerShell" else "bash", command, kept, cwd)
     return (f"{what}; the locked floor (config.json floor) is {config.owner_of()}'s to change, in their own terminal "
             "(BRAIN_GUARD_ALLOW=floor lifts it)") if what else None
 
@@ -179,22 +179,33 @@ def _cores() -> list[dict]:
     return [config.claude(c) for c in (cfg, anchor) if c is not None]
 
 
-def _shell(cmds, sub: str, command: str, kept: Kept) -> str | None:
-    """What a shell call would lift or stop the floor by (check_files), else None."""
+def _shell(cmds, sub: str, command: str, kept: Kept, cwd: str = ".") -> str | None:
+    """What a shell call would lift or stop the floor by (check_files), else None. A Bash call refused on its whole
+    text is read once more without what no shell runs of it (brain.floortext: a file's body, grep's pattern): that
+    second reading only ever lets a call through."""
+    what = _judged(cmds, sub, command, kept, [])
+    found = floortext.parts(command, cwd) if what and sub == "bash" else []
+    return _judged(cmds, sub, command, kept, found) if found else what
+
+
+def _judged(cmds, sub: str, command: str, kept: Kept, found: list) -> str | None:
+    """:func:`_shell`'s refusal; the checks that search the call's text leave out ``found``'s data."""
     full = list(g.actions(cmds, sub, command=command))
     acts = [(words, d) for words, d, _, _ in full]
     dot = "dotglob" if floorpwsh.DOTGLOB.search(command) else "bash"   # bash's dot rule off (review round 14 #6)
     shells = [dot if s in ("bash", "ssh") else s for _, _, s, _ in full]
-    plain = floor.unspelled(_code(command))
-    checks = (lambda: _opaque(cmds, acts, command), lambda: floorenv.env(_code(command), sub, kept.configs),
+    text = floortext.read(command, found)
+    plain = floor.unspelled(_code(text))
+    checks = (lambda: _opaque(cmds, acts, command, found), lambda: floorenv.env(_code(text), sub, kept.configs),
               lambda: _registry(plain), lambda: _removals(acts, kept), lambda: _acl(acts, kept), lambda: _writes(cmds, sub, kept),
               lambda: _copies(acts, kept, shells), lambda: floorpwsh.extractions(acts, kept, shells),
-              lambda: floorpwsh.archived_settings(acts, SETTINGS), lambda: floorpwsh.links(full, cmds, sub, command, kept),
-              lambda: floorpwsh.braced(command, sub), lambda: floorpwsh.scripted(full),
-              lambda: floorpwsh.entered(command, sub),
+              lambda: floorpwsh.archived_settings(acts, SETTINGS), lambda: floorpwsh.links(full, cmds, sub, text, kept),
+              lambda: floorpwsh.braced(text, sub), lambda: floorpwsh.scripted(full),
+              lambda: floorpwsh.entered(text, sub),
               lambda: _git_settings(acts), lambda: floorenv.checkout(_git(acts), kept.folders),
-              lambda: _named(acts, command), lambda: _plugin_cmd(acts), lambda: floorpwsh.piped(command, acts, kept),
-              lambda: floorpwsh.methods(command, acts, kept), lambda: floorpwsh.typed(plain))
+              lambda: _named(acts, text), lambda: _plugin_cmd(acts), lambda: floorpwsh.piped(text, acts, kept),
+              lambda: floorpwsh.methods(text, acts, kept, floortext.interpreters(command, found)),
+              lambda: floorpwsh.typed(plain))
     what = next((w for check in checks if (w := check())), None)
     if what:
         return what
@@ -245,14 +256,15 @@ ALIAS = re.compile(r"(?:^|[;&|\s(])(?:alias\s+[^\s=;&|]+=|shopt\s+(?:-\w+\s+)*ex
                    r"(?i:\b(?:set-item|si|new-item|ni|set-content|sc|add-content|ac)\s+(?:-path\s+)?['\"]?alias:)")
 
 
-def _opaque(cmds, acts, command: str = "") -> str | None:
+def _opaque(cmds, acts, command: str = "", found=()) -> str | None:
     """A wrapper whose payload the floor cannot read: eval or a shell's -c given a variable or a substitution,
     Start-Process of git or a shell with -ArgumentList, xargs running git or what writes files (read before it is
     unwrapped), a shell function the call defines (its body runs with arguments the floor does not follow), an alias
-    it defines or turns on."""
-    if FUNCTION.search(command):
+    it defines or turns on (``found``: the call's parts no shell runs, where only what a shell would read as one
+    counts)."""
+    if floortext.holds(command, list(found), FUNCTION, floortext.SHAPE):
         return "a shell function refused: the floor does not follow what it runs with its arguments"
-    if ALIAS.search(command):
+    if floortext.holds(command, list(found), ALIAS, floortext.ALIASED):
         return "an alias refused: the floor reads a command by its program's name, not by what an alias makes it"
     for words, _ in cmds:
         if g._prog(words[0]) == "xargs" and _xargs_writes(words):

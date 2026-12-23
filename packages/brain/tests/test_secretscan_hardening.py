@@ -164,3 +164,43 @@ def test_the_private_text_check_finds_eight_words_copied(private, capsys):
     assert "docs/x.md:1: text: 8 words or more of rules/global.md" in out
     assert "docs/y.md:1: text: 8 words or more of memory/proj/n.md" in out
     assert cli.main(["check", "--public", "--repo", str(private)]) == 0   # opt-in: before a tag
+
+
+# --- a secret's name is not a secret (wi-brain-secretscan-flags-secret-names) -----------------------------------------
+# A ~ cuts the examples, so that no scanner takes this file's lines for secrets.
+
+@pytest.mark.parametrize("line", [x.replace("~", "") for x in (
+    's~ecret: "hub-notebook-vapid"', "s~ecret: hub-notebook-vapid", "a~pi_key_file = 's~ecrets/openai_a~pi_key.txt'",
+    "t~oken_file: s~ecrets/ntfy-topic.v2.json", "t~oken_env: LAB_PHONE_NTFY_TOPIC", '"s~ecret_name": "lab-release-signing-key"',
+    "p~rivate_key: ../keys/release-2026.pem", "s~ecret = 'web-push/hub-vapid.yaml'",
+)])
+def test_a_secrets_name_passes(line):
+    assert secretscan.find_in_line(line) == []
+
+
+@pytest.mark.parametrize("line", [x.replace("~", "") for x in (
+    # the same places holding a key: digits, cases or symbols mixed in a run, one long run, letters that name nothing
+    's~ecret: "hub4x9q2vapidk7m"', 's~ecret: "Hub-Notebook-Vapid"', 's~ecret: "hub-notes-Vapid7Kq"', "t~oken: a1b2-c3d4-e5f6-g7h8",
+    's~ecret: "BEl62iUY~gUivxIkv~69yViEuiBIa"', "s~ecret = 'abcdefghijklmnopqrstuvwx'", "a~pi_key: qwfpgjluyarstdhneio",
+    's~ecret: "tiger-lamp-ocean"', 's~ecret: "correct-horse-battery-staple"', 't~oken = "ZGVhZG~JlZWZjY~WZlYmFiZQ=="',
+    "s~ecret: 0123-4567-89ab-cdef", 's~ecret: "hub-notes-key+/=="', "t~oken: LABNTFYTOPICABCDEFG", "s~ecret: LAB_7QXK2M_TOPIC",
+    's~ecret: "hub--notes--vapid"', 's~ecret: "key-9f86~d081~884c7d65"', "s~ecret_key: s3cr3t-~t0ken-~key-abc",
+    # codes in groups of digits, a file's extension after words that name nothing or cannot be said
+    's~ecret: "recovery-key-48~21-99~30-11~75-66~20"', "S~ECRET=RECOVERY_KEY_48~21_99~30_11~75_66~20",
+    'a~pi_key = "auth-78~87-74~02-57~89-11~58-key"', 's~ecret: "gluz-fuay-~eucb-lajo.key"',
+    "s~ecret = 'lab-notes-of-the-day.json'", 's~ecret: "xkcdfgvhqz-bnm~wrtplks-key"',
+    # a noun is not enough: a key's own prefix, a passphrase that holds one, a file's extension after noise
+    'a~pi_key = "key-gl' + 'uz-fuay-eucb-ljcx"', 'a~pi_key = "webhook-s~ecret-' + 'iiaannkksumn"',
+    's~ecret: "velvet-cactus-t~oken-' + 'ladder-stone-pepper"', "s~ecret = 'mfhgdtrslc-" + "kqzjxwvpbn.key'",
+    "JWT_S~ECRET=super-s~ecret-jwt-t~oken-" + "with-at-least-32-characters-long",
+    # after a password's word every value stays one, and a name beside a value hides nothing
+    '"Wi-Fi p~assword t~oken": "main-release-' + 'signing-key"', 'm~dp s~ecret = "main-release-' + 'signing-key"',
+    'p~assword: "release-signing-key"', "p~asswd = 'hub-notebook-vapid'", 'db_p~wd: "main-t~oken-s~ecret"',
+    '{"s~ecret": "hub-notebook-vapid", "t~oken": "x9q2k7m4p1w8z5r3"}',
+)])
+def test_a_value_in_the_same_place_is_still_refused(line):
+    assert secretscan.find_in_line(line), line
+
+
+def test_the_ledgers_cleaning_still_drops_both():
+    assert secretscan.clean_text('s' + 'ecret: "hub-notebook-vapid"')[1] == 1   # losing a line there is cheap

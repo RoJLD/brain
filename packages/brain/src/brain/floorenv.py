@@ -57,10 +57,24 @@ def env(code: str, sub: str, configs: list[str]) -> str | None:
     kept = read_paths(code, sub, configs)
     watched = floor.assignments()
     for plain in (floor.unspelled(kept), floor.unspelled(unescaped(kept))):
-        m = watched.search(plain) or floor.ENV_DYNAMIC.search(plain)
+        m = _set(watched, plain) or floor.ENV_DYNAMIC.search(plain)
         if m:
             return f"{m.group(0).strip()[:60]!r} refused: a variable the floor watches (or one it cannot read) set"
     return None
+
+
+# export, read... as the start of a longer word of plain characters: wi-read-alike, read.py, a.read(
+LONGER = re.compile(r"(?i)(?:export|declare|typeset|readonly|read)(?:[-./][\w.-]|\()")
+
+
+def _set(watched: re.Pattern, plain: str) -> re.Match | None:
+    """The first assignment of ``watched`` in ``plain``, but one whose builtin (export, declare, typeset, readonly,
+    read) is only the start of a longer word: ``w-read-alike --path x`` runs no read. The search goes on from the
+    next character: what such a word hides (``read-alike export PATH=x``) is read."""
+    m = watched.search(plain)
+    while m and LONGER.match(plain, m.start()):
+        m = watched.search(plain, m.start() + 1)
+    return m
 
 
 def unescaped(text: str) -> str:

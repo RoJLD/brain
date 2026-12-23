@@ -75,7 +75,54 @@ _EMPTY_CELL = re.compile(r"(?i)^(?:|-+|—|n/?a|none|\(none\)|\*+|<[^>]*>|\$\{?\
 _WORD = r"[\w.\-]*(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|private[_\-]?key|access[_\-]?key)[\w.\-]*"
 _VALUE = r"[A-Za-z0-9_\-+/=.]{16,}"
 ASSIGNMENT = re.compile(rf"(?i)\b{_WORD}['\"]?\s*[:=]\s*(?:(['\"]){_VALUE}\1|{_VALUE}\s*$)")
+# A value that is a secret's name, not one (wi-brain-secretscan-flags-secret-names): words of letters, all in one case,
+# joined by hyphens, dots, slashes or underscores (hub-notebook-vapid, secrets/ntfy_topic.v2.json, LAB_NTFY_TOPIC),
+# that can be said and say what they name: the last is a secret's noun, or one is and a file's extension ends them. A
+# key mixes digits, cases or symbols in a run, or holds more than four digits; a passphrase's words (tiger-lamp-ocean)
+# name nothing. After a password's own word, no value is a name. Known limit: a key of letters alone that can be said
+# and ends in such a noun.
+_NAME_WORD = re.compile(r"[a-z]{2,14}\d{0,2}|v?\d{1,4}")
+_NOUNS = frozenset(("key", "keys", "token", "tokens", "secret", "secrets", "vapid", "topic", "password", "passwords",
+                    "passphrase", "credential", "credentials", "cert", "certificate", "auth", "oauth", "webhook",
+                    "signing", "keyring", "keystore", "hmac"))
+_FILE_END = re.compile(r"\.(?:json|ya?ml|toml|txt|md|env|key|pem|pub|age|sops|enc|cfg|conf|ini|py|sh|ps1|js|ts)$")
 ALLOW_MARK = "gitleaks:allow"
+
+
+_UNSAID = frozenset(("ssh", "tls", "gpg", "pgp", "npm", "jwt", "vpn", "dns", "db", "sql", "http", "https", "smtp",
+                     "ws"))
+
+
+def _said(word: str) -> bool:
+    """Whether a run of letters can be said, as a word can: a vowel, no four consonants in a row; or it is a usual
+    abbreviation."""
+    return word in _UNSAID or bool(re.search(r"[aeiouy]", word)) and not re.search(r"[^aeiouy]{4}", word)
+
+
+def is_name(value: str) -> bool:
+    """Whether an assignment's value is the name of a secret (a file, an identifier) rather than one, by its shape
+    (:data:`_NAME_WORD`); any doubt is a value."""
+    if value.isupper():
+        if not re.fullmatch(r"[A-Z0-9_]+", value):
+            return False
+        value = value.lower()
+    stem = _FILE_END.sub("", value)
+    words = re.split(r"[-_./]", stem.lstrip("./"))
+    if len(re.findall(r"\d", stem)) > 4 or not all(_NAME_WORD.fullmatch(w) for w in words):
+        return False
+    spelled = [re.sub(r"\d+$", "", w) for w in words if re.match(r"[a-z]{2}", w)]
+    if len(spelled) < 2 or not all(_said(w) for w in spelled):
+        return False
+    return bool(_NOUNS & set(spelled if stem != value else spelled[-1:]))
+
+
+def _assigned(line: str) -> bool:
+    """Whether a line gives a secret's word (api key, secret, token...) a value that is no name (:func:`is_name`)."""
+    for m in ASSIGNMENT.finditer(line):
+        word, _, value = m.group(0).replace(":", "=").partition("=")
+        if re.search(rf"(?i)passw|{_PW}|pwd", line[:m.start()] + word) or not is_name(value.strip().strip("'\"")):
+            return True
+    return False
 
 
 def find(text: str) -> list[str]:
@@ -98,7 +145,7 @@ def find_in_line(line: str, path: str = "") -> list[str]:
     if ALLOW_MARK in line and not strict(path):
         return []
     names = [n for n in find(line) if n != "assignment"]
-    return names + (["assignment"] if ASSIGNMENT.search(line) else [])
+    return names + (["assignment"] if _assigned(line) else [])
 
 
 def _cells(line: str) -> list[str] | None:
