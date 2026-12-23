@@ -1012,7 +1012,9 @@ def test_captured_says_a_removed_ddr_is_gone_once_then_retires_it(rendered, monk
     monkeypatch.chdir(wt)
     run = ["--project", "demo", "decision", "answer", "--captured"]
     assert cli.main([*run, "--dry-run"]) == 0
-    assert "main removed or renamed its DDR" in capsys.readouterr().out and answers.read(answers.RECORDED) == []
+    planned = capsys.readouterr().out
+    assert f"{gone}: said, then retired, never recorded: main removed or renamed its DDR" in planned
+    assert answers.read(answers.RECORDED) == []
     assert cli.main(run) == 1
     said = capsys.readouterr().err
     (row,) = answers.read(answers.RECORDED)
@@ -1043,6 +1045,33 @@ def test_captured_never_retires_a_ddr_it_cannot_tell_main_removed(rendered, monk
     with pytest.raises(answers.AnswersError, match=rf"{ddr} \(not on main yet\)"):
         answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
     assert answers.read(answers.RECORDED) == [] and [c["ddr"] for c in answers.unrecorded("s-1")] == [ddr]
+
+
+@pytest.mark.parametrize("run_from", ["the main checkout", "the asking branch"])
+def test_captured_never_retires_a_ddr_main_still_lists(rendered, monkeypatch, brain_home, tmp_path, run_from):
+    """The first look at main fails, as it does for a DDR main does not hold; the second lists the DDR: main holds it
+    still, whatever its history says, and its answer is recorded by the default flow, not retired."""
+    root, bare = rendered
+    here = root
+    if run_from == "the asking branch":   # which holds it too, as main had it before a later change
+        here, _ = _asking(root, tmp_path, "Asked here")
+        f = root / "records" / "ddr" / f"{LONE}.yaml"
+        f.write_text(f.read_text(encoding="utf-8") + "# changed on main since\n", encoding="utf-8", newline="\n")
+        run_git(root, "commit", "-qam", "main changed that decision")
+        run_git(root, "push", "-q", "origin", "main")
+    real = answers._git
+
+    def git(cwd, *args, check=True):
+        if args[0] == "cat-file" and args[-1].startswith("origin/"):
+            return subprocess.CompletedProcess(args, 128, "", "fatal: cannot read")
+        return real(cwd, *args, check=check)
+    monkeypatch.setattr(answers, "_git", git)
+    monkeypatch.setattr(answers, "gh", _fake_gh([], [True]))
+    monkeypatch.setattr(answers, "refresh", _refresh)
+    _cap(LONE, "2026-11-02T10:00:00Z", choices=["Yes"])
+    out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=here)
+    assert out["in_pr"] == [LONE] and out["retired"] == [] and out["errors"] == []
+    assert yaml.safe_load(_main(bare, f"records/ddr/{LONE}.yaml"))["answer"]["choices"] == ["Yes"]
 
 
 @pytest.mark.parametrize("stop", ["dirty checkout", "no PR"])
