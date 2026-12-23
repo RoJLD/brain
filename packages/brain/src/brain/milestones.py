@@ -11,10 +11,13 @@ proposed priority; ``apply`` writes the ``part_of`` edges once the owner has val
 
   1. spec: the milestone most other items of the same spec (``specified_by``) belong to;
   2. depends_on: the milestone most of its ``depends_on`` neighbours (both ways) belong to;
-  3. theme: the milestone most other items of the same ``props.theme`` (each comma-separated part) belong to.
+  3. theme: the milestone most other items of the same ``props.theme`` (each comma-separated part) belong to. A theme
+     that is a section number (``3.2``) is a section of the item's own spec: it groups the items of that spec, and
+     those with no spec among themselves, never the same number of two specs.
 
 The first signal decides, the next ones break its ties, then the milestone id. A proposal already on an item is never
-overwritten: ``suggest`` shows it, with the signals' choice when they disagree.
+overwritten: ``suggest`` shows it, with the signals' choice when they disagree. ``brain item add`` writes the proposal
+of a new item (``suggest`` on it alone, ``write``), so that it waits for the owner's word from its first day.
 
 ``add`` is run twice with the same flags: the first run asks the owner (a DDR whose first option creates the
 milestone) and proposes the milestone on the items that have no proposal; once the owner chose that option, the second
@@ -34,6 +37,7 @@ from . import config, decisions, graph
 WORK_OPEN = ("todo", "doing", "blocked")
 SIGNALS = ("spec", "depends_on", "theme")
 PROPOSED, REASON = "milestone_proposed", "milestone_reason"
+SECTION = re.compile(r"\d+(?:\.\d+)*(?:\s?(?:bis|ter|[a-z]))?")  # a theme that is a section of a spec: 3.2, 5, 4.1b
 LIST_MAX = 20  # ids named in brain check's line of orphans without a proposal (suggest lists them all)
 
 
@@ -106,7 +110,7 @@ class Index:
         self.specs: dict[str, set[str]] = defaultdict(set)
         self.by_spec: dict[str, set[str]] = defaultdict(set)
         self.deps: dict[str, set[str]] = defaultdict(set)
-        self.by_theme: dict[str, set[str]] = defaultdict(set)
+        self.by_theme: dict[tuple[str, str], set[str]] = defaultdict(set)  # (spec or '', theme): theme_keys
         for e in edges:
             src, dst, etype = str(e.get("from")), str(e.get("to")), e.get("type")
             if etype == "part_of" and dst in self.milestones:
@@ -119,8 +123,14 @@ class Index:
                 self.deps[dst].add(src)
         for k, n in nodes.items():
             if n.get("type") == "WorkItem":
-                for t in themes(n):
-                    self.by_theme[t].add(k)
+                for key in self.theme_keys(k):
+                    self.by_theme[key].add(k)
+
+    def theme_keys(self, nid: str) -> list[tuple[str, str]]:
+        """What an item's themes group it by: a word as it is, a section number with each spec of the item ('' for an
+        item with none)."""
+        specs = sorted(self.specs.get(nid, ())) or [""]
+        return [(spec, t) for t in themes(self.nodes[nid]) for spec in (specs if SECTION.fullmatch(t) else [""])]
 
     def _live(self, nid: str) -> bool:
         n = self.nodes.get(nid) or {}
@@ -132,10 +142,10 @@ class Index:
 
     def suggest(self, nid: str) -> Suggestion | None:
         node = self.nodes[nid]
-        specs, ths = sorted(self.specs.get(nid, ())), themes(node)
+        specs, keys = sorted(self.specs.get(nid, ())), self.theme_keys(nid)
         others = {"spec": set().union(*(self.by_spec[s] for s in specs)),
                   "depends_on": set(self.deps.get(nid, ())),
-                  "theme": set().union(*(self.by_theme[t] for t in ths))}
+                  "theme": set().union(*(self.by_theme[key] for key in keys))}
         others = {sig: {o for o in group if o != nid and self._live(o)} for sig, group in others.items()}
         counts = {sig: Counter(m for o in group for m in self.member.get(o, ()) if m in self.pending)
                   for sig, group in others.items()}
@@ -150,7 +160,8 @@ class Index:
         elif signal == "depends_on":
             reason = f"depends_on: {n} of {of} neighbour(s) in {best}"
         else:
-            reason = f"theme {', '.join(ths)}: {n} of {of} item(s) in {best}"
+            of_spec = f" of {', '.join(specs)}" if any(spec for spec, _ in keys) else ""
+            reason = f"theme {', '.join(themes(node))}{of_spec}: {n} of {of} item(s) in {best}"
         return Suggestion(best, signal, reason)
 
     def orphan(self, nid: str) -> Orphan:
@@ -165,10 +176,12 @@ def index(store: Path) -> Index:
 
 # --- suggest ---
 
-def suggest(store: Path, only: list[str] | None = None, write: bool = False) -> list[Orphan]:
+def suggest(store: Path, only: list[str] | None = None, write: bool = False,
+            ix: Index | None = None) -> list[Orphan]:
     """The orphans with their proposal or a suggestion; ``write`` stores the new suggestions as
-    ``props.milestone_proposed`` and ``props.milestone_reason`` (an existing proposal is never touched)."""
-    ix = index(store)
+    ``props.milestone_proposed`` and ``props.milestone_reason`` (an existing proposal is never touched). ``ix``: the
+    store's index, when it is read already."""
+    ix = ix or index(store)
     orphans = ix.orphans()
     if only:
         unknown = sorted(set(only) - set(ix.nodes))
