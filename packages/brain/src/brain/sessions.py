@@ -29,7 +29,8 @@ app's file of it names this session's transcript (:func:`host_for`: a nested ``c
 A session's role is computed, never stored: ``master`` (it started sessions), ``sub`` (a session started it),
 ``relay`` (both), ``solo``. Its state: ``archived`` (the app's), ``ended`` (its SessionEnd event), else the cockpit's
 reading of its transcript's tail (``running``, ``asking``, ``idle``, ``stale``); ``live`` is any state but archived and
-ended. ``show`` says what a message to it would meet before one is sent (18 of 70 messages went to sessions archived
+ended. An idle session that left a task to the background is printed ``waiting``, with what it waits for, since when and
+its usual duration (brain.background.awaited; ``background`` in the JSON, its ``state`` still idle). ``show`` says what a message to it would meet before one is sent (18 of 70 messages went to sessions archived
 since, §9.3).
 
 The child's report (wi-brain-child-report): at the end of each turn the Stop hook writes
@@ -53,7 +54,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import acks, paths, secretscan, sessionwork, stateio, transcript
+from . import acks, background, paths, secretscan, sessionwork, stateio, transcript
 
 HOST_ENV = "CLAUDE_CODE_HOST_SESSION_ID"
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
@@ -526,6 +527,7 @@ def message_advice(state: str) -> str:
     return {"running": "live, working: a message waits in its queue until its turn ends",
             "asking": "live, waiting on the owner's answer: a message is read once the question is answered",
             "idle": "live, idle: a message starts its next turn",
+            "waiting": "live, its turn ended to wait for a background task: a message wakes it before the task does",
             "stale": "live but silent for 15 minutes or more (a long command, a prompt, or a dead process)",
             "archived": "archived: a message would be lost; write to the session that took over, or unarchive it",
             "ended": "ended: a message would be lost",
@@ -698,7 +700,8 @@ def row(tree: Tree, key: str, now: float | None = None, states: dict[str, str] |
                 "kids_live": sum(1 for k in kids if is_live(states[k])), "kids": len(kids),
                 "context": used, "budget": budget, "ctx_pct": _pct(used, budget)})
     rep = sessionwork.current(read_report(sid), out["host_id"]) if sid else {}
-    return {**out, "report": rep} if rep else out
+    waits = background.awaited(sid, now, last_seen(node) / 1000) if states[key] == "idle" else []
+    return {**out, **({"background": waits} if waits else {}), **({"report": rep} if rep else {})}
 
 
 def _states(tree: Tree, keys: list[str], states: dict[str, str], now: float | None) -> dict[str, str]:
@@ -771,7 +774,8 @@ def tree_lines(tree: Tree, roots: list[str], now: float | None = None, reports: 
         pad = "  " * depth
         name = r["name"] or (r["title"][:40] if r["title"] else "")
         out.append(f"{pad}- {short(r['host_id']) or '-':<14} {short(r['session']) or '-':<8} {r['role']:<6} "
-                   f"{r['state']:<8} ctx {ctx_text(r):>5} kids {kids_text(r):<5} {name}")
+                   f"{background.shown_state(r):<8} ctx {ctx_text(r):>5} kids {kids_text(r):<5} {name}")
+        out.extend(f"{pad}    waits for {background.wait_text(w)}" for w in r.get("background") or [])
         if reports and r.get("report") and depth:
             out.extend(report_lines(r["report"], pad + "    "))
         hidden = 0
@@ -821,7 +825,8 @@ def show_lines(tree: Tree, key: str, now: float | None = None) -> list[str]:
     out = [f"{r['name'] or r['title'] or short(r['host_id'] or r['session'])}",
            f"  ids       app {r['host_id'] or '(none)'}; transcript {r['session'] or '(none)'}",
            f"  title     {r['title'] or '-'}",
-           f"  state     {r['state']}: {message_advice(r['state'])}",
+           f"  state     {background.shown_state(r)}: {message_advice(background.shown_state(r))}",
+           *(f"  waits for {background.wait_text(w)}" for w in r.get("background") or []),
            f"  role      {r['role']}" + (f"; task {r['task']}" if r["task"] else ""),
            f"  context   {ctx_text(r)}{_numbers(r)}"]
     p = tree.nodes.get(tree.nodes[key].get("parent_key") or "") or {}
@@ -829,7 +834,7 @@ def show_lines(tree: Tree, key: str, now: float | None = None) -> list[str]:
             f"from {r['parent_source']})"] if r["parent"] else []
     kids = [row(tree, k, now, states) for k in tree.children.get(key, [])]
     out += [f"  children  {r['kids_live']} live of {r['kids']}"] if kids else []
-    out += [f"    - {k['host_id'] or '-'} {short(k['session']) or '-':<8} {k['state']:<8} {k['name'] or k['title'][:50]}"
+    out += [f"    - {k['host_id'] or '-'} {short(k['session']) or '-':<8} {background.shown_state(k):<8} {k['name'] or k['title'][:50]}"
             + (f": {text}" if (text := sessionwork.items_text(k.get("report") or {})) else "") for k in kids]
     out += ["  report", *report_lines(r["report"], "    ", every=True)] if r.get("report") else []
     return out
@@ -882,7 +887,7 @@ def list_lines(rows: list[dict], hours: float) -> list[str]:
     if not rows:
         return [f"no session active in the last {hours:g} h (--all: every session)"]
     out = [f"{'app id':<14} {'transcr.':<8} {'role':<6} {'state':<8} {'ctx':>5} {'kids':<5} {'parent':<20} name | title"]
-    out += [f"{short(r['host_id']) or '-':<14} {short(r['session']) or '-':<8} {r['role']:<6} {r['state']:<8} "
+    out += [f"{short(r['host_id']) or '-':<14} {short(r['session']) or '-':<8} {r['role']:<6} {background.shown_state(r):<8} "
             f"{ctx_text(r):>5} {kids_text(r):<5} {r['parent_name'][:20] or '-':<20} {r['name'] or '-'} | {r['title'][:60]}"
             for r in rows]
     return out

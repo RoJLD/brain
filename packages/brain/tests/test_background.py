@@ -237,3 +237,167 @@ def test_hooks_json_runs_the_background_capture_on_every_shell_call():
     assert len(found) == 1 and found[0]["matcher"] == "^(Bash|PowerShell)$"
     (h,) = found[0]["hooks"]
     assert h["async"] is True and "if" not in h
+
+
+# --- what a session waits for (wi-brain-background-wait), read from its transcript ---
+
+SID = "bbbbbbbb-0000-4000-8000-00000000000b"
+NOW = 1_793_707_200.0   # 2026-11-03T12:00:00Z
+
+
+def _at(minutes: float) -> str:
+    """``minutes`` before NOW."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 60 * minutes))
+
+
+def _use(i, tool, minutes, **inp):
+    return {"type": "assistant", "timestamp": _at(minutes), "message": {"content": [
+        {"type": "tool_use", "id": f"toolu_{i}", "name": tool, "input": inp}]}}
+
+
+def _answer(i, minutes, text="ok", **res):
+    return {"type": "user", "timestamp": _at(minutes), "toolUseResult": res, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": f"toolu_{i}", "content": text}]}}
+
+
+def _shell(i, minutes, command, task):
+    return [_use(i, "Bash", minutes, command=command), _answer(i, minutes, backgroundTaskId=task, stdout="")]
+
+
+def _agent(i, minutes, task, kind="Explore", **inp):
+    return [_use(i, "Agent", minutes, subagent_type=kind, description="Map the lab", **inp),
+            _answer(i, minutes, status="async_launched", isAsync=True, agentId=task)]
+
+
+def _note(task, minutes, status="completed", queued=True):
+    text = (f"<task-notification>\n<task-id>{task}</task-id>\n<tool-use-id>x</tool-use-id>\n"
+            + (f"<status>{status}</status>\n" if status else "<event>line</event>\n") + "</task-notification>")
+    return {"type": "queue-operation", "operation": "enqueue", "timestamp": _at(minutes), "content": text} if queued \
+        else {"type": "user", "timestamp": _at(minutes), "origin": {"kind": "task-notification"},
+              "message": {"content": text}}
+
+
+@pytest.fixture
+def awaited(tmp_path):
+    """What the session of these records waits for at NOW."""
+    def read(*records):
+        f = tmp_path / "claude-config" / "projects" / "E--lab" / f"{SID}.jsonl"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        flat = list(records)
+        while any(isinstance(x, list) for x in flat):
+            flat = [r for x in flat for r in (x if isinstance(x, list) else [x])]
+        f.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in flat), encoding="utf-8")
+        return background.awaited(SID, NOW)
+    return read
+
+
+def test_a_session_waits_for_a_command_since_when_and_as_long_as_usual(awaited):
+    """The command without its cd, its age, the median of the earlier runs of the same programs, whatever their
+    arguments; one that failed or was stopped says nothing of how long it takes."""
+    before = [_shell(1, 200, "cd /lab && pytest tests -q", "b1"), _note("b1", 185),
+              _shell(2, 170, "cd /lab && pytest tests/test_x.py", "b2"), _note("b2", 159, queued=False),
+              _shell(3, 150, "pytest -x", "b3"), _note("b3", 149, "failed")]
+    (w,) = awaited(before, _shell(4, 12, "cd /lab && pytest tests -n 4", "b4"))
+    assert w == {"task": "b4", "kind": "command", "what": "pytest tests -n 4", "since": _at(12), "for_s": 720,
+                 "usual_s": 780, "runs": 2}
+    assert background.wait_text(w) == "command `pytest tests -n 4`, since 11:48 UTC (12 min; usually 13 min, 2 runs)"
+
+
+def test_no_usual_duration_is_said_when_none_is_known(awaited):
+    (w,) = awaited(_shell(1, 60, "make docs", "b1"), _note("b1", 55), _shell(2, 3, "pytest tests", "b2"))
+    assert "usual_s" not in w and "runs" not in w
+    assert background.wait_text(w) == "command `pytest tests`, since 11:57 UTC (3 min)"
+    (w,) = awaited(_shell(1, 60, "pytest a", "b1"), _note("b1", 55), _shell(2, 3, "pytest tests", "b2"))
+    assert background.wait_text(w).endswith("(3 min; 5 min the time before)")
+
+
+@pytest.mark.parametrize("end", [
+    lambda: _note("b1", 5), lambda: _note("b1", 5, "failed", queued=False),
+    lambda: [_use(9, "TaskStop", 5, task_id="b1"), _answer(9, 5, "Successfully stopped", task_id="b1")],
+    lambda: {"type": "attachment", "timestamp": _at(5), "attachment": {
+        "type": "hook_success", "hookEvent": "SessionStart", "hookName": "SessionStart:resume"}}])
+def test_a_finished_task_is_not_awaited(awaited, brain_home, end):
+    """Whatever ends it; the record's own line (a start, a null pid, no end: all this machine's lines) changes
+    nothing."""
+    f = background.file_for(SID)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"v": 1, "at": _at(20), "event": "started", "session_id": SID, "task": "b1", "tool": "Bash",
+                             "pid": None, "pgid": None, "command": "pytest tests"}) + "\n", encoding="utf-8")
+    launch = _shell(1, 20, "pytest tests", "b1")
+    assert [w["task"] for w in awaited(launch)] == ["b1"]
+    assert awaited(launch, end()) == []
+    assert awaited() == []   # the record alone: a start the transcript does not hold is nobody's wait
+
+
+def test_what_ends_nothing(awaited):
+    """A monitor's event, a notification quoted in a tool's output, a compaction, the undated copies of what was sent."""
+    quoted = _answer(8, 4, _note("b1", 4)["content"])
+    copy = {"type": "api-request-blob", "message": {"content": [{"type": "tool_use", "id": "toolu_9", "name": "SendMessage",
+                                                                 "input": {"to": "a1", "message": "more"}}]}}
+    compact = {"type": "attachment", "timestamp": _at(3), "attachment": {
+        "type": "hook_success", "hookEvent": "SessionStart", "hookName": "SessionStart:compact"}}
+    monitor = [_use(5, "Monitor", 9, description="CI of the lab", command="until x"), _answer(5, 9, taskId="m1")]
+    found = awaited(_shell(1, 20, "pytest tests", "b1"), _agent(2, 15, "a1"), _note("a1", 10), monitor,
+                    _note("m1", 6, status=""), quoted, compact, copy)
+    assert [(w["kind"], w["what"]) for w in found] == [("command", "pytest tests"), ("monitor", "CI of the lab")]
+
+
+def test_agents_and_workflows_are_awaited_and_one_written_to_runs_again(awaited):
+    flow = [_use(3, "Workflow", 30, script="x"), _answer(3, 30, status="async_launched", taskId="w1", runId="wf_1",
+                                                         workflowName="review-lab")]
+    first = [_agent(1, 50, "a1", name="mapper"), _note("a1", 44)]
+    (w,) = awaited(first, flow)
+    assert background.wait_text(w) == "workflow review-lab, since 11:30 UTC (30 min)"
+    (w,) = awaited(first, flow, _note("w1", 20), _use(4, "SendMessage", 2, to="mapper", message="And the docs?"))
+    assert (w["kind"], w["what"], w["for_s"], w["usual_s"]) == ("agent", "Explore: Map the lab", 120, 360)
+    assert awaited(first, flow, _note("w1", 20), _use(4, "SendMessage", 2, to="a1", message="More?"), _note("a1", 1)) == []
+
+
+def test_a_task_the_sessions_process_took_with_it_is_not_awaited(awaited, brain_home):
+    launch = _shell(1, 20, "pytest tests", "b1")
+    ledger = brain_home / "ledger" / "events-2026-11.jsonl"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    for event, minutes, left in (({"event": "session_end", "reason": "other"}, 30, 1),   # before the launch
+                                 ({"event": "session_start", "source": "compact"}, 5, 1),
+                                 ({"event": "session_end", "reason": "other"}, 5, 0),
+                                 ({"event": "session_start", "source": "resume"}, 5, 0)):
+        ledger.write_text(json.dumps({"at": _at(minutes), "session_id": SID, **event}) + "\n", encoding="utf-8")
+        assert len(awaited(launch)) == left, event
+
+
+def test_an_awaited_command_never_shows_a_secret(awaited):
+    (w,) = awaited(_shell(1, 2, "curl -H 'Authorization: Bearer ghp_" + "a1B2" * 9 + "' https://lab.example", "b1"))
+    assert "ghp_a1B2" not in w["what"]
+
+
+def test_the_session_tree_prints_the_wait_instead_of_idle(awaited, tmp_path, monkeypatch, capsys):
+    """brain sessions tree, show and the list: « waiting », the command, since when, its usual duration; the JSON keeps
+    the state idle, with the wait beside; a session silent for a day waits for nothing."""
+    from brain import cli
+    host = "local_22222222-2222-4222-8222-222222222222"
+    d = tmp_path / "appdata" / "Claude-Data" / "c" / "claude-code-sessions" / "a" / "o"
+    d.mkdir(parents=True)
+    now = time.time()
+    monkeypatch.setitem(globals(), "NOW", now)
+
+    def seen(hours):
+        (d / f"{host}.json").write_text(json.dumps({"sessionId": host, "cliSessionId": SID, "title": "The suite",
+                                                    "lastActivityAt": int((now - hours * 3600) * 1000)}), encoding="utf-8")
+    seen(0)
+    end = {"type": "system", "subtype": "stop_hook_summary", "timestamp": _at(12)}
+    awaited(_shell(1, 60, "pytest a", "b1"), _note("b1", 45), _shell(2, 12, "cd /lab && pytest tests", "b2"), end)
+    said = f"waits for command `pytest tests`, since {_at(12)[11:16]} UTC (12 min; 15 min the time before)"
+    assert cli.main(["sessions", "tree", host]) == 0
+    out = capsys.readouterr().out
+    assert " waiting " in out and " idle " not in out and said in out
+    assert cli.main(["sessions", "show", host]) == 0
+    out = capsys.readouterr().out
+    assert "state     waiting: live, its turn ended to wait for a background task" in out and said in out
+    assert cli.main(["sessions"]) == 0
+    assert " waiting " in capsys.readouterr().out
+    assert cli.main(["sessions", "show", host, "--json"]) == 0
+    r = json.loads(capsys.readouterr().out)
+    assert r["state"] == "idle" and [w["task"] for w in r["background"]] == ["b2"]
+    seen(30)
+    assert cli.main(["sessions", "tree", host]) == 0
+    assert " idle " in capsys.readouterr().out
