@@ -54,8 +54,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import acks, background, paths, secretscan, sessionwork, stateio, transcript
+from . import acks, paths, secretscan, stateio, transcript
 
+# brain.background and brain.sessionwork are imported where they are used: the guards load this module at each tool call
 HOST_ENV = "CLAUDE_CODE_HOST_SESSION_ID"
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
 APP_GLOB = "Claude-Data/*/claude-code-sessions/*/*"
@@ -642,7 +643,7 @@ def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_s
     """The child's report from what is already on disk (zero token): the last wrap-up, the SR, the session's own
     ids, its plan, its pending DDRs, the items its brief names (the budget watch's) and its ``unacked`` messages
     (brain.acks); texts cut to :data:`REPORT_TEXT` characters and secret-scanned."""
-    from . import cockpit
+    from . import cockpit, sessionwork
     wrap, final, turn_ = last_wrap_up(last_turn(records)), last_text(records), cockpit.turn(records)
     plan_steps = plan_steps or []
     named = " ".join([str(wrap.get("recap") or ""), str(wrap.get("ask") or ""), final])
@@ -689,6 +690,7 @@ def _context(sid: str, role: str) -> tuple[int | None, int | None, dict]:
 def row(tree: Tree, key: str, now: float | None = None, states: dict[str, str] | None = None) -> dict:
     """One session as ``brain sessions`` and the cockpit show it: both ids, name, title, role, parent, kids
     (live/started), state, context against its budget, and its report."""
+    from . import background, sessionwork
     node, kids = tree.nodes[key], tree.children.get(key, [])
     states = _states(tree, [key, *kids], {} if states is None else states, now)
     role, sid = tree.role(key), node.get("session") or ""
@@ -729,6 +731,7 @@ def ids_text(r: dict) -> str:
 
 def report_lines(rep: dict, indent: str = "    ", every: bool = False) -> list[str]:
     """A child's report in a few lines; ``every``: each item it worked on, by role (brain sessions show)."""
+    from . import sessionwork
     out, items = [], "" if every else sessionwork.items_text(rep)
     head = []
     if rep.get("prs"):
@@ -766,6 +769,7 @@ def tree_lines(tree: Tree, roots: list[str], now: float | None = None, reports: 
                archived: bool = False) -> list[str]:
     """The families under ``roots``, each child with its report; an archived branch with no live session is counted,
     not drawn, unless ``archived``."""
+    from . import background
     states: dict[str, str] = {}
     out: list[str] = []
 
@@ -820,6 +824,7 @@ def _numbers(r: dict) -> str:
 
 def show_lines(tree: Tree, key: str, now: float | None = None) -> list[str]:
     """``brain sessions show``: one session, its ids, state and what a message would meet, its family, its report."""
+    from . import background, sessionwork
     states: dict[str, str] = {}
     r = row(tree, key, now, states)
     out = [f"{r['name'] or r['title'] or short(r['host_id'] or r['session'])}",
@@ -884,6 +889,7 @@ def recent_rows(tree: Tree, hours: float, every: bool = False, now: float | None
 
 
 def list_lines(rows: list[dict], hours: float) -> list[str]:
+    from . import background
     if not rows:
         return [f"no session active in the last {hours:g} h (--all: every session)"]
     out = [f"{'app id':<14} {'transcr.':<8} {'role':<6} {'state':<8} {'ctx':>5} {'kids':<5} {'parent':<20} name | title"]
