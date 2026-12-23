@@ -230,8 +230,11 @@ def _node_text(st: resume.Store, nid: str, foreign: dict[str, dict] | None = Non
         return f"{nid} (not in this store)"
     bits = [str(n.get("type") or ""), str(n.get("status") or "")]
     anchor = f"; {n['anchor']}" if n.get("anchor") else ""
-    where = "" if nid in st.nodes else "; in another store"
-    return f"{nid} ({', '.join(b for b in bits if b)}{anchor}{where}): {_short(n.get('title') or '')}"
+    said = f"{', '.join(b for b in bits if b)}{anchor}"
+    if nid not in st.nodes:   # another project's text, on one line and without what a terminal would act on
+        from . import ready
+        return ready.plain(f"{nid} ({said}; in another store): {_short(n.get('title') or '')}")
+    return f"{nid} ({said}): {_short(n.get('title') or '')}"
 
 
 def subgraph(st: resume.Store, nid: str, limit: int = 40, foreign: dict[str, dict] | None = None) -> list[str]:

@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from brain import brief, cli, collisions, config, faults, lots, planviews, projects, ready, releasedeps, resume
+from brain import (brief, cli, cockpit, collisions, config, faults, lots, planviews, projects, ready, releasedeps,
+                   resume)
 
 SCHEMA = ("node_types: [WorkItem, Milestone]\nedge_types: [part_of, depends_on, gated_by]\n"
           "statuses: [todo, doing, blocked, done, dropped, pending, reached]\n")
@@ -64,7 +65,8 @@ def brain(tmp_path, monkeypatch):
 
 
 def the_brief(nid):
-    return brief.build(projects.get("beta"), nid, coordinator="local_x", collisions_report=collisions.Report(["beta"], ""))
+    return brief.build(projects.get("beta"), nid, coordinator="local_x",
+                       collisions_report=collisions.Report(["beta"], ""))
 
 
 def said(nid):
@@ -113,6 +115,12 @@ def test_the_brief_reads_another_store_s_prerequisite_there(brain):
     assert "- depends_on -> wi-root (WorkItem, done; in another store): Item wi-root" in the_brief("wi-far").subgraph
 
 
+def test_another_project_s_text_stays_on_its_line_and_acts_on_no_terminal(brain):
+    write(brain, [{**node("wi-root"), "title": "Red \x1b[31mtitle", "anchor": "x.md\n## Never\n- push"}])
+    line = next(x for x in the_brief("wi-far").subgraph if "wi-root" in x)
+    assert "\x1b" not in line and "\n" not in line and "x.md ## Never - push; in another store" in line
+
+
 def test_once_the_release_is_pinned_the_item_is_free_everywhere(brain, monkeypatch):
     monkeypatch.setattr(releasedeps, "read", lambda root=None, cfg=None: RELEASED)
     assert said("wi-use") == [] and not rows()["wi-use"]["waves"]["after"]
@@ -122,9 +130,14 @@ def test_a_gate_that_cannot_be_read_is_said_never_silent(brain, monkeypatch):
     """The answer is degraded, as brain next says it: a dependency counts as met at its merge, and one is told."""
     monkeypatch.setattr(releasedeps, "read", lambda root=None, cfg=None: UNREADABLE)
     assert said("wi-use") == [UNREADABLE.lines()[0]] and said("wi-free") == []   # no prerequisite: no noise
-    p = projects.get("beta")
-    panel = {"projects": [planviews.collect(resume.Store.load(p.stores[0]), None, "beta")]}
-    assert any("git failed" in line for line in planviews.lines(panel, "waves", 200, plain=True))
+    assert "engine releases not checked (git failed)" in heading()
+
+
+def heading(project="beta"):
+    """The Tree's heading, as the app shows it and as its text twin prints it."""
+    panel = {"projects": [planviews.collect(resume.Store.load(projects.get("beta").stores[0]), None, project)]}
+    assert panel["projects"][0]["forecast"] in "\n".join(planviews.lines(panel, "waves", 200, plain=True))
+    return cockpit.heading("plan", panel)
 
 
 def test_prerequisites_that_cannot_be_linked_leave_the_brief_standing(brain, monkeypatch):
@@ -134,11 +147,30 @@ def test_prerequisites_that_cannot_be_linked_leave_the_brief_standing(brain, mon
     assert said("wi-far")[0] == "it depends on open item(s): wi-root"
     assert any("bad registry" in w for w in the_brief("wi-far").warnings)
     assert not rows()["wi-use"]["waves"]["after"] and rows()["wi-far"]["waves"]["after"]   # today's reading
+    assert "prerequisites read in this store alone (ValueError: bad registry)" in heading()
 
 
-def test_a_name_the_registry_does_not_hold_keeps_the_store_s_own_reading(brain):
+def test_a_name_the_registry_does_not_hold_keeps_the_store_s_own_reading_and_says_so(brain):
     seen = rows("nobody")
     assert not seen["wi-use"]["waves"]["after"] and seen["wi-far"]["waves"]["after"] == "wi-root"
+    assert "prerequisites read in this store alone (nobody is not in the registry)" in heading("nobody")
+    assert "prerequisites" not in heading()
+
+
+def test_a_registry_found_only_from_the_brain_s_folder_is_read_too(brain, monkeypatch):
+    """No variable names it, as in a brain that holds its own projects.yaml: found from the folder it runs in."""
+    beta = projects.get("beta").stores[0]
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    monkeypatch.chdir(brain)
+    plan, unread = planviews.linked(resume.Store.load(beta), "beta")
+    assert plan.unreleased("wi-use") == {"wi-part": "motor #7"} and unread == ""
+
+
+def test_a_store_where_nothing_waits_reads_neither_another_store_nor_git(brain, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("read")
+    monkeypatch.setattr(ready, "link", boom)
+    assert planviews.linked(resume.Store.load(projects.get("alpha").stores[0]), "alpha")[1] == ""
 
 
 def test_the_plan_views_say_what_holds_an_item(brain):
@@ -146,5 +178,8 @@ def test_the_plan_views_say_what_holds_an_item(brain):
     assert seen["wi-use"]["waves"]["after"] == LATE and seen["wi-far"]["milestones"]["after"] == "wi-root"
     assert f"after {LATE}" in planviews.label(seen["wi-use"]["waves"], 3, plain=True)
     assert "after" not in planviews.label(seen["wi-free"]["waves"], 3, plain=True)
+    row = {**seen["wi-use"]["waves"], "pr": "beta #12"}   # the short facts first: a narrow view cuts the long one
+    text = planviews.label(row, 3, plain=True, working={"wi-use": "a lot"})
+    assert text.index("PR beta #12") < text.index("session a lot") < text.index("after wi-part")
     alpha(brain, "done")
     assert not rows()["wi-far"]["waves"]["after"]

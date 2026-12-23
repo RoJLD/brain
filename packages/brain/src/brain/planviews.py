@@ -14,7 +14,8 @@ VIZ-1, VIZ-2): the Tree, the backlog's WBS on two axes, read at zero token from 
 
 An open item says what it waits on (« after wi-x »), its prerequisites read as ``brain next`` reads them
 (:func:`linked`; wi-brain-prerequisites-read-alike): each in the store that holds it, an engine change met only once the
-pinned release holds it. A row without that mark is an item brain next holds for no prerequisite.
+pinned release holds it. A row without that mark is an item brain next holds for no prerequisite, unless the heading
+says that they could not be read.
 
 ``only`` keeps the P0 and P1 items and what holds them (the app's ``f``).
 
@@ -144,20 +145,39 @@ def _item_order(x: dict) -> tuple:
             x["id"])
 
 
-def linked(st: resume.Store, project: str) -> waves.Plan:
-    """The plan of ``st``, its prerequisites read as brain next reads them (brain.ready.link): the root and the stores of
-    ``project``, found by its name in this machine's registry, say which other stores and which pinned release to
-    read. A name the registry does not hold, or a registry that cannot be read, leaves the store's own reading: the
-    tree is drawn whatever they say."""
+def linked(st: resume.Store, project: str) -> tuple[waves.Plan, str]:
+    """(the plan of ``st``, its prerequisites read as brain next reads them (brain.ready.link), what could not be read,
+    '' when all was). The root and the stores of ``project``, found by its name (:func:`_registered`), say which other
+    stores and which pinned release to read. A name no registry holds, or a registry that cannot be read, leaves the
+    store's own reading, and says so: the tree is drawn whatever they say. A store where nothing waits reads neither
+    another store nor git. Read again when the project's own files change (the cockpit watches those alone)."""
     from . import ready
     plan = waves.build(st.nodes, st.edges)
+    if not any(plan.deps.values()):
+        return plan, ""
+    alone = "prerequisites read in this store alone"
     try:
-        p = projects.load().get(project) if project else None
-        for store in projects.stores_of(p) if p else []:
+        p = _registered(project)
+        if p is None:
+            return plan, f"{alone} ({project or 'it'} is not in the registry)"
+        for store in projects.stores_of(p):
             ready.link(plan, p.root, store, plan.gate)   # the gate read once
-    except Exception:  # noqa: BLE001 - brain next and brain check say why: a panel never goes down with the registry
-        return waves.build(st.nodes, st.edges)
-    return plan
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - brain check says why: a panel never goes down with it
+        return waves.build(st.nodes, st.edges), f"{alone} ({type(exc).__name__}: {' '.join(str(exc).split())[:80]})"
+    said = plan.gate.error if plan.gate is not None else ""
+    return plan, f"engine releases not checked ({said}): a merged change counts as met" if said else ""
+
+
+def _registered(project: str) -> projects.Project | None:
+    """The project of that name: in this machine's registry, else in the one of the brain this command runs in, else
+    that brain itself when it has no registry; None when none has it."""
+    from . import paths
+    p = projects.load().get(project)
+    if p is None and project:
+        root = paths.find_root()
+        here = projects.for_root(root)
+        p = projects.load(root).get(project) or (here if here.name == project else None)
+    return p
 
 
 def _after(plan: waves.Plan, nid: str) -> str:
@@ -204,7 +224,7 @@ class _Ctx:
         self.st, self.fc, self.axis, self.project, self.at_once = st, fc, axis, project, at_once
         self.items, self.undated = _item_forecast(fc)
         self.cal = _calibrated(fc)
-        self.plan = plan if plan is not None else linked(st, project)   # the lots read its depends_on too
+        self.plan = plan if plan is not None else linked(st, project)[0]   # the lots read its depends_on too
         self.members, self.subs = _links(st, axis, self.plan)
         self.order = {w: k for k, w in enumerate(self.plan.waves)}   # brain.waves' order: its sequence, else release
         self.seen: set[str] = set()
@@ -218,7 +238,8 @@ class _Ctx:
                       and self.keep(self.st.nodes[s]) and s not in self.seen)
 
     def item(self, nid: str) -> dict:
-        node = {**_item(self.st, nid, self.items, self.undated, self.cal, self.project), "after": _after(self.plan, nid)}
+        node = _item(self.st, nid, self.items, self.undated, self.cal, self.project)
+        node["after"] = _after(self.plan, nid)
         if self.axis == "waves":   # its PR and the wave it was carried from (wi-brain-tui-waves)
             came = self.plan.carried_in(nid)
             pr = " ".join(str(((self.st.nodes.get(nid) or {}).get("props") or {}).get("pr") or "").split())
@@ -382,11 +403,11 @@ def _group(project: str, name: str, unit: str, children: list[dict], fold: bool)
 
 def collect(st: resume.Store, fc: dict | None, project: str, at_once: int = AT_ONCE) -> dict:
     """One project's part of the cockpit's ``plan`` panel: the forecast's heading and the tree on each axis
-    (``at_once``: the lots a round holds, the caps in force, brain.lots.caps_in_force); ``unread`` brain next's words
-    when the engine's releases could not be checked."""
-    plan = linked(st, project)   # once for both axes: it reads other stores and git
-    return {"project": project, "forecast": heading(fc), "as_of": (fc or {}).get("as_of"),
-            "unread": plan.gate.lines() if plan.gate is not None else [],
+    (``at_once``: the lots a round holds, the caps in force, brain.lots.caps_in_force). What could not be read of the
+    prerequisites is said in the heading, which the app and its text twin both show."""
+    plan, unread = linked(st, project)   # once for both axes: it reads other stores and git
+    return {"project": project, "forecast": "; ".join(x for x in (heading(fc), unread) if x),
+            "as_of": (fc or {}).get("as_of"),
             "trees": {a: tree(st, fc, a, project, at_once, plan) for a in AXES}}
 
 
@@ -443,9 +464,9 @@ def _glyph(state: str, plain: bool) -> str:
 def label(node: dict, depth: int = 0, width: int = WIDE, plain: bool | None = None,
           working: dict[str, str] | None = None) -> str:
     """A node's row, its columns aligned at ``depth`` (each level indents ``GUIDE``): a milestone's name, counts, bar
-    (from ``WIDE`` columns) and dates; an item's state, priority, id, gates and band, what it waits on, then (the waves
-    axis) the wave it was carried from, its PR and the session ``working`` on it ({item: session}, ``sessions_of``); a
-    lot's round, number and chain; a group's name."""
+    (from ``WIDE`` columns) and dates; an item's state, priority, id, gates and band, then (the waves axis) the wave it
+    was carried from, its PR and the session ``working`` on it ({item: session}, ``sessions_of``), then what it waits
+    on; a lot's round, number and chain; a group's name."""
     plain = words() if plain is None else plain
     name_w = max(12, NAME_W - GUIDE * depth)
     kind = node["kind"]
@@ -464,9 +485,10 @@ def _item_label(node: dict, name_w: int, plain: bool, session: str = "") -> str:
     gates = " ".join((g if plain else GATES[g][0] + " " + GATES[g][1]) for g in node["gates"])
     head = f"{_glyph(node['state'], plain)} {node['priority'] or '-':<3} {node['name']}"
     text = f"{head:<{name_w + 12}}  {node['state']:<8} {gates}".rstrip()
-    extra = [x for x in (node["when"], node.get("after") and f"after {node['after']}",
+    extra = [x for x in (node["when"],
                          node.get("carried") and ("carried from " if plain else "↩ ") + node["carried"],
-                         node.get("pr") and f"PR {node['pr']}", session and f"session {session}") if x]
+                         node.get("pr") and f"PR {node['pr']}", session and f"session {session}",
+                         node.get("after") and f"after {node['after']}") if x]   # last: a long one is what gets cut
     return "  ".join([text, *extra])
 
 
@@ -495,7 +517,7 @@ def lines(panel: dict | None, axis: str = "milestones", width: int = WIDE, plain
             out.append(f"  {g['project']}: error: {g['error']}")
             continue
         head = f"  {g['project']}: {g['forecast']}" if len(groups) > 1 else f"  {g['forecast']}"
-        out += [head, *(f"  {x}"[:width] for x in g.get("unread") or [])]
+        out.append(head)
         nodes =(g.get("trees") or {}).get(axis) or []
 
         def walk(ns: list[dict], prefix: str, depth: int) -> None:
