@@ -2,6 +2,251 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.12.1 — 2026-12-23 — wave s17: Linux servers without a desktop (the systemd-creds keystore, a bare python3, uv's Python), a merger per repo, brain next --all, claims that stop double work, post-quantum reseal
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` and runs `brain sync`. A brain whose `config.json` declares
+   `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
+   commands this release adds are not there (`brain launch`, `brain next --all` and `--scope`, `brain release
+   status`'s freshness, `brain vault reseal --pq`), and a Linux without a desktop keyring still needs its keystore
+   chosen by hand. Do it on every machine, and in the brain's CI, before any optional key of this release is written
+   (below), `merge.repos` above all: an older engine notes the key outside CI and refuses it in CI, and keeps reading
+   `merge.merger`, so two machines could merge one repo.
+2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered: until then a session keeps
+   the old shell prefilters. `tokenguard.sh` leaves open the Read and Grep gaps this release closes, and `guard.sh`
+   does not send a `systemd-creds` command to the guard, so its new refusal is not in force there. The guard's Python
+   checks, the tool paths among them, apply as soon as the engine is installed.
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`); by hand,
+   `brain check --public --history` in a checkout they skipped, before its next push.
+
+Nothing to run for the rest. The optional keys of this release (`merge.repos.<owner/name>.merger`, a host's recipe
+under `hosts.<machine>`, both under ### Added) are each off until you write them. Two protections refuse what 0.12.0
+let through, and the owner chose to ship them in this patch (2026-12-23): `brain graph export` refuses a store of
+the personal sphere unless `--personal` is passed, which an agent's session cannot pass (### Changes); and with
+claims on, a second open PR for one item is refused at `gh pr create` and blocked by `brain merge-ready` (### Added,
+« Two machines no longer build the same item unseen »).
+
+### Added
+
+- The items that just became free to start: `brain next`, `brain next --all` and the alerts pass (source `ready`, level
+  info, never with `--quick`) announce a startable item whose last prerequisite was met in the last 3 days, in a wave or
+  in none (`brain.ready`, docs/next-all.md « Ready », `wi-brain-dependency-ready-alert`). `brain next --json` gains
+  `ready` and `gate`.
+- A prerequisite merged in the engine is met only once the release `config.json` pins holds it, for `brain next` and
+  `brain wave plan` too: the row says « merged in brain #470, not in the pinned release ». An item of the engine itself
+  stays free at the merge (`brain.releasedeps`). Read from git in the engine's clone; off without a pin, and said when
+  there is no clone here or git fails. `brain wave plan --json` gains `unreleased` and `gate`.
+- `brain launch`, stage 2 of a launch (`brain.launch`, docs/launch.md, `wi-brain-launch-recipe`): it settles the
+  machine it runs on from its recipe, step by step, each read from the machine. The plan changes nothing: your gestures
+  in order with their exact commands (the lingering session, the GitHub login or limited token, the engine and its
+  plugin, git's identity, the seat, the notification topic), each skipped once done; then what the brain does (the
+  profile, the clones, the schedules, the projects' own install commands) and the checks (the rules a session starts
+  with, `brain doctor`). `--apply` is yours, in your own terminal (refused in an agent's session, a floor gesture of the
+  automation catalogue): it does the brain's steps, then reads everything again. A cut run is resumed by the next one, a
+  second run changes nothing. `--json` is a `lifecycle.report/v1` document; `brain queue`, on that machine, lists the
+  gestures the last apply left. The GitHub token is typed into `gh`, and the command does not read, store or print
+  it; a credential written in the registry's `origin` URL is still copied into each clone's, as `brain projects clone`
+  does (docs/launch.md says how to take it out first).
+- The recipe, in `config.json` `hosts.<machine>` beside `repos_root`: `profile`, `projects`, `harnesses`, `schedules`,
+  `github`, `item` and `install` (a project's own command, its plan and what it prints once done), each optional, checked
+  by `brain config --check`. `projects` narrows `brain projects clone` to what the machine holds; `schedules: false` takes
+  a machine out of the registry's schedules; `profile` stands in for `tier` there. An engine before this version refuses
+  these keys in CI (a note elsewhere): write them once every machine and your brain's CI run it.
+- `lifecycle.report/v1`: the one JSON document a brick's lifecycle verb prints (`status`, `install`, `update`, `verify`,
+  `rollback`, `uninstall`), with its three exit codes (0 done, 1 failed, 2 refused), in the contract registry
+  (`lifecycle-report`, docs/lifecycle.md, `brain.lifecycle`, `wi-brain-lifecycle-report-format`). A step that did not run
+  has `ok: null` and says why; a run that passed without it is `partial`. A reader ignores a key it does not know and
+  refuses a higher `v` by name.
+- `brain release verify --json` prints it in place of its own record (`checks` are now `steps`, `pin` is `desired`), its
+  progress on stderr; without a planning brain it prints a refusal (exit 2, as before). `verified.json` keeps its shape.
+- A merger per repo: config.json `merge.repos.<owner/name>.merger` names the machine that merges that repo, before
+  the brain-wide `merge.merger`, so one machine can run the engine's merge train while another merges the brain's own
+  repo. `brain ship PR`, `brain merge-ready` and the night judge by the PR's repo; `brain ship --run` starts on a
+  machine some repo names, refuses a queued PR of a repo merged elsewhere and reads the ship requests of the repos it
+  merges. The guard `merges:merger` still reads `merge.merger` alone (`wi-brain-merger-per-repo`).
+- `brain next --all` and `brain next --scope REF [--top N] [--explain] [--json]`: every project of the registry (or of
+  a node of the scope tree) in one table, with its open wave, its open items startable, doing, blocked, waiting on the
+  owner or claimed, and its next ones; then the open items of all of them in four groups: small with a large effect,
+  medium with a large effect, large ones, everything else (`brain.backlog`, docs/next-all.md, `wi-brain-next-all`). A
+  large effect is a P0 or a P1, or a P2 that frees 5 open items or more, directly or through others. A project whose
+  items live in another store counts those and says where, a read-only one says so, what waits on the owner is marked.
+  `--json` is the output contract `next-all` (`next-all/v1`).
+- The queue, the cockpit, `brain status` and the waves read what an item waits on and what it frees from one place
+  (`brain.chain`); their output is unchanged.
+- Two machines no longer build the same item unseen, with claims on (config.json `coordination.claims`; nothing
+  changes with claims off). A lot's first prompt claims the item its task names (the prompt hook, in the background:
+  claimed, held by another worker, or not taken, said in one line at the next prompt or tool call after it), so a
+  lot started from a hand-written brief holds its claim too. The claim runs detached, as the Stop hook's renewal does,
+  its network calls bounded at 120 s in all, so no prompt waits on it; the tool hook (`budget.sh`) says its outcome
+  too, so a lot whose task is its only prompt hears it within one tool call (`wi-brain-claimstart-detached`,
+  `wi-brain-claim-outcome-posttooluse`);
+  `gh pr create` (and `gh pr new`) is refused while another open PR of the repo adds a changelog fragment of the
+  same item (the guard's `merges:same-item`, `gh api`'s POST on `.../pulls` included), and `brain merge-ready`
+  blocks the later of two open PRs of one item (`same-item`, failing closed when the open PRs cannot be read).
+  README, « The claim taken by the work's start » and « One item, one open PR »; docs/guards.md
+  (`wi-brain-no-double-work`).
+- `brain vault reseal --pq [--key NAME=age1pq1...] [--apply]` moves every key of the vault to post-quantum in one sitting
+  (`brain.vaultmove`, docs/vault.md « Every key to post-quantum: one sitting », `wi-brain-vault-pq-recipients`). age
+  refuses classic and post-quantum keys in one file, and since 1.4 a plain `age-keygen` makes post-quantum ones: one new
+  key beside the old ones stopped every seal. The plan reads only; `--apply`, in the owner's own terminal, makes this
+  machine's new device key, takes the new paper recovery key typed from its paper, tries the new keys together, declares
+  them in `config.json` in one write, runs the canary and the drill, then seals every sealed file and app secret again.
+  A run cut short is finished by the same command; no key is deleted before `brain vault device forget-previous`.
+- A vault's keys are all classic or all post-quantum. `brain vault seal`, `brain secrets seal`, the spool and the
+  re-seals refuse a mix before anything is written and name the key to change; `brain vault recipient add` refuses the
+  key that would make one, `brain check --all` a `config.json` that holds one. `brain vault device init` makes a key of
+  the vault's class on every age.
+- `brain health vault` and `brain vault status` warn when age 1.4 or later meets a classic vault, and when an age before
+  1.3 meets a post-quantum one. `brain vault status --json` gains `age_version`, `key_class` and `mixed`.
+- A Linux without a desktop keyring chooses its keystore by itself, with no variable to set: `systemd-creds` when
+  systemd is 256 to 263 and can use a TPM2, for `brain vault device init` and `brain msg key init` alike.
+  `brain vault status` names the keystore it took, why, and what seals the device key (from systemd 262, the chip's
+  storage root key pinned too); `BRAIN_KEYSTORE` stays an override. Without a TPM2 nothing is chosen, and the message
+  says what the owner may do: systemd falls back on its host key, a file of the same disk, without a word, so the brain
+  reads each new entry's header and refuses one made without the chip. It knows every header systemd 256 to 263 writes;
+  on a newer systemd it does not choose `systemd-creds` by itself, and refuses an entry under a header it does not know
+  as such, the entry in place left as it is (docs/vault.md, « The keystore is chosen by itself »). Going back to 0.12.0
+  on such a machine needs `BRAIN_KEYSTORE=systemd-creds`.
+
+### Fixes
+
+- `brain check --public --history` no longer reports the engine's own generated lines as text copied from a private
+  repo: the banner of a README (`brain docs render`), the legend and the domain table's head of a `FEATURES.md`
+  (`brain features render`). The first push of a generated file to a public repo was refused when a private repo of the
+  registry had one too. Only a line that is exactly one of them is left out, and only from the `copied` check.
+- The test of `brain loops`' table no longer fails from 2026-12-21 on: its fixture's weekly loop was last run on
+  2026-12-07, so two missed periods later the command printed the missed-loop warning first, and the warning names
+  `weekly-digest` before the table does. The test now compares the table's rows only. Every CI run on main was red
+  from that day.
+- `brain serve`: `GET /v1/items/<id>` answers an id that holds a slash (a document's, a test's, a workflow's),
+  percent-encoded, and one with `=` or `%`; it was a 404. A raw slash, an empty step, `.` or `..` is still refused
+  (`wi-brain-api-item-slash-ids`).
+- A relative `--store` with `--project P` is read under P's root when P holds a store there: from another project's
+  folder, that folder's store was read under P's name, class and floor (`wi-brain-graph-reads-small-gaps`).
+- `brain graphs search` and `brain graph export` (JSON-LD and lens) work out a store's class with each declared machine
+  path resolved once per store instead of once per file: on a store of 3,800 files, minutes become seconds
+  (`wi-brain-graphs-search-class-cost`).
+- The installer finds a Python 3.10 or later that uv installed, and never builds the venv from an older one: `install.ps1`
+  asks each Python its version and takes the first recent enough among the PATH's, uv's (`uv python find`) and the `py`
+  launcher's list; its `create   venv` line names the one taken, its version and where it was found, a `skip` line each
+  one passed over, and a `-Python` older than 3.10 is refused. `preflight.sh` counts uv's Python as there too
+  (`wi-brain-install-uv-python`).
+- `install.ps1` no longer creates another machine's Claude project folders: a memory note is copied only into a project
+  folder this machine has (or the one `BRAIN_MEMORY_MAP` names), the others said on a `skip` line. A folder an earlier
+  installer created stays; delete it when it holds only `memory/` and no project of this machine has that path
+  (`wi-brain-installer-foreign-memory-keys`).
+- `install.ps1 -ExportMemory` follows the memory sync's rules, and so needs the brain command installed: only the projects the brain knows, each note after the
+  secret scan (one with a hit stays on the machine, its line and pattern named, and the run exits 1), and a note of the
+  brain is replaced only when this machine alone changed it since its last sync; otherwise its version goes beside it as
+  `<name>.conflict-<machine>.md` (`wi-brain-installer-foreign-memory-keys`).
+- The installer and `preflight.sh` pass over a Python that cannot make a venv: on Debian and Ubuntu, a `python3` without
+  `python3-venv` was taken before uv's, and the venv step then failed. The `skip` line says why, and names the package
+  (`wi-brain-installer-python-without-venv`).
+- `brain next` and `brain wave plan` read a prerequisite that another store of the registry holds in that store: a done
+  item of another project no longer reads as unmet (`wi-brain-next-all`).
+- `brain queue apply` no longer stops the `-Apply` of a brain's installer after 15 minutes while its last step,
+  `brain release verify`, may run the brain's tests for an hour: the run has that step's own limits more, read for the
+  brain the installer verifies (`-Personal`, else the brain whose own installer it is, else the personal one), and
+  follows them when they move; `-NoTests` leaves the tests' out. Any other command, a project's own
+  `install.ps1` included, keeps the 15 minutes (`wi-brain-queue-apply-install-timeout`).
+- `brain item show`, `brain items`, `brain adr show` and `brain serve` answer when an edge of the store names a node no
+  store holds (a merge that lost it): the edge is left out, and the count and the first ones are said on stderr
+  (`brain serve`'s log). Every read of the store failed before. `brain check` and `brain graph export` still refuse it
+  (`wi-brain-reads-skip-broken-edge`).
+- The engine's test suite passes on a Linux whose only Python is `python3` (Ubuntu 26.04): a signal test ran a bare `python` (`wi-brain-test-bare-python`).
+- The guards read a tool's own path as Claude Code opens it: trimmed of the spaces at either end, `~` and `~/x` in
+  the user's folder, no variable expanded, and on Windows Git Bash's `/c/x` as `C:/x`, in the call's working folder
+  too. Under config.json
+  `guards.refuse_token_read`, a Read, Grep, Edit or Write of the machine's token written `/c/...`, or with a space
+  before it, no longer passes the check, and the Read and Grep hook (`tokenguard.sh`) starts the full check for such
+  a spelling; an edit of a production checkout, of the usage override or the chain roots' file, or of the locked
+  floor's config.json is refused by these spellings too, and the production guard no longer reads a `$` in an
+  edit's path as a variable (it let `src/$x.py` through). An ordinary Read or Grep still starts no Python
+  (`wi-brain-tokenguard-git-bash-tool-paths`).
+- Under config.json `guards.refuse_token_read`, the Read and Grep hook (`tokenguard.sh`) no longer lets through, without
+  asking the full check, a Grep of the brain's home by its 8.3 name or by a junction followed by a dot segment or a
+  doubled separator, one whose working folder is such a junction or short name, one of the folder that holds the
+  file `BRAIN_IPC_TOKEN_FILE` names, and one of a folder of the home above it, reached through a link, a drive letter
+  mapped to a folder or not: it compares the files themselves, where it only looked for names. An ordinary Read or Grep
+  still starts no Python, also when the home's `ipc` folder is a link to a folder of the home or, outside Windows, when
+  the token's file is one; on Windows, a Grep of any folder now starts it when that file is a link, and outside Windows
+  a call whose path holds a `..` does (`wi-brain-tokenguard-prefilter-gaps`).
+- `brain vault reseal --apply` and `brain secrets reseal --apply` replace an old copy only once the new one opened with
+  this machine's key to the same content. `brain secrets reseal --apply` keeps a secret's recovery key until the new one
+  was drilled, as `brain vault reseal` did. A locked file or a full disk is that file's error, the others go on.
+- `brain vault canary` opens this machine's canary with its previous key until `config.json` declares the new one: a
+  rotation waiting for its pull request no longer turns `brain health vault` red.
+- `brain vault device forget-previous` waits for the apps' secrets too: it deleted the only local key of those not
+  sealed again yet; the steps printed by a rotation name `brain secrets reseal --apply`. A rotation or a `forget-previous` killed midway is finished by running it again.
+- A machine's key is read in the keystore it was created in (`device.json`, `stream/key.json`), whatever was installed
+  or is running since; `secret-tool` on a server with no Secret Service is no longer taken for a desktop.
+- On Linux, a key that is there but does not open (a TPM2 cleared, a keyring locked or not answering) is said so by
+  `brain vault status`, `brain health vault`, the canary, `brain secrets env` and `brain msg`. It was read as "no
+  key", and `brain vault device init` could create another one over it.
+- `brain msg key init --rotate` that stops midway puts the keystore back as it was: run again, it lost the key the
+  other machines still seal to. A failed `brain vault device init` says when the keystore could not be put back.
+- `brain uninstall --purge` holds the vault's folder while it holds this machine's keys (`systemd-creds`) and
+  `keystore` is not confirmed: it removed the keys it said it held.
+- The guard refuses `systemd-creds decrypt` in an agent's session, as the other keystores' readers (T05).
+- The Python `keyring` package is no longer taken by itself on a Linux where no desktop's keyring is behind it, nor
+  through its own backend to a Secret Service that has no keyring to write to (gnome-keyring on a server).
+- In a linked worktree of a registered checkout, the other stores an edge names (`--foreign-store`, the foreign
+  nodes, the ids `brain item link` accepts, `brain next`'s prerequisites, the decision impact) and the registry of
+  modules another store keeps (config.json `modules.store`) are read in the worktree, at its commit, for the projects
+  registered at that checkout or in a folder of it (`brain.projects.seen_from`), not from the main checkout's copies.
+  A store the worktree lacks is still read in the main checkout when the main checkout holds it untracked (ignored,
+  a repo of its own), under the label it has there (`lab:ext/graph`, never an absolute path of the machine); one the
+  main checkout tracks is not at the worktree's commit and is not read. The one writer of the views runs in such a
+  worktree at origin's tip: while the main checkout lagged (a registry found through `$BRAIN_PERSONAL` or
+  `$BRAIN_PROJECTS`), a store whose edges name an id only the tip holds did not load there (« unknown target », its sync
+  failed, `brain views --write --commit` committed nothing), and a store that loaded got its board's blockers and its
+  module views from the main checkout's statuses and `modules.yaml`. The main checkout's copy of a store no longer
+  counts as another store for that store itself, so an id deleted on the tip no longer resolves from it.
+  `brain graph export` classes a worktree's file at its own place and as the same file of the main checkout
+  (`classes.stores` globs and machine paths, a worktree beside the checkout or inside it), the strictest kept and an
+  undeclared place counting as private, so a confidential store is refused from a worktree as it is from the main
+  checkout; it also leaves out a personal-sphere id that the tip alone holds (`wi-brain-worktree-crossstore-read`).
+
+### Changes
+
+- `brain graphs --all`, its atlas and its search leave out the projects of the personal sphere, and `brain graph export`
+  refuses their stores and leaves their nodes out of another store's document: the rule of `brain serve` (the sphere
+  `personal`, or a class floor of confidential or stricter), now shared. Each says what it left out. The new
+  `--personal` lets them through in the owner's own terminal; an agent's session is refused it. One project's list and
+  search (`--project P`, or from its folder) answer as before (`wi-brain-commands-personal-sphere`).
+- `doc.stale` names the docs worth a re-read, not every doc whose cited node moved: a cited node counts as changed only
+  when its status, its title or its existence did (a priority or a progress note no longer does; a removed node
+  does, until `brain sync` drops its citation), and a doc under a dated folder (`docs/trials/2026-11-03-x/README.md`) is `dated-spec`, so exempt, as a dated
+  file is. `brain audit --diff`'s `doc.reread` follows the same rule. The first `brain sync` rewrites
+  `notes/docs_graph.md` accordingly (`wi-brain-doc-stale-noise`).
+- `brain release apply` fast-forwards the brain's own checkout before it reads the pin, by the engine clone's rule (on
+  its default branch, clean, in no merge or rebase; never switched, reset or stashed): once the pin PR merged, the one
+  command installs the release on any machine, with no `git pull` and no path. A checkout it cannot move is said and
+  left, and the install refused when its pin is not the default branch's; an agent's session, a run
+  with no terminal nor `--yes`, and `--offline` pull nothing (`wi-brain-release-apply-pulls`).
+- An engine clone ahead of its remote is said up to date « with commits of its own », no longer « fast-forwarded » to
+  an older commit (`brain refresh`, `brain release apply`).
+- Neither fast-forward writes over a local file any more: git itself refuses it (`--no-overwrite-ignore`), one it
+  ignores included, whatever the kind or the case of the path the remote brings, and from a brain kept in a folder of
+  its repository; the paths are named and the checkout left as it is.
+- A fast-forward that git stops half way (a file another program holds open, on Windows; the deadline) is said as it
+  is, HEAD and the files read again: how many paths differ, and the command that keeps them all aside
+  (`git stash push --include-untracked`), or none where a stash would not hold. `brain release apply` then installs
+  nothing.
+- `brain release apply` refuses a pin that `config.json` holds as an uncommitted change (HEAD pins another): the rest
+  of the checkout may be older than it. Any other changed file still stops nothing. The default branch's pin is read in
+  the brain's folder, for a brain kept in a folder of its repository too.
+- `brain release status` says whether this machine's last verify still speaks of what runs here: `proof` fresh, partial,
+  failed, or stale once the engine or the pin moved since (`wi-brain-release-verify-freshness`).
+- `install.ps1 -Apply` with a personal brain ends with `brain release verify`, the brain's own tests included (minutes);
+  `-NoTests` leaves them out. A check that fails is said and recorded, the install stays. `brain release apply` verifies
+  once, after the installer; the first apply from an engine before this release verifies twice.
+- `brain release verify` says « passed, partial » and what it left out when pytest is missing or with `--no-tests`, and
+  records it.
+
 ## 0.12.0 — 2026-12-15 — a faster engine (read index, lazy imports), the machine sampler, safer merges and hand-overs, post-quantum messages
 
 ### Upgrade
