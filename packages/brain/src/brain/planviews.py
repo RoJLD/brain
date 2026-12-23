@@ -12,6 +12,11 @@ VIZ-1, VIZ-2): the Tree, the backlog's WBS on two axes, read at zero token from 
               the rest after them, the items carried in first; an item shows its PR (``props.pr``), the session
               working on it (a live session whose report names it, ``sessions_of``) and the wave it was carried from.
 
+An open item says what it waits on (« after wi-x »), its prerequisites read as ``brain next`` reads them
+(:func:`linked`; wi-brain-prerequisites-read-alike): each in the store that holds it, an engine change met only once the
+pinned release holds it. A row without that mark is an item brain next holds for no prerequisite, unless the heading
+says that they could not be read.
+
 ``only`` keeps the P0 and P1 items and what holds them (the app's ``f``).
 
 A milestone's row: its items done out of its live items, counted through its sub-milestones
@@ -32,7 +37,7 @@ from __future__ import annotations
 import os
 from datetime import date
 
-from . import forecast, resume, sessions, waves
+from . import forecast, projects, resume, sessions, waves
 
 AXES = ("milestones", "waves")
 URGENT = ("P0", "P1")   # the f filter's priorities
@@ -140,12 +145,57 @@ def _item_order(x: dict) -> tuple:
             x["id"])
 
 
-def _links(st: resume.Store, axis: str) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+def linked(st: resume.Store, project: str) -> tuple[waves.Plan, str]:
+    """(the plan of ``st``, its prerequisites read as brain next reads them (brain.ready.link), what could not be read,
+    '' when all was). The root and the stores of ``project``, found by its name (:func:`_registered`), say which other
+    stores and which pinned release to read. A name no registry holds, or a registry that cannot be read, leaves the
+    store's own reading, and says so: the tree is drawn whatever they say. A store where nothing waits reads neither
+    another store nor git. Read again when the project's own files change (the cockpit watches those alone)."""
+    from . import ready
+    plan = waves.build(st.nodes, st.edges)
+    if not any(plan.deps.values()):
+        return plan, ""
+    alone = "prerequisites read in this store alone"
+    try:
+        p = _registered(project)
+        if p is None:
+            return plan, f"{alone} ({project or 'it'} is not in the registry)"
+        for store in projects.stores_of(p):
+            ready.link(plan, p.root, store, plan.gate)   # the gate read once
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - brain check says why: a panel never goes down with it
+        return waves.build(st.nodes, st.edges), f"{alone} ({type(exc).__name__}: {' '.join(str(exc).split())[:80]})"
+    said = plan.gate.error if plan.gate is not None else ""
+    return plan, f"engine releases not checked ({said}): a merged change counts as met" if said else ""
+
+
+def _registered(project: str) -> projects.Project | None:
+    """The project of that name: in this machine's registry, else in the one of the brain this command runs in, else
+    that brain itself when it has no registry; None when none has it."""
+    from . import paths
+    p = projects.load().get(project)
+    if p is None and project:
+        root = paths.find_root()
+        here = projects.for_root(root)
+        p = projects.load(root).get(project) or (here if here.name == project else None)
+    return p
+
+
+def _after(plan: waves.Plan, nid: str) -> str:
+    """What an open item waits on, in brain next's words: its open prerequisites, then those merged in the engine that
+    the pinned release does not hold; '' when nothing holds it."""
+    if plan.status(nid) not in waves.OPEN:
+        return ""
+    from . import lots   # here: brain.lots reaches brain.cockpit, which imports this module
+    late = plan.unreleased(nid)
+    still = [d for d in dict.fromkeys(plan.blockers(nid)) if d not in late]
+    return ", ".join([*still, *([lots._unreleased(late)] if late else [])])
+
+
+def _links(st: resume.Store, axis: str, plan: waves.Plan) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """({milestone: the work items directly part of it}, {milestone: the milestones part of it}), in one pass; on the
     waves axis an open item carried out of a closed wave sits in the wave it is in now (brain.waves' ``wave_of``)."""
     items: dict[str, set[str]] = {}
     subs: dict[str, set[str]] = {}
-    plan = waves.build(st.nodes, st.edges)   # the lots read its depends_on too
     for e in st.edges:
         src, dst = e.get("from"), e.get("to")
         if e.get("type") != "part_of" or (st.nodes.get(dst) or {}).get("type") != "Milestone":
@@ -163,18 +213,19 @@ def _links(st: resume.Store, axis: str) -> tuple[dict[str, set[str]], dict[str, 
                     items.get(w, set()).discard(n["id"])
                 if now:
                     items.setdefault(now, set()).add(n["id"])
-    return items, subs, plan
+    return items, subs
 
 
 class _Ctx:
     """What building one project's tree on one axis reads: the store, the forecast and the links."""
 
     def __init__(self, st: resume.Store, fc: dict | None, axis: str, project: str,
-                 at_once: int = AT_ONCE) -> None:
+                 at_once: int = AT_ONCE, plan: waves.Plan | None = None) -> None:
         self.st, self.fc, self.axis, self.project, self.at_once = st, fc, axis, project, at_once
         self.items, self.undated = _item_forecast(fc)
         self.cal = _calibrated(fc)
-        self.members, self.subs, self.plan = _links(st, axis)
+        self.plan = plan if plan is not None else linked(st, project)[0]   # the lots read its depends_on too
+        self.members, self.subs = _links(st, axis, self.plan)
         self.order = {w: k for k, w in enumerate(self.plan.waves)}   # brain.waves' order: its sequence, else release
         self.seen: set[str] = set()
 
@@ -188,6 +239,7 @@ class _Ctx:
 
     def item(self, nid: str) -> dict:
         node = _item(self.st, nid, self.items, self.undated, self.cal, self.project)
+        node["after"] = _after(self.plan, nid)
         if self.axis == "waves":   # its PR and the wave it was carried from (wi-brain-tui-waves)
             came = self.plan.carried_in(nid)
             pr = " ".join(str(((self.st.nodes.get(nid) or {}).get("props") or {}).get("pr") or "").split())
@@ -308,13 +360,14 @@ def _items_folded(rows: list[dict], project: str, parent: str) -> list[dict]:
 
 
 def tree(st: resume.Store, fc: dict | None, axis: str = "milestones", project: str = "",
-         at_once: int = AT_ONCE) -> list[dict]:
+         at_once: int = AT_ONCE, plan: waves.Plan | None = None) -> list[dict]:
     """The roots of one project's tree on ``axis`` (``AXES``): its eras, then the group of no era, then the open items
     of no milestone (of no wave, on the waves axis); each node ``{key, kind, id, project, name, ..., children}``,
-    ``fold`` on the groups the tree shows folded; ``at_once`` the lots a round holds (the waves axis)."""
+    ``fold`` on the groups the tree shows folded; ``at_once`` the lots a round holds (the waves axis); ``plan`` what
+    :func:`linked` gave, when already read."""
     if axis not in AXES:
         raise ValueError(f"{axis}: one of {', '.join(AXES)}")
-    c = _Ctx(st, fc, axis, project, at_once)
+    c = _Ctx(st, fc, axis, project, at_once, plan)
     ms = {m["id"]: m for m in st.of_type("Milestone") if m.get("status") != "dropped"}
     roots = [_milestone(c, e["id"]) for e in sorted((m for m in ms.values() if _kind(m) == ERA), key=lambda m: m["id"])]
     what = "wave" if axis == "waves" else "milestone"
@@ -350,9 +403,14 @@ def _group(project: str, name: str, unit: str, children: list[dict], fold: bool)
 
 def collect(st: resume.Store, fc: dict | None, project: str, at_once: int = AT_ONCE) -> dict:
     """One project's part of the cockpit's ``plan`` panel: the forecast's heading and the tree on each axis
-    (``at_once``: the lots a round holds, the caps in force, brain.lots.caps_in_force)."""
-    return {"project": project, "forecast": heading(fc), "as_of": (fc or {}).get("as_of"),
-            "trees": {a: tree(st, fc, a, project, at_once) for a in AXES}}
+    (``at_once``: the lots a round holds, the caps in force, brain.lots.caps_in_force). What could not be read of the
+    prerequisites is said in the heading, which the app and its text twin both show."""
+    from . import ready
+    plan, unread = linked(st, project)   # once for both axes: it reads other stores and git
+    unread = ready.plain(unread).replace("[", "(").replace("]", ")")   # « [Errno 2] »: the app reads markup in a heading
+    return {"project": project, "forecast": "; ".join(x for x in (heading(fc), unread) if x),
+            "as_of": (fc or {}).get("as_of"),
+            "trees": {a: tree(st, fc, a, project, at_once, plan) for a in AXES}}
 
 
 def only(nodes: list[dict], levels: tuple[str, ...] = URGENT) -> list[dict]:
@@ -409,8 +467,8 @@ def label(node: dict, depth: int = 0, width: int = WIDE, plain: bool | None = No
           working: dict[str, str] | None = None) -> str:
     """A node's row, its columns aligned at ``depth`` (each level indents ``GUIDE``): a milestone's name, counts, bar
     (from ``WIDE`` columns) and dates; an item's state, priority, id, gates and band, then (the waves axis) the wave it
-    was carried from, its PR and the session ``working`` on it ({item: session}, ``sessions_of``); a lot's round,
-    number and chain; a group's name."""
+    was carried from, its PR and the session ``working`` on it ({item: session}, ``sessions_of``), then what it waits
+    on; a lot's round, number and chain; a group's name."""
     plain = words() if plain is None else plain
     name_w = max(12, NAME_W - GUIDE * depth)
     kind = node["kind"]
@@ -431,7 +489,8 @@ def _item_label(node: dict, name_w: int, plain: bool, session: str = "") -> str:
     text = f"{head:<{name_w + 12}}  {node['state']:<8} {gates}".rstrip()
     extra = [x for x in (node["when"],
                          node.get("carried") and ("carried from " if plain else "↩ ") + node["carried"],
-                         node.get("pr") and f"PR {node['pr']}", session and f"session {session}") if x]
+                         node.get("pr") and f"PR {node['pr']}", session and f"session {session}",
+                         node.get("after") and f"after {node['after']}") if x]   # last: a long one is what gets cut
     return "  ".join([text, *extra])
 
 
@@ -461,7 +520,7 @@ def lines(panel: dict | None, axis: str = "milestones", width: int = WIDE, plain
             continue
         head = f"  {g['project']}: {g['forecast']}" if len(groups) > 1 else f"  {g['forecast']}"
         out.append(head)
-        nodes = (g.get("trees") or {}).get(axis) or []
+        nodes =(g.get("trees") or {}).get(axis) or []
 
         def walk(ns: list[dict], prefix: str, depth: int) -> None:
             for k, n in enumerate(ns):
