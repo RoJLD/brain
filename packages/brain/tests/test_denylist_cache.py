@@ -93,7 +93,20 @@ def _git_file(repo: Path, d: Path, text: str) -> Path:
     return d
 
 
-def _shapes(lab: Path, tmp_path: Path, make_repo) -> dict[str, Path]:
+@pytest.fixture
+def shutter():
+    """Closes a folder for the time of one test: left closed, neither pytest nor rm -rf could delete it."""
+    closed = []
+
+    def close(folder: Path) -> None:
+        closed.append(folder)
+        folder.chmod(0o600)
+    yield close
+    for folder in closed:
+        folder.chmod(0o700)
+
+
+def _shapes(lab: Path, tmp_path: Path, make_repo, shutter) -> dict[str, Path]:
     """The shapes the file system does not settle alone, by name."""
     out = {}
     bare = tmp_path / "bare.git"
@@ -146,17 +159,17 @@ def _shapes(lab: Path, tmp_path: Path, make_repo) -> dict[str, Path]:
         for shut in ("objects", "refs"):
             stub = lab / "notes" / f"shut-{shut}"   # git goes past a .git whose objects or refs it may not enter
             shutil.copytree(lab / ".git", stub / ".git")
-            (stub / ".git" / shut).chmod(0o600)
+            shutter(stub / ".git" / shut)
             out[f"a .git whose {shut} cannot be entered"] = stub
     out["a .git file that points nowhere"] = _git_file(lab, tmp_path / "lost", "gitdir: ../nowhere\n")
     out["a .git file that is none"] = _git_file(lab, tmp_path / "text", "a note\n")
     return out
 
 
-def test_every_other_shape_is_asked_of_git(lab, tmp_path, make_repo, runs):
+def test_every_other_shape_is_asked_of_git(lab, tmp_path, make_repo, runs, shutter):
     """The file system's answer is taken for two shapes only: whatever else a folder's ``.git`` is made to say, git is
     the one that reads it."""
-    for name, d in _shapes(lab, tmp_path, make_repo).items():
+    for name, d in _shapes(lab, tmp_path, make_repo, shutter).items():
         assert paths.git_place(d) is None, name
         want = _asked(d)
         runs.clear()
