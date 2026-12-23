@@ -670,7 +670,9 @@ GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them f
 LFS_READ = 1024
 LFS_HEADER = re.compile(r"git-media|hawser|git-lfs")
 LFS_VERSIONS = ("https://git-lfs.github.com/spec/v1", "https://hawser.github.com/spec/v1", "http://git-media.io/v/2")
+ATTR_KEPT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.~")   # what is left of a name compared to .gitattributes
 SCRATCH_BEAT = 60   # seconds between the touches of a check's scratch folder (brain.ship.Merger.sweep reads its age)
+CAT_TIMEOUT = 300   # seconds git cat-file --batch may take for one call
 
 
 def _git_input(repo: Path, args: list[str], data: bytes) -> bytes:
@@ -707,12 +709,42 @@ def lfs_pointer(head: bytes) -> bool:
     return False
 
 
-def _blob_heads(repo: Path, shas: list[str]) -> dict[str, bytes]:
-    """{sha: its first LFS_READ bytes} of each blob, git cat-file --batch streamed: a large blob is read past, never
-    held whole. :class:`PublicError` when an object is missing, the output is cut, git fails or takes over 300 s (fail
-    closed)."""
+class _Head:
+    """A blob's first :data:`LFS_READ` bytes (what git-lfs reads of it)."""
+
+    def __init__(self) -> None:
+        self.data = b""
+
+    def feed(self, chunk: bytes) -> None:
+        if len(self.data) < LFS_READ:
+            self.data += chunk[:LFS_READ - len(self.data)]
+
+    def result(self) -> bytes:
+        return self.data
+
+
+class _NamesLfsFilter:
+    """Whether a blob holds the words ``filter`` and ``lfs``, any case, its NUL bytes dropped (a UTF-16 text): an
+    attributes file must, to set filter=lfs (a value, a macro's too, is written out). Read whole, never held."""
+
+    def __init__(self) -> None:
+        self.tail, self.seen = b"", set()
+
+    def feed(self, chunk: bytes) -> None:
+        text = self.tail + chunk.lower().replace(b"\0", b"")
+        self.seen.update(w for w in (b"filter", b"lfs") if w in text)
+        self.tail = text[-5:]
+
+    def result(self) -> bool:
+        return len(self.seen) == 2
+
+
+def _blob_heads(repo: Path, shas: list[str], reader=_Head) -> dict[str, object]:
+    """{sha: what ``reader`` (a class: feed(chunk), result()) made of the blob}, by default its first LFS_READ bytes;
+    git cat-file --batch streamed by chunks of 1 MiB: a large blob is never held whole. :class:`PublicError` when an
+    object is missing, the output is cut, git fails or takes over :data:`CAT_TIMEOUT` s (fail closed)."""
     import threading
-    heads: dict[str, bytes] = {}
+    found: dict[str, object] = {}
     killed = threading.Event()
     with tempfile.TemporaryFile() as feed:
         feed.write("".join(f"{s}\n" for s in shas).encode("ascii"))
@@ -723,7 +755,8 @@ def _blob_heads(repo: Path, shas: list[str]) -> dict[str, bytes]:
         def kill() -> None:
             killed.set()
             p.kill()
-        timer = threading.Timer(300, kill)
+        timer = threading.Timer(CAT_TIMEOUT, kill)
+        timer.daemon = True
         try:
             timer.start()
             out = p.stdout
@@ -731,20 +764,19 @@ def _blob_heads(repo: Path, shas: list[str]) -> dict[str, bytes]:
                 row = out.readline().split()
                 if len(row) != 3 or not row[2].isdigit():
                     raise PublicError(f"git cat-file --batch: {b' '.join(row).decode('ascii', 'replace')[:80]}")
-                left = int(row[2])
-                head = out.read(min(left, LFS_READ))
-                left -= len(head)
+                left, blob = int(row[2]), reader()
                 while left > 0:
                     chunk = out.read(min(left, 1 << 20))
                     if not chunk:
                         break
+                    blob.feed(chunk)
                     left -= len(chunk)
                 if left or out.read(1) != b"\n":
                     raise PublicError("git cat-file --batch: its output was cut")
-                heads[row[0].decode("ascii")] = head
+                found[row[0].decode("ascii")] = blob.result()
         except PublicError:
             if killed.is_set():
-                raise PublicError(f"git cat-file --batch: over 300 s reading {len(shas)} blob(s)") from None
+                raise PublicError(f"git cat-file --batch: over {CAT_TIMEOUT} s reading {len(shas)} blob(s)") from None
             raise
         finally:
             p.stdout.close()
@@ -756,52 +788,83 @@ def _blob_heads(repo: Path, shas: list[str]) -> dict[str, bytes]:
             timer.cancel()
         if rc != 0:
             raise PublicError(f"git cat-file --batch failed ({rc})")
-    return heads
+    return found
 
 
-def _attr_lfs(repo: Path, paths: list[bytes], source: str = "") -> set[bytes]:
-    """The ``paths`` whose ``filter`` attribute is ``lfs``, under either case rule (a clone on a case-insensitive
-    file system matches ``*.DAT`` to ``x.dat``); the attributes of ``source`` (a commit: check-attr --source, git
-    2.40) or of the worktree."""
+def attr_file(path: bytes) -> bool:
+    """Whether a checkout may read the file at ``path`` as a .gitattributes, on any file system: its last part (``/``
+    or ``\\``), NFKC and case folded, less what is not in :data:`ATTR_KEPT` (HFS+ ignores some characters, NTFS drops
+    trailing dots and spaces and reads a stream after ``:``), starts with ``.gitattributes``, or is an NTFS short name
+    (``gi...~N``). Wider than git, never narrower."""
+    import unicodedata
+    name = unicodedata.normalize("NFKC", re.split(rb"[/\\]", path)[-1].decode("utf-8", "replace")).casefold()
+    kept = "".join(c for c in name if c in ATTR_KEPT)
+    return kept.startswith(".gitattributes") or (kept.startswith("gi") and "~" in kept)
+
+
+def _attr_lfs(repo: Path, paths: list[bytes], source: str) -> set[bytes]:
+    """The ``paths`` whose ``filter`` attribute is ``lfs`` in the commit ``source`` (check-attr --source, git 2.40),
+    under either case rule (a clone on a case-insensitive file system matches ``*.DAT`` to ``x.dat``). It only names
+    files: :func:`lfs_files` decides by the attribute files' own bytes."""
     if not paths:
         return set()
     found: set[bytes] = set()
     for case in ("false", "true"):
-        args = ["-c", f"core.ignorecase={case}", "check-attr", "--stdin", "-z",
-                *([f"--source={source}"] if source else []), "filter"]
+        args = ["-c", f"core.ignorecase={case}", "check-attr", "--stdin", "-z", f"--source={source}", "filter"]
         f = _git_input(repo, args, b"\0".join(paths) + b"\0").split(b"\0")
         found |= {f[i] for i in range(0, len(f) - 2, 3) if f[i + 2] == b"lfs"}
     return found
 
 
-def _tree_blobs(repo: Path, commit: str) -> list[tuple[bytes, str]]:
-    """(path, blob sha) of every blob of ``commit``'s tree."""
+def _told(repo: Path, paths: list[bytes], source: str) -> set[bytes]:
+    """:func:`_attr_lfs`, or nothing when git cannot tell (older than 2.40): the refusal then names the attribute
+    files (it stands either way)."""
+    try:
+        return _attr_lfs(repo, paths, source)
+    except PublicError:
+        return set()
+
+
+def _tree_blobs(repo: Path, commit: str) -> list[tuple[bytes, str, bool]]:
+    """(path, blob sha, a symbolic link) of every blob of ``commit``'s tree."""
     rows = []
     for row in _git_out(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
         meta, _, path = row.partition(b"\t")
         parts = meta.split()
         if len(parts) == 3 and parts[1] == b"blob":
-            rows.append((path, parts[2].decode("ascii")))
+            rows.append((path, parts[2].decode("ascii"), parts[0] == b"120000"))
     return rows
 
 
+def _flagged(rows: list[tuple[bytes, str, bool]], named: set[str]) -> list[tuple[bytes, str, bool]]:
+    """The attribute files of a tree (:func:`attr_file`) that may set filter=lfs: a symbolic link (where it leads is
+    not read), or a blob that names it (:class:`_NamesLfsFilter`)."""
+    return [(p, s, link) for p, s, link in rows if attr_file(p) and (link or s in named)]
+
+
+def _untold(path: bytes, link: bool, commit: str = "") -> str:
+    at = f"@{commit[:8]}" if commit else ""
+    return path.decode("utf-8", "replace") + at + (" (a symbolic link)" if link else " (names filter and lfs, no "
+                                                    "file of it told here)")
+
+
 def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
-    """What the scratch of :func:`check_head` reads only as an LFS pointer, its content on a server never called:
-    (the files of ``repo``'s HEAD: a tracked path whose attributes, as its tree sets them, say ``filter=lfs``, or a
-    blob of HEAD's tree that git-lfs may read as a pointer (:func:`lfs_pointer`); the LFS objects only in the PR's
-    history: a blob of a commit beyond ``base`` that is such a pointer, or whose path that commit's own attributes say
-    ``filter=lfs`` (a checkout converts the blob, working-tree-encoding or eol, before git-lfs reads it), HEAD's tree
-    not holding it as an LFS file). Attributes read under both case rules. Paths, a history one that HEAD's list
-    names too with its blob's short sha. Fail closed: :class:`PublicError` when git cannot answer, or when the
-    checkout's own info/attributes sets a filter (it would outrank the PR's attributes here, never in a clone)."""
-    local = _git_out(repo, "rev-parse", "--git-path", "info/attributes").decode("utf-8", "replace").strip()
-    own = Path(local) if Path(local).is_absolute() else Path(repo) / local
-    if own.is_file() and b"filter" in own.read_bytes():
-        raise PublicError("this checkout's info/attributes sets a filter attribute, which outranks a PR's own: its "
-                          "LFS files cannot be told here (take the filter out of that file)")
-    tracked = [p for p in _git_out(repo, "ls-files", "-z").split(b"\0") if p]
-    lfs_head = _attr_lfs(repo, tracked)
-    head = dict(_tree_blobs(repo, "HEAD"))
+    """What the scratch of :func:`check_head` may read only as an LFS pointer, its content on a server never called:
+    (the head's, the PR's history's), both empty when nothing is. It decides without emulating git's attributes (a
+    machine's own info/attributes, a config, an encoding or a case rule would fool that): a tree may set filter=lfs
+    only through an attribute file (:func:`attr_file`) whose bytes name filter and lfs, or a symbolic link of that
+    name; a blob git-lfs may read as a pointer (:func:`lfs_pointer`) is one whatever the attributes say (git-lfs's
+    pre-push finds the objects to send by such blobs). So: HEAD's tree holding such an attribute file, or a new blob
+    of it (beyond ``base``) shaped as a pointer, gives the head's list; a commit beyond ``base`` holding one HEAD's
+    tree does not, or a new blob shaped as a pointer HEAD's tree does not hold, the history's. The files are named by
+    check-attr --source (both case rules; a history one HEAD names too with its blob's short sha), else the attribute
+    file itself is. Fail closed: :class:`PublicError` when git cannot answer."""
+    head_rows = _tree_blobs(repo, "HEAD")
+    commits = [c for c in _git_out(repo, "rev-list", "HEAD", "--not", base).decode("ascii").split() if c]
+    trees = {c: _tree_blobs(repo, c) for c in commits}
+    attrs = sorted({s for rows in (head_rows, *trees.values()) for p, s, link in rows if not link and attr_file(p)})
+    named = {s for s, hit in _blob_heads(repo, attrs, _NamesLfsFilter).items() if hit} if attrs else set()
+    head = {p: s for p, s, link in head_rows}
     by_sha: dict[str, list[bytes]] = {}
     for path, sha in head.items():
         by_sha.setdefault(sha, []).append(path)
@@ -817,7 +880,7 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
             sha, _, kind = row.partition(" ")
             if kind == "blob":
                 new.add(sha)
-    tree = set(lfs_head)
+    tree: set[bytes] = set()
     history: dict[tuple[str, str], None] = {}
     for sha, first in (_blob_heads(repo, sorted(new)) if new else {}).items():
         if lfs_pointer(first):
@@ -825,14 +888,31 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
                 tree.update(by_sha[sha])
             else:
                 history[(names.get(sha) or sha, sha)] = None
-    for commit in [c for c in _git_out(repo, "rev-list", "HEAD", "--not", base).decode("ascii").split() if c]:
-        rows = {p: s for p, s in _tree_blobs(repo, commit) if s in new}
-        for path in _attr_lfs(repo, list(rows), source=commit):
-            if not (head.get(path) == rows[path] and path in tree):
-                history[(path.decode("utf-8", "replace"), rows[path])] = None
+    head_flags = _flagged(head_rows, named)
+    tree_notes: list[str] = []
+    if head_flags:
+        told = _told(repo, [p for p, _, link in head_rows if not link], "HEAD")
+        tree |= told
+        if not told:
+            tree_notes = [_untold(p, link) for p, _, link in head_flags]
+    history_notes: dict[tuple[bytes, str, bool], str] = {}
+    for commit, rows in trees.items():
+        flags = _flagged(rows, named)
+        if not flags:
+            continue
+        fresh = {p: s for p, s, link in rows if s in new and not link}
+        told = _told(repo, list(fresh), commit)
+        for path in told:   # its blob an LFS file of the head, at any path (a rename): the head's list names it
+            if not any(q in tree for q in by_sha.get(fresh[path], ())):
+                history[(path.decode("utf-8", "replace"), fresh[path])] = None
+        if not told:   # an attribute file HEAD's tree holds as it is: the head's list names it
+            for f in flags:
+                if f not in head_flags:
+                    history_notes.setdefault(f, _untold(f[0], f[2], commit))
     shown = sorted(p.decode("utf-8", "replace") for p in tree)
     paths = [p for p, _ in history]
-    return shown, [f"{p}@{s[:8]}" if p in shown or paths.count(p) > 1 else p for p, s in history]
+    listed = [f"{p}@{s[:8]}" if p in shown or paths.count(p) > 1 else p for p, s in history]
+    return shown + tree_notes, listed + list(history_notes.values())
 
 
 def _beat(scratch: Path, stop) -> None:
@@ -939,9 +1019,9 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
         return "not a public repo's head", ""
     prefix = f"refs/remotes/{remote or 'origin'}/"
     branch = base[len(prefix):] if base.startswith(prefix) else base
-    scratch = _scratch(repo, head)
-    stop, beat = threading.Event(), None
+    scratch, stop, beat = None, threading.Event(), None
     try:
+        scratch = _scratch(repo, head)
         beat = threading.Thread(target=_beat, args=(scratch, stop), daemon=True)
         beat.start()
         tree, history = lfs_files(scratch, base)
@@ -969,7 +1049,8 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
         stop.set()
         if beat is not None and beat.is_alive():
             beat.join(timeout=5)
-        _drop(repo, scratch)
+        if scratch is not None:
+            _drop(repo, scratch)
 
 
 def render(data: dict, stamped_at: Path | None = None) -> list[str]:
