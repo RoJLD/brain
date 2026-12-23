@@ -108,6 +108,8 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   runs brain.public's line checks (the denied terms outside public.allow, e-mail addresses and home folders,
   public.patterns) on what a git commit records in a checkout whose remote is a public repo, so the owner's name in a
   test's data is refused at the commit, not at the push (the lesson les-brain-owner-name-in-fixtures). Its
+  ``message`` check (brain.publictext, wi-brain-owner-name-in-public) runs them on the text a git commit, merge, tag or
+  notes and a gh pr, issue or release command writes to such a repo: its message, title, body and notes. Its
   ``boundary`` check (wi-brain-staged-boundary-check) refuses, in a checkout with a boundary.yaml, a git commit that
   records a file no rule classifies or an engine file gaining a denied term (brain.boundary's staged report). Its ``config``
   check makes the public and secrets checks fail closed (COMPAT-4, wi-brain-guards-fail-closed): every git commit and
@@ -156,7 +158,7 @@ guard:check pair (owner:installer, power:cluster) or ``all``, in Claude Code's o
 cannot set; the call passes and the ledger records it. Refusals and overrides go to
 ``<BRAIN_HOME>/ledger/guards-<month>.jsonl`` when the ledger exists (a request for the owner creates it), with the
 check that refused (edit, git, shell-write, an owner category, machine, node, wake, cluster, bot, download, plugin,
-skills, attribution, secrets, markers, views, public, commit, boundary, config, name, stale, merger, same-item, content,
+skills, attribution, secrets, markers, views, public, commit, message, boundary, config, name, stale, merger, same-item, content,
 repo; backslash for the heredoc warning).
 
 An internal error (T29, wi-brain-guard-error-fail-closed) goes to ``ledger/errors.log`` and refuses what the floor and
@@ -4615,6 +4617,15 @@ def check_public_commit(cmds: list[tuple[list[str], str]]) -> str | None:
     return None
 
 
+def check_public_text(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "") -> str | None:
+    """The public text guard (brain.publictext, wi-brain-owner-name-in-public): a commit's message or a pull request's
+    text that holds a private term, for a repo of config.json public.repos."""
+    if "git" not in command.lower() and "gh" not in command.lower():
+        return None   # the cheap test first: the module only for a call that may run git or gh
+    from . import publictext   # it imports this module
+    return publictext.check(cmds, powershell, command)
+
+
 # --- the boundary of what a commit records (wi-brain-staged-boundary-check) ---------------------------------------
 
 def commit_boundary(repo: str, specs: list[str], every_tracked: bool,
@@ -5648,6 +5659,7 @@ def refusals(payload: dict, strict: bool = False):
                ("generated", "views", lambda: check_generated(cmds, cfg)),
                ("public", "public", lambda: check_public(cmds)),
                ("public", "commit", lambda: check_public_commit(cmds)),
+               ("public", "message", lambda: check_public_text(cmds, powershell, command)),
                ("public", "boundary", lambda: check_boundary(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds, powershell, command)),

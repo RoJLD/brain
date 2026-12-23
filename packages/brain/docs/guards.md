@@ -1017,7 +1017,7 @@ Override, the owner's: `BRAIN_GUARD_ALLOW=generated` (or `generated:views`).
 
 ## A public repo's commits, a chained push, heredocs
 
-Three guards the lessons registry asked for (`brain lessons --follow`), and an advice:
+Four guards the lessons registry asked for (`brain lessons --follow`), and an advice:
 
 - **The private text a push sends** (`public:private-text`, advice, never a refusal; wi-brain-private-text-prepush):
   a `git push` to a repo of `public.repos` that the guards let through is compared, by its added lines that the
@@ -1040,6 +1040,19 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   stages (untracked ones too, but not after `git add -u` or `-p`), each by its path in the repo, so `public.allow`
   matches from a subfolder. Override, the
   owner's: `BRAIN_GUARD_ALLOW=public:commit`.
+- **The text a session writes to a public repo** (`public:message`, `brain.publictext`; wi-brain-owner-name-in-public):
+  the same line checks on what no file holds, in the call that writes it: the message of a `git commit`, `merge`,
+  `tag` or `notes` in such a checkout, and the title, body, comment or notes of a `gh pr` (create, edit, comment,
+  review, merge, close), `gh issue` (create, edit, comment, close) or `gh release` (create, edit) on a repo of
+  `public.repos` (`-R`, else the checkout's). `brain check --public --history` reads a message only before the push,
+  when changing it takes making the commit again, and `brain merge-ready` a pull request's text only once it is
+  published (the lesson les-brain-owner-name-in-public regressed that way). It reads the option's value, the file it
+  names (`-F`, `--body-file`, a `$(cat FILE)`) and, for stdin or a file the same call writes, the call's heredocs;
+  never the command itself, whose paths may name a private repo. A `gh` text may name the personal graph's ids, as
+  `brain merge-ready` lets it: a `Contract:` line has to name its ADR. The owner's name needs no entry in `public.deny`:
+  `identity.owner` gives it, unless `public.derive` leaves `people` out. Not read, and left to those two checks: a
+  message typed in an editor, one taken from another commit (`-C`, `--fixup`, `--fill`), `gh api`'s fields.
+  Override, the owner's: `BRAIN_GUARD_ALLOW=public:message`.
 - **The boundary at the commit** (`public:boundary`; wi-brain-staged-boundary-check): in a checkout with a
   `boundary.yaml` at its top (a personal brain, a hub app: `brain boundary`), whatever its remote, a `git commit`
   is refused when what it records holds a file no rule of `boundary.yaml` classifies, an engine file that gains a
