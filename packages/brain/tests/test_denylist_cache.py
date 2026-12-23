@@ -116,6 +116,10 @@ def _shapes(lab: Path, tmp_path: Path, make_repo) -> dict[str, Path]:
     newer = make_repo("newer", {"a": "a\n"})
     run_git(newer, "config", "core.repositoryformatversion", "7")
     out["a format git does not know"] = newer
+    cr = make_repo("cr", {"a": "a\n"})
+    with open(cr / ".git" / "config", "ab") as fh:   # git ends a line at a carriage return alone too
+        fh.write(b"[core]\r\tworktree = " + (tmp_path / "plain").as_posix().encode() + b"\n")
+    out["a carriage return in the config"] = cr
     broken = make_repo("broken", {"a": "a\n"})
     (broken / ".git" / "HEAD").write_text("nothing\n", encoding="utf-8")
     out["a HEAD that is none"] = broken
@@ -136,6 +140,16 @@ def test_every_other_shape_is_asked_of_git(lab, tmp_path, make_repo, runs):
         runs.clear()
         assert _said(d) == want, name
         assert [c for c in runs if "rev-parse" in c], name
+
+
+def test_a_folder_that_tells_cases_apart_is_read_as_it_is_spelled(make_repo, tmp_path, cold):
+    top = tmp_path / "cs"
+    top.mkdir()
+    if os.name == "nt" and subprocess.run(["fsutil", "file", "setCaseSensitiveInfo", str(top), "enable"],
+                                          capture_output=True).returncode:
+        pytest.skip("no case-sensitive folder on this file system")
+    repo = make_repo("cs/Work/Engine", {"Notes/a": "a\n"})
+    assert paths.main_checkout(repo / "Notes") == repo == _asked(repo / "Notes")[1]
 
 
 @pytest.mark.parametrize("name", ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES"])

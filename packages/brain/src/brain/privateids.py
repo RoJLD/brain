@@ -127,14 +127,15 @@ def index(root: Path, slug: str) -> Index:
         stores = crossstore.stores(list(loaded.values()))
     except Exception as exc:   # noqa: BLE001 - an unreadable registry: said in the check's notes
         return Index(errors=[f"the personal graph's ids are not checked: the registry cannot be read ({exc})"])
-    key = (str(root), slug.lower(), _stamp(stores))
+    stamp = _stamp(stores)
+    key = (str(root), slug.lower(), stamp)
     if key not in _CACHE:
         _CACHE.clear()
-        _CACHE[key] = _build(root, loaded, stores, slug)
+        _CACHE[key] = _build(root, loaded, stores, slug, stamp)
     return _CACHE[key]
 
 
-def _build(root: Path, loaded: dict, stores: list, slug: str) -> Index:
+def _build(root: Path, loaded: dict, stores: list, slug: str, stamp: tuple) -> Index:
     idx = Index()
     idx.own = own_projects(loaded, slug) if slug else []
     idx.published = published_stores(loaded, stores, slug) if slug else []
@@ -144,7 +145,7 @@ def _build(root: Path, loaded: dict, stores: list, slug: str) -> Index:
             if label in idx.published:   # pushed with the repo: its decisions, ids and titles are public already
                 continue
             try:
-                nodes = _held_by(Path(store))
+                nodes = _held_by(Path(store), stamp)
             except Exception as exc:   # noqa: BLE001 - a store that does not load: said, the others still read
                 idx.errors.append(f"the ids of {label} are not checked: {type(exc).__name__}")
                 continue
@@ -160,10 +161,17 @@ def _build(root: Path, loaded: dict, stores: list, slug: str) -> Index:
     return idx
 
 
-def _held_by(store: Path) -> list[tuple[str, str, str]]:
+def _held_by(store: Path, stamp: tuple) -> list[tuple[str, str, str]]:
     """(id, type, title) of each node of ``store``, the title an ADR's alone ('' for any other): from its snapshot
-    where one is kept (:func:`_kept`), else from its files. Raises when a file cannot be read: that is never kept."""
-    from . import graph
+    where one is kept (:func:`_kept`), else from its files. Raises when a file cannot be read: that is never kept.
+
+    The snapshot also holds each file's own size and time (its part of ``stamp``, :func:`_stamp`): the folder's
+    listing, which research_graph.snapshots goes by, lags behind on Windows for a file changed through another of its
+    names or still open. A store outside any git checkout is never kept: the gate finds a project's class floor by
+    its checkout (brain.yamlcache.file_class)."""
+    from . import graph, yamlcache
+    folder = os.path.abspath(store / "nodes")
+    own = tuple(row for row in stamp if os.path.dirname(os.path.abspath(row[0])) == folder)
 
     def read() -> list[tuple[str, str, str]]:
         out = []
@@ -175,9 +183,16 @@ def _held_by(store: Path) -> list[tuple[str, str, str]]:
         from research_graph import snapshots, yamlio
     except ImportError:   # a pinned research-graph older than this engine: no snapshot
         return read()
-    folder = os.path.abspath(store / "nodes")
+
+    def same(kept) -> list[tuple[str, str, str]]:
+        if kept[0] != own:
+            raise ValueError("a file changed under the listing's stamp")   # a miss: read and written again
+        return kept[1]
     try:   # the code files: an engine edited in place rebuilds
+        if yamlcache.repo_of(Path(folder).resolve())[0] is None:
+            return read()
         return snapshots.cached("private-ids", os.path.normcase(folder), [(folder, "*.yaml")], read,
+                                encode=lambda rows: (own, rows), decode=same,
                                 code=[__file__, graph.__file__, yamlio.__file__])
     except Exception:   # noqa: BLE001 - the store's own error is raised again here; a cache's is no reason to skip it
         return read()

@@ -171,8 +171,9 @@ _MAIN: dict[str, Path] = {}   # folder -> its main checkout, for this process (w
 _ME: list[str] = []           # this process's account, once read (_mine)
 # what makes git look elsewhere than at the .git above a folder, or judge its owner otherwise: git is asked then
 GIT_SETS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_CEILING_DIRECTORIES",
-            "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_TEST_ASSUME_DIFFERENT_OWNER")
-_HEAD = re.compile(r"(?:ref:\s*refs/\S+|[0-9a-f]{40}(?:[0-9a-f]{24})?)\s*")
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_TEST_ASSUME_DIFFERENT_OWNER", "GIT_CONFIG", "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS")
+_HEAD = re.compile(r"(?:ref:\s*refs/\S+|[0-9a-f]{40}(?:[0-9a-f]{24})?)\s*", re.ASCII)
 # a repo's config that may move its work tree or its format: an extension, an include, or one of these three keys
 # with another value than a plain repo's
 _SECTIONS = re.compile(r"(?i)\[\s*(?:extensions|include)")
@@ -195,7 +196,7 @@ def git_place(d: str | Path) -> tuple[Path | None, Path | None] | None:
         return None
     try:
         here = os.path.abspath(str(d))
-        if here.startswith(("\\\\", "//")) or not os.path.isdir(here) or not _unlinked(here):
+        if len(here) > 240 or here.startswith(("\\\\", "//")) or not os.path.isdir(here) or not _unlinked(here):
             return None
         folder, device = os.path.realpath(here), os.stat(here).st_dev   # the case the file system gives it
         while True:
@@ -260,7 +261,7 @@ def _named(path: str, prefix: str, base: str) -> str:
 def _plain(config: str) -> bool:
     """Whether a repo's config leaves its checkout where its ``.git`` is (:data:`_SECTIONS`, :data:`_KEYS`)."""
     text = _short(config, 1 << 20)
-    return bool(text) and "\x00" not in text and not _SECTIONS.search(text) and all(
+    return bool(text) and not re.search(r"\x00|\r(?!\n)", text) and not _SECTIONS.search(text) and all(
         "".join(m.group(2).split()).lower() == _PLAIN.get(m.group(1).lower()) for m in _KEYS.finditer(text))
 
 
@@ -282,7 +283,7 @@ def main_checkout(d: str | Path) -> Path | None:
     key = os.path.normcase(os.path.abspath(str(d)))
     if key in _MAIN:
         return _MAIN[key]
-    if not os.path.isdir(key):
+    if not os.path.isdir(str(d)):   # as it is spelled: the key's case is folded, and a folder may tell cases apart
         return None
     place = git_place(d)
     if place is not None:

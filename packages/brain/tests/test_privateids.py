@@ -270,6 +270,8 @@ def cold(pub, monkeypatch):
     snapshots = pytest.importorskip("research_graph.snapshots")
     from research_graph import yamlio
     monkeypatch.delenv(yamlio.CACHE_ENV, raising=False)
+    for name in ("ada-brain", "lab"):
+        (pub.parent / name / ".git").mkdir()   # each store in a checkout, as a project's is
     real = yamlio.loads
 
     def fresh(brain, slug="acme/engine", old=True):
@@ -321,6 +323,27 @@ def test_a_store_that_changed_is_read_again_alone(pub, cold):
     assert privateids.find("a decision taken this very morning", idx)
     f.unlink()
     assert "adr-2026-03-09-new" not in cold(brain).ids
+
+
+def test_a_store_in_no_checkout_is_never_kept(pub, cold):
+    """The class gate finds a project's floor by its checkout: a sealed project in a plain folder would pass it."""
+    brain = pub.parent / "ada-brain"
+    (brain / ".git").rmdir()
+    want = cold(brain)
+    assert "adr-2026-03-04-sovereign-choice" in want.ids and "sovereign" not in cold.cache()
+    assert cold(brain) == want and len(cold.parsed) == 1   # the lab's store alone is kept
+
+
+def test_a_file_changed_through_another_name_is_read_again(pub, cold):
+    """A hard link: on Windows the folder's listing keeps the size and the time it had."""
+    import os
+    brain = pub.parent / "ada-brain"
+    other = pub.parent / "other-name.yaml"
+    os.link(brain / "notes" / "graph" / "nodes" / "work.yaml", other)
+    cold(brain)
+    with open(other, "a", encoding="utf-8") as fh:
+        fh.write("- {id: adr-2026-03-09-linked, type: ADR, status: active, title: Linked}\n")
+    assert "adr-2026-03-09-linked" in cold(brain, old=False).ids
 
 
 def test_a_file_just_written_is_not_kept(pub, cold):
