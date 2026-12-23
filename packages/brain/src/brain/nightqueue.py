@@ -555,7 +555,8 @@ class LotRun:
     kind: str
     state: str = "running"      # done, checkpoint, failed, stopped (no turn can run: the quota, an ended login)
     why: str = ""
-    stop: str = field(default="quota", repr=False)   # the night's stop when the state is stopped: quota or blocked
+    stop: str = field(default="quota", repr=False)   # the night's stop when no turn can run: quota or blocked
+    wall: str = field(default="", repr=False)        # why no turn can run, for a lot that was done when it met it
     sessions: list[str] = field(default_factory=list)
     turns: int = 0
     restarts: int = 0
@@ -710,13 +711,13 @@ class _Session:
     def cut_short(self) -> None:
         """What a turn that ended on an error had already written to its result file: its PRs, listed as never gated. A
         turn that said ``done`` and only then met the usage limit, or a login that ended, is done: its lot does not
-        run again."""
+        run again, and the night stops there all the same (``wall``)."""
         res, run = read_result(self.result), self.run
         run.prs += [p for p in prs_of(res) if p not in run.prs]
         run.one_way_door = run.one_way_door or res.get("one_way_door") is True
         run.note = str(res.get("note") or run.note)[:300]
         if run.state == "stopped" and res.get("status") == "done":
-            run.state, run.why = "done", ""
+            run.state, run.wall, run.why = "done", run.why, ""
 
     def bound(self, quota: Callable[[], dict]) -> tuple[str, str]:
         """(state, why) when the lot gets no further turn for the quota or its turns; ('', '') when it may."""
@@ -929,7 +930,7 @@ def _stop_after(lot: dict, lr: LotRun, gates: list[dict]) -> dict | None:
         return {"reason": "failure", "detail": f"{lot['id']}: a merge failed"}
     if any(g.get("lot_merged") and g.get("doors") for g in gates):
         return {"reason": "failure", "detail": f"{lot['id']}: the lot merged a one-way door itself"}
-    return None
+    return {"reason": lr.stop, "detail": lr.wall} if lr.wall else None
 
 
 def _dequeue(d: dict, finished: list[dict]) -> None:
@@ -954,15 +955,14 @@ def _states(rows: list[dict], *states: str) -> list[dict]:
 
 
 def summary(d: dict) -> dict:
-    """The digest's sections: merged (by the night), merged by a lot itself (against its brief), held, the PRs of a
-    lot that failed, stopped, crashed or still ran (never gated), failed, the lots that wait (checkpointed, stopped),
-    not run."""
+    """The digest's sections: merged (by the night), merged by a lot itself (against its brief), held, the PRs no gate
+    saw (their lot failed, stopped or still ran, or the night ended between two of them), failed, the lots that wait
+    (checkpointed, stopped), not run."""
     lots = d.get("lots") or []
     gates = [g for r in lots for g in r.get("gate") or []]
     by_lot = [g for g in gates if g.get("lot_merged")]
-    ungated = [{**p, "lot": r.get("id"), "lot_state": r.get("state")} for r in lots
-               if (r.get("state") in ("failed", "stopped", "crashed", "running") or r.get("crashed") or not d.get("ended"))
-               and not r.get("gate") for p in r.get("prs") or []]
+    ungated = [{**p, "lot": r.get("id"), "lot_state": r.get("state")} for r in lots for p in r.get("prs") or []
+               if not any((g.get("repo"), g.get("number")) == (p.get("repo"), p.get("number")) for g in r.get("gate") or [])]
     return {"merged": [g for g in _states(gates, "merged") if not g.get("lot_merged")], "lot_merged": by_lot,
             "held": _states(gates, "held"), "ungated": ungated,
             "failed": _states(lots, "failed", "crashed") + _states(gates, "failed"),

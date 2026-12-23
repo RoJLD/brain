@@ -65,8 +65,8 @@ through the notification channels (brain.notify) per level. Every source is read
   green-pr   the open PRs of the registry's repos that are green, reviewed and without conflict, and that no one merges
              (brain.greenprs, wi-brain-green-pr-waiting): one alert, key ``green-prs``, warn once one has waited an
              hour, with each one's wait and whose word it needs; info when none is known to wait and a repo could not
-             be read; carried as engine is. The pass (``brain alerts`` without ``--quick``) asks gh, one call per repo
-             every half hour at most; a view reads the last readings.
+             be read; carried as engine is. The pass (``brain alerts`` without ``--quick``) asks gh, a repo that was
+             read not again for half an hour, one that was not at each pass; a view reads the last readings.
   loop       a macro loop of the root's loops.yaml whose last run is two periods old or more (brain.loops, LC-9):
              warn, key ``loop:<id>`` (``levels: {loop: ...}``); read offline, the root's owner only.
 
