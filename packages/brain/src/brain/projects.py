@@ -419,8 +419,9 @@ def load(root: Path | None = None) -> dict[str, Project]:
     """The registered projects; a tenant mount and a read-only project are not, so no command that walks them reads
     into the one or writes into the other. A project registered at a root another one holds (registered before it)
     shares it: ``shares_root_with`` names that owner; it is loaded only once it declares its own files
-    (:func:`_claims`). An owner skipped for its access value still holds its root (:func:`_claimant`). A hosted entry
-    (``backlog:``, brain.hosted) at a root another entry is registered at is never loaded, whichever comes first."""
+    (:func:`_claims`). An owner skipped for its access value still holds its root (:func:`_claimant`), unless it is
+    hosted. A hosted entry (``backlog:``, brain.hosted) at a root another entry is registered at, a skipped one
+    included, is never loaded, whichever comes first."""
     return _load(root)[0]
 
 
@@ -462,13 +463,12 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
     refused: dict[str, tuple[Project, list[str]]] = {}
     owners: dict[str, str] = {}
     held: dict[str, dict[str, tuple[str, str]]] = {}   # root -> normalised path -> (the project that holds it, kind)
-    walked = [(e, p) for n, e in raw(root).items() if (p := _walked(str(n), e, f.parent)) is not None]
-    at = _at_roots([p for _, p in walked])
+    walked, at = _walk(root, f)
     for entry, p in walked:
         skipped = _skipped(entry)
         entry = entry if isinstance(entry, dict) else {}
         p.registry_dir = f.parent
-        why = _hosted_shared(p, at, skipped)   # brain.hosted: a root of its own, whatever the order
+        why = _hosted_shared(p, at)   # brain.hosted: a root of its own, whatever the order
         if why:
             refused[p.name] = (p, why)
             continue
@@ -487,6 +487,15 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
     return out, refused
 
 
+def _walk(root: Path | None, f: Path | None) -> tuple[list[tuple[object, Project]], dict[str, list[str]]]:
+    """(each entry :func:`_load` goes through, with its project; each root -> the entries registered there), in the
+    registry's order. A hosted entry the walk skips is only in the second: it holds no root (:func:`_withheld`), yet
+    another hosted entry at its root is refused (:func:`_hosted_shared`)."""
+    walked = [(e, p) for n, e in raw(root).items() if (p := _walked(str(n), e, f.parent)) is not None]
+    at = _at_roots([p for _, p in walked])
+    return [(e, p) for e, p in walked if p.backlog is None or not _skipped(e)], at
+
+
 def _at_roots(walked: list[Project]) -> dict[str, list[str]]:
     """Each root -> the entries registered there, in the registry's order."""
     at: dict[str, list[str]] = {}
@@ -495,31 +504,31 @@ def _at_roots(walked: list[Project]) -> dict[str, list[str]]:
     return at
 
 
-def _hosted_shared(p: Project, at: dict[str, list[str]], skipped: bool = False) -> list[str]:
-    """Why a hosted entry (brain.hosted) is not loaded: another entry is registered at its root ([] otherwise, and
-    for an entry the walk skips anyway)."""
+def _hosted_shared(p: Project, at: dict[str, list[str]]) -> list[str]:
+    """Why a hosted entry (brain.hosted) is not loaded: another entry is registered at its root, one the walk skips
+    included ([] otherwise)."""
     others = [n for n in at.get(_norm(p.root), ()) if n != p.name]
-    return [_shared_hosted(p.name, others[0])] if p.backlog is not None and others and not skipped else []
+    return [_shared_hosted(p.name, others[0])] if p.backlog is not None and others else []
 
 
 def _walked(name: str, entry, base: Path) -> Project | None:
     """The project an entry gives the registry's walk (:func:`_load`): its claimant for an entry the walk skips
-    (:func:`_claimant`, None when it holds no root: a hosted one never does, its store being its host's), else the
-    project as declared."""
+    (:func:`_claimant`, None when it is registered at no root), else the project as declared."""
     if _skipped(entry):
-        p = _claimant(name, entry, base)
-        return p if p is not None and p.backlog is None else None
+        return _claimant(name, entry, base)
     entry = entry if isinstance(entry, dict) else {}
     return _project(name, entry, _resolve_root(str(entry.get("root") or "."), base))
 
 
 def _claimant(name: str, entry, base: Path) -> Project | None:
-    """An entry the walk skips for its access value that still holds its root: an invalid access (a typo), or
-    ``access: read`` on an entry that still names its ``root`` (both refused by check()). It is never loaded, yet it
-    keeps the root it was registered at and the files it would write there, so the next project at that root stays a
-    sharer and never becomes its owner (fail closed: a typo never hands another project the owner's views, records or
-    rendered files). None for a tenant mount, a notes home (its root is the notes repo's, never a project's), a valid
-    read-only entry (no root of its own) or a malformed path."""
+    """An entry the walk skips that is still registered at a root: an invalid access (a typo), or ``access: read`` on
+    an entry that still names its ``root`` (both refused by check()). It is never loaded, yet it keeps that root and
+    the files it would write there, so the next project at that root stays a sharer and never becomes its owner (fail
+    closed: a typo never hands another project the owner's views, records or rendered files). A hosted one
+    (``backlog:``) keeps neither, its store being its host's: its callers never take it for an owner (:func:`_walk`,
+    :func:`_withheld`); it only counts as registered there (:func:`_hosted_shared`). None for a tenant mount, a notes
+    home (its root is the notes repo's, never a project's), a valid read-only entry (no root of its own) or a
+    malformed path."""
     if not isinstance(entry, dict) or is_mount(entry) or is_knowledge(entry):
         return None
     if not (bad_access(entry) or "root" in entry):
@@ -531,10 +540,11 @@ def _claimant(name: str, entry, base: Path) -> Project | None:
 
 
 def _withheld(root: Path | None = None) -> list[Project]:
-    """The entries the walk skips that still hold a root (:func:`_claimant`), in the registry's order."""
+    """The entries the walk skips that still hold a root (:func:`_claimant`), in the registry's order; never a hosted
+    one, which writes no file at its root."""
     f = registry_file(root)
     found = ((str(n), e) for n, e in raw(root).items() if _skipped(e))
-    return [p for p in (_claimant(n, e, f.parent) for n, e in found) if p is not None]
+    return [p for p in (_claimant(n, e, f.parent) for n, e in found) if p is not None and p.backlog is None]
 
 
 def holders(root: Path | None = None) -> list[Project]:

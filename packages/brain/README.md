@@ -2732,8 +2732,9 @@ project). Several projects may share a root (a hosted project aside: « Hosted p
 registered owns it (its records, its decision queue, its rendered files, its repo for `brain audit`), and each next
 one declares its own store, journal and decision log (the defaults are the owner's: until it does, it is not loaded,
 and `brain check --all` says what to declare). A first entry the brain skips for its `access` value (a typo, or
-`access: read` with a `root:` still there) keeps owning its root, so the next one never takes it over. Its board and roadmap sit beside its store (`prog/graph` writes
-`prog/kanban_graph.md`), as do those of a project's second store. At such a root, `brain sync`, `check` and `refresh`
+`access: read` with a `root:` still there) keeps owning its root, so the next one never takes it over; a hosted entry
+the brain skips never does, since it writes nothing there. A sharer's board and roadmap sit beside its store
+(`prog/graph` writes `prog/kanban_graph.md`), as do those of a project's second store. At such a root, `brain sync`, `check` and `refresh`
 cover every project registered there, and `--store prog/graph` runs as the project that lists that store.
 `examples/projects.yaml` has both.
 
@@ -2760,9 +2761,9 @@ kiosk:
   the slice in silence. A later engine's clause lands in a registry once every machine runs that engine; an engine
   before this key notes the key and plans nothing for the project, as before.
 - A hosted project declares no `stores:` (`brain check --all` refuses both) and has a root of its own: at a root
-  another project is registered at, it is not loaded, whichever entry comes first, nor is any other hosted entry
-  there (none of them owns that root, so the project that does is never refused for them; `brain check --all` names
-  each one), since its store there would be the other's.
+  another project is registered at (one skipped for its `access` value included), it is not loaded, whichever entry
+  comes first, nor is any other hosted entry there (none of them owns that root, so the project that does is never
+  refused for them; `brain check --all` names each one), since its store there would be the other's.
 - `brain check --all` also resolves each host chain: a host that is not a loaded project, or a chain that comes back
   on itself, is an error there (a host store missing on the machine that checks is left to the planner's refusal).
 

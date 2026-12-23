@@ -444,6 +444,42 @@ def test_a_skipped_hosted_entry_holds_no_root_and_a_null_backlog_is_none(reg):
     assert "a hosted project has a root of its own" in refused["emp"][1][0]   # backlog: {} is one, refused here
 
 
+@pytest.mark.parametrize("backlog", ["{in: acme, where: {repo: shop}}", "{}"])
+@pytest.mark.parametrize("skip", ["access: wirte", "access: read", "status: archived"])
+def test_the_project_at_a_skipped_hosted_entrys_root_syncs_and_checks(reg, capsys, skip, backlog):
+    store = reg / "shop" / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    (store / "edges.yaml").write_text("", encoding="utf-8")
+    (store / "nodes" / "work.yaml").write_text(
+        '- {id: wi-plain-a, type: WorkItem, status: todo, title: "The shelf"}\n', encoding="utf-8")
+    (reg / "brain" / "projects.yaml").write_text(
+        f"acme: {{root: ../acme}}\nshop: {{root: ../shop, {skip}, backlog: {backlog}}}\nplain: {{root: ../shop}}\n",
+        encoding="utf-8")
+    assert [p.name for p in projects.holders()] == ["acme", "plain"]   # shop writes no file at ../shop
+    assert projects.get("plain").shares_root_with == ""   # its owner, not a sharer
+    code = cli.main(["--project", "plain", "sync"])
+    text = capsys.readouterr()
+    assert code == 0 and "not synced" not in text.out + text.err, text.out + text.err
+    cli.main(["--project", "plain", "check"])
+    text = capsys.readouterr()
+    assert "writes its views in" not in text.out + text.err
+    assert not [e for e in projects.check() if e.startswith("project plain:")]   # shop's own error stays, plain has none
+
+
+@pytest.mark.parametrize("backlog", ["{in: acme, where: {repo: shop}}", "{}"])
+@pytest.mark.parametrize("first", [True, False])
+def test_a_skipped_hosted_entry_still_refuses_another_hosted_one_at_its_root(reg, first, backlog):
+    skipped = f"shop: {{root: ../shop, access: wirte, backlog: {backlog}}}\n"
+    other = "kiosk: {root: ../shop, backlog: {in: acme, where: {module: M7}}}\n"
+    (reg / "brain" / "projects.yaml").write_text(
+        "acme: {root: ../acme}\n" + (skipped + other if first else other + skipped), encoding="utf-8")
+    assert list(projects.load()) == ["acme"]
+    refused = projects.refused()
+    assert list(refused) == ["kiosk"]   # shop is named for its access value, not as a refused sharer
+    assert refused["kiosk"][0].startswith("project kiosk: hosted (backlog:), it shares its root with shop")
+
+
 def test_hosted_entries_at_one_root_are_all_refused_whatever_their_order(reg):
     f = reg / "brain" / "projects.yaml"
     f.write_text("acme: {root: ../acme}\n"
