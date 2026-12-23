@@ -72,6 +72,27 @@ preflight() {
 home_section() { sed -n '/^== 2\. In your home/,/^$/p' | sed -e 1d -e '/^$/d'; }
 logged_in() { have gh && gh auth status --hostname github.com >/dev/null 2>&1; }
 
+nl='
+'
+# signed TAG: refs/tags/TAG carries an SSH signature by a key of your brain's allowed_signers, checked as install.ps1
+# and brain update do (brain.tagsig); else $why says what is wrong. The signature covers the tag object, not the ref:
+# the object must name TAG itself, and a commit. git picks the verifier from the signature's own type, so verify-tag
+# also ends with 0 for an OpenPGP or X.509 one the machine's keyring knows: only ssh-keygen's own line is an answer.
+signed() {
+    why="refs/tags/$1 is a lightweight tag: no signature"
+    [ "$(git -C "$engine" cat-file -t "refs/tags/$1" 2>/dev/null)" = tag ] || return 1
+    why="refs/tags/$1 holds the tag object of another name, or of no commit"
+    case "$nl$(git -C "$engine" cat-file tag "refs/tags/$1" | sed '/^$/q')$nl" in
+        *"${nl}type commit${nl}tag $1$nl"*) ;;
+        *) return 1 ;;
+    esac
+    why=$(git -C "$engine" -c gpg.ssh.allowedSignersFile="$personal/allowed_signers" -c gpg.ssh.program=ssh-keygen \
+        verify-tag --raw "refs/tags/$1" 2>&1) || return 1
+    case "$nl$why" in *"${nl}Good \"git\" signature for "*) return 0 ;; esac
+    why="not an SSH signature:$nl$why"
+    return 1
+}
+
 report=$(preflight); code=$?
 [ "$code" -le 1 ] || stop "the preflight failed (exit $code)"
 installs=$(printf '%s\n' "$report" | home_section)
@@ -95,7 +116,10 @@ have git || stop "git is missing; first, as root: $root_line"
 if [ -n "$installs" ]; then
     have curl || have wget || stop "curl is missing; first, as root: $root_line"
     line install "in your home, no sudo"
-    printf '%s\n' "$installs" | sh -e || stop "a home install failed; nothing after it was run"
+    # each install is one && chain over several lines: sh -e does not stop at a chain's failure, so each one's last line
+    # (the only one without a \) says it
+    printf '%s\n' "$installs" | sed '/\\$/!s/$/ || exit 1/' | sh -e ||
+        stop "a home install failed; nothing after it was run"
 fi
 have gh || stop "gh is missing and has no home install here: install it with your package manager"
 
@@ -114,13 +138,18 @@ else
 fi
 [ -f "$personal/config.json" ] || stop "$personal has no config.json: not a brain"
 
-tag=$(git -C "$engine" describe --tags --exact-match --match 'v*' HEAD 2>/dev/null) || tag=''
-if [ -z "$tag" ]; then line warn "the engine's clone is not at a release tag: its signature is not verified"
-elif [ ! -f "$personal/allowed_signers" ]; then line warn "$tag not verified: no allowed_signers in $personal"
-elif ! have ssh-keygen; then line warn "$tag not verified: ssh-keygen is missing (openssh-client)"
-elif git -C "$engine" -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$personal/allowed_signers" \
-        verify-tag "$tag"; then line ok "$tag is signed by one of your brain's keys"
-else stop "$tag is NOT verified as signed by a key of $personal/allowed_signers (git's reason above): do not run its installer"; fi
+# every release tag on the engine's commit, by its ref's own name: a tag refused is never hidden by another one's
+tags=$(git -C "$engine" for-each-ref --points-at=HEAD --format='%(refname:strip=2)' 'refs/tags/v*' 2>/dev/null) || tags=''
+[ -n "$tags" ] || line warn "the engine's clone is not at a release tag: its signature is not verified"
+for tag in $tags; do
+    if [ ! -f "$personal/allowed_signers" ]; then line warn "$tag not verified: no allowed_signers in $personal"
+    elif ! have ssh-keygen; then line warn "$tag not verified: ssh-keygen is missing (openssh-client)"
+    elif signed "$tag"; then line ok "$tag is signed by one of your brain's keys"
+    else
+        printf '%s\n' "$why" >&2
+        stop "$tag is NOT verified as signed by a key of $personal/allowed_signers (the reason above): do not run its installer"
+    fi
+done
 
 echo
 preflight

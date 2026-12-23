@@ -36,8 +36,10 @@ sh ~/brain-engine/packages/brain/installer/start.sh --repo OWNER/REPO --apply
 2. `gh auth login` in your browser, when `gh` is not logged in, then `gh auth setup-git`. On a server, log in first with
    a limited token (gesture 2 below): the login is then found done;
 3. your brain's clone, into `--personal DIR` (default `~/REPO`); a clone already there is left as it is;
-4. the engine's tag, verified against your brain's `allowed_signers`: a signature by another key stops it; a check that
-   cannot run (no `ssh-keygen`, no keys, not at a tag) is a `warn` line;
+4. the engine's tag, verified against your brain's `allowed_signers` as the installer does: only an SSH signature by one
+   of those keys passes, on a tag object that names the tag itself. Anything else stops it: another key, no signature, an
+   OpenPGP or X.509 signature your keyring knows, another tag's object under this name. Several release tags on that
+   commit are each checked. A check that cannot run (no `ssh-keygen`, no keys, not at a tag) is a `warn` line;
 5. the preflight again, with what is left to you: the root line, then the installer's plan and its `-Apply`.
 
 It never runs `sudo` nor the installer, and takes no secret: `gh` does the login. Run it again after a stop: what is
@@ -294,7 +296,8 @@ the vendor's own release (PowerShell's `hashes.sha256`, in UTF-16; `gh`'s `gh_<v
   (`ready`, exit 0, and the list of the home's files the same before and after it, with the real `pwsh` and `gh` in
   place) and the installer's plan under the home `pwsh`.
 - `tests/test_start.py`: `start.sh` beside a chosen preflight, with stubs of `gh`, `curl` and `sudo` and a real git: the
-  plan writes nothing, each failure stops what follows, a second run repeats nothing, a tag signed by another key is
+  plan writes nothing, each failure stops what follows (either of the real preflight's two installs too), a second run
+  repeats nothing, a tag signed by another key, by a key of the machine's keyring or under another tag's name is
   refused. The browser login itself is not tested.
 - `shellcheck --shell=sh` on the three scripts.
 
