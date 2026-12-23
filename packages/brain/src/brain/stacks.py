@@ -603,6 +603,16 @@ def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET, told=None) 
                     "says which)."] if others else [])
 
 
+def _down_report(rows: list[str]) -> list[str]:
+    """What the hook says of :func:`watched_down`'s rows: the named stacks with the command that starts them, then the
+    count of the others."""
+    down = [r for r in rows if r.startswith("- ")]
+    names = " ".join(r[2:].split(" ", 1)[0] for r in down)
+    said = [f"{len(down)} watched stack(s) down. `brain up {names}` starts them (allowed without a prompt); `brain "
+            "health --all` shows every stack.\n" + "\n".join(down)] if down else []
+    return said + [r for r in rows if r not in down]
+
+
 def _told(cwd: str | Path):
     """Whether a session in ``cwd`` may be told a project's name, by its name (LIFE-3): not that of a project of the
     personal sphere (brain.scopes ``personal``), which says what the sphere holds, unless the session works in it.
@@ -660,13 +670,7 @@ def hook_main(argv: list[str], stdin=None) -> int:
             cwd = "."
         parts, told = [], _told(cwd)
         try:
-            rows = watched_down(load(), HOOK_BUDGET, told)
-            down = [r for r in rows if r.startswith("- ")]
-            if down:
-                names = " ".join(r[2:].split(" ", 1)[0] for r in down)
-                parts.append(f"{len(down)} watched stack(s) down. `brain up {names}` starts them (allowed without a "
-                             "prompt); `brain health --all` shows every stack.\n" + "\n".join(down))
-            parts.extend(r for r in rows if r not in down)
+            parts.extend(_down_report(watched_down(load(), HOOK_BUDGET, told)))
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
             _log_error("stacks-health", exc)
         try:
