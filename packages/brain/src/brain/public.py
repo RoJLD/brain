@@ -726,24 +726,34 @@ class _Head:
 ATTR_WORDS = (b"filter", b"lfs", b"encoding")
 
 
+ATTR_LINE = 2048   # git skips a longer attribute line (2.39 and later; older ones apply it)
+ATTR_SIZE = 100 << 20   # git skips a larger attribute file
+
+
 class _AttrWords:
-    """Which of :data:`ATTR_WORDS` a blob holds, any case, its NUL bytes dropped (a UTF-16 text), and whether it holds
-    a NUL byte: (words, NUL). Git reads an attribute file's bytes as they are (no escape, a macro's value written
-    out), so one that sets filter=lfs holds ``filter`` and ``lfs``; one whose bytes a checkout converts first
-    (working-tree-encoding) is set by one that holds ``encoding``. Read whole, never held."""
+    """Which of :data:`ATTR_WORDS` a blob holds, any case, its NUL bytes dropped (a UTF-16 text), and whether some git
+    may read it otherwise than as it is (a NUL byte, a line over :data:`ATTR_LINE` bytes, over :data:`ATTR_SIZE`):
+    (words, odd). Git reads an attribute file's bytes as they are (no escape, a macro's value written out), so one
+    that sets filter=lfs holds ``filter`` and ``lfs``; one whose bytes a checkout converts first (working-tree-encoding)
+    is set by one that holds ``encoding``. Read whole, never held."""
 
     def __init__(self) -> None:
-        self.tail, self.seen, self.nul = b"", set(), False
+        self.tail, self.seen, self.odd, self.line, self.size = b"", set(), False, 0, 0
 
     def feed(self, chunk: bytes) -> None:
         low = chunk.lower()
-        self.nul = self.nul or b"\0" in low
+        parts = low.split(b"\n")
+        first = self.line + len(parts[0])   # the line the last chunk left open goes on
+        longest = max([first, *map(len, parts[1:])])
+        self.line = first if len(parts) == 1 else len(parts[-1])
+        self.size += len(chunk)
+        self.odd = self.odd or b"\0" in low or longest >= ATTR_LINE or self.size > ATTR_SIZE
         text = self.tail + low.replace(b"\0", b"")
         self.seen.update(w for w in ATTR_WORDS if w in text)
         self.tail = text[-(max(map(len, ATTR_WORDS)) - 1):]
 
     def result(self) -> tuple[frozenset[bytes], bool]:
-        return frozenset(self.seen), self.nul
+        return frozenset(self.seen), self.odd
 
 
 def _blob_heads(repo: Path, shas: list[str], reader=_Head) -> dict[str, object]:
@@ -857,7 +867,7 @@ def _commit_trees(repo: Path, base: str) -> list[tuple[str, str]]:
 def _untold(path: bytes, link: bool, encoding: bool, commit: str = "") -> str:
     at = f"@{commit[:8]}" if commit else ""
     why = (" (a symbolic link)" if link else " (names an encoding: what a checkout makes of the files is not told "
-           "here)" if encoding else " (names filter and lfs, no file of it told here)")
+           "here)" if encoding else " (names filter and lfs: its files not all told here)")
     return path.decode("utf-8", "replace") + at + why
 
 
@@ -872,9 +882,11 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
     new blob of it (beyond ``base``) shaped as a pointer, gives the head's list; a commit beyond ``base`` holding one
     HEAD's tree does not, or a new blob shaped as a pointer HEAD's tree does not hold, the history's. The files are
     named by check-attr --source (both case rules; a history one with its blob's short sha when the head's list names
-    the path too, or the history names it twice); an attribute file git cannot read as it is (another name than
-    .gitattributes, a NUL byte, an encoding, a link) is named itself, as one is where git names no file. Trees are
-    read one at a time (only their attribute files kept). Fail closed: :class:`PublicError` when git cannot answer."""
+    the path too, or the history names it twice); an attribute file some git may read otherwise than check-attr here
+    (any but the top .gitattributes, a NUL byte, a line or a size git skips, an encoding, a link) is named itself, in
+    the history too when its commit holds a new blob HEAD's tree does not, as one is where git names no file. Each
+    distinct tree is listed once (only its attribute files kept), and once more when it holds a flagged one. Fail
+    closed: :class:`PublicError` when git cannot answer."""
     kinds: dict[bytes, bool] = {}
 
     def attrs_of(rows: list[tuple[bytes, str, bool]]) -> list[tuple[bytes, str, bool]]:
@@ -900,9 +912,9 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
         return [(p, s, link) for p, s, link in rows if link or {b"filter", b"lfs"} <= words[s][0]
                 or b"encoding" in words[s][0]]
 
-    def readable(p: bytes, s: str, link: bool) -> bool:   # git reads it as it is: check-attr names its files
-        return not link and p.rsplit(b"/", 1)[-1] == b".gitattributes" and not words[s][1] \
-            and b"encoding" not in words[s][0]
+    def readable(p: bytes, s: str, link: bool) -> bool:   # every git reads it as it is: check-attr names its files
+        return not link and p == b".gitattributes" and not words[s][1] and b"encoding" not in words[s][0]
+        # the top one only: a folder's may match its files' folder under another case rule than check-attr's
 
     def note(f: tuple[bytes, str, bool], commit: str = "") -> str:
         return _untold(f[0], f[2], not f[2] and b"encoding" in words[f[1]][0], commit)
@@ -948,9 +960,10 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
         for path in told:   # its blob an LFS file of the head, at any path (a rename): the head's list names it
             if not any(q in tree for q in by_sha.get(fresh[path], ())):
                 history[(path.decode("utf-8", "replace"), fresh[path])] = None
-        for f in flags:   # one HEAD's tree holds as it is: the head's list names it
-            if f not in head_flags and (not told or not readable(*f)):
-                history_notes.setdefault(f, note(f, commit))
+        beyond = any(s not in by_sha for s in fresh.values())   # a new blob HEAD's tree does not hold
+        for f in flags:   # one HEAD's tree holds as it is: the head's list names it, unless git cannot read it and
+            if (f not in head_flags or (beyond and not readable(*f))) and (not told or not readable(*f)):
+                history_notes.setdefault(f, note(f, commit))   # this commit holds what the head does not
     shown = sorted(p.decode("utf-8", "replace") for p in tree)
     paths = [p for p, _ in history]
     listed = [f"{p}@{s[:8]}" if p in shown or paths.count(p) > 1 else p for p, s in history]

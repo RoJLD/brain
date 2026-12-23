@@ -367,7 +367,7 @@ def test_lfs_files_never_takes_a_quoted_pointer_and_fails_closed(pr):
         mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/no-such-base")
 
 
-UNTOLD = " (names filter and lfs, no file of it told here)"
+UNTOLD = " (names filter and lfs: its files not all told here)"
 
 
 def test_the_merger_checkouts_own_attributes_never_hide_a_prs_lfs_file(pr):
@@ -494,6 +494,53 @@ def test_what_check_attr_says_beyond_lfs_and_an_executable_attribute_file(pr, mo
         mergeready.public.lfs_files(pr.repo, BASE)
 
 
+def test_a_history_object_behind_an_attribute_file_the_head_keeps_is_still_the_historys(pr):
+    """r9-bypass-1: c adds SUB/.GITATTRIBUTES (a name check-attr never reads here) and sub/x.bin, which a checkout
+    turns into a pointer; the head drops sub/x.bin only. Its object is the history's: named there, not only in the
+    head's line."""
+    attr = b"*.bin filter=lfs working-tree-encoding=UTF-16LE\n"
+    c = _index_commit(pr, {"SUB/.GITATTRIBUTES": attr, "sub/x.bin": _utf16_disguise(POINTER)})
+    _index_commit(pr, {"sub/x.bin": None})
+    assert mergeready.public.lfs_files(pr.repo, BASE) == (["SUB/.GITATTRIBUTES" + ENCODED],
+                                                          [f"SUB/.GITATTRIBUTES@{c[:8]}" + ENCODED])
+
+
+def test_attribute_files_check_attr_reads_otherwise_than_a_clone_are_named_beside_what_it_tells(pr):
+    """r9-robust-docs-1: git names a.bin, so the attribute files would go unnamed: a folder's .gitattributes whose
+    files sit in a folder differing by case (one folder on a case-insensitive file system), a top one whose line git
+    2.39 and later skip (older ones apply it), and a symbolic link of that name."""
+    long = b"*.bin filter=lfs\ny" + b" " * mergeready.public.ATTR_LINE + b"filter=lfs\n"
+    _index_commit(pr, {".gitattributes": long, "a.bin": b"plain\n", "SUB/.gitattributes": b"x filter=lfs\n",
+                       "sub/x": b"private\n", "y": b"private\n", "z/.gitattributes": (b"elsewhere", "120000")})
+    tree, history = mergeready.public.lfs_files(pr.repo, BASE)
+    assert tree == ["a.bin", ".gitattributes" + UNTOLD, "SUB/.gitattributes" + UNTOLD,
+                    "z/.gitattributes (a symbolic link)"] and history == [], tree
+    _index_commit(pr, {".gitattributes": (b"elsewhere", "120000"), "SUB/.gitattributes": None,
+                       "sub/.gitattributes": b"x filter=lfs\n", "z/.gitattributes": None})
+    tree, _ = mergeready.public.lfs_files(pr.repo, BASE)   # a top link beside a folder's file git reads
+    assert tree == ["sub/x", ".gitattributes (a symbolic link)", "sub/.gitattributes" + UNTOLD], tree
+
+
+def test_a_flagged_tree_many_commits_share_is_read_twice_and_named_at_the_newest(pr, monkeypatch):
+    _index_commit(pr, {".gitattributes": b"b.txt filter=lfs\n"})
+    for _ in range(5):
+        run_git(pr.repo, "commit", "-q", "--allow-empty", "-m", "empty")
+    newest = run_git(pr.repo, "rev-parse", "HEAD").strip()
+    _index_commit(pr, {".gitattributes": None})
+    reads = []
+    real = mergeready.public._tree_blobs
+    monkeypatch.setattr(mergeready.public, "_tree_blobs", lambda repo, t: reads.append(t) or real(repo, t))
+    assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [f".gitattributes@{newest[:8]}" + UNTOLD])
+    assert max(map(reads.count, reads)) <= 2, reads
+
+
+@pytest.mark.parametrize("out", [b"commit abc\n", b"tree abc def\n"])
+def test_a_rev_list_answer_out_of_shape_fails_closed(pr, monkeypatch, out):
+    monkeypatch.setattr(mergeready.public, "_git_out", lambda repo, *args: out)
+    with pytest.raises(mergeready.public.PublicError, match="rev-list --format"):
+        mergeready.public._commit_trees(pr.repo, BASE)
+
+
 def test_a_head_already_in_the_base_is_read_from_its_own_tree(pr):
     head = _pushed_commits(pr, {".gitattributes": "*.dat filter=lfs\n", "x.dat": "plain\n"})
     assert mergeready.public.lfs_files(pr.repo, head) == (["x.dat"], [])
@@ -532,7 +579,8 @@ def test_no_attribute_naming_the_filter_reads_no_attribute_at_all(pr, monkeypatc
     def never(*a):
         raise AssertionError("check-attr run")
     monkeypatch.setattr(mergeready.public, "_attr_lfs", never)
-    _pushed_commits(pr, {".gitattributes": "*.txt text eol=lf\n*.ipynb filter=nbstripout\n"})
+    _pushed_commits(pr, {".gitattributes": "*.txt text eol=lf\n*.ipynb filter=nbstripout\n"},
+                    {".gitattributes": "*.psd diff=lfs\n"})
     assert mergeready.public.lfs_files(pr.repo, BASE) == ([], [])
 
 
@@ -559,6 +607,10 @@ def test_the_attribute_words_are_found_across_chunks_any_case_and_in_utf16():
     assert words("* FILTER=LFS".encode("utf-16-le")) == (lfs, True)
     assert words(b"x working-tree-encod", b"ing=UTF-16\n") == (enc, False) == words(b"x encodin", b"g=UTF-16\n")
     assert words(b"*.bin filter=nbstripout\n")[0] == {b"filter"} and words(b"")[0] == frozenset()
+    assert words(b"a\0", b"* filter=lfs\n")[1] and not words(b"x" * 100 + b"\n", b"y" * 100 + b"\n")[1]
+    line = mergeready.public.ATTR_LINE
+    assert words(b"x" * (line - 10), b"y" * 20 + b"\n")[1] and words(b"a\n" + b"x" * line + b"\nb\n")[1]
+    assert not words(b"x" * (line - 10), b"\n", b"y" * 20 + b"\n")[1]
 
 
 def test_the_history_names_each_lfs_object_a_path_held_twice_and_every_path_of_one_blob(pr):
