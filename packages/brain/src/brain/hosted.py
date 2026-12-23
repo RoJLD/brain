@@ -31,8 +31,8 @@ loaded, a cycle, a chain that ends at no store). The planning commands read thro
 propose, placements and next: a filtered brain.waves.Plan, the cutter, the ranking and the placements unchanged; the
 host's items stay their context, so a slice item placed after a host item keeps that constraint); the other readers
 keep the project's own stores until they do (wi-brain-scope-resolver-everywhere), and a project with neither a store
-nor a backlog is refused there. A hosted project has a root of its own: at a root another project holds it is not
-loaded (it would need a store of its own there, which it may not declare).
+nor a backlog is refused there. A hosted project has a root of its own: at a root another project is registered at,
+it is not loaded, whichever entry comes first (brain.projects._hosted_never_own: it never owns that root).
 """
 
 from __future__ import annotations

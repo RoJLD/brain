@@ -732,7 +732,8 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]]) -> tuple[
     return {"release": ov.version, "items": {i: v for i, v in found.items() if i in members},
             "outside": {i: v for i, v in found.items() if i in away}, "ranges": ov.ranges,
             "skipped": ov.skipped, "kept": {i: why for i, why in ov.kept.items() if i in members},
-            "kept_outside": {i: why for i, why in ov.kept.items() if i in away}, "counted": "done"}, found
+            "kept_outside": {i: why for i, why in ov.kept.items() if i in away}, "counted": "done",
+            "slice": pl.scope is not None}, found
 
 
 def _listed(pl: waves.Plan, nid: str) -> bool:
@@ -1042,7 +1043,7 @@ def merged_lines(wp: WavePlan) -> list[str]:
     items = m.get("items") or {}
     how = ("still in the lots (--include-merged)" if m.get("counted") == "open"
            else "out of the lots, counted done")
-    advice = close_advice(m["release"], all_kept(m))
+    advice = advice_of(m)
     head = f"Merged, to close ({len(items)}): " + (
         ", ".join(f"{i} ({', '.join(v)})" for i, v in items.items()) + f"; {how}; {advice}" if items else "none")
     return [head] + _merged_tail(m)
@@ -1077,9 +1078,18 @@ def kept_lines(m: dict) -> list[str]:
     return [f"merged, work left, kept open{where} ({len(ids)}): {', '.join(ids)}" for where, ids in _kept_groups(m)]
 
 
-def close_advice(release: str, kept: dict) -> str:
+def advice_of(m: dict) -> str:
+    """:func:`close_advice` for what :func:`merged_of` said: a slice's (a hosted project, --where) by hand, always."""
+    return close_advice(m["release"], all_kept(m), bool(m.get("slice")))
+
+
+def close_advice(release: str, kept: dict, part: bool = False) -> str:
     """The command that closes the merged items: close-merged's --write, or, while some are kept open (it would close
-    them too), each closed by hand."""
+    them too), each closed by hand; a slice's (``part``: a hosted project, --where) by hand too, close-merged acting
+    on the whole wave, the items outside the slice kept open with it."""
+    if part:
+        return (f"brain item close each (a slice of the store: brain wave close-merged {release} acts on the whole "
+                "wave, its kept items too)")
     if not kept:
         return f"brain wave close-merged {release} --write"
     return (f"brain item close each (brain wave close-merged {release} --write would close the kept ones too, with "

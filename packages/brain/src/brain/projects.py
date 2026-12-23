@@ -457,7 +457,7 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
     f = registry_file(root)
     out: dict[str, Project] = {}
     refused: dict[str, tuple[Project, list[str]]] = {}
-    owners: dict[str, str] = {}
+    owners = _hosted_never_own(root, f)
     held: dict[str, dict[str, tuple[str, str]]] = {}   # root -> normalised path -> (the project that holds it, kind)
     for name, entry in raw(root).items():
         skipped = _skipped(entry)
@@ -480,6 +480,24 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
         if not skipped:
             out[p.name] = p
     return out, refused
+
+
+def _hosted_never_own(root: Path | None, f: Path) -> dict[str, str]:
+    """Each root's owner among the entries that declare no backlog (brain.hosted), in the registry's order: a hosted
+    project never owns a root another project is registered at, whichever comes first, so it is the one refused there
+    (:func:`_claims`), never its host."""
+    owners: dict[str, str] = {}
+    for name, entry in raw(root).items():
+        if isinstance(entry, dict) and "backlog" not in entry:
+            p = _claimant(str(name), entry, f.parent) if _skipped(entry) else None
+            if p is None and not _skipped(entry):
+                try:
+                    p = _project(str(name), entry, _resolve_root(str(entry.get("root") or "."), f.parent))
+                except (TypeError, ValueError):
+                    p = None
+            if p is not None:
+                owners.setdefault(_norm(p.root), p.name)
+    return owners
 
 
 def _claimant(name: str, entry, base: Path) -> Project | None:

@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from brain import cli, governor, hosted, projects, quota, waves
+from brain import cli, governor, hosted, projects, propose, quota, waves
 
 SCHEMA = (
     "node_types: [WorkItem, Milestone]\n"
@@ -301,10 +301,9 @@ def test_the_registry_check_resolves_the_host_chains_and_refuses_a_hosted_projec
     for text in ("acme: {root: ../acme}\nshop: {root: ../acme, journal: s/j.md, decisions: s/d.md, backlog: "
                  f"{SHOP}}}\n", f"shop: {{root: ../acme, backlog: {SHOP}}}\nacme: {{root: ../acme}}\n"):
         f.write_text(text, encoding="utf-8")   # a hosted project shares no root, whichever is registered first
-        assert any("a hosted project has a root of its own" in e or "is shop's" in e for e in projects.check()), text
-    f.write_text("acme: {root: ../acme}\nshop: {root: ../acme, journal: s/j.md, decisions: s/d.md, backlog: "
-                 f"{SHOP}}}\n", encoding="utf-8")
-    assert list(projects.load()) == ["acme"]   # never loaded beside its host: no second pass over acme's store
+        assert any("a hosted project has a root of its own" in e for e in projects.check()), text
+        assert list(projects.load()) == ["acme"], text   # never loaded beside its host; the host never refused
+        assert projects.for_root(reg / "acme").name == "acme", text
 
 
 def test_the_registry_check_refuses_a_bad_entry_and_reads_a_later_clause_as_a_note(reg, monkeypatch):
@@ -355,3 +354,79 @@ def test_the_resolver_reads_aliases_stores_and_repos_and_refuses_a_chain_it_cann
         hosted.scope_of(projects.get("e"))
     with pytest.raises(hosted.HostedError, match="its host orphan has no graph store"):
         hosted.scope_of(projects.get("f"))
+
+
+def test_a_slice_reads_its_hosts_root_and_claims_in_next_and_wave_plan(reg, capsys, monkeypatch):
+    from brain import planclaims
+    read = []
+    real = planclaims.read
+
+    def spy(root, store, project, **kw):
+        read.append((root, project))
+        return real(root, store, project, **kw)
+    monkeypatch.setattr(planclaims, "read", spy)
+    assert cli.main(["--project", "shop", "next"]) == 0
+    assert cli.main(["--project", "shop", "wave", "plan", "--open", "--no-merged"]) == 0
+    capsys.readouterr()
+    acme = (reg / "acme").resolve()
+    assert read == [(acme, "acme"), (acme, "acme")]   # the host's root and the host's claims, not the slice's
+
+
+def test_a_slices_merged_items_are_its_own_and_closed_by_hand(reg, monkeypatch):
+    from types import SimpleNamespace
+
+    from brain import closemerged, lots
+
+    def overlay(pl, repos, version):
+        ov = closemerged.Plan(version, "", to_close={"wi-acme-waved": [SimpleNamespace(ref="acme #2")],
+                                                      "wi-shop-c": [SimpleNamespace(ref="s #3")]})
+        ov.kept = {"wi-acme-core": "left: a step after the pin"}
+        return ov
+    monkeypatch.setattr(closemerged, "overlay", overlay)
+    shop = hosted.scope_of(projects.get("shop"))
+    wp = lots.plan(shop.store, shop.root, "", "shop", repos=[("shop", reg / "shop")], scope=shop, open_=True)
+    assert wp.merged["items"] == {"wi-shop-c": ["s #3"]} and wp.merged["outside"] == {}   # acme's are not listed
+    assert wp.merged["kept_outside"] == {}
+    assert "brain item close each (a slice of the store" in "\n".join(lots.render(wp))   # never close-merged --write
+    own = lots.plan(shop.store, shop.root, "", "acme", repos=[("acme", reg / "acme")])   # the whole store lists all
+    assert own.merged["outside"] == {"wi-shop-c": ["s #3"]} and own.merged["kept_outside"] == {
+        "wi-acme-core": "left: a step after the pin"}
+    prop = propose.propose(shop.store, shop.root, 1, "", [("shop", reg / "shop")], scope=shop)
+    assert prop.merged == ["wi-shop-c"]   # the slice's own merged item alone
+
+
+def test_next_on_a_slice_when_its_host_has_no_open_wave_and_open_reads_the_shipped_release(reg, capsys, monkeypatch):
+    from brain import closemerged, lots
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace(
+        'status: pending, title: "Wave 1.0.0", props: {kind: wave, release: 1.0.0}',
+        'status: reached, title: "Wave 1.0.0", props: {kind: wave, release: 1.0.0, shipped_as: 1.1.0}'),
+        encoding="utf-8")
+    assert cli.main(["--project", "shop", "next"]) == 0
+    assert "No open wave in acme's store: its waves are acme's (brain --project acme next)" in capsys.readouterr().out
+    read = []
+
+    def overlay(pl, repos, version):
+        read.append(version)
+        return closemerged.Plan(version, "")
+    monkeypatch.setattr(closemerged, "overlay", overlay)
+    shop = hosted.scope_of(projects.get("shop"))
+    lots.plan(shop.store, shop.root, "", "shop", repos=[("shop", reg / "shop")], scope=shop, open_=True)
+    assert read == ["1.1.0"]   # no pending wave: the release the last wave shipped as
+
+
+def test_propose_names_a_store_with_no_wave_and_keeps_a_with_partner_its_host_composed(reg, capsys):
+    store = reg / "acme" / "notes" / "graph"
+    work = store / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8")
+                    + "- {id: wi-shop-with, type: WorkItem, status: todo, title: with.py, props: {repo: shop, "
+                    "place: 'with wi-acme-waved'}}\n", encoding="utf-8")
+    prop = _json(capsys, ["--project", "shop", "wave", "propose", "--from", "wave-s1", "--waves", "1", "--no-merged",
+                          "--json"])
+    assert not any("wi-acme-waved" in q and "no drafted wave" in q for q in prop["questions"]), prop["questions"]
+    text = work.read_text(encoding="utf-8")
+    work.write_text("\n".join(x for x in text.splitlines() if "wave-s1," not in x), encoding="utf-8")
+    (store / "edges" / "work.yaml").write_text("", encoding="utf-8")
+    assert cli.main(["--project", "shop", "wave", "propose", "--waves", "1", "--no-merged"]) == 0
+    out = capsys.readouterr().out
+    assert "1 wave(s) from the first place (the store has no wave)" in out and "(no release yet, " in out

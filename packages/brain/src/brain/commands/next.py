@@ -171,7 +171,7 @@ def _merged_line(m: dict) -> list[str]:
     m = m or {}
     items = m.get("items") or {}
     out = [f"merged, to close ({len(items)}), counted done: {', '.join(items)} "
-           f"({lots.close_advice(m['release'], lots.all_kept(m))})"] if items else []
+           f"({lots.advice_of(m)})"] if items else []
     return out + lots.kept_lines(m)
 
 

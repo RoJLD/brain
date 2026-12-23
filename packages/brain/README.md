@@ -2759,7 +2759,8 @@ kiosk:
   the slice in silence. A later engine's clause lands in a registry once every machine runs that engine; an engine
   before this key notes the key and plans nothing for the project, as before.
 - A hosted project declares no `stores:` (`brain check --all` refuses both) and has a root of its own: at a root
-  another project holds, it is not loaded (`brain check --all` says so), since its store there would be the other's.
+  another project is registered at, it is not loaded, whichever entry comes first (it never owns that root, so its
+  host is never refused for it; `brain check --all` says so), since its store there would be the other's.
 - `brain check --all` also resolves each host chain: a host that is not a loaded project, or a chain that comes back
   on itself, is an error there (a host store missing on the machine that checks is left to the planner's refusal).
 

@@ -327,7 +327,7 @@ class _Fill:
         return out
 
     def _split(self, i: str, t: str) -> list[str]:
-        wi, wt = self.at.get(i), self.at.get(t)
+        wi, wt = self.where(i), self.where(t)   # a host's partner composed in a wave: at its place
         if wi == wt:
             return []   # together, or neither drafted (each listed out with its reason)
         if wi is None:
