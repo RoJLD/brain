@@ -595,6 +595,39 @@ def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET) -> list[str
     return rows
 
 
+def seen_from(reg: dict[str, Stack], cwd: str | Path) -> dict[str, Stack]:
+    """The stacks a session in ``cwd`` is told of (LIFE-3): not those of a project of the personal sphere (brain.scopes
+    ``personal``), whose name says what the sphere holds, unless the session works in that project. brain health lists
+    every one."""
+    if not any(s.watch for s in reg.values()):   # nothing to report: the tree is not read
+        return reg
+    told = _told(cwd)
+    return {n: s for n, s in reg.items() if told(s.project)}
+
+
+def _told(cwd: str | Path):
+    """Whether a session in ``cwd`` may be told a project's name (:func:`seen_from`), by its name."""
+    from . import scopes, workspace
+    tree, here = scopes.load(), workspace.session_project(cwd)
+    own = here.name if here else ""
+    return lambda name: name == own or not scopes.personal(tree, name)
+
+
+def _silent_pass(cwd: str | Path) -> str:
+    """The line of a silent alerts pass (brain.schedule ``hook_line``); without the schedule's name when a project of
+    the personal sphere declares it and the session does not work there: the alarm stays, its details are left out."""
+    from . import projects, schedule
+    reg = projects.load()
+    line = schedule.hook_line(reg)
+    if not line:
+        return ""
+    told = _told(cwd)
+    if all(told(n) for n in reg):
+        return line
+    return schedule.hook_line({n: p for n, p in reg.items() if told(n)}) or (
+        "The alerts pass is silent on this machine (brain schedule list, in the owner's terminal, says which).")
+
+
 def hook_contract_notes() -> list[str]:
     """The hook contract's health lines (wi-brain-hook-contracts): the plugin copy's bash hooks (their brain_version,
     as BRAIN_HOOK_VERSION) against the engine this Python imports, and two ``.brain`` folders (brain.paths.home_folders)
@@ -615,15 +648,18 @@ def hook_contract_notes() -> list[str]:
 
 
 def hook_main(argv: list[str], stdin=None) -> int:
-    """SessionStart hook: the down watched stacks as additionalContext; nothing when all is well. Never fails: an
-    error goes to <BRAIN_HOME>/ledger/errors.log."""
+    """SessionStart hook: the down watched stacks as additionalContext, those the session's folder may be told of
+    (:func:`seen_from`); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
     try:
-        # the hook's JSON, as bytes (a codepage decode can fail): nothing in it is needed
-        stdin.read() if stdin is not None else getattr(sys.stdin, "buffer", sys.stdin).read()
         from .capture import _log_error
+        from .midsession import read_payload
+        try:
+            cwd = str(read_payload(stdin).get("cwd") or ".")
+        except ValueError:   # not JSON: the hook's own folder
+            cwd = "."
         parts = []
         try:
-            rows = watched_down(load())
+            rows = watched_down(seen_from(load(), cwd))
             if rows:
                 names = " ".join(r[2:].split(" ", 1)[0] for r in rows)
                 parts.append(f"{len(rows)} watched stack(s) down. `brain up {names}` starts them (allowed without a "
@@ -631,8 +667,7 @@ def hook_main(argv: list[str], stdin=None) -> int:
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
             _log_error("stacks-health", exc)
         try:
-            from . import projects, schedule
-            silent = schedule.hook_line(projects.load())
+            silent = _silent_pass(cwd)
             if silent:
                 parts.append(silent)
         except Exception as exc:  # noqa: BLE001

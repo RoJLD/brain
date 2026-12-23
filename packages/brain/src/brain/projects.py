@@ -609,9 +609,14 @@ def get(name: str, root: Path | None = None) -> Project:
         why = unloaded(name, root)
         if why:
             raise SystemExit(f"brain: {why}")
+        from . import scopes
         where = registry_file(root)
+        try:
+            tree = scopes.load(root)
+        except (OSError, ValueError):   # a tree not read: an agent's session is told no name
+            tree = None
         raise SystemExit(f"brain: unknown project {name!r} (registry {where or 'not found'}; known: "
-                         f"{', '.join(reg) or 'none'})")
+                         f"{scopes.known(tree, reg)})")
     if root is None:
         return reg[name]
     return _moved(reg[name], raw(root).get(name), root)

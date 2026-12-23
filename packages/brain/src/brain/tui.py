@@ -11,7 +11,8 @@ being its other views; a card opens its tab already filtered, by a filter never 
 
 Keys (the footer shows those of the focused panel, ? lists them all):
   0-9, ,   go to a tab: 0 overview, 1 queue, 2 sessions, 3 frontier, 4 milestones, 8 health (the number in a panel's
-           title), the comma settings, G graphs (every graph layer and external graph, brain.graphtab: a stale one in
+           title), the comma settings, T agenda (the owner's tasks by sphere: overdue, due, scheduled, the next
+           actions by area, as brain today; brain.agendatab), G graphs (every graph layer and external graph, brain.graphtab: a stale one in
            yellow, Enter its counts, freshness, writers and readers); 5 ideas, 6 lessons and 7 features wait for their items; 9 opens the resources'
            detail (brain resources: the machine, the projects, the sessions' processes, the containers, the stores)
            until its tab comes
@@ -37,7 +38,8 @@ Keys (the footer shows those of the focused panel, ? lists them all):
   ←/→      in the Milestones Path (brain.tui_path, the order of the milestones in lanes by rank): the milestone of the
            row; Enter its detail, a knot's pairs and how to settle it (a tree under 120 columns)
   Enter    on a card, its tab, already filtered as the card says (a click too); the arrows move between the cards
-  p        the project selector: global (every registered project) or one project
+  p        the project selector: global (every registered project) or one project, each with its tasks overdue or due
+           today
   /        search every table (each word, case ignored); Enter keeps it, Escape clears it; on the Graphs tab Enter also
            searches inside the graphs' nodes with those words (the query line below)
   n        on the Graphs tab, the query line (PREM-8, brain.tui_graphsearch): words searched in every graph layer's
@@ -125,7 +127,7 @@ PANEL_ACTIONS = ("tab", "next_tab", "prev_tab", "next_view", "set_view", "back",
                  "columns", "plan_axis", "plan_urgent", "graph_search")  # the panels' keys, off while a dialog or a detail is on top
 # every panel and frame, as the grid places them (open alerts: a whole row, L11); the plugged projects' panels after them
 EVERY_FRAME = ("sessions", "alerts", "queue", "milestones", "frontier", "audit", "health", "digest", "exec", "impact",
-               "plan", "traj", "path", "graphs", "settings")
+               "plan", "traj", "path", "agenda", "graphs", "settings")
 CARD_COLUMNS = 3
 STATUS_COLUMNS = 100  # narrower, the global bar keeps its width for the search: the subtitle has the times
 
@@ -276,6 +278,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         self.entered: dict[str, dict] = {}  # the filters a card opened its tab with: never saved, gone with the tab
         self.laid_out: str | None = None  # the view _layout last laid out
         self._side_init()
+        self.scope_labels: list[str] | None = None  # the selector's options as last drawn
         self.framed = False  # the frame is mounted: a resize lays it out again
         self.last_panel = cockpit.tab_panels(self.tab)[0]
         self.busy = self.probing = False
@@ -342,8 +345,27 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
 
     def _scopes(self) -> list[tuple]:
         """The selector's options; a project this machine lacks greyed (it can still be picked: its panels say so)."""
+        snap = self.cockpit.snapshot()
         return [(label if found else Text(label, style="dim"), value)
-                for label, value, found in cockpit.scope_choices(self.cockpit.choices)]
+                for label, value, found in cockpit.scope_choices(self.cockpit.choices, snap.get("due"),
+                                                                 snap.get("uncounted") or 0)]
+
+    def _scope_counts(self) -> None:
+        """The selector's options again when a count changed; its value kept, and no change of scope sent."""
+        options = self._scopes()
+        said = [str(label) for label, _ in options]
+        if said == self.scope_labels:
+            return
+        self.scope_labels = said
+        select = self._q("#scope", Select)
+        if select.expanded:  # being picked from: at the next tick
+            self.scope_labels = None
+            return
+        value = select.value   # the widget's own: a pick just made is not handled yet, and stays
+        with select.prevent(Select.Changed):
+            select.set_options(options)
+            select.value = value
+            select.mutate_reactive(Select.value)   # global is the first option: the same value, its label drawn again
 
     def on_mount(self) -> None:
         if self.settings.get("theme") in self.available_themes:
@@ -652,6 +674,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             updated = {*updated, *cockpit.PANELS}   # the plan and the plugged panels read with them too
         self.draw(updated)
         self._waits()
+        self._scope_counts()
         if self.pending is not None:
             self.tick()
 
