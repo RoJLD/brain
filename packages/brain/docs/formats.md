@@ -342,7 +342,25 @@ and `dropped` is `- [ ]`, `- [/]`, `- [ ]` (blocked stays open), `- [x]` and `- 
 `NEEDS-ACTION`, `COMPLETED` with its `COMPLETED` time, `CANCELLED`); its priority P0 to P3 is `[priority:: highest]`,
 `high`, `medium`, `low` (`PRIORITY:1`, `3`, `5`, `7`); its id is VTODO's `UID`. An RRULE outside the subset (an
 `UNTIL`, a `COUNT`, an hourly `FREQ`, a `BYSETPOS`) has no `every`: an importer keeps the task without it and says so.
-The import and export themselves are a later item's (wi-brain-tasks-interop): this table is their contract.
+This table is the contract of the import and the export.
+
+**The VTODO export** (`brain agenda --ics FILE`, `brain.vtodo`, wi-brain-tasks-interop) writes the owner's tasks, open
+and closed, as one RFC 5545 calendar. It only reads the stores. A milestone `pending` or `reached` is `NEEDS-ACTION` or
+`COMPLETED`; a task put aside (`deferred`) is not written; `COMPLETED` is the day of closing at noon UTC. Beyond the
+table, for what RFC 5545 asks of the dates:
+
+- `DTSTART` and `DUE` have one type, and `DUE` is the later: a `start` takes the type of the `due`, and one that is not
+  before it is no `DTSTART`. `X-BRAIN-START` holds the `start` whenever `DTSTART` does not say it exactly.
+- A recurring task has its `RRULE` when an application repeats it as `brain task done` does, from a `DTSTART` on one of
+  the rule's days: its `start`, else its `scheduled` day, else the occurrence before its `due`. Otherwise its own dates
+  are written alone: a `due` every month, every year or on several days of the week (an application gives each repeat
+  the length of the first), a day after the 28th of a month (it skips the shorter months), dates that are not on the
+  rule's days. `X-BRAIN-EVERY` always holds `every` as written. A closed task has no `RRULE`: its next occurrence is
+  another item.
+- An id two projects share is written once, the second said. A field outside its grammar that has a standard form (a
+  date, `every`) is not written, its task is.
+
+The import, and the adapters of a service (CalDAV, Todoist, TickTick), are not built.
 
 - **Where they are checked.** On a task: a WorkItem or a Milestone whose kinds take the owner's clause of done (the
   `life` pack's, [typologies.md](typologies.md#the-definition-of-done-by-typology): its `props.typology`, else its

@@ -1,6 +1,7 @@
 """The owner's agenda (wi-brain-life-agenda, spec-brain-career-life 5.6): what is overdue, due and scheduled, then the
 next actions by area, read from the tasks of the stores (brain.tasks) at zero token, writing nothing. ``brain today``,
-``brain agenda [--week]`` and the cockpit's Agenda tab (brain.agendatab) show it, per store and per sphere.
+``brain agenda [--week]`` and the cockpit's Agenda tab (brain.agendatab) show it, per store and per sphere. The weekly
+review (brain.lifereview) and the calendar file (brain.vtodo) read the same projects through :func:`collect`.
 
 **What is on it.** The open tasks, and nothing else: a WorkItem or a Milestone whose kinds take the owner's clause of
 done, or that recurs (brain.tasks ``is_task``). A code item with a ``due`` is a deadline of the work (brain.gates), not
@@ -32,7 +33,7 @@ A project's sphere (:func:`sphere_of`) is the top node above it in the scope tre
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
@@ -258,10 +259,23 @@ def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere
     return out
 
 
+@dataclass(frozen=True)
+class Read:
+    """One project as :func:`collect` read it, for what a caller adds to its part (``more``): ``project`` holds the
+    stores the caller sees, ``store`` their graph, ``rows`` the agenda's, ``elsewhere`` the statuses of the other
+    stores' items."""
+    project: projects.Project
+    store: resume.Store
+    rows: list[dict]
+    cat: typologies.Catalog
+    first: date
+    elsewhere: Callable[[], dict[str, str]]
+
+
 def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typologies.Catalog, first: date,
-             days: int, root: Path | None, without: scopes.Sphere) -> dict:
+             days: int, root: Path | None, without: scopes.Sphere, more: Callable[[Read], dict] | None = None) -> dict:
     """One project's part: its rows, or why its store is not read (the others are still shown), its stores that hold no
-    graph here (``missing``) and how many the caller does not see (``left_out``)."""
+    graph here (``missing``) and how many the caller does not see (``left_out``), then what ``more`` adds to it."""
     from . import status
     mine = seen(p, without)
     base = {"project": p.name, "sphere": sphere, "rows": [], "unread": [], "error": "", "missing": [],
@@ -273,22 +287,27 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
         return {**base, "error": NO_GRAPH}
     try:
         whole = st if st is not None and mine is p else status._store(mine)
-        found, unread = rows(whole, cat, p.lifecycle, first, days,
-                             elsewhere=lambda: _elsewhere(root, mine.stores, without))
+
+        def elsewhere() -> dict[str, str]:
+            return _elsewhere(root, mine.stores, without)
+        found, unread = rows(whole, cat, p.lifecycle, first, days, elsewhere=elsewhere)
+        added = more(Read(mine, whole, found, cat, first, elsewhere)) if more else {}
     except Exception as exc:  # noqa: BLE001 - one broken store never hides the others: its error is its own line
         return {**base, "error": f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"}
-    return {**base, "rows": found, "unread": unread}
+    return {**base, "rows": found, "unread": unread, **added}
 
 
 def collect(projs: Iterable[projects.Project], root: Path | None = None, days: int = 1,
-            stores: dict[str, resume.Store] | None = None, first: date | None = None) -> dict:
+            stores: dict[str, resume.Store] | None = None, first: date | None = None,
+            more: Callable[[Read], dict] | None = None) -> dict:
     """The agenda of ``projs`` over ``days`` from ``first`` (today): ``{v, from, to, days, left_out, projects}``, each
     project with its sphere, its rows, the ids whose dates are not read and its error. ``stores``: their graphs when
-    already read (the cockpit's)."""
+    already read (the cockpit's). ``more``: the keys a caller adds to each project it could read, from what was read of
+    it."""
     projs, first = list(projs), first or today()
     tree, cat = scopes.load(root), typologies.load(config.load(root))
     without = unseen(root)
-    found = [_project(p, (stores or {}).get(p.name), sphere_of(tree, p.name), cat, first, days, root, without)
+    found = [_project(p, (stores or {}).get(p.name), sphere_of(tree, p.name), cat, first, days, root, without, more)
              for p in projs if p.name not in without.names]
     return {"v": V, "from": first.isoformat(), "to": (first + timedelta(days=days - 1)).isoformat(), "days": days,
             "left_out": len(projs) - len(found), "projects": found}
@@ -354,7 +373,12 @@ def _project_lines(p: dict, width: int) -> list[str]:
         out += _bucket_lines(p["rows"], b, width)
     also = said(c, BUCKETS[len(LISTED):])
     out += [f"  not listed: {also}"] if also else []
-    out += [f"  no graph to read at {', '.join(p['missing'])}: its tasks are unknown"] if p["missing"] else []
+    return out + gaps(p)
+
+
+def gaps(p: dict) -> list[str]:
+    """What a project's lists cannot show: its stores with no graph here, those left out, the dates not read."""
+    out = [f"  no graph to read at {', '.join(p['missing'])}: its tasks are unknown"] if p["missing"] else []
     out += [f"  {left_out(p['left_out'], 'store(s)')}"] if p["left_out"] else []
     out += [f"  dates not read (docs/formats.md, « Task fields »): {', '.join(p['unread'])}"] if p["unread"] else []
     return out
