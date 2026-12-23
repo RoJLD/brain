@@ -12,8 +12,10 @@ HEAD while a merge is not committed yet) and their merge base, against the resul
 - **lost**: in the files that only grow (the journals, the decision logs, the graph's curated edge files, the
   CHANGELOGs), each line main added that the result lacks, compared as content (a multiset of lines), so a line the
   merge driver moved (a reordered edge, a CHANGELOG section) is not lost; in a curated node file, each field or prop
-  main changed on a node whose value the result does not keep (the branch's own change to the same field shows here
-  too: check it by eye);
+  main alone changed on a node whose value the result does not keep;
+- **both changed** (wi-brain-merge-check-both-changed): such a field the branch changed too. The resolution had to
+  choose, so it is a group of its own, « check it by eye », and fails nothing (:func:`both_changed`, :func:`loses`);
+  ``--json`` lists it with the lost ones, its row marked ``both``;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in ours).
 
@@ -675,8 +677,7 @@ def _changed(repo: Path, a: str, b: str) -> set[str]:
 def _lost(r: dict) -> list[str]:
     """What a check lost that the push guard refuses: a node id, a line of an append-only file, a node field only
     main changed. A field both sides changed stays brain merge-check's « check it by eye »."""
-    return [x["id"] for x in r["lost_ids"]] + [f"{x['path']}: {str(x['text'])[:60]}" for x in r["lost"]
-                                               if x["line"] or not x.get("both")]
+    return [x["id"] for x in r["lost_ids"]] + [f"{x['path']}: {str(x['text'])[:60]}" for x in only_lost(r)]
 
 
 def stale(repo: Path, head: str, project: projects.Project | None = None, base: str = "",
@@ -733,8 +734,36 @@ def _stale_against(repo: Path, head: str, project: projects.Project | None, base
     return ""
 
 
+def both_changed(r: dict) -> list[dict]:
+    """The node fields main and the branch both changed whose main value the result does not keep: the resolution chose,
+    so it is checked by eye, never a loss. « The branch changed it » is read from its value before the newest merge:
+    a field an earlier merge of the branch had already dropped reads so too, one more reason to look."""
+    return [x for x in r["lost"] if not x.get("line") and x.get("both")]
+
+
+def only_lost(r: dict) -> list[dict]:
+    """What the result lost for sure: a line of a file that only grows, an edge, a field main alone changed."""
+    return [x for x in r["lost"] if x.get("line") or not x.get("both")]
+
+
+def loses(r: dict) -> bool:
+    """What brain merge-check and brain gate fail on: behind, or something lost (a field both sides changed is none)."""
+    return r["behind"] or bool(only_lost(r)) or bool(r["lost_ids"])
+
+
 def failed(r: dict) -> bool:
+    """brain merge-ready's reading: :func:`loses`, and a field both sides changed too, until it reads them apart
+    (wi-brain-merge-check-both-changed: the gate says so)."""
     return r["behind"] or bool(r["lost"]) or bool(r["lost_ids"])
+
+
+SHOWN = 40   # the rows of a group render prints
+
+
+def _rows(label: str, rows: list[dict]) -> list[str]:
+    out = [f"  {label:<8} {x['path']}" + (f":{x['line']}" if x["line"] else "") + f": {str(x['text'])[:100]}"
+           for x in rows[:SHOWN]]
+    return out + ([f"  ... {len(rows) - SHOWN} more"] if len(rows) > SHOWN else [])
 
 
 def render(r: dict) -> list[str]:
@@ -742,16 +771,19 @@ def render(r: dict) -> list[str]:
     if r["behind"]:
         return [head, f"behind: {r['base']} is not merged into this branch; git merge {r['base']}, resolve, then run "
                       "brain merge-check again"]
-    lines = [head + f": {len(r['lost'])} of main's line(s) or node change(s) lost, {len(r['lost_ids'])} node id(s) "
-                    "lost"]
-    lines += [f"  lost id  {x['path']}: {x['id']}" for x in r["lost_ids"]]
-    lines += [f"  lost     {x['path']}" + (f":{x['line']}" if x["line"] else "") + f": {str(x['text'])[:100]}"
-              for x in r["lost"][:40]]
-    if len(r["lost"]) > 40:
-        lines.append(f"  ... {len(r['lost']) - 40} more")
-    if failed(r):
+    lost, both = only_lost(r), both_changed(r)
+    lines = [head + f": {len(lost)} of main's line(s) or node change(s) lost, {len(r['lost_ids'])} node id(s) lost"
+             + (f"; {len(both)} field(s) both sides changed" if both else "")]
+    lines += [f"  lost id  {x['path']}: {x['id']}" for x in r["lost_ids"]] + _rows("lost", lost)
+    if both:
+        lines += ["both sides changed, main's value not kept (check it by eye; it fails nothing here):",
+                  *_rows("both", both)]
+    if loses(r):
         lines.append(f"put each lost line or value back from {r['base']} (git show {r['base']}:<path>), unless the "
                      "branch changes it on purpose; then run it again")
     else:
-        lines.append("ok: nothing main brought since the merge base is lost")
+        lines.append("ok: nothing main brought since the merge base is lost" + ASIDE * bool(both))
     return lines
+
+
+ASIDE = "; brain merge-ready still refuses a head with a field both sides changed"

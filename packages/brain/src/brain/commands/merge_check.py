@@ -18,8 +18,9 @@ USAGE = """\
   brain merge-check [--base REF] [--no-fetch] [--worktree] [--path P]... [--repo DIR] [--json]   after a merge of
                         main into a branch: a remote base fetched again, nothing main brought since the merge base
                         lost (its lines in the journals, decision logs, edge files and CHANGELOGs, as content; the
-                        fields it changed on the graph's nodes; its nodes, unless the branch removed them); exit 1
-                        when the branch is behind the base or lost something
+                        fields it changed on the graph's nodes; its nodes, unless the branch removed them); a field
+                        the branch changed too is a group of its own, to check by eye (--json: its row's both); exit 1
+                        when the branch is behind the base or lost something, never for that group alone
 """
 
 
@@ -38,7 +39,7 @@ def cmd_merge_check(args) -> int:
         print(f"brain merge-check: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(r, ensure_ascii=False, indent=1) if args.json else "\n".join(mergecheck.render(r)))
-    return 1 if mergecheck.failed(r) else 0
+    return 1 if mergecheck.loses(r) else 0
 
 
 def git_top(d: Path) -> str:

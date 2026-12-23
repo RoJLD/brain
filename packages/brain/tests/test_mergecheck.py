@@ -92,6 +92,53 @@ def test_main_s_change_to_an_existing_node_dropped_is_lost(repo, make_repo):
     assert [x["text"] for x in _check(repo)["lost"]] == ["wi-a props.priority: P1"]
 
 
+# --- a field both sides changed (wi-brain-merge-check-both-changed) ---
+
+A_DOING = '- {id: wi-a, type: WorkItem, status: doing, title: "A", props: {priority: P1}}\n'   # main's, both fields
+
+
+@pytest.fixture
+def both(repo, make_repo):
+    """main also sets the status of wi-a, which the branch closed: the resolution has to choose."""
+    run_git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {NODES: A_DOING + D + C}, msg="main starts wi-a")
+    run_git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_a_field_both_sides_changed_is_a_group_of_its_own_and_fails_nothing(both, make_repo, capsys, monkeypatch):
+    _resolve(both, make_repo, GOOD)   # the branch's « done » kept, main's priority too: a right resolution
+    r = _check(both)
+    assert [x["text"] for x in mergecheck.both_changed(r)] == ["wi-a status: doing"]
+    assert mergecheck.only_lost(r) == [] and not mergecheck.loses(r)
+    assert mergecheck.failed(r)   # brain merge-ready's reading, unchanged until it reads them apart
+    lines = mergecheck.render(r)
+    assert lines[0].endswith(": 0 of main's line(s) or node change(s) lost, 0 node id(s) lost; 1 field(s) both sides "
+                             "changed")
+    assert "check it by eye" in lines[1] and lines[2] == f"  both     {NODES}: wi-a status: doing"
+    assert lines[-1].startswith("ok: nothing main brought") and "brain merge-ready still refuses" in lines[-1]
+    monkeypatch.chdir(both)
+    monkeypatch.setattr(mergecheck, "check", lambda *a, **k: r)
+    assert cli.main(["merge-check", "--base", "main", "--no-fetch"]) == 0
+    assert "  both     " in capsys.readouterr().out
+    assert cli.main(["merge-check", "--base", "main", "--no-fetch", "--json"]) == 0
+    assert [x["both"] for x in json.loads(capsys.readouterr().out)["lost"]] == [True]   # marked, its place kept
+
+
+def test_a_field_main_alone_changed_beside_one_both_changed_still_fails(both, make_repo, capsys, monkeypatch):
+    _resolve(both, make_repo, {**GOOD, NODES: A_CLOSED + C + B})     # wi-a without main's priority
+    r = _check(both)
+    assert [x["text"] for x in mergecheck.only_lost(r)] == ["wi-a props.priority: P1"]
+    assert [x["text"] for x in mergecheck.both_changed(r)] == ["wi-a status: doing"]
+    assert mergecheck.loses(r) and mergecheck.failed(r)
+    text = "\n".join(mergecheck.render(r))
+    assert f"  lost     {NODES}: wi-a props.priority: P1" in text and f"  both     {NODES}: wi-a status: doing" in text
+    assert "put each lost line or value back" in text and "ok:" not in text
+    monkeypatch.setattr(mergecheck, "check", lambda *a, **k: r)
+    monkeypatch.chdir(both)
+    assert cli.main(["merge-check", "--base", "main", "--no-fetch"]) == 1
+
+
 def test_an_uncommitted_resolution_is_read_with_worktree(repo):
     run_git(repo, "merge", "-q", "--no-commit", "-s", "ours", "main")
     for path, text in GOOD.items():
