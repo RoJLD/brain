@@ -279,6 +279,33 @@ def test_an_owners_item_that_still_holds_work_does_not_change_the_closing_advice
     assert wp.merged["owner"] == {} and set(wp.merged["kept_outside"]) == {"wi-outside"}
 
 
+def test_the_commands_read_the_brains_own_catalog(root, engine, registry, monkeypatch, capsys):
+    """A sub-profile of life that the brain's config.json declares is the owner's in brain wave plan and brain next."""
+    graph.set_item(root / "notes" / "graph", "wi-views", ["typology=health"])
+    (root / config.FILE).write_text(json.dumps({"v": 1, "typologies": {"health": {"en": "Health", "parent": "life"}}}),
+                                    encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(root / config.FILE))
+    for command in (["wave", "plan", "1.1.0", "--json"], ["next", "--json"]):
+        assert cli.main(["--root", str(root), *command]) == 0
+        assert set(json.loads(capsys.readouterr().out)["merged"]["owner"]) == {"wi-views"}
+
+
+def test_a_projects_lifecycle_counts_for_its_own_stores_only(root, engine, registry, tmp_path, monkeypatch, capsys):
+    """A life project that plans another project's store (--store) reads the items' own typologies, as close-merged."""
+    life = tmp_path / "life"
+    life.mkdir()
+    (life / "projects.yaml").write_text("diary:\n  root: .\n  lifecycle: {typologies: [life]}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(life / "projects.yaml"))
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    base = ["--root", str(life), "--store", str(root / "notes" / "graph"), "wave"]
+    assert cli.main(base + ["plan", "1.1.0", "--json"]) == 0
+    merged = json.loads(capsys.readouterr().out)["merged"]
+    assert merged["owner"] == {} and set(merged["items"]) == {"wi-views"}
+    assert cli.main(base + ["close-merged", "1.1.0", "--repo-dir", str(engine), "--json"]) == 0
+    said = json.loads(capsys.readouterr().out)
+    assert said["owner"] == {} and "wi-views" in said["close"]
+
+
 def test_a_broken_catalog_is_said_without_a_traceback(root, registry, monkeypatch, capsys):
     def broken(cfg=None):
         raise typologies.CatalogError("typologies.yaml: not readable")

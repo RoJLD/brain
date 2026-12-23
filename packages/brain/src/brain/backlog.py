@@ -37,7 +37,7 @@ group, those one can act on (``startable``, ``waiting``), ``--json`` the whole o
 
 A prerequisite in another store is read there, and one merged in the engine is met only once the pinned release holds
 it (brain.releasedeps). The items merged and not closed yet of a project with an open wave count done, as ``brain
-next`` counts them (brain.lots.merged_of).
+next`` counts them (brain.lots.merged_of: what still holds work and a life item stay open).
 
 ``--json`` is ``next-all/v1`` (docs/next-all.md, brain.contracts): a reader ignores a key and a row's ``kind`` it does
 not know (a container of the scope tree that adds up the rows below it may come as one).

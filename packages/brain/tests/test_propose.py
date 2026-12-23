@@ -4,9 +4,11 @@ the tests' Ada."""
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 from brain import cli, closemerged, governor, propose, quota, typologies, waves
+from brain.commands import wave as wave_cmd
 from test_waves import _write
 
 # s1 reached with 4 done items (capacity: 4 items, their points 1+2+2+4 = 9), s2 pending (composed: wi-comp), an
@@ -170,6 +172,20 @@ def test_a_merged_life_item_stays_a_candidate_left_to_its_owner(root, monkeypatc
     assert _prop(root, **kw).merged == ["wi-a"]
     prop = _prop(root, kinds=typologies.Kinds({"typologies": ["life"]}), **kw)
     assert prop.merged == [] and "wi-a" in _where(prop)
+
+
+@pytest.mark.parametrize("kind, merged", [("software", ["wi-a"]), ("life", [])])
+def test_the_command_reads_the_projects_typologies(root, monkeypatch, capsys, kind, merged):
+    (root / "projects.yaml").write_text(f"demo:\n  root: .\n  lifecycle: {{typologies: [{kind}]}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    pr = closemerged.MergedPR("demo", 1, "wi-a: its first part", "", "2026-12-01")
+    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, [pr], "v1.0.0..main"))
+    monkeypatch.setattr(wave_cmd, "_project_repos", lambda args, r: [SimpleNamespace(name="demo", path=root)])
+    assert cli.main(["--root", str(root), "wave", "propose", "--items", "8", "--points", "30", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["merged"] == merged
+    assert ("wi-a" in {r["id"] for w in data["waves"] for r in w["items"]}) is (not merged)
 
 
 # A small store for the review's cases: s1 reached, s2 pending with wi-comp composed; the windows are s3, s4, s5.

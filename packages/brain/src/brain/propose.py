@@ -5,7 +5,8 @@ nothing and refuses nothing; the coordinator composes the waves from it (``brain
 part_of``, ``brain wave plan``).
 
 **Inputs.** The store's open items (brain.waves), with the items merged but not closed counted done
-(brain.closemerged's mapping through :func:`brain.lots.merged_of`, git only); their ``depends_on`` edges; their
+(brain.closemerged's mapping through :func:`brain.lots.merged_of`, git only: what still holds work and a life item
+stay open); their ``depends_on`` edges; their
 placements (brain.placement: ``props.place``, else the free text's placement words); their rank (brain.ranking: the
 owner's priority, the owner's order, value over effort); their size in points (:data:`POINTS`); the lot cutter of
 ``brain wave plan`` (brain.lots: weighted surfaces, hot files, lot and chain caps).

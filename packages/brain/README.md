@@ -906,7 +906,8 @@ a composed item waits on, those due before an era's
 exit, then by rank (`brain.ranking`), each after its open prerequisites (or stacked in the same wave within a chain
 of 3; an item its placement is `after`, in an earlier wave), within its placement's waves (a choice: one of its
 waves), within a capacity in items and points (S 1, M 2, L 4, XL 8: given, else what the last reached waves closed),
-a fifth of the places kept for quick wins; the items merged but not closed count done. Each wave gets its release (a
+a fifth of the places kept for quick wins; the items merged but not closed count done, but those that still hold work
+and the life items, left to their owner. Each wave gets its release (a
 minor when it holds a one-way door; a pending wave already composed keeps the plan's), its standing batches, its lots
 and rounds (`brain wave plan`'s cutter, gathered into six sessions at most), its size against the capacity and what
 waits on the owner; then the eras' due items, the items left out, the questions (a `with` pair split among them), the
