@@ -78,6 +78,42 @@ def test_a_child_that_ended_by_itself_leaves_what_it_started_running(tmp_path):
     assert (tmp_path / "ended").exists()   # it was still there to see the file
 
 
+def _starts(code) -> list[str]:
+    """A program that starts ``code`` in the background and ends."""
+    return [sys.executable, "-c", "import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', sys.argv[1]], "
+            "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n", code]
+
+
+def test_a_sweep_stops_what_a_child_that_ended_left_running(tmp_path):
+    pidfile = tmp_path / "held.pid"
+    with proctree.Tree(_starts(holder(pidfile)), stdin=subprocess.DEVNULL) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        _wait_for(pidfile)
+        assert tree.left() >= 1 and tree.sweep(0.5) >= 1
+        assert _nothing_left(pidfile) and tree.left() == 0
+
+
+def test_a_sweep_lets_what_ends_in_time_end(tmp_path):
+    """A job a session starts at its end (the memory's sync) is waited for, never cut."""
+    done = tmp_path / "done"
+    code = f"import time; time.sleep(1.5); open({str(done)!r}, 'w').write('whole')"
+    with proctree.Tree(_starts(code), stdin=subprocess.DEVNULL) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        t = time.monotonic()
+        assert tree.sweep(60) == 0 and time.monotonic() - t < 50
+    assert done.read_text(encoding="utf-8") == "whole"
+
+
+def test_the_group_is_counted_from_proc_whatever_its_names(tmp_path):
+    """A program's name is cut at 15 bytes, inside a letter too, and may hold a parenthesis; a zombie is over."""
+    for pid, stat in ((10, b"10 (caf\xc3) S 1 77 77 0"), (11, b"11 (a) b) R 1 77 77 0"), (12, b"12 (x) Z 1 77 77 0"),
+                      (13, b"13 (y) S 1 78 78 0")):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "stat").write_bytes(stat)
+    assert proctree._in_group(77, tmp_path) == 2 and proctree._in_group(5, tmp_path) == 0
+    assert proctree.descendants(1, tmp_path) and set(proctree.descendants(1, tmp_path)) == {10, 11, 12, 13}
+
+
 def test_the_callers_flags_and_pipes_are_kept(tmp_path):
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     with proctree.Tree([sys.executable, "-c", "import sys; print(sys.stdin.read().upper())"], stdin=subprocess.PIPE,

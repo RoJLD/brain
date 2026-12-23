@@ -854,6 +854,59 @@ def test_a_turn_past_its_bound_stops_the_whole_process_tree(tmp_path):
     assert not _running(child)
 
 
+def test_what_a_turn_that_ended_well_left_running_is_stopped_and_said(lots, tmp_path, monkeypatch):
+    """A tool left in the background would run on after the lot, beside the next one and until the morning."""
+    from proc_tree import all_gone, holder
+    monkeypatch.setattr(nq, "LEFT_WAIT", 0.5)
+    pidfile = tmp_path / "held.pid"
+    code = ("import os, subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', sys.argv[1]], stdin="
+            "subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "while not os.path.exists(sys.argv[2]) or not os.path.getsize(sys.argv[2]): time.sleep(0.05)\nprint('ok')\n")
+    r = nq.default_runner([sys.executable, "-c", code, holder(pidfile), str(pidfile)], tmp_path, 60)
+    assert (r.rc, r.out.strip(), r.timed_out) == (0, "ok", False) and r.left >= 1
+    deadline = time.monotonic() + 10
+    while not all_gone(pidfile) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert all_gone(pidfile)
+
+    def turn(argv):
+        res = Fake(turns=[done(11)])(argv, None, 0)
+        return nq.Result(res.rc, res.out, left=2)
+    d = nq.run(settings(), runner=Fake(turns=[turn, done(12)]), quota=quota(40.0), now=lambda: NOW)
+    assert [r.get("left_running") for r in d["lots"]] == [2, None]   # said only where there is something to say
+    text = "\n".join(nq.render_digest(d))
+    assert "- wi-a [lot]: done; 1 turns, 0 restarts, $1.50; what it left running was stopped" in text
+
+
+def test_what_a_turn_started_last_ends_by_itself_when_it_is_in_time(tmp_path):
+    done = tmp_path / "done"
+    job = f"import time; time.sleep(1.5); open({str(done)!r}, 'w').write('whole')"
+    code = ("import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', sys.argv[1]], stdin=subprocess.DEVNULL, "
+            "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
+    r = nq.default_runner([sys.executable, "-c", code, job], tmp_path, 60)
+    assert (r.rc, r.left) == (0, 0) and done.read_text(encoding="utf-8") == "whole"
+
+
+def test_the_wait_for_a_turns_own_last_jobs_covers_the_longest_of_the_engines():
+    """At a session's end the engine starts its memory's sync, detached: it waits for another session's, then runs, each
+    within the same bound. A shorter wait would cut it."""
+    from brain import memory
+    assert nq.LEFT_WAIT > 2 * memory.DEFAULT_TIMEOUT
+
+
+def test_an_interrupt_after_the_result_was_written_loses_neither_the_lot_nor_its_pr(lots):
+    """Ctrl+C while what the turn left running is waited for: the lot had said done, and does not run again."""
+    def turn(argv):
+        Fake(turns=[done(11)])(argv, None, 0)   # its result file is written
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        nq.run(settings(), runner=Fake(turns=[turn]), quota=quota(40.0), now=lambda: NOW)
+    d = nq.latest_digest()[1]
+    row = d["lots"][0]
+    assert (row["state"], row["crashed"], d["stop"]["reason"]) == ("done", True, "crash") and queued() == ["wi-b"]
+    assert "acme/lab#11: pushed by wi-a, which was done: never gated" in "\n".join(nq.render_digest(d))
+
+
 def _alarm_interrupt(_signum, _frame):
     raise KeyboardInterrupt
 

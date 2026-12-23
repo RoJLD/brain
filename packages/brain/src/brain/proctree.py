@@ -11,10 +11,11 @@ its child so that the question does not arise:
            parent pid, so one that moved to another group or session is found while it is still a child), then the
            group and each of them are killed.
 
-Only :meth:`Tree.kill` stops the tree. A child that ends by itself leaves what it started running, as without this
+Only :meth:`Tree.kill` and :meth:`Tree.sweep` stop the tree. A child that ends by itself leaves what it started running, as without this
 module: closing the job's handle stops nothing. The job lets nothing break away from it: Git Bash asks to for every
 program it starts, so a job that allowed it would keep none of a session's shell commands. A server started detached
-under the child ends with a kill too.
+under the child ends with a kill too. On POSIX, a sweep sees the child's process group: a program that left it for a
+session of its own runs on, its parent gone and nothing to tie it to the child.
 
 A signal that arrives while the child starts waits until it can be stopped: raised inside Popen, before the child's
 pid is known, Ctrl+C would leave a suspended child that no one can resume nor end.
@@ -29,12 +30,14 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 KILL_WAIT = 10.0         # seconds a killed child is waited for
 TASKKILL_WAIT = 30.0     # seconds taskkill has
 CREATE_SUSPENDED = 0x4   # not in subprocess
 PROCESS_TERMINATE, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME = 0x0001, 0x0100, 0x0800
+JOB_ACCOUNTING = 1       # JobObjectBasicAccountingInformation
 SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 
 
@@ -97,6 +100,22 @@ class Tree:
             return False
         return True
 
+    def left(self) -> int:
+        """How many processes of the tree run now; 0 where that cannot be told (no job, or closed)."""
+        if self._closed:
+            return 0
+        return _in_group(self.child.pid) if os.name != "nt" else _in_job(self._job) if self._job is not None else 0
+
+    def sweep(self, wait: float) -> int:
+        """Once the child ended by itself: what it left running given ``wait`` seconds to end too, then killed. How many
+        were killed."""
+        deadline = time.monotonic() + wait
+        while (left := self.left()) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if left:
+            self.kill()
+        return left
+
     def _kill_posix(self) -> None:
         """The group even when the child itself just ended: a grandchild may still hold its pipes. Its number stays its
         own while one of the group lives; once closed, nothing is sent to it."""
@@ -137,6 +156,23 @@ def _signals_held():
             signal.raise_signal(signum)
 
 
+def _in_group(group: int, proc: Path = Path("/proc")) -> int:
+    """How many live processes the process group holds (Linux: /proc, one that ended and waits for its parent left
+    out); elsewhere 1 while it holds any."""
+    n = 0
+    for f in proc.glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            state, _ppid, pgrp = f.read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()[:3]
+            n += int(pgrp) == group and state not in ("Z", "X")
+    if n or proc.is_dir():
+        return n
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return 0
+    return 1
+
+
 def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
     """Every process under ``pid``, read from /proc's parent pids ([] where there is no /proc)."""
     children: dict[int, list[int]] = {}
@@ -146,7 +182,7 @@ def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
         return []
     for e in entries:
         try:
-            ppid = int((e / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[1])
+            ppid = int((e / "stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
             continue
         children.setdefault(ppid, []).append(int(e.name))
@@ -176,6 +212,8 @@ def _dlls():
     from ctypes import wintypes as w
     k32, ntdll = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
     k32.CreateJobObjectW.restype, k32.CreateJobObjectW.argtypes = w.HANDLE, [ctypes.c_void_p, w.LPCWSTR]
+    k32.QueryInformationJobObject.restype = w.BOOL
+    k32.QueryInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.c_void_p]
     k32.OpenProcess.restype, k32.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
     k32.AssignProcessToJobObject.restype, k32.AssignProcessToJobObject.argtypes = w.BOOL, [w.HANDLE, w.HANDLE]
     k32.TerminateJobObject.restype, k32.TerminateJobObject.argtypes = w.BOOL, [w.HANDLE, w.UINT]
@@ -186,6 +224,19 @@ def _dlls():
 
 def _create_job():
     return _dlls()[0].CreateJobObjectW(None, None) or None
+
+
+def _in_job(job) -> int:
+    """How many processes the job holds now."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Accounting(ctypes.Structure):
+        _fields_ = [("Times", ctypes.c_int64 * 4), ("TotalPageFaultCount", w.DWORD), ("TotalProcesses", w.DWORD),
+                    ("ActiveProcesses", w.DWORD), ("TotalTerminatedProcesses", w.DWORD)]
+    info = Accounting()
+    ok = _dlls()[0].QueryInformationJobObject(job, JOB_ACCOUNTING, ctypes.byref(info), ctypes.sizeof(info), None)
+    return info.ActiveProcesses if ok else 0
 
 
 def _open(pid: int):

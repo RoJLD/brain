@@ -116,6 +116,7 @@ class Result:
     out: str = ""
     err: str = ""
     timed_out: bool = False
+    left: int = 0   # processes it left running, stopped once it had ended
 
 
 Runner = Callable[[list, "Path | None", float], Result]
@@ -124,7 +125,8 @@ Runner = Callable[[list, "Path | None", float], Result]
 def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
     """Run ``argv`` with no shell and no stdin, bounded by ``timeout`` seconds; past it the whole process tree is
     stopped (brain.proctree: a job object on Windows, its descendants and process group on POSIX), so a session's
-    tools do not run on."""
+    tools do not run on. One that ends by itself gets the same, :data:`LEFT_WAIT` seconds later: a tool left in the
+    background would run on beside the next lot."""
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     try:
         tree = proctree.Tree([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
@@ -136,6 +138,7 @@ def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
         p = tree.child
         try:
             out, err = p.communicate(timeout=timeout)
+            left = tree.sweep(LEFT_WAIT)
         except subprocess.TimeoutExpired:
             with _shielded():
                 tree.kill(KILL_WAIT)
@@ -146,7 +149,7 @@ def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
                 tree.kill(KILL_WAIT)
                 _drain(p)
             raise
-        return Result(p.returncode, out or "", err or "")
+        return Result(p.returncode, out or "", err or "", left=left)
 
 
 class Interrupted(BaseException):
@@ -155,6 +158,9 @@ class Interrupted(BaseException):
 
 
 KILL_WAIT = 10   # seconds a killed session is waited for, then its pipes read: one held open never blocks the night
+LEFT_WAIT = 630   # seconds what a turn left running has to end by itself: a session's end starts the engine's own jobs,
+# detached, and none is cut (the memory's sync: 300 s at most for another session's to end, 300 s for its own,
+# brain.memory.DEFAULT_TIMEOUT); a turn that left nothing does not wait
 SHIELDED = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 
 
@@ -572,11 +578,13 @@ class LotRun:
     prs: list[dict] = field(default_factory=list)
     one_way_door: bool = False
     note: str = ""
+    left: int = 0   # processes its turns left running, stopped after each
 
     def to_json(self) -> dict:
         return {"id": self.id, "kind": self.kind, "state": self.state, "why": self.why, "sessions": self.sessions,
                 "turns": self.turns, "restarts": self.restarts, "cost_usd": round(self.cost_usd, 4),
-                "context": self.context, "prs": self.prs, "one_way_door": self.one_way_door, "note": self.note}
+                "context": self.context, "prs": self.prs, "one_way_door": self.one_way_door, "note": self.note,
+                **({"left_running": self.left} if self.left else {})}
 
 
 # How a turn that ended on an error says that no turn can run now. ``api_error`` names it in Claude Code's own words (the
@@ -616,6 +624,7 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
         pass
     r = runner(argv, cwd, timeout)
     run.turns += 1
+    run.left += r.left
     if r.timed_out:
         run.state, run.why = "failed", f"the turn passed its bound of {timeout / 60:g} min"
         return None
@@ -672,14 +681,18 @@ def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = defa
     if live is not None:
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
-    while argv:
-        tick(s.sid)
-        if _turn(argv, s.cwd, s.timeout, runner, s.result, s.run) is None:
-            s.cut_short()
-            return s.run
-        if not s.absorb():
-            return s.run
-        argv = s.next_turn(quota)
+    try:
+        while argv:
+            tick(s.sid)
+            if _turn(argv, s.cwd, s.timeout, runner, s.result, s.run) is None:
+                s.cut_short()
+                return s.run
+            if not s.absorb():
+                return s.run
+            argv = s.next_turn(quota)
+    except BaseException:   # interrupted, maybe while what a turn left running was waited for: what it had written holds
+        s.cut_short()
+        raise
     return s.run
 
 
@@ -714,14 +727,14 @@ class _Session:
         return False
 
     def cut_short(self) -> None:
-        """What a turn that ended on an error had already written to its result file: its PRs, listed as never gated. A
-        turn that said ``done`` and only then met the usage limit, or a login that ended, is done: its lot does not
-        run again."""
+        """What a turn that ended on an error or an interrupt had already written to its result file: its PRs, listed
+        as never gated. A turn that said ``done`` and only then met the usage limit, a login that ended or an interrupt
+        is done: its lot does not run again."""
         res, run = read_result(self.result), self.run
         run.prs += [p for p in prs_of(res) if p not in run.prs]
         run.one_way_door = run.one_way_door or res.get("one_way_door") is True
         run.note = _clean(str(res.get("note") or run.note))[:300]
-        if run.state == "stopped" and res.get("status") == "done":
+        if run.state in ("stopped", "running") and res.get("status") == "done":
             run.state, run.why = "done", ""
 
     def bound(self, quota: Callable[[], dict]) -> tuple[str, str]:
@@ -1004,6 +1017,8 @@ def _lot_line(r: dict) -> str:
         bits.append(f"{r['turns']} turns, {r.get('restarts', 0)} restarts, ${r.get('cost_usd', 0):.2f}")
     if r.get("why"):
         bits.append(str(r["why"]))
+    if r.get("left_running"):
+        bits.append("what it left running was stopped")
     return f"- {r.get('id')} [{r.get('kind')}]: " + "; ".join(bits)
 
 
