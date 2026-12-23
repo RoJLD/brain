@@ -3,11 +3,14 @@ dedup, the item proposal of a recurring lesson, the iron-rules index, the linter
 (brain retro ITEM | --wave)."""
 
 import json
+import shutil
 
 import pytest
+from conftest import git_init, run_git
 
 from brain import cli, cost, graph, lessons, projects
 
+needs_git = pytest.mark.skipif(not shutil.which("git"), reason="git not available")
 LESSON_SCHEMA = (
     "node_types: [ADR, WorkItem, Milestone, Spec, DDR, Session, Action, Lesson, Hook]\n"
     "edge_types: [decided_by, supersedes, part_of, depends_on, specified_by, raised_by, answered_in, about, "
@@ -486,3 +489,136 @@ def test_a_catch_by_the_net_is_no_regression_and_files_nothing(lstore, capsys):
     assert "caught 2 (the net stopped it: no regression)" in capsys.readouterr().out
     later = lessons.seen(lstore, "les-demo-merge-stale-main", frm=["wi-two"], today="2026-11-12")
     assert later["regressed"] and later["filed"] == f"{fix}-2"   # without --caught: a regression, as before
+
+
+# --- the close procedure's own pushes (wi-brain-retro-own-pushes) ---
+
+STORE = "notes/graph/nodes/work.yaml"   # where the item is ticked
+JOURNAL = "notes/journal.md"
+
+
+@pytest.fixture
+def records(demo, make_repo):
+    """The demo's planning repo under git, wi-one's PR (root #9) opened on its branch f: ``push(*commits)`` commits the
+    files of each and pushes them together after the opening, ``counted()`` is the retro's rework of the PR."""
+    p, store = demo
+    git_init(p.root)
+    graph.set_item(store, "wi-one", ["pr=root #9"])
+    at = iter(f"2026-11-03T12:{m:02d}:00Z" for m in range(60))
+    sess = {"id": "s1"}
+    acts = [{"kind": "push", "at": next(at), "repo": "acme/root", "branch": "f", "session": sess,
+             "sha": make_repo.commit(p.root, {"src/a.py": "1\n"}, msg="the work")},
+            {"kind": "pr", "at": next(at), "repo": "acme/root", "pr": {"number": 9, "action": "created"},
+             "session": sess}]
+
+    def push(*commits, sha=""):
+        for files in commits:   # the store's file is added to: the ledger reads the item in it
+            had = {STORE: (p.root / STORE).read_text(encoding="utf-8")}
+            sha = make_repo.commit(p.root, {k: had.get(k, "") + text for k, text in files.items()})
+        acts.append({"kind": "push", "at": next(at), "repo": "acme/root", "branch": "f", "session": sess, "sha": sha})
+
+    def counted():
+        led = cost.Ledger([_row("s1", "wi-one", folder=str(p.root))], [p])
+        return lessons.retro(led, "wi-one", store, actions=acts, guards=[])["signals"]["rework"]["root#9"]
+    return p.root, push, counted
+
+
+@needs_git
+def test_the_close_procedure_s_own_pushes_are_no_rework(records):
+    """Before: the backlog, retro and lesson commits pushed after the opening counted, so no item could reach 0."""
+    root, push, counted = records
+    push({STORE: "# closed\n", JOURNAL: "# Journal\n\n- closed\n"})
+    push({"notes/graph/nodes/lessons.yaml": "[]\n"}, {"notes/graph/edges/lessons.yaml": "[]\n"})
+    push({"notes/journal/2026-11-03-x.md": "a fragment\n"})
+    assert counted() == 0
+
+
+@needs_git
+@pytest.mark.parametrize("commits", [
+    ({"src/a.py": "2\n"},),                                 # a review fix
+    ({STORE: "# x\n", "src/a.py": "2\n"},),                 # a mixed commit
+    ({STORE: "# x\n"}, {"src/a.py": "2\n"}),                # a push that records and fixes
+    ({"notes/journal.md.bak": "x\n"},),                     # a name that only starts like the journal's
+    ({"notes/decisions.md": "# Decisions\n"},),             # a decision is work, not the close's record
+    ({},),                                                  # an empty commit, to run the CI again
+])
+def test_any_other_push_after_the_opening_still_counts(records, commits):
+    _, push, counted = records
+    push({STORE: "# closed\n"})   # the close's own, beside it
+    push(*commits)
+    assert counted() == 1
+
+
+@needs_git
+def test_a_merge_of_main_and_a_commit_this_checkout_lacks_count(records):
+    root, push, counted = records
+    run_git(root, "checkout", "-q", "-b", "other")
+    (root / JOURNAL).write_text("# Journal\n\n- main's\n", encoding="utf-8")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "main's journal")
+    run_git(root, "checkout", "-q", "main")
+    run_git(root, "merge", "-q", "--no-ff", "-m", "Merge main", "other")   # it brought the journal alone
+    push(sha=run_git(root, "rev-parse", "HEAD").strip())
+    assert counted() == 1
+    push(sha="f" * 40)
+    push(sha="")      # a quiet push: its commit was not recorded, nor what the next one starts from
+    assert counted() == 3
+
+
+@needs_git
+def test_a_pr_of_another_repo_has_no_records_push(records, demo):
+    """A code repo's PR: what is pushed there is never the store's, whatever the paths look like."""
+    _, store = demo
+    root, push, _ = records
+    before = run_git(root, "rev-parse", "HEAD").strip()
+    push({STORE: "# x\n"})
+    after = run_git(root, "rev-parse", "HEAD").strip()
+    acts = [{"kind": "push", "at": "1", "repo": "acme/engine", "branch": "f", "session": {"id": "s"}, "sha": before},
+            {"kind": "pr", "at": "2", "repo": "acme/engine", "pr": {"number": 3, "action": "created"},
+             "session": {"id": "s"}},
+            {"kind": "push", "at": "3", "repo": "acme/engine", "branch": "f", "session": {"id": "s"}, "sha": after}]
+    assert lessons.rework(["engine#3"], acts, store, "demo") == {"engine#3": 1}
+    assert lessons.rework(["engine#3"], acts) == {"engine#3": 1}   # no store to compare with
+
+
+@needs_git
+def test_a_forced_push_that_takes_a_commit_away_counts(records):
+    """The branch lost work: the records commit put in its place is not all the push did."""
+    root, push, counted = records
+    opened = run_git(root, "rev-parse", "HEAD").strip()
+    push({"src/a.py": "2\n"})
+    run_git(root, "reset", "-q", "--hard", opened)
+    push({JOURNAL: "# Journal\n\n- closed\n"})
+    assert counted() == 2
+
+
+@needs_git
+def test_a_registered_project_s_own_journal_from_a_linked_worktree_and_its_origin_s_name(records, tmp_path, monkeypatch):
+    """The installed case: the registry names the main checkout and another journal, the folder is not the repo's name,
+    and the close runs in a worktree."""
+    root, _, _ = records
+    run_git(root, "remote", "add", "origin", "https://github.com/acme/plan.git")
+    (tmp_path / "projects.yaml").write_text(f"demo: {{root: {root.as_posix()}, journal: log/days.md}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
+    wt = tmp_path / "wt"
+    run_git(root, "worktree", "add", "-q", "-b", "f", str(wt))
+    before = run_git(wt, "rev-parse", "HEAD").strip()
+    (wt / "log").mkdir()
+    (wt / "log" / "days.md").write_text("closed\n", encoding="utf-8")
+    run_git(wt, "add", "-A")
+    run_git(wt, "commit", "-q", "-m", "the journal")
+    after = run_git(wt, "rev-parse", "HEAD").strip()
+    who = {"repo": "acme/plan", "branch": "f", "session": {"id": "s"}}
+    acts = [{"kind": "push", "at": "1", "sha": before, **who},
+            {"kind": "pr", "at": "2", "pr": {"number": 9, "action": "created"}, **who},
+            {"kind": "push", "at": "3", "sha": after, **who}]
+    for checkout in (wt, root):
+        assert lessons.rework(["plan#9"], acts, checkout / "notes" / "graph", "demo") == {"plan#9": 0}
+
+
+def test_a_project_in_a_subfolder_is_not_read_as_the_repo_s_top(records, make_repo):
+    root, _, _ = records
+    make_repo.commit(root, {"sub/notes/graph/schema.yaml": "node_types: [WorkItem]\n"})
+    rec = lessons._records_of(root / "sub" / "notes" / "graph", "sub")
+    assert rec.holds("sub/notes/journal.md") and rec.holds("sub/notes/graph/nodes/x.yaml")
+    assert not rec.holds("notes/graph/nodes/work.yaml") and not rec.holds("notes/journal.md")
