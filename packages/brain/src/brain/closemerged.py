@@ -254,22 +254,32 @@ def plan(store: Path, repos: list[tuple[str, Path]], version: str, since: str = 
     return out
 
 
-def overlay(wp: waves.Plan, repos: list[tuple[str, Path]], version: str) -> Plan:
+def overlay(wp: waves.Plan, repos: list[tuple[str, Path]], version: str,
+            kinds: typologies.Kinds | None = None) -> Plan:
     """The mapping alone, for a plan that counts what merged as done (brain wave plan, brain next; wi-brain-wave-plan-
     merged): the PRs merged since the last tag before ``version`` in ``repos``, each item they deliver sorted by its
     status (``to_close``: the open ones, merged but not closed yet). A repo that cannot be read (no tag before
     ``version``, git missing or failing, ``version`` not a release) is in ``skipped`` and maps nothing: its items stay
     open, as a rebase merge's do. So is a repo with no changelog fragment folder (a planning repo: the title of the PR
     that files or records an item names it, so its titles do not say what merged); close-merged itself, a step someone
-    reviews, still reads it. An open item a merged PR maps that still holds work is ``kept`` open, out of
-    ``to_close``, with why (:func:`kept_open`)."""
+    reviews, still reads it. An open item a merged PR maps stays open, out of ``to_close``, with why, in two cases: it
+    takes the owner's clause (a life item, by ``kinds``) and goes to ``owner``, as in :func:`plan`; or it still holds
+    work and is ``kept`` (:func:`kept_open`)."""
     out = Plan(version, wp.resolve(version) or "")
     _read(out, repos, "", "", ledger=True)
     _map(out, wp, {k for k, n in wp.nodes.items() if n.get("type") == "WorkItem"})
+    if not out.to_close:
+        return out
+    kinds = kinds or typologies.Kinds()
+    cat = kinds.cat or typologies.engine()   # built once, not once an item
     for item in list(out.to_close):
-        why = kept_open((wp.nodes.get(item) or {}).get("props") or {})
-        if why:
+        props = (wp.nodes.get(item) or {}).get("props") or {}
+        mark, why = typologies.owner_clause(props, kinds.lifecycle, cat), kept_open(props)
+        if mark:   # before ``kept``, what close-merged --write would close: it leaves this one to its owner too
+            out.owner[item] = typologies.owner_note(item, mark)
+        elif why:
             out.kept[item] = why
+        if mark or why:
             del out.to_close[item]
     return out
 

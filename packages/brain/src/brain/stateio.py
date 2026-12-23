@@ -373,6 +373,21 @@ def _replace(src: Path, dst: Path, tries: int = 20, pause: float = 0.05) -> None
             time.sleep(pause)
 
 
+def _unlink(path: Path, tries: int = 20, pause: float = 0.05) -> None:
+    """``path.unlink()``, one already gone left so, tried again for about a second while Windows refuses it for a
+    sharing violation (a reader holds it open: PermissionError); the last refusal is raised."""
+    for i in range(tries):
+        try:
+            path.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(pause)
+
+
 def write_atomic(path: Path, text: str) -> None:
     """``text`` into ``path`` through a temporary file beside it, synced, then moved over it. A symbolic link is
     written through (the file it points to, a temporary file beside that one): the link stays a link. Under

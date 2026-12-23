@@ -20,7 +20,7 @@ twice or more).
      merger's job, and ``ci`` on a repo that declares no CI (config.json ``merge.repos.<owner/name>.ci: false``,
      brain.mergeready.LOCAL): steps 2 and 3, the merger's own local checks, stand for it. A check still running on
      the PR's head, none failed and nothing else blocking, is awaited first (brain.mergeready.await_ci: config.json
-     ``merge.ci_wait_seconds`` at most, default 600, read again every ``merge.ci_poll_seconds``; ``--no-wait`` or 0:
+     ``merge.ci_wait_seconds`` at most, default 2700, read again every ``merge.ci_poll_seconds``; ``--no-wait`` or 0:
      refused at once); a head that changes meanwhile is refused. A PR from a fork, or whose branch is the base or the
      default branch, is refused: the merger pushes to the base repo's PR branch only;
   2. a scratch worktree of the PR's head (no checkout hook run); main merged into it when the head lacks it, with
@@ -99,6 +99,7 @@ WAIVED = ("fresh",)         # the gate's checks the merger answers itself (by ca
 GIT_TIMEOUT = 300
 GH_TIMEOUT = 120
 CHECK_TIMEOUT = 900
+PUBLIC_SCRATCH_AGE = 2 * CHECK_TIMEOUT   # a gate's public scratch untouched this long: no live check renews it
 TEST_TIMEOUT = 3600
 SUITE_TIMEOUT = 3600
 VIEWS_TIMEOUT = 3600        # brain views --pr: its writer, its PR merged, up to three rounds
@@ -584,11 +585,19 @@ class Merger:
 
     def sweep(self) -> None:
         """The scratch worktrees a killed merger left: their folders removed, each queued repo's worktrees pruned
-        (one merger per machine: under the lock, none is in use)."""
+        (one merger per machine: under the lock, none is in use). A ``public-`` one is the public check's of a gate
+        (brain.public.check_head), which a brain merge-ready may hold outside the lock: removed only once its folder's time is
+        older than :data:`PUBLIC_SCRATCH_AGE` (a live check renews it every brain.public.SCRATCH_BEAT s and removes
+        its own; one untouched that long was left by a gate killed hard)."""
         root = scratch_root()
+        now = time.time()
         for d in (root.iterdir() if root.is_dir() else ()):
-            if d.is_dir():
-                shutil.rmtree(d, ignore_errors=True)
+            try:
+                if not d.is_dir() or (d.name.startswith("public-") and now - d.stat().st_mtime < PUBLIC_SCRATCH_AGE):
+                    continue
+            except OSError:   # gone meanwhile: its gate removed it
+                continue
+            shutil.rmtree(d, ignore_errors=True)
         for top in sorted({str(e.get("dir")) for e in entries() if e.get("dir")}):
             if Path(top).is_dir():
                 self._git(Path(top), "worktree", "prune")
@@ -709,7 +718,7 @@ class Merger:
             except ShipError as exc:
                 last = str(exc)
             else:
-                rollup = data.get("statusCheckRollup") or []
+                rollup = mergeready.ci_checks(data.get("statusCheckRollup") or [])
                 if data.get("headRefOid") != head:
                     last = f"GitHub reads the head {str(data.get('headRefOid'))[:8]} still"
                 elif not checks:

@@ -1,0 +1,17 @@
+{
+ "owner": [],
+ "owner check": [
+  "--json",
+  "--project"
+ ],
+ "owner sections": [
+  "--json",
+  "--project"
+ ],
+ "owner show": [
+  "--json",
+  "--project",
+  "--reach",
+  "--section"
+ ]
+}

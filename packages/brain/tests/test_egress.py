@@ -12,7 +12,7 @@ import subprocess
 import pytest
 from test_guards import FAKE_KEY, PLUGIN, payload
 
-from brain import egress, guards, privateids
+from brain import config, egress, guards, privateids
 
 NOTE = ("Ada keeps her savings plan in the blue notebook and reviews the household budget every first Sunday of the "
         "month with her accountant before any transfer.")
@@ -353,3 +353,20 @@ def test_the_egress_shell_check_reads_nothing_when_off(monkeypatch):
         def get(self, key):
             return {}
     assert guards._egress_shell([], False, "curl x", Cfg()) is None
+
+
+def test_a_section_of_the_owners_dossier_leaves_by_its_own_class_not_its_folders_store(ada):
+    """The store of the whole repo may go to a third party: a confidential section in it may not, by its floor (health)
+    or by the class its file declares (time)."""
+    cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
+    cfg["classes"]["stores"]["repo"]["to"] = ["third-party"]
+    (ada / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    (ada / "notes" / "owner" / "dossier").mkdir(parents=True)
+    for sid, more in (("home", ""), ("health", ""), ("time", "class: confidential\n")):
+        (ada / "notes" / "owner" / "dossier" / f"{sid}.yaml").write_text(
+            f"v: 1\nsection: {sid}\n{more}lines:\n  - {{text: an invented fact}}\n", encoding="utf-8")
+    finder = egress.Finder(config.load(ada))
+    said = {sid: finder.file(ada / "notes" / "owner" / "dossier" / f"{sid}.yaml") for sid in ("home", "health", "time")}
+    assert said["home"] == []
+    for sid in ("health", "time"):
+        assert [s for s in said[sid] if f"dossier/{sid}.yaml (confidential)" in s], said

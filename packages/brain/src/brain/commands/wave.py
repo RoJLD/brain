@@ -14,6 +14,7 @@ from .. import (
     closemerged,
     config,
     graph,
+    hosted,
     lessons,
     lots,
     nextrelease,
@@ -28,8 +29,10 @@ from .. import (
     waveretro,
     waves,
 )
-from ._common import _project, _store
+from ._common import _hosted_refused, _kinds, _plan_scope, _project, _store
 from ._common import _repos as _project_repos
+
+PLANNING = ("plan", "propose", "placements")   # the subcommands that read a project's slice (brain.hosted)
 
 ORDER = 55   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 55   # its usage lines' place in brain --help's epilog
@@ -77,14 +80,18 @@ USAGE = """\
   brain wave import [--from X.Y.Z] [--write]   the items' free-text props.wave: a wave proposed per release it names
                  (X.Y.Z; --from: the first one, the earlier ones already tagged are listed and left out), the other
                  values listed to place by {owner}; --write creates the waves and their items' part_of edges
-  brain wave plan [X.Y.Z] [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]   the wave's
-                 lots (default: the current wave), at zero token: the items merged but not closed (close-merged's
+  brain wave plan [X.Y.Z | --open] [--where K=V]... [--at-once N] [--workers N] [--hot NAME]... [--include-merged |
+                 --no-merged] [--json]   the wave's
+                 lots (default: the current wave; --open: the open items in no wave, no release label and no slot;
+                 --where repo|module=NAME[,NAME]: only the items whose props name one, exact, every --where holding;
+                 a hosted project, backlog: in the registry, planned from its host's store, filtered), at zero token: the items merged but not closed (close-merged's
                  mapping over the repos with a changelog fragment folder, git only) counted done and listed apart,
-                 those still holding work (standing, props.left, external_blocker) kept open (--include-merged keeps
-                 them all in the lots, --no-merged reads no PR), then the open items grouped by the files their
-                 predicted surface shares (brain collisions', weighted: a strong entry, what the item says it edits,
-                 on one side at least; two weak ones, a spec or a module's files, are a possible conflict only), hot
-                 files (READMEs, CHANGELOGs, formats.md, FEATURES.md, config.schema.json, changes/, and those the
+                 those still holding work (standing, props.left, external_blocker) and the life items, left to their
+                 owner, kept open (--include-merged keeps them all in the lots, --no-merged reads no PR), then the
+                 open items grouped by the files their predicted surface shares (brain collisions', weighted: a
+                 strong entry, what the item says it edits, on one side at least; two weak ones, a spec or a
+                 module's files, are a possible conflict only), hot files (READMEs, CHANGELOGs,
+                 formats.md, FEATURES.md, config.schema.json, changes/, and those the
                  repos' last 100 commits add to most) counted apart, only a code file joining two items (a log,
                  graph YAML, a generated file or a doc counted with the hot files), a lot over the ceiling
                  (config.json wave_plan.max_items 3 and max_points 4: S 1, M 2, L 4, XL 8) or a chain over 3
@@ -119,11 +126,16 @@ USAGE = """\
                  [--against FILE] [--all] [--json]   the wave composer, at zero token (brain.propose): the N waves
                  (default 3) after WAVE (default the last pending one) drafted from the open items' rank, depends_on,
                  placements (brain wave placements), sizes in points and the capacity (--items, --points, else what
-                 the last reached waves closed); the items merged but not closed counted done (--no-merged: not
-                 read); each wave's items, standing batches, lots and rounds (brain wave plan's cutter), doors, size
-                 against the capacity and what waits on {owner}; then the eras' due items, the items left out with
-                 their reason, the questions (choices, conflicts, pins over capacity or before a prerequisite), the
-                 checks and the risks; --against an earlier --json says what moved; writes nothing
+                 the last reached waves closed); the items merged but not closed counted done, a life item left open
+                 to its owner (--no-merged: not read); each wave's items, standing batches, lots and rounds (brain
+                 wave plan's cutter), doors, size against the capacity and what waits on {owner}; then the eras'
+                 due items, the items left out with their reason, the questions (choices, conflicts, pins over capacity
+                 or before a prerequisite), the checks and the risks; --against an earlier --json says
+                 what moved; writes nothing; a store with no wave drafted from the first place
+  A hosted project (its backlog: in the registry, brain.hosted): plan, propose and placements read its slice of its
+                 host's store, the host's items its context (propose at the default capacity); --store PATH reads that
+                 store instead, the slice's filter kept; the other wave commands, which act on whole waves, refuse it
+                 (exit 2) and name the last host of its chain, whose waves they are
 """
 
 
@@ -165,8 +177,8 @@ def _rename(args, store: Path) -> int:
     return 0
 
 
-def _placements(args, root: Path, store: Path) -> int:
-    plan = waves.load(store, root)
+def _placements(args, root: Path, scope) -> int:
+    plan = scope.narrow(waves.load(scope.store, root))
     unknown = [i for i in args.ids or [] if not plan.is_item(i)]
     if unknown:
         print(f"brain wave placements: not a work item: {', '.join(unknown)}", file=sys.stderr)
@@ -176,15 +188,21 @@ def _placements(args, root: Path, store: Path) -> int:
     return 0
 
 
-def _propose(args, root: Path, store: Path) -> int:
+def _slice_repos(args, root: Path, scope) -> list[tuple[str, Path]]:
+    """The (name, checkout) pairs a plan reads the merges and the history of: a hosted slice's, its own repos then its
+    hosts' (brain.hosted.Scope.repos; a project of the chain whose repos are not resolved is said on stderr), else the
+    project's (a bad ``repos:`` entry said once, by :func:`brain.commands._common._repos`)."""
+    for why in scope.unread if scope.hosted else []:
+        print(f"brain: {why}", file=sys.stderr)
+    return [(r.name, r.path) for r in (scope.repos if scope.hosted else _project_repos(args, root))]
+
+
+def _propose(args, root: Path, scope) -> int:
     try:
-        name = _project(args, root).name
-    except SystemExit:
-        name = ""
-    try:
-        repos = [(r.name, r.path) for r in _project_repos(args, root)] if not args.no_merged else []
-        prop = propose.propose(store, root, args.waves, args.start or "", repos, args.items, args.points,
-                               args.at_once, name, read_merged=not args.no_merged)
+        repos = _slice_repos(args, root, scope) if not args.no_merged else []
+        prop = propose.propose(scope.store, root, args.waves, args.start or "", repos, args.items, args.points,
+                               args.at_once, scope.project, read_merged=not args.no_merged,
+                               kinds=_kinds(scope, root) if repos else None, scope=scope)   # none with --no-merged
         if args.against:
             prop.diff = propose.against(prop, Path(args.against))
     except (ValueError, OSError) as exc:
@@ -231,16 +249,18 @@ def _tag(text: str) -> str:
     return text.strip()
 
 
-def _plan(args, root: Path, store: Path) -> int:
+def _plan(args, root: Path, scope) -> int:
+    if args.open and args.version:
+        print("brain wave plan: a wave or --open, not both", file=sys.stderr)
+        return 2
     try:
-        name = _project(args, root).name
-    except SystemExit:
-        name = ""
-    try:
-        repos = [(r.name, r.path) for r in _project_repos(args, root)]
-        view = planclaims.read(root, store, name)   # off at one seat: nothing read (wi-brain-claims-planner)
-        wp = lots.plan(store, root, args.version or "", name, args.at_once, tuple(args.hot or ()), repos,
-                       args.include_merged, read_merged=not args.no_merged, workers=args.workers, claims=view)
+        repos = _slice_repos(args, root, scope)
+        # off at one seat: nothing read (wi-brain-claims-planner); a hosted slice's claims are its host's
+        view = planclaims.read(root, scope.store, scope.owner)
+        wp = lots.plan(scope.store, root, args.version or "", scope.project, args.at_once, tuple(args.hot or ()),
+                       repos, args.include_merged, read_merged=not args.no_merged, workers=args.workers, claims=view,
+                       kinds=_kinds(scope, root) if repos and not args.no_merged else None, scope=scope,
+                       open_=args.open)
     except ValueError as exc:
         print(f"brain wave plan: {exc}", file=sys.stderr)
         return 1
@@ -338,6 +358,20 @@ def _retro(args, root: Path, store: Path) -> int:
 
 
 def cmd_wave(args, root: Path) -> int:
+    if args.wave_cmd in PLANNING:   # the project's slice: its own store, or its host's filtered (brain.hosted)
+        scope = _plan_scope(args, root)
+        try:
+            at = scope.root if scope.hosted and scope.root else root   # a hosted slice reads its host's records
+            if args.wave_cmd == "plan":
+                return _plan(args, at, scope)
+            if args.wave_cmd == "propose":
+                return _propose(args, at, scope)
+            return _placements(args, at, scope)
+        except graph.GraphError as exc:
+            print(f"brain: {exc}", file=sys.stderr)
+            return 1
+    if _hosted_refused(args, root, f"brain wave {args.wave_cmd}"):
+        return 2
     store = _store(args, root)
     try:
         if args.wave_cmd == "add":
@@ -351,16 +385,10 @@ def cmd_wave(args, root: Path) -> int:
             return _rename(args, store)
         if args.wave_cmd == "close":
             return _close(args, root, store)
-        if args.wave_cmd == "plan":
-            return _plan(args, root, store)
         if args.wave_cmd == "close-merged":
             return _close_merged(args, root, store)
         if args.wave_cmd == "check":
             return _check(args, root, store)
-        if args.wave_cmd == "propose":
-            return _propose(args, root, store)
-        if args.wave_cmd == "placements":
-            return _placements(args, root, store)
         if args.wave_cmd == "retro":
             return _retro(args, root, store)
         return _import(args, store)
@@ -416,6 +444,12 @@ def register(sub, ctx) -> None:
     wp = wv.add_parser("plan", help="the wave's lots: items that share no file but hot ones, in rounds by their "
                                     "depends_on, sized by the caps in force (zero token, refuses nothing)")
     wp.add_argument("version", nargs="?", help="the wave's release (or its id); default: the current wave")
+    wp.add_argument("--open", action="store_true", help="the lots of the open items that sit in no wave, in place of "
+                                                        "a wave's (no release label, no slot to fill)")
+    wp.add_argument("--where", action="append", metavar="K=V",
+                    help=f"only the items whose props match, K one of {', '.join(hosted.WHERE_KEYS)} (an exact "
+                         "match on props.repo/repos or props.module; V may list names, comma-separated; repeatable, "
+                         "every one holds), within the project's own slice")
     wp.add_argument("--at-once", type=_positive, help="the PRs one machine verifies at once, in place of the test-worker "
                                                       "pool's count (usage.guard.test_workers over --workers)")
     wp.add_argument("--workers", type=_positive, help=f"the test workers one lot's suite uses, over the machine's pool "

@@ -179,7 +179,7 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
   once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
-  (default 20) for `merge.ci_wait_seconds` at most (default 600), each read said on stderr. Done green, the check
+  (default 20) for `merge.ci_wait_seconds` at most (default 2700), each read said on stderr. Done green, the check
   passes, and the whole gate runs again once, at once and with no wait, since every other check is as old as the
   wait (`gated again after waiting N s for the CI`; main moved under the PR's files meanwhile blocks `fresh`); one
   failing meanwhile blocks at once; past the wait it blocks naming the checks still
@@ -193,11 +193,59 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   open (findings minus fixed minus contested). One narrow case carries the stamp of another head: a head that only
   merges the base into a reviewed head, that is a merge commit of two parents, the first one stamped, the second one
   on the base (its tip or before it), whose tree is git's own merge of the two (`git merge-tree` with the repo's merge
-  driver: no conflict, nothing changed by hand after the merge). Any other head needs its own stamp. A PR whose
+  driver: no conflict, nothing changed by hand after the merge). Any other head needs its own stamp. A head with no
+  stamp of this machine (reviewed on another one) passes by its commit status `brain/review`, which `brain review
+  stamp --pr N` posts ([review.md](review.md), « The stamp »): the latest one posted by a login of `config.json`
+  `merge.review_signers` (default: the repo's owner, a user's login: an organization's repo names its signers), its
+  counts read back from its description; one by anyone else is named and not trusted, and a signer's status that
+  cannot be read, or does not say its counts, blocks (wi-brain-ship-stamps-across-machines). The carried case above
+  reads the first parent's status the same way, never past an unreadable status of the head itself. A PR whose
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head and the
-  stamp is still valid (the push guard's own question); n/a for another repo;
+  stamp is still valid (the push guard's own question); n/a for another repo. A stamp is one machine's file: a PR
+  checked on another machine has none on the merger's, and until this change such a head blocked `public` until
+  someone ran the check on the merger by hand. The gate now runs it itself on the head (the owner's choice of
+  2026-12-22, wi-brain-ship-stamps-across-machines): a scratch detached worktree of the head under the merger's
+  scratch folder (no checkout hook, no LFS smudge, removed after; `brain ship --run`'s sweep removes one a gate killed
+  hard left: the check renews its folder's time every minute, and the sweep removes one untouched for twice the check
+  timeout, 30 min), its tracked files (a symlink scanned as its target's text, never followed), the history of its
+  commits beyond the base (`HEAD --not refs/remotes/<remote>/<base>`: a PR's commits are pushed already, so the manual
+  check's range would read none of them; the base is resolved once and recorded in the stamp, which answers only
+  while it is an ancestor of the PR's base: a PR stacked on another branch, then retargeted, is checked again), every
+  patch read as text whatever the PR's `.gitattributes` say (but a merge commit's own combined patch: git leaves
+  `--text` out there, so a binary or `-diff` file a merge itself adds is read only where the head's tree holds it),
+  gitleaks
+  with the base's own `.gitleaks.toml` and `.gitleaksignore`, the PR's title and body as gh read them, under this
+  machine's rules. Green, it writes the stamp `brain check --public --history` would (`checked here and stamped`, with
+  the check's notes, such as the private repos not on this machine and so not compared), which answers the next gate
+  and the push guard; a finding blocks with the first ones (`1 finding(s): <commit>:c.txt:1: denied: ...`), and so
+  does a check that cannot run or a history git cannot read. An LFS file refuses before any scan, since the scratch
+  holds its pointer only. The decision emulates none of git's attribute rules (a machine's own `info/attributes`, a
+  config, an encoding or a case rule would fool that). It refuses on an attribute file, a file a checkout on some
+  file system may read as a `.gitattributes` (its name compared with case, Unicode forms, ignored characters,
+  trailing dots and NTFS short names folded), whose bytes hold the words `filter` and `lfs`, or the word `encoding`
+  (any case, NUL bytes dropped: git reads an attribute file's bytes as they are, and a `working-tree-encoding` may
+  turn another attribute file, or a blob, into what git-lfs reads), or a symbolic link of that name; and on a blob
+  git-lfs's own decoder may read as a pointer (the first 1024 bytes, trimmed of Unicode spaces, the version line
+  first after any extension's line; a wider test, never a narrower one), whatever the attributes say. A file of the
+  head (the head's tree holds such an attribute file, or a pointer beyond the base): `1 LFS file(s) in the head:
+  x.bin: ...`. A commit beyond the base holding such an attribute file the head does not, or a pointer the head does
+  not hold: `1 LFS object(s) only in the PR's history: ...`, unless every file it names is one of the head's list
+  (the head's line then carries the refusal). The files are named by `git check-attr --source` (git 2.40 or later,
+  both case rules; a history one with its blob's short sha when the head's list names the path too, or the history
+  names it twice). The attribute file is named itself where git names no file, or where some git may read it
+  otherwise than check-attr does here (any but the top `.gitattributes`, a NUL byte, a line of 2048 bytes or more,
+  an encoding, a link): `sub/.gitattributes (names filter and lfs: its files not all told here)`, with `@<commit>`
+  in the history when that commit holds a new blob the head's tree does not. Each distinct tree is listed once,
+  however many commits share it, and once more when it holds such an attribute file. A file of the head is the
+  owner's decision: on the merger the message names (a stamp is the
+  merger's own file), the head checked out with its LFS content (`git lfs pull`), `brain check --public --history`
+  writes the stamp the gate reads; that stamp reads the head's text files under 1 MB, their LFS content included, but
+  none of the PR's commits, which are pushed already. An LFS object only in the history is read by no check (the
+  history is scanned as patches); commits added on top never clear it, so the PR's branch is rebuilt without the
+  commits that add it (a new branch, a new PR), or the owner decides. A check whose scratch loses a file or its `.git`
+  link before the stamp refuses too. About 25 s on the engine, once per head;
 - **body**: for a repo of `public.repos`, the PR's title and body hold nothing `brain check --public` refuses (a term
   of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
   machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad
@@ -208,15 +256,25 @@ The repo's merge settings are `config.json`'s `merge.repos`, keyed by `owner/nam
 name has a CI and every PR of it needs a review stamp:
 
 ```json
-"merge": {"ci_wait_seconds": 600, "ci_poll_seconds": 20,
+"merge": {"ci_wait_seconds": 2700, "ci_poll_seconds": 20,
           "repos": {"acme/notes": {"ci": false,
                                    "review_exempt": ["notes/**", "records/**", "docs/**", "*.md"]}}}
 ```
 
-`merge.ci_wait_seconds` (0 to 7200, default 600) and `merge.ci_poll_seconds` (1 to 600, default 20) are the running
+`merge.ci_wait_seconds` (0 to 7200, default 2700) and `merge.ci_poll_seconds` (1 to 600, default 20) are the running
 check's wait, for every repo: `brain merge-ready`, its `--with`, and `brain ship --run`'s first gate of each PR
-(`--no-wait` there too). Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
+(`--no-wait` there too). The default is 2700 s since the engine's Windows jobs take 20 to 35 min (600 s before:
+the first train refused an engine PR for that alone, wi-brain-ship-ci-wait-engine); the wait only runs while a check
+is still running and nothing else blocks, so a green or failed CI answers at once. `merge.review_signers` (a list of GitHub logins,
+default the repo's owner, which for an organization's repo matches no one) are those whose `brain/review` status the
+review check trusts. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
 config set`.
+
+`merge.repos.<owner/name>.merger` names the machine that merges that repo (wi-brain-merger-per-repo), before the
+brain-wide `merge.merger`: with `"acme/engine": {"merger": "box-2"}`, `brain ship PR` of acme/engine writes a ship
+request on every other machine and box-2's `brain ship --run` reads it, while the brain's own repo keeps
+`merge.merger`'s (or every machine's, when none is named). `brain merge-ready` warns on another machine that the
+merge is box-2's.
 
 The repo is `--slug OWNER/NAME`, else the remote's GitHub URL, else the PR's own URL (gh runs in the checkout). A
 green answer writes `<BRAIN_HOME>/merge-ready/<owner>/<repo>/<head sha>.json` and names the head it checked: merge

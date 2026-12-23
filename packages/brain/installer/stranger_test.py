@@ -1,7 +1,7 @@
 """The stranger test (wi-brain-stranger-install-test): install the brain from the public repo into a fresh venv, as
 someone who has never seen its author's machine would, then run the Lite scenario; its verdict is a pilot's go.
 
-    python stranger_test.py [--ref v0.12.0 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
+    python stranger_test.py [--ref v0.12.1 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
                             [--json] [--upgrade-from TAG|DIR [--fault NAME]]
 
 Standard library only, on Windows, Linux or macOS, run from a checkout of the repo (it reads brain.depslock from it; a
@@ -340,7 +340,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     and by the machine's scheduled tick, and ``sample-hour`` by a tick 30 days later: the upgrade arms no task, so
     both are read from their fixtures (tests/test_sampletick.py). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0);
     ``ack`` the acks ledger the hooks append to (brain.acks, since the release after 0.10.0); ``loops`` the brain's
-    loops.yaml, written by hand (brain.loops, since the release after 0.11.0)."""
+    loops.yaml, written by hand (brain.loops, since the release after 0.11.0); ``owner-card`` and ``owner-dossier``
+    the owner's card and the sections of their dossier, by hand too (brain.owner, since the release after 0.12.0)."""
     def found(base: Path, pattern: str) -> list[Path]:
         return sorted(base.glob(pattern)) if base.is_dir() else []
     return {"ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
@@ -355,7 +356,8 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
             "sample-hour": [],
             "brain-api": [], "msg": [], "lifecycle-report": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
-            "loops": found(root, "loops.yaml")}
+            "loops": found(root, "loops.yaml"), "owner-card": found(root, "notes/owner/card.yaml"),
+            "owner-dossier": found(root, "notes/owner/dossier/*.yaml")}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample", "sample-hour",
@@ -650,6 +652,11 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     # the brain's loops (brain.loops): written by hand; an engine before it never reads it, HEAD's sync renders its
     # view
     shutil.copyfile(fixture("loops", "older"), root / "loops.yaml")
+    # the owner's card and a section of their dossier (brain.owner): by hand; an engine before it never reads them
+    # (the template's boundary.yaml already sends notes/** to the personal side)
+    (root / "notes" / "owner" / "dossier").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(fixture("owner-card", "older"), root / "notes" / "owner" / "card.yaml")
+    shutil.copyfile(fixture("owner-dossier", "older"), root / "notes" / "owner" / "dossier" / "home.yaml")
     with (root / "boundary.yaml").open("a", encoding="utf-8", newline="\n") as fh:    # the template has no rule
         fh.write('  - {glob: "loops.yaml", side: personal, why: "the brain\'s loops as data"}\n')
         fh.write('  - {glob: "notes/loops_graph.md", side: generated, why: "brain sync (brain.loops)"}\n')
@@ -792,7 +799,7 @@ def parse_deny(values: list[str]) -> list[tuple[str, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--ref", default="v0.12.0", help="the tag (or, with --pre-tag, the branch) to install")
+    ap.add_argument("--ref", default="v0.12.1", help="the tag (or, with --pre-tag, the branch) to install")
     ap.add_argument("--source", help="install this local checkout of the repo instead (a dry run of the harness)")
     ap.add_argument("--pre-tag", action="store_true", help="research-graph from --ref, then brain with --no-deps")
     ap.add_argument("--deny", action="append", default=[], help="category:term that must appear nowhere")

@@ -150,6 +150,106 @@ def test_index_list_search_show_and_rebuild(fstore):
         db.close()
 
 
+@pytest.mark.parametrize("fts", ["1", "0"])   # with FTS5, and on an SQLite built without it
+def test_search_takes_any_word_and_ranks(fstore, fts):
+    """A question asked as a sentence finds its feature: any word, a prefix each, accents folded; an exact match is
+    drowned neither by a common word nor by the features that name it."""
+    _seed(fstore)
+    features.add(fstore, "feat-lab-keys", "Sauvegarde chiffrée des clés", "tools", "lab", props={"note": "coffre_fort"})
+    for n in range(12):
+        features.add(fstore, f"feat-lab-part-{n}", f"Engine part {n}: is the engine of the engine", "engine", "lab")
+    db = features.open_index(fstore, "lab")
+    try:
+        db.execute("UPDATE meta SET value = ? WHERE key = 'fts'", (fts,))
+
+        def found(text, **kw):
+            return [f["id"] for f in features.query_search(db, text, **kw)]
+        assert found("where is the matrix that the engine reads?")[0] == "feat-lab-search"   # the rare word wins
+        assert found("cles") == found("CLÉS") == found("clé") == ["feat-lab-keys"]
+        assert found("la sauvegarde est-elle chiffree ?")[0] == "feat-lab-keys"
+        assert found("coffre fort") == found("coffre_fort") == ["feat-lab-keys"]
+        assert found("engine part 7")[0] == "feat-lab-part-7"            # every word, before the many with two
+        assert found("feat-lab-core")[0] == "feat-lab-core"              # its id, not a feature that names it
+        assert found("Fast path")[0] == "feat-lab-core-fast"             # its title
+        assert found("Feat Lab Core")[0] == "feat-lab-core"
+        assert len(found("engine")) >= 13 and len(found("engine", limit=3)) == 3
+        assert found("where is engine part 7, please?")[0] == "feat-lab-part-7"   # a digit ranks
+        assert found("x matrix") == ["feat-lab-search"]                  # but finds nothing beside a longer word
+        assert found("what is the status of feat-lab-core-fast today")[:2] == ["feat-lab-core-fast", "feat-lab-core"]
+        assert found("cle\u0301s") == found("№ clés") == ["feat-lab-keys"]   # an accent typed apart, a sign
+        assert found("zzz") == found("?!") == found("") == [] and found("* OR NEAR(") == []
+        row = features.query_search(db, "matrix")[0]
+        assert set(row) == {"id", "title", "status", "domain", "repo", "value", "module"}
+    finally:
+        db.close()
+
+
+@pytest.fixture(params=["1", "0"])   # with FTS5, and on an SQLite built without it
+def search(request, fstore):
+    """``search(text)``: the ids found among the features added by ``search.add(id, title, note)``."""
+    def found(text):
+        db = features.open_index(fstore, "lab")
+        try:
+            db.execute("UPDATE meta SET value = ? WHERE key = 'fts'", (request.param,))
+            return [f["id"] for f in features.query_search(db, text)]
+        finally:
+            db.rollback()
+            db.close()
+    found.add = lambda fid, title, note="": features.add(fstore, fid, title, "tools", "lab", props={"note": note})
+    return found
+
+
+def test_every_word_goes_before_a_better_score_on_some(search):
+    search.add("feat-lab-both", "Something else", "filler " * 200 + "quartz lantern")
+    search.add("feat-lab-one", "Lantern lantern lantern")   # one word of the two, all over its title
+    for n in range(6):
+        search.add(f"feat-lab-q{n}", f"Quartz {n}")
+    assert search("quartz lantern")[:2] == ["feat-lab-both", "feat-lab-one"]
+
+
+def test_the_exact_title_goes_before_a_better_score(search):
+    search.add("feat-lab-a", "Quartz lantern quartz lantern quartz lantern")
+    search.add("feat-lab-z", "Quartz lantern", "filler " * 200)
+    assert search("Quartz lantern") == search("quartz LANTERN") == ["feat-lab-z", "feat-lab-a"]
+
+
+def test_of_two_ids_in_the_text_the_longest_goes_first(search):
+    search.add("feat-lab-zed", "Zed tail zed tail zed tail")
+    search.add("feat-lab-zed-tail", "Something else", "filler " * 200)
+    assert search("what does feat-lab-zed-tail do")[:2] == ["feat-lab-zed-tail", "feat-lab-zed"]
+    assert search("what does feat-lab-zed do")[0] == "feat-lab-zed"
+
+
+def test_an_edge_types_name_is_no_word_of_the_feature(search, fstore):
+    _seed(fstore)   # implemented_by, specified_by, decided_by, part_of, delivers
+    for text in ("implemented", "specified by", "decided", "delivers"):
+        assert search(text) == [], text
+    assert search("Spec X") == ["feat-lab-core"]   # the node at its other end is
+
+
+def test_a_ligature_is_found_by_its_letters(search):
+    search.add("feat-lab-heart", "Le cœur de l'œuvre")
+    search.add("feat-lab-paper", "Curriculum vitæ")
+    assert search("coeur") == search("cœur") == search("OEUVRE") == ["feat-lab-heart"]
+    assert search("vitae") == search("vitæ") == ["feat-lab-paper"]
+
+
+def test_an_index_of_the_older_search_is_built_again(fstore, monkeypatch):
+    """Its text is not folded: read as it is, an accent would find nothing."""
+    _seed(fstore)
+    with monkeypatch.context() as older:
+        older.setattr(features, "INDEX_VERSION", 1)
+        db = features.open_index(fstore, "lab")
+        db.execute("DELETE FROM features")
+        db.commit()
+        db.close()
+    db = features.open_index(fstore, "lab")
+    try:
+        assert len(features.query_list(db)) == 4
+    finally:
+        db.close()
+
+
 def test_named_statuses_in_pr_text():
     text = ("Delivers feat-brain-x: have and feat-brain-y -> partial; feat-brain-z=no, feat-brain-w → planned.\n"
             "Mentions feat-brain-bare and xfeat-brain-q: have, feat-brain-r: done.")
@@ -306,6 +406,110 @@ def _cli_project(tmp_path, monkeypatch, fstore):
     (tmp_path / "projects.yaml").write_text(f"lab:\n  root: {root.as_posix()}\n", encoding="utf-8")
     monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
     return root
+
+
+def _two_checkouts(tmp_path, monkeypatch, fstore):
+    """The planning repo (plan, it holds the store) and the engine's (eng), both cloned, in one project."""
+    root, eng = fstore.parent.parent, tmp_path / "eng"
+    for f in (root / "tools" / "plan.py", root / "README.md", eng / "README.md", eng / "src" / "eng" / "frag.py"):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "projects.yaml").write_text(
+        f"lab:\n  root: {root.as_posix()}\n  repos: [{{path: ., name: plan}}, {{path: ../eng}}]\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
+    return ["--project", "lab", "--root", str(root), "features"]
+
+
+def _code_of(fstore, fid):
+    return features.load_store(fstore).code(fid)
+
+
+def test_a_code_path_goes_to_the_repo_that_delivers_the_feature(fstore, tmp_path, monkeypatch, capsys):
+    """wi-brain-features-link-repo: a feature listed by the planning repo with its code in the engine's."""
+    base = _two_checkouts(tmp_path, monkeypatch, fstore)
+    _seed_two_repos(fstore)   # feat-eng-docs: repo plan, code in eng; feat-plan-board: repo plan, no code
+    new = ["src/eng/new.py::Thing", "src\\eng\\frag.py", "README.md", "tools/plan.py", "code:plan:src/eng/x.py"]
+    assert cli.main(base + ["link", "feat-eng-docs", *[x for ref in new for x in ("--code", ref)]]) == 0
+    assert _code_of(fstore, "feat-eng-docs") == [
+        "code:eng:src/eng/frag.py",
+        "code:eng:src/eng/new.py::Thing",   # no checkout has it yet (its PR is open): the repo of the feature's code
+        "code:eng:README.md",               # both have one: the repo of the feature's code first
+        "code:plan:tools/plan.py",          # only the planning repo has it
+        "code:plan:src/eng/x.py"]           # an explicit id wins
+    err = capsys.readouterr().err
+    assert err.count("warning") == 1 and "src/eng/new.py: in no checkout of the project (plan, eng)" in err
+    assert "linked as code:eng:src/eng/new.py::Thing (give code:<repo>:<path> for another repo)" in err
+
+
+def test_a_code_path_of_a_feature_with_no_code_yet(fstore, tmp_path, monkeypatch, capsys):
+    """Its repo prop is all there is: a file is where a checkout has it, a missing one where its folders are."""
+    base = _two_checkouts(tmp_path, monkeypatch, fstore)
+    _seed_two_repos(fstore)
+    assert cli.main(base + ["add", "feat-lab-a", "--title", "A", "--domain", "d", "--code", "src/eng/frag.py",
+                            "--code", "src/eng/later.py", "--code", "gone/z.py"]) == 0
+    assert _code_of(fstore, "feat-lab-a") == ["code:eng:src/eng/frag.py", "code:eng:src/eng/later.py",
+                                              "code:plan:gone/z.py"]
+    assert graph.node_index(fstore)["feat-lab-a"][1]["props"]["repo"] == "plan"   # the matrix that lists it, as before
+    err = capsys.readouterr().err
+    assert "src/eng/later.py: in no checkout" in err and "gone/z.py: in no checkout" in err and "frag.py" not in err
+    assert cli.main(base + ["link", "feat-lab-a", "--code", "../x.py"]) == 1 and "bad path" in capsys.readouterr().err
+
+
+def test_a_code_path_of_a_feature_with_code_in_two_repos(fstore, tmp_path):
+    """A file not written yet goes to the one of the two that has its folders, not to the one with the most code."""
+    _seed_two_repos(fstore)
+    features.link(fstore, "feat-eng-docs", code=["code:plan:tools/a.py", "code:plan:tools/b.py"])
+    plan, eng = fstore.parent.parent, tmp_path / "eng"
+    (plan / "tools").mkdir()
+    (eng / "src" / "eng").mkdir(parents=True)
+    places = [("plan", plan), ("eng", eng), ("Third", tmp_path)]
+    for path, repo in (("src/eng/new.py", "eng"), ("tools/new.py", "plan"), ("nowhere/new.py", "plan")):
+        assert features.place_code(fstore, "feat-eng-docs", [path], places, "plan")[0] == [f"code:{repo}:{path}"]
+    (tmp_path / "src" / "eng" / "deep").mkdir(parents=True)   # another checkout has more of its folders: not its code's
+    assert features.place_code(fstore, "feat-eng-docs", ["src/eng/deep/x.py"], places)[0] == [
+        "code:eng:src/eng/deep/x.py"]
+
+
+def test_a_feature_whose_code_is_all_retired_keeps_its_repo(fstore, tmp_path):
+    _seed_two_repos(fstore)
+    nodes = graph.load_yaml_list(fstore / "nodes" / "code.yaml")
+    (fstore / "nodes" / "code.yaml").write_text("".join(
+        graph.render_node({**n, "status": "retired"} if n["type"] == "CodeRef" else n) for n in nodes),
+        encoding="utf-8")
+    assert features.load_store(fstore).code("feat-eng-docs") == []
+    places = [("plan", fstore.parent.parent), ("eng", tmp_path)]
+    assert features.place_code(fstore, "feat-eng-docs", ["new.py"], places, "plan")[0] == ["code:eng:new.py"]
+
+
+def test_a_link_with_no_path_to_place_looks_at_no_checkout(fstore, tmp_path, monkeypatch, capsys):
+    """A project whose repos cannot be resolved here (one on another drive: relpath's ValueError) links as before."""
+    from brain.commands import _common
+    from brain.commands import features as cmd
+    base = _two_checkouts(tmp_path, monkeypatch, fstore)
+    _seed_two_repos(fstore)
+
+    def _repos(args, root):
+        raise ValueError("path is on mount 'Q:', start on mount 'C:'")
+    monkeypatch.setattr(cmd, "_repos", _repos)
+    monkeypatch.setattr(_common, "_repos", _repos)
+    assert cli.main(base + ["link", "feat-eng-docs", "--parent", "feat-plan-board", "--code", "code:eng:src/a.py"]) == 0
+    assert capsys.readouterr().err == ""
+    assert cli.main(base + ["link", "feat-eng-docs", "--code", "src/b.py"]) == 0
+    assert "code:eng:src/b.py" in _code_of(fstore, "feat-eng-docs")
+    assert "eng has no checkout here to look in" in capsys.readouterr().err
+
+
+def test_a_code_path_whose_repo_is_not_cloned_here_is_not_given_to_another(fstore, tmp_path):
+    _seed_two_repos(fstore)
+    plan = fstore.parent.parent
+    (plan / "README.md").write_text("x\n", encoding="utf-8")
+    ids, said = features.place_code(fstore, "feat-eng-acks", ["README.md"], [("plan", plan)])   # no code: its repo prop
+    assert ids == ["code:eng:README.md"] and "eng has no checkout here to look in" in said[0]
+    ids, said = features.place_code(fstore, "feat-eng-acks", ["src/eng/new.py"], [("plan", plan)])
+    assert ids == ["code:eng:src/eng/new.py"] and "eng has no checkout here to look in" in said[0]   # nobody has it
+    ids, said = features.place_code(fstore, "feat-eng-docs", ["README.md"], [("plan", plan)], "plan")
+    assert ids == ["code:eng:README.md"] and "eng has no checkout here to look in" in said[0]
+    assert features.place_code(fstore, "feat-eng-docs", ["code:x:y.py"], []) == (["code:x:y.py"], [])
 
 
 def test_cli_add_render_check_list_and_sync_offline(fstore, tmp_path, monkeypatch, capsys):

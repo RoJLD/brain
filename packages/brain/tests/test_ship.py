@@ -90,7 +90,7 @@ class Hub:
         n, p = int(cmd[3]), self._of(cmd)
         checks = p["new_checks"] if p["head"] == NEW else p["checks"]
         rollup = [{"__typename": "CheckRun", "name": "tests", "status": "IN_PROGRESS" if checks == "RUNNING" else
-                   "COMPLETED", "conclusion": "" if checks == "RUNNING" else checks}]
+                   "COMPLETED", "conclusion": "" if checks == "RUNNING" else checks}, *p.get("statuses", [])]
         return ship.Result(0, json.dumps({
             "number": n, "state": p["state"], "isDraft": False, "mergeable": "MERGEABLE", "headRefName": p["branch"],
             "headRefOid": p["head"], "baseRefName": p["base"], "isCrossRepository": p["cross"],
@@ -347,6 +347,16 @@ def test_a_public_repos_caught_up_head_is_stamped_before_its_push(tmp_path):
     assert not hub.pushes and not fake.ran("pr merge")
 
 
+def test_the_review_status_on_a_caught_up_head_is_no_ci_check(tmp_path):
+    """wi-brain-ship-stamps-across-machines: the brain/review status (brain review stamp --pr) never fails nor greens
+    the caught-up head's CI wait: a failure status beside a green CI merges."""
+    hub, fake = _setup(tmp_path, 7, rules=[BEHIND])
+    hub.prs[("acme/lab", 7)]["statuses"] = [{"__typename": "StatusContext", "context": "brain/review",
+                                              "state": "FAILURE"}]
+    rep = _merger(fake).run()
+    assert [(d["pr"], d["status"]) for d in rep.done] == [(7, "merged")], rep.done
+
+
 @pytest.mark.parametrize("checks,why", [("FAILURE", "the CI of the caught-up head"),
                                         ("RUNNING", "not green in 0 s")], ids=["red", "never-green"])
 def test_a_caught_up_head_whose_ci_is_red_or_never_green_fails_and_the_next_goes_on(tmp_path, checks, why):
@@ -434,6 +444,7 @@ def test_the_first_gate_refuses_past_the_wait_or_when_the_head_moves(tmp_path):
     rep = _merger(fake, _ci_gate(), sleep=sleep, clock=clock, gate_wait=600).run()
     assert rep.done[-1]["status"] == "refused" and "the head moved from aaaaaaaa to cccccccc" in rep.done[-1]["reason"]
     assert not fake.ran("pr merge 8 ")
+
 
 
 def test_brain_ship_no_wait_goes_with_run_only(capsys):
@@ -846,6 +857,23 @@ def test_a_run_sweeps_the_scratch_worktrees_a_killed_merger_left(tmp_path):
     fake = Fake(tmp_path, [(r"pr view", ship.Result(1, "", "down"))])
     ship.merge_queue(runner=fake, suite=lambda t, p: [], say=lambda line: None, is_public=lambda r: False)
     assert not left.exists() and other.exists() and fake.ran("worktree prune")
+
+
+def test_the_sweep_removes_a_gates_public_scratch_only_once_it_is_old(tmp_path):
+    """A public- folder is a gate's check run here (brain.public.check_head), which a merge-ready may hold outside the
+    merger's lock: a recent one is kept, one older than PUBLIC_SCRATCH_AGE was left by a gate killed hard."""
+    root = ship.scratch_root()
+    fresh, old = root / "public-fresh", root / "public-old"
+    for d in (fresh, old):
+        (d / "sub").mkdir(parents=True)
+    then = time.time() - ship.PUBLIC_SCRATCH_AGE - 60
+    os.utime(old, (then, then))
+    _queue(tmp_path, 1)
+    fake = Fake(tmp_path)
+    ship.Merger(runner=fake, say=lambda line: None).sweep()
+    assert fresh.is_dir() and not old.exists() and fake.ran("worktree prune")
+    assert ship.PUBLIC_SCRATCH_AGE == 2 * ship.CHECK_TIMEOUT
+    assert 0 < mergeready.public.SCRATCH_BEAT * 10 <= ship.PUBLIC_SCRATCH_AGE   # a live check renews it many times over
 
 
 def test_a_dry_run_says_the_plan_and_calls_nothing(tmp_path, capsys, monkeypatch):

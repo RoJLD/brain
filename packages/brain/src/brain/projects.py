@@ -48,7 +48,8 @@ check count them. ``access: write`` is the default, the brain writing the projec
 and the entry is not loaded until it is one (the key narrows: a typo never opens a way in). A brain older than the one
 that knows the key reads such an entry as a full project, so it lands in a registry only once every machine runs it.
 
-**Projects that share a root.** The first project registered at a root owns it; each next one gets
+**Projects that share a root.** The first project registered at a root owns it (a hosted entry, ``backlog:``, is never
+loaded at a shared root, whichever comes first: brain.hosted); each next one gets
 ``Project.shares_root_with`` (the owner's name). It spans no repo by default, and the brain runs only its stores'
 passes for it: the root's own (the records and their view, the decision queue, the rendered files, the links and
 FEATURES.md, the public gate, the hygiene line) stay the owner's. It declares its own stores, journal and decision log
@@ -80,6 +81,14 @@ worktree (a worktree under a scratchpad has no ``../demo`` beside it). The regis
 ``$BRAIN_PROJECTS``, else the places of :func:`brain.paths.bases`: ``$CLAUDE_BRAIN_DIR`` (a project's name for the
 Brain checkout), ``$BRAIN_PERSONAL``, the repo acted on, the pointer ``<BRAIN_HOME>/personal.json`` (a hook's case:
 the plugin runs from a cached copy), then a checkout that still holds this package.
+
+A registry found outside a worktree (``$BRAIN_PROJECTS``, ``$BRAIN_PERSONAL``: the owner's brain) names its projects at
+their main checkouts. The reads that follow :func:`seen_from` (the stores an edge names, brain.crossstore; the
+registry of modules another store keeps, brain.modules) find the projects registered at that checkout, or in a folder
+of it, at the worktree, at its commit (the one writer of the views runs in a worktree at origin's tip while the main
+checkout lags, wi-brain-worktree-crossstore-read), except a store the worktree lacks and the main checkout holds
+untracked (ignored, a repo of its own), read in the main checkout under the label it has there; every other read of
+the registry keeps :func:`load`.
 """
 
 from __future__ import annotations
@@ -102,6 +111,11 @@ KEYS = {
             "is an error",
     "title": "one line saying what the project is, for the views",
     "stores": "its graph stores, relative to the root (default [notes/graph]); brain item writes the first",
+    "backlog": "where its items live when another project's store holds them (a hosted project), {in: <project>[:"
+               "<store>], where: <clause>}: the host (a registered project; a hosted one chains, at any depth) and "
+               "the filter, {repo: NAME|[...]}, {module: ID|[...]} (an exact match on props.repo/repos, "
+               "props.module), {any: [...]} or {all: [...]}; an unknown clause refuses the project (it narrows); "
+               "not with stores: (brain.hosted)",
     "overlays": "other repos' graph stores read with its first store, read-only (research_graph's --overlay: their own "
                 "schema.yaml, nodes, edges and external.yaml), relative to the root: a path or a list; brain impact "
                 "walks them and the code map places their CodeRefs; never written",
@@ -243,13 +257,15 @@ class Project:
     ledgers: dict[str, Path] = field(default_factory=dict)
     shared_ids: dict = field(default_factory=dict)
     plugin: object = None            # its command plugin as declared (brain.plugins)
-    shares_root_with: str = ""       # the project registered first at this root, which owns it ('': this one does)
+    shares_root_with: str = ""       # the project registered first at this root, which owns it ('': this one does);
+    # a hosted entry (brain.hosted) is never loaded at a shared root, so it never owns one
     standards: object = None         # its standards: opt-in as declared (brain.standards.selection); None: none
     registry_dir: Path | None = None  # the registry's folder: where its standards.catalogs are read from
     formats: object = None           # its formats: as declared (brain.formats.formats_of)
     migrations: object = None        # its migrations: as declared (brain.formats.migrations_of)
     lifecycle: dict = field(default_factory=dict)   # its lifecycle: as declared (LC-1; typologies read)
     overlays: list[Path] = field(default_factory=list)   # other repos' stores, read-only over the first store
+    backlog: dict | None = None      # its backlog: as declared, a slice of a host's store (brain.hosted)
 
 
 @dataclass
@@ -319,7 +335,8 @@ def _project(name: str, entry: dict, root: Path) -> Project:
                    overlays=[Path(os.path.normpath(root / s)) for s in _paths(e.get("overlays"))],
                    plugin=e.get("plugin"), standards=e.get("standards"), formats=e.get("formats"),
                    migrations=e.get("migrations"),
-                   lifecycle=dict(e["lifecycle"]) if isinstance(e.get("lifecycle"), dict) else {})
+                   lifecycle=dict(e["lifecycle"]) if isinstance(e.get("lifecycle"), dict) else {},
+                   backlog=e.get("backlog"))
 
 
 def _resolve_root(rel: str, base: Path) -> Path:
@@ -402,7 +419,9 @@ def load(root: Path | None = None) -> dict[str, Project]:
     """The registered projects; a tenant mount and a read-only project are not, so no command that walks them reads
     into the one or writes into the other. A project registered at a root another one holds (registered before it)
     shares it: ``shares_root_with`` names that owner; it is loaded only once it declares its own files
-    (:func:`_claims`). An owner skipped for its access value still holds its root (:func:`_claimant`)."""
+    (:func:`_claims`). An owner skipped for its access value still holds its root (:func:`_claimant`), unless it is
+    hosted. A hosted entry (``backlog:``, brain.hosted) at a root another entry is registered at, a skipped one
+    included, is never loaded, whichever comes first."""
     return _load(root)[0]
 
 
@@ -444,14 +463,15 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
     refused: dict[str, tuple[Project, list[str]]] = {}
     owners: dict[str, str] = {}
     held: dict[str, dict[str, tuple[str, str]]] = {}   # root -> normalised path -> (the project that holds it, kind)
-    for name, entry in raw(root).items():
+    walked, at = _walk(root, f)
+    for entry, p in walked:
         skipped = _skipped(entry)
-        p = _claimant(str(name), entry, f.parent) if skipped else None
-        if skipped and p is None:
-            continue
         entry = entry if isinstance(entry, dict) else {}
-        p = p or _project(str(name), entry, _resolve_root(str(entry.get("root") or "."), f.parent))
         p.registry_dir = f.parent
+        why = _hosted_shared(p, at)   # brain.hosted: a root of its own, whatever the order
+        if why:
+            refused[p.name] = (p, why)
+            continue
         owner = owners.setdefault(_norm(p.root), p.name)
         p.shares_root_with = "" if owner == p.name else owner
         files = held.setdefault(_norm(p.root), {})
@@ -467,13 +487,48 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
     return out, refused
 
 
+def _walk(root: Path | None, f: Path | None) -> tuple[list[tuple[object, Project]], dict[str, list[str]]]:
+    """(each entry :func:`_load` goes through, with its project; each root -> the entries registered there), in the
+    registry's order. A hosted entry the walk skips is only in the second: it holds no root (:func:`_claimant`), yet
+    another hosted entry at its root is refused (:func:`_hosted_shared`)."""
+    walked = [(e, p) for n, e in raw(root).items() if (p := _walked(str(n), e, f.parent)) is not None]
+    at = _at_roots([p for _, p in walked])
+    return [(e, p) for e, p in walked if p.backlog is None or not _skipped(e)], at
+
+
+def _at_roots(walked: list[Project]) -> dict[str, list[str]]:
+    """Each root -> the entries registered there, in the registry's order."""
+    at: dict[str, list[str]] = {}
+    for p in walked:
+        at.setdefault(_norm(p.root), []).append(p.name)
+    return at
+
+
+def _hosted_shared(p: Project, at: dict[str, list[str]]) -> list[str]:
+    """Why a hosted entry (brain.hosted) is not loaded: another entry is registered at its root, one the walk skips
+    included ([] otherwise)."""
+    others = [n for n in at.get(_norm(p.root), ()) if n != p.name]
+    return [_shared_hosted(p.name, others[0])] if p.backlog is not None and others else []
+
+
+def _walked(name: str, entry, base: Path) -> Project | None:
+    """The project an entry gives the registry's walk (:func:`_load`): its claimant for an entry the walk skips
+    (:func:`_claimant`, None when it is registered at no root), else the project as declared."""
+    if _skipped(entry):
+        return _claimant(name, entry, base)
+    entry = entry if isinstance(entry, dict) else {}
+    return _project(name, entry, _resolve_root(str(entry.get("root") or "."), base))
+
+
 def _claimant(name: str, entry, base: Path) -> Project | None:
-    """An entry the walk skips for its access value that still holds its root: an invalid access (a typo), or
-    ``access: read`` on an entry that still names its ``root`` (both refused by check()). It is never loaded, yet it
-    keeps the root it was registered at and the files it would write there, so the next project at that root stays a
-    sharer and never becomes its owner (fail closed: a typo never hands another project the owner's views, records or
-    rendered files). None for a tenant mount, a notes home (its root is the notes repo's, never a project's), a valid
-    read-only entry (no root of its own) or a malformed path."""
+    """An entry the walk skips that is still registered at a root: an invalid access (a typo), or ``access: read`` on
+    an entry that still names its ``root`` (both refused by check()). It is never loaded, yet it keeps that root and
+    the files it would write there, so the next project at that root stays a sharer and never becomes its owner (fail
+    closed: a typo never hands another project the owner's views, records or rendered files). A hosted one
+    (``backlog:``) keeps neither, its store being its host's: it is never taken for an owner (:func:`_walk`,
+    :func:`holders`); it only counts as registered there (:func:`_hosted_shared`, :func:`lister`). None for a tenant
+    mount, a notes home (its root is the notes repo's, never a project's), a valid read-only entry (no root of its
+    own) or a malformed path."""
     if not isinstance(entry, dict) or is_mount(entry) or is_knowledge(entry):
         return None
     if not (bad_access(entry) or "root" in entry):
@@ -485,7 +540,8 @@ def _claimant(name: str, entry, base: Path) -> Project | None:
 
 
 def _withheld(root: Path | None = None) -> list[Project]:
-    """The entries the walk skips that still hold a root (:func:`_claimant`), in the registry's order."""
+    """The entries the walk skips that are still registered at a root (:func:`_claimant`), in the registry's order: a
+    hosted one too, whose store :func:`lister` refuses though it holds no file there (:func:`holders`)."""
     f = registry_file(root)
     found = ((str(n), e) for n, e in raw(root).items() if _skipped(e))
     return [p for p in (_claimant(n, e, f.parent) for n, e in found) if p is not None]
@@ -493,16 +549,22 @@ def _withheld(root: Path | None = None) -> list[Project]:
 
 def holders(root: Path | None = None) -> list[Project]:
     """Every project that holds files at its root, in the registry's order: those loaded and the entries the walk
-    skips for their access value that still hold their root (:func:`_withheld`), so that a typo in an owner's access
-    never frees its views folder for the next project (:func:`view_clashes`)."""
+    skips for their access value that still hold their root (:func:`_withheld`; never a hosted one, which writes no file
+    there), so that a typo in an owner's access never frees its views folder for the next project
+    (:func:`view_clashes`)."""
     loaded = load(root)
-    withheld = {p.name: p for p in _withheld(root)}
+    withheld = {p.name: p for p in _withheld(root) if p.backlog is None}
     return [loaded.get(n) or withheld[n] for n in map(str, raw(root)) if n in loaded or n in withheld]
 
 
 def stores_of(p: Project) -> list[Path]:
     """The stores brain sync and check run for ``p``: those it lists, else its root's notes/graph (``stores: []``)."""
     return list(p.stores) or [p.root / "notes" / "graph"]
+
+
+def lifecycle_for(p: Project, store: Path) -> dict | None:
+    """``p``'s lifecycle when ``store`` is one of its own, else None: another project's items read their own props."""
+    return p.lifecycle if store.resolve() in {s.resolve() for s in stores_of(p)} else None
 
 
 def _files(p: Project) -> dict[str, list[Path]]:
@@ -516,10 +578,10 @@ def _files(p: Project) -> dict[str, list[Path]]:
 
 
 def _claims(p: Project, entry: dict, held: dict[str, tuple[str, str]]) -> list[str]:
-    """Why ``p``, at a root a project registered before it owns, cannot be loaded: a store, journal or decision log
-    it does not declare (the defaults are the owner's), or a file a project registered there before it holds, of any
-    kind (a journal that is the owner's decision log), or a decision log outside the root (a decision's anchor is a
-    path inside it)."""
+    """Why ``p``, at a root a project registered before it owns (a hosted entry aside: :func:`_load` refuses it at a
+    shared root, never as its owner), cannot be loaded: a store, journal or decision log it does not declare (the
+    defaults are the owner's), or a file a project registered there before it holds, of any kind (a journal that is
+    the owner's decision log), or a decision log outside the root (a decision's anchor is a path inside it)."""
     owner = p.shares_root_with
     errors = []
     for key, kind in (("stores", "store"), ("journal", "journal"), ("decisions", "decision log")):
@@ -601,16 +663,117 @@ def get(name: str, root: Path | None = None) -> Project:
         why = unloaded(name, root)
         if why:
             raise SystemExit(f"brain: {why}")
+        from . import scopes
         where = registry_file(root)
+        try:
+            tree = scopes.load(root)
+        except (OSError, ValueError):   # a tree not read: an agent's session is told no name
+            tree = None
         raise SystemExit(f"brain: unknown project {name!r} (registry {where or 'not found'}; known: "
-                         f"{', '.join(reg) or 'none'})")
+                         f"{scopes.known(tree, reg)})")
     if root is None:
         return reg[name]
-    p = _project(name, raw(root).get(name) or {}, root)
-    p.overlays = list(reg[name].overlays)   # another repo's stores: beside the main checkout, never a worktree
-    p.shares_root_with = reg[name].shares_root_with
-    p.registry_dir = reg[name].registry_dir
-    return p
+    return _moved(reg[name], raw(root).get(name), root)
+
+
+def _moved(p: Project, entry, root: Path) -> Project:
+    """``p``, registered as ``entry``, with the same layout at ``root`` (a worktree): its stores, journals and decision
+    logs there; its overlays (another repo's stores, beside the main checkout, never a worktree), the owner it shares
+    its root with and the registry's folder kept."""
+    q = _project(p.name, entry if isinstance(entry, dict) else {}, root)
+    q.overlays = list(p.overlays)
+    q.shares_root_with = p.shares_root_with
+    q.registry_dir = p.registry_dir
+    return q
+
+
+def seen_from(root: Path | None, at: Path | None = None) -> dict[str, Project]:
+    """The registered projects (:func:`load` at ``root``) as a command reading ``at`` (a store, a folder; ``root``
+    when None) sees them: when ``at`` is in a linked git worktree, each project registered at that worktree's main
+    checkout, or in a folder of it that the worktree holds and that is no git repo of its own, is read in the
+    worktree, at its commit (:func:`_moved`, as :func:`get` gives it at a root), in the registry's order; every other
+    project as :func:`load` gives it. A store of a moved project that the worktree lacks is read in the main checkout
+    when the main checkout holds it untracked (an ignored or untracked folder, a repo of its own: :func:`_tracked`),
+    and labelled as the main checkout labels it (brain.crossstore._rel); one the main checkout tracks is not at the
+    worktree's commit (deleted on its branch, added after it) and is not read. :func:`load` itself for a folder of a
+    main checkout, one in no git repo, None, or when git cannot say the worktree's main checkout. What the stores an
+    edge names (brain.crossstore) and the registry of modules another store keeps (brain.modules, brain.modulemap) are
+    read from: the one writer of the views runs in a worktree at origin's tip while the main checkout lags
+    (wi-brain-worktree-crossstore-read). Every other read of the registry keeps :func:`load`: the checks of this machine
+    (a project absent here, brain.partial), the registry check and ``--all``, and the fail-closed reads of private ids
+    (which take both, brain.commands.graph)."""
+    reg = load(root)
+    where = at if at is not None else root
+    top = paths.worktree_top(where) if where is not None else None
+    main = paths.linked_main(top)
+    if main is None:
+        return reg
+    entries: dict | None = None
+    out: dict[str, Project] = {}
+    for name, p in reg.items():
+        here = p.root.resolve()
+        if here.is_relative_to(top) or not here.is_relative_to(main):   # already there, or not of this checkout
+            out[name] = p
+            continue
+        there = top / here.relative_to(main)
+        if here != main and (not there.is_dir() or _own_repo(here, main) or _own_repo(there, top)):
+            out[name] = p   # a folder the worktree lacks (ignored, untracked) or a repo of its own (nested, vendored)
+            continue
+        if entries is None:
+            entries = raw(root)
+        q = _moved(p, entries.get(name), there)
+        # a store the worktree lacks and the main checkout holds untracked (an ignored or untracked folder, a repo of
+        # its own) is still read where it is; one the main checkout tracks is not at the worktree's commit: none
+        mine, theirs = stores_of(q), stores_of(p)
+        if len(mine) == len(theirs):
+            picked = [t if not _has_store(m) and _has_store(t) and not _tracked(t, main) else m
+                      for m, t in zip(mine, theirs, strict=True)]
+            if picked != mine:
+                q.stores = picked
+        out[name] = q
+    return out
+
+
+def _has_store(store: Path) -> bool:
+    return (store / "schema.yaml").is_file()
+
+
+_TRACKED: dict[tuple[str, str], bool] = {}   # (main checkout, store) -> its schema.yaml is tracked there
+
+
+def _tracked(store: Path, main: Path) -> bool:
+    """Whether the main checkout ``main`` tracks ``store``'s schema.yaml (in its index): such a store, absent from a
+    linked worktree, was deleted on the worktree's branch or added after its commit, and is not read from the main
+    checkout's copy. False for a store outside ``main``, in a repo of its own there, untracked or ignored, and when
+    git cannot say (the store is then read where it is, as before). One git run per store, kept for the process."""
+    try:
+        rel = store.relative_to(main).as_posix()
+    except ValueError:
+        return False
+    key = (os.path.normcase(str(main)), rel)
+    if key not in _TRACKED:
+        try:
+            done = subprocess.run(["git", "--literal-pathspecs", "-C", str(main), "ls-files", "--error-unmatch", "--",
+                                   f"{rel}/schema.yaml"],
+                                  capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        _TRACKED[key] = done.returncode == 0
+    return _TRACKED[key]
+
+
+def _own_repo(folder: Path, top: Path) -> bool:
+    """Whether ``folder``, under the checkout ``top``, is in a git repo of its own: a ``.git`` in it or in a folder
+    between it and ``top`` (read from the file system, no git run)."""
+    for d in (folder, *folder.parents):
+        if _norm(d) == _norm(top):
+            return False
+        try:
+            if (d / ".git").exists():
+                return True
+        except OSError:
+            return True   # unreadable: never moved (it keeps load()'s place)
+    return False
 
 
 def at_root(root: Path) -> list[Project]:
@@ -631,7 +794,7 @@ def lister(store: Path, root: Path) -> Project | None:
     """The project registered at ``root`` (at its main checkout, for a worktree) that lists ``store``, else None:
     ``--store`` naming the store of a project that shares the root runs as that project, with its layout. Fail
     closed at a root several projects share: the store of one that is not loaded (one at a shared root without its
-    own files, or an owner skipped for its access value, :func:`_claimant`) is refused with the reason
+    own files, or one skipped for its access value, hosted or not, :func:`_claimant`) is refused with the reason
     (:func:`unloaded`), and a store none lists is refused too, never run as the owner with its defaults (the board,
     roadmap and decision stubs of the owner would be written with another store's items)."""
     key = _norm(store)
@@ -675,7 +838,7 @@ def cwd_worktree(project: Project, cwd: str | Path | None = None) -> Path | None
 
 def for_root(root: Path) -> Project:
     """The registered project whose root is ``root``, the first registered there when several share it (it owns the
-    root), else one with the default layout named after the folder."""
+    root; a hosted entry never does), else one with the default layout named after the folder."""
     root = root.resolve()
     for p in load(root).values():
         if p.root == root:
@@ -964,9 +1127,12 @@ def check(root: Path | None = None) -> list[str]:
         if "lifecycle" in entry:
             errors += _lifecycle_errors(where, entry["lifecycle"], root)
         errors += formats.errors(where, entry)
+        errors += _backlog_errors(where, entry)
     loaded, refused = _load(root)
     for _, why in refused.values():
         errors += why
+    from . import hosted
+    errors += hosted.chain_errors(loaded, root)
     for p in loaded.values():
         try:
             repos = repos_of(p)
@@ -977,6 +1143,26 @@ def check(root: Path | None = None) -> list[str]:
             errors += formats.check_project(f"project {p.name}", {"formats": p.formats, "migrations": p.migrations},
                                             {r.name: r.path for r in repos}, repos[0].name if repos else "")
     return errors + list(view_clashes(holders(root)).values())
+
+
+def _shared_hosted(name: str, other: str) -> str:
+    return (f"project {name}: hosted (backlog:), it shares its root with {other}: a hosted project has a root of its "
+            "own (its store would be the other's: brain.hosted)")
+
+
+def _backlog_errors(where: str, entry: dict) -> list[str]:
+    """``backlog:`` (brain.hosted): its keys and its clauses; an unknown clause a note in read mode as an unknown key
+    is (a later engine's), which still refuses the project where it is resolved; never with ``stores:``."""
+    if "backlog" not in entry:
+        return []
+    from . import hosted   # here: a guard reads this module on every call
+    found = hosted.errors(where, entry["backlog"])
+    out = [e for e in found if "unknown clause" not in e and "unknown key" not in e]
+    out += [n for e in found if e not in out for n in schema.tolerate(e)]
+    if "stores" in entry:
+        out.append(f"{where}: stores and backlog: a hosted project's items live in its host's store: give it one of "
+                   "them")
+    return out
 
 
 def _software_errors(where: str, entry: dict) -> list[str]:

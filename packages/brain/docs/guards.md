@@ -62,6 +62,7 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `sops exec-file` | keys | refuses, queued (T05) | not the engine's |
 | `secret-tool lookup` | keys | refuses, queued (T05) | not the engine's |
 | `secret-tool search` | keys | refuses, queued (T05) | not the engine's |
+| `systemd-creds decrypt` | keys | refuses, queued (T05) | not the engine's |
 | `security find-generic-password -w` (or `-g`) | keys | refuses, queued (T05) | not the engine's |
 | `security find-internet-password -w` (or `-g`) | keys | refuses, queued (T05) | not the engine's |
 | `get-secret` (PowerShell's `Get-Secret`) | keys | refuses, queued (T05) | not the engine's |
@@ -1016,7 +1017,7 @@ Override, the owner's: `BRAIN_GUARD_ALLOW=generated` (or `generated:views`).
 
 ## A public repo's commits, a chained push, heredocs
 
-Three guards the lessons registry asked for (`brain lessons --follow`), and an advice:
+Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
 
 - **The private text a push sends** (`public:private-text`, advice, never a refusal; wi-brain-private-text-prepush):
   a `git push` to a repo of `public.repos` that the guards let through is compared, by its added lines that the
@@ -1039,6 +1040,58 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   stages (untracked ones too, but not after `git add -u` or `-p`), each by its path in the repo, so `public.allow`
   matches from a subfolder. Override, the
   owner's: `BRAIN_GUARD_ALLOW=public:commit`.
+- **The text a session writes to a public repo** (`public:message`, `brain.publictext`, over `brain.calltext`'s
+  model of the call; wi-brain-owner-name-in-public):
+  **off by default**: the owner turns it on with `"message_guard": true` in config.json's `public`, once every machine
+  runs an engine that knows the key (an older one notes it, and refuses it in CI). It makes the same line checks on
+  what no file holds, in the call that writes it: the message of a `git commit`, `commit-tree`, `merge`, `tag` or
+  `notes` in such a checkout (one a `git rebase --exec` runs too), and the title, body, comment, notes, description or
+  home page of a `gh pr` (create or new, edit, comment, review, merge, close, reopen, revert), `gh issue` (create or
+  new, edit, comment, close, reopen), `gh release` (create or new, edit), `gh label` (create, edit: its new name too)
+  or `gh repo edit` on a repo of `public.repos`: the pull request's or issue's URL when one is given, else `-R`, else
+  `GH_REPO`, else the checkout's. Of `gh api`, it reads the fields `title`, `body`, `description`, `homepage`, `name`,
+  `message`, `commit_title` and `commit_message`, a nested one too (`comments[][body]`), and `--input`'s file whole, its
+  names included, for the repo its path names, and a GraphQL mutation. When the repo cannot be known (`-R "$(...)"`, a
+  mutation's), the text is held to the rules of each public repo it may be. `brain check
+  --public --history` reads a message only before the push, when changing it takes making the commit again, and `brain
+  merge-ready` a pull request's text only once it is published (the lesson les-brain-owner-name-in-public regressed
+  that way).
+  - Read: the option's value and the file it names (`-F`, `--body-file`), wherever the call takes them from: a variable
+    it set (an assignment, `read`, `printf -v`, PowerShell's `$body = ...`) or the environment holds, what `$(...)`,
+    backticks, `<(...)` or PowerShell's `(...)` prints, stdin (a pipe, a heredoc, a here-string, `<`, also through
+    `xargs`), bash's `${N:-x}`, `${N/A/B}`, an array's words and a `for` loop's, and a file as the call's
+    earlier commands leave it, whatever its spelling (`>`, `tee`, `cp`, `mv`, `ln`, `Set-Content`, `Add-Content`,
+    `Out-File`, `Copy-Item`), and what PowerShell's `ForEach-Object { ... }` makes of a pipe's text (what `Where-Object
+    { ... }` keeps of it is not known). A path may come from `pwd`, `dirname`, `basename`, `mktemp`, `Join-Path`, `git
+    rev-parse --show-toplevel`, `--git-dir` or `--git-path`. A literal text replaced by the call is replaced here too
+    (`s/A/B/` of `sed` and `perl -p`, `-replace`, `.Replace`), so a call that takes the name out, then writes the text,
+    passes. A literal `\n`, `\t` or `\r` (PowerShell's `` `n ``) counts as white space. A heredoc that feeds something
+    else is not read, nor the command itself, whose paths may name a private repo.
+  - When the source cannot be known, what it may be is read, and the refusal says « it may be »: for a program that
+    makes or changes the text (`tr`, `python3 - <<EOF`, a `sed` script of another kind), the texts the call gave it
+    and, when it changes a file (`sed -i`), that file as it was; for a part or another case of a variable (`${N:0:7}`,
+    `${N^^}`), the variable; for a file whose name is not known, the files the call wrote and its heredocs; for a
+    variable neither the call nor the environment sets, its heredocs. When that program takes the private term out, run
+    it first, in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
+  - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
+    known either.
+  - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
+    ADR. The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
+    `people` out.
+  - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
+    `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
+    (`grep`, `awk`, `jq`, `cut`, `dd` or another `sed` script that prints a file the call did not write, a script,
+    `python3 -c`, .NET's `[IO.File]`), nor from a `<(...)` given to it as its file (`awk 1 <(...)`); options held in an
+    array (`gh pr create "${ARGS[@]}"`); a command run by a script, over ssh or by an alias of git's or gh's; a variable
+    an earlier branch of an `if` set, what a loop, an `if` or a function prints, a function's arguments, `exec`'s
+    redirections, PowerShell's loops, splatting and `Set-Variable`; a file that is no regular one (a FIFO, a device) or
+    holds more than a million characters; a repo `GIT_DIR` names, a commit in a folder or a worktree the same call makes
+    (`git worktree add ../wt && cd ../wt && git commit`); names (an author, a branch, a tag, a new label, a
+    milestone, a release's asset); and `gh gist`, `gh project`, `gh repo create`, `gh workflow run` and `gh variable`.
+    The guard is for what is written without a thought: a text disguised on purpose passes (a program's name built from
+    variables, look-alike letters, invisible characters).
+
+  Override, the owner's: `BRAIN_GUARD_ALLOW=public:message`.
 - **The boundary at the commit** (`public:boundary`; wi-brain-staged-boundary-check): in a checkout with a
   `boundary.yaml` at its top (a personal brain, a hub app: `brain boundary`), whatever its remote, a `git commit`
   is refused when what it records holds a file no rule of `boundary.yaml` classifies, an engine file that gains a
@@ -1055,14 +1108,15 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   2026-11-04 REVERSAL of the internal-error policy, for these checks only). They refuse every `git commit` and
   `git push`, whatever the repo, while the configuration they read is unexpected, the reason naming the fix:
   `config.json` unreadable or not an object (fix it: `brain config --check`), `public` or one of its keys (`repos`, `deny`, `allow`,
-  `patterns`, `refuse`, `deny_from_tree`, `derive`, `public_names`) of another type (`brain config --keys`), with `public.deny_from_tree` on a
-  `scopes.yaml` or a `projects.yaml` that cannot be read (the generated deny list would miss terms), a registry
-  `public.derive` reads that raises (brain.denylist: the derived terms would be missing), a `v` that is not a whole number, or above the one the engine reads (`brain update`), `$BRAIN_CONFIG` naming no file, or no
-  `config.json` found although `$BRAIN_PERSONAL` or `<BRAIN_HOME>/personal.json` names a personal brain (a renamed or
-  moved folder: point the pointer at the main checkout, `install.ps1 -Apply`). An unknown key never refuses (a newer
-  brain's, kept). `guard.sh` refuses them as well when it finds no Python, or the one it finds cannot import brain (a
-  missing or broken venv): « the guards cannot run ... brain update ». The SessionStart health says both: « The
-  public and secrets guards refuse every git commit and git push: ... » and « The brain guards cannot run ».
+  `patterns`, `refuse`, `deny_from_tree`, `message_guard`, `derive`, `public_names`) of another type (`brain config
+  --keys`), with `public.deny_from_tree` on a `scopes.yaml` or a `projects.yaml` that cannot be read (the generated deny
+  list would miss terms), a registry `public.derive` reads that raises (brain.denylist: the derived terms would be
+  missing), a `v` that is not a whole number, or above the one the engine reads (`brain update`), `$BRAIN_CONFIG` naming
+  no file, or no `config.json` found although `$BRAIN_PERSONAL` or `<BRAIN_HOME>/personal.json` names a personal brain
+  (a renamed or moved folder: point the pointer at the main checkout, `install.ps1 -Apply`). An unknown key never
+  refuses (a newer brain's, kept). `guard.sh` refuses them as well when it finds no Python, or the one it finds cannot
+  import brain (a missing or broken venv): « the guards cannot run ... brain update ». The SessionStart health says
+  both: « The public and secrets guards refuse every git commit and git push: ... » and « The brain guards cannot run ».
   Override, the owner's: `BRAIN_GUARD_ALLOW=public:config` (not for guard.sh's refusal, which runs without Python).
 - **An internal error fails closed on what is protected** (threat T29, wi-brain-guard-error-fail-closed). A check
   that raises, or the guard itself, goes to `ledger/errors.log` and refuses what the floor and the owner-only registry
@@ -1105,8 +1159,11 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   merge`, `gh api` with `PUT` on a pull request's `/merge` and `gh api graphql`'s `mergePullRequest`, in the call or
   a command it runs (`bash -c`, a wrapper), are refused on every other machine, the reason naming
   the ship request (`brain ship <pr>`: the label `brain-ship`, read by the merger's `brain ship --run`); `brain ship
-  --run` refuses to start there too. Without `merge.merger`, nothing changes. Override, the owner's:
-  `BRAIN_GUARD_ALLOW=merges:merger`.
+  --run` refuses to start there too, unless a repo names that machine its merger. Without `merge.merger`, nothing
+  changes. A repo's own merger (`merge.repos.<owner/name>.merger`, wi-brain-merger-per-repo) is read by `brain
+  ship`, `brain merge-ready` and the night, not yet by this guard: it reads `merge.merger` alone, the repo of the
+  merge left unread. Override, the
+  owner's: `BRAIN_GUARD_ALLOW=merges:merger`.
 
 - **A second PR of one item** (`merges:same-item`; wi-brain-no-double-work, brain.sameitem): with claims on
   (config.json `coordination.claims`, else two seats declared on the machine; off by default), a pull request opened

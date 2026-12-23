@@ -246,8 +246,8 @@ def _ok(r: subprocess.CompletedProcess, what: str) -> str:
 class Store:
     """The planning repo (its checkout) and the remote its claims live on; ``timeout``, each git call's bound, and
     ``deadline`` (time.monotonic(), 0: none), when its network calls (push, fetch) must all be done: the first
-    prompt's claim (brain.claimstart) holds a prompt; a local call (hash-object, get-url...) keeps ``timeout``, so a
-    claim whose push landed late is recorded, not said lost."""
+    prompt's claim (brain.claimstart, its detached job) bounds them all; a local call (hash-object, get-url...) keeps
+    ``timeout``, so a claim whose push landed late is recorded, not said lost."""
     repo: Path
     remote: str = "origin"
     timeout: float = GIT_TIMEOUT

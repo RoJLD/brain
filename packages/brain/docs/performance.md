@@ -121,7 +121,7 @@ YAML cache, behind the same class gate):
 | Snapshot | Built by | Its sources |
 |---|---|---|
 | `store` | `research_graph.loader.load_store` (a store with its own schema) | schema.yaml, edges.yaml, `nodes/*.yaml`, `edges/*.yaml`; the loader's own module files |
-| `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`; the registry's list of stores in its key |
+| `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`, as the store's checkout sees them (a linked worktree's own, `brain.projects.seen_from`); the registry's list of stores in its key |
 | `records` | `brain.records.load`, one per kind (`ddr`, `sr`, `ar`) | `records/ddr/*.yaml`, `records/sr/*/*.yaml`, `records/ar/*.jsonl`; the records and schema modules |
 
 - **Valid while unchanged.** A snapshot is read only when its sources' **stamp** is the one it was made from: every

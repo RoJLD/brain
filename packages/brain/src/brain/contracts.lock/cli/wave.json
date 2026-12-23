@@ -46,7 +46,9 @@
   "--include-merged",
   "--json",
   "--no-merged",
+  "--open",
   "--project",
+  "--where",
   "--workers",
   "<version>"
  ],

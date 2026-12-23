@@ -567,7 +567,7 @@ def resolve(tree: Tree, ref: str, here: str = "") -> str:
     ref = _alias(tree, ref)
     if ref not in tree.nodes:
         raise ScopeError(f"--scope {ref}: no node of that id (brain scopes shows the tree; known: "
-                         f"{', '.join(sorted(tree.nodes)) or 'none'})")
+                         f"{known(tree, sorted(tree.nodes))})")
     return ref
 
 
@@ -775,6 +775,16 @@ def personal(tree: Tree, name: str) -> bool:
         return True
     cls, _ = floor(tree, name)
     return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]
+
+
+def known(tree: Tree | None, names) -> str:
+    """The ids an error lists for a name it does not find. In an agent's session those of the personal sphere are
+    counted, never named (LIFE-3); without a tree none is named there."""
+    from . import gestures
+    names = list(names)
+    told = names if not gestures.agent_session() else [n for n in names if tree and not personal(tree, n)]
+    rest = [f"{len(names) - len(told)} of the personal sphere"] if len(told) < len(names) else []
+    return ", ".join([*told, *rest]) or "none"
 
 
 def personal_ids(reg: dict, tree: Tree) -> set[str]:

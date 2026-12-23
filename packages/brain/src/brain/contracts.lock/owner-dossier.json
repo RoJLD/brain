@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/owner-dossier.schema.json",
+ "v": 1,
+ "where": "notes/owner/dossier/<section>.yaml, a section of the owner's dossier (brain.owner)"
+}
