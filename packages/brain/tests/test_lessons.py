@@ -493,7 +493,8 @@ def test_a_catch_by_the_net_is_no_regression_and_files_nothing(lstore, capsys):
 
 # --- the close procedure's own pushes (wi-brain-retro-own-pushes) ---
 
-STORE, JOURNAL = "notes/graph/nodes/work.yaml", "notes/journal.md"
+STORE = "notes/graph/nodes/work.yaml"   # where the item is ticked
+JOURNAL = "notes/journal.md"
 
 
 @pytest.fixture
