@@ -80,12 +80,14 @@ def heading(data: dict | None, title: str) -> str:
 
 
 def notes(data: dict) -> list[str]:
-    """What the rows do not show: the projects whose store is not read, the tasks with a date outside the grammar, and
+    """What the rows do not show: the projects whose store is not read or holds no graph here, the tasks with a date outside the grammar, and
     how much of the personal sphere an agent's session is not shown."""
-    bad = [p["project"] for p in data["projects"] if p["error"] and p["error"] != agenda.NOT_HERE]
+    bad = [p["project"] for p in data["projects"] if p["error"] and p["error"] not in agenda.AWAY]
+    blind = [p["project"] for p in data["projects"] if p["missing"]]
     odd = [i for p in data["projects"] for i in p["unread"]]
     stores = sum(p["left_out"] for p in data["projects"])
-    return ([f"not read: {', '.join(bad)}"] if bad else []) + ([f"dates not read: {', '.join(odd)}"] if odd else []) + (
+    return ([f"not read: {', '.join(bad)}"] if bad else []) + (
+        [f"no graph here, tasks unknown: {', '.join(blind)}"] if blind else []) + ([f"dates not read: {', '.join(odd)}"] if odd else []) + (
         [agenda.left_out(data["left_out"])] if data["left_out"] else []) + (
         [agenda.left_out(stores, "store(s)")] if stores else [])
 

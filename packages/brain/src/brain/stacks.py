@@ -583,20 +583,24 @@ def main(cmd: str, names: list[str], every: bool = False, root: Path | None = No
 # dead-man of brain.schedule); silent when all is well.
 
 def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET, told=None) -> list[str]:
-    """The watched stacks that are down, each with why. ``told`` (:func:`_told`): whether the caller may be told of a
-    project; a stack of another is not checked, but still says which of the others this machine's profile needs."""
-    off = profile_off(reg) if any(s.watch for s in reg.values()) else {}
-    mine = [s for s in reg.values() if s.watch and s.name not in off and (told is None or told(s.project))]
+    """The watched stacks that are down, « - name (project): why » each, within ``budget`` seconds in all. ``told``
+    (:func:`_told`): whether the caller may be told of a project; the down stacks of the others are checked last and
+    only counted, on a line of their own."""
     end = _clock() + budget
-    rows = []
-    for s in mine:
+    off = profile_off(reg) if any(s.watch for s in reg.values()) else {}
+    named = {s.name: told is None or bool(told(s.project)) for s in reg.values() if s.watch and s.name not in off}
+    rows, others = [], 0
+    for name in sorted(named, key=lambda n: not named[n]):   # stable: the registry's order in each half
         left = end - _clock()
         if left <= 0:
             break
+        s = reg[name]
         why = check(s, min(HOOK_URL_TIMEOUT, left), min(HOOK_CMD_TIMEOUT, left))
-        if why:
+        if why and named[name]:
             rows.append(f"- {s.name} ({s.project}): {why}")
-    return rows
+        others += bool(why) and not named[name]
+    return rows + ([f"{others} watched stack(s) of the personal sphere down (brain health, in the owner's terminal, "
+                    "says which)."] if others else [])
 
 
 def _told(cwd: str | Path):
@@ -657,10 +661,12 @@ def hook_main(argv: list[str], stdin=None) -> int:
         parts, told = [], _told(cwd)
         try:
             rows = watched_down(load(), HOOK_BUDGET, told)
-            if rows:
-                names = " ".join(r[2:].split(" ", 1)[0] for r in rows)
-                parts.append(f"{len(rows)} watched stack(s) down. `brain up {names}` starts them (allowed without a "
-                             "prompt); `brain health --all` shows every stack.\n" + "\n".join(rows))
+            down = [r for r in rows if r.startswith("- ")]
+            if down:
+                names = " ".join(r[2:].split(" ", 1)[0] for r in down)
+                parts.append(f"{len(down)} watched stack(s) down. `brain up {names}` starts them (allowed without a "
+                             "prompt); `brain health --all` shows every stack.\n" + "\n".join(down))
+            parts.extend(r for r in rows if r not in down)
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
             _log_error("stacks-health", exc)
         try:

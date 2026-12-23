@@ -75,7 +75,8 @@ def test_a_due_with_a_time_falls_on_the_readers_day():
     late = datetime(2026, 12, 9, 23, 30, tzinfo=timezone.utc)
     assert agenda.local_day("2026-12-09T23:30Z", paris) == agenda.local_day(late, paris) == date(2026, 12, 10)
     assert agenda.local_day("2026-12-09T23:30Z", timezone.utc) == DAY == agenda.local_day(DAY, paris)
-    assert agenda.local_day("2026-12-09T25:00Z") is None and agenda.local_day("soon") is None
+    assert agenda.local_day("2026-12-09T25:00Z") == agenda.local_day("2026-12-09T10:00:60Z") == DAY   # its day
+    assert agenda.local_day("2026-13-09T10:00Z") is None and agenda.local_day("soon") is None
 
 
 def test_today_is_the_engines_clock(monkeypatch):
@@ -113,11 +114,11 @@ def brain(tmp_path, monkeypatch):
     (lab / "projects.yaml").write_text(
         "lab: {root: ., parent: pro, lifecycle: {typologies: [software]}}\n"
         "garden: {root: ../garden, parent: personal, lifecycle: {typologies: [life]}}\n"
-        "purse: {root: ../purse, parent: money, lifecycle: {typologies: [life]}}\n"
+        "purse: {root: ../purse, parent: drawer, lifecycle: {typologies: [life]}}\n"
         "away: {root: ../away, parent: pro}\n", encoding="utf-8")
     (lab / "scopes.yaml").write_text(
         "v: 1\nscopes:\n  pro: {type: sphere, title: Work}\n  personal: {type: sphere, title: Personal}\n"
-        "  money: {type: folder, title: Money, parent: personal, classes: {floor: confidential}}\n", encoding="utf-8")
+        "  drawer: {parent: personal, classes: {floor: confidential}, title: The bottom drawer, type: folder}\n", encoding="utf-8")
     monkeypatch.setenv("BRAIN_CONFIG", str(lab / "config.json"))
     monkeypatch.setenv("BRAIN_PROJECTS", str(lab / "projects.yaml"))
     monkeypatch.setattr(agenda, "today", lambda: DAY)
@@ -181,7 +182,7 @@ def test_a_catalogue_that_cannot_be_read_is_an_error(brain, capsys, monkeypatch)
 
 # --- LIFE-3: an agent's session ------------------------------------------------------------------------------------
 
-PRIVATE = ("garden", "purse", "roses", "seeds", "bill", "wi-prune", "money")
+PRIVATE = ("garden", "purse", "roses", "seeds", "bill", "wi-prune", "drawer")
 
 
 def test_an_agents_session_is_told_nothing_of_the_personal_sphere(brain, capsys, monkeypatch):
@@ -191,7 +192,7 @@ def test_an_agents_session_is_told_nothing_of_the_personal_sphere(brain, capsys,
         assert code == 0 and "wi-lab" in out
         assert "2 project(s) of the personal sphere left out" in err
         assert not any(word in out + err for word in PRIVATE)
-    for argv in (("today", "--project", "garden"), ("agenda", "--scope", "personal"), ("today", "--scope", "money")):
+    for argv in (("today", "--project", "garden"), ("agenda", "--scope", "personal"), ("today", "--scope", "drawer")):
         code, out, err = _run(capsys, *argv)
         assert code == 2 and out == "" and "Ada's, in their own terminal" in err
         assert not any(word in err for word in ("roses", "seeds", "bill"))
@@ -240,6 +241,12 @@ def test_the_health_hook_names_no_stack_of_the_personal_sphere(brain, capsys, mo
         return _context(capsys)
     assert "- bench (lab): no answer" in said("lab")
     assert "sprinkler" not in said("lab") and "garden" not in said("lab")
+    assert "1 watched stack(s) down. `brain up bench` starts" in said("lab")
+    assert "1 watched stack(s) of the personal sphere down (brain health, in the owner's terminal" in said("lab")
+    assert "of the personal sphere" not in said("garden")
+    monkeypatch.setattr(stacks, "check", lambda s, *a: "no answer" if s.name == "sprinkler" else "")
+    assert said("lab").strip().endswith("says which).") and "brain up" not in said("lab")   # the alarm alone
+    monkeypatch.setattr(stacks, "check", lambda s, *a: "no answer")
     assert "- sprinkler (garden): no answer" in said("garden")   # its own project's
 
 
@@ -274,7 +281,6 @@ def test_the_agenda_tab_lists_the_tasks_by_sphere_and_a_filter_hides_no_count(br
     card = next(c for c in cockpit.cards(snap) if c["tab"] == "agenda")
     assert card["title"] == "T Agenda · 3 due" and card["lines"][0] == "overdue: Prune the roses"
     assert card["lines"][-1] == "2 next action(s), 1 waiting on someone"
-    assert all(cockpit.SORT_KEYS["agenda"][k](r) is not None for k in cockpit.SORTS["agenda"] for r in rows)
 
 
 def test_the_selector_counts_the_tasks_due_and_global_every_sphere(brain):
@@ -695,7 +701,7 @@ def test_a_personal_stack_still_says_what_this_machines_profile_needs(monkeypatc
     monkeypatch.setattr(stacks, "profile_off", lambda reg: seen.append(sorted(reg)) or {})
     monkeypatch.setattr(stacks, "check", lambda s, *a: "no answer")
     reg = {"db": _stack("db", "lab"), "app": _stack("app", "garden")}
-    assert stacks.watched_down(reg, told=lambda name: name == "lab") == ["- db (lab): no answer"]
+    assert stacks.watched_down(reg, told=lambda name: name == "lab")[0] == "- db (lab): no answer"
     assert seen == [["app", "db"]]   # the whole registry
 
 
@@ -740,3 +746,124 @@ def test_a_new_kind_of_task_reaches_the_counts_at_the_next_probe(brain):
         {"v": 1, "identity": {"owner": "Ada"}, "typologies": {"chores": {"parent": "life"}}}), encoding="utf-8")
     cp.refresh(probe=True)
     assert cp.due["lab"] == 1 and cockpit.heading("agenda", cp.snapshot()["panels"]["agenda"]) == "Agenda (1 due)"
+
+
+# --- the merge train's review ---
+
+def _tab_row(nid, **more):
+    return {"id": nid, "title": nid, "type": "WorkItem", "status": "todo", "bucket": "due", "day": "2026-12-09",
+            "late_days": 0, "priority": "P1", "area": "m", "context": [], "due": "", "scheduled": "", "start": "",
+            "every": "", "waiting_for": "", "sphere": "m", "project": "m", **more}
+
+
+@pytest.mark.parametrize("sort, rows", [
+    ("when", [{"bucket": "overdue"}, {"bucket": "due"}, {"bucket": "next"}]),
+    ("day", [{"day": "2026-12-01", "bucket": "later"}, {"day": "2026-12-02", "bucket": "overdue"},
+             {"day": "", "bucket": "overdue"}]),
+    ("sphere", [{"sphere": "a", "bucket": "next"}, {"sphere": "z", "bucket": "overdue"}]),
+    ("area", [{"area": "a", "bucket": "next"}, {"area": "z", "bucket": "overdue"}, {"area": "", "bucket": "overdue"}]),
+    ("priority", [{"priority": "P0", "bucket": "next"}, {"priority": "P3", "bucket": "due"},
+                  {"priority": "soon", "bucket": "overdue"}]),
+    ("project", [{"project": "a", "bucket": "next"}, {"project": "z", "bucket": "overdue"}]),
+])
+def test_each_sort_of_the_tab_leads_with_its_own_field(sort, rows):
+    assert set(agendatab.SORTS) == set(agendatab.SORT_KEYS) == set(cockpit.SORTS["agenda"])
+    want = [_tab_row(f"r{i}", **r) for i, r in enumerate(rows)]
+    assert [r["id"] for r in sorted(reversed(want), key=agendatab.SORT_KEYS[sort])] == [r["id"] for r in want]
+    same = [_tab_row("a"), _tab_row("b")]   # a tie: the order of the lists
+    assert [r["id"] for r in sorted(reversed(same), key=agendatab.SORT_KEYS[sort])] == ["a", "b"]
+
+
+def test_the_tabs_cells_styles_and_card():
+    r = _tab_row("wi-x", title="The title", late_days=2, context=["@home", "@phone"], waiting_for="Bob",
+                 every="weekly", due="d1", scheduled="d2", start="d3")
+    named = dict(zip((*agendatab.COLUMNS, *agendatab.EXTRA_COLUMNS), agendatab.cells(r), strict=True))
+    assert named == {"When": "due", "Sphere": "m", "Project": "m", "Day": "2026-12-09 (2 d late)", "P": "P1",
+                     "Area": "m", "Title": "The title", "Id": "wi-x", "Context": "@home @phone", "Waiting for": "Bob",
+                     "Every": "weekly", "Due": "d1", "Scheduled": "d2", "Start": "d3"}
+    assert {b: agendatab.STYLES.get(b, "") for b in agenda.BUCKETS} == {
+        "overdue": "bold red", "due": "yellow", "scheduled": "cyan", "next": "", "waiting": "dim", "held": "dim",
+        "later": "dim"}
+    many = [_tab_row(f"wi-{i}") for i in range(5)] + [_tab_row("wi-n", bucket="next")]
+    assert agendatab.card({"projects": [{"rows": many}]}) == ["due: wi-0", "due: wi-1", "due: wi-2", "1 next action(s)"]
+
+
+def test_a_milestone_planned_after_the_window_is_later():
+    found, _ = _rows({"id": "ms", "type": "Milestone", "status": "pending", "title": "M",
+                      "props": {"scheduled": "2026-12-20"}})
+    assert [(r["id"], r["bucket"], r["day"]) for r in found] == [("ms", "later", "2026-12-20")]
+
+
+def test_an_empty_waiting_for_waits_on_no_one_and_each_date_field_is_checked():
+    found, unread = _rows(_item("free", waiting_for=""), _item("asked", waiting_for="Bob"),
+                          *(_item(k, **{k: "someday"}) for k in ("due", "scheduled", "start")))
+    assert {r["id"]: r["bucket"] for r in found if r["id"] in ("free", "asked")} == {"free": "next", "asked": "waiting"}
+    assert unread == ["due", "scheduled", "start"]
+
+
+def test_what_a_line_says_after_the_title():
+    r = _tab_row("wi-x", bucket="scheduled", late_days=3, due="2026-12-12", every="weekly", context=["@home", "@phone"],
+                 waiting_for="Bob", status="blocked")
+    assert agenda._facts(r) == " (3 d late; due 2026-12-12; every: weekly; @home @phone; waits on Bob; blocked)"
+    assert agenda._facts(_tab_row("wi-y", due="2026-12-09")) == ""   # its day already says it
+
+
+def test_a_project_whose_only_store_is_left_out_is_still_said_among_others(brain, capsys, monkeypatch):
+    (brain / "empty").mkdir()
+    _registry(brain, "away: {root: ../away,", "empty: {root: ../empty, stores: [../garden/notes/graph], parent: pro}\n"
+              "away: {root: ../away,")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = _run(capsys, "today", "--all")[1].splitlines()
+    at = out.index(f"pro / empty: {agenda.NOTHING}")
+    assert out[at + 1] == "  1 store(s) of the personal sphere left out"
+
+
+@pytest.mark.parametrize("stores", ["[]", "[notes/gone]"])
+def test_a_project_with_no_graph_here_has_unknown_tasks_never_none(brain, capsys, stores):
+    (brain / "hosted").mkdir()
+    _registry(brain, "away: {root: ../away,", f"hosted: {{root: ../hosted, stores: {stores}, parent: pro}}\n"
+              "away: {root: ../away,")
+    out = _run(capsys, "today", "--project", "hosted")[1]
+    assert f"pro / hosted: {agenda.NO_GRAPH}" in out and f"hosted: {agenda.NOTHING}" not in out
+    out = _run(capsys, "today", "--all")[1].splitlines()
+    assert out[-2:] == ["not on this machine: away", f"{agenda.NO_GRAPH}: hosted"]
+    cp = _cockpit(brain)
+    cp.refresh(), cp.refresh()
+    snap = cp.snapshot()
+    assert "hosted" not in snap["due"] and snap["uncounted"] == 1
+    assert cockpit.scope_choices(cp.choices, snap["due"], snap["uncounted"])[0][0] == "global: every project · 3+ due"
+    assert cockpit.heading("agenda", snap["panels"]["agenda"]).endswith(" · no graph here, tasks unknown: hosted")
+    cp = _cockpit(brain, "lab")   # out of the scope: counted apart, the same
+    cp.refresh(), cp.refresh()
+    assert "hosted" not in cp.due and cp.uncounted == {"hosted"}
+
+
+def test_a_project_that_lists_no_store_is_read_at_its_roots_own(brain, capsys):
+    _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, stores: [],")
+    assert "roses" in _run(capsys, "today", "--project", "garden")[1]
+    cp = _cockpit(brain, "garden")
+    cp.refresh()
+    assert cp.due["garden"] == 2
+    cp._read_due(probe=True)
+    assert cp.due["garden"] == 2 and "garden" not in cp.uncounted
+
+
+def test_a_store_missing_beside_another_leaves_its_tasks_and_says_so(brain, capsys):
+    _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, stores: [notes/graph, notes/gone],")
+    out = _run(capsys, "today", "--project", "garden")[1]
+    assert "roses" in out and "  no graph to read at notes/gone: its tasks are unknown" in out.splitlines()
+    cp = _cockpit(brain, "garden")
+    cp.refresh()
+    assert cp.due["garden"] == 2 and cp.uncounted == {"garden"}
+    cp._read_due(probe=True)
+    assert cp.due["garden"] == 2 and cp.uncounted == {"garden"}
+    assert cockpit.scope_choices({"garden": cp.choices["garden"]}, cp.due, 1)[0][0] == "global: every project · 2+ due"
+
+
+def test_the_health_hooks_budget_holds_what_it_reads_first(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(stacks, "_clock", lambda: now[0])
+    monkeypatch.setattr(stacks, "profile_off", lambda reg: now.__setitem__(0, now[0] + 5) or {})
+    monkeypatch.setattr(stacks, "check", lambda s, *a: "no answer")
+    assert stacks.watched_down({"db": _stack("db", "lab")}, budget=1.5) == []
+    assert stacks.watched_down({"db": _stack("db", "lab")}, budget=6) == ["- db (lab): no answer"]

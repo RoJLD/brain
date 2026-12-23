@@ -49,6 +49,7 @@ MILESTONE_CLOSED = ("reached", "dropped", "done")   # a work item is open by bra
 PRIORITIES = ("P0", "P1", "P2", "P3")
 NO_AREA = "(no area)"
 NOT_HERE = "not on this machine"
+NO_GRAPH = "no graph to read here, its tasks are unknown"   # never « nothing »: a hosted project, a store missing here
 WIDTH = 118
 
 
@@ -61,13 +62,14 @@ def today() -> date:
 
 def local_day(value, tz: tzinfo | None = None) -> date | None:
     """The day a task field's date falls on for the reader (``tz``: this machine's when None): a time with a zone is
-    converted, a day is itself; None when it holds none."""
+    converted, a day is itself, and one whose time does not exist goes by the day it starts with; None when it
+    holds none."""
     moment = value
     if isinstance(value, str) and tasks.MOMENT.match(value.strip()):
         try:
             moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-        except ValueError:
-            return None
+        except ValueError:   # T25:00Z
+            return tasks.day_of(value)
     if isinstance(moment, datetime) and moment.tzinfo is not None:
         try:
             return moment.astimezone(tz).date()
@@ -233,9 +235,16 @@ def _left_out(store: Path, without: scopes.Sphere) -> bool:
 
 
 def seen(p: projects.Project, without: scopes.Sphere) -> projects.Project:
-    """``p`` with the stores the caller sees: one of the personal sphere is left out where another project lists it."""
-    stores = [s for s in p.stores if not _left_out(s, without)]
-    return p if len(stores) == len(p.stores) else replace(p, stores=stores)
+    """``p`` with the stores the caller sees (projects ``stores_of``: its root's own when it lists none): one of the
+    personal sphere is left out where another project lists it."""
+    stores = [s for s in projects.stores_of(p) if not _left_out(s, without)]
+    return p if stores == p.stores else replace(p, stores=stores)
+
+
+def missing(p: projects.Project) -> list[str]:
+    """The stores of ``p`` that hold no graph here, as its root names them: their tasks are unknown, not none."""
+    return [s.relative_to(p.root).as_posix() if s.is_relative_to(p.root) else str(s)
+            for s in p.stores if not (s / "nodes").is_dir()]
 
 
 def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere) -> dict[str, str]:
@@ -251,16 +260,19 @@ def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere
 
 def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typologies.Catalog, first: date,
              days: int, root: Path | None, without: scopes.Sphere) -> dict:
-    """One project's part: its rows, or why its store is not read (the others are still shown), and how many of its
-    stores the caller does not see (``left_out``)."""
+    """One project's part: its rows, or why its store is not read (the others are still shown), its stores that hold no
+    graph here (``missing``) and how many the caller does not see (``left_out``)."""
     from . import status
     mine = seen(p, without)
-    base = {"project": p.name, "sphere": sphere, "rows": [], "unread": [], "error": "",
-            "left_out": len(p.stores) - len(mine.stores)}
+    base = {"project": p.name, "sphere": sphere, "rows": [], "unread": [], "error": "", "missing": [],
+            "left_out": len(projects.stores_of(p)) - len(mine.stores)}
     if not p.root.is_dir():   # whatever was read of it before it left
         return {**base, "error": NOT_HERE}
+    base["missing"] = missing(mine)
+    if mine.stores and len(base["missing"]) == len(mine.stores):
+        return {**base, "error": NO_GRAPH}
     try:
-        whole = st if st is not None and not base["left_out"] else status._store(mine)
+        whole = st if st is not None and mine is p else status._store(mine)
         found, unread = rows(whole, cat, p.lifecycle, first, days,
                              elsewhere=lambda: _elsewhere(root, mine.stores, without))
     except Exception as exc:  # noqa: BLE001 - one broken store never hides the others: its error is its own line
@@ -342,14 +354,19 @@ def _project_lines(p: dict, width: int) -> list[str]:
         out += _bucket_lines(p["rows"], b, width)
     also = said(c, BUCKETS[len(LISTED):])
     out += [f"  not listed: {also}"] if also else []
+    out += [f"  no graph to read at {', '.join(p['missing'])}: its tasks are unknown"] if p["missing"] else []
     out += [f"  {left_out(p['left_out'], 'store(s)')}"] if p["left_out"] else []
     out += [f"  dates not read (docs/formats.md, « Task fields »): {', '.join(p['unread'])}"] if p["unread"] else []
     return out
 
 
+AWAY = (NOT_HERE, NO_GRAPH)
+
+
 def _shown(p: dict) -> bool:
-    """Whether a project among several has something to say: a task, a date not read, a store that is broken."""
-    return bool(p["rows"] or p["unread"] or p["left_out"] or p["error"] not in ("", NOT_HERE))
+    """Whether a project among several has something to say: a task, a date not read, a store that is broken, missing or
+    left out. One not here at all, or with no graph, is named on the last lines (:data:`AWAY`)."""
+    return bool(p["rows"] or p["unread"] or p["left_out"] or p["missing"] or p["error"]) and p["error"] not in AWAY
 
 
 def lines(doc: dict, width: int = WIDTH) -> list[str]:
@@ -359,7 +376,8 @@ def lines(doc: dict, width: int = WIDTH) -> list[str]:
     total = said(counts(r for p in doc["projects"] for r in p["rows"]))
     out = [f"agenda {window}: {total or NOTHING}"]
     one = len(doc["projects"]) == 1
-    away = [] if one else [p["project"] for p in doc["projects"] if p["error"] == NOT_HERE]
+    away = {} if one else {why: [p["project"] for p in doc["projects"] if p["error"] == why] for why in AWAY}
     for p in (p for s in spheres(doc) for p in s["projects"] if one or _shown(p)):
         out += ["", *_project_lines(p, width)]
-    return out + (["", f"{NOT_HERE}: {', '.join(away)}"] if away else [])
+    last = [f"{why}: {', '.join(names)}" for why, names in away.items() if names]
+    return out + (["", *last] if last else [])

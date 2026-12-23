@@ -611,7 +611,7 @@ def _agenda_row(nid, bucket, **more):
 def test_the_agenda_tab_colours_what_is_late(monkeypatch):
     rows = [_agenda_row("wi-late", "overdue"), _agenda_row("wi-now", "due"), _agenda_row("wi-free", "next")]
     monkeypatch.setitem(PANELS, "agenda", {"left_out": 0, "projects": [
-        {"project": "demo", "sphere": "home", "rows": rows, "unread": [], "error": "", "left_out": 0}]})
+        {"project": "demo", "sphere": "home", "rows": rows, "unread": [], "error": "", "missing": [], "left_out": 0}]})
 
     async def check(app, pilot, fake):
         app.draw({"agenda"})

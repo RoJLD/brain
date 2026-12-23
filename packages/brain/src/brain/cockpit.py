@@ -595,7 +595,7 @@ class Cockpit:
         self.graphs_due = False  # a new scope: the graphs panel read at a tick of its own, not at the next probe
         self.agenda_of: tuple | None = None  # what the agenda was read from: the day, the graph files, whether they loaded
         self.due: dict[str, int] = {}  # project -> its tasks overdue or due today
-        self.uncounted: set[str] = set()  # the projects with no count: a broken store, or not this caller's (LIFE-3)
+        self.uncounted: set[str] = set()  # the projects with no count, or not all of it: a store broken or missing, or not this caller's (LIFE-3)
         self.due_nodes: dict[str, tuple] = {}  # project -> (its node files' signature and the catalogue, its open tasks)
         self.due_owed = True  # the projects out of the scope: counted at a tick of its own, then at each probe
         self.lock = threading.Lock()
@@ -836,18 +836,18 @@ class Cockpit:
         self.agenda_of = now
         for p in doc["projects"]:
             if p["error"] != agenda.NOT_HERE:
-                self._counted(p["project"], None if p["error"] else agendatab.due({"projects": [p]}))
+                self._counted(p["project"], None if p["error"] else agendatab.due({"projects": [p]}), not p["missing"])
         read = self._read_ok(set(AGENDA_READ))
         return set() if same else read   # a probe that found the same tasks draws nothing again
 
-    def _counted(self, name: str, n: int | None) -> None:
-        """A project's count for the scope selector; None: it has none, and global's says so (« 3+ due »)."""
+    def _counted(self, name: str, n: int | None, whole: bool = True) -> None:
+        """A project's count for the scope selector; None: it has none, and global's says so (« 3+ due »), as it does
+        when a store of the project holds no graph here (not ``whole``)."""
         if n is None:
             self.due.pop(name, None)
-            self.uncounted.add(name)
         else:
             self.due[name] = n
-            self.uncounted.discard(name)
+        (self.uncounted.discard if n is not None and whole else self.uncounted.add)(name)
 
     def _read_due(self, probe: bool, busy: bool = False) -> None:
         """Each project's count for the scope selector: at each probe, and once at a tick that read nothing else (the
@@ -868,7 +868,10 @@ class Cockpit:
         names = {p.name for p in here}   # a project that left this machine is counted no more
         self.due, self.uncounted = {n: k for n, k in self.due.items() if n in names}, self.uncounted & names
         for p in here:
-            self._counted(p.name, None if p.name in without.names else self._due_of(agenda.seen(p, without), cat, day))
+            mine = agenda.seen(p, without)
+            gone = agenda.missing(mine)
+            unknown = p.name in without.names or bool(mine.stores and len(gone) == len(mine.stores))
+            self._counted(p.name, None if unknown else self._due_of(mine, cat, day), not gone)
 
     def _due_of(self, p: projects.Project, cat: typologies.Catalog, day: date) -> int | None:
         files = [f for s in p.stores for f in _files(s / "nodes")]
@@ -1185,7 +1188,7 @@ def scope_choices(choices: dict, due: dict | None = None, uncounted: int = 0) ->
     """The project selector's options: (label, value, on this machine), global first; a project the registry names
     but this machine lacks keeps its place, labelled so (the TUI greys it). ``due`` (``Cockpit.due``): each project's
     tasks overdue or due today, said after its name; global's is every project's, once they are all counted
-    (``uncounted``: how many cannot be, a broken store say: « 3+ due »)."""
+    (``uncounted``: how many cannot be, or not whole, a broken or missing store say: « 3+ due »)."""
     due, rows, missing = due or {}, [], 0
     for name, p in choices.items():
         found = p is not None and Path(p.root).is_dir()
@@ -1193,7 +1196,8 @@ def scope_choices(choices: dict, due: dict | None = None, uncounted: int = 0) ->
         rows.append((agendatab.label(name, due.get(name)) if found else f"{name} (not on this machine)", name, found))
     every = "global: every project"   # its name alone until each project was tried
     if missing <= uncounted:
-        every = agendatab.label(every, sum(due.get(name) or 0 for _, name, found in rows if found), more=missing > 0)
+        every = agendatab.label(every, sum(due.get(name) or 0 for _, name, found in rows if found),
+                                more=uncounted > 0)
     return [(every, ALL, True), *rows]
 
 

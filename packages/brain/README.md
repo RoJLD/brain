@@ -1061,8 +1061,8 @@ Agenda tab show no task of the personal sphere (the sphere `personal`, or a clas
 but those of the project it works in, even where another project lists a store of that sphere: they say how many
 projects were left out, never which, and `--project` or `--scope` on that sphere alone is refused (exit 2). The
 cockpit's other panels keep every project of its scope. The SessionStart hooks name nothing of that sphere: the
-workspace banner is the session's own project's, and the health report leaves out a watched stack that a personal
-project declares (`brain health` lists it) and the name of its silent alerts pass.
+workspace banner is the session's own project's, and the health report counts the down watched stacks that
+personal projects declare (`brain health` lists them) and says a silent alerts pass of theirs without its name.
 
 Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest of the definition of done at zero
 token (brain.closing): from the PR as `gh pr view` gives it, the item closed done with the PR (after the refs its
