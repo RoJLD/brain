@@ -2793,7 +2793,8 @@ kiosk:
 its own store, or its host's store with its filter (a filtered `brain.waves.Plan`: the cutter, the ranking and the
 placements unchanged; a prerequisite outside the slice is still read, never planned), its host's records, claims and
 `config.json`, its own repos then its hosts'. The host's lifecycle types the slice's items, as its `close-merged` reads
-them: a merged item of a life host stays open to its owner. The host's items stay the context: a slice item placed after or with a
+them: a merged item of a life host stays open to its owner. A bad `repos:` entry in the chain is said, and what merged
+in that project's repos alone counts open. The host's items stay the context: a slice item placed after or with a
 host item keeps that placement, and `propose` drafts a slice item that depends on a host item the host placed in a
 wave after that wave. A backlog that cannot be resolved (a bad entry, a host not loaded, a cycle, a chain that ends
 at no store) is refused, exit 2, with why; a project without a backlog reads its own store as before. `--store PATH`

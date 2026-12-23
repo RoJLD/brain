@@ -238,8 +238,8 @@ def declared(p: projects.Project) -> dict | None:
 def for_command(p: projects.Project | None, root: Path, given: Path | None = None,
                 where: list[str] | None = None) -> Scope:
     """The slice a planning command reads (brain.commands._common._plan_scope): ``p``'s scope (:func:`scope_of`), or
-    with ``given`` (``--store``'s path) that store in place of the scope's, ``p``'s filter kept (``p`` None: a store no
-    registered project names, read whole), then narrowed by ``where`` (``--where K=V``). :class:`HostedError` when it
+    with ``given`` (``--store``'s path) that store in place of the scope's, ``p``'s filter kept (the scope itself when
+    it is its host's store; ``p`` None: a store no registered project names, read whole), then narrowed by ``where`` (``--where K=V``). :class:`HostedError` when it
     cannot be resolved."""
     clause = where_of(where)
     if given is None:
@@ -247,11 +247,11 @@ def for_command(p: projects.Project | None, root: Path, given: Path | None = Non
     if p is None:
         return Scope("", given, root=root).narrowed(clause)
     sc = scope_of(p, p.registry_dir or root) if declared(p) is not None else None
-    # the lifecycle of the project the store belongs to: the host's when --store names the host's store
-    lifecycle = sc.lifecycle if sc and projects._norm(sc.store) == projects._norm(given) \
-        else projects.lifecycle_for(p, given)
+    if sc and sc.store.resolve() == given.resolve():   # the host's own store: the same slice, read the same way
+        return sc.narrowed(clause)
     repos, unread = _repos(p)
-    return Scope(p.name, given, sc.where if sc else None, "", [p.name], repos, root, lifecycle, unread).narrowed(clause)
+    return Scope(p.name, given, sc.where if sc else None, "", [p.name], repos, root, projects.lifecycle_for(p, given),
+                 unread).narrowed(clause)
 
 
 def refusal(p: projects.Project, root: Path, what: str) -> str:

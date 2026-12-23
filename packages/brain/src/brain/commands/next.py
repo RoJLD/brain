@@ -52,7 +52,8 @@ USAGE = """\
                  slice of its host's store, its waves the host's (it points at brain --project <host> next), the
                  scope its first line (--json: scope, host); its lots those of its open items in no wave (brain wave
                  plan --open, its merges read the same way) when the current wave holds none of them; its priority
-                 lane and its review debts its own
+                 lane and its review debts its own; a bad repos: entry of a project of its chain: what merged in that
+                 project's repos alone counts open
   brain next --all | --scope REF [--top N] [--explain] [--json]   every project of the registry (or of a node's
                  subtree in the scope tree, brain scopes) in one table: its open wave, its open items startable,
                  doing, blocked, waiting on {owner} or claimed, and its next ones; a project whose items live in
@@ -65,7 +66,7 @@ USAGE = """\
 """
 
 
-def _unread(exc: Exception | str) -> str:
+def _unread(exc: Exception) -> str:
     return f"the merged items could not be read ({exc}): they count open"
 
 
@@ -152,7 +153,8 @@ def cmd_next(args, root: Path) -> int:
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
     scope.narrow(pl)
     # why the merged items were not read, on stderr and in --json (as brain next --all's)
-    errors = [_unread(why) for why in scope.unread] if scope.hosted else []
+    errors = [f"the merges of a project's repos could not be read ({why}): what merged there counts open"
+              for why in scope.unread] if scope.hosted else []   # its other repos are read
     # a hosted slice's repos with no wave pending too: its open items' merges are read then
     repos = [(r.name, r.path) for r in (scope.repos if scope.hosted else _repos(args, root, pl, errors))]
     read, kinds = _typed(scope, root, repos, errors)

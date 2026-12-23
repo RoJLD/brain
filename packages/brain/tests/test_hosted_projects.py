@@ -435,10 +435,10 @@ def _in_lots(plan: dict) -> set[str]:
 
 
 def _merge(monkeypatch, *items: str) -> None:
-    """A merged PR per item, read in the project's first repo (brain.closemerged's mapping itself is not stubbed)."""
+    """A merged PR per item, read in every repo (brain.closemerged's mapping itself is not stubbed)."""
     from brain import closemerged
     prs = [closemerged.MergedPR("shop", n, f"{i}: its part", "", "2026-12-01") for n, i in enumerate(items, 1)]
-    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, prs if a[0] in ("shop", "acme") else [], "v0..main"))
+    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, prs, "v0..main"))
 
 
 @pytest.mark.parametrize("ref", ["acme", "acme:notes/graph"])
@@ -483,19 +483,60 @@ def test_next_types_the_open_items_merges_of_a_slice_the_current_wave_does_not_h
     assert set(said["merged"]["owner"]) == {"wi-shop-b"} and "wi-shop-b" in _in_lots(said)
 
 
-def test_a_slice_says_the_bad_repos_of_its_chain_and_an_unreadable_catalog(reg, capsys, monkeypatch):
+def test_a_slices_items_are_typed_by_its_hosts_config_with_or_without_store(reg, capsys, monkeypatch):
+    """A sub-profile of life only the host's config.json declares: every plan of the slice leaves such a merged item to
+    its owner, as the host's close-merged does, --store naming the host's store (a link to it too) or not."""
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)   # the config.json found from the root read, not the suite's
+    (reg / "acme" / "config.json").write_text(json.dumps(
+        {"v": 1, "typologies": {"health": {"en": "Health", "parent": "life"}}}), encoding="utf-8")
+    (reg / "acme2").mkdir()
+    (reg / "acme2" / "config.json").write_bytes((reg / "acme" / "config.json").read_bytes())
+    roots = ["acme", "acme2"]
+    try:
+        (reg / "acme2" / "notes").symlink_to(reg / "acme" / "notes", target_is_directory=True)
+    except OSError:   # Windows without the right to make a link
+        roots = ["acme"]
+    mine = {"wi-shop-a", "wi-shop-waved"}
+    _merge(monkeypatch, *sorted(mine))
+    for root in roots:
+        (reg / "brain" / "projects.yaml").write_text(
+            f"acme: {{root: ../{root}, lifecycle: {{typologies: [health]}}}}\nshop: {{root: ../shop, backlog: {SHOP}}}\n"
+            "kiosk: {root: ../kiosk, backlog: {in: shop, where: {module: M7}}}\n", encoding="utf-8")
+        store = ["--store", str(reg / root / "notes" / "graph")]
+        assert mine == set(_json(capsys, ["--project", "acme", "wave", "close-merged", "1.0.0", "--json"])["owner"])
+        for named in ([], store):
+            base = ["--project", "shop", *named]
+            assert set(_json(capsys, [*base, "wave", "plan", "--open", "--json"])["merged"]["owner"]) == mine
+            assert set(_json(capsys, [*base, "next", "--json"])["merged"]["owner"]) == mine
+            assert _json(capsys, [*base, "wave", "propose", "--from", "wave-s1", "--json"])["merged"] == []
+            data = _json(capsys, ["--project", "kiosk", *named, "next", "--json"])   # nothing of it in the wave
+            assert data["host"] == "acme" and "wi-shop-b" in _in_lots(data["lots"])
+
+
+def test_a_slice_says_whose_repos_were_not_read_and_reads_the_others(reg, capsys, monkeypatch):
+    (reg / "brain" / "projects.yaml").write_text(
+        f"acme: {{root: ../acme}}\nshop: {{root: ../shop, repos: [4], backlog: {SHOP}}}\n", encoding="utf-8")
+    _merge(monkeypatch, "wi-shop-waved")
+    data = _json(capsys, ["--project", "shop", "next", "--json"])
+    assert set(data["merged"]["items"]) == {"wi-shop-waved"}   # merged in acme's repo, read all the same
+    (error,) = data["errors"]
+    assert "project shop: repos[0]" in error and error.endswith("what merged there counts open")
+
+
+@pytest.mark.parametrize("ref", ["acme", "acme:notes/graph"])
+def test_a_slice_says_the_bad_repos_of_its_chain_and_an_unreadable_catalog(reg, capsys, monkeypatch, ref):
     """What brain next says of a project's own repos and catalog (errors, stderr) it says of a slice's: its merged items
     count open, told from nothing merged, with a wave pending or none."""
     from brain import typologies
     f = reg / "brain" / "projects.yaml"
-    f.write_text(f"acme: {{root: ../acme, repos: [3]}}\nshop: {{root: ../shop, repos: [4], backlog: {SHOP}}}\n",
+    f.write_text("acme: {root: ../acme, repos: [3]}\n"
+                 f"shop: {{root: ../shop, repos: [4], backlog: {{in: '{ref}', where: {{repo: shop}}}}}}\n",
                  encoding="utf-8")
     assert cli.main(["--project", "shop", "next", "--json"]) == 0
     out, err = capsys.readouterr()
     errors = json.loads(out)["errors"]
-    assert [e.split(": repos[0]")[0] for e in errors] == [
-        "the merged items could not be read (project shop", "the merged items could not be read (project acme"]
-    assert all(f"brain next: {e}" in err for e in errors)
+    assert ["project shop: repos[0]" in errors[0], "project acme: repos[0]" in errors[1]] == [True, True]
+    assert len(errors) == 2 and all(f"brain next: {e}" in err for e in errors)
     assert cli.main(["--project", "shop", "wave", "plan", "--open", "--json"]) == 0
     err = capsys.readouterr().err
     assert "brain: project shop: repos[0]" in err and "brain: project acme: repos[0]" in err
@@ -521,12 +562,12 @@ def test_a_slice_says_the_bad_repos_of_its_chain_and_an_unreadable_catalog(reg, 
                                        ("status: archived", "archived")])
 @pytest.mark.parametrize("beside", [True, False])
 def test_the_store_of_a_skipped_hosted_entry_is_refused(reg, skip, why, beside):
-    """--store naming what a skipped hosted entry lists never runs as another project, nor with the defaults of none."""
-    from pathlib import Path
+    """At its root, --store naming what a skipped hosted entry lists never runs as another project, nor with the
+    defaults of none."""
     (reg / "brain" / "projects.yaml").write_text(
         f"acme: {{root: ../acme}}\nshop: {{root: ../shop, {skip}, stores: [s/graph], backlog: {SHOP}}}\n"
         + ("plain: {root: ../shop}\n" if beside else ""), encoding="utf-8")
-    root: Path = reg / "shop"
+    root = reg / "shop"
     with pytest.raises(SystemExit, match=why):
         projects.lister(root / "s" / "graph", root)
     if beside:   # the valid project there still runs its own store

@@ -731,18 +731,17 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]],
     ov = closemerged.overlay(pl, repos, _cycle(pl) if wid == waves.OPEN_WAVE else pl.label(wid), kinds)
     found = {i: [p.ref for p in prs] for i, prs in ov.to_close.items()}
     members = set(pl.items_of(wid))
-    away = {i for i in [*found, *ov.kept] if i not in members and _listed(pl, i)}   # a slice lists its own alone
-    return {"release": ov.version, "items": {i: v for i, v in found.items() if i in members},
-            "outside": {i: v for i, v in found.items() if i in away}, "ranges": ov.ranges,
-            "skipped": ov.skipped, "kept": {i: why for i, why in ov.kept.items() if i in members},
-            "kept_outside": {i: why for i, why in ov.kept.items() if i in away},
-            "owner": {i: why for i, why in ov.owner.items() if _listed(pl, i)}, "counted": "done",
+    listed = {i for i in (*found, *ov.kept, *ov.owner) if pl.scope is None or pl.is_item(i)}   # a slice's own alone
+    away = listed - members
+    return {"release": ov.version, "items": _among(found, members), "outside": _among(found, away),
+            "ranges": ov.ranges, "skipped": ov.skipped, "kept": _among(ov.kept, members),
+            "kept_outside": _among(ov.kept, away), "owner": _among(ov.owner, listed), "counted": "done",
             "slice": pl.scope is not None}, found
 
 
-def _listed(pl: waves.Plan, nid: str) -> bool:
-    """Whether a merged item is listed, in the planned set or not: every one for a whole store, a slice's own alone."""
-    return pl.scope is None or pl.is_item(nid)
+def _among(said: dict, ids: set[str]) -> dict:
+    """``said`` for the items of ``ids`` alone, in its order."""
+    return {i: v for i, v in said.items() if i in ids}
 
 
 def open_merged(pl: waves.Plan, repos: list[tuple[str, Path]],
