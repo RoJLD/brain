@@ -490,7 +490,11 @@ graph gives the same file.
 
 A feature's status comes from the merged PRs that declare it in their title or body (`feat-brain-x: have`): `brain
 sync` (and `brain features sync`) reads the last merged PRs of each repo of the project and sets the status, with the
-PR as evidence (`status_pr`, `status_merged`), once per PR. Only a PR of a repo that delivers the feature sets it: the
+PR as evidence (`status_pr`, `status_merged`), once per PR. These stamps belong to the default branch's one writer: on
+another branch, or on a detached HEAD, both commands leave the statuses as they are and say so, and `brain views --pr`
+writes them after the merge (`brain views --write` too, while HEAD is at the default branch's tip). A store with no
+remote takes main, else master, as the default branch; where none is found, or outside git, they are written as
+before. Only a PR of a repo that delivers the feature sets it: the
 repos of its CodeRefs (`implemented_by`), else its `repo` prop, else the repo that holds the store (as `FEATURES.md`
 reads a feature with no `repo`); with none known, no PR sets it. A records PR of the planning repo that quotes an
 engine feature's declaration sets nothing, and never replaces the engine PR's evidence. The sync never moves a status
@@ -831,7 +835,11 @@ branch); so does a repo with no changelog fragment folder (a planning repo, whos
 which `close-merged` itself still reads. A merged item that still holds work stays open, listed as « merged, work left,
 kept open » with why: a standing item (`props.audit_repo` or `props.standing`), a step left (`props.left`) or a
 gesture awaited (`props.external_blocker`), another wave's apart (« kept open outside the wave », e.g. its standing debt item a fragment of a batch maps); while one is kept, of this wave or another, the plan says to close the others by hand, as
-`close-merged --write` would close the kept ones too. `--include-merged` keeps them in the lots, said merged;
+`close-merged --write` would close the kept ones too. A merged item that takes the owner's clause (a life item: its
+`props.typology`, else its project's `lifecycle.typologies`) stays open too, a prerequisite still to meet, listed as
+« merged, left to its owner, open » with the owner's command (`--json`: `merged.owner`); `close-merged` leaves it open
+as well, so the closing advice stays the same. `brain next`, `brain next --all` and `brain wave propose` read the same
+mapping. `--include-merged` keeps them in the lots, said merged;
 `--no-merged` reads no PR. Then each open item's predicted surface, weighted (`brain.collisions.weighted`): **strong** what says what it edits (a file, or a `brain.x`
 module read as `brain/x.py`, that its title, `props.where`, `props.size_reason` or `props.files` name; the CodeRefs of
 a feature it delivers with 6 CodeRefs or fewer; what a surface hook adds), **weak** what only stands near it (a file its
@@ -878,8 +886,12 @@ lots, and the plan says how many streams fit now: this session's live streams un
 round's lots, each at the sum of its items' recorded estimates (`props.cost_estimate`; none: the median session's),
 under `ask_over_pct` at the week's reset (docs/guards.md, « The wave quota gate »). `brain next` shows the current
 wave's first round, and that line; it counts the merged items done too (its wave's counts, its startable and open
-groups), said in one line, and the ones kept open in another. Its lots leave the hot files by history aside (one
-`git log --numstat` a repo on every call: `brain wave plan` reads them).
+groups), said in one line, and the ones kept open, or left to their owner, in others. When the typology catalog
+cannot be read (a broken install), no life item can be told: `brain next` goes on with every merged item counted open
+and says so on stderr (`--json`: `errors`), as `brain next --all` does in its own `errors`, while `brain wave plan` and
+`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:` the
+same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
+reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
 measures a wave at its close, at zero token (`brain.waveretro`, [docs/wave-retro.md](docs/wave-retro.md)): over the
@@ -909,7 +921,8 @@ a composed item waits on, those due before an era's
 exit, then by rank (`brain.ranking`), each after its open prerequisites (or stacked in the same wave within a chain
 of 3; an item its placement is `after`, in an earlier wave), within its placement's waves (a choice: one of its
 waves), within a capacity in items and points (S 1, M 2, L 4, XL 8: given, else what the last reached waves closed),
-a fifth of the places kept for quick wins; the items merged but not closed count done. Each wave gets its release (a
+a fifth of the places kept for quick wins; the items merged but not closed count done, but those that still hold work
+and the life items, left to their owner. Each wave gets its release (a
 minor when it holds a one-way door; a pending wave already composed keeps the plan's), its standing batches, its lots
 and rounds (`brain wave plan`'s cutter, gathered into six sessions at most), its size against the capacity and what
 waits on the owner; then the eras' due items, the items left out, the questions (a `with` pair split among them), the
@@ -1407,9 +1420,18 @@ The session that asks the owner records the answers, in one PR per batch (wi-bra
    captured. A question the session wrote by hand stays an ad-hoc DDR of the capture (pending when unanswered).
 3. `brain decision answer --captured` records this session's captured answers: a worktree of the project's main
    checkout on `claude/answers-<stamp>` from origin's default branch, the answers written, `brain refresh --offline`,
-   one commit, one PR (`gh`), then merged; when the merge is refused because main moved, it merges main, takes main's
-   side of the generated files, refreshes again, pushes and retries (`--retries`, default 3; `--no-merge` stops at
-   the PR). A record that conflicts stops it. A decision answered meanwhile is left (`--again` replaces it). A
+   one commit, one PR (`gh`), then merged; when the merge is refused because main moved, it merges main, refreshes
+   again, pushes and retries (`--retries`, default 3; `--no-merge` stops at the PR). The commit holds the DDRs it
+   answered and nothing else: whatever else the refresh rewrote (a view, a rendered plugin file, `contract.txt`, a
+   generated graph file, another DDR) is left out of it, and put back but for the views. It refuses before anything
+   is written when the running engine is not the `engine.pin` its refresh checks, naming the `config.json` it read
+   (`$BRAIN_PERSONAL`'s checkout, which may have a pin to pull). An asking branch behind the default one is recorded
+   on all the same. An answer whose DDR the default branch removed or renamed cannot be recorded there, and merging
+   that branch would not help: that one alone is said, its DDR named and the answer given repeated, the command exits
+   non-zero, and the capture is retired, the answer kept in its ledger line (ask it again on the DDR that replaces
+   it). A run stopped for another reason says that reason alone and leaves it captured; so does a removal that git
+   could not confirm (« not on the default branch yet »). A record that conflicts stops it. A
+   decision answered meanwhile is left (`--again` replaces it). A
    capture names its DDR by its full id: one neither the default branch nor the asking checkout holds yet (asked on
    a branch not merged, recorded from elsewhere) is left captured and said, the others recorded; a DDR whose id
    merely contains it is never answered instead.
@@ -2770,7 +2792,8 @@ kiosk:
 `brain wave plan`, `brain wave propose`, `brain wave placements` and `brain next` read a project through this scope:
 its own store, or its host's store with its filter (a filtered `brain.waves.Plan`: the cutter, the ranking and the
 placements unchanged; a prerequisite outside the slice is still read, never planned), its host's records, claims and
-`config.json`, its own repos then its hosts'. The host's items stay the context: a slice item placed after or with a
+`config.json`, its own repos then its hosts'. The host's lifecycle types the slice's items, as its `close-merged` reads
+them: a merged item of a life host stays open to its owner. The host's items stay the context: a slice item placed after or with a
 host item keeps that placement, and `propose` drafts a slice item that depends on a host item the host placed in a
 wave after that wave. A backlog that cannot be resolved (a bad entry, a host not loaded, a cycle, a chain that ends
 at no store) is refused, exit 2, with why; a project without a backlog reads its own store as before. `--store PATH`

@@ -209,7 +209,7 @@ def test_open_reads_the_merges_since_the_current_release_and_counts_them_done(re
     from brain import closemerged, lots
     read = []
 
-    def overlay(pl, repos, version):
+    def overlay(pl, repos, version, kinds=None):
         read.append(version)
         return closemerged.Plan(version, "", to_close={"wi-shop-a": [SimpleNamespace(ref="shop #1")]})
     monkeypatch.setattr(closemerged, "overlay", overlay)
@@ -250,7 +250,7 @@ def test_next_on_a_slice_with_nothing_in_the_hosts_wave_points_at_the_host_and_r
                                                                                                     monkeypatch):
     from brain import closemerged
     read = []
-    monkeypatch.setattr(closemerged, "overlay", lambda pl, repos, version: read.append(
+    monkeypatch.setattr(closemerged, "overlay", lambda pl, repos, version, kinds=None: read.append(
         (version, waves.OPEN_WAVE in pl.members)) or closemerged.Plan(version, ""))
     assert cli.main(["--project", "kiosk", "next"]) == 0
     text = capsys.readouterr().out
@@ -377,7 +377,7 @@ def test_a_slices_merged_items_are_its_own_and_closed_by_hand(reg, monkeypatch):
 
     from brain import closemerged, lots
 
-    def overlay(pl, repos, version):
+    def overlay(pl, repos, version, kinds=None):
         ov = closemerged.Plan(version, "", to_close={"wi-acme-waved": [SimpleNamespace(ref="acme #2")],
                                                       "wi-shop-c": [SimpleNamespace(ref="s #3")]})
         ov.kept = {"wi-acme-core": "left: a step after the pin"}
@@ -407,7 +407,7 @@ def test_next_on_a_slice_when_its_host_has_no_open_wave_and_open_reads_the_shipp
     assert "No open wave in acme's store: its waves are acme's (brain --project acme next)" in capsys.readouterr().out
     read = []
 
-    def overlay(pl, repos, version):
+    def overlay(pl, repos, version, kinds=None):
         read.append(version)
         return closemerged.Plan(version, "")
     monkeypatch.setattr(closemerged, "overlay", overlay)
@@ -421,13 +421,116 @@ def test_next_says_to_close_a_slices_merged_items_by_hand(reg, capsys, monkeypat
 
     from brain import closemerged
 
-    def overlay(pl, repos, version):
+    def overlay(pl, repos, version, kinds=None):
         return closemerged.Plan(version, "", to_close={"wi-shop-waved": [SimpleNamespace(ref="shop #4")]})
     monkeypatch.setattr(closemerged, "overlay", overlay)
     assert cli.main(["--project", "shop", "next"]) == 0
     text = capsys.readouterr().out
     assert "merged, to close (1), counted done: wi-shop-waved (brain item close each (a slice of the store" in text
     assert "close-merged 1.0.0 --write)" not in text
+
+
+def _in_lots(plan: dict) -> set[str]:
+    return {i for lots in plan["rounds"] for lot in lots for i in lot["items"]}
+
+
+def _merge(monkeypatch, *items: str) -> None:
+    """A merged PR per item, read in the project's first repo (brain.closemerged's mapping itself is not stubbed)."""
+    from brain import closemerged
+    prs = [closemerged.MergedPR("shop", n, f"{i}: its part", "", "2026-12-01") for n, i in enumerate(items, 1)]
+    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, prs if a[0] in ("shop", "acme") else [], "v0..main"))
+
+
+@pytest.mark.parametrize("ref", ["acme", "acme:notes/graph"])
+@pytest.mark.parametrize("host, own, life", [("life", "software", True), ("software", "life", False)])
+def test_a_merged_item_hosted_by_a_life_project_stays_open_to_its_owner(reg, capsys, monkeypatch, host, own, life, ref):
+    """The host's lifecycle types the items of its store, a slice's too, as its brain wave close-merged reads them: a
+    merged item of a life host stays open in every plan of the slice; the hosted project's own lifecycle decides
+    nothing there."""
+    (reg / "brain" / "projects.yaml").write_text(
+        f"acme: {{root: ../acme, lifecycle: {{typologies: [{host}]}}}}\n"
+        f"shop: {{root: ../shop, lifecycle: {{typologies: [{own}]}}, backlog: {{in: '{ref}', where: {{any: [{{repo: "
+        "shop}, {module: M7}]}}}\n", encoding="utf-8")
+    _merge(monkeypatch, "wi-shop-a", "wi-shop-waved", "wi-acme-core")
+    mine = {"wi-shop-a", "wi-shop-waved"}
+    writer = _json(capsys, ["--project", "acme", "wave", "close-merged", "1.0.0", "--json"])
+    assert mine | {"wi-acme-core"} <= set(writer["owner"] if life else writer["close"])   # what the host would close
+    shop = ["--project", "shop"]
+    wp = _json(capsys, [*shop, "wave", "plan", "--open", "--json"])
+    listed = [*shop, "--store", str(reg / "acme" / "notes" / "graph"), "wave", "plan", "--open", "--json"]
+    for data in (wp, _json(capsys, listed)):   # the host's store named by --store: the same slice, typed the same way
+        merged = data["merged"]
+        assert set(merged["owner"]) == (mine if life else set())   # the slice's alone: the host's is not listed
+        assert set(merged["items"]) == (set() if life else {"wi-shop-a"})
+        assert ("wi-shop-a" in _in_lots(data)) is life
+    nxt = _json(capsys, [*shop, "next", "--json"])
+    assert nxt["errors"] == [] and set(nxt["merged"]["owner"]) == (mine if life else set())
+    assert set(nxt["merged"]["items"]) == (set() if life else {"wi-shop-waved"})
+    prop = _json(capsys, [*shop, "wave", "propose", "--from", "wave-s1", "--waves", "1", "--json"])
+    assert prop["merged"] == ([] if life else sorted(mine))
+
+
+def test_next_types_the_open_items_merges_of_a_slice_the_current_wave_does_not_hold(reg, capsys, monkeypatch):
+    """kiosk (a slice of a slice, two hosts up) has no item in acme's wave: brain next cuts its open items' lots with
+    acme's lifecycle, two levels up, as brain wave plan --open does."""
+    f = reg / "brain" / "projects.yaml"
+    text = f.read_text(encoding="utf-8")
+    _merge(monkeypatch, "wi-shop-b")
+    kiosk = ["--project", "kiosk", "next", "--json"]
+    assert set(_json(capsys, kiosk)["lots"]["merged"]["items"]) == {"wi-shop-b"}
+    f.write_text("acme: {root: ../acme, lifecycle: {typologies: [life]}}\n" + text.split("\n", 1)[1], encoding="utf-8")
+    said = _json(capsys, kiosk)["lots"]
+    assert set(said["merged"]["owner"]) == {"wi-shop-b"} and "wi-shop-b" in _in_lots(said)
+
+
+def test_a_slice_says_the_bad_repos_of_its_chain_and_an_unreadable_catalog(reg, capsys, monkeypatch):
+    """What brain next says of a project's own repos and catalog (errors, stderr) it says of a slice's: its merged items
+    count open, told from nothing merged, with a wave pending or none."""
+    from brain import typologies
+    f = reg / "brain" / "projects.yaml"
+    f.write_text(f"acme: {{root: ../acme, repos: [3]}}\nshop: {{root: ../shop, repos: [4], backlog: {SHOP}}}\n",
+                 encoding="utf-8")
+    assert cli.main(["--project", "shop", "next", "--json"]) == 0
+    out, err = capsys.readouterr()
+    errors = json.loads(out)["errors"]
+    assert [e.split(": repos[0]")[0] for e in errors] == [
+        "the merged items could not be read (project shop", "the merged items could not be read (project acme"]
+    assert all(f"brain next: {e}" in err for e in errors)
+    assert cli.main(["--project", "shop", "wave", "plan", "--open", "--json"]) == 0
+    err = capsys.readouterr().err
+    assert "brain: project shop: repos[0]" in err and "brain: project acme: repos[0]" in err
+
+    def broken(cfg=None):
+        raise typologies.CatalogError("typologies.yaml: not readable")
+    monkeypatch.setattr(typologies, "load", broken)
+    f.write_text(f"acme: {{root: ../acme}}\nshop: {{root: ../shop, backlog: {SHOP}}}\n", encoding="utf-8")
+    _merge(monkeypatch, "wi-shop-a", "wi-shop-waved")
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    pending = work.read_text(encoding="utf-8")
+    for text in (pending, pending.replace("status: pending", "status: reached")):
+        work.write_text(text, encoding="utf-8")
+        data = _json(capsys, ["--project", "shop", "next", "--json"])
+        assert data["merged"] is None
+        assert data["errors"] == ["the merged items could not be read (typologies.yaml: not readable): they count open"]
+        assert data["lots"]["merged"] == {} and _in_lots(data["lots"])
+    assert cli.main(["--project", "shop", "wave", "plan", "--open"]) == 1
+    assert "brain wave plan: typologies.yaml: not readable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("skip, why", [("access: wirte", "access is read or write"), ("access: read", "read only"),
+                                       ("status: archived", "archived")])
+@pytest.mark.parametrize("beside", [True, False])
+def test_the_store_of_a_skipped_hosted_entry_is_refused(reg, skip, why, beside):
+    """--store naming what a skipped hosted entry lists never runs as another project, nor with the defaults of none."""
+    from pathlib import Path
+    (reg / "brain" / "projects.yaml").write_text(
+        f"acme: {{root: ../acme}}\nshop: {{root: ../shop, {skip}, stores: [s/graph], backlog: {SHOP}}}\n"
+        + ("plain: {root: ../shop}\n" if beside else ""), encoding="utf-8")
+    root: Path = reg / "shop"
+    with pytest.raises(SystemExit, match=why):
+        projects.lister(root / "s" / "graph", root)
+    if beside:   # the valid project there still runs its own store
+        assert projects.lister(root / "notes" / "graph", root).name == "plain"
 
 
 def test_a_skipped_hosted_entry_holds_no_root_and_a_null_backlog_is_none(reg):

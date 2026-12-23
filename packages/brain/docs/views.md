@@ -174,9 +174,9 @@ Who calls it:
   into (`brain --root <main checkout> views --pr --json`); a views step that fails makes the run's exit 1 and says
   why (`views` in its `--json`). Its catch-up merges of main into a PR leave the PR no view of its own: the views a
   refresh or the merge changed are put back as main has them before the catch-up commit (`brain.views.take_base`);
-- the answers lane (`brain decision answer --captured`): its commits leave the views out (the in-branch flow too),
-  its retries put them back at HEAD before merging main, and once its PR merged it runs the writer
-  (`views` in the PR's result);
+- the answers lane (`brain decision answer --captured`): its commits hold the DDRs it answered alone (the in-branch
+  flow too): no view, no rendered plugin file, not even a carried stub (below); its retries put the views back at HEAD
+  before merging main, and once its PR merged it runs the writer (`views` in the PR's result);
 - a coordinator merging by hand (`gh pr merge`): `brain views --pr` after its batch of merges.
 
 A lot's PR carries no view: `brain gate` unstages them, and a branch's `brain check` never asks for them. One
@@ -186,7 +186,8 @@ edges come out the same on the branch and after its merge, docs/premises.md).
 `brain adr new` writes hand edges (`decided_by`) that name the new ADR's stub, so a PR that left it to the writer would
 merge a graph that does not load until the writer runs. `--unstage` leaves it staged, the gate asks to commit it as
 any change and never names it among the views a branch committed, a catch-up's `take_base` keeps the branch's (the
-merge's refresh holds both sides' stubs), and the answers lane commits it. The price: two PRs that each add an ADR
+merge's refresh holds both sides' stubs); the answers lane alone leaves it out, for an answer adds no ADR and no
+setting. The price: two PRs that each add an ADR
 both append to that file, and GitHub, which runs no merge driver, shows the second one conflicting until it is caught
 up (`brain views --reset`, `git merge origin/<default>`, `brain refresh`, then commit the stub it rewrote). Starting
 the writer as a scheduled task or a service after every push to main is the owner's decision; nothing here does it.

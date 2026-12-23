@@ -8,11 +8,12 @@ them in one order (brain.backlog).
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 from .. import (ageing, faults, hosted, lots, nextrelease, planclaims, priorities, projects, queue, ready,
                 releasedeps, reviewowed, waves)
-from ._common import _plan_scope, _repos, _whole
+from ._common import _kinds, _plan_scope, _project, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 56   # its usage lines' place in brain --help's epilog
@@ -33,9 +34,12 @@ USAGE = """\
                  tag 1.0.0 on, or a major), the
                  first PR that tipped it and why (release_check --preview of the engine checkout's origin/main,
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
-                 git only) count done, said in one line, those still holding work kept open; the lots without the
-                 hot files by history (brain wave plan reads them); last, the lane of the priorities proposed and
-                 not validated (by level, the first ones: brain item priority validates them; --json: proposals);
+                 git only) count done, said in one line, those still holding work kept open, as are the life
+                 items, left to their owner (an unreadable typology catalog or a bad repos: entry: every merged item
+                 counts open, said on stderr; --json: errors); the lots without the hot files by history (brain wave
+                 plan reads them);
+                 last, the lane of the priorities proposed and not validated (by level, the first ones: brain
+                 item priority validates them; --json: proposals);
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
                  skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
                  claims that cannot be read said (the plan degraded; --json: claims); the PRs merged without their
@@ -61,15 +65,43 @@ USAGE = """\
 """
 
 
-def _merged(pl: waves.Plan, repos: list) -> tuple[dict, dict]:
+def _unread(exc: Exception | str) -> str:
+    return f"the merged items could not be read ({exc}): they count open"
+
+
+def _repos(args, root: Path, pl: waves.Plan, errors: list[str]) -> list[projects.Repo]:
+    """The project's repos, for the current wave's merges and forecast: none, and nothing said, without a pending wave;
+    none when its ``repos:`` holds a bad entry, said in ``errors``."""
+    if not waves.pending_waves(pl):
+        return []
+    try:
+        return projects.repos_of(_project(args, root))
+    except projects.RepoError as exc:
+        errors.append(_unread(exc))
+        return []
+
+
+def _typed(scope, root: Path, repos: list, errors: list[str]) -> tuple[list, object]:
+    """(the repos whose merges are read, what the items' typologies are read with): a typology catalog that cannot be
+    read (a broken install) reads no merge, said in ``errors``: no telling which are their owner's to close."""
+    if not repos:
+        return [], None
+    try:
+        return repos, _kinds(scope, root)
+    except ValueError as exc:
+        errors.append(_unread(exc))
+        return [], None
+
+
+def _merged(pl: waves.Plan, repos: list, kinds) -> tuple[dict, dict]:
     """The current wave's items merged but not closed (brain.lots.merged_of): counted done in brain next too."""
     pend = waves.pending_waves(pl)
     if not pend or not repos:
         return {}, {}
-    return lots.merged_of(pl, pend[0], repos)   # a repo git cannot read is skipped there, its items open
+    return lots.merged_of(pl, pend[0], repos, kinds)   # a repo git cannot read is skipped there, its items open
 
 
-def _lots(scope, root: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View, gate, pl, repos):
+def _lots(scope, root: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View, gate, pl, repos, kinds):
     """The current wave's plan (brain.lots, with the merged items and the claims already read), None without a
     current wave or when it cannot be cut; for a hosted slice whose items the current wave does not hold, the plan of
     its open items in no wave (brain wave plan --open, its merges read as that command reads them). No repo is passed:
@@ -80,8 +112,8 @@ def _lots(scope, root: Path, rep: dict, merged: tuple[dict, dict], view: plancla
         return None
     try:
         return lots.plan(scope.store, root, "" if open_ else rep["current"]["id"], scope.project,
-                         merged=lots.open_merged(pl, repos) if open_ else merged, claims=view, gate=gate, scope=scope,
-                         open_=open_)
+                         merged=lots.open_merged(pl, repos, kinds) if open_ else merged, claims=view, gate=gate,
+                         scope=scope, open_=open_)
     except Exception:   # noqa: BLE001 - the lots are a summary: brain next prints the waves whatever they say
         return None
 
@@ -114,13 +146,19 @@ def cmd_next(args, root: Path) -> int:
     if scope.hosted and scope.root:   # a hosted slice reads its host's records
         root = scope.root
     store = scope.store
-    repos = [(r.name, r.path) for r in (scope.repos if scope.hosted else _repos(args, root))]
     # off at one seat: nothing read (wi-brain-claims-planner); a hosted slice's claims are its host's
     view = planclaims.read(root, store, scope.owner)
     gate = releasedeps.read(root)
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
     scope.narrow(pl)
-    merged = _merged(pl, repos)
+    # why the merged items were not read, on stderr and in --json (as brain next --all's)
+    errors = [_unread(why) for why in scope.unread] if scope.hosted else []
+    # a hosted slice's repos with no wave pending too: its open items' merges are read then
+    repos = [(r.name, r.path) for r in (scope.repos if scope.hosted else _repos(args, root, pl, errors))]
+    read, kinds = _typed(scope, root, repos, errors)
+    merged = _merged(pl, read, kinds)
+    for line in errors:
+        print(f"brain next: {line}", file=sys.stderr)
     # the priorities proposed, to validate (wi-brain-priority-proposal): unaged, read before the ageing below, which
     # ``as_done`` may apply to this same plan
     mine = hosted.own_nodes(pl)   # a hosted slice's own items: its lane and its review debts
@@ -129,7 +167,7 @@ def cmd_next(args, root: Path) -> int:
     free = ready.rows(counted, faults.now().date())
     ages = ageing.read(store, counted.nodes)   # its P2 and P3 items climb by their age (wi-brain-next-ageing)
     rep = waves.next_report(counted.aged(ages)) | {"host": scope.owner if scope.hosted else ""}
-    wp = _lots(scope, root, rep, merged, view, gate, pl, repos)
+    wp = _lots(scope, root, rep, merged, view, gate, pl, read, kinds)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     owed = reviewowed.rows(mine)   # merged without their review round (wi-brain-post-merge-review-queue)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
@@ -137,7 +175,7 @@ def cmd_next(args, root: Path) -> int:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
                                 "proposals": lane, "claims": view.as_dict(), "session_asks": asked,
                                 "ageing": ages.as_dict(), "review_owed": owed, "ready": free,
-                                "gate": gate.as_dict(), "scope": scope.as_dict()}, indent=2,
+                                "gate": gate.as_dict(), "errors": errors, "scope": scope.as_dict()}, indent=2,
                          ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)

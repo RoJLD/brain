@@ -8,5 +8,6 @@ section: Added
   wave commands that act on whole waves (`add`, `close`, `check`, `close-merged`, `rename`, `import`, `retro`) refuse a
   hosted project and name its host. `brain check --all` checks the key and resolves the host chains. `brain wave plan
   --open` cuts the lots of the open items in no wave, and `--where K=V` narrows a plan (a narrowed plan says to close
-  its merged items by hand); `wave propose` drafts a store with no wave from the first place
+  its merged items by hand). The host's lifecycle types a slice's items: a merged item of a life host stays open to its
+  owner, as the host's `close-merged` leaves it. `wave propose` drafts a store with no wave from the first place
   (`wi-brain-hosted-project-plan`).

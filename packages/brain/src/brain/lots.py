@@ -70,8 +70,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import (closemerged, collisions, governor, hosted, lotpolicy, planclaims, quota, ready, resume, wavegate,
-               waveretro, waves)
+from . import (closemerged, collisions, governor, hosted, lotpolicy, planclaims, quota, ready, resume, typologies,
+               wavegate, waveretro, waves)
 from .lotpolicy import (CARRY_DAYS, POINTS, Ceiling, Params, budget_of, is_code, module_history, params_of,
                         points_of, split_command, starvation_line, starvation_slot)
 
@@ -717,38 +717,43 @@ def quota_answer(fc: dict, now: datetime) -> tuple[str, str]:
     return level, f"{words} (the last forecast, {fc.get('now') or 'undated'})"
 
 
-def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]]) -> tuple[dict, dict[str, list[str]]]:
+def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]],
+              kinds: typologies.Kinds | None = None) -> tuple[dict, dict[str, list[str]]]:
     """(what the plan says of them, item -> its merged PRs): the items merged but not closed (brain.closemerged's
     mapping, git only: the PRs merged in ``repos`` since the last tag before the wave's release, by changelog fragment
     or an item id in the title), the wave's and the others (a prerequisite outside the wave), with the ranges read and
     the repos not read (their items stay open); the items merged that still hold work (a standing item, a step left,
     a gesture awaited: closemerged.kept_open) stay open, said ``kept`` (the wave's) and ``kept_outside`` (another
-    wave's: close-merged --write would close them too, so the close advice weighs both, :func:`all_kept`). A hosted
-    slice (``pl.scope``) lists its own items alone; its host's merged items still count done (the second part)."""
-    ov = closemerged.overlay(pl, repos, _cycle(pl) if wid == waves.OPEN_WAVE else pl.label(wid))
+    wave's: close-merged --write would close them too, so the close advice weighs both, :func:`all_kept`). The life
+    items (by ``kinds``) stay open too, said ``owner``, any wave's: close-merged leaves them to their owner as well, so
+    the close advice does not weigh them. A hosted slice (``pl.scope``) lists its own items alone; its host's merged
+    items still count done (the second part), its host's life items still stay open."""
+    ov = closemerged.overlay(pl, repos, _cycle(pl) if wid == waves.OPEN_WAVE else pl.label(wid), kinds)
     found = {i: [p.ref for p in prs] for i, prs in ov.to_close.items()}
     members = set(pl.items_of(wid))
     away = {i for i in [*found, *ov.kept] if i not in members and _listed(pl, i)}   # a slice lists its own alone
     return {"release": ov.version, "items": {i: v for i, v in found.items() if i in members},
             "outside": {i: v for i, v in found.items() if i in away}, "ranges": ov.ranges,
             "skipped": ov.skipped, "kept": {i: why for i, why in ov.kept.items() if i in members},
-            "kept_outside": {i: why for i, why in ov.kept.items() if i in away}, "counted": "done",
+            "kept_outside": {i: why for i, why in ov.kept.items() if i in away},
+            "owner": {i: why for i, why in ov.owner.items() if _listed(pl, i)}, "counted": "done",
             "slice": pl.scope is not None}, found
 
 
 def _listed(pl: waves.Plan, nid: str) -> bool:
-    """Whether a merged item outside the planned set is listed: every one for a whole store, a slice's own alone."""
+    """Whether a merged item is listed, in the planned set or not: every one for a whole store, a slice's own alone."""
     return pl.scope is None or pl.is_item(nid)
 
 
-def open_merged(pl: waves.Plan, repos: list[tuple[str, Path]]) -> tuple[dict, dict[str, list[str]]]:
+def open_merged(pl: waves.Plan, repos: list[tuple[str, Path]],
+                kinds: typologies.Kinds | None = None) -> tuple[dict, dict[str, list[str]]]:
     """:func:`merged_of` for the open items in no wave, read on a copy of ``pl`` (left as it is): what brain wave plan
     --open reads, for brain next's lots of a hosted slice. ({}, {}) without a repo."""
     if not repos:
         return {}, {}
     cp = waves.build(dict(pl.nodes), pl.edges, pl.ddrs)
     cp.claims, cp.foreign, cp.gate, cp.scope = pl.claims, pl.foreign, pl.gate, pl.scope
-    return merged_of(hosted.with_open(cp), waves.OPEN_WAVE, repos)
+    return merged_of(hosted.with_open(cp), waves.OPEN_WAVE, repos, kinds)
 
 
 def _cycle(pl: waves.Plan) -> str:
@@ -782,14 +787,16 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
          hot: tuple[str, ...] = (), repos: list[tuple[str, Path]] | None = None,
          include_merged: bool = False, merged: tuple[dict, dict] | None = None,
          read_merged: bool = True, workers: int | None = None, claims=None, today: date | None = None,
-         settings: Params | None = None, gate=None, scope=None, open_: bool = False) -> WavePlan:
+         settings: Params | None = None, gate=None, kinds: typologies.Kinds | None = None, scope=None,
+         open_: bool = False) -> WavePlan:
     """The plan of ``wave`` (its release or id; default the current wave, brain next's) in ``store``. With ``repos``
     ((name, checkout)), the items their merged PRs deliver and not closed yet count as done (:func:`merged_of`; or
     ``merged``, that pair already read; none read when ``read_merged`` is false), unless ``include_merged`` keeps them
-    in the lots, said merged; the files hot by their history count hot (:func:`history_hot`); and an item with no
-    strong entry gets the files its module's last merged PRs touched (:func:`module_history`). ``claims``
-    (brain.planclaims.View): the items another worker holds are in no lot, listed apart. ``settings``: config.json
-    ``wave_plan`` (default read from ``root``, :func:`params_of`): the convergence ceiling and the starvation slot's
+    in the lots, said merged (a life item, told by ``kinds``, stays open to its owner); the files hot by their history
+    count hot (:func:`history_hot`); and an item with no strong entry gets the files its module's last merged PRs
+    touched (:func:`module_history`). ``claims`` (brain.planclaims.View): the items another worker holds are in no
+    lot, listed apart. ``settings``: config.json ``wave_plan`` (default read from ``root``, :func:`params_of`): the
+    convergence ceiling and the starvation slot's
     share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot). A
     prerequisite another store holds is read there, and one merged in the engine counts as met only once the pinned
     release holds it (brain.ready.link; ``gate``, brain.releasedeps.Gate, when already read). ``scope``
@@ -801,7 +808,7 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     prm = settings if settings is not None else params_of(root)
     day = today or datetime.now(timezone.utc).date()
     if merged is None and repos and read_merged:
-        merged = merged_of(pl, wid, repos)
+        merged = merged_of(pl, wid, repos, kinds)
     pl, said = _overlaid(pl, merged, include_merged, open_)
     history = history_hot(repos) if repos else {}
     st = resume.Store.load(store)
@@ -1035,8 +1042,8 @@ def _lot_lines(wp: WavePlan, lot: Lot) -> list[str]:
 
 def merged_lines(wp: WavePlan) -> list[str]:
     """The plan's lines on what merged and is not closed yet: the wave's items (out of the lots, or in them with
-    --include-merged), the ones kept open for the work they still hold, the prerequisites outside the wave counted
-    satisfied, the repos not read."""
+    --include-merged), the ones kept open for the work they still hold, those left to their owner, the
+    prerequisites outside the wave counted satisfied, the repos not read."""
     m = wp.merged
     if not m:
         return []
@@ -1050,11 +1057,12 @@ def merged_lines(wp: WavePlan) -> list[str]:
 
 
 def _merged_tail(m: dict) -> list[str]:
-    """Under the plan's merged head: the items kept open (the wave's, then another wave's), those outside the wave,
-    the repos not read."""
+    """Under the plan's merged head: the items kept open (the wave's, then another wave's), those left to their owner,
+    those outside the wave, the repos not read."""
     outside = m.get("outside") or {}
     lines = [f"  merged, work left, kept open{where} ({len(ids)}): "
              + ", ".join(f"{i} ({why})" for i, why in ids.items()) for where, ids in _kept_groups(m)]
+    lines += [f"  merged, left to its owner, open: {why}" for why in (m.get("owner") or {}).values()]
     if outside:
         what = "counted open" if m.get("counted") == "open" else "satisfied as prerequisites"
         lines.append(f"  merged outside the wave, {what} ({len(outside)}): " + ", ".join(sorted(outside)))
@@ -1074,8 +1082,11 @@ def all_kept(m: dict) -> dict:
 
 
 def kept_lines(m: dict) -> list[str]:
-    """brain next's short lines on the merged items kept open: the wave's, then another wave's, ids only."""
-    return [f"merged, work left, kept open{where} ({len(ids)}): {', '.join(ids)}" for where, ids in _kept_groups(m)]
+    """brain next's short lines on the merged items kept open: the wave's, then another wave's, then those left to
+    their owner, ids only."""
+    owner = m.get("owner") or {}
+    out = [f"merged, work left, kept open{where} ({len(ids)}): {', '.join(ids)}" for where, ids in _kept_groups(m)]
+    return out + ([f"merged, left to their owner, open ({len(owner)}): {', '.join(owner)}"] if owner else [])
 
 
 def advice_of(m: dict) -> str:

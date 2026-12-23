@@ -29,7 +29,7 @@ from .. import (
     waveretro,
     waves,
 )
-from ._common import _hosted_refused, _plan_scope, _project, _store
+from ._common import _hosted_refused, _kinds, _plan_scope, _project, _store
 from ._common import _repos as _project_repos
 
 PLANNING = ("plan", "propose", "placements")   # the subcommands that read a project's slice (brain.hosted)
@@ -86,11 +86,12 @@ USAGE = """\
                  --where repo|module=NAME[,NAME]: only the items whose props name one, exact, every --where holding;
                  a hosted project, backlog: in the registry, planned from its host's store, filtered), at zero token: the items merged but not closed (close-merged's
                  mapping over the repos with a changelog fragment folder, git only) counted done and listed apart,
-                 those still holding work (standing, props.left, external_blocker) kept open (--include-merged keeps
-                 them all in the lots, --no-merged reads no PR), then the open items grouped by the files their
-                 predicted surface shares (brain collisions', weighted: a strong entry, what the item says it edits,
-                 on one side at least; two weak ones, a spec or a module's files, are a possible conflict only), hot
-                 files (READMEs, CHANGELOGs, formats.md, FEATURES.md, config.schema.json, changes/, and those the
+                 those still holding work (standing, props.left, external_blocker) and the life items, left to their
+                 owner, kept open (--include-merged keeps them all in the lots, --no-merged reads no PR), then the
+                 open items grouped by the files their predicted surface shares (brain collisions', weighted: a
+                 strong entry, what the item says it edits, on one side at least; two weak ones, a spec or a
+                 module's files, are a possible conflict only), hot files (READMEs, CHANGELOGs,
+                 formats.md, FEATURES.md, config.schema.json, changes/, and those the
                  repos' last 100 commits add to most) counted apart, only a code file joining two items (a log,
                  graph YAML, a generated file or a doc counted with the hot files), a lot over the ceiling
                  (config.json wave_plan.max_items 3 and max_points 4: S 1, M 2, L 4, XL 8) or a chain over 3
@@ -125,12 +126,12 @@ USAGE = """\
                  [--against FILE] [--all] [--json]   the wave composer, at zero token (brain.propose): the N waves
                  (default 3) after WAVE (default the last pending one) drafted from the open items' rank, depends_on,
                  placements (brain wave placements), sizes in points and the capacity (--items, --points, else what
-                 the last reached waves closed); the items merged but not closed counted done (--no-merged: not
-                 read); each wave's items, standing batches, lots and rounds (brain wave plan's cutter), doors, size
-                 against the capacity and what waits on {owner}; then the eras' due items, the items left out with
-                 their reason, the questions (choices, conflicts, pins over capacity or before a prerequisite), the
-                 checks and the risks; --against an earlier --json says what moved; writes nothing; a store with no
-                 wave drafted from the first place
+                 the last reached waves closed); the items merged but not closed counted done, a life item left open
+                 to its owner (--no-merged: not read); each wave's items, standing batches, lots and rounds (brain
+                 wave plan's cutter), doors, size against the capacity and what waits on {owner}; then the eras'
+                 due items, the items left out with their reason, the questions (choices, conflicts, pins over capacity
+                 or before a prerequisite), the checks and the risks; --against an earlier --json says
+                 what moved; writes nothing; a store with no wave drafted from the first place
   A hosted project (its backlog: in the registry, brain.hosted): plan, propose and placements read its slice of its
                  host's store, the host's items its context (propose at the default capacity); --store PATH reads that
                  store instead, the slice's filter kept; the other wave commands, which act on whole waves, refuse it
@@ -189,7 +190,10 @@ def _placements(args, root: Path, scope) -> int:
 
 def _slice_repos(args, root: Path, scope) -> list[tuple[str, Path]]:
     """The (name, checkout) pairs a plan reads the merges and the history of: a hosted slice's, its own repos then its
-    hosts' (brain.hosted.Scope.repos), else the project's."""
+    hosts' (brain.hosted.Scope.repos; a project of the chain whose ``repos:`` holds a bad entry is said on stderr),
+    else the project's."""
+    for why in scope.unread if scope.hosted else []:
+        print(f"brain: {why}", file=sys.stderr)
     return [(r.name, r.path) for r in (scope.repos if scope.hosted else _project_repos(args, root))]
 
 
@@ -197,7 +201,8 @@ def _propose(args, root: Path, scope) -> int:
     try:
         repos = _slice_repos(args, root, scope) if not args.no_merged else []
         prop = propose.propose(scope.store, root, args.waves, args.start or "", repos, args.items, args.points,
-                               args.at_once, scope.project, read_merged=not args.no_merged, scope=scope)
+                               args.at_once, scope.project, read_merged=not args.no_merged,
+                               kinds=_kinds(scope, root) if repos else None, scope=scope)   # none with --no-merged
         if args.against:
             prop.diff = propose.against(prop, Path(args.against))
     except (ValueError, OSError) as exc:
@@ -254,7 +259,8 @@ def _plan(args, root: Path, scope) -> int:
         view = planclaims.read(root, scope.store, scope.owner)
         wp = lots.plan(scope.store, root, args.version or "", scope.project, args.at_once, tuple(args.hot or ()),
                        repos, args.include_merged, read_merged=not args.no_merged, workers=args.workers, claims=view,
-                       scope=scope, open_=args.open)
+                       kinds=_kinds(scope, root) if repos and not args.no_merged else None, scope=scope,
+                       open_=args.open)
     except ValueError as exc:
         print(f"brain wave plan: {exc}", file=sys.stderr)
         return 1

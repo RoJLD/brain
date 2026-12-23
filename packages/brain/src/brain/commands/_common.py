@@ -119,6 +119,14 @@ def _print_json(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
 
+def _kinds(scope, root: Path):
+    """What the typologies of ``scope``'s items (:func:`_plan_scope`) are read with (brain.typologies.Kinds): the
+    lifecycle of the project whose store it is, a hosted slice's its host's, and the brain's catalog, as brain wave
+    close-merged reads them there. CatalogError, a ValueError, on a broken install."""
+    from .. import config, typologies
+    return typologies.Kinds(scope.lifecycle, typologies.load(config.load(root)))
+
+
 def _repos(args, root: Path) -> list[projects.Repo]:
     try:
         return projects.repos_of(_project(args, root))

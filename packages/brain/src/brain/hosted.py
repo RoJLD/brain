@@ -37,7 +37,7 @@ it is not loaded, whichever entry comes first, nor is any other hosted entry the
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import projects, waves
@@ -66,6 +66,8 @@ class Scope:
     chain: list[str] = field(default_factory=list)
     repos: list = field(default_factory=list)   # brain.projects.Repo: the project's, then each host's not listed
     root: Path | None = None   # the root of the store's owner: its records, config.json and registry
+    lifecycle: dict | None = None   # the store's owner's: what types its items (a life item stays its owner's to close)
+    unread: list[str] = field(default_factory=list)   # the projects of the chain with a bad ``repos:`` entry: why
 
     @property
     def hosted(self) -> bool:
@@ -97,7 +99,7 @@ class Scope:
         if not clause:
             return self
         where = clause if self.where is None else {"all": [self.where, clause]}
-        return Scope(self.project, self.store, where, self.host, list(self.chain), list(self.repos), self.root)
+        return replace(self, where=where)
 
     def as_dict(self) -> dict:
         return {"project": self.project, "store": self.store.as_posix(), "host": self.host, "chain": self.chain,
@@ -242,10 +244,14 @@ def for_command(p: projects.Project | None, root: Path, given: Path | None = Non
     clause = where_of(where)
     if given is None:
         return scope_of(p, p.registry_dir or root).narrowed(clause)
-    sc = scope_of(p, p.registry_dir or root) if p is not None and declared(p) is not None else None
-    name = p.name if p is not None else ""
-    return Scope(name, given, sc.where if sc else None, "", [name] if name else [], _repos(p) if p else [],
-                 root).narrowed(clause)
+    if p is None:
+        return Scope("", given, root=root).narrowed(clause)
+    sc = scope_of(p, p.registry_dir or root) if declared(p) is not None else None
+    # the lifecycle of the project the store belongs to: the host's when --store names the host's store
+    lifecycle = sc.lifecycle if sc and projects._norm(sc.store) == projects._norm(given) \
+        else projects.lifecycle_for(p, given)
+    repos, unread = _repos(p)
+    return Scope(p.name, given, sc.where if sc else None, "", [p.name], repos, root, lifecycle, unread).narrowed(clause)
 
 
 def refusal(p: projects.Project, root: Path, what: str) -> str:
@@ -292,7 +298,8 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str])
         store = projects.stores_of(p)[0]
         if len(seen) > 1 and not (store / "schema.yaml").is_file():
             raise HostedError(f"project {seen[0]}: its host {p.name} has no graph store at {store.as_posix()}")
-        return Scope(p.name, store, None, "", seen, _repos(p), p.root)
+        repos, unread = _repos(p)
+        return Scope(p.name, store, None, "", seen, repos, p.root, p.lifecycle, unread)
     found = errors(f"project {p.name}", entry)
     if found:
         raise HostedError("; ".join(found))
@@ -307,7 +314,9 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str])
         return _in_store(p, host, store_ref.strip(), entry["where"], seen)
     up = _resolve(host, reg, root, seen)
     where = entry["where"] if up.where is None else {"all": [up.where, entry["where"]]}
-    return Scope(p.name, up.store, where, up.owner, up.chain, _merged_repos(_repos(p), up.repos), up.root)
+    repos, unread = _repos(p)
+    return Scope(p.name, up.store, where, up.owner, up.chain, _merged_repos(repos, up.repos), up.root, up.lifecycle,
+                 [*unread, *up.unread])
 
 
 def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict, seen: list[str]) -> Scope:
@@ -323,15 +332,17 @@ def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict
     store = stores[wanted]
     if not (store / "schema.yaml").is_file():
         raise HostedError(f"project {p.name}: its host {host.name} has no graph store at {store.as_posix()}")
-    return Scope(p.name, store, where, host.name, [*seen, host.name], _merged_repos(_repos(p), _repos(host)),
-                 host.root)
+    (own, unread), (theirs, up) = _repos(p), _repos(host)
+    return Scope(p.name, store, where, host.name, [*seen, host.name], _merged_repos(own, theirs), host.root,
+                 host.lifecycle, [*unread, *up])
 
 
-def _repos(p: projects.Project) -> list:
+def _repos(p: projects.Project) -> tuple[list, list[str]]:
+    """(the project's repos, []), or ([], why) when its ``repos:`` holds a bad entry: a plan reads no repo of it."""
     try:
-        return projects.repos_of(p)
-    except projects.RepoError:   # brain audit says it; a plan reads no repo of that project
-        return []
+        return projects.repos_of(p), []
+    except projects.RepoError as exc:
+        return [], [str(exc)]
 
 
 def _merged_repos(own: list, theirs: list) -> list:

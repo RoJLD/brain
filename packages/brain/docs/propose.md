@@ -10,7 +10,7 @@ part_of WAVE`, `brain wave plan`) and answers its questions.
 | Input | Source |
 |---|---|
 | the open items, their status, priority, size, props | the store (brain.waves) |
-| merged but not closed | brain.closemerged's mapping (`brain.lots.merged_of`, git only): counted done, never a candidate; `--no-merged` reads none |
+| merged but not closed | brain.closemerged's mapping (`brain.lots.merged_of`, git only): counted done, never a candidate, but a life item, which only its owner closes: it stays a candidate; `--no-merged` reads none |
 | depends_on | the store: an item after its open prerequisites |
 | placements | brain.placement ([placements.md](placements.md)): pinned, a choice, earliest, latest, before or after an era's stage, with an item, its own lot, out |
 | the rank | brain.ranking: the owner's priority, the owner's order, value over effort |

@@ -489,7 +489,7 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
 
 def _walk(root: Path | None, f: Path | None) -> tuple[list[tuple[object, Project]], dict[str, list[str]]]:
     """(each entry :func:`_load` goes through, with its project; each root -> the entries registered there), in the
-    registry's order. A hosted entry the walk skips is only in the second: it holds no root (:func:`_withheld`), yet
+    registry's order. A hosted entry the walk skips is only in the second: it holds no root (:func:`_claimant`), yet
     another hosted entry at its root is refused (:func:`_hosted_shared`)."""
     walked = [(e, p) for n, e in raw(root).items() if (p := _walked(str(n), e, f.parent)) is not None]
     at = _at_roots([p for _, p in walked])
@@ -525,10 +525,10 @@ def _claimant(name: str, entry, base: Path) -> Project | None:
     an entry that still names its ``root`` (both refused by check()). It is never loaded, yet it keeps that root and
     the files it would write there, so the next project at that root stays a sharer and never becomes its owner (fail
     closed: a typo never hands another project the owner's views, records or rendered files). A hosted one
-    (``backlog:``) keeps neither, its store being its host's: its callers never take it for an owner (:func:`_walk`,
-    :func:`_withheld`); it only counts as registered there (:func:`_hosted_shared`). None for a tenant mount, a notes
-    home (its root is the notes repo's, never a project's), a valid read-only entry (no root of its own) or a
-    malformed path."""
+    (``backlog:``) keeps neither, its store being its host's: it is never taken for an owner (:func:`_walk`,
+    :func:`holders`); it only counts as registered there (:func:`_hosted_shared`, :func:`lister`). None for a tenant
+    mount, a notes home (its root is the notes repo's, never a project's), a valid read-only entry (no root of its
+    own) or a malformed path."""
     if not isinstance(entry, dict) or is_mount(entry) or is_knowledge(entry):
         return None
     if not (bad_access(entry) or "root" in entry):
@@ -540,25 +540,31 @@ def _claimant(name: str, entry, base: Path) -> Project | None:
 
 
 def _withheld(root: Path | None = None) -> list[Project]:
-    """The entries the walk skips that still hold a root (:func:`_claimant`), in the registry's order; never a hosted
-    one, which writes no file at its root."""
+    """The entries the walk skips that are still registered at a root (:func:`_claimant`), in the registry's order: a
+    hosted one too, whose store :func:`lister` refuses though it holds no file there (:func:`holders`)."""
     f = registry_file(root)
     found = ((str(n), e) for n, e in raw(root).items() if _skipped(e))
-    return [p for p in (_claimant(n, e, f.parent) for n, e in found) if p is not None and p.backlog is None]
+    return [p for p in (_claimant(n, e, f.parent) for n, e in found) if p is not None]
 
 
 def holders(root: Path | None = None) -> list[Project]:
     """Every project that holds files at its root, in the registry's order: those loaded and the entries the walk
-    skips for their access value that still hold their root (:func:`_withheld`), so that a typo in an owner's access
-    never frees its views folder for the next project (:func:`view_clashes`)."""
+    skips for their access value that still hold their root (:func:`_withheld`; never a hosted one, which writes no file
+    there), so that a typo in an owner's access never frees its views folder for the next project
+    (:func:`view_clashes`)."""
     loaded = load(root)
-    withheld = {p.name: p for p in _withheld(root)}
+    withheld = {p.name: p for p in _withheld(root) if p.backlog is None}
     return [loaded.get(n) or withheld[n] for n in map(str, raw(root)) if n in loaded or n in withheld]
 
 
 def stores_of(p: Project) -> list[Path]:
     """The stores brain sync and check run for ``p``: those it lists, else its root's notes/graph (``stores: []``)."""
     return list(p.stores) or [p.root / "notes" / "graph"]
+
+
+def lifecycle_for(p: Project, store: Path) -> dict | None:
+    """``p``'s lifecycle when ``store`` is one of its own, else None: another project's items read their own props."""
+    return p.lifecycle if store.resolve() in {s.resolve() for s in stores_of(p)} else None
 
 
 def _files(p: Project) -> dict[str, list[Path]]:
@@ -783,7 +789,7 @@ def lister(store: Path, root: Path) -> Project | None:
     """The project registered at ``root`` (at its main checkout, for a worktree) that lists ``store``, else None:
     ``--store`` naming the store of a project that shares the root runs as that project, with its layout. Fail
     closed at a root several projects share: the store of one that is not loaded (one at a shared root without its
-    own files, or an owner skipped for its access value, :func:`_claimant`) is refused with the reason
+    own files, or one skipped for its access value, hosted or not, :func:`_claimant`) is refused with the reason
     (:func:`unloaded`), and a store none lists is refused too, never run as the owner with its defaults (the board,
     roadmap and decision stubs of the owner would be written with another store's items)."""
     key = _norm(store)
