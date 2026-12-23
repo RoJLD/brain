@@ -700,7 +700,7 @@ def row(tree: Tree, key: str, now: float | None = None, states: dict[str, str] |
                 "kids_live": sum(1 for k in kids if is_live(states[k])), "kids": len(kids),
                 "context": used, "budget": budget, "ctx_pct": _pct(used, budget)})
     rep = sessionwork.current(read_report(sid), out["host_id"]) if sid else {}
-    waits = background.awaited(sid, now, last_seen(node) / 1000) if states[key] == "idle" else []
+    waits = background.awaited(sid, now) if states[key] == "idle" else []
     return {**out, **({"background": waits} if waits else {}), **({"report": rep} if rep else {})}
 
 

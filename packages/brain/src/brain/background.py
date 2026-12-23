@@ -30,7 +30,7 @@ use to stop the same ids. Format: docs/formats.md « Truth-local files » (``ses
 **awaited** (wi-brain-background-wait) says what a session whose turn has ended still waits for: a command, an agent, a
 workflow or a monitor it left to the background, since when, and how long the same kind took it before. Its
 transcript alone says it, zero token: the launch in the tool's result, the end in the task's notification (one that
-carries a ``<status>``; a monitor's event does not) or in a TaskStop. The record above cannot: it holds a command's
+carries a ``<status>``; a monitor's event does not), which a quick command's launch may follow, or in a TaskStop. The record above cannot: it holds a command's
 start, never an agent, and no end. An agent written to after its end runs again. What the session's process took with it
 is not awaited: the session ended or started again since (its SessionStart hook, the ledger's events), or the reaper
 stopped it.
@@ -292,24 +292,41 @@ def read(session_id: str) -> list[dict]:
 _LAUNCH = (b"ackgroundTaskId", b"async_launched", b'"Monitor"')       # a result that names a task
 _MARKS = (*_LAUNCH, b"<task-notification>", b'"TaskStop"', b'"KillShell"', b'"SendMessage"', b'"SessionStart"')
 _CD_RE = re.compile(r"^\s*cd\s+(?:\"[^\"]*\"|'[^']*'|\S+)\s*(?:&&|;)\s*")
-_NOTE_RE = re.compile(r"<task-id>([^<]+)</task-id>(?:(?!<task-id>).)*?<status>(\w+)</status>", re.S)
+# a notification's own head: its task, then its status, never what its result or its event quotes
+_NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(?!status>|summary>|event>|result>)[a-z-]+>"
+                      r"[^<]*</[a-z-]+>)*\s*<status>(\w+)</status>")
+_PASSWORD_RE = re.compile(r"(\s(?:-u|--user)[ =]+)\S+:\S+|(\bsshpass\s+-p\s*|\s--password[ =]+|\bmysql\w*\b.*?\s-p)(?=\S)\S+")
+SPREAD = 3   # the earlier runs of a kind whose longest took this many times the shortest: a range is said, no usual time
 _NEW_PROCESS = ("startup", "resume")   # a SessionStart that is another process; a compaction or a /clear is not
 
 
 def _shown(command: str) -> str:
     """A command in a line: its leading ``cd`` dropped, secrets out, cut at :data:`WHAT_MAX`."""
     text = " ".join(_CD_RE.sub("", str(command)).split())
-    text = secretscan.clean_text(text[:SCAN_MAX])[0]
+    text = secretscan.clean_text(_PASSWORD_RE.sub(lambda m: (m.group(1) or m.group(2)) + "***", text[:SCAN_MAX]))[0]
     return text if len(text) <= WHAT_MAX else text[:WHAT_MAX - 1].rstrip() + "…"
+
+
+def _like(command: str) -> list[str]:
+    """What the runs of one kind of command share: its programs and the first one's first argument (``pytest tests``,
+    ``python train.py``, ``npm run dev``); [] when it runs none."""
+    from .usage_shell import commands
+    ran, words = commands(command), command.split()
+    if not ran:
+        return []
+    last = ran[0].split()[-1]
+    at = next((i for i, w in enumerate(words)
+               if re.split(r"[\\/]", w.strip("'\""))[-1].lower().removesuffix(".exe") == last), len(words))
+    return [*ran, next((w for w in words[at + 1:] if not w.startswith("-") and not w.isdigit()), "")]
 
 
 def _launched(name: str, inp: dict, res: dict) -> dict | None:
     """The task a call's result says it launched: {task, kind, what, like}, ``like`` what the earlier runs of the same
-    kind share (the command's programs, the agent's type, the workflow's name); None for any other call."""
-    from .usage_shell import SHELL_TOOLS, commands
+    kind share (:func:`_like`, the agent's type, the workflow's name); None for any other call."""
+    from .usage_shell import SHELL_TOOLS
     if name in SHELL_TOOLS and res.get("backgroundTaskId"):
         cmd = str(inp.get("command") or "")
-        return {"task": str(res["backgroundTaskId"]), "kind": "command", "what": _shown(cmd), "like": commands(cmd)}
+        return {"task": str(res["backgroundTaskId"]), "kind": "command", "what": _shown(cmd), "like": _like(cmd)}
     if name == "Monitor" and res.get("taskId"):
         what = str(inp.get("description") or inp.get("command") or "")
         return {"task": str(res["taskId"]), "kind": "monitor", "what": _shown(what), "like": []}
@@ -342,43 +359,51 @@ def runs(records: list[dict]) -> list[dict]:
     from .sessionwork import blocks
     calls: dict[str, tuple[str, dict]] = {}
     out: list[dict] = []
+    early: dict[str, tuple[str, str]] = {}   # a task notified before its launch's record: a command done at once
+    at = ""
 
-    def left() -> list[dict]:
-        return [r for r in out if not r["end"]]
-
-    def close(tasks, at: str, status: str) -> None:
-        for r in left():
-            if r["task"] in tasks:
+    def close(task: str, status: str) -> None:
+        for r in out:
+            if not r["end"] and task and task in (r["task"], r.get("name")):
                 r.update(end=at, status=status)
 
+    def answered(name: str, inp: dict, res: dict) -> None:
+        if name in ("TaskStop", "KillShell"):
+            for task in {str(d.get(k) or "") for d in (res, inp) for k in ("task_id", "shell_id")}:
+                close(task, "stopped")
+        elif name == "SendMessage" and res.get("success") is not False:
+            old = next((r for r in reversed(out) if r["kind"] == "agent" and inp.get("to")
+                        and inp["to"] in (r["task"], r.get("name"))), None)
+            if old and old["end"]:   # an agent written to after its end runs again
+                out.append({**old, "at": at, "end": "", "status": ""})
+        elif new := _launched(name, inp, res):
+            end, status = early.pop(new["task"], ("", ""))
+            out.append({**new, "at": at, "end": end, "status": status})
+
     for rec in records:
-        at = str(rec.get("timestamp") or "")
+        at = str(rec.get("timestamp") or at)
         hook = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else {}
         if hook.get("hookEvent") == "SessionStart" and str(hook.get("hookName")).split(":")[-1] in _NEW_PROCESS:
-            close({r["task"] for r in left()}, at, "gone")
+            for r in out:
+                close(r["task"], "gone")
         for task, status in _notes(rec):
-            close({task}, at, status)
+            if not any(r["task"] == task for r in out):
+                early[task] = (at, status)
+            close(task, status)
         for b in blocks(rec):
             if b.get("type") == "tool_use":
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                 calls[str(b.get("id"))] = (str(b.get("name")), inp)
-                old = next((r for r in reversed(out) if inp.get("to") and r["kind"] == "agent" and r["end"]
-                            and inp["to"] in (r["task"], r.get("name"))), None) if b.get("name") == "SendMessage" else None
-                if old:   # an agent written to after its end runs again
-                    out.append({**old, "at": at, "end": "", "status": ""})
-            elif b.get("type") == "tool_result":
-                name, inp = calls.get(str(b.get("tool_use_id")), ("", {}))
-                res = rec.get("toolUseResult") if isinstance(rec.get("toolUseResult"), dict) else {}
-                if name in ("TaskStop", "KillShell"):
-                    close({str(res.get("task_id") or inp.get("task_id") or inp.get("shell_id"))}, at, "stopped")
-                elif new := _launched(name, inp, res):
-                    out.append({**new, "at": at, "end": "", "status": ""})
+            elif b.get("type") == "tool_result" and not b.get("is_error"):
+                res = rec.get("toolUseResult")
+                answered(*calls.get(str(b.get("tool_use_id")), ("", {})), res if isinstance(res, dict) else {})
     return out
 
 
 def _seconds(start: str, end: str) -> float:
     from . import transcript
-    a, b = transcript.parse_ts(start), transcript.parse_ts(end)
+    a, b = ((t if t.tzinfo else t.replace(tzinfo=timezone.utc)) if t else None
+            for t in map(transcript.parse_ts, (start, end)))
     return max(0.0, (b - a).total_seconds()) if a and b else 0.0
 
 
@@ -390,14 +415,16 @@ def _process_ended(session_id: str, now: float | None = None) -> str:
                                                       or e.get("source") in _NEW_PROCESS)), default="")
 
 
-def awaited(session_id: str, now: float | None = None, last_seen: float | None = None) -> list[dict]:
+def awaited(session_id: str, now: float | None = None) -> list[dict]:
     """What the session's background tasks still run, the oldest first: [{task, kind, what, since, for_s}], and
-    ``usual_s`` and ``runs`` (the median of how many) once a task of the same kind has completed in it. Read of a session
-    whose turn has ended; [] without a transcript here, or when ``last_seen`` (seconds) is over :data:`WAIT_S` ago."""
-    if last_seen is not None and (time.time() if now is None else now) - last_seen > WAIT_S:
-        return []
+    ``usual_s``, ``range_s`` and ``runs`` (the median, the shortest and longest, of how many) once a task of the same kind
+    has completed in it. Read of a session whose turn has ended; [] without a transcript here, or when it was last
+    written over :data:`WAIT_S` ago."""
     f = paths.find_transcript(session_id) if session_id else None
-    if f is None:
+    try:
+        if f is None or (time.time() if now is None else now) - f.stat().st_mtime > WAIT_S:
+            return []
+    except OSError:
         return []
     from . import sessionwork
     every = runs(sessionwork.with_calls(sessionwork.lines_back(f, most=WAIT_READ), _MARKS))
@@ -409,11 +436,12 @@ def awaited(session_id: str, now: float | None = None, last_seen: float | None =
     at = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).isoformat()
     out = []
     for r in left:
-        took = [_seconds(x["at"], x["end"]) for x in every if r["like"] and x["status"] == "completed"
-                and (x["kind"], x["like"]) == (r["kind"], r["like"])]
+        took = [s for x in every if r["like"] and x["status"] == "completed"
+                and (x["kind"], x["like"]) == (r["kind"], r["like"]) and (s := _seconds(x["at"], x["end"])) > 0]
         out.append({"task": r["task"], "kind": r["kind"], "what": r["what"], "since": r["at"],
                     "for_s": int(_seconds(r["at"], at)),
-                    **({"usual_s": int(statistics.median(took)), "runs": len(took)} if took else {})})
+                    **({"usual_s": int(statistics.median(took)), "range_s": [int(min(took)), int(max(took))],
+                        "runs": len(took)} if took else {})})
     return out
 
 
@@ -428,8 +456,10 @@ def wait_text(w: dict) -> str:
     from .cockpit import ago
     usual = ""
     if w.get("runs"):
-        usual = f"; usually {ago(w['usual_s'])}, {w['runs']} runs" if w["runs"] > 1 else \
-            f"; {ago(w['usual_s'])} the time before"
+        low, high = w["range_s"]
+        usual = f"; {ago(high)} the time before" if w["runs"] == 1 else \
+            f"; {ago(low)} to {ago(high)} before, {w['runs']} runs" if high > SPREAD * low else \
+            f"; usually {ago(w['usual_s'])}, {w['runs']} runs"
     what = f"`{w['what']}`" if w["kind"] == "command" else w["what"]
     return f"{w['kind']} {what}, since {w['since'][11:16]} UTC ({ago(w['for_s'])}{usual})"
 

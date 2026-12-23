@@ -292,14 +292,15 @@ def awaited(tmp_path):
 
 
 def test_a_session_waits_for_a_command_since_when_and_as_long_as_usual(awaited):
-    """The command without its cd, its age, the median of the earlier runs of the same programs, whatever their
-    arguments; one that failed or was stopped says nothing of how long it takes."""
+    """The command without its cd, its age, the median of the earlier runs of the same programs on the same first
+    argument; one that failed or was stopped says nothing of how long it takes, nor does another file's."""
     before = [_shell(1, 200, "cd /lab && pytest tests -q", "b1"), _note("b1", 185),
-              _shell(2, 170, "cd /lab && pytest tests/test_x.py", "b2"), _note("b2", 159, queued=False),
-              _shell(3, 150, "pytest -x", "b3"), _note("b3", 149, "failed")]
+              _shell(2, 170, "cd /lab && pytest -x tests", "b2"), _note("b2", 159, queued=False),
+              _shell(3, 150, "pytest tests", "b3"), _note("b3", 149, "failed"),
+              _shell(5, 140, "pytest tests/test_x.py", "b5"), _note("b5", 139)]
     (w,) = awaited(before, _shell(4, 12, "cd /lab && pytest tests -n 4", "b4"))
     assert w == {"task": "b4", "kind": "command", "what": "pytest tests -n 4", "since": _at(12), "for_s": 720,
-                 "usual_s": 780, "runs": 2}
+                 "usual_s": 780, "range_s": [660, 900], "runs": 2}
     assert background.wait_text(w) == "command `pytest tests -n 4`, since 11:48 UTC (12 min; usually 13 min, 2 runs)"
 
 
@@ -307,8 +308,18 @@ def test_no_usual_duration_is_said_when_none_is_known(awaited):
     (w,) = awaited(_shell(1, 60, "make docs", "b1"), _note("b1", 55), _shell(2, 3, "pytest tests", "b2"))
     assert "usual_s" not in w and "runs" not in w
     assert background.wait_text(w) == "command `pytest tests`, since 11:57 UTC (3 min)"
-    (w,) = awaited(_shell(1, 60, "pytest a", "b1"), _note("b1", 55), _shell(2, 3, "pytest tests", "b2"))
+    (w,) = awaited(_shell(1, 60, "pytest tests", "b1"), _note("b1", 55), _shell(2, 3, "pytest tests -q", "b2"))
     assert background.wait_text(w).endswith("(3 min; 5 min the time before)")
+    (w,) = awaited(_shell(1, 90, "pytest tests", "b1"), _note("b1", 85), _shell(2, 80, "pytest tests", "b2"),
+                   _note("b2", 40), _shell(3, 3, "pytest tests", "b3"))
+    assert background.wait_text(w).endswith("(3 min; 5 min to 40 min before, 2 runs)")   # no usual time in that
+
+
+def test_the_runs_of_one_kind_share_their_first_argument():
+    for one, other, same in (("python train.py --n 4", "python -u train.py", True), ("python a.py", "python b.py", False),
+                             ("uv run pytest", "uv run ruff check", False), ("npm run dev", "npm run test", False),
+                             ("cd /a && make", "cd /b && make", True), ("sleep 5", "sleep 5", True)):
+        assert (background._like(one) == background._like(other)) is same, (one, other)
 
 
 @pytest.mark.parametrize("end", [
@@ -329,6 +340,34 @@ def test_a_finished_task_is_not_awaited(awaited, brain_home, end):
     assert awaited() == []   # the record alone: a start the transcript does not hold is nobody's wait
 
 
+def test_a_notification_written_before_its_launchs_record_ends_it(awaited):
+    """A quick command: 2 of the 11 waits said on a real day were tasks done before their launch was written."""
+    call, answer = _shell(1, 20, "git status", "b1")
+    assert awaited(call, _note("b1", 20), answer) == []
+    (w,) = awaited(call, _note("b1", 20), answer, _shell(2, 5, "git status", "b2"))
+    assert "usual_s" not in w   # nor does it say how long the next one takes
+
+
+def test_a_call_that_failed_changes_nothing(awaited):
+    def failed(tool, **inp):
+        said = _answer(9, 5, "refused")
+        said["message"]["content"][0]["is_error"] = True
+        said["toolUseResult"] = "Error: refused"
+        return [_use(9, tool, 5, **inp), said]
+    assert len(awaited(_shell(1, 20, "pytest tests", "b1"), failed("TaskStop", task_id="b1"))) == 1
+    ended = [_agent(2, 30, "a1", name="mapper"), _note("a1", 25)]
+    assert awaited(ended, failed("SendMessage", to="mapper", message="x")) == []
+    unsent = [_use(9, "SendMessage", 5, to="a1", message="x"), _answer(9, 5, success=False)]
+    assert awaited(ended, unsent) == []
+    # a name two agents had is the last one's; a stop by name, with no result of its own, ends it
+    running = [ended, _agent(3, 10, "a2", name="mapper")]
+    (w,) = awaited(running, _use(4, "SendMessage", 5, to="mapper", message="x"), _answer(4, 5, success=True))
+    assert w["task"] == "a2"
+    stop = [_use(5, "TaskStop", 2, task_id="mapper"), _answer(5, 2)]
+    stop[1]["toolUseResult"] = None
+    assert awaited(running, stop) == []
+
+
 def test_what_ends_nothing(awaited):
     """A monitor's event, a notification quoted in a tool's output, a compaction, the undated copies of what was sent."""
     quoted = _answer(8, 4, _note("b1", 4)["content"])
@@ -336,8 +375,11 @@ def test_what_ends_nothing(awaited):
                                                                  "input": {"to": "a1", "message": "more"}}]}}
     compact = {"type": "attachment", "timestamp": _at(3), "attachment": {
         "type": "hook_success", "hookEvent": "SessionStart", "hookName": "SessionStart:compact"}}
+    told = _note("a1", 10)   # an agent's own report quotes another task's notification
+    told["content"] = told["content"].replace("</task-notification>", "<result><task-id>b1</task-id><status>completed"
+                                              "</status></result></task-notification>")
     monitor = [_use(5, "Monitor", 9, description="CI of the lab", command="until x"), _answer(5, 9, taskId="m1")]
-    found = awaited(_shell(1, 20, "pytest tests", "b1"), _agent(2, 15, "a1"), _note("a1", 10), monitor,
+    found = awaited(_shell(1, 20, "pytest tests", "b1"), _agent(2, 15, "a1"), told, monitor,
                     _note("m1", 6, status=""), quoted, compact, copy)
     assert [(w["kind"], w["what"]) for w in found] == [("command", "pytest tests"), ("monitor", "CI of the lab")]
 
@@ -348,9 +390,11 @@ def test_agents_and_workflows_are_awaited_and_one_written_to_runs_again(awaited)
     first = [_agent(1, 50, "a1", name="mapper"), _note("a1", 44)]
     (w,) = awaited(first, flow)
     assert background.wait_text(w) == "workflow review-lab, since 11:30 UTC (30 min)"
-    (w,) = awaited(first, flow, _note("w1", 20), _use(4, "SendMessage", 2, to="mapper", message="And the docs?"))
+    sent = _answer(4, 2, success=True)
+    (w,) = awaited(first, flow, _note("w1", 20), _use(4, "SendMessage", 2, to="mapper", message="And the docs?"), sent)
     assert (w["kind"], w["what"], w["for_s"], w["usual_s"]) == ("agent", "Explore: Map the lab", 120, 360)
-    assert awaited(first, flow, _note("w1", 20), _use(4, "SendMessage", 2, to="a1", message="More?"), _note("a1", 1)) == []
+    assert awaited(first, flow, _note("w1", 20), _use(4, "SendMessage", 2, to="a1", message="More?"), sent,
+                   _note("a1", 1)) == []
 
 
 def test_a_task_the_sessions_process_took_with_it_is_not_awaited(awaited, brain_home):
@@ -368,6 +412,25 @@ def test_a_task_the_sessions_process_took_with_it_is_not_awaited(awaited, brain_
 def test_an_awaited_command_never_shows_a_secret(awaited):
     (w,) = awaited(_shell(1, 2, "curl -H 'Authorization: Bearer ghp_" + "a1B2" * 9 + "' https://lab.example", "b1"))
     assert "ghp_a1B2" not in w["what"]
+    for command in ("curl -u ada:hunter2 https://lab.example",   # gitleaks:allow (an invented password)
+                    "sshpass -p hunter2 ssh lab", "mysql -u ada -phunter2 lab"):
+        (w,) = awaited(_shell(1, 2, command, "b1"))
+        assert "hunter2" not in w["what"] and "***" in w["what"]
+
+
+def test_an_odd_record_never_stops_the_reader(awaited):
+    """brain sessions tree reads every idle session: one odd line must not stop it."""
+    odd = [{"type": "user", "timestamp": _at(9), "toolUseResult": r, "message": {"content": c}}
+           for r in ("text", ["x"], None, {"status": "async_launched"}) for c in (None, "x", [None, {"type": "tool_result"}])]
+    bare = [_use(1, "Bash", 20, command="pytest tests"), _answer(1, 20, backgroundTaskId="b1")]
+    for r in bare:
+        r["timestamp"] = _at(20).rstrip("Z")   # no timezone: read as UTC
+    undated = _note("b2", 1)
+    del undated["timestamp"]
+    (w,) = awaited(odd, {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "x", "name": "Bash",
+                                                                         "input": "ls"}]}},
+                   bare, _shell(2, 10, "make", "b2"), undated)
+    assert (w["task"], w["for_s"]) == ("b1", 1200)
 
 
 def test_the_session_tree_prints_the_wait_instead_of_idle(awaited, tmp_path, monkeypatch, capsys):
@@ -380,12 +443,10 @@ def test_the_session_tree_prints_the_wait_instead_of_idle(awaited, tmp_path, mon
     now = time.time()
     monkeypatch.setitem(globals(), "NOW", now)
 
-    def seen(hours):
-        (d / f"{host}.json").write_text(json.dumps({"sessionId": host, "cliSessionId": SID, "title": "The suite",
-                                                    "lastActivityAt": int((now - hours * 3600) * 1000)}), encoding="utf-8")
-    seen(0)
+    (d / f"{host}.json").write_text(json.dumps({"sessionId": host, "cliSessionId": SID, "title": "The suite",
+                                                "lastActivityAt": int(now * 1000)}), encoding="utf-8")
     end = {"type": "system", "subtype": "stop_hook_summary", "timestamp": _at(12)}
-    awaited(_shell(1, 60, "pytest a", "b1"), _note("b1", 45), _shell(2, 12, "cd /lab && pytest tests", "b2"), end)
+    awaited(_shell(1, 60, "pytest tests", "b1"), _note("b1", 45), _shell(2, 12, "cd /lab && pytest tests", "b2"), end)
     said = f"waits for command `pytest tests`, since {_at(12)[11:16]} UTC (12 min; 15 min the time before)"
     assert cli.main(["sessions", "tree", host]) == 0
     out = capsys.readouterr().out
@@ -398,6 +459,7 @@ def test_the_session_tree_prints_the_wait_instead_of_idle(awaited, tmp_path, mon
     assert cli.main(["sessions", "show", host, "--json"]) == 0
     r = json.loads(capsys.readouterr().out)
     assert r["state"] == "idle" and [w["task"] for w in r["background"]] == ["b2"]
-    seen(30)
+    t = tmp_path / "claude-config" / "projects" / "E--lab" / f"{SID}.jsonl"
+    os.utime(t, (now - 30 * 3600, now - 30 * 3600))   # silent for more than a day
     assert cli.main(["sessions", "tree", host]) == 0
     assert " idle " in capsys.readouterr().out
