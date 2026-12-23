@@ -75,6 +75,38 @@ def _store(args, root: Path) -> Path:
     return projects.stores_of(_project(args, root))[0]
 
 
+def _plan_scope(args, root: Path):
+    """The slice of a store a planning command reads (brain.hosted.Scope: brain wave plan, propose, placements, next):
+    brain.hosted.for_command; exit 2, with the reason, when it cannot be resolved."""
+    from .. import hosted
+    given = _given_store(args, root) if getattr(args, "store", None) else None
+    try:
+        p = _project(args, root)
+    except SystemExit:
+        if given is None:
+            raise
+        p = None   # a store no registered project names: read whole, as before
+    try:
+        return hosted.for_command(p, root, given, getattr(args, "where", None))
+    except hosted.HostedError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
+
+def _hosted_refused(args, root: Path, what: str) -> bool:
+    """Whether ``what`` (a wave command that acts on whole waves) is refused for a hosted project named without
+    --store (brain.hosted.refusal, said on stderr; the caller exits 2)."""
+    from .. import hosted
+    try:
+        p = None if getattr(args, "store", None) else _project(args, root)
+    except SystemExit:
+        return False
+    if p is None or hosted.declared(p) is None:
+        return False
+    print(hosted.refusal(p, root, what), file=sys.stderr)
+    return True
+
+
 def _read_stores(args, root: Path) -> list[Path]:
     """The stores a read command searches (brain.reads): --store, else the project's stores that hold a schema."""
     if getattr(args, "store", None):
@@ -87,11 +119,12 @@ def _print_json(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
 
-def _kinds(args, root: Path, store: Path):
-    """What the typologies of ``store``'s items are read with (brain.typologies.Kinds): the project's lifecycle when the
-    store is its own, the brain's catalog. CatalogError, a ValueError, on a broken install."""
+def _kinds(scope, root: Path):
+    """What the typologies of ``scope``'s items (:func:`_plan_scope`) are read with (brain.typologies.Kinds): the
+    lifecycle of the project whose store it is, a hosted slice's its host's, and the brain's catalog, as brain wave
+    close-merged reads them there. CatalogError, a ValueError, on a broken install."""
     from .. import config, typologies
-    return typologies.Kinds(projects.lifecycle_for(_project(args, root), store), typologies.load(config.load(root)))
+    return typologies.Kinds(scope.lifecycle, typologies.load(config.load(root)))
 
 
 def _repos(args, root: Path) -> list[projects.Repo]:

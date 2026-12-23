@@ -828,13 +828,20 @@ another wave's former id, or a name another node answers to, is refused); and `b
 release a value names (`0.2.9 (decided ...)` is 0.2.9) from `--from` on, the earlier releases (already tagged) listed
 and left out, the other values (letters, free text) listed for the owner to place.
 
-`brain wave plan [X.Y.Z] [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]` composes a wave's
-lots at zero token (default: the current wave; `brain.lots`). First, the items merged but not closed count as done:
+`brain wave plan [X.Y.Z | --open] [--where K=V]... [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]` composes a wave's
+lots at zero token (default: the current wave; `brain.lots`). `--open` cuts the lots of the open items that sit in no
+wave instead (`brain.hosted.with_open`): no release label, no quick-win or starvation slot and no carry-with (there are
+no places to fill), the merges read since the last tag before the current wave's release; `--json` says `open: true`
+and its `id` is `wave-open`, a set no store holds. `--where K=V` (K `repo` or `module`, an exact match as a hosted
+project's filter, V a name or names comma-separated, repeatable, every one holding) narrows the plan within the
+project's slice; a hosted project (`backlog:` in the registry, « Hosted projects ») is planned from its host's store,
+filtered, and `--json` carries the `scope` read (project, store, host, chain, where). First, the items merged but not closed count as done:
 `brain wave close-merged`'s mapping (`brain.closemerged.overlay`, git only: the PRs merged in the project's repos since
 the last tag before the wave's release, each mapped to its items by the changelog fragment it adds or an item id in its
 title) takes them out of the lots, the rounds and the quick-win slot's candidates and makes them satisfied
 prerequisites, the wave's own listed in the plan's head (« Merged, to close (N) », with the `close-merged --write` that
-closes them) and the others as prerequisites satisfied; a repo that cannot be read (no tag before the release, not a
+closes them; a narrowed plan, a hosted slice or `--where`, says to close each by hand instead, since close-merged acts
+on the whole wave) and the others as prerequisites satisfied; a repo that cannot be read (no tag before the release, not a
 repo, git failing) maps nothing and is said, its items open, as are those of a PR merged by rebase (no trace on the
 branch); so does a repo with no changelog fragment folder (a planning repo, whose PR titles name the items they file),
 which `close-merged` itself still reads. A merged item that still holds work stays open, listed as « merged, work left,
@@ -894,8 +901,8 @@ wave's first round, and that line; it counts the merged items done too (its wave
 groups), said in one line, and the ones kept open, or left to their owner, in others. When the typology catalog
 cannot be read (a broken install), no life item can be told: `brain next` goes on with every merged item counted open
 and says so on stderr (`--json`: `errors`), as `brain next --all` does in its own `errors`, while `brain wave plan` and
-`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:` the
-same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
+`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:`, or
+a production checkout on another drive than its root (no relative path leads to it), the same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
 reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
@@ -2833,14 +2840,62 @@ holds `title` and `access` only, no command loads or names it (`--project` refus
 `brain projects`, `brain status --all` and `brain check --all` count it. Only `read` is read only: any other value
 than `read` or `write` is invalid, named as such by `brain check --all`, `--project` and the rules' scopes and packs,
 and the entry is never loaded (it needs brain 0.3.0 or later on every machine: an older brain loads it as a full
-project). Several projects may share a root: the first
+project). Several projects may share a root (a hosted project aside: « Hosted projects »): the first
 registered owns it (its records, its decision queue, its rendered files, its repo for `brain audit`), and each next
 one declares its own store, journal and decision log (the defaults are the owner's: until it does, it is not loaded,
 and `brain check --all` says what to declare). A first entry the brain skips for its `access` value (a typo, or
-`access: read` with a `root:` still there) keeps owning its root, so the next one never takes it over. Its board and roadmap sit beside its store (`prog/graph` writes
-`prog/kanban_graph.md`), as do those of a project's second store. At such a root, `brain sync`, `check` and `refresh`
+`access: read` with a `root:` still there) keeps owning its root, so the next one never takes it over; a hosted entry
+the brain skips never does, since it writes nothing there. A sharer's board and roadmap sit beside its store
+(`prog/graph` writes `prog/kanban_graph.md`), as do those of a project's second store. At such a root, `brain sync`, `check` and `refresh`
 cover every project registered there, and `--store prog/graph` runs as the project that lists that store.
 `examples/projects.yaml` has both.
+
+### Hosted projects: a backlog in another project's store
+
+A project whose items live in another project's store declares it (`brain.hosted`), instead of a store of its own:
+
+```yaml
+kiosk:
+  root: ../kiosk
+  backlog: {in: my-project, where: {any: [{repo: kiosk}, {module: K1}]}}
+```
+
+- `in` names the host, a registered project (an id or an alias), or `<project>:<store>` for one of its stores
+  (relative to its root). A host may be hosted itself: the scope is resolved up the chain at any depth, every level's
+  filter holding, so a sub-project of a hosted project plans the slice of its slice; a chain that comes back on itself
+  is refused.
+- `where` is the filter, a clause of one key (grammar 1): `{repo: NAME}` (an item whose `props.repo` or `props.repos`
+  names it), `{module: ID}` (`props.module`), each a name or a list of names, `{any: [...]}` and `{all: [...]}`. A prop
+  may hold several values, comma-separated or as a list; each is compared whole and without case, never as a
+  substring (`module: K1` does not take `K10`).
+- The grammar narrows: a clause this engine does not know is a note of `brain check --all` in read mode (an error in
+  strict mode, as in CI) and refuses the project wherever it is resolved, since skipping a clause would widen or narrow
+  the slice in silence. A later engine's clause lands in a registry once every machine runs that engine; an engine
+  before this key notes the key and plans nothing for the project, as before.
+- A hosted project declares no `stores:` (`brain check --all` refuses both) and has a root of its own: at a root
+  another project is registered at (one skipped for its `access` value included), it is not loaded, whichever entry
+  comes first, nor is any other hosted entry there (none of them owns that root, so the project that does is never
+  refused for them; `brain check --all` names each one), since its store there would be the other's.
+- `brain check --all` also resolves each host chain: a host that is not a loaded project, or a chain that comes back
+  on itself, is an error there (a host store missing on the machine that checks is left to the planner's refusal).
+
+`brain wave plan`, `brain wave propose`, `brain wave placements` and `brain next` read a project through this scope:
+its own store, or its host's store with its filter (a filtered `brain.waves.Plan`: the cutter, the ranking and the
+placements unchanged; a prerequisite outside the slice is still read, never planned), its host's records, claims and
+`config.json`, its own repos then its hosts'. The host's lifecycle types the slice's items, as its `close-merged` reads
+them: a merged item of a life host stays open to its owner. A project of the chain whose repos cannot be
+resolved (a bad `repos:` entry, a production checkout on another drive) is said, and what merged in its repos alone
+counts open. The host's items stay the context: a slice item placed after or with a
+host item keeps that placement, and `propose` drafts a slice item that depends on a host item the host placed in a
+wave after that wave. A backlog that cannot be resolved (a bad entry, a host not loaded, a cycle, a chain that ends
+at no store) is refused, exit 2, with why; a project without a backlog reads its own store as before. `--store PATH`
+reads that store in place of the scope's, the project's filter kept. `brain next` on a hosted slice says the scope in
+its first line (`--json`: `scope`, and `host`), points at the host for its waves (`brain --project <host> next`), and
+shows the lots of the slice's open items in no wave (as `brain wave plan --open` cuts them, its merges read the same
+way) when the host's current wave holds none of them; its priority lane and its review debts are the slice's alone.
+The host's waves stay the host's: `brain wave add`, `close`, `check`, `close-merged`, `rename`, `import` and `retro`,
+which act on whole waves, refuse a hosted project (exit 2) and name the last host of its chain; its own waves come
+later. Every other command still reads a project's own stores.
 
 ### Project ids: aliases, labels, tombstones
 
