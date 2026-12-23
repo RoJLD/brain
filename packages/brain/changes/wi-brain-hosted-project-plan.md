@@ -7,5 +7,6 @@ section: Added
   cannot be resolved (a clause the engine does not know, a host not loaded, a cycle) is refused with exit 2, and the
   wave commands that act on whole waves (`add`, `close`, `check`, `close-merged`, `rename`, `import`, `retro`) refuse a
   hosted project and name its host. `brain check --all` checks the key and resolves the host chains. `brain wave plan
-  --open` cuts the lots of the open items in no wave, and `--where K=V` narrows a plan; `wave propose` drafts a store
-  with no wave from the first place (`wi-brain-hosted-project-plan`).
+  --open` cuts the lots of the open items in no wave, and `--where K=V` narrows a plan (a narrowed plan says to close
+  its merged items by hand); `wave propose` drafts a store with no wave from the first place
+  (`wi-brain-hosted-project-plan`).

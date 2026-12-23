@@ -48,7 +48,8 @@ check count them. ``access: write`` is the default, the brain writing the projec
 and the entry is not loaded until it is one (the key narrows: a typo never opens a way in). A brain older than the one
 that knows the key reads such an entry as a full project, so it lands in a registry only once every machine runs it.
 
-**Projects that share a root.** The first project registered at a root owns it; each next one gets
+**Projects that share a root.** The first project registered at a root owns it (a hosted entry, ``backlog:``, is never
+loaded at a shared root, whichever comes first: brain.hosted); each next one gets
 ``Project.shares_root_with`` (the owner's name). It spans no repo by default, and the brain runs only its stores'
 passes for it: the root's own (the records and their view, the decision queue, the rendered files, the links and
 FEATURES.md, the public gate, the hygiene line) stay the owner's. It declares its own stores, journal and decision log
@@ -256,7 +257,8 @@ class Project:
     ledgers: dict[str, Path] = field(default_factory=dict)
     shared_ids: dict = field(default_factory=dict)
     plugin: object = None            # its command plugin as declared (brain.plugins)
-    shares_root_with: str = ""       # the project registered first at this root, which owns it ('': this one does)
+    shares_root_with: str = ""       # the project registered first at this root, which owns it ('': this one does);
+    # a hosted entry (brain.hosted) is never loaded at a shared root, so it never owns one
     standards: object = None         # its standards: opt-in as declared (brain.standards.selection); None: none
     registry_dir: Path | None = None  # the registry's folder: where its standards.catalogs are read from
     formats: object = None           # its formats: as declared (brain.formats.formats_of)
@@ -417,7 +419,8 @@ def load(root: Path | None = None) -> dict[str, Project]:
     """The registered projects; a tenant mount and a read-only project are not, so no command that walks them reads
     into the one or writes into the other. A project registered at a root another one holds (registered before it)
     shares it: ``shares_root_with`` names that owner; it is loaded only once it declares its own files
-    (:func:`_claims`). An owner skipped for its access value still holds its root (:func:`_claimant`)."""
+    (:func:`_claims`). An owner skipped for its access value still holds its root (:func:`_claimant`). A hosted entry
+    (``backlog:``, brain.hosted) at a root another entry is registered at is never loaded, whichever comes first."""
     return _load(root)[0]
 
 
@@ -457,16 +460,18 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
     f = registry_file(root)
     out: dict[str, Project] = {}
     refused: dict[str, tuple[Project, list[str]]] = {}
-    owners = _hosted_never_own(root, f)
+    owners: dict[str, str] = {}
     held: dict[str, dict[str, tuple[str, str]]] = {}   # root -> normalised path -> (the project that holds it, kind)
-    for name, entry in raw(root).items():
+    walked = [(e, p) for n, e in raw(root).items() if (p := _walked(str(n), e, f.parent)) is not None]
+    at = _at_roots([p for _, p in walked])
+    for entry, p in walked:
         skipped = _skipped(entry)
-        p = _claimant(str(name), entry, f.parent) if skipped else None
-        if skipped and p is None:
-            continue
         entry = entry if isinstance(entry, dict) else {}
-        p = p or _project(str(name), entry, _resolve_root(str(entry.get("root") or "."), f.parent))
         p.registry_dir = f.parent
+        why = [] if skipped else _hosted_shared(p, at)   # brain.hosted: a root of its own, whatever the order
+        if why:
+            refused[p.name] = (p, why)
+            continue
         owner = owners.setdefault(_norm(p.root), p.name)
         p.shares_root_with = "" if owner == p.name else owner
         files = held.setdefault(_norm(p.root), {})
@@ -482,22 +487,27 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
     return out, refused
 
 
-def _hosted_never_own(root: Path | None, f: Path) -> dict[str, str]:
-    """Each root's owner among the entries that declare no backlog (brain.hosted), in the registry's order: a hosted
-    project never owns a root another project is registered at, whichever comes first, so it is the one refused there
-    (:func:`_claims`), never its host."""
-    owners: dict[str, str] = {}
-    for name, entry in raw(root).items():
-        if isinstance(entry, dict) and "backlog" not in entry:
-            p = _claimant(str(name), entry, f.parent) if _skipped(entry) else None
-            if p is None and not _skipped(entry):
-                try:
-                    p = _project(str(name), entry, _resolve_root(str(entry.get("root") or "."), f.parent))
-                except (TypeError, ValueError):
-                    p = None
-            if p is not None:
-                owners.setdefault(_norm(p.root), p.name)
-    return owners
+def _at_roots(walked: list[Project]) -> dict[str, list[str]]:
+    """Each root -> the entries registered there, in the registry's order."""
+    at: dict[str, list[str]] = {}
+    for p in walked:
+        at.setdefault(_norm(p.root), []).append(p.name)
+    return at
+
+
+def _hosted_shared(p: Project, at: dict[str, list[str]]) -> list[str]:
+    """Why a hosted entry (brain.hosted) is not loaded: another entry is registered at its root ([] otherwise)."""
+    others = [n for n in at.get(_norm(p.root), ()) if n != p.name]
+    return [_shared_hosted(p.name, others[0])] if p.backlog is not None and others else []
+
+
+def _walked(name: str, entry, base: Path) -> Project | None:
+    """The project an entry gives the registry's walk (:func:`_load`): its claimant for an entry the walk skips
+    (:func:`_claimant`, None when it holds no root), else the project as declared."""
+    if _skipped(entry):
+        return _claimant(name, entry, base)
+    entry = entry if isinstance(entry, dict) else {}
+    return _project(name, entry, _resolve_root(str(entry.get("root") or "."), base))
 
 
 def _claimant(name: str, entry, base: Path) -> Project | None:
@@ -549,13 +559,11 @@ def _files(p: Project) -> dict[str, list[Path]]:
 
 
 def _claims(p: Project, entry: dict, held: dict[str, tuple[str, str]]) -> list[str]:
-    """Why ``p``, at a root a project registered before it owns, cannot be loaded: a store, journal or decision log
-    it does not declare (the defaults are the owner's), or a file a project registered there before it holds, of any
-    kind (a journal that is the owner's decision log), or a decision log outside the root (a decision's anchor is a
-    path inside it). A hosted project (brain.hosted) is never loaded there: it may declare no store of its own."""
+    """Why ``p``, at a root a project registered before it owns (a hosted entry aside: :func:`_load` refuses it at a
+    shared root, never as its owner), cannot be loaded: a store, journal or decision log it does not declare (the
+    defaults are the owner's), or a file a project registered there before it holds, of any kind (a journal that is
+    the owner's decision log), or a decision log outside the root (a decision's anchor is a path inside it)."""
     owner = p.shares_root_with
-    if p.backlog is not None:
-        return [_shared_hosted(p.name, owner)]
     errors = []
     for key, kind in (("stores", "store"), ("journal", "journal"), ("decisions", "decision log")):
         if not _paths(entry.get(key)):
@@ -806,7 +814,7 @@ def cwd_worktree(project: Project, cwd: str | Path | None = None) -> Path | None
 
 def for_root(root: Path) -> Project:
     """The registered project whose root is ``root``, the first registered there when several share it (it owns the
-    root), else one with the default layout named after the folder."""
+    root; a hosted entry never does), else one with the default layout named after the folder."""
     root = root.resolve()
     for p in load(root).values():
         if p.root == root:
@@ -1101,7 +1109,6 @@ def check(root: Path | None = None) -> list[str]:
         errors += why
     from . import hosted
     errors += hosted.chain_errors(loaded, root)
-    errors += [_shared_hosted(p.name, o) for p in loaded.values() for o in _sharers(p, loaded) if p.backlog is not None]
     for p in loaded.values():
         try:
             repos = repos_of(p)
@@ -1117,11 +1124,6 @@ def check(root: Path | None = None) -> list[str]:
 def _shared_hosted(name: str, other: str) -> str:
     return (f"project {name}: hosted (backlog:), it shares its root with {other}: a hosted project has a root of its "
             "own (its store would be the other's: brain.hosted)")
-
-
-def _sharers(p: Project, loaded: dict[str, Project]) -> list[str]:
-    """The other loaded projects registered at ``p``'s root."""
-    return [n for n, q in loaded.items() if n != p.name and _norm(q.root) == _norm(p.root)]
 
 
 def _backlog_errors(where: str, entry: dict) -> list[str]:

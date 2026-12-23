@@ -824,7 +824,8 @@ filtered, and `--json` carries the `scope` read (project, store, host, chain, wh
 the last tag before the wave's release, each mapped to its items by the changelog fragment it adds or an item id in its
 title) takes them out of the lots, the rounds and the quick-win slot's candidates and makes them satisfied
 prerequisites, the wave's own listed in the plan's head (« Merged, to close (N) », with the `close-merged --write` that
-closes them) and the others as prerequisites satisfied; a repo that cannot be read (no tag before the release, not a
+closes them; a narrowed plan, a hosted slice or `--where`, says to close each by hand instead, since close-merged acts
+on the whole wave) and the others as prerequisites satisfied; a repo that cannot be read (no tag before the release, not a
 repo, git failing) maps nothing and is said, its items open, as are those of a PR merged by rebase (no trace on the
 branch); so does a repo with no changelog fragment folder (a planning repo, whose PR titles name the items they file),
 which `close-merged` itself still reads. A merged item that still holds work stays open, listed as « merged, work left,
@@ -2727,7 +2728,7 @@ holds `title` and `access` only, no command loads or names it (`--project` refus
 `brain projects`, `brain status --all` and `brain check --all` count it. Only `read` is read only: any other value
 than `read` or `write` is invalid, named as such by `brain check --all`, `--project` and the rules' scopes and packs,
 and the entry is never loaded (it needs brain 0.3.0 or later on every machine: an older brain loads it as a full
-project). Several projects may share a root: the first
+project). Several projects may share a root (a hosted project aside: « Hosted projects »): the first
 registered owns it (its records, its decision queue, its rendered files, its repo for `brain audit`), and each next
 one declares its own store, journal and decision log (the defaults are the owner's: until it does, it is not loaded,
 and `brain check --all` says what to declare). A first entry the brain skips for its `access` value (a typo, or
@@ -2759,8 +2760,9 @@ kiosk:
   the slice in silence. A later engine's clause lands in a registry once every machine runs that engine; an engine
   before this key notes the key and plans nothing for the project, as before.
 - A hosted project declares no `stores:` (`brain check --all` refuses both) and has a root of its own: at a root
-  another project is registered at, it is not loaded, whichever entry comes first (it never owns that root, so its
-  host is never refused for it; `brain check --all` says so), since its store there would be the other's.
+  another project is registered at, it is not loaded, whichever entry comes first, nor is any other hosted entry
+  there (none of them owns that root, so the project that does is never refused for them; `brain check --all` names
+  each one), since its store there would be the other's.
 - `brain check --all` also resolves each host chain: a host that is not a loaded project, or a chain that comes back
   on itself, is an error there (a host store missing on the machine that checks is left to the planner's refusal).
 

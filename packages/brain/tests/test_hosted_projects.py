@@ -400,8 +400,9 @@ def test_next_on_a_slice_when_its_host_has_no_open_wave_and_open_reads_the_shipp
     work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
     work.write_text(work.read_text(encoding="utf-8").replace(
         'status: pending, title: "Wave 1.0.0", props: {kind: wave, release: 1.0.0}',
-        'status: reached, title: "Wave 1.0.0", props: {kind: wave, release: 1.0.0, shipped_as: 1.1.0}'),
-        encoding="utf-8")
+        'status: reached, title: "Wave 1.0.0", props: {kind: wave, release: 1.0.0, shipped_as: 1.1.0}')
+        + '- {id: wave-s2, type: Milestone, status: reached, title: "Wave 1.1.1", props: {kind: wave, '
+        'shipped_as: 1.2.0}}\n', encoding="utf-8")
     assert cli.main(["--project", "shop", "next"]) == 0
     assert "No open wave in acme's store: its waves are acme's (brain --project acme next)" in capsys.readouterr().out
     read = []
@@ -412,7 +413,32 @@ def test_next_on_a_slice_when_its_host_has_no_open_wave_and_open_reads_the_shipp
     monkeypatch.setattr(closemerged, "overlay", overlay)
     shop = hosted.scope_of(projects.get("shop"))
     lots.plan(shop.store, shop.root, "", "shop", repos=[("shop", reg / "shop")], scope=shop, open_=True)
-    assert read == ["1.1.0"]   # no pending wave: the release the last wave shipped as
+    assert read == ["1.2.0"]   # no pending wave: the release the last live wave shipped as, not the first's
+
+
+def test_next_says_to_close_a_slices_merged_items_by_hand(reg, capsys, monkeypatch):
+    from types import SimpleNamespace
+
+    from brain import closemerged
+
+    def overlay(pl, repos, version):
+        return closemerged.Plan(version, "", to_close={"wi-shop-waved": [SimpleNamespace(ref="shop #4")]})
+    monkeypatch.setattr(closemerged, "overlay", overlay)
+    assert cli.main(["--project", "shop", "next"]) == 0
+    text = capsys.readouterr().out
+    assert "merged, to close (1), counted done: wi-shop-waved (brain item close each (a slice of the store" in text
+    assert "close-merged 1.0.0 --write)" not in text
+
+
+def test_hosted_entries_at_one_root_are_all_refused_whatever_their_order(reg):
+    f = reg / "brain" / "projects.yaml"
+    f.write_text("acme: {root: ../acme}\n"
+                 "kiosk: {root: ../shop, backlog: {in: shop, where: {module: M7}}}\n"
+                 f"shop: {{root: ../shop, backlog: {SHOP}}}\n", encoding="utf-8")
+    assert list(projects.load()) == ["acme"]   # neither owns ../shop, so neither is refused for the other's sake
+    errors = projects.check()
+    assert any(e.startswith("project kiosk: hosted (backlog:), it shares its root with shop") for e in errors)
+    assert any(e.startswith("project shop: hosted (backlog:), it shares its root with kiosk") for e in errors)
 
 
 def test_propose_names_a_store_with_no_wave_and_keeps_a_with_partner_its_host_composed(reg, capsys):

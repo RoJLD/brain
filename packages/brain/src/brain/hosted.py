@@ -32,7 +32,7 @@ propose, placements and next: a filtered brain.waves.Plan, the cutter, the ranki
 host's items stay their context, so a slice item placed after a host item keeps that constraint); the other readers
 keep the project's own stores until they do (wi-brain-scope-resolver-everywhere), and a project with neither a store
 nor a backlog is refused there. A hosted project has a root of its own: at a root another project is registered at,
-it is not loaded, whichever entry comes first (brain.projects._hosted_never_own: it never owns that root).
+it is not loaded, whichever entry comes first, nor is any other hosted entry there (brain.projects._load).
 """
 
 from __future__ import annotations
