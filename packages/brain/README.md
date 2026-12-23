@@ -162,18 +162,24 @@ install, the commits pip recorded are checked against the one the signed tag nam
 
 The cockpit (`brain tui`) runs once per machine (`<BRAIN_HOME>/locks/cockpit.lock`: a second interactive cockpit is
 refused, `--once`, `--json` and `--detail` read beside it). It has one tab per question, each on its key: `0` the overview, `1` the queue, `2` the sessions,
-`3` the frontier, `4` the milestones, `G` the graphs, `8` health (alerts on top; audit debt, stacks and index, and the
+`3` the frontier, `4` the milestones, `T` the agenda, `G` the graphs, `8` health (alerts on top; audit debt, stacks and index, and the
 exec times), the comma the settings. The Graphs tab (`brain.graphtab`) lists every graph layer and external graph of
 the scope as `brain graphs --json` does (`--all` when the scope is every project), read at each probe: one row per
 store layer, code index repo and backend, documentation graph, and store that cannot be read, with its state, nodes,
 edges, last commit and readers; a stale one in yellow, an error in red, a state it does not know as it is. Enter opens
 its counts, freshness, the commands that write and regenerate it and every reader (docs/graphs.md, « In the cockpit »).
-The overview shows one card per tab, what counts in it in a few lines: the band now, the sessions asking, the nearest
+The Agenda tab (`brain.agendatab`) lists the owner's open tasks of the scope as `brain today` does (« The agenda »
+below), one row each with its sphere: overdue in red, due today in yellow. Its filters show the tasks that wait, are
+held or come later (`bucket`) or one sphere (`sphere`), and hide rows, never counts: its title counts every sphere, and
+the project selector says after each project its tasks overdue or due today (« garden · 3 due »), global's being every
+project's (« 3+ due » when a project could not be counted). A store that cannot be read is named in the title, beside
+the other projects' tasks. Enter opens the task's item.
+The overview shows one card per tab, what counts in it in a few lines: the band now, the tasks due, the sessions asking, the nearest
 milestones, what can start, the open alerts. Enter or a click opens its tab, already filtered as the card says, whatever your
 filters and search (a filter that is not saved and goes when you leave the tab); the arrows move between the cards.
 Ideas (`5`), lessons (`6`) and features (`7`) arrive with their items, and until then their key says so; until the
 resources tab comes, `9` opens the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
-Sessions 1! » the sessions asking, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
+Sessions 1! » the sessions asking, « T Agenda 3 » the tasks overdue or due today, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
 `ctrl+pagedown` also change tab, and Escape goes back one step at a time: the search, a full view, then the overview. A tab with several views says so in its toolbar:
 `v` or a click changes it, and the overview's other views are the grid of every panel, where open alerts take a whole
 row, and the digest; the health tab's other view, Impact, is `brain impact --diff` of the branch of the checkout the
@@ -218,7 +224,7 @@ tab, and with `--once` or `--plain` prints its panels alone (the overview: its c
 `--axis` the tree's: `brain tui --once --tab milestones --view tree --axis waves`, `brain tui --once --tab milestones
 --view trajectories`, and `--zoom <milestone>` its item level: `brain tui --once --tab milestones --view trajectories
 --zoom wave-s7`, `brain tui --once --tab milestones --view path`.
-Under 120 columns or 30 rows the bar is reduced to its numbers (`0 1 Ada's queue 3 2 3 4 8`), the cards take
+Under 120 columns or 30 rows the bar is reduced to its numbers (`0 1 Ada's queue 3 2 3 4 T G 8`), the cards take
 one column, the grid is not offered and the health frames stack. The last tab and each tab's view are kept
 in `<BRAIN_HOME>/tui.json`.
 
@@ -997,6 +1003,9 @@ brain item show ID [--history] [--json]        # its organ (its module, by hand 
 brain items [--status S]... [--all] [--priority P]... [--wave X.Y.Z|ID] [--milestone M]... [--prop K[=TEXT]]...
             [--text WORDS] [--type T]... [--repo R] [--limit N] [--json]
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
+brain today [--project P | --scope REF | --all] [--json]   # the owner's tasks: overdue, due, scheduled, then the
+                                               # next actions by area, per sphere and project
+brain agenda --week [--project P | --scope REF | --all] [--json]   # the same over seven days
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
@@ -1032,6 +1041,28 @@ brain task add "Water the plants" --scheduled 2026-12-06 --every weekly:sun   # 
 brain task done wi-water-the-plants   # evidence owner; its next occurrence: wi-water-the-plants-2026-12-13
 brain task defer wi-renew-the-passport --to 2026-12-20   # its scheduled day; --start, --due move the others
 ```
+
+**The agenda** (`wi-brain-life-agenda`, `brain.agenda`). `brain today` lists the open tasks at zero token, writing
+nothing, each once: overdue, due today, scheduled today (or before, and still open), then the next actions grouped by
+area; `brain agenda --week` does the same over seven days. The tasks that wait on someone (`waiting_for`), are blocked,
+are not started and behind an item not done (in any project's store), or come later are counted, not listed. A date
+outside the grammar of the task fields is named, never dropped in silence. An area is the id written on the task: no project
+lists its areas yet. A code item's `due` is a deadline of the work, not a task, and `brain queue` stays what waits on a
+decision:
+
+```bash
+brain today                          # the folder's project
+brain today --scope personal         # the projects under a node of the scope tree, each with its sphere
+brain agenda --week --all --json     # every project over seven days, as data (v 1)
+```
+
+The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
+Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
+but those of the project it works in, even where another project lists a store of that sphere: they say how many
+projects were left out, never which, and `--project` or `--scope` on that sphere alone is refused (exit 2). The
+cockpit's other panels keep every project of its scope. The SessionStart hooks name nothing of that sphere: the
+workspace banner is the session's own project's, and the health report counts the down watched stacks that
+personal projects declare (`brain health` lists them) and says a silent alerts pass of theirs without its name.
 
 Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest of the definition of done at zero
 token (brain.closing): from the PR as `gh pr view` gives it, the item closed done with the PR (after the refs its

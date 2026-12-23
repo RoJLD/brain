@@ -9,6 +9,7 @@
               items and milestones it unblocks; how to answer it;
   frontier    an item (``item``): its full title, status and props, its spec sections (documented_in, specified_by),
               its ADRs (decided_by), its PR, its code and tests, what it waits on and what waits on it;
+  agenda      a task's item, as the frontier's, or its milestone (brain.agenda);
   milestones  a milestone's trigger and its items by status;
   sessions    a session's plan step by step, folder, branch, model, context and budget, cost, transcript;
   alerts      an alert's level, source, subject, since and full message, and the command for more;
@@ -139,6 +140,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
         d = _queue(r, p, st)
     elif name == "frontier":
         d = item(r["id"], p, st, row=r)
+    elif name == "agenda":   # a task: its item, or its milestone, as the frontier and the milestones show them
+        d = milestone(r["id"], p, st) if r.get("type") == "Milestone" else item(r["id"], p, st)
     elif name == "milestones":
         d = milestone(r["id"], p, st, row=r)
     elif name == "sessions":
@@ -158,7 +161,7 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
 def find(panels: dict, ref: str) -> tuple[str, dict] | None:
     """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key, or ``<project>/<id>``,
     which names one row when several projects hold the same id: a graph's ``notes/graph#work``): (panel, row)."""
-    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "graphs", *cockpit.PLUGGED):
+    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "graphs", *cockpit.PLUGGED):
         for r in cockpit.entries(name, panels.get(name)):
             if (ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref))
                     or (name != "sessions" and ref == cockpit.row_key(name, r))):
@@ -575,7 +578,8 @@ def milestone(mid: str, p, st, row: dict | None = None) -> dict:
             _section(d, f"{s} ({len(by[s])})", _titled(st, by.pop(s)))
     for s, ids in by.items():
         _section(d, f"{s} ({len(ids)})", _titled(st, ids))
-    d["links"] += [{"label": f"the item {i}", "kind": "item", "id": i, "project": (row or {}).get("project", "")}
+    project = (row or {}).get("project") or (p.name if p is not None else "")
+    d["links"] += [{"label": f"the item {i}", "kind": "item", "id": i, "project": project}
                    for i in items if st.status(i) in resume.WORK_OPEN][:12]
     return d
 

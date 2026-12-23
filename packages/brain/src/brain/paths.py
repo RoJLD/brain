@@ -210,6 +210,15 @@ def worktree_top(d: str | Path) -> Path | None:
     return None
 
 
+def main_twin(d: str | Path) -> Path:
+    """What ``d`` is in the main checkout when it lies in a linked worktree (the same path under the main checkout's
+    top), resolved; ``d`` itself elsewhere."""
+    here = Path(d).resolve()
+    top = worktree_top(here)
+    main = linked_main(top)
+    return here if main is None else main / here.relative_to(top)
+
+
 def linked_main(top: str | Path | None) -> Path | None:
     """The main checkout (resolved) of the linked worktree whose top is ``top`` (:func:`worktree_top`); None for None,
     when git cannot say it, for ``top`` itself, and for a submodule's or a ``--separate-git-dir`` checkout (the folder
