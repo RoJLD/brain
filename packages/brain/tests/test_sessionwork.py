@@ -1,0 +1,378 @@
+"""A role per item a session names (wi-brain-session-item-links): assigned, acted, delivered or only mentioned, read
+from its transcript, its report and its pull requests; on invented sessions, with test_sessions' app folder."""
+
+import json
+import time
+
+import pytest
+from test_sessions import C_CLI, CHILD, M_CLI, MASTER, O_CLI, OTHER, _asst, _prompt, _transcript, app  # noqa: F401
+
+from brain import cli, handoverdraft, planviews, sessions, sessionwork
+
+AT = "2026-11-03T10:00:00Z"
+LATER = "2026-11-03T12:00:00Z"
+
+
+def _call(i, command, tool="Bash", at=AT):
+    rec = _asst(f"m{i}", 1_000, {"type": "tool_use", "id": f"c{i}", "name": tool, "input": {"command": command}})
+    return {**rec, "timestamp": at}
+
+
+def _result(i, text, error=False, at=AT, **extra):
+    return {"type": "user", "timestamp": at, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": f"c{i}", "content": text, "is_error": error}]}, **extra}
+
+
+def _wrote(verb, item, status="doing"):
+    return f"{verb}: {item} [{status}]; then brain sync and brain check"
+
+
+def _said(text):
+    return _asst("m-end", 1_000, {"type": "text", "text": text}, stop="end_turn")
+
+
+def _opened(i, command, number, action="created", at=AT):
+    url = f"https://github.com/ada/lab/pull/{number}"
+    return [_call(i, command, at=at),
+            _result(i, url, at=at, toolUseResult={"stdout": url, "gitOperation": {"pr": {
+                "number": number, "url": url, "action": action}}})]
+
+
+def _report(recs, session="s-1", sr=None, meta=None, at=AT, **kw):
+    return sessions.build_report(session, recs, sr or {}, meta or {}, at=at, **kw)
+
+
+SR = {"prs": [{"repo": "ada/lab", "number": 7, "actions": ["linked", "created"]}]}
+
+
+# --- the roles ---
+
+def test_a_role_per_item_the_worked_ones_first():
+    """Only a write that the command says it did is « acted »: a refusal, a --help, a show and a citation are not."""
+    recs = [_call(1, "brain item set wi-set status=doing"), _result(1, _wrote("set", "wi-set")),
+            _call(2, "brain item close wi-refused --pr 'lab #3'"), _result(2, "brain: wi-refused: no such node", True),
+            _call(3, "brain item close wi-hidden 2>&1 | tail -1; true"), _result(3, "brain: wi-hidden: --pr is needed"),
+            _call(4, "brain item set --help; brain item show wi-seen"), _result(4, "wi-seen  [WorkItem todo]"),
+            _call(5, "for i in a b; do brain item set wi-loop-$i size=S; done"),
+            _result(5, _wrote("set", "wi-loop-a") + "\r\n" + _wrote("set", "wi-loop-b")),
+            _call(6, "brain item link wi-from depends_on wi-to", tool="PowerShell"),
+            _result(6, "link: wi-from -depends_on-> wi-to; then brain sync and brain check"),
+            _call(7, "grep -rn wi-doc docs"), _result(7, _wrote("close", "wi-doc", "done")),
+            _said("wi-set is under way; wi-cited can follow, as wi-seen.")]
+    rep = _report(recs, sr={"items": ["wi-set", "wi-refused", "wi-hidden"]}, brief_items=["wi-brief", "wi-set"])
+    assert rep["roles"] == {"wi-set": "acted", "wi-loop-a": "acted", "wi-loop-b": "acted", "wi-from": "acted",
+                            "wi-brief": "assigned", "wi-refused": "mentioned", "wi-hidden": "mentioned",
+                            "wi-cited": "mentioned", "wi-seen": "mentioned"}
+    assert rep["items"] == ["wi-brief", "wi-set", "wi-loop-a", "wi-loop-b", "wi-from", "wi-refused", "wi-hidden",
+                            "wi-cited", "wi-seen"]   # the brief's first, then the others worked on, then the cited ones
+    assert rep["v"] == 1
+
+
+def test_the_cut_takes_the_mentioned_first_and_never_a_worked_item():
+    cited = " ".join(f"wi-cited-{i}" for i in range(30))
+    few = _report([_said(cited)], brief_items=["wi-a", "wi-b"])
+    assert len(few["items"]) == 20 and few["items"][:2] == ["wi-a", "wi-b"]
+    assert set(few["roles"]) == set(few["items"])
+    acts = [r for i in range(25) for r in (_call(i, f"brain item set wi-act-{i} size=S"),
+                                           _result(i, _wrote("set", f"wi-act-{i}")))]
+    many = _report([*acts, _said(cited)], brief_items=["wi-a"])
+    assert many["items"] == ["wi-a", *(f"wi-act-{i}" for i in range(25))]  # past 20: no worked one lost, no cited one
+
+
+def test_an_earlier_turns_work_stays_and_a_turn_reads_what_it_added(tmp_path, brain_home, monkeypatch):
+    """The Stop hook hands build_report the transcript's last 256 KB: a long turn's first commands are read back all
+    the same, up to the last report, and what that one kept stays."""
+    monkeypatch.setattr(sessionwork, "STEP", 4_000)
+    noise = [_result(90 + i, "x" * 1_500, at=LATER) for i in range(20)]
+    t = _transcript(tmp_path, C_CLI, _prompt("Go."), _call(1, "brain item set wi-first size=S"),
+                    _result(1, _wrote("set", "wi-first")), _said("done"))
+    sessions.write_report(C_CLI, _report([], C_CLI, at="2026-11-03T10:30:00Z", brief_items=["wi-brief"]))
+    assert sessions.read_report(C_CLI)["roles"] == {"wi-first": "acted", "wi-brief": "assigned"}
+    _transcript(tmp_path, C_CLI, _call(2, "brain item set wi-second size=S", at=LATER),
+                _result(2, _wrote("set", "wi-second"), at=LATER), *noise)
+    read = sessionwork.lines_back(t, "2026-11-03T10:30:00Z")
+    assert 4_000 < sum(map(len, read)) and sessionwork.lines_back(t, "", most=4_000) != read  # past the first step
+    rep = _report([], C_CLI, at="2026-11-03T13:00:00Z")
+    assert rep["roles"] == {"wi-first": "acted", "wi-second": "acted", "wi-brief": "assigned"}
+
+
+def test_a_short_turn_reads_no_file(brain_home, monkeypatch):
+    """The transcript's end, which the Stop hook has read, goes back to the last report: nothing else is opened."""
+    sessions.write_report(C_CLI, _report([], brief_items=["wi-brief"], at="2026-11-03T11:00:00Z"))
+
+    def never(session):
+        raise AssertionError("the transcript was looked for")
+    monkeypatch.setattr(sessionwork.paths, "find_transcript", never)
+    recs = [_prompt("Go on."), _call(1, "brain item set wi-a size=S", at=LATER),
+            _result(1, _wrote("set", "wi-a"), at=LATER)]
+    assert _report(recs, C_CLI, at=LATER)["roles"] == {"wi-a": "acted", "wi-brief": "assigned"}
+
+
+def test_results_of_calls_made_together_are_all_read():
+    """One record holds several results: the write's may not be the first."""
+    call = _call(1, "ls")
+    call["message"]["content"].append({"type": "tool_use", "id": "c2", "name": "Bash",
+                                       "input": {"command": "brain item set wi-aa size=S"}})
+    result = _result(1, "a file")
+    result["message"]["content"].append({"type": "tool_result", "tool_use_id": "c2", "content": _wrote("set", "wi-aa")})
+    lines = [json.dumps(r).encode() for r in (call, result)]
+    assert sessionwork.Work().feed_lines(lines).acted == ["wi-aa"]
+    copy = {"type": "api-request-blob", "message": result["message"]}   # an undated copy of what was sent: not read
+    assert sessionwork.Work().feed_lines([json.dumps(r).encode() for r in (call, copy)]).acted == []
+
+
+def test_a_damaged_or_later_report_stops_nobody(app, brain_home):  # noqa: F811
+    """A role this engine does not know, an item without one, parts of another shape: the report is read for what it
+    says, and the next one is written."""
+    _prs(app(CHILD, C_CLI, title="F1 tree"), ("ada/lab", 7, "MERGED"))
+    for odd in ({"roles": {"wi-aa": "blessed"}, "items": ["wi-aa", "wi-bb"],
+                 "prs": [{"repo": "ada/lab", "number": 7, "items": ["wi-bb"]}]},
+                {"roles": ["wi-aa"], "items": [{}], "prs": [{}, {"items": 4}]}, {"items": 3, "prs": ["lab#7"]}):
+        rep = {"v": 1, "session": C_CLI, "host_id": CHILD, "at": AT, **odd}
+        sessions.report_file(C_CLI).parent.mkdir(parents=True, exist_ok=True)
+        sessions.report_file(C_CLI).write_text(json.dumps(rep), encoding="utf-8")
+        if odd["prs"] != ["lab#7"]:
+            assert sessions.show_lines(sessions.Tree(sessions.app_index()), CHILD)[0] == "F1 tree"
+        assert _report([], C_CLI, meta={"host_id": CHILD}, brief_items=["wi-cc"])["roles"]["wi-cc"] == "assigned"
+    assert sessionwork.current({"host_id": CHILD, "roles": {"wi-aa": "blessed"}, "items": ["wi-aa", "wi-bb"], "prs": [
+        {"repo": "ada/lab", "number": 7, "items": ["wi-bb"]}]})["roles"] == {"wi-bb": "delivered", "wi-aa": "mentioned"}
+
+
+def test_an_older_report_with_pull_requests_and_no_item_is_read_whole(tmp_path, app, brain_home):  # noqa: F811
+    _prs(app(CHILD, C_CLI), ("ada/lab", 7, "MERGED"))
+    _transcript(tmp_path, C_CLI, *_opened(1, "gh pr create --title 'Fix (wi-aa)'", 7))
+    sessions.write_report(C_CLI, {"v": 1, "session": C_CLI, "at": LATER, "prs": [{"repo": "ada/lab", "number": 7}]})
+    rep = _report([], C_CLI, SR, {"host_id": CHILD}, at=LATER)
+    assert rep["roles"] == {"wi-aa": "delivered"}
+    assert _report([], "s-2")["roles"] == {}   # an engine that knows the roles always writes them: read once
+
+
+def test_an_older_engines_report_is_read_whole_once(tmp_path, brain_home):
+    _transcript(tmp_path, C_CLI, _call(1, "brain item add wi-new --title x"), _result(1, _wrote("add", "wi-new")))
+    sessions.write_report(C_CLI, {"v": 1, "session": C_CLI, "at": LATER, "items": ["wi-new", "wi-old"]})
+    assert _report([], C_CLI, at=LATER)["roles"] == {"wi-new": "acted"}
+
+
+# --- delivered: a merged pull request ---
+
+def _prs(app_file, *prs):
+    data = json.loads(app_file.read_text(encoding="utf-8"))
+    data["prs"] = [{"repo": repo, "prNumber": n, "state": state, "title": "never read"} for repo, n, state in prs]
+    app_file.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_delivered_is_a_merged_pull_request_the_session_opened(app, brain_home):  # noqa: F811
+    f = app(CHILD, C_CLI)
+    recs = [*_opened(1, "gh pr create --title 'The tree (wi-titled)' --body 'For wi-brief; wi-follow-up is left.'", 7),
+            _said("https://github.com/ada/lab/pull/8 is wi-other's.")]
+    sr = {"prs": [*SR["prs"], {"repo": "ada/lab", "number": 8, "actions": ["linked"]}]}
+    _prs(f, ("ada/lab", 7, "OPEN"), ("ada/lab", 8, "MERGED"))
+    rep = _report(recs, C_CLI, sr, {"host_id": CHILD}, brief_items=["wi-brief"])
+    assert rep["prs"][0]["items"] == ["wi-titled", "wi-brief"] and "items" not in rep["prs"][1]
+    assert rep["roles"] == {"wi-brief": "assigned", "wi-other": "mentioned"}   # open: nothing delivered yet
+    sessions.write_report(C_CLI, rep)
+    _prs(f, ("ada/lab", 7, "MERGED"), ("ada/lab", 8, "MERGED"))   # merged after the session's last turn
+    now = sessions.row(sessions.Tree(sessions.app_index()), CHILD)["report"]
+    assert now["roles"] == {"wi-titled": "delivered", "wi-brief": "delivered", "wi-other": "mentioned"}
+    assert now["items"][:2] == ["wi-brief", "wi-titled"] and sessions.read_report(C_CLI) == rep   # nothing rewritten
+    again = _report([], C_CLI, sr, {"host_id": CHILD}, at=LATER)
+    assert again["roles"]["wi-titled"] == "delivered"   # a later turn keeps it
+
+
+def _delivers(app, recs, state="MERGED", **kw):  # noqa: F811
+    """The items the session delivers once its pull request 7 is in ``state``."""
+    _prs(app(CHILD, C_CLI), ("ada/lab", 7, state))
+    rep = _report(recs, C_CLI, SR, {"host_id": CHILD}, **kw)
+    return [i for i, r in rep["roles"].items() if r == "delivered"]
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr create --title 'Fix (wi-aa)' --body 'Left out: wi-follow, filed for later; wi-given-2 waits.'",
+    "brain item add wi-follow --title 'Follow-up of wi-other' && gh pr create --title 'Fix (wi-aa)'",
+    "sort -t wi-zz f; gh pr create -t 'Fix (wi-aa)'",
+    "gh pr create --title 'Fix wi-aa: spec-compliant, no 200 ms-range stall, the wi-brain-session-* items'"])
+def test_a_pull_request_delivers_its_own_items_only(app, brain_home, command):  # noqa: F811
+    """An item the text files for later, another command's title, a word that looks like an id or a glob: none is
+    delivered. (The review of this change: 219 of 405 items named only in a pull request's text were left to do.)"""
+    recs = [_call(1, "brain item add wi-follow --title 'Later'; brain item set wi-given-2 status=todo"),
+            _result(1, _wrote("add", "wi-follow", "todo") + "\n" + _wrote("set", "wi-given-2", "todo")),
+            *_opened(2, command, 7)]
+    assert _delivers(app, recs, brief_items=["wi-given-2"]) == ["wi-aa"]
+
+
+def test_a_text_delivers_what_the_session_was_given_or_closed(app, brain_home):  # noqa: F811
+    recs = [_call(1, "brain item close wi-done --evidence x; brain item set wi-doing status=doing"),
+            _result(1, _wrote("close", "wi-done", "done") + "\n" + _wrote("set", "wi-doing")),
+            *_opened(2, "gh pr create --fill --body 'wi-given, wi-done, wi-doing, wi-cited'", 7)]
+    assert sorted(_delivers(app, recs, brief_items=["wi-given"])) == ["wi-done", "wi-given"]
+
+
+@pytest.mark.parametrize("command, status, got", [
+    ('brain item close wi-aa \\\n  --pr "lab #7"', "done", ["wi-aa"]),
+    ("brain item close wi-aa --outcome 'a; b | c && d' --pr 'lab #7'", "done", ["wi-aa"]),
+    ("brain item close wi-aa --pr=lab#7", "done", ["wi-aa"]),
+    ('brain item close wi-aa --status dropped --pr "lab #7"', "dropped", []),
+    ('brain item close wi-aa; echo --pr "lab #7"', "done", [])])
+def test_the_pr_a_close_names(app, brain_home, command, status, got):  # noqa: F811
+    recs = [_call(1, command), _result(1, _wrote("close", "wi-aa", status))]
+    assert _delivers(app, recs) == got
+
+
+def test_a_long_command_is_read_in_a_moment():
+    """The hook has a minute: a 100 KB command of « gh » words took 59 s."""
+    t0 = time.perf_counter()
+    for text in ("gh " * 33_000, "brain item close wi-" + "a-" * 50_000, "gh pr create --title " + "\"\\" * 50_000):
+        sessionwork.Work().feed_lines([json.dumps(r).encode() for r in (_call(1, text), _result(1, text))])
+    assert time.perf_counter() - t0 < 10
+
+
+def test_an_item_closed_with_the_sessions_own_merged_pr_is_delivered_another_ones_is_not(app, brain_home):  # noqa: F811
+    _prs(app(CHILD, C_CLI), ("ada/lab", 7, "MERGED"), ("ada/lab", 9, "MERGED"))
+    recs = [_call(1, 'brain item close wi-mine --pr "lab #7"; brain item close wi-childs --pr "lab #9"'),
+            _result(1, _wrote("close", "wi-mine", "done") + "\n" + _wrote("close", "wi-childs", "done"))]
+    sr = {"prs": [*SR["prs"], {"repo": "ada/lab", "number": 9, "actions": ["linked", "commented"]}]}
+    rep = _report(recs, C_CLI, sr, {"host_id": CHILD})
+    assert rep["roles"] == {"wi-mine": "delivered", "wi-childs": "acted"}
+
+
+# --- the readers of `items` ---
+
+def test_the_readers_of_items_still_get_plain_ids(app, brain_home):  # noqa: F811
+    """The brief's trap: planviews and the hand-over draft read ``items`` as ids; the roles are a key beside."""
+    app(MASTER, M_CLI, title="Ada's coordinator")
+    app(CHILD, C_CLI, parent=MASTER, name="f1-tree")
+    rep = _report([_call(1, "brain item set wi-a size=S"), _result(1, _wrote("set", "wi-a")), _said("wi-cc next")],
+                  C_CLI, brief_items=["wi-b"])
+    sessions.write_report(C_CLI, rep)
+    assert planviews.sessions_of({"rows": [{"state": "idle", "name": "f1-tree", "report": rep}]}) == {
+        "wi-a": "f1-tree", "wi-b": "f1-tree", "wi-cc": "f1-tree"}
+    (kid,) = handoverdraft.child_rows(sessions.Tree(sessions.app_index()), MASTER)
+    assert kid["items"] == ["wi-b", "wi-a", "wi-cc"]   # the first ones it names are the brief's
+    assert all(isinstance(i, str) for i in kid["items"])
+
+
+# --- in words: brain sessions tree and show ---
+
+def _family(put):
+    put(MASTER, M_CLI, title="Ada's coordinator")
+    put(CHILD, C_CLI, parent=MASTER, name="f1-tree")
+    put(OTHER, O_CLI, parent=CHILD, name="f1-sub", archived=True)
+    roles = {"wi-done": "delivered", "wi-a": "acted", "wi-b": "acted", "wi-c": "assigned", "wi-d": "assigned",
+             "wi-e": "assigned", "wi-cited": "mentioned"}
+    sessions.write_report(C_CLI, {"v": 1, "session": C_CLI, "host_id": CHILD, "name": "f1-tree", "at": AT,
+                                  "items": list(roles), "roles": roles, "recap": "Done."})
+    sessions.write_report(O_CLI, {"v": 1, "session": O_CLI, "host_id": OTHER, "name": "f1-sub", "at": LATER,
+                                  "items": ["wi-done"], "roles": {"wi-done": "acted"}})
+
+
+def test_the_tree_and_show_say_what_was_worked_on(app, brain_home, capsys):  # noqa: F811
+    _family(app)
+    assert cli.main(["sessions", "tree", CHILD, "--all"]) == 0
+    out = capsys.readouterr().out
+    assert ("items wi-done delivered, wi-a acted, wi-b acted, wi-c assigned, wi-d assigned, 1 more worked on, "
+            "1 only mentioned") in out and "wi-cited" not in out
+    assert cli.main(["sessions", "show", CHILD]) == 0
+    out = capsys.readouterr().out
+    assert "items assigned: wi-c, wi-d, wi-e" in out and "items only mentioned: 1" in out
+    assert cli.main(["sessions", "show", MASTER]) == 0
+    out = capsys.readouterr().out
+    assert "f1-tree: items wi-done delivered, wi-a acted" in out   # a master lists its children's items
+    old = {"items": [f"wi-{i}" for i in range(7)]}
+    assert sessions.report_lines(old) == ["    items wi-0, wi-1, wi-2, wi-3, wi-4 …"]   # an older engine's report
+
+
+def test_the_family_and_an_items_sessions(app, brain_home):  # noqa: F811
+    _family(app)
+    rows = sessionwork.family(sessions.Tree(sessions.app_index()), MASTER)
+    assert [(r["name"], r["item"], r["role"]) for r in rows][-2:] == [("f1-tree", "wi-e", "assigned"),
+                                                                     ("f1-sub", "wi-done", "acted")]
+    assert "wi-cited" not in {r["item"] for r in rows}
+    found = sessionwork.of_item("wi-done")
+    assert [(s["name"], s["role"]) for s in found] == [("f1-sub", "acted"), ("f1-tree", "delivered")]  # the last first
+    assert [s["role"] for s in sessionwork.of_item("wi-cited")] == ["mentioned"] and sessionwork.of_item("wi-don") == []
+    for i in range(9):   # reports of an older engine: they name it, and never push out one that worked on it
+        sessions.write_report(f"old{i}", {"v": 1, "session": f"old{i}", "at": LATER, "items": ["wi-done"]})
+    lines = sessionwork.item_lines("wi-done", limit=4)
+    assert [x.split(":")[0] for x in lines[:4]] == ["acted", "delivered", "named", "named"]
+    assert lines[4:] == ["7 more name it (reports that keep no role)"]
+
+
+def test_reading_back_stays_quick_on_a_large_transcript(tmp_path):
+    """A turn reads what it added, not the whole file: 40 MB of earlier turns cost it nothing."""
+    f = tmp_path / "big.jsonl"
+    old = (json.dumps(_result(1, "y" * 4_000)) + "\n").encode()
+    with open(f, "wb") as fh:
+        fh.write(old * 10_000)
+        fh.write((json.dumps(_call(2, "brain item set wi-x size=S", at=LATER)) + "\n").encode())
+    t0 = time.perf_counter()
+    lines = sessionwork.lines_back(f, "2026-11-03T11:00:00Z")
+    assert sum(map(len, lines)) < 2 * sessionwork.STEP and b"wi-x" in lines[-2]
+    assert time.perf_counter() - t0 < 5
+
+
+@pytest.mark.parametrize("text, keys", [("brain #63, #64", ["brain#63", "brain#64"]), ("Ada/Lab#7", ["lab#7"]), ("", []),
+                                        ("https://github.com/ada/lab/pull/12", ["lab#12"])])
+def test_a_pull_requests_key(text, keys):
+    assert sessionwork.pr_refs(text) == keys
+
+
+# --- what 12 real sessions showed (figures of the review: 60 items misread, by cause) ---
+
+def test_a_proof_is_read_in_any_command_that_wrote_not_in_a_file_only_read():
+    proof = _wrote("add", "wi-aa", "todo")
+    for command, got in (("python fill.py", ["wi-aa"]), ("bash s.sh 2>&1 | tail -5", ["wi-aa"]), ("cat notes.log", []),
+                         ("cd /lab && git log -3 | head", []), ("tail -3 /tmp/tasks/b1.output", ["wi-aa"])):
+        assert sessionwork.Work().feed_lines([json.dumps(r).encode() for r in (
+            _call(1, command), _result(1, proof))]).acted == got, command
+
+
+def test_an_add_cut_to_its_last_line_counts_when_every_add_has_its_line():
+    adds = "brain item add wi-aa --title A | tail -1; brain item add wi-bb --title B | tail -1"
+    line = "milestone: none, and no signal suggests one\n"
+    assert _report([_call(1, adds), _result(1, line * 2)])["roles"] == {"wi-aa": "acted", "wi-bb": "acted"}
+    assert _report([_call(1, adds), _result(1, line)])["roles"] == {}   # one of them was refused: which, nothing says
+
+
+def test_once_the_session_claims_items_the_briefs_others_are_context(brain_home):
+    brief = ["wi-context", "wi-aa", "wi-bb"]
+    said = "claimed  lab/wi-aa  box/claude-code/ada  until 2026-11-03T16:00:00Z"
+    sessions.write_report(C_CLI, _report([], C_CLI, brief_items=brief))
+    assert set(sessions.read_report(C_CLI)["roles"].values()) == {"assigned"}
+    for recs, got in (([_call(1, "brain claim wi-aa", at=LATER), _result(1, said, at=LATER)], {"wi-aa"}),
+                      ([], {"wi-aa"}),   # a later turn keeps the narrowing
+                      ([_call(2, "brain claim wi-bb", at=LATER), _result(2, said.replace("aa", "bb"), at=LATER)],
+                       {"wi-aa", "wi-bb"})):
+        rep = _report(recs, C_CLI, at=LATER, brief_items=brief)
+        assert {i for i, r in rep["roles"].items() if r == "assigned"} == got
+        assert rep["roles"]["wi-context"] == "mentioned"
+        sessions.write_report(C_CLI, rep)
+
+
+def test_a_brief_read_after_the_first_report_still_assigns(brain_home):
+    """The budget watch reads the brief at the first tool call: a first turn without one reports no item of it."""
+    sessions.write_report(C_CLI, _report([_said("wi-other first?")], C_CLI))
+    rep = _report([], C_CLI, at=LATER, brief_items=["wi-aa", "wi-bb"])
+    assert [i for i, r in rep["roles"].items() if r == "assigned"] == ["wi-aa", "wi-bb"]
+
+
+def test_a_title_delivers_nothing_the_session_left_to_do(app, brain_home):  # noqa: F811
+    """A records' pull request files an item; a close names another session's; a set on a done item is not its end."""
+    for command, said, got in (
+            ("brain item add wi-aa --title A", _wrote("add", "wi-aa", "todo"), []),
+            ("brain item set wi-aa status=doing", _wrote("set", "wi-aa"), ["wi-aa"]),
+            ("brain item close wi-aa --pr 'lab #500'", _wrote("close", "wi-aa", "done"), [])):
+        recs = [_call(1, command), _result(1, said), *_opened(2, "gh pr create --title 'Records: wi-aa'", 7)]
+        assert _delivers(app, recs) == got, command
+    touched = [_call(1, "brain item set wi-aa evidence=x"), _result(1, _wrote("set", "wi-aa", "done")),
+               *_opened(2, "gh pr create --title T --body 'wi-aa'", 7)]
+    assert _delivers(app, touched) == []
+
+
+def test_the_graph_proves_what_no_transcript_says():
+    nodes = {"wi-aa": {"type": "WorkItem", "status": "done", "props": {"pr": "lab #6, #7"}},
+             "wi-bb": {"type": "WorkItem", "status": "todo", "props": {"pr": "lab #7"}},
+             "wi-cc": {"type": "WorkItem", "status": "done", "props": {"pr": "lab #8"}}, "adr-x": {"type": "ADR"}}
+    rep = {"items": ["wi-cc", "wi-dd"], "roles": {"wi-cc": "acted", "wi-dd": "mentioned"}}
+    got = sessionwork.with_graph(rep, SR, nodes)
+    assert got["roles"] == {"wi-cc": "acted", "wi-aa": "delivered", "wi-dd": "mentioned"}
+    assert sessionwork.with_graph(rep, {}, nodes) is rep   # a pull request it did not open

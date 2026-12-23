@@ -1,0 +1,488 @@
+"""What a session did with each item it names: a role per item, read from its transcript, its report and its pull
+requests at zero token (wi-brain-session-item-links). Standard library only.
+
+An item cited in a last message is not one worked on. The roles, the strongest first (:data:`ROLES`):
+
+  delivered  a merged pull request the session opened is its: the session closed the item as done with that ``--pr``, or
+             the title names it, or the text given on the command line does and the item was the session's (closed as
+             done, or assigned). An item the session last left to do, or closed with another pull request, is not. A
+             text in a file is not read. Merged is the desktop app's word: without the app, or once it forgets the
+             session, nothing is delivered but what a graph proves (:func:`with_graph`);
+  acted      a ``brain item`` command that writes (add, set, close, link, unlink, alias, priority) succeeded on it. The
+             proof is the line the command prints once it has written (``close: wi-x [done]; then brain sync...``) in a
+             shell's output, so a refused command, a ``--help`` or an ``item show`` never counts, and a loop or a script
+             does; a file only read (grep, cat, git log) does not. An ``item add`` whose output kept no more than its
+             ``milestone:`` line counts too. Any other cut output, a command left to the background and a sub-agent's
+             write (its own transcript) show nothing: the item stays ``mentioned``;
+  assigned   the session's brief (its first prompt) names it; once the session has claimed items (``brain claim``), those
+             it claimed: a brief names others as context;
+  mentioned  only cited: in the brief, the last message, the wrap-up, or a command that did not succeed.
+
+The Stop hook's report (brain.sessions.build_report) keeps them: ``items`` stays a list of ids, the brief's first, then
+the others worked on, none ever cut; the mentioned ones fill it up to :data:`ITEMS_MAX`. ``roles`` maps each id to its
+role (there, empty or not, in every report of an engine that knows them), and a pull request the session opened carries
+the ``items`` it delivers, so that a merge that comes after the session's end still raises them when the report is read
+(:func:`current`, from brain.sessions.app_work).
+
+The transcript is read back from its end to the last report's time (:func:`lines_back`), so a turn reads what it added;
+the first report of a session reads it whole, up to :data:`READ_MAX`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from . import paths
+
+ROLES = ("delivered", "acted", "assigned", "mentioned")   # the strongest first
+WORKED = ROLES[:3]
+ITEMS_MAX = 20   # a report's items: the mentioned ones fill it up to this many, a worked one is never cut
+STEP = 256 * 1024            # the transcript's end read first, then four times more at each step back
+READ_MAX = 64 * 1024 * 1024  # how far back a transcript is read
+SHELLS = ("Bash", "PowerShell")
+_ID = r"(?:wi|ms|spec)-[a-z0-9]+(?:-[a-z0-9]+)*"
+# an item a pull request names: never « spec-compliant », nor the glob « wi-x-* »
+_ITEM_RE = re.compile(r"\bwi-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w*-])")
+# what `brain item` prints once it has written (brain.commands.item): the verb, the id it wrote, the status it left
+_PROOF_RE = re.compile(rf"^(?:(add|set|close): ({_ID}) \[(\w*)\]|(?:link|unlink): ({_ID}) -|alias \w+: ({_ID}) "
+                       rf"answers to |validated: ({_ID}) )", re.M)
+_CLAIM_RE = re.compile(rf"^(?:claimed|renewed)\s+[\w.-]+/({_ID})\s", re.M)   # brain claim's line
+_ADD_RE = re.compile(rf"\bitem\s+add\s+({_ID})")
+_ADDED_RE = re.compile(r"^milestone: ", re.M)   # item add's last line, once it has written
+# what a result that says any of it holds; the calls are found from there
+MARKS = (b"then brain sync", b"milestone: ", b"claimed  ", b"renewed  ", b'"gitOperation"')
+READERS = frozenset({"grep", "rg", "cat", "head", "tail", "sed", "awk", "less", "more", "jq", "cut", "sort", "uniq", "wc",
+                     "ls", "find", "diff", "tr", "git grep", "git log", "git show", "git diff", "git blame", "gh pr view",
+                     "select-string", "get-content", "select-object", "findstr", "type"})
+_WORD = r"(?:\"[^\"]*\"|'[^']*'|[^\s;&|\"'])+"   # a shell word, its quoted parts whole
+_CLOSE_RE = re.compile(rf"\bitem\s+close\s+({_ID})((?:\s+{_WORD})*)")
+_PR_ARG_RE = re.compile(rf"(?:^|\s)--pr[ =]+({_WORD})")
+_PR_CMD_RE = re.compile(r"\bpr\s+(?:create|edit)\b")
+_TITLE_RE = re.compile(r"(?:--title|-t)[ =]+(\"(?:[^\"\\]|\\.)*\"|'[^']*'|\S+)")
+_PR_REF_RE = re.compile(r"([\w.-]+)?(?:/pull/|\s*#)(\d+)")
+_PR_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
+_TS_RE = re.compile(rb'"timestamp":\s*"([^"]+)"')
+_CALL_ID_RE = re.compile(rb'"(?:tool_use_)?id":\s*"([^"]+)"')   # a call's id, on its own line and its result's
+
+
+def pr_key(repo: str, number) -> str:
+    """``acme/brain`` and 63 -> ``brain#63``, lower case: an item's ``pr`` prop names the repo without its owner."""
+    return f"{str(repo).rsplit('/', 1)[-1].lower()}#{number}"
+
+
+def pr_refs(text: str) -> list[str]:
+    """The pull requests a text names (``brain #63, #64``, a GitHub URL), as :func:`pr_key`."""
+    out, repo = [], ""
+    for named, n in _PR_REF_RE.findall(str(text or "")):
+        repo = named or repo
+        out += [pr_key(repo, n)] if repo else []
+    return out
+
+
+# --- the transcript, read back from its end ---
+
+def _before(lines: list[bytes], since: str) -> bool:
+    """The oldest dated line of ``lines`` was written before ``since``."""
+    first = next((m.group(1) for raw in lines for m in [_TS_RE.search(raw)] if m), None)
+    return first is not None and first.decode("ascii", "replace")[:19] < since[:19]
+
+
+def lines_back(f: Path, since: str = "", most: int = READ_MAX) -> list[bytes]:
+    """The transcript's last lines, oldest first: at least those written since ``since`` (an ISO time; '' for the whole
+    file), at most ``most`` bytes; [] when it cannot be read."""
+    n = STEP
+    try:
+        size = f.stat().st_size
+        while True:
+            n = min(n, most)
+            with open(f, "rb") as fh:
+                fh.seek(max(0, size - n))
+                lines = fh.read(n).split(b"\n")[1 if size > n else 0:]   # the first line of a cut is partial
+            if size <= n or n >= most or (since and _before(lines, since)):
+                return lines
+            n *= 4
+    except OSError:
+        return []
+
+
+def record(raw: bytes) -> dict | None:
+    """A transcript line parsed; None for one that is no record."""
+    try:
+        rec = json.loads(raw)
+    except ValueError:
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def blocks(rec: dict) -> list[dict]:
+    """The content blocks of a turn's record, [] for a plain text and for the copies a transcript keeps of what was
+    sent (records of another type, undated)."""
+    msg = rec.get("message") if rec.get("type") in ("user", "assistant") else None
+    content = msg.get("content") if isinstance(msg, dict) else None
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def with_calls(lines: list[bytes], marks: tuple[bytes, ...]) -> list[dict]:
+    """The records whose line holds one of ``marks``, in order, and with a call its result, with a result its call: the
+    only ones parsed."""
+    recs = {i: r for i, raw in enumerate(lines) if any(m in raw for m in marks) and (r := record(raw)) is not None}
+    want = {str(b.get("tool_use_id") or b.get("id")).encode() for r in recs.values() for b in blocks(r)
+            if b.get("type") in ("tool_result", "tool_use")}
+    for i, raw in enumerate(lines):
+        if i not in recs and b'"tool_' in raw and want.intersection(_CALL_ID_RE.findall(raw)):
+            recs[i] = record(raw) or {}
+    return [recs[i] for i in sorted(recs)]
+
+
+def text_of(content) -> str:
+    """A tool result's text, whichever way it is written."""
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict)) \
+        if isinstance(content, list) else ""
+
+
+# --- what the session did ---
+
+class Work:
+    """The items a session's ``brain item`` commands wrote (``acted``, and the ``status`` each write left), those it
+    claimed, and those each pull request it created or edited names (``prs``: {``brain#63``: {"title": ids, "text":
+    ids}}), from the records fed in order."""
+
+    def __init__(self) -> None:
+        self.acted: list[str] = []
+        self.claimed: list[str] = []
+        self.status: dict[str, str] = {}
+        self.prs: dict[str, dict[str, list[str]]] = {}
+        self.opened: set[str] = set()            # the pull requests it created
+        self.closed: dict[str, list[str]] = {}   # a --pr's key -> the items closed with it
+        self._calls: dict[str, str] = {}         # a shell call waiting for its result: its command
+
+    def feed_lines(self, lines: list[bytes]) -> Work:
+        for rec in with_calls(lines, MARKS):
+            self.feed(rec)
+        return self
+
+    def feed(self, rec: dict) -> None:
+        for b in blocks(rec):
+            if b.get("type") == "tool_use" and b.get("name") in SHELLS:
+                self._calls[str(b.get("id"))] = str((b.get("input") or {}).get("command") or "")
+            elif b.get("type") == "tool_result" and str(b.get("tool_use_id")) in self._calls:
+                self._result(self._calls.pop(str(b["tool_use_id"])), text_of(b.get("content")), rec)
+
+    def _wrote(self, cmd: str, text: str) -> None:
+        for verb, item, status, *others in _PROOF_RE.findall(text):
+            self.acted += [i for i in (item, *others) if i and i not in self.acted]
+            if item and (verb != "set" or status != "done" or "status=done" in cmd):   # a set on a done item: not its end
+                self.status[item] = status
+        adds = _ADD_RE.findall(cmd)
+        if adds and len(_ADDED_RE.findall(text)) == len(adds):   # cut to its last line, one per add
+            self.acted += [i for i in adds if i not in self.acted]
+            self.status.update({i: "todo" for i in adds if i not in self.status})
+        self.claimed += [i for i in _CLAIM_RE.findall(text) if i not in self.claimed]
+        for item, args in _CLOSE_RE.findall(cmd.replace("\\\n", " ")):
+            named = _PR_ARG_RE.search(args) if self.status.get(item) == "done" else None
+            for key in pr_refs(named.group(1)) if named else ():
+                self.closed.setdefault(key, []).append(item)
+
+    def _result(self, cmd: str, text: str, rec: dict) -> None:
+        if not _only_reads(cmd):
+            self._wrote(cmd, text)
+        done = rec.get("toolUseResult")
+        git = done.get("gitOperation") if isinstance(done, dict) else None
+        pr = git.get("pr") if isinstance(git, dict) else None
+        if isinstance(pr, dict) and pr.get("action") in ("created", "edited") and pr.get("url"):
+            call = _PR_CMD_RE.search(cmd)
+            title = _TITLE_RE.search(cmd, call.end()) if call else None   # its own title, no other command's
+            for key in pr_refs(pr["url"]):
+                named = self.prs.setdefault(key, {"title": [], "text": []})
+                named["title"] += _ITEM_RE.findall(title.group(1)) if title else []
+                named["text"] += _ITEM_RE.findall(cmd)
+                self.opened |= {key} if pr["action"] == "created" else set()
+
+
+def _only_reads(cmd: str) -> bool:
+    """The command prints what files hold: a proof line there is somebody's log. A background task's own output file is
+    the session's command read later."""
+    from .usage_shell import commands
+    ran = commands(cmd)
+    return bool(ran) and all(c in READERS for c in ran) and ".output" not in cmd
+
+
+def done_by(session: str, records: list[dict], since: str = "") -> Work:
+    """The session's work since ``since``: from ``records`` (its transcript's end, already read) when they go back that
+    far, else from its transcript on this machine; from ``records`` alone when it is not here."""
+    oldest = next((str(r["timestamp"]) for r in records if r.get("timestamp")), "")
+    whole = bool(since and oldest) and oldest[:19] < since[:19]
+    f = paths.find_transcript(session) if session and not whole else None   # a walk of every project's folder
+    work = Work()
+    if f is not None:
+        return work.feed_lines(lines_back(f, since))
+    for rec in records:
+        work.feed(rec)
+    return work
+
+
+# --- the report's items, roles and pull requests ---
+
+def roles_of(rep: dict) -> dict[str, str]:
+    """A report's roles, those this engine knows; {} for a report without any, or a damaged one."""
+    roles = rep.get("roles")
+    return {str(i): r for i, r in roles.items() if r in ROLES} if isinstance(roles, dict) else {}
+
+
+def _prs(rep: dict) -> list[dict]:
+    prs = rep.get("prs")
+    return [p for p in prs if isinstance(p, dict)] if isinstance(prs, list) else []
+
+
+def _ids(value) -> list[str]:
+    return [i for i in value if isinstance(i, str)] if isinstance(value, list) else []
+
+
+def _key(p: dict) -> str:
+    return pr_key(p.get("repo") or "", p.get("number"))
+
+
+def _since(prior: dict) -> str:
+    """How far back the earlier report leaves the transcript to read: its time when its engine knew the roles, else ''
+    (read whole, once)."""
+    return str(prior.get("at") or "") if isinstance(prior.get("roles"), dict) else ""
+
+
+def report_prs(sr: dict, final: str) -> list[dict]:
+    """The session record's PRs, then the GitHub PR links its last message (``final``) names."""
+    prs = [{k: p[k] for k in ("repo", "number", "url", "state") if p.get(k)} for p in sr.get("prs") or []]
+    numbers = {str(p.get("number")) for p in prs}
+    for repo, num in _PR_URL_RE.findall(final):
+        if num not in numbers:
+            prs.append({"repo": repo, "number": int(num)})
+            numbers.add(num)
+    return prs
+
+
+def _its(item: str, key: str, title: bool, work: Work, assigned: list[str]) -> bool:
+    """The pull request ``key`` that names ``item`` (in its title, else in its text) delivers it: not when the session
+    closed it with another one or last left it to do; in progress or with nothing written, when the title names it or it
+    was the session's."""
+    other = [k for k, ids in work.closed.items() if item in ids]
+    left = work.status.get(item, "")
+    return key in other if other else left == "done" or (left in ("", "doing") and (title or item in assigned))
+
+
+def pr_items(prs: list[dict], opened: set[str], work: Work, prior: dict, assigned: list[str]) -> list[dict]:
+    """``prs``, each one the session opened (``opened``: their keys) with the ``items`` it delivers (:func:`_its`):
+    of its title, of its text, those closed with it, and those an earlier report kept."""
+    kept = {_key(p): _ids(p.get("items")) for p in _prs(prior)}
+    out = []
+    for p in prs:
+        key = _key(p)
+        named = work.prs.get(key, {"title": [], "text": []})
+        ids = [*kept.get(key, []), *(i for part in ("title", "text") for i in named[part]
+                                     if _its(i, key, part == "title", work, assigned)),
+               *work.closed.get(key, [])] if key in opened | work.opened else []
+        out.append({**p, "items": list(dict.fromkeys(ids))} if ids else p)
+    return out
+
+
+def merged(host_id: str) -> set[str]:
+    """The session's pull requests that have merged, as the desktop app last saw them (:func:`pr_key`)."""
+    from . import sessions
+    work = sessions.app_work(host_id) if host_id else None
+    return {pr_key(repo, n) for repo, n, state in (work or {}).get("prs") or [] if state == "MERGED"}
+
+
+def ranked(roles: dict[str, str]) -> list[str]:
+    """The ids worked on in the order they came (the brief's first: what the hand-over drafts, which show the first
+    ones, name), then the mentioned ones, up to :data:`ITEMS_MAX` in all."""
+    did = [i for i, r in roles.items() if r in WORKED]
+    return did + [i for i in roles if i not in did][:max(0, ITEMS_MAX - len(did))]
+
+
+def _given(brief: list[str], claimed: list[str], before: dict[str, str]) -> list[str]:
+    """The items assigned to the session: its brief's, or, once it has claimed some, those it claimed; ``before`` the
+    earlier report's roles, where a brief's item only mentioned says that a claim has narrowed the brief already."""
+    earlier = [i for i, r in before.items() if r == "assigned"]
+    narrowed = any(before.get(i) == "mentioned" for i in brief)
+    if claimed:
+        return list(dict.fromkeys([*(i for i in brief if i in claimed), *claimed, *(earlier if narrowed else [])]))
+    unsaid = "mentioned" if narrowed else "assigned"   # an item the earlier report does not name
+    return list(dict.fromkeys([*(i for i in brief if before.get(i, unsaid) != "mentioned"), *earlier]))
+
+
+def report_work(session: str, records: list[dict], sr: dict, final: str, assigned: list[str], cited: list[str],
+                host_id: str = "") -> dict:
+    """``{items, roles, prs}`` of a session's report, from its record (``sr``) and its last message (``final``):
+    ``assigned`` the items its brief names, ``cited`` those its last message, its wrap-up and its commands name; what
+    the earlier report kept as worked stays."""
+    from . import sessions
+    prior = sessions.read_report(session)
+    work = done_by(session, records, _since(prior))
+    before = roles_of(prior)
+    acted = [*(i for i, r in before.items() if r in ("acted", "delivered")), *work.acted]
+    given = _given(assigned, work.claimed, before)
+    opened = {_key(p) for p in _prs(sr) if "created" in (p.get("actions") or [])}
+    prs = pr_items(report_prs(sr, final), opened, work, prior, given)
+    roles = {i: "mentioned" for i in [*assigned, *cited]}
+    roles.update({i: "assigned" for i in given})
+    roles.update({i: "acted" for i in acted})
+    roles = _raise(roles, prs, merged(host_id) if any(p.get("items") for p in prs) else set(),
+                   [i for i, r in before.items() if r == "delivered"])
+    ids = ranked({i: roles[i] for i in dict.fromkeys([*given, *acted, *assigned, *cited, *roles])})
+    return {"items": ids, "roles": {i: roles[i] for i in ids}, "prs": prs}
+
+
+def _raise(roles: dict[str, str], prs: list[dict], done: set[str], also: list[str] = ()) -> dict[str, str]:
+    """``roles`` with the items of the merged pull requests (``done``), and ``also``, delivered."""
+    ids = [i for p in prs if _key(p) in done for i in _ids(p.get("items"))]
+    return {**roles, **dict.fromkeys([*ids, *also], "delivered")}
+
+
+def current(rep: dict, host_id: str = "") -> dict:
+    """A report as of now: an item whose pull request has merged since is delivered. The report itself when it keeps
+    no role (an older engine's), or when nothing moved."""
+    roles = roles_of(rep)
+    left = [p for p in _prs(rep) if any(roles.get(i) != "delivered" for i in _ids(p.get("items")))]
+    now = _raise(roles, left, merged(host_id or str(rep.get("host_id") or ""))) if left else roles
+    if now == roles:
+        return rep
+    ids = ranked({i: now.get(i, "mentioned") for i in dict.fromkeys([*_ids(rep.get("items")), *now])})
+    return {**rep, "items": ids, "roles": {i: now.get(i, "mentioned") for i in ids}}
+
+
+def with_graph(rep: dict, sr: dict, nodes: dict[str, dict]) -> dict:
+    """A report with what a project's graph proves: an item done by a pull request (its ``pr``) that the session opened
+    (its record's ``created``) is delivered, whether or not the transcript named it."""
+    own = {_key(p) for p in _prs(sr) if "created" in (p.get("actions") or [])}
+    done = [str(i) for i, n in nodes.items() if own and n.get("type") == "WorkItem" and n.get("status") == "done"
+            and own.intersection(pr_refs((n.get("props") or {}).get("pr") or ""))]
+    if not done:
+        return rep
+    roles = roles_of(rep)
+    now = {**{i: roles.get(i, "mentioned") for i in _ids(rep.get("items"))}, **dict.fromkeys(done, "delivered")}
+    ids = ranked(now)
+    return {**rep, "items": ids, "roles": {i: now[i] for i in ids}}
+
+
+# --- in words ---
+
+def worked(rep: dict) -> list[tuple[str, str]]:
+    """(item, role) of the items a report says the session worked on, in its order."""
+    roles = roles_of(rep)
+    return [(i, roles[i]) for i in _ids(rep.get("items")) if roles.get(i) in WORKED]
+
+
+def items_text(rep: dict, limit: int = 5) -> str:
+    """A report's items on one line: the worked ones with their role (``limit`` of them, 0 for all), how many more, and
+    how many are only mentioned. An older engine's report, which keeps no role, names its first items as it did."""
+    ids = _ids(rep.get("items"))
+    if not isinstance(rep.get("roles"), dict):
+        return ("items " + ", ".join(ids[:5]) + (" …" if len(ids) > 5 else "")) if ids else ""
+    did = worked(rep)
+    shown = did[:limit or None]
+    parts = [f"{i} {role}" for i, role in shown]
+    parts += [f"{len(did) - len(shown)} more worked on"] if len(did) > len(shown) else []
+    parts += [f"{len(ids) - len(did)} only mentioned"] if len(ids) > len(did) else []
+    return "items " + ", ".join(parts) if parts else ""
+
+
+def role_lines(rep: dict, indent: str = "    ") -> list[str]:
+    """Every item a report says the session worked on, one line per role, then how many it only mentions; the older
+    engine's line for a report that keeps no role."""
+    if not isinstance(rep.get("roles"), dict):
+        text = items_text(rep)
+        return [indent + text] if text else []
+    did = worked(rep)
+    out = [f"{indent}items {role}: {', '.join(ids)}" for role in WORKED for ids in [[i for i, r in did if r == role]]
+           if ids]
+    cited = len(_ids(rep.get("items"))) - len(did)
+    return out + ([f"{indent}items only mentioned: {cited} (--json names them)"] if cited else [])
+
+
+# --- the family's items, and an item's sessions ---
+
+def family(tree, key: str, seen: set[str] | None = None) -> list[dict]:
+    """The items the sessions ``key`` started worked on, theirs in turn included: [{item, role, key, session}], in the
+    order the sessions started."""
+    from . import sessions
+    seen = (seen or set()) | {key}
+    out = []
+    for k in tree.children.get(key, []):
+        if k in seen:
+            continue
+        node = tree.nodes[k]
+        rep = current(sessions.read_report(str(node.get("session") or "")), str(node.get("host_id") or ""))
+        out += [{"item": i, "role": role, "key": k, "name": str(node.get("name") or "")
+                 or sessions.short(str(node.get("host_id") or node.get("session") or k))} for i, role in worked(rep)]
+        out += family(tree, k, seen)
+    return out
+
+
+def of_item(nid: str) -> list[dict]:
+    """The sessions of this machine whose report names ``nid``, the last active first: [{session, host_id, name, at,
+    role, prs}], archived ones included; the role is '' in the report of an engine that kept none."""
+    from . import sessions
+    out = []
+    for f in paths.sessions_dir().glob("*.report.json") if paths.sessions_dir().is_dir() else ():
+        try:
+            if nid.encode("utf-8") not in f.read_bytes():
+                continue
+        except OSError:
+            continue
+        sid = f.name.removesuffix(".report.json")
+        rep = current(sessions.read_report(sid))
+        if nid in _ids(rep.get("items")):
+            out.append({"session": sid, "host_id": str(rep.get("host_id") or ""), "name": str(rep.get("name") or ""),
+                        "at": str(rep.get("at") or ""), "role": roles_of(rep).get(nid, ""),
+                        "prs": [p for p in _prs(rep) if nid in _ids(p.get("items"))]})
+    return sorted(out, key=lambda r: r["at"], reverse=True)
+
+
+def item_lines(nid: str, limit: int = 8) -> list[str]:
+    """The sessions that worked on an item in words, the last active first: each one's role, name, day, pull requests
+    that deliver the item and the id ``brain sessions show`` takes, an archived one said; then those whose report names
+    it and says no role (an older engine's), and how many only mention it."""
+    from . import sessions
+    found = of_item(nid)
+    did = [s for s in found if s["role"] in WORKED]
+    named = [s for s in found if not s["role"]]
+    app = (sessions.app_index() or {}) if did or named else {}
+    out = []
+    for s in [*did, *named][:limit]:
+        ref = sessions.short(s["host_id"] or s["session"])
+        prs = ", ".join(_key(p) for p in s["prs"])
+        out.append(f"{s['role'] or 'named'}: {s['name'] or ref}, {s['at'][:10]}"
+                   + (", archived" if (app.get(s["host_id"]) or {}).get("archived") else "")
+                   + (f"; PR {prs}" if prs else "") + f" (brain sessions show {ref})")
+    out += [f"{len(did) - limit} more worked on it"] if len(did) > limit else []
+    unsaid = len(named) - max(0, min(len(named), limit - len(did)))
+    out += [f"{unsaid} more name it (reports that keep no role)"] if unsaid else []
+    cited = len(found) - len(did) - len(named)
+    return out + ([f"{cited} more only mention it"] if cited else [])
+
+
+def family_of(session: str) -> list[dict]:
+    """:func:`family` of a session by its transcript's id, from the app's files and the ledger."""
+    from . import sessions
+    tree = sessions.load(briefs=False)
+    key = tree.key_of(session)
+    return family(tree, key) if key else []
+
+
+def by_wave(rows: list[dict], homes: dict[str, tuple]) -> list[tuple[str, list[dict]]]:
+    """``rows`` (:func:`family`'s) grouped by the wave that holds each item now (brain.waves), in the waves' order,
+    those of no wave last: [(« wave-s3 (0.4.0) », its rows)]; ``homes``: {item: (its project, that project's graph)}."""
+    from . import waves
+    graphs = {name: st for name, st in homes.values() if st is not None}
+    plans = {name: waves.build(st.nodes, st.edges) for name, st in graphs.items()}   # once per project
+    groups: dict[tuple, list[dict]] = {}
+    for r in rows:
+        name = homes[r["item"]][0]
+        plan = plans.get(name)
+        wid = plan.wave_of(r["item"]) if plan else None
+        at = (0, name, plan.waves.index(wid) if wid in plan.waves else 0, f"{wid} ({plan.label(wid)})") if wid else \
+            (1, "", 0, "no wave")
+        groups.setdefault(at, []).append(r)
+    return [(at[-1], groups[at]) for at in sorted(groups)]

@@ -34,10 +34,11 @@ since, §9.3).
 
 The child's report (wi-brain-child-report): at the end of each turn the Stop hook writes
 ``<BRAIN_HOME>/sessions/<session>.report.json`` (:func:`write_report`): its PRs and the head of its branch, the items
-and DDRs it names, whether it waits on someone (the wrap-up marked blocked, a question pending) and on what, what
-comes next (the wrap-up's question, else the plan's next step), its recap. ``brain sessions tree`` prints it under
-each child, so a master learns what its children did without paging their transcripts; ``show ID --report`` prints
-the child's last final message in full, read from its transcript on demand and never stored.
+it names, each with its role (brain.sessionwork: delivered, acted, assigned or only mentioned), its DDRs, whether it
+waits on someone (the wrap-up marked blocked, a question pending) and on what, what comes next (the wrap-up's question,
+else the plan's next step), its recap. ``brain sessions tree`` prints it under each child, so a master learns what its
+children did without paging their transcripts; ``show ID --report`` prints the child's last final message in full, read
+from its transcript on demand and never stored.
 
 A master's budget (:func:`budget_of`): its brief's context budget, else ``usage.master_budget`` in config.json, else
 the model's window (:data:`MODEL_WINDOW`); a session that is not a master and has no brief has none.
@@ -52,7 +53,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import acks, paths, secretscan, stateio, transcript
+from . import acks, paths, secretscan, sessionwork, stateio, transcript
 
 HOST_ENV = "CLAUDE_CODE_HOST_SESSION_ID"
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
@@ -71,7 +72,6 @@ LIVE = ("running", "asking", "idle", "stale", "unknown")
 REPORT_TEXT = 600  # the recap and the waits kept in a report, at most (characters)
 _DDR_RE = re.compile(r"\bddr-\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*[a-z0-9]")
 _ITEM_RE = re.compile(r"\bwi-[a-z0-9][a-z0-9-]*[a-z0-9]")
-_PR_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 WRAP_UP = "mcp__ccd_turn__wrap_up"
 
 
@@ -623,17 +623,6 @@ def last_text(records: list[dict]) -> str:
     return ""
 
 
-def _report_prs(sr: dict, final: str) -> list[dict]:
-    """The session record's PRs, then the GitHub PR links its last message names."""
-    prs = [{k: p[k] for k in ("repo", "number", "url", "state") if p.get(k)} for p in sr.get("prs") or []]
-    numbers = {str(p.get("number")) for p in prs}
-    for repo, num in _PR_RE.findall(final):
-        if num not in numbers:
-            prs.append({"repo": repo, "number": int(num)})
-            numbers.add(num)
-    return prs
-
-
 def _waits(wrap: dict, turn_: str, plan_steps: list[dict]) -> tuple[bool, str, str]:
     """(blocked, what it waits on, what comes next): the wrap-up marked blocked or a question pending wait on
     someone; next is the wrap-up's question, else the plan's next step."""
@@ -657,15 +646,15 @@ def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_s
     named = " ".join([str(wrap.get("recap") or ""), str(wrap.get("ask") or ""), final])
     blocked, waits, nxt = _waits(wrap, turn_, plan_steps)
     done = sum(1 for s in plan_steps if s.get("status") == "completed")
+    work = sessionwork.report_work(session, records, sr, final, brief_items or [],
+                                   [*(sr.get("items") or []), *_ITEM_RE.findall(named)], str(meta.get("host_id") or ""))
     rep = {"v": 1, "session": session, "at": at or transcript.iso(datetime.now(timezone.utc)),
            **{k: meta.get(k) for k in ("host_id", "parent", "name")}, "turn": turn_, "blocked": blocked,
-           "branch": sr.get("branch"), "head": head, "prs": _report_prs(sr, final),
-           "items": list(dict.fromkeys([*(brief_items or []), *(sr.get("items") or []),
-                                        *_ITEM_RE.findall(named)]))[:20],
+           "branch": sr.get("branch"), "head": head, **work,
            "ddrs": list(dict.fromkeys([*(ddrs_pending or []), *_DDR_RE.findall(named)]))[:20],
            "waits_on": _cut(waits), "next": _cut(nxt), "recap": _cut(wrap.get("recap") or ""),
            "plan": f"{done}/{len(plan_steps)}" if plan_steps else "", "unacked": (unacked or [])[:10]}
-    return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked")})[0]
+    return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked", "roles")})[0]
 
 REPORT_V = 1  # sessions/<id>.report.json's v (brain.stateio)
 
@@ -708,7 +697,7 @@ def row(tree: Tree, key: str, now: float | None = None, states: dict[str, str] |
                 "parent_name": tree.parent_name(key) if out["parent"] else "",
                 "kids_live": sum(1 for k in kids if is_live(states[k])), "kids": len(kids),
                 "context": used, "budget": budget, "ctx_pct": _pct(used, budget)})
-    rep = read_report(sid) if sid else {}
+    rep = sessionwork.current(read_report(sid), out["host_id"]) if sid else {}
     return {**out, "report": rep} if rep else out
 
 
@@ -735,9 +724,9 @@ def ids_text(r: dict) -> str:
     return f"{r['host_id'] or '(no app id)'} / {r['session'] or '(no transcript id)'}"
 
 
-def report_lines(rep: dict, indent: str = "    ") -> list[str]:
-    """A child's report in a few lines."""
-    out = []
+def report_lines(rep: dict, indent: str = "    ", every: bool = False) -> list[str]:
+    """A child's report in a few lines; ``every``: each item it worked on, by role (brain sessions show)."""
+    out, items = [], "" if every else sessionwork.items_text(rep)
     head = []
     if rep.get("prs"):
         head.append("PR " + ", ".join(f"{(p.get('repo') or '').split('/')[-1]}#{p.get('number')}" for p in rep["prs"]))
@@ -745,12 +734,13 @@ def report_lines(rep: dict, indent: str = "    ") -> list[str]:
         head.append(f"head {rep['head']}")
     if rep.get("plan"):
         head.append(f"plan {rep['plan']}")
-    if rep.get("items"):
-        head.append("items " + ", ".join(rep["items"][:5]) + (" …" if len(rep["items"]) > 5 else ""))
+    if items:
+        head.append(items)
     if rep.get("ddrs"):
         head.append("DDRs " + ", ".join(rep["ddrs"][:3]) + (" …" if len(rep["ddrs"]) > 3 else ""))
     if head:
         out.append(indent + "; ".join(head))
+    out += sessionwork.role_lines(rep, indent) if every else []
     if rep.get("waits_on"):
         out.append(f"{indent}waits on: {rep['waits_on']}")
     if rep.get("next"):
@@ -840,8 +830,8 @@ def show_lines(tree: Tree, key: str, now: float | None = None) -> list[str]:
     kids = [row(tree, k, now, states) for k in tree.children.get(key, [])]
     out += [f"  children  {r['kids_live']} live of {r['kids']}"] if kids else []
     out += [f"    - {k['host_id'] or '-'} {short(k['session']) or '-':<8} {k['state']:<8} {k['name'] or k['title'][:50]}"
-            for k in kids]
-    out += ["  report", *report_lines(r["report"], "    ")] if r.get("report") else []
+            + (f": {text}" if (text := sessionwork.items_text(k.get("report") or {})) else "") for k in kids]
+    out += ["  report", *report_lines(r["report"], "    ", every=True)] if r.get("report") else []
     return out
 
 
