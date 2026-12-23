@@ -168,24 +168,139 @@ def file_url_path(url: str) -> Path:
 
 
 _MAIN: dict[str, Path] = {}   # folder -> its main checkout, for this process (wi-brain-yaml-fast-load)
+_ME: list[str] = []           # this process's account, once read (_mine)
+# what makes git look elsewhere than at the .git above a folder, or judge its owner otherwise: git is asked then
+GIT_SETS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_CEILING_DIRECTORIES",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_TEST_ASSUME_DIFFERENT_OWNER", "GIT_CONFIG", "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS")
+_HEAD = re.compile(r"(?:ref:\s*refs/\S+|[0-9a-f]{40}(?:[0-9a-f]{24})?)\s*", re.ASCII)
+# a repo's config that may move its work tree or its format: an extension, an include, or one of these three keys
+# with another value than a plain repo's
+_SECTIONS = re.compile(r"(?i)\[\s*(?:extensions|include)")
+_KEYS = re.compile(r"(?im)(?:^|\])[ \t]*(worktree|bare|repositoryformatversion)\b[ \t]*([^\n]*)$")
+_PLAIN = {"bare": "=false", "repositoryformatversion": "=0"}
+
+
+def git_place(d: str | Path) -> tuple[Path | None, Path | None] | None:
+    """(the top of the git checkout the folder ``d`` is in, its main checkout), both None in no repo, read from the
+    file system with no git run; None when only git can say it, and the caller asks git.
+
+    A guard is a new process, and each git run costs it 30 to 100 ms on Windows, more on a loaded machine: a commit
+    guard made 131 of them (wi-brain-guard-push-deadline-under-load). Two shapes only are settled here, where git's
+    answer follows from the files: a ``.git`` folder, and a linked worktree's ``.git`` file (``gitdir:`` to a folder
+    whose ``commondir`` names the main one's). The HEAD, the objects and the refs are there, the config moves nothing
+    (:data:`_KEYS`), the folders are the account's own (git refuses another's: safe.directory) and no path is a link.
+    A bare repo, a submodule, a separate git dir, a broken ``.git``, one of git's variables set
+    (:data:`GIT_SETS`), anything unread: None."""
+    if any(os.environ.get(k) is not None for k in GIT_SETS):
+        return None
+    try:
+        here = os.path.abspath(str(d))
+        if len(here) > 240 or here.startswith(("\\\\", "//")) or not os.path.isdir(here) or not _unlinked(here):
+            return None
+        folder, device = os.path.realpath(here), os.stat(here).st_dev   # the case the file system gives it
+        while True:
+            dot = os.path.join(folder, ".git")
+            if os.path.lexists(dot):
+                return _checkout(folder, dot)
+            if os.path.lexists(os.path.join(folder, "HEAD")):   # it may be a bare repo, or inside a .git
+                return None
+            up = os.path.dirname(folder)
+            if up == folder:
+                return None, None
+            if os.stat(up).st_dev != device:   # git stops at a file system's border
+                return None
+            folder = up
+    except (OSError, ValueError):
+        return None
+
+
+def _checkout(folder: str, dot: str) -> tuple[Path, Path] | None:
+    """:func:`git_place`'s answer for the ``folder`` that holds the ``.git`` ``dot``; None when git must be asked."""
+    if not _unlinked(dot):
+        return None
+    if os.path.isdir(dot):
+        gitdir = common = dot
+        if os.path.lexists(os.path.join(dot, "commondir")):
+            return None
+    else:
+        gitdir = _named(dot, "gitdir: ", folder)
+        common = _named(os.path.join(gitdir, "commondir"), "", gitdir) if gitdir else ""
+        if not (gitdir and common and _unlinked(gitdir) and _unlinked(common)):
+            return None
+        if os.path.basename(common) != ".git":   # a bare repo's worktree
+            return None
+    # git takes a .git for a repo's when its HEAD is one and its objects and refs can be entered (is_git_directory: any
+    # name it may access); a folder is asked of them here, which is stricter: git reads the rest
+    held = [os.path.join(common, name) for name in ("objects", "refs")]
+    if not (all(os.path.isdir(f) and os.access(f, os.X_OK) for f in held)
+            and _HEAD.fullmatch(_short(os.path.join(gitdir, "HEAD"))) and _plain(os.path.join(common, "config"))
+            and _mine(folder, dot, gitdir)):
+        return None
+    return Path(folder), Path(os.path.realpath(common)).parent
+
+
+def _unlinked(path: str) -> bool:
+    """Whether ``path`` is spelled as the file system resolves it: no link, junction or short name on the way."""
+    return os.path.normcase(os.path.realpath(path)) == os.path.normcase(os.path.normpath(path))
+
+
+def _short(path: str, most: int = 4096) -> str:
+    """The text of a small regular file; '' for a link, a longer one or one that is not UTF-8."""
+    if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > most:
+        return ""
+    try:
+        return Path(path).read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+
+
+def _named(path: str, prefix: str, base: str) -> str:
+    """The folder that the one line of ``path`` names after ``prefix``, from ``base``; '' when it is not one line."""
+    m = re.fullmatch(re.escape(prefix) + r"([^\s\x00](?:[^\r\n\x00]*[^\s\x00])?)[\r\n]*", _short(path))
+    return os.path.normpath(os.path.join(base, m.group(1))) if m else ""
+
+
+def _plain(config: str) -> bool:
+    """Whether a repo's config leaves its checkout where its ``.git`` is (:data:`_SECTIONS`, :data:`_KEYS`)."""
+    text = _short(config, 1 << 20)
+    return bool(text) and not re.search(r"\x00|\r(?!\n)", text) and not _SECTIONS.search(text) and all(
+        "".join(m.group(2).split()).lower() == _PLAIN.get(m.group(1).lower()) for m in _KEYS.finditer(text))
+
+
+def _mine(*found: str) -> bool:
+    """Whether this process's account owns every path of ``found``; False when an owner cannot be read."""
+    if os.name != "nt":
+        return all(os.lstat(p).st_uid == os.geteuid() for p in found)
+    from . import floor
+    if not _ME:
+        _ME.append(floor.account())
+    return bool(_ME[0]) and all(floor.owner(p) == _ME[0] for p in found)
 
 
 def main_checkout(d: str | Path) -> Path | None:
-    """The main checkout of the git repo ``d`` is in (itself when it is not a worktree), or None. An answer is kept
-    for the process (a command asked git 25 to 56 times for the same few folders); None is not, so a repo made later
-    is seen."""
+    """The main checkout of the git repo ``d`` is in (itself when it is not a worktree), or None. Read from the file
+    system (:func:`git_place`), git asked for the shapes it leaves to it; a folder that is not there starts no git
+    (a registry names the projects of other machines). An answer is kept for the process (a command asked git 25 to
+    56 times for the same few folders); None is not, so a repo made later is seen."""
     key = os.path.normcase(os.path.abspath(str(d)))
     if key in _MAIN:
         return _MAIN[key]
-    try:
-        common = subprocess.run(["git", "-C", str(d), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                                capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+    if not os.path.isdir(str(d)):   # as it is spelled: the key's case is folded, and a folder may tell cases apart
         return None
-    if not common:
-        return None
-    _MAIN[key] = Path(common).parent
-    return _MAIN[key]
+    place = git_place(d)
+    if place is not None:
+        main = place[1]
+    else:
+        try:
+            common = subprocess.run(["git", "-C", str(d), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                    capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        main = Path(common).parent if common else None
+    if main is not None:
+        _MAIN[key] = main
+    return main
 
 
 def worktree_top(d: str | Path) -> Path | None:
@@ -208,6 +323,15 @@ def worktree_top(d: str | Path) -> Path | None:
         except OSError:
             return None
     return None
+
+
+def main_twin(d: str | Path) -> Path:
+    """What ``d`` is in the main checkout when it lies in a linked worktree (the same path under the main checkout's
+    top), resolved; ``d`` itself elsewhere."""
+    here = Path(d).resolve()
+    top = worktree_top(here)
+    main = linked_main(top)
+    return here if main is None else main / here.relative_to(top)
 
 
 def linked_main(top: str | Path | None) -> Path | None:

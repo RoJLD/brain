@@ -361,14 +361,19 @@ def _sync_store(args, root: Path, store: Path) -> int:
 
 
 def _sync_graph(args, project: projects.Project, root: Path, store: Path, layout: list[str], *, owner: bool) -> int:
-    """The features' statuses (before the graph sync: it reads them), then the graph sync with the store's layout; 0,
-    else the failing code. An edge of a store listed after its project's first may name a decision stub that first
-    store derives: research_graph resolves it there (brain.crossstore, wi-brain-shared-root-stub-rule-drop)."""
+    """The features' statuses (before the graph sync: it reads them; on a branch other than the default one, left to
+    main's writer: features.stamps_held), then the graph sync with the store's layout; 0, else the failing code. An
+    edge of a store listed after its project's first may name a decision stub that first store derives: research_graph
+    resolves it there (brain.crossstore, wi-brain-shared-root-stub-rule-drop)."""
     if features.has_type(graph.load_schema(store)) and not getattr(args, "offline", False):
+        held = features.stamps_held(store, getattr(args, "views_as_default", False))
         repos = [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()]
         if not repos and not owner:   # a project that spans no repo: its features are named by the root's PRs
             repos = [(projects._repo_folder(root).lower(), root)]
-        features.sync_prs(store, repos, default_repo=_root_repo(args, root))
+        if held:
+            print(held)
+        else:
+            features.sync_prs(store, repos, default_repo=_root_repo(args, root))
     _recompute_priorities(store)
     return graph.research_graph(root, store, *layout, "sync", "--write")
 

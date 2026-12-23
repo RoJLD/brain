@@ -3,6 +3,7 @@ brain render --target <tool> (wi-brain-neutral-source). The claude target reprod
 byte: a golden test on an invented brain (Ada's), then on this checkout when it has a neutral source."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -483,6 +484,28 @@ def test_the_egress_hook_follows_its_key(ada, guards):
     on = bool(guards and guards["egress"].get("on"))
     groups = [g["matcher"] for g in hooks["hooks"]["PreToolUse"] if "egress.sh" in g["hooks"][0]["command"]]
     assert len(groups) == (1 if on else 0) and "egress.sh" in files
+
+
+def test_a_second_checkout_renders_with_its_own_config(ada, tmp_path, monkeypatch):
+    """wi-brain-captured-no-merge-scope: $BRAIN_PERSONAL names the brain's main checkout, and it comes before the repo
+    acted on (brain.paths.bases). Another checkout's config.json was then taken for another brain's: every opt-in
+    guard left hooks.json and every rule contract.txt, in the answers' worktree and in the views writer's."""
+    cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
+    write(ada, {"config.json": json.dumps({**cfg, "guards": {"refuse_token_read": True, "egress": {"on": True}}})})
+    write(ada / "source", {"packs.yaml": PACKS.replace("    core: true\n", "    core: true\n    hooks: true\n")})
+    same, other = tmp_path / "same", tmp_path / "other"
+    shutil.copytree(ada, same)
+    shutil.copytree(ada, other)   # a branch that turns the egress guard off and changes the rules' list
+    write(other, {"config.json": json.dumps({**cfg, "guards": {"refuse_token_read": True},
+                                             "rules": ["plugins/ada-core/rules/other.md"]})})
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    monkeypatch.setenv("BRAIN_PERSONAL", str(ada))
+    main, there, own = ({o.rel: o.text for o in render.render(r, "claude").outputs} for r in (ada, same, other))
+    hooks, contract = "plugins/ada-core/hooks/hooks.json", "plugins/ada-core/hooks/contract.txt"
+    on_main, on_own = (" ".join(_commands(json.loads(r[hooks]))) for r in (main, own))
+    assert "egress.sh" in on_main and "tokenguard.sh" in on_main and there == main
+    assert "egress.sh" not in on_own and "tokenguard.sh" in on_own   # its own config, not the main checkout's
+    assert "rule plugins/ada-core/rules/other.md\n" in own[contract] and "global.md" not in own[contract]
 
 
 def test_turning_the_read_hint_on_makes_the_render_stale(ada, capsys):

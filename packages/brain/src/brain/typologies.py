@@ -346,10 +346,20 @@ def requires(cat: Catalog, typs) -> list[Clause]:
     return [c for c in item_clauses(cat, typs) if c.evidence]
 
 
+@dataclass(frozen=True)
+class Kinds:
+    """What the typologies of a store's items are read with: the ``lifecycle`` of the project the store belongs to
+    (None for another project's store: an item's own ``props.typology`` alone) and the brain's catalog (None: the
+    engine's)."""
+    lifecycle: dict | None = None
+    cat: Catalog | None = None
+
+
 def owner_clause(props: dict | None, lifecycle=None, cat: Catalog | None = None) -> Clause | None:
     """The clause of done whose evidence is the owner's mark (:data:`OWNER`) that an item of ``props`` takes, by its
     ``props.typology`` else ``lifecycle``'s typologies; None when it takes none. The writers that close an item on a
-    PR alone (brain close, brain wave close-merged) leave such an item to its owner (wi-brain-life-typology)."""
+    PR alone (brain close, brain wave close-merged) leave such an item to its owner (wi-brain-life-typology), and the
+    plans that count what merged as done keep it open (brain.closemerged.overlay)."""
     typs, _ = item_typologies(props, lifecycle)
     return next((c for c in item_clauses(cat or engine(), typs) if c.evidence == OWNER), None)
 
