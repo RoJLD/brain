@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 
 import pytest
 import yaml
+from conftest import run_git
+from test_actions import slow_git
 
-from brain import backfill, cli, records
+from brain import actions, backfill, cli, records
 
 SID = "aaaabbbb-1111-2222-3333-444455556666"
 LIVE = "ccccdddd-1111-2222-3333-444455556666"
@@ -146,3 +148,72 @@ def test_backfill_keeps_a_newer_brains_data(store, machine):
     ar_file.write_text("\n".join([lines[0].replace('"v":1', '"v":2', 1)] + lines[1:]) + "\n", encoding="utf-8")
     backfill.run(root, now=NOW, ledger=False)
     assert len(ar_file.read_text("utf-8").splitlines()) == len(lines)
+
+
+def _late_machine(git_repo, machine, monkeypatch):
+    """A quiet session that made a commit changing wi-a in a repo with a pull request; its SID and the commit's SHA."""
+    sid = "eeeeffff-1111-2222-3333-444455556666"
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-10-30T10:00:05Z")
+    work = git_repo / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("priority: P1", "priority: P0"), encoding="utf-8")
+    run_git(git_repo, "commit", "-qam", "Raise it")
+    t = machine / f"{sid}.jsonl"
+    t.write_text(_call(sid, "toolu_l1", "git commit -qam 'Raise it'", str(git_repo), "2026-10-30T10:00:00Z",
+                       "2026-10-30T10:00:10Z")
+                 + _call(sid, "toolu_l2", "gh pr create --fill", str(git_repo), "2026-10-30T10:01:00Z",
+                         "2026-10-30T10:01:05Z", "https://github.com/RoJLD/demo/pull/3\n"), encoding="utf-8")
+    _old(t)
+    return sid, run_git(git_repo, "rev-parse", "HEAD").strip()
+
+
+def test_a_slow_git_is_reported_and_leaves_its_session_to_the_next_run(store, machine, git_repo, monkeypatch):
+    """wi-brain-actions-git-timeout: a lookup that does not end in time neither drops the commit without a word nor
+    closes its session's SR without it; the next run records both, whole."""
+    root = _root(store)
+    sid, sha = _late_machine(git_repo, machine, monkeypatch)
+    needs = {"show": 500}
+    slow_git(monkeypatch, needs)
+    report = backfill.run(root, now=NOW)
+    assert not [a for _, a in records.load(root)["ar"] if a["kind"] == "commit"]
+    assert report["2026-10"]["ar-late"] == 1 and report["2026-10"]["sr-late"] == 1
+    assert report["2026-10"]["sr"] == 1   # the other quiet session's
+    assert not {"commit", "late"} & set(backfill._written(report["2026-10"]))
+    text = backfill.format_report(report)
+    assert "2026-10: 1 SR written" in text and "1 action(s) and 1 session(s) left to the next run" in text
+    assert "git too slow: " in text and "git show in " in text and "run it again" in text
+    needs["show"] = 8   # a loaded machine, over the 5 s default
+    report = backfill.run(root, now=NOW)
+    assert report["2026-10"]["ar-commit"] == 1 and report["2026-10"]["sr"] == 1 and report.late == []
+    assert "too slow" not in backfill.format_report(report)
+    (commit,) = [a for _, a in records.load(root)["ar"] if a["kind"] == "commit"]
+    assert commit["sha"] == sha and commit["items"] == ["wi-a"]
+    (sr,) = [s for _, s in records.load(root)["sr"] if s["session_id"] == sid]
+    assert commit["id"] in sr["actions"] and sr["items"] == ["wi-a"]
+    assert records.check(root) == ([], [])
+
+
+def test_a_known_repo_whose_name_is_late_makes_no_action_unpublished(store, machine, git_repo, monkeypatch, tmp_path):
+    root = _root(store)
+    _late_machine(git_repo, machine, monkeypatch)
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"demo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    needs = {"remote": 500}
+    slow_git(monkeypatch, needs)
+    report = backfill.run(root, now=NOW)
+    assert report["2026-10"]["ar-unpublished"] == 0   # the scratch repo's commit: the late one could be it
+    assert report["2026-10"]["ar-late"] == 2 and report["2026-10"]["sr-late"] == 2
+    needs.clear()
+    report = backfill.run(root, now=NOW)
+    assert report["2026-10"]["ar-unpublished"] == 1 and report["2026-10"]["ar-commit"] == 1
+    assert report["2026-10"]["sr"] == 2 and "ar-late" not in report["2026-10"]
+
+
+def test_a_known_repo_too_slow_to_resolve_is_still_searched(store, machine, git_repo, monkeypatch, tmp_path):
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"demo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    slow_git(monkeypatch, {"rev-parse": 500})
+    with actions.waiting(each=1):
+        assert git_repo in backfill.known_repos(_root(store))

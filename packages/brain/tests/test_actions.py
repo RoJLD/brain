@@ -1,6 +1,9 @@
 import json
+import subprocess
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
+import pytest
 from conftest import git_init, run_git
 
 from brain import actions, schema
@@ -158,3 +161,132 @@ def test_tag(git_repo):
     (tag,) = actions.from_tool_call('git tag -a v0.1.0 -m "first"', git_repo, {}, META)
     assert tag["tag"] == "v0.1.0" and tag["sha"] == run_git(git_repo, "rev-parse", "HEAD").strip()
     assert actions.from_tool_call("git tag -l", git_repo, {}, META) == []
+
+
+# --- a loaded machine: git too slow (wi-brain-actions-git-timeout) ---
+
+def slow_git(monkeypatch, needs):
+    """A git whose subcommands need this many seconds (``{"show": 8}``, "" for any other): one given less does not end
+    in time, nobody really waiting. Returns the (subcommand, seconds given) of each call; ``needs`` may be changed."""
+    real, given = subprocess.run, []
+
+    def run(argv, **kw):
+        if argv[:2] != ["git", "-C"] or not kw.get("timeout"):
+            return real(argv, **kw)
+        given.append((argv[3], kw["timeout"]))
+        if kw["timeout"] < needs.get(argv[3], needs.get("", 0)):
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        return real(argv, **{**kw, "timeout": 60})
+    monkeypatch.setattr(actions.subprocess, "run", run)
+    return given
+
+
+def _one_commit(git_repo, tmp_path, monkeypatch):
+    """A commit that changes wi-a, and the transcript of the call that made it: (its SHA, the transcript)."""
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-10-30T10:00:05Z")
+    work = git_repo / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("priority: P1", "priority: P0"), encoding="utf-8")
+    run_git(git_repo, "commit", "-qam", "Raise it")
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(json.dumps(r) + "\n" for r in _call(
+        "toolu_c1", "git commit -qam 'Raise it'", git_repo, "2026-10-30T10:00:00Z", "2026-10-30T10:00:10Z")),
+        encoding="utf-8")
+    return run_git(git_repo, "rev-parse", "HEAD").strip(), t
+
+
+def test_a_git_slower_than_the_default_loses_nothing_of_a_transcript(git_repo, tmp_path, monkeypatch):
+    sha, t = _one_commit(git_repo, tmp_path, monkeypatch)
+    slow_git(monkeypatch, {"": 8})   # more than the 5 s a waiting session gives, as measured under a suite
+    history = actions.History()
+    (commit,) = actions.from_transcript(t, history=history)
+    assert commit["sha"] == sha and commit["items"] == ["wi-a"] and commit["repo"] == "RoJLD/demo"
+    assert history.late == []
+    assert actions.git(git_repo, "rev-parse", "HEAD") == ""   # a lookup a session waits on keeps its short time
+
+
+def test_a_lookup_that_never_ends_is_late_not_empty(git_repo, tmp_path, monkeypatch, capsys):
+    """A commit without its items is never written as if it had none; the timeout is not cached as an empty history,
+    so the next transcript's commit is late too, not lost."""
+    sha, t = _one_commit(git_repo, tmp_path, monkeypatch)
+    needs = {"show": 500}
+    slow_git(monkeypatch, needs)
+    history = actions.History()
+    assert actions.from_transcript(t, history=history) == []
+    (late,) = history.late
+    assert late.op == "commit" and late.at.startswith("2026-10-30T10:00:10") and late.why.startswith("git show in ")
+    needs.clear()
+    needs["log"] = 500
+    history = actions.History()
+    assert actions.from_transcript(t, history=history) == actions.from_transcript(t, history=history) == []
+    assert [x.why.split(" in ")[0] for x in history.late] == ["git log", "git log"]
+    assert actions.from_transcript(t) == []   # no history given: said on stderr
+    assert "commit of 2026-10-30T10:00:10" in capsys.readouterr().err
+    needs.clear()
+    history = actions.History()
+    assert [a["sha"] for a in actions.from_transcript(t, history=history)] == [sha] and history.late == []
+
+
+def test_a_late_repo_does_not_hide_a_commit_another_one_holds(git_repo, tmp_path, monkeypatch):
+    sha, _ = _one_commit(git_repo, tmp_path, monkeypatch)
+    other = git_init(tmp_path / "other")
+    gone = (tmp_path / "gone-wt").as_posix()
+    t = tmp_path / "gone.jsonl"
+    t.write_text("".join(json.dumps(r) + "\n" for r in _call(
+        "toolu_c2", f"cd {gone} && git commit -qam 'Raise it'", tmp_path, "2026-10-30T10:00:00Z",
+        "2026-10-30T10:00:10Z")), encoding="utf-8")
+    real_log = actions._log_all
+
+    def log_all(d):
+        if d == other:
+            raise actions.GitTimeout("git log in other: no answer in 120 s")
+        return real_log(d)
+    monkeypatch.setattr(actions, "_log_all", log_all)
+    history = actions.History([other, git_repo])
+    assert [a["sha"] for a in actions.from_transcript(t, history=history)] == [sha] and history.late == []
+    history = actions.History([other])   # nowhere else: too slow to say, not "no commit"
+    assert actions.from_transcript(t, history=history) == [] and [x.op for x in history.late] == ["commit"]
+
+
+def test_the_live_hook_says_what_git_was_too_slow_for(git_repo, tmp_path, monkeypatch, brain_home):
+    """The hook's lookups share HOOK_S seconds, under its harness's 30: a commit they do not confirm is left to the
+    backfill and logged; a push keeps the evidence git printed, without its SHA."""
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    run_git(git_repo, "commit", "-q", "--allow-empty", "-m", "Live one")
+    needs = {"show": 8}
+    given = slow_git(monkeypatch, needs)
+    (commit,) = actions.from_tool_call("git commit -qm 'Live one'", git_repo, {}, META)
+    assert commit["subject"] == "Live one" and max(s for _, s in given) <= actions.HOOK_S < 30
+    needs["show"] = 500
+    assert actions.from_tool_call("git commit -qm 'Live one'", git_repo, {}, META) == []
+    log = (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
+    assert "commit of " in log and "git show in " in log and "brain record backfill" in log
+    needs.clear()
+    needs["rev-parse"] = 500
+    out = {"stderr": "To https://github.com/RoJLD/demo.git\n * [new branch]      main -> main\n"}
+    (push,) = actions.from_tool_call("git push -u origin main", git_repo, out, META)
+    assert push["refs"] == ["main -> main"] and "sha" not in push
+
+
+def test_the_shared_time_runs_out(git_repo, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(actions, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    given = slow_git(monkeypatch, {})
+    with actions.waiting(total=10):
+        actions.git(git_repo, "status")
+        clock[0] += 7
+        with actions.waiting(each=99):   # inside a run: its times stand
+            actions.git(git_repo, "status", timeout=60)
+        clock[0] += 7
+        with pytest.raises(actions.GitTimeout, match="git status in .*: no answer in 0 s"):
+            actions.git(git_repo, "status")
+    assert [round(s) for _, s in given] == [10, 3]   # the last one not even started
+
+
+def test_a_disk_that_never_answers_does_not_hold_a_run_for_hours(git_repo, monkeypatch):
+    given = slow_git(monkeypatch, {"": 10 ** 6})
+    with actions.waiting(each=actions.REPLAY_S):
+        for _ in range(5):
+            with pytest.raises(actions.GitTimeout):
+                actions.git(git_repo, "status")
+    assert [s for _, s in given] == [actions.REPLAY_S] * actions.LATE_MAX + [5, 5]
