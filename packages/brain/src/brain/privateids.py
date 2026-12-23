@@ -27,18 +27,12 @@ holds is that store's; one another store holds too is refused all the same.
 An id that no store holds passes (a test's invented ``adr-2026-01-01-x``), as does a file under ``public.allow``; an
 id followed by a file's extension (``adr-x.md``) is the id. The index is read only for a repo of ``public.repos``
 (brain.public.rules with its slug): a render or a PR body checked without its repo checks no graph id.
-A guard is a new process for each commit, and the stores are thousands of files: each store's ids, types and ADR
-titles are kept between processes as a snapshot (:func:`_held_by`, research_graph.snapshots), valid while the store's
-files keep their names, sizes and times, in the brain command's own index folder and behind its class gate
-(brain.yamlcache.gates): what the gate refuses is read from the files each time.
 The ids are not part of the stamp's key (brain.public.rules_hash): a new item every few minutes would void every
 stamp, and a line checked before an id existed cannot hold it.
 """
 
 from __future__ import annotations
 
-import contextlib
-import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -127,94 +121,38 @@ def index(root: Path, slug: str) -> Index:
         stores = crossstore.stores(list(loaded.values()))
     except Exception as exc:   # noqa: BLE001 - an unreadable registry: said in the check's notes
         return Index(errors=[f"the personal graph's ids are not checked: the registry cannot be read ({exc})"])
-    stamp = _stamp(stores)
-    key = (str(root), slug.lower(), stamp)
+    key = (str(root), slug.lower(), _stamp(stores))
     if key not in _CACHE:
         _CACHE.clear()
-        _CACHE[key] = _build(root, loaded, stores, slug, stamp)
+        _CACHE[key] = _build(loaded, stores, slug)
     return _CACHE[key]
 
 
-def _build(root: Path, loaded: dict, stores: list, slug: str, stamp: tuple) -> Index:
+def _build(loaded: dict, stores: list, slug: str) -> Index:
+    from . import graph
     idx = Index()
     idx.own = own_projects(loaded, slug) if slug else []
     idx.published = published_stores(loaded, stores, slug) if slug else []
-    with _kept(root):
-        for label, store in stores:
-            project = label.split(":", 1)[0]
-            if label in idx.published:   # pushed with the repo: its decisions, ids and titles are public already
-                continue
-            try:
-                nodes = _held_by(Path(store), stamp)
-            except Exception as exc:   # noqa: BLE001 - a store that does not load: said, the others still read
-                idx.errors.append(f"the ids of {label} are not checked: {type(exc).__name__}")
-                continue
-            for nid, kind, title in nodes:
-                if kind == "ADR":
-                    add_title(idx, nid, title)
-                if not TOKEN.fullmatch(nid):
-                    continue
-                if kind in ALWAYS:
-                    idx.ids.setdefault(nid, f"the private {kind} {nid} ({label})")
-                elif project not in idx.own:
-                    idx.ids.setdefault(nid, f"the private id {nid} ({label}, not this repo's project)")
-    return idx
-
-
-def _held_by(store: Path, stamp: tuple) -> list[tuple[str, str, str]]:
-    """(id, type, title) of each node of ``store``, the title an ADR's alone ('' for any other): from its snapshot
-    where one is kept (:func:`_kept`), else from its files. Raises when a file cannot be read: that is never kept.
-
-    The snapshot also holds each file's own size and time (its part of ``stamp``, :func:`_stamp`): the folder's
-    listing, which research_graph.snapshots goes by, lags behind on Windows for a file changed through another of its
-    names or still open. A store outside any git checkout is never kept: the gate finds a project's class floor by
-    its checkout (brain.yamlcache.file_class)."""
-    from . import graph, yamlcache
-    folder = os.path.abspath(store / "nodes")
-    own = tuple(row for row in stamp if os.path.dirname(os.path.abspath(row[0])) == folder)
-
-    def read() -> list[tuple[str, str, str]]:
-        out = []
-        for nid, (_, node) in graph.node_index(store).items():
-            kind, title = str(node.get("type") or ""), node.get("title")
-            out.append((nid, kind, title if kind == "ADR" and isinstance(title, str) else ""))
-        return out
-    try:
-        from research_graph import snapshots, yamlio
-    except ImportError:   # a pinned research-graph older than this engine: no snapshot
-        return read()
-
-    def same(kept) -> list[tuple[str, str, str]]:
-        if kept[0] != own:
-            raise ValueError("a file changed under the listing's stamp")   # a miss: read and written again
-        return kept[1]
-    try:   # the code files: an engine edited in place rebuilds
-        if yamlcache.repo_of(Path(folder).resolve())[0] is None:
-            return read()
-        return snapshots.cached("private-ids", os.path.normcase(folder), [(folder, "*.yaml")], read,
-                                encode=lambda rows: (own, rows), decode=same,
-                                code=[__file__, graph.__file__, yamlio.__file__])
-    except Exception:   # noqa: BLE001 - the store's own error is raised again here; a cache's is no reason to skip it
-        return read()
-
-
-@contextlib.contextmanager
-def _kept(root: Path):
-    """The read index open for the block, as brain.cli opens it for a command (<BRAIN_HOME>/cache/index, behind
-    brain.yamlcache's class gate), when no command did: a guard runs outside one. No YAML cache beside it: its first
-    write in a process sweeps the whole folder, and a store it does not hold yet is thousands of writes, inside a
-    guard's deadline. Without a gate or a snapshot (an older research-graph): nothing kept."""
-    with contextlib.ExitStack() as stack:
+    for label, store in stores:
+        project = label.split(":", 1)[0]
+        if label in idx.published:   # pushed with the repo: its decisions, ids and titles are public already
+            continue
         try:
-            from research_graph import snapshots
-
-            from . import paths, yamlcache
-            if not snapshots.active():
-                folder = paths.brain_home() / "cache" / "index"
-                stack.enter_context(snapshots.disk_index(folder, yamlcache.gates(root, folder)[1]))
-        except Exception:   # noqa: BLE001 - no cache is a slower guard, never another answer
-            pass
-        yield
+            nodes = graph.node_index(store)
+        except Exception as exc:   # noqa: BLE001 - a store that does not load: said, the others still read
+            idx.errors.append(f"the ids of {label} are not checked: {type(exc).__name__}")
+            continue
+        for nid, (_, node) in nodes.items():
+            kind = str(node.get("type") or "")
+            if kind == "ADR" and isinstance(node.get("title"), str):
+                add_title(idx, nid, node["title"])
+            if not TOKEN.fullmatch(nid):
+                continue
+            if kind in ALWAYS:
+                idx.ids.setdefault(nid, f"the private {kind} {nid} ({label})")
+            elif project not in idx.own:
+                idx.ids.setdefault(nid, f"the private id {nid} ({label}, not this repo's project)")
+    return idx
 
 
 def add_title(idx: Index, nid: str, title: str) -> None:
