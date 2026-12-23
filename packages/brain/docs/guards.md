@@ -1042,16 +1042,43 @@ Four guards the lessons registry asked for (`brain lessons --follow`), and an ad
   owner's: `BRAIN_GUARD_ALLOW=public:commit`.
 - **The text a session writes to a public repo** (`public:message`, `brain.publictext`; wi-brain-owner-name-in-public):
   the same line checks on what no file holds, in the call that writes it: the message of a `git commit`, `merge`,
-  `tag` or `notes` in such a checkout, and the title, body, comment or notes of a `gh pr` (create, edit, comment,
-  review, merge, close), `gh issue` (create, edit, comment, close) or `gh release` (create, edit) on a repo of
-  `public.repos` (`-R`, else the checkout's). `brain check --public --history` reads a message only before the push,
-  when changing it takes making the commit again, and `brain merge-ready` a pull request's text only once it is
-  published (the lesson les-brain-owner-name-in-public regressed that way). It reads the option's value, the file it
-  names (`-F`, `--body-file`, a `$(cat FILE)`) and, for stdin or a file the same call writes, the call's heredocs;
-  never the command itself, whose paths may name a private repo. A `gh` text may name the personal graph's ids, as
-  `brain merge-ready` lets it: a `Contract:` line has to name its ADR. The owner's name needs no entry in `public.deny`:
-  `identity.owner` gives it, unless `public.derive` leaves `people` out. Not read, and left to those two checks: a
-  message typed in an editor, one taken from another commit (`-C`, `--fixup`, `--fill`), `gh api`'s fields.
+  `tag` or `notes` in such a checkout, and the title, body, comment, notes or description of a `gh pr` (create or new,
+  edit, comment, review, merge, close, reopen, revert), `gh issue` (create or new, edit, comment, close, reopen),
+  `gh release` (create or new, edit), `gh label` (create, edit) or `gh repo edit` on a repo of `public.repos`: the
+  pull request's or issue's URL when one is given, else `-R`, else `GH_REPO`, else the checkout's. `brain check
+  --public --history` reads a message only before the push, when changing it takes making the commit again, and `brain
+  merge-ready` a pull request's text only once it is published (the lesson les-brain-owner-name-in-public regressed
+  that way).
+  - Read: the option's value and the file it names (`-F`, `--body-file`), wherever the call takes them from: a variable
+    it set (an assignment, `read`, `printf -v`, PowerShell's `$body = ...`) or the environment holds, what `$(...)`,
+    backticks, `<(...)` or PowerShell's `(...)` prints, stdin (a pipe, a heredoc, a here-string, `<`, also through
+    `xargs`), and a file as the call's earlier commands leave it, whatever its spelling (`>`, `tee`, `cp`, `mv`, `ln`,
+    `Set-Content`, `Add-Content`, `Out-File`, `Copy-Item`), and what PowerShell's `ForEach-Object { ... }` makes of a
+    pipe's text (what `Where-Object { ... }` keeps of it is not known). A path may come from `pwd`, `dirname`, `basename`,
+    `mktemp`, `Join-Path`, `git rev-parse --show-toplevel`, `--git-dir` or `--git-path`. A literal text replaced by the
+    call is replaced here too (`s/A/B/` of `sed` and `perl -p`, `-replace`, `.Replace`), so a call that takes the name
+    out, then writes the text, passes. A literal `\n`, `\t` or `\r` (PowerShell's `` `n ``) counts as white space. A
+    heredoc that feeds something else is not read, nor the command itself, whose paths may name a private repo.
+  - When the source cannot be known, what it may be is read, and the refusal says « it may be »: for a program that
+    makes or changes the text (`tr`, `python3 - <<EOF`, a `sed` script of another kind), the texts the call gave it and
+    the file as it was; for a file whose name is not known, the files the call wrote and its heredocs; for a variable
+    neither the call nor the environment sets, its heredocs. When that program takes the private term out, run it first,
+    in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
+  - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
+    known either.
+  - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
+    ADR. The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
+    `people` out.
+  - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
+    `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
+    (another `sed` script on a file, a script, `python3 -c`, .NET's `[IO.File]`); a command run by a script or over ssh;
+    a bash array, `${X:-...}`, a loop's variable, one an earlier branch of an `if` set, what a loop, an `if` or a
+    function prints, a function's arguments, `exec`'s redirections, PowerShell's splatting and `Set-Variable`; a repo
+    `GIT_DIR` names, a commit in a folder or a worktree the same call makes
+    (`git worktree add ../wt && cd ../wt && git commit`); names (an author, a branch, a tag, a new label, a
+    milestone, a release's asset); and `gh api`'s fields, `gh gist`, `gh project`, `gh repo create`, `gh workflow run`
+    and `gh variable`.
+
   Override, the owner's: `BRAIN_GUARD_ALLOW=public:message`.
 - **The boundary at the commit** (`public:boundary`; wi-brain-staged-boundary-check): in a checkout with a
   `boundary.yaml` at its top (a personal brain, a hub app: `brain boundary`), whatever its remote, a `git commit`
