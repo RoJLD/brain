@@ -242,19 +242,22 @@ def _inbox_line(box: dict) -> str:
 def lines(doc: dict, width: int = agenda.WIDTH) -> list[str]:
     """The text ``brain agenda --review`` prints: the totals, the inbox, each project with something to say, then the
     week ahead."""
-    ps = doc["projects"]
-    away = {} if len(ps) == 1 else {p["project"]: p["error"] for p in ps
-                                    if p["error"] in agenda.AWAY and not p["left_out"]}
+    ps, away = doc["projects"], _away(doc["projects"])
     out = [f"review {doc['from']}: {_total(ps, doc['turn'])}", _inbox_line(doc["inbox"])]
-    for p in (p for s in agenda.spheres(doc) for p in s["projects"] if p["project"] not in away):
+    for p in (p for s in agenda.spheres(doc) for p in s["projects"] if p["project"] not in sum(away.values(), [])):
         out += _project_lines(p, doc["turn"], width)
     ahead = agenda.said(agenda.counts(r for p in ps for r in p["rows"]), AHEAD)
     out += ["", f"the week to {doc['to']}: {ahead or 'nothing due or scheduled, no next action'} (brain agenda --week)"]
     if any(p.get("goals") for p in ps):
         out.append(f"an agent proposes next actions for these goals only when you ask it to: {PROPOSALS} at most, in "
                    "one pull request")
-    return out + [f"{why}: {', '.join(n for n, e in away.items() if e == why)}" for why in agenda.AWAY
-                  if why in away.values()]
+    return out + [f"{why}: {', '.join(names)}" for why, names in away.items()]
+
+
+def _away(ps: list[dict]) -> dict[str, list[str]]:
+    """{why: the projects} not here at all or with no graph to read, among several: named on the last lines."""
+    found = {why: [p["project"] for p in ps if p["error"] == why and not p["left_out"]] for why in agenda.AWAY}
+    return {why: names for why, names in found.items() if names and len(ps) > 1}
 
 
 def _total(ps: list[dict], turn: bool) -> str:
