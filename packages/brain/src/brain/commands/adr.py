@@ -122,8 +122,8 @@ def _check_adr_edges(store: Path, decides: list[str], reverses: str) -> None:
 TRANSIENT = frozenset({errno.EINVAL, errno.EACCES, errno.EPERM, errno.EBUSY, errno.EAGAIN})
 TRY_S, MOVE_S = 2.0, 1.0   # how long one layer file is tried, the first second to move the new one in its place
 LOCK_TTL, LOCK_WAIT = 60.0, 20.0
-# The files of one ADR together, past which each gets one try: the next adr new waits on them. A file cut short has its
-# own TRY_S to be put back.
+# The files of one ADR together, past which each gets two tries: the next adr new waits on them. A file cut short has
+# its own TRY_S to be put back.
 ALL_S = LOCK_WAIT / 2
 
 
@@ -145,16 +145,17 @@ def _store_lock(store: Path):
 
 def _patiently(do, until: float | None = None):
     """``do()``, tried again until ``until`` (a monotonic time; :data:`TRY_S` seconds by default) while the system
-    refuses it for a moment (:data:`TRANSIENT`)."""
-    until, pause = time.monotonic() + TRY_S if until is None else until, 0.05
+    refuses it for a moment (:data:`TRANSIENT`); once more at least, for a machine that takes that long to read the
+    store."""
+    until, pause, tried = time.monotonic() + TRY_S if until is None else until, 0.05, False
     while True:
         try:
             return do()
         except OSError as exc:
-            if exc.errno not in TRANSIENT or time.monotonic() + pause > until:
+            if exc.errno not in TRANSIENT or tried and time.monotonic() + pause > until:
                 raise
         time.sleep(pause)
-        pause = min(2 * pause, 0.4)
+        pause, tried = min(2 * pause, 0.4), True
 
 
 def _append(store: Path, group: list[dict], name: str, note: str, types: dict[str, str], move_until: float) -> None:
@@ -195,13 +196,6 @@ def _drop(fresh: Path) -> None:
         fresh.unlink(missing_ok=True)
 
 
-def _cut(path: Path, before: bytes, after: bytes) -> bool:
-    """Whether ``path`` holds the start of ``after`` alone, left by our own write; what it held before, or another
-    writer's content, is not. OSError when it cannot be read: nobody knows then."""
-    now = path.read_bytes() if path.exists() else before
-    return now not in (before, after) and after.startswith(now)
-
-
 def _moved(fresh: Path, path: Path, before: bytes | None, until: float) -> bool:
     """``fresh`` put in ``path``'s place, which still holds ``before`` (else EAGAIN: another writer changed it); False
     when a reader still holds it open at ``until``."""
@@ -220,14 +214,16 @@ def _moved(fresh: Path, path: Path, before: bytes | None, until: float) -> bool:
 
 
 def _in_place(path: Path, before: bytes, after: bytes, fresh: Path) -> None:
-    """``after`` written over ``before``; a write cut short, by the system or by an interrupt, is put back. ``fresh``,
-    the whole copy, goes once ``path`` is known to be whole."""
+    """``after`` written over ``before``; a write cut short, by the system or by an interrupt, is put back (what holds
+    anything but the start of ``after`` is another writer's: left), and one refused once whole is done. ``fresh``, the
+    whole copy, goes once ``path`` is known to be whole."""
     try:
         path.write_bytes(after)
     except BaseException as exc:
         until, cut = time.monotonic() + TRY_S, False
         try:
-            cut = _patiently(lambda: _cut(path, before, after), until)
+            now = _patiently(lambda: path.read_bytes() if path.exists() else before, until)
+            cut = now not in (before, after) and after.startswith(now)
             if cut:
                 _patiently(lambda: path.write_bytes(before), until)
         except BaseException as left:   # a second interrupt too
@@ -239,8 +235,9 @@ def _in_place(path: Path, before: bytes, after: bytes, fresh: Path) -> None:
                 raise OSError(errno.EIO, said) from left
             print(f"brain: {path}: {said}", file=sys.stderr)
             raise (exc if isinstance(left, OSError) else left) from None   # the interrupt goes on
-        _drop(fresh)
-        raise
+        if now != after or not isinstance(exc, OSError):
+            _drop(fresh)
+            raise
     _drop(fresh)
 
 

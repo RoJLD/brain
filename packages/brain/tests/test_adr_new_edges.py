@@ -484,12 +484,12 @@ def test_the_time_between_two_writes_is_not_the_files(lab, monkeypatch):
     adr.time.now += 11   # what decision impact computes meanwhile
     append, tries = adr._append, []
 
-    def once(*args):
+    def twice(*args):
         tries.append(args)
-        if len(tries) == 1:
+        if len(tries) <= 2:
             raise OSError(errno.EINVAL, "Invalid argument")
         return append(*args)
-    monkeypatch.setattr(adr, "_append", once)
+    monkeypatch.setattr(adr, "_append", twice)
     assert edges.write([{"from": "wi-two", "to": NEW, "type": "decided_by"}], graph.WORK_EDGES) and not edges.missing
 
 
@@ -564,6 +564,32 @@ def test_many_files_refused_do_not_add_up_past_the_next_ones_wait(lab, monkeypat
     monkeypatch.setattr(adr, "_append", refused)
     monkeypatch.setattr(graph, "_own_edges_file", lambda store, src: f"edges/{src}.yaml")
     assert _new(*(x for i in ids for x in ("--decides", i))) == 1
-    assert set(tried) == {f"edges/{i}.yaml" for i in ids} and adr.time.now <= 10 < adr.LOCK_WAIT
+    assert set(tried) == {f"edges/{i}.yaml" for i in ids} and adr.time.now <= 11 < adr.LOCK_WAIT
     err = capsys.readouterr().err
     assert all(f"item link {i} decided_by" in err for i in ids)
+
+
+def test_a_store_slow_to_read_still_gets_its_second_try(lab, monkeypatch):
+    append, tries = adr._append, []
+
+    def slow(*args):
+        tries.append(args)
+        adr.time.now += 5   # the store alone takes more than the two seconds
+        if len(tries) == 1:
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return append(*args)
+    monkeypatch.setattr(adr, "_append", slow)
+    assert _new("--decides", "wi-one") == 0
+    assert _edges(lab) == [("wi-one", "decided_by", NEW)] and len(tries) == 2
+
+
+def test_a_write_refused_once_whole_is_not_done_twice(lab, monkeypatch):
+    tries = []
+
+    def on_write(path, data, write):   # the error comes with the close
+        tries.append(data)
+        write(path, data)
+        raise OSError(errno.EINVAL, "Invalid argument", str(path))
+    _held_open(monkeypatch, lab, on_write)
+    assert _new("--decides", "wi-one") == 0
+    assert _edges(lab) == [("wi-one", "decided_by", NEW)] and len(tries) == 1 and _no_leftover(lab)

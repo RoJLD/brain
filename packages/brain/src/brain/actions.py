@@ -21,8 +21,9 @@ have confirmed is left out whole, never recorded without its items or ADRs, and 
 message in a file, a branch deleted since), records the commit it knows without its items, says so in
 ledger/errors.log, and the backfill completes it (:func:`completed`) when nothing recorded it before. The hook's lookups
 share ``HOOK_S`` seconds, each operation of the call its part (:meth:`_Waits.share`), since a tag or a push without
-output is recorded by the hook or never; one that was late is looked up again in the time the others left. A
-transcript's lookups, which no session waits on, have ``REPLAY_S`` each.
+output is recorded by the hook or never; one that was late is looked up again in the time the others left. The session
+goes on beside its hook, and may switch branch: the branch and the commit an operation was made on are read once, before
+any lookup (:func:`_head`). A transcript's lookups, which no session waits on, have ``REPLAY_S`` each.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -156,9 +158,10 @@ def replay_dir(path: Path | None, history: "History | None" = None) -> Path | No
 
 class GitTimeout(Exception):
     """A git lookup that did not end in its time: too slow, which is not the "no such commit" of an empty answer.
-    ``kept``: the ARs that stand without it. ``lost``: no transcript gives the action back."""
+    ``kept``: the ARs that stand without it. ``lost``: no transcript gives the action back, and the options of the
+    command that records it by hand."""
 
-    def __init__(self, why: str, kept: list[dict] | None = None, lost: bool = False) -> None:
+    def __init__(self, why: str, kept: list[dict] | None = None, lost: str = "") -> None:
         super().__init__(why)
         self.kept, self.lost = kept or [], lost
 
@@ -366,33 +369,49 @@ def _named(d: Path) -> str:
         return name or top.name
 
 
-def _branch(d: Path) -> str:
-    """The branch ``d`` is on ("HEAD" when on none), read in its git folder when git is too slow to say it; '' when
-    that does not say it either (a detail: the commit stands without it)."""
+def _ref(folder: Path, name: str) -> str:
+    """The SHA the ref ``name`` holds, in its own file or in packed-refs; '' when neither says it."""
+    if (folder / name).is_file():
+        return (folder / name).read_text(encoding="utf-8").strip()
+    packed = folder / "packed-refs"
+    lines = packed.read_text(encoding="utf-8").splitlines() if packed.is_file() else []
+    return next((line.partition(" ")[0] for line in lines if line.partition(" ")[2] == name), "")
+
+
+def _head(d: Path) -> dict[str, str]:
+    """HEAD's ``branch`` ("HEAD" when on none) and ``sha`` ('' in a repo without a commit, or no repo), read in the git
+    folder's files, at once; asked of git when they do not say both (refs kept in another format)."""
     try:
-        return git(d, "rev-parse", "--abbrev-ref", "HEAD")
-    except GitTimeout:
-        try:
-            head = (_git_folders(d)[1] / "HEAD").read_text(encoding="utf-8").strip()
-        except (OSError, ValueError):
-            return ""
-        name = head.removeprefix("ref: refs/heads/")
-        return "HEAD" if name == head else name if name != ".invalid" else ""   # .invalid: reftable's stub
+        _, own, shared = _git_folders(d)
+        head = (own / "HEAD").read_text(encoding="utf-8").strip()
+        name = head.removeprefix("ref: ")
+        sha = head if name == head else _ref(shared, name)
+    except (OSError, ValueError):
+        name = head = sha = ""
+    if re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        return {"branch": "HEAD" if name == head else name.removeprefix("refs/heads/"), "sha": sha}
+    sha, _, branch = git(d, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").partition("\n")
+    return {"branch": branch, "sha": sha}
+
+
+def _made_on(op: dict) -> tuple[str, str]:
+    """(the branch, the commit) HEAD was on when the hook started; a :class:`GitTimeout` when that was not read in time:
+    read now, it could be the session's next ones."""
+    if "sha" not in op:
+        raise GitTimeout(f"git rev-parse in {op['dir']}: HEAD not read in time")
+    return op["branch"], op["sha"]
 
 
 def _commit(op: dict, at: str, meta: dict, source: str, tuid: str, now: datetime) -> list[dict]:
-    d = op["dir"]
-    line = git(d, "log", "-1", "--format=%H%x1f%cI%x1f%s", *op.get("sha", []))
+    d, (branch, sha) = op["dir"], _made_on(op)
+    line = git(d, "log", "-1", "--format=%H%x1f%cI%x1f%s", sha) if sha else ""
     if not line:
         return []
     sha, cdate, subject = (line.split("\x1f") + ["", ""])[:3]
     when = parse_ts(cdate)
     if not when or abs((now - when).total_seconds()) > COMMIT_MAX_AGE_S:
         return []
-    if op.get("again") and "sha" not in op and when > now:   # the session goes on beside its hook
-        raise GitTimeout(f"commit {sha[:10]} was made since")
-    op["sha"] = [sha]   # looked up again, it is this one
-    branch, repo = _branch(d), ""
+    repo = ""
     try:
         repo = _named(d)
         return _commit_ars(d, sha, when, subject, branch, meta, source, tuid, repo)
@@ -538,18 +557,21 @@ def _quiet_push(op: dict) -> str | None:
     remote = words[0] if words else "origin"
     branch = words[1].split(":")[-1].lstrip("+") if len(words) > 1 else "HEAD"
     if branch == "HEAD":
-        branch = git(op["dir"], "rev-parse", "--abbrev-ref", "HEAD")
+        branch, _ = _made_on(op)
     if not branch or branch == "HEAD" or not re.fullmatch(r"[\w./-]+", branch + remote):
         return None
-    local = git(op["dir"], "rev-parse", f"refs/heads/{branch}")
+    op["to"] = branch
+    local = op["sha"] if branch == op.get("branch") else git(op["dir"], "rev-parse", f"refs/heads/{branch}")
     tracking = git(op["dir"], "rev-parse", f"refs/remotes/{remote}/{branch}")
     return branch if local and local == tracking else None
 
 
-def _pushed_sha(d: Path, branch: str) -> str:
+def _pushed_sha(op: dict, branch: str) -> str:
     """The SHA a push sent, '' when git is too slow to say: what git printed is the evidence, the SHA a detail."""
+    if branch == op.get("branch"):
+        return op["sha"]
     try:
-        return git(d, "rev-parse", branch)
+        return git(op["dir"], "rev-parse", branch)
     except GitTimeout:
         return ""
 
@@ -570,11 +592,12 @@ def _push(op: dict, output: str, git_op: dict, at: str, meta: dict, source: str,
             return []
         repo = repo or ((_named if source == "hook" else repo_name)(op["dir"]) if op["dir"] else "")
     except GitTimeout as exc:
-        raise GitTimeout(str(exc), lost=quiet) from exc
+        to = f" --branch {shlex.quote(op['to'])}" if op.get("to") else ""
+        raise GitTimeout(str(exc), lost=f"--kind push{to}" if quiet else "") from exc
     if not repo:
         return []
     branch = pushed or (refs[0].split(" -> ")[-1] if refs else "")
-    sha = heads[0] if heads else _pushed_sha(op["dir"], branch) if branch and source == "hook" else ""
+    sha = heads[0] if heads else _pushed_sha(op, branch) if branch and source == "hook" else ""
     key = f"{_key(repo)}-{slug(branch, 24)}-{(sha or tuid[-8:] or at[11:19]).lower()[:10]}"
     return [make_ar("push", key, at, meta, source, tuid, repo=repo, branch=branch,
                 sha=sha if re.fullmatch(r"[0-9a-f]{7,40}", sha or "") else "", refs=refs)]
@@ -628,7 +651,7 @@ def _tag(op: dict, at: str, meta: dict, source: str, tuid: str) -> list[dict]:
             return []
         repo = _named(op["dir"])
     except GitTimeout as exc:   # the live hook alone records a tag
-        raise GitTimeout(str(exc), lost=True) from exc
+        raise GitTimeout(str(exc), lost=f"--kind tag --tag {shlex.quote(name)}") from exc
     return [make_ar("tag", f"{_key(repo)}-{slug(name, 32)}", at, meta, source, tuid, repo=repo, tag=name, sha=sha)]
 
 
@@ -653,7 +676,7 @@ def _in_time(op: dict, ars_of, history: History | None, replay: bool) -> tuple[l
     return found, None if found else late
 
 
-def _say_late(late: Late, source: str, kept: bool = False, lost: bool = False) -> None:
+def _say_late(late: Late, source: str, kept: bool = False, lost: str = "") -> None:
     """A late lookup no history collects: in ledger/errors.log for the hook, whose stderr nobody reads, else on
     stderr."""
     text = f"{late.op} of {late.at} {'recorded without its items' if kept else 'not recorded'}: {late.why}"
@@ -661,7 +684,7 @@ def _say_late(late: Late, source: str, kept: bool = False, lost: bool = False) -
         from .capture import _log_error  # loaded on a late lookup only: capture imports this module
 
         after = ("brain record backfill completes it, unless brain record ar --import records it first" if kept else
-                 f"no transcript shows it: if it was made, brain record ar --kind {late.op}, by hand" if lost else
+                 f"no transcript shows it: if it was made, brain record ar {lost}, by hand" if lost else
                  "brain record backfill looks for it in the transcript"
                  + ", which gives back a commit only when its message is in the command" * (late.op == "commit"))
         _log_error("capture git", GitTimeout(f"{text} ({after})"))
@@ -700,15 +723,23 @@ def from_tool_call(command: str, cwd: str | Path, response, meta: dict, at: str 
     out: list[dict] = []
     ops = [op for op in parse_command(command, cwd)
            if not family or family == ("gh" if op["op"].startswith("pr-") else "git")]
+    heads: dict[Path, dict] = {}
     with waiting(total=HOOK_S) if source == "hook" else waiting(each=REPLAY_S):
         waits, got = _WAITS.get(), []
+        waits.share(len(ops) + 1)
+        for op in ops if source == "hook" else ():
+            if op["op"] in ("commit", "push"):
+                if op["dir"] not in heads:
+                    heads[op["dir"]] = {}
+                    with contextlib.suppress(GitTimeout):   # said by the operation that needs it
+                        heads[op["dir"]] = _head(op["dir"])
+                op.update(heads[op["dir"]])
         for i, op in enumerate(ops):
             waits.share(len(ops) - i)
             got.append(_in_time(op, ars_of, history, source == "transcript"))
         again = [i for i, (_, late) in enumerate(got) if late] if waits.end is not None else []
         for n, i in enumerate(again):   # once more, in the time the others left: a first lookup is the slow one
             waits.share(len(again) - n)
-            ops[i]["again"] = True
             found, late = _in_time(ops[i], ars_of, history, source == "transcript")
             if found:   # nothing found this late says nothing: the repo has moved on
                 got[i] = found, late

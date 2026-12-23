@@ -297,9 +297,11 @@ def test_the_live_hook_says_what_git_was_too_slow_for(git_repo, tmp_path, monkey
     assert "not recorded: git log in " in errors.read_text(encoding="utf-8").splitlines()[-1]
     needs.clear()
     needs["rev-parse"] = 500
-    out = {"stderr": "To https://github.com/RoJLD/demo.git\n * [new branch]      main -> main\n"}
-    (push,) = actions.from_tool_call("git push -u origin main", git_repo, out, META)
-    assert push["refs"] == ["main -> main"] and "sha" not in push
+    head = run_git(git_repo, "rev-parse", "HEAD").strip()
+    for branch, sha in (("main", head), ("other", None)):   # the current branch's is read in the files
+        out = {"stderr": f"To https://github.com/RoJLD/demo.git\n * [new branch]      {branch} -> {branch}\n"}
+        (push,) = actions.from_tool_call(f"git push -u origin {branch}", git_repo, out, META)
+        assert push["refs"] == [f"{branch} -> {branch}"] and push.get("sha") == sha
 
 
 def test_the_shared_time_runs_out(git_repo, monkeypatch):
@@ -417,8 +419,8 @@ def test_the_hook_says_what_no_transcript_gives_back(git_repo, monkeypatch, brai
     assert commit["branch"] == "main"   # read in the repo's own files
     tag, push = _errors(brain_home)
     assert "tag of " in tag and "not recorded: git rev-parse in " in tag
-    assert "no transcript shows it: if it was made, brain record ar --kind tag, by hand" in tag
-    assert "push of " in push and "if it was made, brain record ar --kind push, by hand" in push
+    assert "no transcript shows it: if it was made, brain record ar --kind tag --tag v9, by hand" in tag
+    assert "push of " in push and "if it was made, brain record ar --kind push --branch main, by hand" in push
     slow_git(monkeypatch, {"log": 500})
     assert actions.from_tool_call("git commit -qF message.txt", git_repo, {}, META) == []
     assert ("brain record backfill looks for it in the transcript, which gives back a commit only when its message is "
@@ -538,20 +540,91 @@ def test_a_commit_looked_up_again_is_the_same_one(git_repo, monkeypatch, brain_h
             return 25
         return 0.1
     timed_git(monkeypatch, cost)
-    commits = [a for a in actions.from_tool_call(command, git_repo, {}, META) if a["kind"] == "commit"]
-    if late == "show":   # its SHA was known
-        assert [(c["sha"], c["items"]) for c in commits] == [(sha, ["wi-a"])]
-    else:   # said, never the other one
-        assert commits == [] and "commit of " in _errors(brain_home)[0] and "not recorded" in _errors(brain_home)[0]
+    ars = actions.from_tool_call(command, git_repo, {}, META)
+    assert [(a["kind"], a["sha"]) for a in ars] == [(k, sha) for k in ("commit", "tag", "push")]
+    assert ars[0]["items"] == ["wi-a"] and _errors(brain_home) == []
+    timed_git(monkeypatch, lambda what, n: 0.1)
+    printed = {"stderr": "To https://github.com/RoJLD/demo.git\n * [new branch]      main -> main\n"}
+    (push,) = actions.from_tool_call("git push -u origin main", git_repo, printed, META)
+    assert push["sha"] == run_git(git_repo, "rev-parse", "HEAD").strip()
+
+
+def test_head_is_read_in_the_files_as_git_says_it(git_repo, tmp_path, monkeypatch):
+    run_git(git_repo, "worktree", "add", "-q", "-b", "feat/side", str(tmp_path / "side"))
+    run_git(tmp_path / "side", "commit", "-q", "--allow-empty", "-m", "On the side")
+    run_git(git_repo, "worktree", "add", "-q", "--detach", str(tmp_path / "none"))
+    places = {"main": git_repo / "notes", "feat/side": tmp_path / "side", "HEAD": tmp_path / "none"}
+    want = {b: {"branch": b, "sha": run_git(d, "rev-parse", "HEAD").strip()} for b, d in places.items()}
+    asked = slow_git(monkeypatch, {})
+    assert {b: actions._head(d) for b, d in places.items()} == want
+    run_git(git_repo, "pack-refs", "--all")
+    assert {b: actions._head(d) for b, d in places.items()} == want and asked == []
+    assert actions._head(tmp_path) == {"branch": "", "sha": ""}   # no repo
+
+
+SWITCHED = [("git commit -qF m.txt && git push -q origin side", "log"), ("git commit -qm Mine && git push -q", "show"),
+            ("git push -q && git tag v1", "rev-parse")]
+
+
+def _switched(git_repo, monkeypatch, late, packed=False):
+    """The state right after a commit on ``side`` and its push, beside a ``main`` whose tip is another session's and is
+    pushed; the session goes back to main while the first ``late`` lookup hangs. Returns the commit's SHA."""
+    _commit_tag_push(git_repo)
+    run_git(git_repo, "checkout", "-q", "-b", "side")
+    run_git(git_repo, "commit", "-q", "--allow-empty", "-m", "Mine")
+    run_git(git_repo, "update-ref", "refs/remotes/origin/side", "HEAD")
+    run_git(git_repo, "tag", "v1")
+    if packed:
+        run_git(git_repo, "pack-refs", "--all")
+    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+
+    def cost(what, n):
+        if what == late and n == 1:
+            run_git(git_repo, "checkout", "-q", "main")
+            return 25
+        return 0.1
+    timed_git(monkeypatch, cost)
+    return sha
+
+
+@pytest.mark.parametrize("packed", [False, True])
+@pytest.mark.parametrize("command, late", SWITCHED)
+def test_a_branch_switched_since_is_not_the_operations(git_repo, monkeypatch, brain_home, command, late, packed):
+    sha = _switched(git_repo, monkeypatch, late, packed)
+    ars = actions.from_tool_call(command, git_repo, {}, META)
+    made = [k for k in ("commit", "push", "tag") if f"git {k}" in command]
+    assert sorted(a["kind"] for a in ars) == sorted(made) and _errors(brain_home) == []
+    assert {a["sha"] for a in ars} == {sha} and {a.get("branch", "side") for a in ars} == {"side"}
+
+
+@pytest.mark.parametrize("command, late", [*SWITCHED, (SWITCHED[1][0], "rev-parse")])
+def test_a_head_the_files_do_not_say_is_asked_of_git_once(git_repo, monkeypatch, brain_home, command, late):
+    """Refs kept in another format: git says HEAD, before any other lookup; late, what needs it is said, never read
+    after the session has moved on."""
+    sha = _switched(git_repo, monkeypatch, late)
+
+    def unknown(d):
+        raise ValueError(d)
+    monkeypatch.setattr(actions, "_git_folders", unknown)
+    ars = actions.from_tool_call(command, git_repo, {}, META)
+    made, said = [k for k in ("commit", "push", "tag") if f"git {k}" in command], " ".join(_errors(brain_home))
+    if late == "rev-parse":   # HEAD itself
+        assert [a["kind"] for a in ars] == [k for k in made if k == "tag"]
+        assert all(f"{k} of " in said for k in made if k != "tag") and "HEAD not read in time" in said
+    else:
+        assert sorted(a["kind"] for a in ars) == sorted(made) and said == ""
+        assert {a.get("branch", "side") for a in ars} == {"side"}
+    assert {a["sha"] for a in ars} <= {sha}
 
 
 def test_a_push_not_seen_the_second_time_is_still_said(git_repo, monkeypatch, brain_home):
-    """The branch has moved on when the second look comes: that is not « nothing was pushed »."""
+    """The pushed branch has moved on when the second look comes: that is not « nothing was pushed »."""
     _commit_tag_push(git_repo)
+    run_git(git_repo, "checkout", "-q", "-b", "side")
 
     def cost(what, n):
         if n == 1:
-            run_git(git_repo, "commit", "-q", "--allow-empty", "-m", "The next call's")
+            run_git(git_repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
             return 12
         return 0.1
     timed_git(monkeypatch, cost)
