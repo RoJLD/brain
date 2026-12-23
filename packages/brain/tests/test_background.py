@@ -412,10 +412,16 @@ def test_a_task_the_sessions_process_took_with_it_is_not_awaited(awaited, brain_
 def test_an_awaited_command_never_shows_a_secret(awaited):
     (w,) = awaited(_shell(1, 2, "curl -H 'Authorization: Bearer ghp_" + "a1B2" * 9 + "' https://lab.example", "b1"))
     assert "ghp_a1B2" not in w["what"]
-    for command in ("curl -u ada:hunter2 https://lab.example",   # gitleaks:allow (an invented password)
-                    "sshpass -p hunter2 ssh lab", "mysql -u ada -phunter2 lab"):
+    word = "hunter" + "2"
+    for command in ("curl -u ada:" + word + " https://lab.example", "curl -suada:" + word + " lab",   # gitleaks:allow (invented)
+                    "curl --user 'lab/ada:my " + word + "' lab", "podman login -u ada:" + word, "sshpass -p " + word + " ssh lab",   # gitleaks:allow (invented)
+                    'mysql -e "select 1; x" -p' + word, "tool --password=" + word, "git clone https://ada:" + word + "@lab.example/x",
+                    "make " + "x" * 5_000 + " --password=" + word):
+        (w,) = awaited(_shell(1, 2, f"cd /lab && {command}", "b1"))
+        assert word not in w["what"] and (w["what"] == background.NOT_SHOWN or w["what"].startswith("make x")), command
+    for command in ("python -u C:/lab/train.py", "docker run -p 8080:80 lab", "git push -u origin lab"):
         (w,) = awaited(_shell(1, 2, command, "b1"))
-        assert "hunter2" not in w["what"] and "***" in w["what"]
+        assert w["what"] == command   # no password in these
 
 
 def test_an_odd_record_never_stops_the_reader(awaited):

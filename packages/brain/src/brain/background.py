@@ -295,15 +295,21 @@ _CD_RE = re.compile(r"^\s*cd\s+(?:\"[^\"]*\"|'[^']*'|\S+)\s*(?:&&|;)\s*")
 # a notification's own head: its task, then its status, never what its result or its event quotes
 _NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(?!status>|summary>|event>|result>)[a-z-]+>"
                       r"[^<]*</[a-z-]+>)*\s*<status>(\w+)</status>")
-_PASSWORD_RE = re.compile(r"(\s(?:-u|--user)[ =]+)\S+:\S+|(\bsshpass\s+-p\s*|\s--password[ =]+|\bmysql\w*\b.*?\s-p)(?=\S)\S+")
+# a command that may carry a password on its line is not shown at all: a mask would miss the next way to write one
+_CREDENTIAL_RE = re.compile(r"\b(?:curl|wget)\b.*\s(?:-\w*u|--(?:proxy-)?user)|\s(?:-u|--user)[ =]*[\"']?[^\s:/\\\"']+:(?![/\\])"
+                            r"|\bsshpass\b|\s--?pass|\b(?:mysql|mariadb)\w*\b.*\s-p|://[^/\s:@]*:[^/\s@]*@", re.I | re.S)
+NOT_SHOWN = "a command that may carry a password (not shown)"
 SPREAD = 3   # the earlier runs of a kind whose longest took this many times the shortest: a range is said, no usual time
 _NEW_PROCESS = ("startup", "resume")   # a SessionStart that is another process; a compaction or a /clear is not
 
 
 def _shown(command: str) -> str:
-    """A command in a line: its leading ``cd`` dropped, secrets out, cut at :data:`WHAT_MAX`."""
-    text = " ".join(_CD_RE.sub("", str(command)).split())
-    text = secretscan.clean_text(_PASSWORD_RE.sub(lambda m: (m.group(1) or m.group(2)) + "***", text[:SCAN_MAX]))[0]
+    """A command in a line: its leading ``cd`` dropped, secrets out, cut at :data:`WHAT_MAX`; :data:`NOT_SHOWN` when it
+    may carry a password. Its first :data:`SCAN_MAX` characters alone are read, so nothing unread is shown."""
+    head = str(command)[:SCAN_MAX]
+    if _CREDENTIAL_RE.search(head):
+        return NOT_SHOWN
+    text = secretscan.clean_text(" ".join(_CD_RE.sub("", head).split()))[0]
     return text if len(text) <= WHAT_MAX else text[:WHAT_MAX - 1].rstrip() + "…"
 
 
