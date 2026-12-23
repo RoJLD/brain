@@ -274,9 +274,13 @@ def test_an_owners_item_that_still_holds_work_does_not_change_the_closing_advice
     wp = _plan(root, [("engine", engine)], kinds=typologies.Kinds(None, typologies.load(cfg)))
     assert set(wp.merged["owner"]) == {"wi-outside"} and wp.merged["kept_outside"] == {}
     assert wp.units["wi-blank"].outside == ["wi-outside"]   # a prerequisite outside the wave, still to meet
-    assert "brain wave close-merged 1.1.0 --write" in "\n".join(lots.render(wp))
+    text = "\n".join(lots.render(wp))
+    assert "wi-views (engine #1); out of the lots, counted done; brain wave close-merged 1.1.0 --write" in text
+    assert "kept ones too" not in text and lots.all_kept(wp.merged) == {}
+    assert next_cmd._merged_line(wp.merged)[0].endswith("wi-views (brain wave close-merged 1.1.0 --write)")
     wp = _plan(root, [("engine", engine)])   # the engine's catalog alone: an unknown kind, kept for its work left
     assert wp.merged["owner"] == {} and set(wp.merged["kept_outside"]) == {"wi-outside"}
+    assert "kept ones too" in "\n".join(lots.render(wp))   # close-merged --write would close this one
 
 
 def test_the_commands_read_the_brains_own_catalog(root, engine, registry, monkeypatch, capsys):
@@ -312,8 +316,16 @@ def test_a_broken_catalog_is_said_without_a_traceback(root, registry, monkeypatc
     monkeypatch.setattr(typologies, "load", broken)
     assert cli.main(["--root", str(root), "wave", "plan", "1.1.0"]) == 1
     assert "brain wave plan: typologies.yaml: not readable" in capsys.readouterr().err
-    with pytest.raises(SystemExit, match="brain next: typologies.yaml: not readable"):
-        cli.main(["--root", str(root), "next"])
+    assert cli.main(["--root", str(root), "next"]) == 0   # a summary goes on: what merged counts open, said
+    out, err = capsys.readouterr()
+    assert "wi-views [" in out and "merged, to close" not in out
+    assert "brain next: the merged items could not be read (typologies.yaml: not readable): they count open" in err
+    # no pull request to read, no catalog: --no-merged, or a project with no repo
+    assert cli.main(["--root", str(root), "wave", "plan", "1.1.0", "--no-merged"]) == 0
+    registry.clear()
+    for command in (["wave", "plan", "1.1.0"], ["wave", "propose"], ["next"]):
+        assert cli.main(["--root", str(root), *command]) == 0
+    assert "not readable" not in capsys.readouterr().err
 
 
 def test_a_repo_with_no_fragment_folder_maps_nothing_in_the_overlay(root, engine, tmp_path):

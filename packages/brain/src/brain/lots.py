@@ -759,9 +759,10 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     ((name, checkout)), the items their merged PRs deliver and not closed yet count as done (:func:`merged_of`; or
     ``merged``, that pair already read; none read when ``read_merged`` is false), unless ``include_merged`` keeps them
     in the lots, said merged (a life item, told by ``kinds``, stays open to its owner); the files hot by their history
-    count hot (:func:`history_hot`); and an item with no strong entry gets the files its module's last merged PRs touched (:func:`module_history`). ``claims``
-    (brain.planclaims.View): the items another worker holds are in no lot, listed apart. ``settings``: config.json
-    ``wave_plan`` (default read from ``root``, :func:`params_of`): the convergence ceiling and the starvation slot's
+    count hot (:func:`history_hot`); and an item with no strong entry gets the files its module's last merged PRs
+    touched (:func:`module_history`). ``claims`` (brain.planclaims.View): the items another worker holds are in no
+    lot, listed apart. ``settings``: config.json ``wave_plan`` (default read from ``root``, :func:`params_of`): the
+    convergence ceiling and the starvation slot's
     share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot). A
     prerequisite another store holds is read there, and one merged in the engine counts as met only once the pinned
     release holds it (brain.ready.link; ``gate``, brain.releasedeps.Gate, when already read).

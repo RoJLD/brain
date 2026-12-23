@@ -8,6 +8,7 @@ them in one order (brain.backlog).
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 from .. import (ageing, faults, lots, nextrelease, planclaims, priorities, projects, queue, ready, releasedeps,
@@ -35,7 +36,8 @@ USAGE = """\
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
                  git only) count done, said in one line, those still holding work kept open, as are the life
                  items, left to their owner; the lots without the hot files by history (brain wave plan reads them);
-                 last, the lane of the priorities proposed and not validated (by level, the first ones: brain item priority validates them; --json: proposals);
+                 last, the lane of the priorities proposed and not validated (by level, the first ones: brain
+                 item priority validates them; --json: proposals);
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
                  skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
                  claims that cannot be read said (the plan degraded; --json: claims); the PRs merged without their
@@ -58,14 +60,16 @@ USAGE = """\
 
 
 def _merged(args, root: Path, store: Path, pl: waves.Plan, repos: list) -> tuple[dict, dict]:
-    """The current wave's items merged but not closed (brain.lots.merged_of): counted done in brain next too."""
+    """The current wave's items merged but not closed (brain.lots.merged_of): counted done in brain next too. A typology
+    catalog that cannot be read (a broken install) reads none, said: no telling which are their owner's to close."""
     pend = waves.pending_waves(pl)
     if not pend or not repos:
         return {}, {}
     try:
         kinds = _kinds(args, root, store)
-    except ValueError as exc:   # the typology catalog of a broken install
-        raise SystemExit(f"brain next: {exc}") from None
+    except ValueError as exc:
+        print(f"brain next: the merged items could not be read ({exc}): they count open", file=sys.stderr)
+        return {}, {}
     return lots.merged_of(pl, pend[0], repos, kinds)   # a repo git cannot read is skipped there, its items open
 
 

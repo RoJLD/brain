@@ -82,9 +82,10 @@ USAGE = """\
                  mapping over the repos with a changelog fragment folder, git only) counted done and listed apart,
                  those still holding work (standing, props.left, external_blocker) and the life items, left to their
                  owner, kept open (--include-merged keeps them all in the lots, --no-merged reads no PR), then the
-                 open items grouped by the files their predicted surface shares (brain collisions', weighted: a strong entry, what the item says it edits,
-                 on one side at least; two weak ones, a spec or a module's files, are a possible conflict only), hot
-                 files (READMEs, CHANGELOGs, formats.md, FEATURES.md, config.schema.json, changes/, and those the
+                 open items grouped by the files their predicted surface shares (brain collisions', weighted: a
+                 strong entry, what the item says it edits, on one side at least; two weak ones, a spec or a
+                 module's files, are a possible conflict only), hot files (READMEs, CHANGELOGs,
+                 formats.md, FEATURES.md, config.schema.json, changes/, and those the
                  repos' last 100 commits add to most) counted apart, only a code file joining two items (a log,
                  graph YAML, a generated file or a doc counted with the hot files), a lot over the ceiling
                  (config.json wave_plan.max_items 3 and max_points 4: S 1, M 2, L 4, XL 8) or a chain over 3
@@ -121,9 +122,10 @@ USAGE = """\
                  placements (brain wave placements), sizes in points and the capacity (--items, --points, else what
                  the last reached waves closed); the items merged but not closed counted done, a life item left open
                  to its owner (--no-merged: not read); each wave's items, standing batches, lots and rounds (brain
-                 wave plan's cutter), doors, size against the capacity and what waits on {owner}; then the eras' due items, the items left out with
-                 their reason, the questions (choices, conflicts, pins over capacity or before a prerequisite), the
-                 checks and the risks; --against an earlier --json says what moved; writes nothing
+                 wave plan's cutter), doors, size against the capacity and what waits on {owner}; then the eras'
+                 due items, the items left out with their reason, the questions (choices, conflicts, pins over capacity
+                 or before a prerequisite), the checks and the risks; --against an earlier --json says
+                 what moved; writes nothing
 """
 
 
@@ -185,7 +187,7 @@ def _propose(args, root: Path, store: Path) -> int:
         repos = [(r.name, r.path) for r in _project_repos(args, root)] if not args.no_merged else []
         prop = propose.propose(store, root, args.waves, args.start or "", repos, args.items, args.points,
                                args.at_once, name, read_merged=not args.no_merged,
-                               kinds=None if args.no_merged else _kinds(args, root, store))
+                               kinds=_kinds(args, root, store) if repos else None)   # none read with --no-merged
         if args.against:
             prop.diff = propose.against(prop, Path(args.against))
     except (ValueError, OSError) as exc:
@@ -242,7 +244,7 @@ def _plan(args, root: Path, store: Path) -> int:
         view = planclaims.read(root, store, name)   # off at one seat: nothing read (wi-brain-claims-planner)
         wp = lots.plan(store, root, args.version or "", name, args.at_once, tuple(args.hot or ()), repos,
                        args.include_merged, read_merged=not args.no_merged, workers=args.workers, claims=view,
-                       kinds=None if args.no_merged else _kinds(args, root, store))
+                       kinds=_kinds(args, root, store) if repos and not args.no_merged else None)
     except ValueError as exc:
         print(f"brain wave plan: {exc}", file=sys.stderr)
         return 1
