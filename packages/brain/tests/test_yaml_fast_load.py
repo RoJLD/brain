@@ -43,6 +43,7 @@ def test_the_main_checkout_is_asked_once(git_repo, tmp_path, monkeypatch):
         return real(cmd, *a, **kw)
 
     monkeypatch.setattr(paths.subprocess, "run", spy)
+    monkeypatch.setattr(paths, "_mine", lambda *found: True)   # a CI runner's folders belong to its group, not to it
     sub = git_repo / "notes"
     assert paths.main_checkout(sub) == git_repo.resolve() and calls == []   # a plain checkout: read, git not asked
     monkeypatch.setattr(paths, "_MAIN", {})
