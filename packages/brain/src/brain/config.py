@@ -68,6 +68,18 @@ def load(root: Path | None = None) -> Config:
     return _read(f)
 
 
+def own(root: Path) -> Config | None:
+    """The config.json of the checkout at ``root`` itself, None when it holds none. :func:`load` looks in
+    ``$BRAIN_PERSONAL`` before the repo acted on: from another checkout of the brain (a linked worktree) it returns
+    the main checkout's, which the render took for another brain's, dropping every hook this one turns on
+    (wi-brain-captured-no-merge-scope)."""
+    cfg = load(root)
+    if cfg.file is not None and cfg.root.resolve() == Path(root).resolve():
+        return cfg
+    f = Path(root) / FILE
+    return _read(f) if f.is_file() else None
+
+
 def anchored(cfg: Config | None = None) -> Config | None:
     """The config.json found as if ``$BRAIN_CONFIG`` were unset (:func:`brain.paths.bases`), when ``$BRAIN_CONFIG``
     names another file: the guard holds the floor of both (brain.floor.effective), so that a process started with

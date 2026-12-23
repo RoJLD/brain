@@ -63,7 +63,7 @@ CARRIED = ("_generated_decisions.yaml", "_generated_settings.yaml")
 
 def carried(path: str) -> bool:
     """Whether ``path`` is a view a branch carries in its commits all the same (:data:`CARRIED`): ``--unstage``, the
-    gate, a catch-up's :func:`take_base` and the answers lane leave it in, as data."""
+    gate and a catch-up's :func:`take_base` leave it in, as data (the answers lane commits its DDRs alone)."""
     return Path(path.replace("\\", "/")).name.lower() in CARRIED
 
 

@@ -3,6 +3,7 @@ brain render --target <tool> (wi-brain-neutral-source). The claude target reprod
 byte: a golden test on an invented brain (Ada's), then on this checkout when it has a neutral source."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -483,6 +484,22 @@ def test_the_egress_hook_follows_its_key(ada, guards):
     on = bool(guards and guards["egress"].get("on"))
     groups = [g["matcher"] for g in hooks["hooks"]["PreToolUse"] if "egress.sh" in g["hooks"][0]["command"]]
     assert len(groups) == (1 if on else 0) and "egress.sh" in files
+
+
+def test_a_second_checkout_renders_with_its_own_config(ada, tmp_path, monkeypatch):
+    """wi-brain-captured-no-merge-scope: $BRAIN_PERSONAL names the brain's main checkout, and it comes before the repo
+    acted on (brain.paths.bases). Another checkout's config.json was then taken for another brain's: every opt-in
+    guard left hooks.json and every rule contract.txt, in the answers' worktree and in the views writer's."""
+    cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
+    write(ada, {"config.json": json.dumps({**cfg, "guards": {"refuse_token_read": True, "egress": {"on": True}}})})
+    write(ada / "source", {"packs.yaml": PACKS.replace("    core: true\n", "    core: true\n    hooks: true\n")})
+    second = tmp_path / "second"
+    shutil.copytree(ada, second)
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    monkeypatch.setenv("BRAIN_PERSONAL", str(ada))
+    main, there = ({o.rel: o.text for o in render.render(r, "claude").outputs} for r in (ada, second))
+    assert "egress.sh" in main["plugins/ada-core/hooks/hooks.json"]
+    assert there == main
 
 
 def test_turning_the_read_hint_on_makes_the_render_stale(ada, capsys):
