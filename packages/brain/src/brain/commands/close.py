@@ -27,7 +27,9 @@ USAGE = """\
                  kept, with why: an unmerged branch, a dirty, locked or leased worktree, one holding files git ignores
                  and would delete (.env, data: named), the one the shell stands in (the cd out of it is printed, then
                  the same command removes it); the plan, then --write (refused while the PR is not merged); --pr N
-                 alone reads the repo of the current folder
+                 alone reads the repo of the current folder; from the main checkout, or one behind origin's default
+                 branch, a WARNING first, with the commands that record the close in a fresh worktree, or bring this
+                 one up to date (--json's checkout); it refuses nothing
 """
 
 
@@ -49,6 +51,21 @@ def _repo_dir(args, root: Path, name: str) -> tuple[str, Path | None, str]:
     if len(declared) == 1:
         return declared[0][0], declared[0][1], ""
     return "", None, "--pr \"repo #N\" or --repo NAME: the current folder is in none of the project's repos"
+
+
+def _again(args, project: projects.Project, ref: str):
+    """The words of this close for another checkout, given its root and its store there: the root always said
+    ($BRAIN_ROOT, or the folder a shell stands in, would choose another), the project when the registry holds it, and
+    the options as typed."""
+    def words(root: str, store: str) -> list[str]:
+        options = [("--pr", args.pr if args.repo_dir else ref), ("--repo", args.repo if args.repo_dir else ""),
+                   ("--repo-dir", args.repo_dir and Path(args.repo_dir).resolve().as_posix()),
+                   ("--outcome", args.outcome), ("--journal-title", args.journal_title)]
+        return ["brain", "--root", root, *(["--project", project.name] if project.registered else []),
+                *(["--store", store] if getattr(args, "store", None) else []), "close", args.id,
+                *(w for flag, value in options if value for w in (flag, value)),
+                *(["--no-tidy"] if args.no_tidy else []), "--write"]
+    return words
 
 
 def cmd_close(args, root: Path) -> int:
@@ -73,6 +90,8 @@ def cmd_close(args, root: Path) -> int:
     except (closing.CloseError, graph.GraphError, typologies.CatalogError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
+    if p.records:   # read before the write: what it leaves is judged by where the checkout stood
+        p.checkout = closing.checkout_of(store, root, args.id, _again(args, project, pr.ref))
     if args.json and not args.write:
         _print_json(p.as_dict())
         return 1 if p.problems else 0
