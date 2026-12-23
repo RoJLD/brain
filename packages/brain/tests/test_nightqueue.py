@@ -737,9 +737,20 @@ def test_a_nights_session_may_not_merge_a_pr_from_either_shell(lots):
     for argv in headless(fake):   # a first turn and a --resume alike
         i = argv.index("--disallowedTools")
         denied = argv[i + 1].split(",")
-        assert denied == list(nq.NO_MERGE) and {"Bash(gh pr merge *)", "PowerShell(gh pr merge *)"} <= set(denied)
+        assert denied == list(nq.NO_MERGE) and {"Bash(gh* pr merge*)", "PowerShell(gh* pr merge*)"} <= set(denied)
+        assert len(argv[i + 1]) < 5000   # a .cmd launcher's whole command line holds 8191 characters
         assert argv[i + 2].startswith("--")   # the option takes several values: never the prompt
     assert "--disallowedTools" in nq.plan(settings(), lots, nq.launcher(settings(), fake), {"pct": 1.0})["lots"][0]["argv"]
+
+
+def _rule_matches(rule, shell, command):
+    """As Claude Code's documentation says it reads a rule: a * is any text, anywhere; a trailing « * » after a space
+    also covers the bare command when it is the rule's only one."""
+    body = rule.removeprefix(f"{shell}(").removesuffix(")")
+    if body == rule:
+        return False
+    bare = body.count("*") == 1 and body.endswith(" *") and command == body.removesuffix(" *")
+    return bare or bool(re.fullmatch(".*".join(re.escape(part) for part in body.split("*")), command, re.S))
 
 
 @pytest.mark.parametrize("shell", ["Bash", "PowerShell"])
@@ -750,18 +761,28 @@ def test_a_nights_session_may_not_merge_a_pr_from_either_shell(lots):
     ("gh api repos/acme/lab/merges -f base=main -f head=x", True),
     ("gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", True),
     ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", True),
+    ("gh -R acme/lab pr merge 12", True), ("gh --repo acme/lab pr merge 12", True), ("gh --repo=acme/lab pr merge", True),
+    ("gh api /graphql -f query=x", True), ("gh api -X PATCH repos/acme/lab/git/refs/heads/main -f sha=x", True),
+    ("brain ship 12", True), ("brain ship --run", True), ("brain --project lab ship 12", True),
+    ("python -m brain ship 12", True), ("python3 -m brain --project lab ship --run", True),
+    ("brain decision answer ddr-1 1", True), ("git push origin HEAD:main", True), ("git push origin main", True),
+    ("git -C ../lab push origin +main --no-verify", True), ("git push origin HEAD:refs/heads/master", True),
+    ("git push -u origin claude/main-menu", False), ("git push origin HEAD:claude/lot", False), ("git push", False),
+    ("git commit -m 'push the main idea'", False), ("brain --project lab item show wi-ship-it", False),
+    ("brain merge-ready 12", False), ("gh pr -R acme/lab view 12 --json mergeable", False),
+    ("gh pr -R acme/lab view claude/merge-gate", False), ("gh -R acme/lab pr view 12 --json mergeStateStatus", False),
+    ("gh api repos/acme/lab/branches/claude/merge-gate", False), ("gh api repos/acme/graphql-lab", False),
     ("gh pr create --title 'Merge the two readers'", False), ("gh pr view 12 --json mergedAt", False),
     ("gh api repos/acme/lab/pulls/12 --jq .merged_at", False), ("git merge origin/main", False)])
 def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, command, denied):
-    """As Claude Code's documentation says it reads a rule: a * is any text, anywhere; a trailing « * » after a space
-    also covers the bare command when it is the rule's only one."""
-    def matches(rule):
-        body = rule.removeprefix(f"{shell}(").removesuffix(")")
-        if body == rule:
-            return False
-        bare = body.count("*") == 1 and body.endswith(" *") and command == body.removesuffix(" *")
-        return bare or bool(re.fullmatch(".*".join(re.escape(part) for part in body.split("*")), command, re.S))
-    assert any(matches(r) for r in nq.NO_MERGE) is denied
+    assert any(_rule_matches(r, shell, command) for r in nq.NO_MERGE) is denied
+
+
+@pytest.mark.parametrize("shell, command", [
+    ("Bash", "/usr/bin/gh pr merge 12"), ("Bash", "/usr/local/bin/brain ship 12"), ("PowerShell", "gh.exe pr merge 12"),
+    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12"), ("PowerShell", "C:/tools/brain.exe ship 12")])
+def test_a_program_named_by_its_path_is_denied_too(shell, command):
+    assert any(_rule_matches(r, shell, command) for r in nq.NO_MERGE)
 
 
 def test_a_night_session_answers_no_permission_prompt(lots):
@@ -773,8 +794,9 @@ def test_a_secret_cut_in_two_never_reaches_the_digest(lots):
     """Cut first and cleaned after, half a token matches no pattern: the text is cleaned whole, then cut."""
     token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
     told = {"result": {"status": "failed", "note": "x" * 280 + " " + token}}
+    cut = {**told, "is_error": True, "text": "API Error: 529"}   # its note, read after an error
     for turn in ({"is_error": True, "text": "x" * 280 + " " + token}, lambda argv: nq.Result(1, "", token + " " + "x" * 290),
-                 told):
+                 told, cut):
         nq.run(settings(), runner=Fake(turns=[turn]), quota=quota(40.0), now=lambda: NOW)
         text = nq.digest_file(RID).read_text(encoding="utf-8")
         assert token[:12] not in text and token[-8:] not in text
@@ -885,19 +907,47 @@ def test_what_a_turn_that_ended_well_left_running_is_stopped_and_said(lots, tmp_
             "subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
             "while not os.path.exists(sys.argv[2]) or not os.path.getsize(sys.argv[2]): time.sleep(0.05)\nprint('ok')\n")
     r = nq.default_runner([sys.executable, "-c", code, holder(pidfile), str(pidfile)], tmp_path, 60)
-    assert (r.rc, r.out.strip(), r.timed_out) == (0, "ok", False) and r.left >= 1
+    assert (r.rc, r.out.strip(), r.timed_out) == (0, "ok", False) and r.left
     deadline = time.monotonic() + 10
     while not all_gone(pidfile) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert all_gone(pidfile)
 
-    def turn(argv):
-        res = Fake(turns=[done(11)])(argv, None, 0)
-        return nq.Result(res.rc, res.out, left=2)
-    d = nq.run(settings(), runner=Fake(turns=[turn, done(12)]), quota=quota(40.0), now=lambda: NOW)
-    assert [r.get("left_running") for r in d["lots"]] == [2, None]   # said only where there is something to say
+    def leaving(step, *names):
+        def turn(argv):
+            res = Fake(turns=[step])(argv, None, 0)
+            return nq.Result(res.rc, res.out, left=list(names))
+        return turn
+    turns = [leaving(cont(), "node.exe"), leaving(done(11), "node.exe", "python.exe"), done(12)]
+    d = nq.run(settings(), runner=Fake(turns=turns), quota=quota(40.0), now=lambda: NOW)
+    assert [r.get("left_running") for r in d["lots"]] == [["node.exe", "python.exe"], None]   # every turn's, once each
     text = "\n".join(nq.render_digest(d))
-    assert "- wi-a [lot]: done; 1 turns, 0 restarts, $1.50; what it left running was stopped" in text
+    assert "- wi-a [lot]: done; 2 turns, 0 restarts, $3.00; left running and stopped: node.exe, python.exe" in text
+
+
+def test_a_leftover_that_holds_the_output_open_does_not_hold_the_turn(tmp_path, monkeypatch):
+    """It inherits the turn's stdout: read through a pipe, a finished turn would wait to its bound, and fail."""
+    monkeypatch.setattr(nq, "LEFT_WAIT", 0.5)
+    code = "import subprocess, sys\nprint('ok', flush=True)\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    t = time.monotonic()
+    r = nq.default_runner([sys.executable, "-c", code], tmp_path, 50)
+    assert (r.rc, r.out, r.timed_out) == (0, "ok\n", False) and r.left and time.monotonic() - t < 45
+
+
+def test_a_stacks_own_program_stays_and_a_shells_never_does(monkeypatch, tmp_path):
+    from brain import stacks
+    app, shell = tmp_path / "desk.exe", tmp_path / "powershell.exe"
+    for f in (app, shell):
+        f.touch()
+    reg = {"desk": stacks.Stack("desk", "lab", [str(app)], detach=True),
+           "script": stacks.Stack("script", "lab", [str(shell), "-File", "x.ps1"], detach=True),
+           "api": stacks.Stack("api", "lab", [str(tmp_path / "api.exe")])}
+    monkeypatch.setattr(stacks, "load", lambda: reg)
+    monkeypatch.setattr(stacks, "_resolve", lambda argv: argv)
+    stays = nq._stays()
+    assert stays(str(app)) and not stays(str(shell)) and not stays(str(tmp_path / "api.exe"))
+    monkeypatch.setattr(stacks, "load", lambda: 1 / 0)
+    assert not nq._stays()(str(app))   # a registry that cannot be read keeps nothing
 
 
 def test_what_a_turn_started_last_ends_by_itself_when_it_is_in_time(tmp_path):
@@ -906,7 +956,7 @@ def test_what_a_turn_started_last_ends_by_itself_when_it_is_in_time(tmp_path):
     code = ("import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', sys.argv[1]], stdin=subprocess.DEVNULL, "
             "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
     r = nq.default_runner([sys.executable, "-c", code, job], tmp_path, 60)
-    assert (r.rc, r.left) == (0, 0) and done.read_text(encoding="utf-8") == "whole"
+    assert (r.rc, r.left) == (0, []) and done.read_text(encoding="utf-8") == "whole"
 
 
 def test_the_wait_for_a_turns_own_last_jobs_covers_the_longest_of_the_engines():
