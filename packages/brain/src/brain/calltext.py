@@ -47,6 +47,10 @@ FOLDERS = {"mkdir", "md"}
 # What they print holds no text of what they read: a count, a hash, a state, a URL.
 COUNTS = {"wc", "cksum", "md5sum", "sha1sum", "sha256sum", "stat", "test", "[", "[[", "cmp", "gh", "measure-object",
           "get-filehash", "test-path"}
+# Programs that print a part of the files they are given: what the model does not follow of them is in those files.
+FILTERS = {"grep", "egrep", "fgrep", "rg", "select-string", "sls", "findstr", "sed", "awk", "gawk", "mawk", "perl", "cut",
+           "jq", "yq", "dd", "tr", "strings", "column", "paste", "iconv", "rev"}
+_GREP_PLAIN = re.compile(r"-[iEFhHnoswam0-9]+")   # grep's options that print no line but those its pattern is in
 _COUNTS_ONLY = re.compile(r"-[A-Za-z]*[cq][A-Za-z]*|--count|--quiet|--silent")   # grep's
 # Programs that name a file and leave it as it is: one of them between a file's writing and its use changes nothing.
 QUIET = (guards.TEXT_TOOLS - {"sed", "awk"}) | COUNTS | {"ls", "diff", "file", "chmod", "touch", "get-item", "out-null"}
@@ -55,6 +59,9 @@ _SED = re.compile(r"\s*s([/|#,:@!~%])((?:\\.|(?!\1)[^\\\n])*)\1((?:\\.|(?!\1)[^\
 BUDGET = 4_000_000   # the characters a call's texts may hold in all, past which they are unknown: a=$a$a doubles
 STEP = 2_000         # what a command costs of it
 LEX = 20             # what a character of a shell's text run by the call costs of it
+
+
+_PARAMETER = re.compile(r"\$\{([#!]?)(\w+|[@*])(\[[^\]]*\])?(.*)", re.S)   # ${N}, ${#N}, ${!N}, ${N[0]}, ${N:-x}
 
 
 class Call:
@@ -160,6 +167,9 @@ class Call:
         while words and words[0] in guards.RESERVED:
             words = words[1:]
         self.into = self.into if piped else None
+        if not self.ps and words[:1] == ["for"] and words[2:3] == ["in"]:
+            self._each(words[1], [self._value(w) for w in words[3:]])
+            return ""
         words = self._ps_assigned(words) if self.ps else self._assigned(words)
         if words and words != [""]:
             out = self._command(words, stdin)
@@ -168,6 +178,11 @@ class Call:
         for name, append in outs:
             self._write(name, self.cwd, out, append)
         return "" if outs else out
+
+    def _each(self, name: str, values: list[str]) -> None:
+        """Bash's ``for NAME in ...``: its body is read once, with the one value there is, else one that may be any."""
+        self.env[name] = values[0] if len(values) == 1 else \
+            self.unknown(f"for {name}", self._spent("\n".join(values)))
 
     def _ps_assigned(self, words: list[str]) -> list[str]:
         """PowerShell's ``$x = ...`` before a command: its variable takes what the pipeline prints (``into``)."""
@@ -226,7 +241,9 @@ class Call:
         out, at = [], 0
         while m := _HELD.search(word, at):
             out.append(word[at:m.start()].translate(SHOW).replace(NIL, ""))
-            text = self._variable(m[2]) if m[1] is None else self._walk(m[1].translate(SHOW), self.ps).rstrip("\n")
+            code = (m[1] or "").translate(SHOW)
+            text = self._variable(m[2]) if m[1] is None else \
+                self._expanded(code) if code.startswith("${") else self._walk(code, self.ps).rstrip("\n")
             text, at = self._member(text, word, m.end()) if self.ps else (text, m.end())
             out.append(self._spent(text))
         return "".join(out) + word[at:].translate(SHOW).replace(NIL, "")
@@ -247,6 +264,49 @@ class Call:
             key = name.lower()
         value = self.env.get(key, os.environ.get(name) if seen else None)
         return self.unknown(f"${name}", UNKNOWN) if value is None else value
+
+    def _expanded(self, code: str) -> str:
+        """What bash's ``${...}`` gives (``code``: its text up to the closing brace): the default or the other value of
+        ``:-``, ``:=`` and ``:+``, a literal text replaced (``/A/B``), an array's words; for any other edit (a part, a
+        case, a pattern), a text that cannot be known and may be the variable's."""
+        m = _PARAMETER.fullmatch(code)
+        if not m or self.depth >= DEPTH:
+            return UNKNOWN
+        kind, name, item, op = m[1], m[2], m[3] or "", m[4]
+        if kind == "#":
+            return "0"   # a length holds no text
+        if kind:
+            return self.unknown(code, self._spent("\n".join(self.env.values())))
+        self.depth += 1
+        try:
+            if (rest := op.removeprefix(":"))[:1] in ("-", "=", "+"):
+                return self._default(name, rest[0], self._operand(rest[1:]))
+            value = self._variable(name)
+            if op.startswith("/"):
+                every = op.startswith("//")
+                old, _, new = op[1 + every:].partition("/")
+                return self._swapped(code, value, self._operand(old), self._operand(new), every)
+        finally:
+            self.depth -= 1
+        return value if not op and item in ("", "[@]", "[*]") else self.unknown(code, self._spent(value))
+
+    def _operand(self, text: str) -> str:
+        return self._value(Lexer(text, False, self.docs, self.depth).quoted(""))
+
+    def _default(self, name: str, op: str, other: str) -> str:
+        """``${NAME:-other}``, ``${NAME:=other}`` or ``${NAME:+other}``."""
+        known = self.env.get(name, os.environ.get(name))
+        if op == "+":
+            return other if known else self.unknown(f"${name}+", self._spent(other))
+        if op == "=" and not known:
+            self.env[name] = other
+        return known or other
+
+    def _swapped(self, code: str, value: str, old: str, new: str, every: bool) -> str:
+        """``${NAME/old/new}``: done for a literal ``old``, else unknown."""
+        if not old or set(old) & set("*?[]\\#%\"'" + UNKNOWN) or len(new) * value.count(old) > BUDGET:
+            return self.unknown(code, self._spent(f"{value}\n{new}"))
+        return value.replace(old, new, -1 if every else 1)
 
     def _member(self, text: str, word: str, at: int) -> tuple[str, int]:
         """(``text`` past PowerShell's members of it that ``word`` names from ``at``, where they end): .Replace(A, B), a
@@ -411,6 +471,8 @@ class Call:
     def _stored(self, path: str) -> str:
         if path in self.files:
             return self._spent(self.files[path])
+        if self.left <= 0:   # the texts read past the budget are unknown: no file is opened for them
+            return UNKNOWN
         try:   # UTF-16, Windows PowerShell's, read so too; a mark is no file's
             return self._spent(CONTROL.sub("", guards._read_file(path, self.cwd)))
         except ValueError:
@@ -435,7 +497,7 @@ class Call:
             return path + "\n"
         if prog in ("sed", "perl") and (text := self._edits(prog, args, folder, stdin)) is not None:
             return text
-        given = stdin + self._named(args, folder)
+        given = self._given(name, args, folder, stdin)
         if name not in QUIET:
             self._saves(name, run, folder, stdin, given)
         if name in TEES:
@@ -443,6 +505,19 @@ class Call:
         if prog in SHOWS:
             return "".join(self._read(a, folder, stdin) for a in args if a == "-" or not a.startswith("-")) or stdin
         return self._unfollowed(name, run, given)
+
+    def _given(self, name: str, args: list[str], folder: str, stdin: str) -> str:
+        """What the call gives a program: its stdin and the files the call wrote that it names; for one of FILTERS those
+        of the disk too, and of all that, for a grep of a literal text, the lines that hold it."""
+        if name not in FILTERS:
+            return stdin + self._named(args, folder)
+        named = [a.removeprefix("if=") for a in args if not a.startswith("-") and len(a) < 1024]
+        given = stdin + "\n".join(self._stored(self._at(a, folder)) for a in named)
+        options = [a for a in args if a.startswith("-")]
+        plain = _literal(named[0].strip("^$")) if named and name in ("grep", "egrep", "fgrep") else None
+        if not plain or not all(map(_GREP_PLAIN.fullmatch, options)):
+            return given
+        return "\n".join(line for line in given.splitlines() if plain.lower() in line.lower())
 
     def _named(self, args: list[str], folder: str) -> str:
         """The texts of the files the call wrote that ``args`` name."""

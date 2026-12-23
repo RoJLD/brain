@@ -364,6 +364,9 @@ def with_drafts(r: Rules, cfg: config.Config, files: list[str], history: bool) -
         r.drafts = fragmenttitles.drafts(cfg, r.graph)
 
 
+_OWNERS = re.compile(r"/notes/owner/(?:card\.|dossier/)")   # brain.owner's two formats, in clear or sealed
+
+
 def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
     """The finding of the file ``path`` itself: a data, sealed or key file, or a path a domain refuses."""
     if r.allowed(path):
@@ -372,7 +375,7 @@ def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
     name = parts[-1]
     ext = os.path.splitext(name)[1]
     what = _NAMES.get(name) or ("an environment file" if name.startswith(".env.") else "") or _ALWAYS.get(ext, "")
-    if not what and "/notes/owner/" in f"/{path.lower()}":   # brain.owner's folder, whatever the file in it
+    if not what and _OWNERS.search(f"/{path.lower()}"):
         what = "the owner's card or dossier"
     if not what and ext in _UNDER_DATA and _DATA_DIRS & set(parts[:-1]):
         what = f"{_UNDER_DATA[ext]} under a data folder"

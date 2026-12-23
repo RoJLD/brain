@@ -47,7 +47,7 @@ import os
 import re
 import stat
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import boundary, config, paths, projects
@@ -436,8 +436,20 @@ def classify(declared: list[Store], files: list[str]) -> tuple[dict[str, list[st
     return by, orphans
 
 
-def store_of(declared: list[Store], path: str) -> Store | None:
-    """The store that classes a repo path (/-separated, relative) or a machine path ($BRAIN_HOME/..., ~/...)."""
+def of_dossier(store: Store, path: str, root: Path | None = None) -> Store:
+    """``store``, or for a file of the owner's dossier whose section has a stricter class (brain.owner.class_at, read in
+    the repo ``root``) that class, without what the store lets out (``to``, ``waive``): the looser store that holds the
+    folder does not speak for it, one declared for the section does."""
+    from . import owner   # it imports this module
+    cls = owner.class_at(path, root)
+    if cls is None or RANK[cls] <= store.rank:
+        return store
+    return replace(store, name=f"{store.name}, {path}", cls=cls, to=[], waive={})
+
+
+def store_of(declared: list[Store], path: str, root: Path | None = None) -> Store | None:
+    """The store that classes a repo path (/-separated, relative) or a machine path ($BRAIN_HOME/..., ~/...); a section
+    of the owner's dossier is held to its own class (:func:`of_dossier`; ``root``: the repo ``path`` is in)."""
     if is_machine(path):
         target = expand(path)
         for s in declared:
@@ -448,7 +460,7 @@ def store_of(declared: list[Store], path: str) -> Store | None:
         return None
     for s in declared:
         if any(r.match(path) for r in s.regexes):
-            return s
+            return of_dossier(s, path, root)
     return None
 
 
@@ -629,6 +641,12 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> Report:
                     f"store {s.name} ({s.cls}): {len(clear)} tracked file(s) go to {rep.remote} in clear, which its "
                     + ("class forbids" if allowed == "never" else f"class allows {allowed} only"),
                     " (untrack them, seal them, or waive it with its reason)")
+        for f in clear if rep.remote else ():
+            held = of_dossier(s, f, cfg.root)
+            if held is not s and how(held.cls, rep.remote) != "clear" and how(s.cls, rep.remote) == "clear":
+                rep.errors.append(f"{f} ({held.cls}) goes to {rep.remote} in clear, which its class allows "
+                                  f"{how(held.cls, rep.remote)} only: seal it (docs/owner.md), or declare a store of its "
+                                  "own class for it, which may waive it with its reason")
     for s in declared:   # an engine secret store stays secret, whatever holds or re-declares it
         held = sorted(r.name for r in secret_roots() for x in map(expand, s.machine)
                       if (x == r or x in r.parents) and s.cls != "secret")

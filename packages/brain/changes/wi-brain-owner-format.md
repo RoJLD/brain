@@ -8,7 +8,8 @@ section: Added
   its reach is `own`. `brain owner show --reach R` prints what a session there receives, on stderr too: below
   `personal` no key nor value the schema does not know, at `everywhere` nothing of the dossier. No command prints what a
   confidential section's file holds beyond its id, class, state, number of lines and a valid `home` and `updated`.
-  `brain owner check` refuses what breaks a format, an amount of money in a constraint, a class under its floor, a
+  `brain classes --check`, the outbound guard and the generated views hold a section to its own class, not to the store
+  that holds its folder. `brain owner check` refuses what breaks a format, an amount of money in a constraint, a class under its floor, a
   confidential section git tracks in clear (a comment alone counts), a file of the dossier's folder that is no section's
   and a secret (nothing of a file that holds one is read); a file whose `section` key names another section is held to
   the stricter floor of the two; `brain owner sections --json` gives the ids, floors and reaches, the dossier's

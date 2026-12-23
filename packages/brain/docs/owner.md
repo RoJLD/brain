@@ -154,7 +154,7 @@ reads `- a fact: its detail` as one (write it as `- {text: "a fact: its detail"}
 All three only read.
 
 - `brain owner show [--reach R] [--section ID] [--json]`: the card as a session at that reach receives it (`own` by
-  default), the names of the known fields left out, then, at `own` and `personal`, the sections that hold something.
+  default), the names of the known fields that reach leaves out, and of those whose value breaks the format, then, at `own` and `personal`, the sections that hold something.
   At `everywhere` one line says that the dossier is not received (`"dossier": null` in JSON). `--section` prints one
   section's lines, when its class allows it. Exit 1 when a file breaks its format; 2 for a `--section` at `everywhere`,
   before any file is read, or for an id that is no section's.
@@ -179,7 +179,15 @@ An unknown key is kept and noted; in strict mode (CI) it is an error, as for eve
 
 ## What never reaches a public repo
 
-`brain check --public` refuses any file under a `notes/owner/` folder, whatever it holds, and the guard refuses the
-commit that would record it. The owner's name itself is refused in a public repo's files, commit messages and pull
-request texts ([guards.md](guards.md#a-public-repos-commits-a-chained-push-heredocs), `public:commit` and
-`public:message`).
+`brain check --public` refuses `notes/owner/card.*` and any file under `notes/owner/dossier/`, whatever it holds, and
+the guard refuses the commit that would record it. The owner's name itself is refused in a public repo's files and,
+once the owner turns `public.message_guard` on, in the texts a session writes there: commit messages, pull requests
+([guards.md](guards.md#a-public-repos-commits-a-chained-push-heredocs), `public:commit` and `public:message`).
+
+## Where a section may go
+
+A section is held to its own class wherever the engine asks one (`brain classes --check`, the outbound guard, the
+generated views), even when config.json's `classes.stores` holds its folder in a looser store: `private` for the whole
+repo does not let a confidential section reach the remote in clear, nor a third party. To let one go further, declare a
+store of its class for it, before the looser one, with its own `to` or `waive` and the reason. Any file of the folder
+that no section names counts as confidential.

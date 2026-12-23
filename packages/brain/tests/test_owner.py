@@ -169,7 +169,8 @@ def test_a_value_of_another_type_is_left_out_below_personal(brain, capsys):
             code, out, err = _run(brain, capsys, *argv, "--reach", reach)
             assert code == 1 and not [w for w in ("sell", "house", "salary", "pottery", "glazes") if w in out + err]
         doc = json.loads(_run(brain, capsys, "show", "--json", "--reach", reach)[1])
-        assert doc["card"]["level"] == {"masters": ["tea"]} and "way_of_working" in doc["left_out"]
+        assert doc["card"]["level"] == {"masters": ["tea"]} and "way_of_working" in doc["invalid"]
+        assert "way_of_working" not in doc["left_out"]
     assert "sell the house" in _run(brain, capsys, "show", "--reach", "personal")[1]
 
 
@@ -588,3 +589,25 @@ def test_check_says_when_there_is_nothing_to_check(brain, capsys):
     shutil.rmtree(brain / "notes" / "owner")
     code, out, _ = _run(brain, capsys, "check")
     assert code == 0 and "0 file(s)" in out and "no notes/owner/card.yaml" in out
+
+
+def test_check_counts_the_sealed_sections_and_exits_1_on_an_error_in_json_too(brain, capsys):
+    code, out, _ = _run(brain, capsys, "check", "--json")
+    before = json.loads(out)["files"]
+    assert code == 0
+    for sid, suffix in (("mental", ".age"), ("admin", ".gpg"), ("legacy", ".pgp")):
+        (brain / owner.DOSSIER / f"{sid}.yaml{suffix}").write_text("sealed\n", encoding="utf-8")
+    entries = {e.id: e.state for e in owner.read_dossier(brain)}
+    assert [entries[sid] for sid in ("mental", "admin", "legacy")] == ["sealed"] * 3
+    code, out, _ = _run(brain, capsys, "check", "--json")
+    assert code == 0 and json.loads(out)["files"] == before + 3
+    (brain / owner.DOSSIER / "time.yaml").write_text("v: 1\nsection: home\n", encoding="utf-8")
+    code, out, _ = _run(brain, capsys, "check", "--json")
+    assert code == 1 and json.loads(out)["errors"]
+
+
+def test_a_field_whose_value_breaks_the_format_is_not_said_left_out_by_the_reach(brain, capsys):
+    _card(brain, "priority: [sell the house]\nlevel: {masters: [tea]}\n")
+    code, out, _ = _run(brain, capsys, "show", "--reach", "own")
+    assert code == 1 and "not shown, its value breaks the format: priority" in out
+    assert "priority" not in out.partition("left out at this reach")[2].partition("\n")[0]

@@ -205,6 +205,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -3974,13 +3975,16 @@ def _fed_download(text: str, shell: str = "bash", depth: int = 0) -> str | None:
 # --- AI attribution ----------------------------------------------------------------------------------------------
 
 def _read_file(name: str, cwd: str) -> str:
+    """The text of a regular file of at most MAX_FILE characters, '' for any other: a FIFO or a device has no size, and
+    reading one would block or never end, then the guards' deadline would let the call through."""
     if not name or name == "-":
         return ""
     p = _path(name, cwd)
     try:
-        if os.path.getsize(p) <= MAX_FILE:
+        if stat.S_ISREG(os.stat(p).st_mode):
             with open(p, encoding="utf-8", errors="replace") as fh:
-                return fh.read()
+                text = fh.read(MAX_FILE + 1)
+            return text if len(text) <= MAX_FILE else ""
     except OSError:
         pass
     return ""
@@ -4621,8 +4625,10 @@ def check_public_commit(cmds: list[tuple[list[str], str]]) -> str | None:
 def check_public_text(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "",
                       cwd: str = "") -> str | None:
     """The public text guard (brain.publictext, wi-brain-owner-name-in-public): a commit's message or a pull request's
-    text that holds a private term, for a repo of config.json public.repos. ``cwd``: the folder the call starts in."""
-    if "git" not in command.lower() and "gh" not in command.lower():
+    text that holds a private term, for a repo of config.json public.repos, once public.message_guard is on. ``cwd``:
+    the folder the call starts in."""
+    bare = re.sub(r"[\\\"'`^\r\n]", "", command.lower())   # g\it, "g"it: the shell runs git
+    if "git" not in bare and "gh" not in bare:
         return None   # the cheap test first: the module only for a call that may run git or gh
     from . import publictext   # it imports this module
     return publictext.check(cmds, powershell, command, cwd=cwd)

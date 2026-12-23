@@ -166,7 +166,8 @@ def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Pat
     p = _resolved(f)
     top, main = repo_of(p.parent)
     rels = {rel for base in (cfg_root, top) if base is not None and (rel := _rel(p, base)) is not None}
-    found = [s.cls for rel in rels if (s := classes.store_of(declared, rel) if declared else None) is not None]
+    found = [s.cls for rel in rels
+             if (s := classes.store_of(declared, rel, p.parents[rel.count("/")]) if declared else None) is not None]
     # a machine path holds the file when it holds its folder, or is the file itself
     folder = str(p.parent)
     above = memo.get(folder) if memo is not None else None

@@ -1017,7 +1017,7 @@ Override, the owner's: `BRAIN_GUARD_ALLOW=generated` (or `generated:views`).
 
 ## A public repo's commits, a chained push, heredocs
 
-Four guards the lessons registry asked for (`brain lessons --follow`), and an advice:
+Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
 
 - **The private text a push sends** (`public:private-text`, advice, never a refusal; wi-brain-private-text-prepush):
   a `git push` to a repo of `public.repos` that the guards let through is compared, by its added lines that the
@@ -1042,18 +1042,24 @@ Four guards the lessons registry asked for (`brain lessons --follow`), and an ad
   owner's: `BRAIN_GUARD_ALLOW=public:commit`.
 - **The text a session writes to a public repo** (`public:message`, `brain.publictext`, over `brain.calltext`'s
   model of the call; wi-brain-owner-name-in-public):
-  the same line checks on what no file holds, in the call that writes it: the message of a `git commit`, `merge`,
-  `tag` or `notes` in such a checkout, and the title, body, comment, notes or description of a `gh pr` (create or new,
-  edit, comment, review, merge, close, reopen, revert), `gh issue` (create or new, edit, comment, close, reopen),
-  `gh release` (create or new, edit), `gh label` (create, edit) or `gh repo edit` on a repo of `public.repos`: the
-  pull request's or issue's URL when one is given, else `-R`, else `GH_REPO`, else the checkout's. `brain check
+  **off by default**: the owner turns it on with `"message_guard": true` in config.json's `public`, once every machine
+  runs an engine that knows the key (an older one notes it, and refuses it in CI). It makes the same line checks on
+  what no file holds, in the call that writes it: the message of a `git commit`, `commit-tree`, `merge`, `tag` or
+  `notes` in such a checkout (one a `git rebase --exec` runs too), and the title, body, comment, notes, description or
+  home page of a `gh pr` (create or new, edit, comment, review, merge, close, reopen, revert), `gh issue` (create or
+  new, edit, comment, close, reopen), `gh release` (create or new, edit), `gh label` (create, edit: its new name too)
+  or `gh repo edit` on a repo of `public.repos`: the pull request's or issue's URL when one is given, else `-R`, else
+  `GH_REPO`, else the checkout's. Of `gh api`, it reads the fields `title`, `body`, `description`, `homepage`, `name`,
+  `message`, `commit_title` and `commit_message` and `--input`'s file, for the repo its path names, and a GraphQL
+  mutation. When the repo cannot be known (`-R "$(...)"`, a mutation's), the text is held to the rules of each public
+  repo it may be. `brain check
   --public --history` reads a message only before the push, when changing it takes making the commit again, and `brain
   merge-ready` a pull request's text only once it is published (the lesson les-brain-owner-name-in-public regressed
   that way).
   - Read: the option's value and the file it names (`-F`, `--body-file`), wherever the call takes them from: a variable
     it set (an assignment, `read`, `printf -v`, PowerShell's `$body = ...`) or the environment holds, what `$(...)`,
     backticks, `<(...)` or PowerShell's `(...)` prints, stdin (a pipe, a heredoc, a here-string, `<`, also through
-    `xargs`), and a file as the call's earlier commands leave it, whatever its spelling (`>`, `tee`, `cp`, `mv`, `ln`,
+    `xargs`), bash's `${N:-x}`, `${N/A/B}`, arrays and a `for` loop's words, and a file as the call's earlier commands leave it, whatever its spelling (`>`, `tee`, `cp`, `mv`, `ln`,
     `Set-Content`, `Add-Content`, `Out-File`, `Copy-Item`), and what PowerShell's `ForEach-Object { ... }` makes of a
     pipe's text (what `Where-Object { ... }` keeps of it is not known). A path may come from `pwd`, `dirname`, `basename`,
     `mktemp`, `Join-Path`, `git rev-parse --show-toplevel`, `--git-dir` or `--git-path`. A literal text replaced by the
@@ -1062,7 +1068,9 @@ Four guards the lessons registry asked for (`brain lessons --follow`), and an ad
     heredoc that feeds something else is not read, nor the command itself, whose paths may name a private repo.
   - When the source cannot be known, what it may be is read, and the refusal says « it may be »: for a program that
     makes or changes the text (`tr`, `python3 - <<EOF`, a `sed` script of another kind), the texts the call gave it and
-    the file as it was; for a file whose name is not known, the files the call wrote and its heredocs; for a variable
+    the file as it was; for one that prints a part of its files (`grep`, `awk`, `sed -n`, `cut`, `jq`, `dd`), those
+    files, and of a `grep` of a literal text the lines that hold it; for a part or another case of a variable
+    (`${N:0:7}`, `${N^^}`), the variable; for a file whose name is not known, the files the call wrote and its heredocs; for a variable
     neither the call nor the environment sets, its heredocs. When that program takes the private term out, run it first,
     in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
   - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
@@ -1072,13 +1080,15 @@ Four guards the lessons registry asked for (`brain lessons --follow`), and an ad
     `people` out.
   - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
     `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
-    (another `sed` script on a file, a script, `python3 -c`, .NET's `[IO.File]`); a command run by a script or over ssh;
-    a bash array, `${X:-...}`, a loop's variable, one an earlier branch of an `if` set, what a loop, an `if` or a
-    function prints, a function's arguments, `exec`'s redirections, PowerShell's splatting and `Set-Variable`; a repo
+    (a script, `python3 -c`, .NET's `[IO.File]`); a command run by a script, over ssh or by an alias of git's or gh's;
+    a variable an earlier branch of an `if` set, what a loop, an `if` or a function prints, a function's arguments,
+    `exec`'s redirections, PowerShell's loops, splatting and `Set-Variable`; a file that is no regular one (a FIFO, a
+    device) or holds more than a million characters; a repo
     `GIT_DIR` names, a commit in a folder or a worktree the same call makes
     (`git worktree add ../wt && cd ../wt && git commit`); names (an author, a branch, a tag, a new label, a
-    milestone, a release's asset); and `gh api`'s fields, `gh gist`, `gh project`, `gh repo create`, `gh workflow run`
-    and `gh variable`.
+    milestone, a release's asset); and `gh gist`, `gh project`, `gh repo create`, `gh workflow run` and `gh variable`.
+    The guard is for what is written without a thought: a text disguised on purpose passes (a program's name built from
+    variables, look-alike letters, invisible characters).
 
   Override, the owner's: `BRAIN_GUARD_ALLOW=public:message`.
 - **The boundary at the commit** (`public:boundary`; wi-brain-staged-boundary-check): in a checkout with a

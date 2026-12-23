@@ -5,6 +5,12 @@ import pytest
 from brain import guards, shelltext
 
 WORDS = [
+    (False, "echo a#b c", [["echo", "a#b", "c"]]),
+    (False, "echo a^{b} {c}/{d}; echo e", [["echo", "a^{b}", "{c}/{d}"], ["echo", "e"]]),
+    (False, "echo a \\\n b", [["echo", "a", "b"]]),
+    (False, "echo $'\\x41\\u00e9\\103\\\\x41'", [["echo", "Aé" "C\\\\x41"]]),
+    (True, 'echo "a ""b"" c"', [["echo", 'a "b" c']]),
+    (True, "echo @'\n$x \"y\"\n'@", [["echo", '$x "y"']]),
     # (PowerShell, the text, the words guards.segments splits it into, by command)
     (False, "echo 'a; b' \"c | d\" e\\ f", [["echo", "a; b", "c | d", "e f"]]),
     (False, "echo a # b\necho c", [["echo", "a"], ["echo", "c"]]),
@@ -32,6 +38,7 @@ def test_what_is_quoted_is_no_syntax_and_comes_back_whole(powershell, text, word
     ("cat <<'EOF'\na $x\nEOF\necho b", "a $x\n"),
     ("cat <<-EOF\n\ta\n\tEOF\necho b", "\ta\n"),
     ("cat <<\"A B\"\na\nA B\necho b", "a\n"),
+    ("cat <<\\EOF\na $x\nEOF\necho b", "a $x\n"),
 ])
 def test_a_heredoc_is_a_here_string_of_its_body(text, body):
     code, docs = _lex(text)
@@ -54,6 +61,23 @@ def test_a_substitution_is_kept_as_a_text_to_run_and_past_the_depth_it_is_unknow
     for _ in range(shelltext.DEPTH):   # hidden once more in each substitution
         code = code.translate(shelltext.SHOW)
     assert shelltext.UNKNOWN in code and shelltext.UNKNOWN not in inner
+
+
+def test_a_heredoc_in_a_substitution_ends_at_its_tag_and_the_closing_brace():
+    code, docs = _lex("echo $(cat <<EOF\na\nEOF) b")
+    assert docs == ["a\n"] and code.endswith(" b")
+
+
+def test_a_powershell_here_string_expands_its_variables_only_in_double_quotes():
+    assert "$x" in _lex('echo @"\n$x\n"@', True)[0] and "$x" not in _lex("echo @'\n$x\n'@", True)[0]
+
+
+def test_an_expansion_is_kept_up_to_its_own_brace():
+    for text in ("${A:-x}", "${A:-${B}}", "${A[0]}"):
+        code, _ = _lex(f"echo {text} c")
+        inner = code[code.index(shelltext.SUB) + 1:code.index(shelltext.END)]
+        assert inner.translate(shelltext.SHOW) + "}" == text and code.endswith(" c")
+    assert shelltext.UNKNOWN in _lex("echo ${A:-x")[0]
 
 
 def test_a_powershell_block_is_a_text_to_run_only_where_a_pipe_feeds_it():

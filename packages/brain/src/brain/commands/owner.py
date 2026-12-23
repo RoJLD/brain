@@ -81,13 +81,17 @@ def _show(args, root: Path) -> int:
     card = owner.read_card(root)
     entries = owner.read_dossier(root) if owner.reaches(owner.DOSSIER_REACH, args.reach) else None
     got, left = owner.received(card, args.reach)
+    broken = [k for k in card.data if k in owner.FIELDS and k not in got and k not in left]   # received, but unread
     bad = _said(args.reach, card, *(e.doc for e in entries or []))
     if args.json:
         print(json.dumps({"reach": args.reach, "present": card.present, "card": got, "left_out": left,
+                          "invalid": broken,
                           "dossier": None if entries is None else [_row(e) for e in entries]},
                          indent=2, ensure_ascii=False))
         return bad
     _print_card(card, got, left, args.reach)
+    if broken:
+        print(f"not shown, its value breaks the format: {', '.join(broken)}")
     _print_dossier(entries, args.reach)
     return bad
 
@@ -166,7 +170,7 @@ def _check(args, root: Path) -> int:
     docs = [card, *(e.doc for e in entries)]
     errors = list(dict.fromkeys(e for d in docs for e in d.errors)) + strays   # an unread folder: one for all
     warnings = [w for d in docs for w in d.warnings]
-    files = sum(d.present for d in docs)
+    files = sum([card.present, *(e.doc.present or e.state == "sealed" for e in entries)])
     if args.json:
         print(json.dumps({"files": files, "errors": errors, "warnings": warnings}, indent=2, ensure_ascii=False))
         return int(bool(errors))

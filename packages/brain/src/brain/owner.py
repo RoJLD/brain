@@ -408,6 +408,22 @@ def _section_of(f: Path) -> str:
     return m[1] if m else ""
 
 
+def class_at(path: str, root: Path | None = None) -> str | None:
+    """The class of the file ``path`` (/-separated, in its repo) when it is of the dossier: its section's, as its text in
+    the repo ``root`` gives it, else the section's floor; confidential for a file no section names. None for any other
+    file, a README, and a section that holds nothing."""
+    folder, _, name = path.rpartition("/")
+    if folder != DOSSIER and not folder.startswith(f"{DOSSIER}/"):
+        return None
+    sid = _section_of(Path(name)) if folder == DOSSIER else ""
+    if not sid:
+        return None if _README.fullmatch(name) or name in _GIT_FILES else CONFIDENTIAL
+    if root is None:
+        return floor(sid)
+    entry = _entry(Path(root) / DOSSIER, sid)
+    return None if entry.doc.present and entry.state == "empty" else entry.cls
+
+
 def _entry(base: Path, sid: str) -> Entry:
     f, name = base / f"{sid}.yaml", f"{DOSSIER}/{sid}.yaml"
     doc = _load(f, DOSSIER_KIND, name)
@@ -456,14 +472,14 @@ def reach_of(name: str) -> str:
 
 
 def received(card: Doc, reach: str) -> tuple[dict, list[str]]:
-    """(the card as a session at ``reach`` receives it, the names of the known fields left out). Below ``personal`` a
+    """(the card as a session at ``reach`` receives it, the names of the known fields this reach leaves out). Below ``personal`` a
     key this engine does not know and a value its schema refuses are left out, inside a field too, and such a key is
     not named: nothing says how far they may go."""
     if reach == PERSONAL:
         return dict(card.data), []
     fits = _fit(card.data, schema.load(CARD_KIND))
     out = {k: v for k, v in fits.items() if reaches(reach_of(k), reach)}
-    return out, [k for k in card.data if k in FIELDS and k not in out]
+    return out, [k for k in card.data if k in FIELDS and not reaches(reach_of(k), reach)]
 
 
 def reaches(field_reach: str, reach: str) -> bool:

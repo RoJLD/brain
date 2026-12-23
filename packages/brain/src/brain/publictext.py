@@ -7,12 +7,15 @@ The ``commit`` check reads the files a commit records; its message was read late
 les-brain-owner-name-in-public regressed that way), and a pull request's text only at ``brain merge-ready``, once
 published. This check reads both in the call that writes them:
 
-- git: ``commit``, ``merge``, ``tag`` and ``notes`` in a checkout whose branch pushes to a repo of config.json's
+- git: ``commit``, ``commit-tree``, ``merge``, ``tag`` and ``notes``, also run by ``rebase --exec``, in a checkout whose branch pushes to a repo of config.json's
   ``public.repos``: ``-m``, ``-F`` and ``--trailer``;
-- gh: ``pr`` create (new), edit, comment, review, merge, close, reopen and revert, ``issue`` create (new), edit,
-  comment, close and reopen, ``release`` create (new) and edit, ``label`` create and edit, ``repo`` edit, on a repo of
-  ``public.repos``: the title, the body, the notes, the comment, the description and their files. The repo is the pull
-  request's or issue's URL when one is given, else ``-R``, else ``GH_REPO``, else the checkout's.
+- gh, on a repo of ``public.repos``: ``pr`` create (new), edit, comment, review, merge, close, reopen and revert, ``issue`` create (new), edit,
+  comment, close and reopen, ``release`` create (new) and edit, ``label`` create and edit, ``repo`` edit: the title,
+  the body, the notes, the comment, the description and their files; and ``api``: those fields, ``--input``'s file and
+  a GraphQL mutation. The repo is the pull request's or issue's URL when one is given (the path's, for ``api``), else
+  ``-R``, else ``GH_REPO``, else the checkout's. One that cannot be known is read as any it may be, a public one.
+
+It is the owner's to turn on: config.json's ``public.message_guard``, off by default.
 
 Where a text comes from is brain.calltext's, a model of the call run on paper: its words, its variables, its pipes and
 heredocs, its files as its earlier commands leave them. What the model does not know is read as what it may be, and the
@@ -27,11 +30,12 @@ private repo.
 Not read here, and left to the checks above: a message typed in an editor, one ``-C`` or ``--fixup`` takes from another
 commit, ``--fill``'s (the commits' own), ``--template`` and ``--recover``; what a program prints or writes from a source
 outside the call (another ``sed`` script on a file, a script, inline code, .NET's File class), a command run from a
-script or by ssh; a bash array, ``${X:-...}``, a loop's variable, one an earlier branch of an ``if`` set, what a loop,
-an ``if`` or a function prints, a function's arguments, the redirections of ``exec``, PowerShell's splatting and
+script, by ssh or by an alias of git's or gh's; a variable an earlier branch of an ``if`` set, what a loop, an ``if``
+or a function prints, a function's arguments, the redirections of ``exec``, PowerShell's loops, splatting and
 Set-Variable; a repo ``GIT_DIR`` names, a commit in a folder or a worktree the same call makes; names (an author, a
-branch, a tag, a new label, a milestone, a release's asset); and gh's other ways to publish: ``gh api``'s fields,
-``gist``, ``project``, ``repo create``, ``workflow run``, ``variable``.
+branch, a tag, a new label, a milestone, a release's asset); and gh's other ways to publish: ``gist``, ``project``,
+``repo create``, ``workflow run``, ``variable``. The guard is for what is written without a thought, not for a text
+disguised on purpose: a program's name built from variables, look-alike letters or invisible characters pass.
 
 Override, the owner's only: ``BRAIN_GUARD_ALLOW=public:message``.
 """
@@ -70,6 +74,7 @@ def _options(values: str, text: str, file: str = "", attached: str = "", other: 
 
 GIT = {
     "commit": _options("mFCct", "-m --message --trailer", "-F --file", attached="Su"),
+    "commit-tree": _options("mFp", "-m", "-F", attached="S"),
     "merge": _options("mFsX", "-m --message", "-F --file", attached="S"),
     "tag": _options("mFu", "-m --message --trailer", "-F --file", attached="n"),
     "notes": _options("mFCc", "-m --message", "-F --file"),
@@ -97,6 +102,10 @@ GH = {
                                other="--add-topic --remove-topic --default-branch --visibility"),
 }
 GH |= {(noun, "new"): GH[noun, "create"] for noun in ("pr", "issue", "release")}   # gh's own aliases
+# gh api: its options with a value, the fields that hold a text, the repo its path names.
+_API = "XfFHqtp", ("method", "raw-field", "field", "header", "input", "jq", "template", "cache", "preview", "hostname")
+_API_TEXTS = {"title", "body", "description", "homepage", "message", "commit_title", "commit_message", "name", "query"}
+_API_REPO = re.compile(r"(?:https://api\.github\.com)?/?repos/([^/\s]+/[^/\s?]+)")
 _REPO = re.compile(r"[\w.-]+/[\w.-]+")
 _URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/\d+")
 
@@ -130,7 +139,7 @@ def _option(word: str, how: Options) -> tuple[str, str | None]:
     if word.startswith("--"):
         name, eq, value = word.partition("=")
         full = next((o for o in sorted(how.text | how.file | how.other) if o.startswith("--") and
-                     (o == name or (len(name) > 4 and o.startswith(name)))), "")
+                     (o == name or (len(name) > 2 and o.startswith(name)))), "")
         return full, value if eq else None
     if word.startswith("-"):
         for k, letter in enumerate(word[1:], 1):
@@ -162,31 +171,64 @@ class _Written(Call):
     def _note(self, run: list[str], folder: str, stdin: str, words: list[str]) -> None:
         """Keep the texts a git or gh command writes. ``words``: the command with its wrappers (env GH_REPO=O/R gh)."""
         prog, args = guards._prog(run[0]), run[1:]
+        before = words[:len(words) - len(run)]
         how, what, slug = None, "", ""
         if prog == "git" and (parts := guards.git_parts([unresolved(w) for w in run], folder)):
             folder, verb, rest = parts
             how, what, args = GIT.get(verb), f"git {verb}", run[len(run) - len(rest):]
+            for _, run_by in guards._getopt(args, "x", ("exec",))[1] if verb == "rebase" else ():
+                self.run(run_by or "", False, "", folder)
         elif prog == "gh":
             verbs = guards._first(args, ("-R", "--repo", "--hostname"))[:2]
             how, what = GH.get(tuple(verbs)), f"gh {' '.join(verbs)}"
+            if verbs[:1] == ["api"]:
+                self._api(args, folder, stdin, before)
         if not how:
             return
         given, files, others = texts(args, how)
         if prog == "gh":
-            slug = self._repo(verbs[0], args, others, words[:len(words) - len(run)])
+            slug = self._repo(verbs[0], args, others, before)
         given += [self._read(f, folder, stdin) for f in files]
         self.found.append(Text(what, folder, slug, given))
 
+    def _api(self, args: list[str], folder: str, stdin: str, before: list[str]) -> None:
+        """Keep the texts ``gh api`` writes in a repo: the fields of _API_TEXTS, --input's file; of GraphQL a mutation's
+        only, whose repo no word names."""
+        pos, opts = guards._getopt(args, *_API)
+        path, given, graphql = "".join(pos[1:2]), [], pos[1:2] == ["graphql"]
+        if any(o in ("-X", "--method") and (v or "").upper() == "GET" for o, v in opts):
+            return
+        for o, v in opts:
+            key, _, value = (v or "").partition("=")
+            if o == "--input":
+                given.append(self._read(v or "", folder, stdin))
+            elif o in ("-f", "--raw-field", "-F", "--field") and (graphql or key in _API_TEXTS):
+                typed = o in ("-F", "--field") and value.startswith("@")   # -F body=@file, @- for stdin
+                given.append(self._read(value[1:], folder, stdin) if typed else value)
+        named = _API_REPO.match(path)
+        if graphql and any("mutation" in t for t in given):
+            self.found.append(Text("gh api graphql", folder, UNKNOWN, given))
+        elif named or UNKNOWN in path:
+            slug = named[1] if named else UNKNOWN
+            self.found.append(Text("gh api", folder, self._gh_repo(before) if "{" in slug else slug, given))
+
+    def _prints(self, run: list[str], folder: str, stdin: str) -> str:
+        """As Call, and the checkout's repo for ``gh repo view --json nameWithOwner -q ...``."""
+        if guards._prog(run[0]) == "gh" and run[1:3] == ["repo", "view"] and run[3:4] == ["--json"] and \
+                run[4:5] == ["nameWithOwner"] and len(run) == 7:
+            return _slug(folder) + "\n"
+        return super()._prints(run, folder, stdin)
+
     def _repo(self, noun: str, args: list[str], others: list[str], before: list[str]) -> str:
         """The repo a gh command names: its pull request's or issue's URL, gh repo edit's word, -R, GH_REPO; '' for the
-        checkout's, and when it cannot be known."""
+        checkout's, a mark in it when it cannot be known."""
         url = next((m for w in others if (m := _URL.match(w))), None)
         if url and noun in ("pr", "issue"):
             return url[1]
         named = next((w for w in others if _REPO.fullmatch(w) or public.repo_slug(w)), "") if noun == "repo" else \
             guards._new_value(args, ("-R", "--repo"))
         slug = (named or self._gh_repo(before)).removeprefix("=")
-        return "" if UNKNOWN in slug else public.repo_slug(slug) or slug
+        return slug if UNKNOWN in slug else public.repo_slug(slug) or slug
 
     def _gh_repo(self, before: list[str]) -> str:
         """GH_REPO as gh sees it: before the command (``before``: its wrappers' words), exported by the call, or the
@@ -222,6 +264,17 @@ def _slug(folder: str) -> str:
         return ""
 
 
+def _public(call: _Written, text: Text, cfg, pushed) -> list[str]:
+    """The public repos ``text`` goes to; for a repo that cannot be known, those among the ones it may be (a loop's
+    words), else each of config.json's."""
+    if UNKNOWN not in text.slug:
+        slug = text.slug or pushed(text.folder)
+        return [slug] if public.is_public(slug, cfg) else []
+    words = [w for t in call.maybe(text.slug) for w in t.split()]
+    found = [w for w in dict.fromkeys(words) if public.is_public(w, cfg)]
+    return found or ([] if words and all(map(_REPO.fullmatch, words)) else public.public_repos(cfg))
+
+
 def _refusal(call: _Written, text: Text, slug: str, scan) -> str | None:
     """The refusal of ``text`` for the public repo ``slug``, or None. ``scan``: (a text, the slug whose graph ids it may
     not name) -> its findings."""
@@ -236,6 +289,8 @@ def _refusal(call: _Written, text: Text, slug: str, scan) -> str | None:
         also = ". If a command of this call takes it out, run that command first, in a call of its own"
     if not found:
         return None
+    if UNKNOWN in text.slug:
+        where = f"the repo it goes to cannot be read and may be a public one; {where}"
     more = f" and {len(found) - SHOWN} more" if len(found) > SHOWN else ""
     return (f"{text.what} refused: {where} what {slug}, a public repo (config.json public.repos), must not: "
             f"{'; '.join(list(found)[:SHOWN])}{more}. Reword it (« the owner », an invented name) before it is written: "
@@ -246,14 +301,14 @@ def check(cmds, powershell: bool = False, command: str = "", cfg=None, cwd: str 
     """The refusal of a call that writes a private term in a public repo's commit message or pull request text, or
     None. ``cwd``: the folder the call starts in, else its first command's (``cmds``, guards.calls)."""
     cfg = cfg if cfg is not None else config.load()
-    if not public.public_repos(cfg):
+    if not config.message_guard(cfg) or not public.public_repos(cfg):
         return None
     call = _Written(cwd or (cmds[0][1] if cmds else os.getcwd()))
     call.run(CONTROL.sub("", command.encode("utf-8", "replace").decode("utf-8")), powershell)
     pushed, rules_of = functools.cache(_slug), functools.cache(lambda slug: public.rules(cfg, slug))
     scan = functools.cache(lambda text, slug: _findings(text, rules_of(slug)))
     for text in call.found:
-        slug = (text.slug or pushed(text.folder)) if any(text.texts) else ""
-        if public.is_public(slug, cfg) and (refusal := _refusal(call, text, slug, scan)):
-            return refusal
+        for slug in _public(call, text, cfg, pushed) if any(text.texts) else ():
+            if refusal := _refusal(call, text, slug, scan):
+                return refusal
     return None

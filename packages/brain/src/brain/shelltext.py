@@ -31,6 +31,8 @@ _PS_NAME = re.compile(r"\$(\{)?(?:(?:script|global|local|private|using|variable)
 _PLAIN = re.compile(r"""[^\s"'$`\\#(){}<>;&|@]+""")
 _SPECIAL = re.compile(r'["$`\\]')   # what a double-quoted text does not hold as it is
 _ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'?", re.S)
+_CODED = re.compile(r"\\(?:(\\)|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|([0-7]{1,3}))")   # $'\x5a', $'\u005a', $'\132'
+_ARRAY = re.compile(r"(?:^|[\s;&|(])[A-Za-z_]\w*\+?=$")
 _PS_LITERAL = re.compile(r"'((?:[^']|'')*)'?")
 _PS_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
 # What comes before the script block of a cmdlet a pipe feeds, up to its brace.
@@ -38,10 +40,19 @@ _PS_BLOCK = re.compile(r"(?:^|[\s|;(){}])(?:foreach-object|foreach|%|where-objec
                        r"(?:\s+-\w+(?:\s+\d+)?)*\s*$", re.I)
 
 
+def _decoded(m: re.Match) -> str:
+    """The character an escape of $'...' stands for; a control one is a space (the marks are control characters)."""
+    if m[1]:
+        return m[0]
+    code = int(m[2] or m[3], 16) if m[2] or m[3] else int(m[4], 8)
+    return chr(code) if code >= 32 else " "
+
+
 class Lexer:
     """A shell text with its quoting resolved: what is left bare is the shell's syntax, for guards.segments to split.
     A quoted text is hidden (_HIDE) but for its variables, a substitution is ``SUB code END`` with its code hidden once
-    more, and a heredoc a here-string of its body. The heredocs' bodies, and PowerShell's here-strings, join
+    more (``${...}`` too, its code from the ``${``), an array's words what ``echo`` prints of them, and a heredoc a
+    here-string of its body. The heredocs' bodies, and PowerShell's here-strings, join
     ``docs``."""
 
     def __init__(self, text: str, powershell: bool, docs: list[str], depth: int = 0):
@@ -127,13 +138,20 @@ class Lexer:
         return None
 
     def _bash_group(self, c: str, begins: bool) -> str | None:
-        """Bash's ``<(...)``, or a brace of a ``{ ...; }`` group (as ``( ... )``) at the cursor; None for another."""
+        """Bash's ``<(...)``, the words of an array (``a=(...)``), or a brace of a ``{ ...; }`` group (as ``( ... )``) at
+        the cursor; None for another."""
+        if c == "(" and _ARRAY.search(self.s[max(self.i - 80, 0):self.i]):
+            self.i += 1
+            return " ".translate(_HIDE) + self._nested(")", "echo ")
         if self.s.startswith("<(", self.i):
             self.i += 2
             return PROC + self._nested(")")
         if begins and (c == "}" or (c == "{" and self.s[self.i + 1:self.i + 2].isspace())):
             self.i += 1
             return ")" if c == "}" else f"({KEEP};"
+        if c in "{}":   # in a word it is a character as another: HEAD^{tree}, repos/{owner}
+            self.i += 1
+            return c.translate(_HIDE)
         return None
 
     def _piped(self, i: int) -> bool:
@@ -157,7 +175,7 @@ class Lexer:
         if not self.ps and s.startswith("$'", i):
             m = _ANSI.match(s, i)
             self.i = m.end()
-            return NIL + m[1].replace("\\'", "'").translate(_HIDE)
+            return NIL + _CODED.sub(_decoded, m[1].replace("\\'", "'")).translate(_HIDE)
         if c == '"' or (not self.ps and s.startswith('$"', i)):
             self.i += 1 + (c == "$")
             return self.quoted('"')
@@ -208,11 +226,20 @@ class Lexer:
             self.i = m.end()
             return f"${m[2]}{NIL}"
         if s.startswith("${", i):
-            j = s.find("}", i)
-            self.i = len(s) if j < 0 else j + 1
-            return UNKNOWN
+            return self._parameter()
         self.i += 1
         return c.translate(_HIDE)
+
+    def _parameter(self) -> str:
+        """The ``${...}`` at the cursor, up to its brace: a text for calltext.Call to expand."""
+        start = self.i
+        j = self.s.find("}", start)
+        for _ in range(DEPTH):   # ${A:-${B}}: its own brace is the one past those it holds
+            if j < 0 or self.s.count("{", start, j) <= self.s.count("}", start, j + 1):
+                break
+            j = self.s.find("}", j + 1)
+        self.i = len(self.s) if j < 0 else j + 1
+        return UNKNOWN if j < 0 or self.ps else SUB + self.s[start:j].translate(_HIDE) + END
 
     def _escape(self, c: str, quoted: bool) -> str:
         after = self.s[self.i + 1:self.i + 2]
@@ -223,10 +250,12 @@ class Lexer:
             return ""
         return (_PS_ESCAPES.get(after, after) if self.ps else after).translate(_HIDE)
 
-    def _nested(self, close: str) -> str:
+    def _nested(self, close: str, before: str = "") -> str:
+        """The text up to ``close`` as one to run; past ``before``, as the words of one command."""
         if self.depth >= DEPTH:
             return UNKNOWN
         self.depth += 1
         code = self.code(close)
         self.depth -= 1
+        code = before + code.replace("\n", " ") if before else code
         return SUB + code.translate(_HIDE) + END

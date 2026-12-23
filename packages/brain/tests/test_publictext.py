@@ -4,7 +4,9 @@ name invented people only."""
 
 import io
 import json
+import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -16,7 +18,8 @@ from conftest import run_git
 FORMATS = Path(__file__).parent / "fixtures" / "formats"
 OWNER_FORMATS = ("owner-card", "owner-dossier")
 # the owner is only in identity.owner: no list written by hand names them (brain.denylist derives it)
-CFG = {"v": 1, "identity": {"owner": "Zebulon"}, "public": {"repos": ["acme/engine"], "deny": {"repos": ["zeb-notes"]}}}
+CFG = {"v": 1, "identity": {"owner": "Zebulon"},
+       "public": {"repos": ["acme/engine"], "deny": {"repos": ["zeb-notes"]}, "message_guard": True}}
 
 
 @pytest.fixture
@@ -43,6 +46,17 @@ def _refused(repo, command, tool="Bash"):
     'git commit -m"The cap" -m "Zebulon, 2026-11-10"',
     'git commit --message="Zebulon asked"',
     'git commit --mess "Zebulon asked"',
+    'git commit --m "Zebulon asked"',
+    'git commit --me="Zebulon asked"',
+    'git commit -m ok --tr "Asked-by: Zebulon"',
+    'git commit-tree HEAD^{tree} -m "Zebulon asked"',
+    'git rebase -x "git commit --amend -m Zebulon" main',
+    'git rebase --exec "git commit --amend -m Zebulon" main',
+    # the program's name in quotes: the shell runs it as well
+    'g\\it commit -m "Zebulon asked"',
+    '"g"it commit -m "Zebulon asked"',
+    "gi''t commit -m 'Zebulon asked'",
+    "'g'h pr create -t x -b 'Zebulon asked'",
     'git commit -m "The cap" --trailer "Asked-by: Zebulon"',
     "git commit -F - <<'EOF'\nThe cap\n\nZebulon, 2026-11-10\nEOF",
     "git commit -m \"$(cat <<'EOF'\nThe cap\n\nZebulon asked\nEOF\n)\"",
@@ -63,6 +77,47 @@ def _refused(repo, command, tool="Bash"):
 def test_the_owners_name_in_a_text_a_public_repo_gets_is_refused(pub, command):
     (reason,) = _refused(pub, command)
     assert "acme/engine, a public repo" in reason and "term '" in reason and "Reword it" in reason
+
+
+def _options():
+    """Every text option of the tables, as a call that gives it the owner's name, in words or in a file."""
+    for verb, how in publictext.GIT.items():
+        yield from ((f"git {verb}", o, kind) for kind in ("text", "file") for o in sorted(getattr(how, kind)))
+    for verbs, how in publictext.GH.items():
+        yield from ((f"gh {' '.join(verbs)}", o, kind) for kind in ("text", "file") for o in sorted(getattr(how, kind)))
+
+
+# The options the guard's page documents, by command: written out, so that one taken out of the tables is missed.
+DOCUMENTED = {
+    "git commit": "-m --message --trailer -F --file", "git commit-tree": "-m -F",
+    "git merge": "-m --message -F --file", "git tag": "-m --message --trailer -F --file",
+    "git notes": "-m --message -F --file",
+    "gh pr create": "-t --title -b --body -F --body-file", "gh pr new": "-t --title -b --body -F --body-file",
+    "gh pr edit": "-t --title -b --body -F --body-file", "gh pr comment": "-b --body -F --body-file",
+    "gh pr review": "-b --body -F --body-file", "gh pr merge": "-t --subject -b --body -F --body-file",
+    "gh pr close": "-c --comment", "gh pr reopen": "-c --comment", "gh pr revert": "-t --title -b --body -F --body-file",
+    "gh issue create": "-t --title -b --body -F --body-file", "gh issue new": "-t --title -b --body -F --body-file",
+    "gh issue edit": "-t --title -b --body -F --body-file", "gh issue comment": "-b --body -F --body-file",
+    "gh issue close": "-c --comment", "gh issue reopen": "-c --comment",
+    "gh release create": "-t --title -n --notes -F --notes-file", "gh release new": "-t --title -n --notes -F --notes-file",
+    "gh release edit": "-t --title -n --notes -F --notes-file",
+    "gh label create": "-d --description", "gh label edit": "-d --description -n --name",
+    "gh repo edit": "-d --description -h --homepage",
+}
+
+
+def test_the_options_read_are_the_documented_ones():
+    read = {}
+    for command, option, _ in _options():
+        read.setdefault(command, set()).add(option)
+    assert read == {command: set(options.split()) for command, options in DOCUMENTED.items()}
+
+
+@pytest.mark.parametrize(("command", "option", "kind"), sorted(_options()))
+def test_each_text_option_is_read_in_its_words_or_its_file(files, command, option, kind):
+    word = {"text": "'for Zebulon'", "file": "z.md"}[kind]
+    assert _refused(files, f"{command} {option} {word}")
+    assert _refused(files, f"{command} {option} {'ok' if kind == 'text' else 'ok.md'}") == []
 
 
 def test_a_file_that_holds_the_text_is_read_and_its_line_named(pub, tmp_path):
@@ -290,6 +345,13 @@ def test_a_text_is_read_wherever_powershell_takes_it_from(files, command):
     "sed -i '' -e 's/zebulon/the owner/I' z.md && git commit -F z.md",
     "perl -pi -e 's/Zebulon/the owner/g' z.md; git commit -F z.md",
     "sed 's/Zebulon/the owner/' z.md | git commit -F -",
+    'N="Zebulon asked"; git commit -m "${N/Zebulon/the owner}"',
+    'N="Zebulon asked"; git commit -m "${#N} letters, ${N:+set}"',
+    'N=ok; git commit -m "${N:-Zebulon}"',
+    'for N in Zebulon; do echo "$N"; done; git commit -m ok',
+    # the lines of a file a grep of a literal text does not print
+    'git commit -m "$(grep cap z.md)"',
+    'git commit -m "$(grep -c Zebulon z.md) times"',
     # a file a program may have changed, then written whole
     f"python3 - ok.md {DOC}\necho ok > ok.md; git commit -F ok.md",
     'rm -f z.md; git commit -m "$NOWHERE"',
@@ -372,6 +434,45 @@ def test_a_source_that_cannot_be_known_is_any_heredoc_of_the_call_and_the_refusa
     assert "it may be a heredoc of the call" in reason and "Zebulon" in reason
 
 
+@pytest.mark.parametrize("command", [
+    # what is appended keeps what was there; a group keeps its variables; read with no name sets REPLY
+    "echo 'Zebulon asked' | tee new.md; echo ok | tee -a new.md; git commit -F new.md",
+    "{ MSG='Zebulon asked'; }; git commit -m \"$MSG\"",
+    "read -r <<< 'Zebulon asked'; git commit -m \"$REPLY\"",
+    "MSG='Zebulon asked'; MSG+=', ok'; git commit -m \"$MSG\"",
+    # sed without /g and perl -i without -p leave the name
+    "echo 'Zebulon and Zebulon' | sed 's/Zebulon/the owner/' | git commit -F -",
+    "perl -i -e 's/Zebulon/the owner/g' z.md; git commit -F z.md",
+    # an expansion, an array, a loop's words
+    'N="Zebulon asked"; git commit -m "${N:0:12}"',
+    'N="Zebulon asked"; git commit -m "${N^^}"',
+    'N="Zebulon asked"; git commit -m "${N/asked/said}"',
+    'N="Zebulon asked"; git commit -m "${N%?}"',
+    'git commit -m "${NOWHERE:-Zebulon asked}"',
+    'git commit -m "${NOWHERE:-${NOWHERE:-Zebulon}}"',
+    ': "${N:=Zebulon asked}"; git commit -m "$N"',
+    'M=Zebulon; git commit -m "${M:+by $M}"',
+    'M=Zebulon; N=M; git commit -m "${!N}"',
+    'arr=(ok "Zebulon asked"); git commit -m "${arr[1]}"',
+    'arr=(ok); arr+=(Zebulon); git commit -m "${arr[*]}"',
+    'arr=(\n  Zebulon\n  ok\n); git commit -m "${arr[@]}"',
+    'for N in Zebulon; do git commit -m "for $N"; done',
+    'for N in ok "Zebulon asked"; do git commit -m "$N"; done',
+    # a part of a file, printed by a program the model does not follow
+    'git commit -m "$(grep Zebulon z.md)"',
+    'git commit -m "$(grep -i asked z.md)"',
+    "git commit -m \"$(awk 'NR==3' z.md)\"",
+    'git commit -m "$(sed -n 3p z.md)"',
+    'git commit -m "$(cut -c1-7 z.md)"',
+    'git commit -m "$(dd if=z.md bs=1 count=40)"',
+    "git commit -m $'\\x5aebulon asked'",
+    "git commit -m $'\\u005aebulon'",
+    "git commit -m $'\\132ebulon'",
+])
+def test_a_name_an_edit_an_expansion_or_a_part_of_a_file_leaves_is_refused(files, command):
+    assert _refused(files, command)
+
+
 def test_a_file_named_from_the_c_folder_and_one_the_shell_reads_from_its_own(files, make_repo):
     lab = make_repo("lab", {"note.md": "Zebulon asked\n", "ok.md": "Zebulon asked\n"})
     run_git(lab, "remote", "add", "origin", "https://github.com/acme/private.git")
@@ -403,6 +504,76 @@ def test_the_repo_is_the_one_gh_writes_to_whatever_the_checkout(files, make_repo
     run_git(lab, "remote", "add", "origin", "https://github.com/acme/private.git")
     assert bool(_refused(files, command)) is (public_repo is not False)
     assert bool(_refused(lab, command)) is bool(public_repo)
+
+
+@pytest.mark.parametrize(("command", "engine", "private"), [
+    # (the call, refused in the public checkout, refused in the private one)
+    ('gh pr comment 7 -R "$(python3 slug.py)" -b "for Zebulon"', True, True),
+    ('gh pr comment 7 -R "$NOWHERE" -b "for Zebulon"', True, True),
+    ('gh pr comment 7 -R "$(python3 slug.py)" -b ok', False, False),
+    ('R=$(gh repo view --json nameWithOwner -q .nameWithOwner); gh pr comment 7 -R "$R" -b "for Zebulon"', True, False),
+    ('for R in acme/lab acme/private; do gh pr comment 7 -R $R -b "for Zebulon"; done', False, False),
+    ('for R in acme/lab acme/engine; do gh pr comment 7 -R $R -b "for Zebulon"; done', True, True),
+    ('gh api repos/acme/engine/pulls/7 -X PATCH -f body="for Zebulon"', True, True),
+    ('gh api -X PATCH /repos/acme/engine/pulls/7 -F body=@z.md', True, True),
+    ("gh api repos/acme/engine/pulls/7/comments --input - <<< '{\"body\": \"for Zebulon\"}'", True, True),
+    ('gh api repos/{owner}/{repo}/issues -f title="for Zebulon"', True, False),
+    ('gh api repos/acme/private/issues -f title="for Zebulon"', False, False),
+    ('gh api -X GET repos/acme/engine/issues -f body="Zebulon"', False, False),
+    ('gh api repos/acme/engine/pulls/7 -f head="Zebulon:topic"', False, False),
+    ('gh api "repos/$(python3 slug.py)/issues" -f title="for Zebulon"', True, True),
+    ("gh api graphql -f query='mutation { addComment(input: {body: \"for Zebulon\"}) { id } }'", True, True),
+    ("gh api graphql -f query='query { user(login: \"Zebulon\") { id } }'", False, False),
+])
+def test_a_repo_that_cannot_be_known_is_any_it_may_be_and_gh_api_names_its_own(files, make_repo, command, engine, private):
+    lab = make_repo("lab", {"README.md": "# lab\n", "z.md": "Zebulon asked\n"})
+    run_git(lab, "remote", "add", "origin", "https://github.com/acme/private.git")
+    assert (bool(_refused(files, command)), bool(_refused(lab, command))) == (engine, private)
+
+
+def test_the_refusal_of_a_repo_that_cannot_be_read_says_so(files):
+    (reason,) = _refused(files, 'gh pr comment 7 -R "$NOWHERE" -b "for Zebulon"')
+    assert "the repo it goes to cannot be read and may be a public one" in reason
+
+
+def test_gh_repo_is_read_from_the_environment_and_from_powershells(files, make_repo, monkeypatch):
+    lab = make_repo("lab", {"README.md": "# lab\n"})
+    run_git(lab, "remote", "add", "origin", "https://github.com/acme/private.git")
+    text = 'gh pr comment 7 -b "for Zebulon"'
+    assert _refused(lab, f"$env:GH_REPO = 'acme/engine'; {text}", "PowerShell")
+    assert _refused(lab, f"$GH_REPO = 'acme/engine'; {text}", "PowerShell") == []
+    monkeypatch.setenv("GH_REPO", "acme/engine")
+    assert _refused(lab, text) and _refused(lab, f"GH_REPO=acme/engine; {text}")
+    assert _refused(files, f"GH_REPO=acme/private; {text}") == []   # exported already: the call changes it
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFO on this system")
+@pytest.mark.parametrize("command", [
+    "cat pipe | git commit -F -", "git commit -F pipe", "cp pipe x; git commit -F x", "git commit -F - < pipe",
+    "head -c 16 /dev/zero | git commit -F -", "git commit -F /dev/zero", "grep x /dev/urandom | git commit -F -",
+])
+def test_a_fifo_or_a_device_is_never_opened(files, command):
+    """No writer: an open would block the guard past its deadline, which lets the call through."""
+    os.mkfifo(files / "pipe")
+    done = []
+    worker = threading.Thread(target=lambda: done.append(_refused(files, command)), daemon=True)
+    worker.start()
+    worker.join(30)
+    assert done == [[]]
+    assert _refused(files, f"{command}; git commit -m 'Zebulon asked'")
+
+
+def test_a_file_past_the_size_read_is_left_out_whole(files, monkeypatch):
+    monkeypatch.setattr(guards, "MAX_FILE", 12)
+    (files / "at.md").write_text("Zebulon said", encoding="utf-8")
+    (files / "past.md").write_text("Zebulon asked", encoding="utf-8")
+    assert guards._read_file("at.md", str(files)) == "Zebulon said" and guards._read_file("past.md", str(files)) == ""
+
+
+@pytest.mark.parametrize("at", range(490, 502))
+def test_a_name_across_the_parts_of_a_long_word_is_found(files, at):
+    word = "x" * at + "/Zebulon/" + "y" * 600   # no space: read in parts of 500, each with the end of the one before
+    assert _refused(files, f"git commit -m {word}")
 
 
 @pytest.mark.parametrize("command", [
@@ -478,6 +649,15 @@ def test_another_checkout_writes_to_the_public_repo_by_its_name(pub, make_repo):
     assert _refused(lab, 'gh pr comment 7 --repo https://github.com/acme/engine -b "for Zebulon"')
 
 
+def test_the_guard_is_off_until_the_owner_turns_it_on(pub):
+    cmds = [(["git", "commit", "-m", "Zebulon"], str(pub))]
+    for on, refused in ((None, False), (False, False), ("true", False), (True, True)):
+        public_ = {k: v for k, v in CFG["public"].items() if k != "message_guard"} | \
+            ({} if on is None else {"message_guard": on})
+        cfg = config.Config(None, pub, {**CFG, "public": public_})
+        assert bool(publictext.check(cmds, command="git commit -m Zebulon", cfg=cfg)) is refused
+
+
 def test_the_refusal_is_the_owners_to_lift_and_a_brain_without_public_repos_checks_nothing(pub, monkeypatch):
     call = json.dumps({"tool_name": "Bash", "tool_input": {"command": 'git commit -m "for Zebulon"'}, "cwd": str(pub)})
     said = io.StringIO()
@@ -487,7 +667,7 @@ def test_the_refusal_is_the_owners_to_lift_and_a_brain_without_public_repos_chec
     lifted = io.StringIO()
     guards.main(io.StringIO(call), lifted)
     assert '"deny"' not in lifted.getvalue()
-    none = config.Config(None, pub, {"identity": {"owner": "Zebulon"}})
+    none = config.Config(None, pub, {"identity": {"owner": "Zebulon"}, "public": {"message_guard": True}})
     assert publictext.check([(["git", "commit", "-m", "Zebulon"], str(pub))], cfg=none) is None
 
 
@@ -502,7 +682,8 @@ def test_a_card_or_a_dossier_in_a_public_repo_is_refused_by_its_path():
     rules = public.Rules([], [], [], [], [])
     for path in ("notes/owner/card.yaml", "sub/Notes/owner/dossier/home.yaml"):
         assert public.file_finding(path, rules).what == "the owner's card or dossier"
-    for path in ("notes/owners.md", "packages/brain/tests/fixtures/formats/owner-card/v1/older.yaml"):
+    assert public.file_finding("notes/owner/dossier/health.yaml.age", rules)
+    for path in ("notes/owners.md", "notes/owner/README.md", "packages/brain/tests/fixtures/formats/owner-card/v1/older.yaml"):
         assert public.file_finding(path, rules) is None
 
 

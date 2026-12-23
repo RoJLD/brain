@@ -30,7 +30,7 @@ DEFAULTS = {"registry": "projects.yaml", "rules": [], "memory": "memory", "recor
 PATH_KEYS = ("registry", "memory", "records", "source")   # declared paths that must exist (and each of rules)
 DENY = ("people", "users", "hosts", "repos", "paths")
 # public's keys the public checks read, and their type (config.schema.json): another type is unexpected (COMPAT-4)
-PUBLIC_KEYS = {"repos": list, "deny": dict, "allow": dict, "patterns": dict, "refuse": dict, "deny_from_tree": bool,
+PUBLIC_KEYS = {"repos": list, "deny": dict, "allow": dict, "patterns": dict, "refuse": dict, "deny_from_tree": bool, "message_guard": bool,
                "derive": list, "public_names": dict}
 NO_OWNER = "the owner"
 # The names of the Claude rendering (adapters.claude) when config.json gives none: the engine's own, no person's.
@@ -240,6 +240,12 @@ def claude(cfg: Config) -> dict[str, str]:
     adapters = cfg.data.get("adapters") if isinstance(cfg.data.get("adapters"), dict) else {}
     given = adapters.get("claude") if isinstance(adapters.get("claude"), dict) else {}
     return {k: str(given.get(k) or v) for k, v in CLAUDE.items()}
+
+
+def message_guard(cfg: Config) -> bool:
+    """public.message_guard: the owner's opt-in to the guard on the texts written to a public repo (public:message)."""
+    pub = cfg.data.get("public")
+    return isinstance(pub, dict) and pub.get("message_guard") is True
 
 
 def deny_from_tree(cfg: Config) -> bool:
