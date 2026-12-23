@@ -4,6 +4,7 @@ fake quota, a fake failing lot), the coordinator's restart at its threshold, the
 from __future__ import annotations
 
 import json
+import os
 import re
 import signal
 import subprocess
@@ -771,7 +772,10 @@ def _rule_matches(rule, shell, command):
     ("git commit -m 'push the main idea'", False), ("brain --project lab item show wi-ship-it", False),
     ("brain merge-ready 12", False), ("gh pr -R acme/lab view 12 --json mergeable", False),
     ("gh pr -R acme/lab view claude/merge-gate", False), ("gh -R acme/lab pr view 12 --json mergeStateStatus", False),
-    ("gh api repos/acme/lab/branches/claude/merge-gate", False), ("gh api repos/acme/graphql-lab", False),
+    ("gh api repos/acme/lab/branches/claude/merge-gate", False),
+    ('gh api "graphql" -f query=x', True), ("gh api '/graphql' --input merge.json", True),
+    ('git push origin "HEAD:main"', True), ("git push origin 'main'", True), ('git push origin "main" --tags', True),
+    ("git push origin 'HEAD:refs/heads/main'", True), ("brain.exe ship 12", True),
     ("gh pr create --title 'Merge the two readers'", False), ("gh pr view 12 --json mergedAt", False),
     ("gh api repos/acme/lab/pulls/12 --jq .merged_at", False), ("git merge origin/main", False)])
 def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, command, denied):
@@ -779,6 +783,8 @@ def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, comma
 
 
 @pytest.mark.parametrize("shell, command", [
+    ("Bash", "/usr/bin/git push origin main"), ("Bash", "/c/tools/brain.exe ship 12"),
+    ("PowerShell", "& 'C:/Program Files/Git/cmd/git.exe' push origin HEAD:main"),
     ("Bash", "/usr/bin/gh pr merge 12"), ("Bash", "/usr/local/bin/brain ship 12"), ("PowerShell", "gh.exe pr merge 12"),
     ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12"), ("PowerShell", "C:/tools/brain.exe ship 12")])
 def test_a_program_named_by_its_path_is_denied_too(shell, command):
@@ -944,7 +950,11 @@ def test_a_stacks_own_program_stays_and_a_shells_never_does(monkeypatch, tmp_pat
            "api": stacks.Stack("api", "lab", [str(tmp_path / "api.exe")])}
     monkeypatch.setattr(stacks, "load", lambda: reg)
     monkeypatch.setattr(stacks, "_resolve", lambda argv: argv)
+    real = os.path.realpath
+    monkeypatch.setattr(nq.os.path, "realpath", lambda f: str(tmp_path / "python3.12") if "alias" in str(f) else real(f))
+    reg["linked"] = stacks.Stack("linked", "lab", [str(tmp_path / "alias")], detach=True)   # a link to an interpreter
     stays = nq._stays()
+    assert not stays(str(tmp_path / "alias")) and not stays(str(tmp_path / "python3.12"))
     assert stays(str(app)) and not stays(str(shell)) and not stays(str(tmp_path / "api.exe"))
     monkeypatch.setattr(stacks, "load", lambda: 1 / 0)
     assert not nq._stays()(str(app))   # a registry that cannot be read keeps nothing

@@ -106,13 +106,13 @@ QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds;
 # its own PR; a push to the main branch. Each program by its name or a path. A rule reads the command's text and is no wall:
 # a variable, an alias or a script gets past it. The gate flags a merged PR that the lot's result names
 _GH = [" pr merge*", " pr -* merge", " pr -* merge *", " api *pulls/*/merge*", " api */merges*", " api *git/refs/heads/main*",
-       " api *git/refs/heads/master*", " api graphql*", " api * graphql*", " api /graphql*", " api *github.com/graphql*"]
+       " api *git/refs/heads/master*", " api *graphql*"]
 _BRAIN = [f"{options} {verb}" for options in ("", " -*") for verb in ("ship", "ship *", "decision answer*")]
-_GIT = [f" push*{mark}{main}" for main in ("main", "master") for mark in (" ", ":", "+", "heads/")] + \
-    [f" push*{mark}{main} *" for main in ("main", "master") for mark in (" ", ":", "+", "heads/")]
-_PATHS = {"Bash": ("*/gh*", "*/brain"), "PowerShell": ("*gh.exe*", "*brain.exe*")}
-NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, (gh, brain) in _PATHS.items() for programs, rests in (
-    (("gh*", gh), _GH), (("brain", "*-m brain", brain), _BRAIN), (("git", "git -*"), _GIT))
+_GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*",
+                                                               f'"{b}"*', f"'{b}'*")]
+_PATHS = {"Bash": ("*/gh*", "*/brain", "*/git*"), "PowerShell": ("*gh.exe*", "*/brain", "*git.exe*")}
+NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, (gh, brain, git) in _PATHS.items() for programs, rests in (
+    (("gh*", gh), _GH), (("brain", "*-m brain", brain, "*brain.exe*"), _BRAIN), (("git", "git -*", git), _GIT))
     for program in programs for rest in rests)
 
 
@@ -186,15 +186,21 @@ def _stays() -> Callable[[str], bool]:
     def stays(file: str) -> bool:
         nonlocal kept
         if kept is None:
-            from . import depprobes, stacks
+            from . import stacks
             try:
                 starts = [stacks._resolve(s.start) for s in stacks.load().values() if s.detach]
             except Exception:  # noqa: BLE001 - a registry that cannot be read keeps nothing
                 starts = []
-            kept = {os.path.normcase(os.path.realpath(a[0])) for a in starts
-                    if a and Path(a[0]).stem.lower() not in depprobes.REFUSED}
-        return bool(kept) and os.path.normcase(os.path.realpath(file)) in kept
+            kept = {os.path.normcase(os.path.realpath(a[0])) for a in starts if a and not _runs_any(a[0])}
+        return os.path.normcase(os.path.realpath(file)) in kept and not _runs_any(file)
     return stays
+
+
+def _runs_any(file: str) -> bool:
+    """``file``, or what it links to, is a shell or an interpreter (python3.12 as python)."""
+    from . import depprobes
+    names = [Path(f).name.lower().removesuffix(".exe") for f in (file, os.path.realpath(file))]
+    return any(n in depprobes.REFUSED or n.rstrip("0123456789.-") in depprobes.REFUSED for n in names)
 
 
 class Interrupted(BaseException):
