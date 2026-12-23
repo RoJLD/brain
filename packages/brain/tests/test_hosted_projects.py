@@ -4,6 +4,8 @@ wave plan --open cuts lots for the open items that sit in no wave. Fixtures only
 sub-project of shop (a slice of a slice)."""
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -556,6 +558,83 @@ def test_a_slice_says_the_bad_repos_of_its_chain_and_an_unreadable_catalog(reg, 
         assert data["lots"]["merged"] == {} and _in_lots(data["lots"])
     assert cli.main(["--project", "shop", "wave", "plan", "--open"]) == 1
     assert "brain wave plan: typologies.yaml: not readable" in capsys.readouterr().err
+
+
+def test_a_production_checkout_on_another_drive_ends_no_planning_command_in_a_traceback(reg, capsys, monkeypatch):
+    """On Windows no relative path leads from a root on C: to a checkout on D:, and os.path.relpath raises: a command
+    that reads no repo plans as before, brain wave plan and propose stop with the reason, brain next goes on with it."""
+    relpath = os.path.relpath
+
+    def drives(path, *start):
+        if Path(path).name == "prod":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return relpath(path, *start)
+    monkeypatch.setattr(os.path, "relpath", drives)
+    (reg / "brain" / "projects.yaml").write_text(
+        f"acme: {{root: ../acme, production: ../prod}}\nshop: {{root: ../shop, backlog: {SHOP}}}\n", encoding="utf-8")
+    acme, shop = ["--project", "acme"], ["--project", "shop"]
+    for argv in ([*acme, "wave", "placements"], [*acme, "wave", "propose", "--waves", "1", "--no-merged"],
+                 [*shop, "wave", "placements"], [*shop, "wave", "propose", "--waves", "1", "--no-merged"]):
+        assert cli.main(argv) == 0, argv
+        assert "mount" not in capsys.readouterr().err, argv
+    for argv in (["wave", "plan"], ["wave", "propose", "--waves", "1"]):
+        assert cli.main([*acme, *argv]) == 1
+        assert f"brain {' '.join(argv[:2])}: path is on mount 'D:'" in capsys.readouterr().err
+        assert cli.main([*shop, *argv]) == 0   # its own repo is read
+        assert "brain: project acme: path is on mount 'D:'" in capsys.readouterr().err
+    assert _json(capsys, [*acme, "next", "--json"])["errors"] == [
+        "the merged items could not be read (path is on mount 'D:', start on mount 'C:'): they count open"]
+    (error,) = _json(capsys, [*shop, "next", "--json"])["errors"]
+    assert "(project acme: path is on mount 'D:'" in error
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("status: pending", "status: reached"), encoding="utf-8")
+    assert _json(capsys, [*acme, "next", "--json"])["errors"] == []   # no wave pending: no repo read
+
+
+def test_store_naming_another_store_plans_that_one_with_the_slices_filter(reg, capsys):
+    other = reg / "second" / "graph"
+    (other / "nodes").mkdir(parents=True)
+    (other / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    (other / "edges.yaml").write_text("", encoding="utf-8")
+    (other / "nodes" / "work.yaml").write_text(
+        "- {id: wi-second-shop, type: WorkItem, status: todo, title: second.py, props: {repo: shop}}\n"
+        "- {id: wi-second-acme, type: WorkItem, status: todo, title: core.py, props: {repo: acme}}\n", encoding="utf-8")
+    data = _json(capsys, ["--project", "shop", "--store", str(other), "wave", "plan", "--open", "--no-merged", "--json"])
+    assert _in_lots(data) == {"wi-second-shop"}
+    assert data["scope"]["store"] == other.resolve().as_posix() and data["scope"]["host"] == ""   # not its host's
+
+
+def test_where_narrows_a_slice_and_keeps_what_types_it_and_what_was_not_read(reg, capsys, monkeypatch):
+    """--where changes the filter alone, --store naming the host's store or not: the slice's items stay a life host's
+    own to close, and the repos not read are still said."""
+    (reg / "brain" / "projects.yaml").write_text(
+        "acme: {root: ../acme, lifecycle: {typologies: [life]}}\n"
+        f"shop: {{root: ../shop, repos: [4], backlog: {SHOP}}}\n", encoding="utf-8")
+    _merge(monkeypatch, "wi-shop-a", "wi-shop-b")
+    for named in ([], ["--store", str(reg / "acme" / "notes" / "graph")]):
+        assert cli.main(["--project", "shop", *named, "wave", "plan", "--open", "--where", "module=M7", "--json"]) == 0
+        out, err = capsys.readouterr()
+        data = json.loads(out)
+        assert _in_lots(data) == {"wi-shop-b"} and set(data["merged"]["owner"]) == {"wi-shop-b"}
+        assert err.count("brain: project shop: repos[0]") == 1
+
+
+@pytest.mark.parametrize("own, life", [("life", True), ("software", False)])
+def test_a_projects_own_store_named_by_store_keeps_its_lifecycle(reg, capsys, monkeypatch, own, life):
+    (reg / "brain" / "projects.yaml").write_text(
+        f"acme: {{root: ../acme, lifecycle: {{typologies: [{own}]}}}}\n", encoding="utf-8")
+    _merge(monkeypatch, "wi-acme-waved")
+    for named in ([], ["--store", str(reg / "acme" / "notes" / "graph")]):
+        merged = _json(capsys, ["--project", "acme", *named, "wave", "plan", "--json"])["merged"]
+        assert (set(merged["owner"]), set(merged["items"])) == (
+            ({"wi-acme-waved"}, set()) if life else (set(), {"wi-acme-waved"}))
+
+
+def test_a_bad_repos_entry_of_an_ordinary_project_is_said_once(reg, capsys):
+    (reg / "brain" / "projects.yaml").write_text("acme: {root: ../acme, repos: [3]}\n", encoding="utf-8")
+    for argv in (["wave", "plan"], ["wave", "propose", "--waves", "1"], ["next"]):
+        assert cli.main(["--project", "acme", *argv]) == 0
+        assert capsys.readouterr().err.count("project acme: repos[0]") == 1, argv
 
 
 @pytest.mark.parametrize("skip, why", [("access: wirte", "access is read or write"), ("access: read", "read only"),

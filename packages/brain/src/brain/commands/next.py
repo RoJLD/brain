@@ -72,12 +72,13 @@ def _unread(exc: Exception) -> str:
 
 def _repos(args, root: Path, pl: waves.Plan, errors: list[str]) -> list[projects.Repo]:
     """The project's repos, for the current wave's merges and forecast: none, and nothing said, without a pending wave;
-    none when its ``repos:`` holds a bad entry, said in ``errors``."""
+    none when they cannot be resolved (a bad ``repos:`` entry, a production checkout on another drive), said in
+    ``errors``."""
     if not waves.pending_waves(pl):
         return []
     try:
         return projects.repos_of(_project(args, root))
-    except projects.RepoError as exc:
+    except ValueError as exc:   # a RepoError is one
         errors.append(_unread(exc))
         return []
 

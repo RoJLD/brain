@@ -889,8 +889,8 @@ wave's first round, and that line; it counts the merged items done too (its wave
 groups), said in one line, and the ones kept open, or left to their owner, in others. When the typology catalog
 cannot be read (a broken install), no life item can be told: `brain next` goes on with every merged item counted open
 and says so on stderr (`--json`: `errors`), as `brain next --all` does in its own `errors`, while `brain wave plan` and
-`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:` the
-same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
+`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:`, or
+a production checkout on another drive than its root (no relative path leads to it), the same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
 reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
@@ -2793,8 +2793,9 @@ kiosk:
 its own store, or its host's store with its filter (a filtered `brain.waves.Plan`: the cutter, the ranking and the
 placements unchanged; a prerequisite outside the slice is still read, never planned), its host's records, claims and
 `config.json`, its own repos then its hosts'. The host's lifecycle types the slice's items, as its `close-merged` reads
-them: a merged item of a life host stays open to its owner. A bad `repos:` entry in the chain is said, and what merged
-in that project's repos alone counts open. The host's items stay the context: a slice item placed after or with a
+them: a merged item of a life host stays open to its owner. A project of the chain whose repos cannot be
+resolved (a bad `repos:` entry, a production checkout on another drive) is said, and what merged in its repos alone
+counts open. The host's items stay the context: a slice item placed after or with a
 host item keeps that placement, and `propose` drafts a slice item that depends on a host item the host placed in a
 wave after that wave. A backlog that cannot be resolved (a bad entry, a host not loaded, a cycle, a chain that ends
 at no store) is refused, exit 2, with why; a project without a backlog reads its own store as before. `--store PATH`

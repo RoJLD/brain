@@ -67,7 +67,7 @@ class Scope:
     repos: list = field(default_factory=list)   # brain.projects.Repo: the project's, then each host's not listed
     root: Path | None = None   # the root of the store's owner: its records, config.json and registry
     lifecycle: dict | None = None   # the store's owner's: what types its items (a life item stays its owner's to close)
-    unread: list[str] = field(default_factory=list)   # the projects of the chain with a bad ``repos:`` entry: why
+    unread: list[str] = field(default_factory=list)   # the projects of the chain whose repos are not resolved: why
 
     @property
     def hosted(self) -> bool:
@@ -239,8 +239,8 @@ def for_command(p: projects.Project | None, root: Path, given: Path | None = Non
                 where: list[str] | None = None) -> Scope:
     """The slice a planning command reads (brain.commands._common._plan_scope): ``p``'s scope (:func:`scope_of`), or
     with ``given`` (``--store``'s path) that store in place of the scope's, ``p``'s filter kept (the scope itself when
-    it is its host's store; ``p`` None: a store no registered project names, read whole), then narrowed by ``where`` (``--where K=V``). :class:`HostedError` when it
-    cannot be resolved."""
+    it is its host's store; ``p`` None: a store no registered project names, read whole), then narrowed by ``where``
+    (``--where K=V``). :class:`HostedError` when it cannot be resolved."""
     clause = where_of(where)
     if given is None:
         return scope_of(p, p.registry_dir or root).narrowed(clause)
@@ -338,11 +338,15 @@ def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict
 
 
 def _repos(p: projects.Project) -> tuple[list, list[str]]:
-    """(the project's repos, []), or ([], why) when its ``repos:`` holds a bad entry: a plan reads no repo of it."""
+    """(the project's repos, []), or ([], why) when they cannot be resolved, a bad ``repos:`` entry or a production
+    checkout on another drive (no relative path leads to it): a plan reads no repo of it. Never raises: a command that
+    reads no repo resolves the scope too."""
     try:
         return projects.repos_of(p), []
-    except projects.RepoError as exc:
+    except projects.RepoError as exc:   # it names the project
         return [], [str(exc)]
+    except ValueError as exc:
+        return [], [f"project {p.name}: {exc}"]
 
 
 def _merged_repos(own: list, theirs: list) -> list:

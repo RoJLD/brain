@@ -190,8 +190,8 @@ def _placements(args, root: Path, scope) -> int:
 
 def _slice_repos(args, root: Path, scope) -> list[tuple[str, Path]]:
     """The (name, checkout) pairs a plan reads the merges and the history of: a hosted slice's, its own repos then its
-    hosts' (brain.hosted.Scope.repos; a project of the chain whose ``repos:`` holds a bad entry is said on stderr),
-    else the project's."""
+    hosts' (brain.hosted.Scope.repos; a project of the chain whose repos are not resolved is said on stderr), else the
+    project's (a bad ``repos:`` entry said once, by :func:`brain.commands._common._repos`)."""
     for why in scope.unread if scope.hosted else []:
         print(f"brain: {why}", file=sys.stderr)
     return [(r.name, r.path) for r in (scope.repos if scope.hosted else _project_repos(args, root))]
