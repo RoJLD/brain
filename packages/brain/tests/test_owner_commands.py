@@ -1,4 +1,4 @@
-"""brain owner set, pushback and propose (brain.owneredit, brain.pushback, wi-brain-owner-commands): the owner's gestures
+"""brain owner set, pushback and propose (brain.owneredit, brain.pushback, wi-brain-owner-commands): the two gestures
 refused to an agent's session, the card changed in place with its comments kept, this machine's switch over the card's
 default, a proposal that is a decision and never a write, and brain check's stale priority."""
 
@@ -7,8 +7,6 @@ from datetime import date
 
 import pytest
 from brain import cli, decisions, gestures, migrations, owner, owneredit, pushback
-
-from test_owner import brain  # noqa: F401 - the fixture: Ada's brain, on 2026-01-15
 
 TODAY = date(2026, 1, 15)
 CARD = """\
@@ -39,7 +37,22 @@ def terminal(monkeypatch):
 
 
 @pytest.fixture
-def card(brain):  # noqa: F811
+def brain(tmp_path, monkeypatch):
+    """Ada's brain, on 2026-01-15, with one private section."""
+    root = tmp_path / "ada-brain"
+    for folder in ("notes/graph", owner.DOSSIER):
+        (root / folder).mkdir(parents=True)
+    (root / "notes" / "graph" / "schema.yaml").write_text("version: 1\n", encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"v": 1, "identity": {"owner": "ada"}}), encoding="utf-8")
+    (root / owner.DOSSIER / "home.yaml").write_text(
+        "v: 1\nsection: home\nupdated: 2026-01-12\nlines: [{text: the kiln shed is shared}]\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(root / "config.json"))
+    monkeypatch.setenv("BRAIN_NOW", "2026-01-15T12:00:00Z")
+    return root
+
+
+@pytest.fixture
+def card(brain):
     f = brain / owner.CARD
     f.write_text(CARD, encoding="utf-8", newline="\n")
     return f
@@ -60,7 +73,7 @@ def _ddrs(root) -> list[dict]:
 @pytest.mark.parametrize("marker", gestures.AGENT_ENV)
 @pytest.mark.parametrize("argv", [("set", "priority.now", "bake"), ("set", "priority.set", "today", "--dry-run"),
                                   ("pushback", "off"), ("pushback", "on"), ("pushback", "snooze", "3d")])
-def test_an_agents_session_is_refused_before_anything_is_written(brain, card, capsys, monkeypatch, marker, argv):  # noqa: F811
+def test_an_agents_session_is_refused_before_anything_is_written(brain, card, capsys, monkeypatch, marker, argv):
     monkeypatch.setenv(marker, "1")
     code, out, err = _run(brain, capsys, *argv)
     assert code == 2 and out == "" and f"refused in an agent's session ({marker} is set)" in err
@@ -80,7 +93,7 @@ def test_the_two_gestures_are_declared_refused_always_and_proposing_is_not_one()
 
 # --- set ---
 
-def test_the_priority_is_set_in_place_and_confirmed_with_every_comment_kept(brain, card, capsys):  # noqa: F811
+def test_the_priority_is_set_in_place_and_confirmed_with_every_comment_kept(brain, card, capsys):
     code, out, _ = _run(brain, capsys, "set", "priority.now", "hire a baker: two days")
     assert code == 0 and "it was: open the second tea house" in out and "commit it" in out
     assert card.read_text(encoding="utf-8") == CARD.replace(
@@ -89,7 +102,7 @@ def test_the_priority_is_set_in_place_and_confirmed_with_every_comment_kept(brai
     assert owner.read_card(brain).data["priority"]["now"] == "hire a baker: two days"
 
 
-def test_a_priority_is_confirmed_by_its_day_alone(brain, card):  # noqa: F811
+def test_a_priority_is_confirmed_by_its_day_alone(brain, card):
     done = owneredit.edit(brain, "priority.set", ["today"], TODAY)
     assert done.text == CARD.replace("set: 2026-01-01", "set: 2026-01-15").replace("2026-01-02", "2026-01-15")
     for bad in ("2026-01-16", "tomorrow", "2026-02-30"):
@@ -113,7 +126,7 @@ def test_a_priority_is_confirmed_by_its_day_alone(brain, card):  # noqa: F811
     ("pushback.state", ["off"], False, "{state: on}", "{state: 'off'}"),
 ])
 @pytest.mark.parametrize("eol", ["\n", "\r\n"])
-def test_a_field_is_changed_where_it_stands(brain, card, field, given, add, was, now, eol):  # noqa: F811
+def test_a_field_is_changed_where_it_stands(brain, card, field, given, add, was, now, eol):
     assert CARD.count(was) == 1
     card.write_bytes(("\ufeff" + CARD.replace("\n", eol)).encode("utf-8"))
     done = owneredit.edit(brain, field, given, TODAY, add)
@@ -121,7 +134,7 @@ def test_a_field_is_changed_where_it_stands(brain, card, field, given, add, was,
     assert done.text == "\ufeff" + expected.replace("\n", eol)
 
 
-def test_a_card_without_a_last_newline_or_in_one_line_is_changed_too(brain, card):  # noqa: F811
+def test_a_card_without_a_last_newline_or_in_one_line_is_changed_too(brain, card):
     head = "v: 1\nperson: ada\nupdated: 2026-01-02"
     card.write_text(head, encoding="utf-8")
     assert owneredit.edit(brain, "goals.long", ["a book"], TODAY).text == \
@@ -139,12 +152,12 @@ def test_a_card_without_a_last_newline_or_in_one_line_is_changed_too(brain, card
     ("priority.now", ["x"], True, "is no list"), ("priority.detours", ["glazes"], True, "already there"),
     ("constraints", ["spend 500 EUR at most"], False, "an amount of money"),
 ])
-def test_a_change_that_is_none_or_breaks_the_card_is_refused(brain, card, capsys, field, given, add, said):  # noqa: F811
+def test_a_change_that_is_none_or_breaks_the_card_is_refused(brain, card, capsys, field, given, add, said):
     code, _, err = _run(brain, capsys, "set", field, *given, *(["--add"] if add else []))
     assert code == 2 and said in err and "nothing written" in err and card.read_text(encoding="utf-8") == CARD
 
 
-def test_a_card_that_breaks_its_format_is_not_made_worse_and_one_unread_is_not_touched(brain, card, capsys):  # noqa: F811
+def test_a_card_that_breaks_its_format_is_not_made_worse_and_one_unread_is_not_touched(brain, card, capsys):
     card.write_text(CARD.replace("  set: 2026-01-01\n", ""), encoding="utf-8")   # set is missing: setting it mends it
     assert _run(brain, capsys, "set", "priority.set", "today")[0] == 0 and owner.read_card(brain).errors == []
     card.write_text("v: 1\nperson: ada\nupdated: 2026-01-02\n", encoding="utf-8")   # a priority needs its now and set
@@ -159,14 +172,14 @@ def test_a_card_that_breaks_its_format_is_not_made_worse_and_one_unread_is_not_t
     assert code == 2 and "no card" in err and not card.exists()
 
 
-def test_a_layout_it_cannot_follow_is_left_to_the_owner(brain, card):  # noqa: F811
+def test_a_layout_it_cannot_follow_is_left_to_the_owner(brain, card):
     card.write_text("v: 1\nperson: ada\nupdated: 2026-01-02\nlevel:\n  masters: &m [tea]\n  discovering: *m\n",
                     encoding="utf-8")
     with pytest.raises(owneredit.EditError, match="by hand"):
         owneredit.edit(brain, "level.discovering", ["kilns"], TODAY)
 
 
-def test_a_secret_is_refused_without_its_value(brain, card, capsys):  # noqa: F811
+def test_a_secret_is_refused_without_its_value(brain, card, capsys):
     token = "ghp_" + "a1B2" * 9
     for argv in (("set", "goals.short", token), ("propose", "goals.short", token, "--why", "x"),
                  ("propose", "home", token, "--why", "x")):
@@ -175,7 +188,7 @@ def test_a_secret_is_refused_without_its_value(brain, card, capsys):  # noqa: F8
     assert card.read_text(encoding="utf-8") == CARD and _ddrs(brain) == []
 
 
-def test_a_dry_run_writes_nothing(brain, card, capsys):  # noqa: F811
+def test_a_dry_run_writes_nothing(brain, card, capsys):
     code, out, _ = _run(brain, capsys, "set", "goals.short", "rest", "--dry-run", "--json")
     assert code == 0 and json.loads(out) == {"field": "goals.short", "old": None, "new": "rest", "file": str(card),
                                              "written": False}
@@ -184,7 +197,7 @@ def test_a_dry_run_writes_nothing(brain, card, capsys):  # noqa: F811
 
 # --- the push-back's switch ---
 
-def test_a_snooze_holds_through_its_last_day_then_the_cards_default_is_back(brain, card, capsys, monkeypatch):  # noqa: F811
+def test_a_snooze_holds_through_its_last_day_then_the_cards_default_is_back(brain, card, capsys, monkeypatch):
     code, out, _ = _run(brain, capsys, "pushback", "snooze", "3", "days", "--json")
     assert code == 0 and json.loads(out) == {"state": "snoozed", "until": "2026-01-17", "from": "machine", "note": None}
     assert card.read_text(encoding="utf-8") == CARD   # no commit needed
@@ -194,7 +207,7 @@ def test_a_snooze_holds_through_its_last_day_then_the_cards_default_is_back(brai
     assert "push-back on this machine: on (the card's default)" in _run(brain, capsys, "show")[1]
 
 
-def test_off_holds_until_on_and_on_leaves_the_card_to_say(brain, card, capsys):  # noqa: F811
+def test_off_holds_until_on_and_on_leaves_the_card_to_say(brain, card, capsys):
     assert _run(brain, capsys, "pushback", "off")[0] == 0
     assert pushback.current({}, date(2030, 1, 1)).state == "off"
     _run(brain, capsys, "pushback", "on")
@@ -220,12 +233,12 @@ def test_a_duration_is_read_in_days_or_weeks(words, days):
     (("snooze", "soon"), "is no duration"), (("snooze", "0d"), "1 to 365"), (("snooze", "60w"), "1 to 365"),
     (("off", "3d"), "takes no duration"),
 ])
-def test_a_duration_that_is_none_writes_nothing(brain, card, capsys, argv, said):  # noqa: F811
+def test_a_duration_that_is_none_writes_nothing(brain, card, capsys, argv, said):
     code, _, err = _run(brain, capsys, "pushback", *argv)
     assert code == 2 and said in err and not pushback.state_file().exists()
 
 
-def test_a_newer_brains_state_is_never_written_over_and_its_keys_are_kept(brain, card, capsys):  # noqa: F811
+def test_a_newer_brains_state_is_never_written_over_and_its_keys_are_kept(brain, card, capsys):
     f = pushback.state_file()
     f.parent.mkdir(parents=True)
     f.write_text('{"v": 1, "state": "off", "why": "holidays"}', encoding="utf-8")
@@ -237,7 +250,7 @@ def test_a_newer_brains_state_is_never_written_over_and_its_keys_are_kept(brain,
     assert code == 2 and "brain update" in err and f.read_text(encoding="utf-8") == newer
 
 
-def test_a_state_that_cannot_be_read_leaves_the_default_and_says_so(brain, card, capsys):  # noqa: F811
+def test_a_state_that_cannot_be_read_leaves_the_default_and_says_so(brain, card, capsys):
     f = pushback.state_file()
     f.parent.mkdir(parents=True)
     f.write_text('{"v": 1, "state": "maybe"}', encoding="utf-8")
@@ -245,7 +258,7 @@ def test_a_state_that_cannot_be_read_leaves_the_default_and_says_so(brain, card,
     assert now["state"] == "on" and "is not read" in now["note"] and f.exists()
 
 
-def test_an_employers_session_is_not_told_of_the_switch(brain, card, capsys):  # noqa: F811
+def test_an_employers_session_is_not_told_of_the_switch(brain, card, capsys):
     _run(brain, capsys, "pushback", "off")
     assert json.loads(_run(brain, capsys, "show", "--reach", "everywhere", "--json")[1])["pushback"] is None
     assert "push-back" not in _run(brain, capsys, "show", "--reach", "everywhere")[1]
@@ -258,7 +271,7 @@ def test_the_state_is_a_registered_format():
 
 # --- propose: a decision, never a write ---
 
-def test_a_session_proposes_a_change_as_a_pending_decision(brain, card, capsys, monkeypatch):  # noqa: F811
+def test_a_session_proposes_a_change_as_a_pending_decision(brain, card, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
     code, out, _ = _run(brain, capsys, "propose", "priority.now", "hire a baker", "--why", "the lease is signed",
                         "--item", "wi-tea-house")
@@ -274,7 +287,7 @@ def test_a_session_proposes_a_change_as_a_pending_decision(brain, card, capsys, 
     assert len(_ddrs(brain)) == 2
 
 
-def test_a_proposal_adds_to_a_list_or_to_a_private_section(brain, card, capsys):  # noqa: F811
+def test_a_proposal_adds_to_a_list_or_to_a_private_section(brain, card, capsys):
     _run(brain, capsys, "propose", "priority.detours", "stamps", "--add", "--why", "seen twice")
     _run(brain, capsys, "propose", "home", "the shed leaks", "--why", "she said so")
     detour, home = sorted(_ddrs(brain), key=lambda d: d["id"])
@@ -284,7 +297,7 @@ def test_a_proposal_adds_to_a_list_or_to_a_private_section(brain, card, capsys):
 
 
 @pytest.mark.parametrize("field", ["health", "finances", "Health", "dossier.health", "legacy.lines", "MENTAL"])
-def test_a_confidential_section_is_refused_and_the_line_is_not_repeated(brain, card, capsys, field):  # noqa: F811
+def test_a_confidential_section_is_refused_and_the_line_is_not_repeated(brain, card, capsys, field):
     code, out, err = _run(brain, capsys, "propose", field, "a private fact", "--why", "x")
     assert code == 2 and "is a confidential section" in err and "a private fact" not in out + err
     assert _ddrs(brain) == []
@@ -293,7 +306,7 @@ def test_a_confidential_section_is_refused_and_the_line_is_not_repeated(brain, c
 @pytest.mark.parametrize("name, text", [
     ("home", "v: 1\nsection: home\nclass: confidential\nupdated: 2026-01-12\nlines: [{text: a}]\n"),
     ("home", "v: [\n"), ("newer", "v: 1\nsection: newer\n")])
-def test_a_section_made_confidential_by_its_file_is_refused(brain, card, capsys, name, text):  # noqa: F811
+def test_a_section_made_confidential_by_its_file_is_refused(brain, card, capsys, name, text):
     (brain / owner.DOSSIER / f"{name}.yaml").write_text(text, encoding="utf-8")
     code, _, err = _run(brain, capsys, "propose", name, "a fact", "--why", "x")
     assert code == 2 and "is a confidential section" in err and _ddrs(brain) == []
@@ -303,12 +316,12 @@ def test_a_section_made_confidential_by_its_file_is_refused(brain, card, capsys,
     ("pushback.state", "off", "the owner's alone"), ("pushback", "off", "the owner's alone"),
     ("constraints", "spend 500 EUR", "an amount of money"), ("person", "bob", "is no field"),
 ])
-def test_what_set_refuses_and_the_switch_are_not_proposed(brain, card, capsys, field, value, said):  # noqa: F811
+def test_what_set_refuses_and_the_switch_are_not_proposed(brain, card, capsys, field, value, said):
     code, _, err = _run(brain, capsys, "propose", field, value, "--why", "x")
     assert code == 2 and said in err and _ddrs(brain) == []
 
 
-def test_a_proposal_is_recorded_beside_the_card_only(brain, card, tmp_path, capsys):  # noqa: F811
+def test_a_proposal_is_recorded_beside_the_card_only(brain, card, tmp_path, capsys):
     other = tmp_path / "lab"
     (other / "notes" / "graph").mkdir(parents=True)
     (other / "notes" / "graph" / "schema.yaml").write_text("version: 1\n", encoding="utf-8")
@@ -319,7 +332,7 @@ def test_a_proposal_is_recorded_beside_the_card_only(brain, card, tmp_path, caps
     assert _ddrs(other) == _ddrs(brain) == []
 
 
-def test_a_dry_proposal_prints_the_decision(brain, card, capsys):  # noqa: F811
+def test_a_dry_proposal_prints_the_decision(brain, card, capsys):
     code, out, _ = _run(brain, capsys, "propose", "goals.mid", "rest", "--why", "x", "--dry-run")
     assert code == 0 and "goals.mid of the owner" in out and "« rest »" in out and _ddrs(brain) == []
 
@@ -331,7 +344,7 @@ def _check(root, capsys) -> str:
     return capsys.readouterr().out
 
 
-def test_brain_check_warns_past_fourteen_days_and_a_confirmation_ends_it(brain, card, capsys, monkeypatch):  # noqa: F811
+def test_brain_check_warns_past_fourteen_days_and_a_confirmation_ends_it(brain, card, capsys, monkeypatch):
     assert "the priority was set" not in _check(brain, capsys)                 # the 15th: 14 days, not over
     monkeypatch.setenv("BRAIN_NOW", "2026-01-16T12:00:00Z")
     said = _check(brain, capsys)
@@ -341,7 +354,7 @@ def test_brain_check_warns_past_fourteen_days_and_a_confirmation_ends_it(brain, 
     assert "the priority was set" not in _check(brain, capsys)
 
 
-def test_brain_check_says_a_card_it_cannot_read_and_nothing_without_one(brain, card, tmp_path, capsys):  # noqa: F811
+def test_brain_check_says_a_card_it_cannot_read_and_nothing_without_one(brain, card, tmp_path, capsys):
     card.write_text("v: [\n", encoding="utf-8")
     assert "nothing says how old its priority is" in _check(brain, capsys)
     card.unlink()
