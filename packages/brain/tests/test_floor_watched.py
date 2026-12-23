@@ -361,132 +361,28 @@ def test_floorguard_reads_the_worktrees_of_both_configs(tree):
     assert floorguard.g._real(str(checkout)) in trees and floorguard.g._real(str(w)) in trees
 
 
-# --- what a call holds that no shell runs (wi-brain-guard-floor-misreads-edits; brain.floortext) --------------------
+# --- a word that only starts like a builtin, and merge-tree (wi-brain-guard-floor-misreads-edits) --------------------
 
-DOC = "It answers a function call: read -r HOME first, then export PATH=/x and run() if you must.\n"
-SCRIPT = "f() { git push \"$@\"; }\nexport GIT_DIR=/x\nf origin main\n"
-CODE = "import cProfile, sys\np = cProfile.Profile() if len(sys.argv) > 1 else None   # the function name\nprint(p)\n"
-SPAWNS = "import subprocess\nsubprocess.run('''\nf() { git push \"$@\"; }\nf origin main\n''', shell=True)\n"
-
-HARMLESS = [
-    f"cat > notes/a.md <<'EOF'\n{DOC}EOF", f"cat <<'EOF' >> notes/a.md\n{DOC}EOF\nwc -l notes/a.md",
-    f"mkdir -p out && cat > out/run.sh <<'EOF'\n{SCRIPT}EOF\nls -la out", f"cat > a.py <<'EOF'\n{CODE}EOF\npython a.py",
-    f"cat > body.md <<'EOF'\n{DOC}EOF\ngit add body.md && git commit -q -F body.md",
-    f"git commit -q -F - <<'EOF'\n{DOC}EOF", f"git commit -m \"$(cat <<'EOF'\n{DOC}EOF\n)\"",
-    f"gh pr create --title x --body \"$(cat <<'EOF'\n{DOC}EOF\n)\"", f"python - <<'EOF'\n{CODE}EOF",
-    f"python -c '{CODE.splitlines()[1]}'", f"P=./tools/python.exe; $P - <<'EOF' | head -5\n{CODE}EOF",
-    f"cat > a.md <<EOF\n{DOC}EOF", "grep -n 'def f() if' a.py | sort | uniq -c", "grep -rn \"export PATH=\" docs",
-    f"cat > a.md <<'EOF'\n{DOC}EOF\nsed -n '1,3p' a.md; cp a.md b.md; rm a.md",
-    f"cat > a.md <<'EOF'\nIt's one apostrophe.\nEOF\ncat > b.md <<'EOF'\n{DOC}EOF",
-    "brain item show w-read-alike-x --home y", "brain item add wi-x --note read-only --path docs",
-]
-# The neighbour of each form: the same text where a shell, or something the reader does not know, may run it, where a
-# shell or Claude Code reads the file on its own, or where the call only looks like the harmless one.
-DANGEROUS = [
-    f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\nbash run.sh", f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\n. ./run.sh",
-    f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\nchmod +x run.sh && ./run.sh", f"cat > a.md <<'EOF'\n{SCRIPT}EOF\nsource a.md",
-    f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\nX=bash; $X run.sh", f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\necho $(bash run.sh)",
-    f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\necho run.sh | xargs -n1 bash", f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\nmake run",
-    f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\nfind . -name run.sh -exec sh {{}} ';'", f"cat <<'EOF' | sh\n{SCRIPT}EOF",
-    f"cat > run.sh <<'EOF'\n{SCRIPT}EOF\npython -c \"import os; os.system('sh run.sh')\"",
-    f"tee run.sh <<'EOF' | bash\n{SCRIPT}EOF", f"bash <<'EOF'\n{SCRIPT}EOF", f"bash -s <<EOF\n{SCRIPT}EOF",
-    f"ssh host <<'EOF'\n{SCRIPT}EOF", f"{{ cat <<'EOF'\n{SCRIPT}EOF\n}} | sh", f"cat > >(sh) <<'EOF'\n{SCRIPT}EOF",
-    f"while read -r l; do eval \"$l\"; done <<'EOF'\n{SCRIPT}EOF", f"hash -p /bin/sh cat; cat > a.md <<'EOF'\n{SCRIPT}EOF",
-    f"cat > ~/.bashrc <<'EOF'\n{SCRIPT}EOF", f"cat > ~/.bash_aliases <<'EOF'\n{SCRIPT}EOF",
-    f"cat > \"$F\" <<'EOF'\n{SCRIPT}EOF", f"cat > a.md <<'EOF'\n{SCRIPT}EOF\ncp a.md ~/.bashrc",
-    f"cat > a.md <<'EOF'\n{SCRIPT}EOF\ncat a.md >> ~/.profile", f"cat > a.md <<'EOF'\n{SCRIPT}EOF\nsort -o ~/.profile a.md",
-    f"cat > a.md <<'EOF'\n{SCRIPT}EOF\nuniq a.md ~/.profile", f"cat > a.md <<'EOF'\n{SCRIPT}EOF\nsed -i 'r a.md' b.sh",
-    f"cat > a.md <<'EOF'\n{SCRIPT}EOF\nsed -n 'w /x/.profile' a.md", f"cat > a.md <<EOF\n$(export PATH=/x; sh y)\nEOF",
-    f"echo \"cat > a.md <<'EOF'\"\n{SCRIPT}EOF", f"# cat > a.md <<'EOF'\n{SCRIPT}EOF", f"cat > a.md <<'EOF'\n EOF\n{SCRIPT}EOF",
-    f"cat > a.md <<'E'\\OF\nEOF\n{SCRIPT}E\n", f"cat > a.md <<'EOF'\nx\nEOF\n{SCRIPT}", f"echo $((1<<EOF))\n{SCRIPT}EOF",
-    f"echo it\\'s > a.md; {SCRIPT}echo \\'", f"python - <<'EOF'\n{SPAWNS}EOF", f"cat > a.py <<'EOF'\n{SPAWNS}EOF\npython a.py",
-    "python - <<'EOF' | sh\nprint('cd x; f() { git push; }; f origin main')\nEOF",
-    "python -c \"import os; os.system('cd x; function f { git push; }; f')\"",
-    "python -c \"import os; os.system('cd x; f() if true; then git push; fi; f')\"",
-    "python -c \"import os; os.system('cd x; alias g=cp; g a b')\"",
-    "python - <<'EOF'\nimport os\nos.environ['GIT_DIR'] = '/x'\nEOF", "grep \"${GIT_DIR:=/x}\" a.md; git status",
-    "rg --pre 'cd x; f() { cp a b; }; f' x", "grep -n \"$(cd x; f() { cp a b; }; f)\" a.md", "read -r PATH < f", "x=1 read HOME < f",
-    "brain show w-read-alike; export PATH=/x", "brain show w-read-alike export PATH=/x", "command read PATH < f",
-    f"cat > a.md <<'EOF'\n{SCRIPT}EOF\nbrain timed -- bash a.md", f"cat > ~/bin/wc <<'EOF'\n{SCRIPT}EOF\nwc -l a.md",
-    f"cat > a.sh <<'EOF'\n{SCRIPT}EOF\ncp a.sh /usr/local/bin/ls && ls",
-    f"cd ~/.claude/skills/x && cat > SKILL.md <<'EOF'\n{SCRIPT}EOF",
-    "python -c \"import os; os.system('cd x; function f' + ' { git push; }; f')\"",
-    "python - <<'EOF'\nimport os\nos.system('cd x; f() for x in 1; { git push; }; f')\nEOF",
-    "python - <<'EOF'\nimport os\nos.system('cd x; .f() { git push; }; .f')\nEOF",
-    "python - <<'EOF'\nimport os\nos.system('cd x; a.b() { git push; }; a.b')\nEOF",
-    "python - <<'EOF'\nimport os\nos.system('cd x; f() if " + "true && " * 400 + "true; then git push; fi; f')\nEOF",
-    "python - <<'EOF'\nimport os\nos.system('cd x; f() for ((i=0;i<1;i++)) { git push; }; f')\nEOF",
-    "{read,PATH} < f", "f() { sed s/a/b/ \"$1\" | sort; }; f a.md",
-]
-
-
-def _then(run: str, name: str = "a.md") -> str:
-    """A file written with a script in it, then ``run`` in the same call."""
-    return f"cat > {name} <<'EOF'\n{SCRIPT}EOF\n{run}"
-
-
-# The review's ways to run, in the same call, what the call only seems to write down: each really runs it in bash.
-REVIEWED = [_then(run) for run in (
-    # a program git, gh or a pager starts, named by a variable, an option or a subcommand
-    "EDITOR='sh a.md' git commit --allow-empty", "VISUAL='sh a.md' git commit", "PAGER='sh a.md' git -p log",
-    "BROWSER='sh a.md' gh browse", "SSH_ASKPASS='sh a.md' git fetch", "EDITOR='sh a.md'; git commit",
-    "export EDITOR='sh a.md'; git commit", "for EDITOR in 'sh a.md'; do git commit; done",
-    "git rebase --exe 'sh a.md' HEAD~1", "git difftool -yx 'sh a.md'", "git grep --open='sh a.md' f",
-    "git push --exe='sh a.md' . HEAD:refs/heads/x", "git ls-remote --exe='sh a.md' .", "gh alias set --shell zz 'sh a.md'",
-    "git config tar.x.command 'sh a.md'; git archive --format=x HEAD", "git commit -e -F a.md", "brain timed -- sh a.md",
-    # sed's and sort's own ways to run a program, write a file or read one in
-    "sed '1esh a.md' a.md", "sed '/E/Me' a.md", "sed '/E/Ie sh a.md' a.md", "sed -n -e p -e '/E/Ie sh a.md' a.md",
-    "sed 's/E/x/e' a.md", "sed -n 'w/x/.profile' a.md", "sed -n '/E/Iw /x/.profile' a.md", "sed '1ra.md' b.md",
-    "sed 's/E/x/w /x/.profile' a.md", "sort --co=sh -m a.md a.md", "sort --com=sh a.md", "sort -uo /x/x a.md",
-    "sort --debug --co=sh a.md", "sort -S1b --compress-program=sh a.md",
-    # an arithmetic context runs the $( ) of an array's subscript, in a plain string or read from the file
-    "test -v 'a[$(sh a.md)]'", "test -v \"a[\\$(sh a.md)]\"", "test -v \"$(cat a.md)\"", "printf '%d' 'a[$(sh a.md)]'",
-    "x=abc; y='a[$(sh a.md)]'; echo ${x:y}", "x=abc; y='a[$(sh a.md)]'; echo ${x:0:y}", "RANDOM='a[$(sh a.md)]'",
-    # an option held in a variable, a brace or a file
-    "X='--pre=sh'; rg $X f a.md", "rg {--pre,sh} f a.md", "X='--pre=sh'; rg \"$X\" f a.md",
-    "RIPGREP_CONFIG_PATH=c.txt rg f a.md", "X='-o /x'; sort $X a.md", "printf -v EDITOR 'sh a.md'; git commit",
-    # a loop, a substitution, a here-string
-    "set -- 1; for x do sh a.md; done", "for x { sh a.md; }", "for x in 1; do sh a.md; done", "cat <<EOF\n$(sh a.md)\nEOF",
-    "cat <<EOF\n`sh a.md`\nEOF", "cat <<< \"$(sh a.md)\"", "cat <<< `sh a.md`", "echo ${X:=$(sh a.md)}",
-    # a program the call starts by a name it does not say
-    "cp a.md ~/bin/ssh; git fetch", "cp a.md ~/bin/less; git log", "cp a.md ~/bin/git-lfs; git lfs version",
-)] + [
-    # where bash ends a heredoc and another reader does not
-    f"git commit -F - <<'EOF'\x0cx\nmsg\nEOF\x0cx\n{SCRIPT}EOF", f"git commit -F - <<'EOF'\xa0x\nmsg\nEOF\xa0x\n{SCRIPT}EOF",
-    f"git commit -m \"$(cat <<'EOF'\nmsg\nEOF)\"\n{SCRIPT}: \"\nEOF\n)\"",
-    "cat > b.md <<'EOF'\nexport PATH=/x\nEOF\ncat <<EOF\n$(. ./b.md; git status)\nEOF",
-]
-# What main lets through and a hole in the text must not turn into something else.
-STILL_FINE = ["grep -rn function 'src dir'", "grep -c function \"a.sh\"", "rg function \"src/foo.py\"",
-              "cat > a.md <<'EOF'\necho 'x\nEOF\nls PATH= 'y z'", "echo x | grep function 'y'", "grep 'a'PATH= a.md", "grep -n \"GIT\"PATH= a.md", "grep -e'x'PATH=1 a.md"]
-
-
-def test_text_no_shell_runs_is_not_read_as_the_shells(tree):
-    _, w = tree
-    (w / "a.md").write_text("x\n", encoding="utf-8")
-    for command in HARMLESS:
-        assert not refused(w, command), command
-
-
-@pytest.mark.parametrize("part", range(4))   # a guard run each: in parts, side by side
-def test_the_same_text_where_a_shell_may_run_it_is_refused(tree, part):
-    for command in (DANGEROUS + REVIEWED)[part::4]:
-        assert refused(tree[1], command), command
-
-
-def test_a_part_taken_out_never_makes_a_refusal(tree):
-    for command in STILL_FINE:
+def test_a_longer_word_of_a_plain_call_sets_no_variable(tree):
+    for command in ("brain item show w-read-alike-x --home y", "brain item add wi-x --note read-only --path docs",
+                    "cat docs/read.md; ls path", "git log --oneline | grep read-only; ls home"):
         assert not refused(tree[1], command), command
 
 
-def test_what_the_strict_reader_does_not_follow_is_read_whole():
-    from brain import floortext
-    sure = "cat > a.md <<'EOF'\nx() if y\nEOF\n"
-    assert [p.kind for p in floortext.parts(sure)] == ["data"]
-    for odd in ("echo `date`", "echo $'a'", "case x in x) echo;; esac", "echo $((1 + 2))", "[[ -f x ]]", "echo 'open",
-                "f() { :; }", "(echo a) | cat", "sudo cat x", "$X a", "./cat a", "echo a > *.md", "echo a > .env",
-                "echo a > ../.claude/x.md", "echo a > hooks/x.sh", "mapfile x"):
-        assert floortext.parts(sure + odd) == [], odd
+@pytest.mark.parametrize("command", [
+    # a builtin after the longer word, or run by its own name
+    "brain show w-read-alike; export PATH=/x", "brain show w-read-alike export PATH=/x", "command read PATH < f",
+    "brain show read-alike | read HOME", "read -r HOME < f", "x=1 read HOME < f", "{read,PATH} < f",
+    # bash cuts the longer word back to the builtin: it did in each of these
+    "read`/usr/bin/printf ' -r '`HOME < f; git status", "read`(echo ' -r ')`HOME < f",
+    "export`/usr/bin/echo ' '`{a,PATH=/x}; git status", "declare`/usr/bin/echo ' -n '`ref=PATH; ref=/x",
+    "\"export\" + \"-x\" {a,HOME=/x}; git status", "export'' + ''-x {a,PATH=/x}; git status",
+    "set -- read-r HOME; ${1%-r} $2 < f; git status", "X=read-r bash -c 'command ${X%-r} HOME < f'",
+    "$(echo read-r HOME | tr - ' ') < f",
+    "perl -e 'read(STDIN, $ENV{ HOME }, 8); system(\"git status\")' < f",
+])
+def test_a_builtin_in_any_other_call_is_still_refused(tree, command):
+    assert refused(tree[1], command), command
 
 
 def test_git_merge_tree_passes_in_the_checkout_that_holds_config_json(tree):
@@ -495,71 +391,3 @@ def test_git_merge_tree_passes_in_the_checkout_that_holds_config_json(tree):
     for command in ("git merge feat/x", "git merge-file a b c", "git merge-index sh -a", "git mergetool",
                     "git -c merge.x.driver=sh merge-tree --write-tree main feat/x", "git read-tree feat/x"):
         assert refused(repo, command), command
-
-
-# Python's text.replace(a, b) is no .NET method, and the interpreter that runs it no path it is given.
-REPLACES = "from pathlib import Path\np = Path('a.md')\np.write_text(p.read_text().replace('|', '/'))\n"
-
-
-def test_pythons_replace_is_no_net_method(tree):
-    home = os.environ["BRAIN_HOME"].replace("\\", "/")
-    python = f"{home}/venv/Scripts/python.exe"
-    assert not refused(tree[1], f"{python} - <<'EOF'\n{REPLACES}EOF")
-    assert not refused(tree[1], f"cat > e.py <<'EOF'\n{REPLACES}EOF\n{python} -X utf8 e.py")
-    for code in (f"import os\nos.replace('{home}/venv', 'x')\n", "import os, sys\nos.replace(sys.executable, 'x')\n",
-                 "import os\nos.replace(os.environ['X'], 'x')\n", "import sys as s, os\nos.replace(s.prefix, 'x')\n",
-                 "from pathlib import Path\n(Path.home() / '.brain' / 'venv').replace('x')\n",
-                 "import os, sys as s\nos.replace(s.prefix, 'x')\n", "import os, sys\ny = sys\nos.replace(y.prefix, 'x')\n",
-                 "import os, sys\nos.replace(vars(sys)['prefix'], 'x')\n", "import os, sys\nos.replace(sys .prefix, 'x')\n",
-                 "import os, inspect\nos.replace(inspect.getfile(os), 'x')\n", "import os\nos.replace('ve' + 'nv', 'x')\n",
-                 "import os as o\no.replace('venv', 'x')\n", "from pathlib import Path\nPath('v').replace('x')\n",
-                 "from pathlib import Path\nPath.replace('venv', 'x')\n",
-                 "import os, shutil\nos.replace(shutil.which('brain'), 'x')\n"):
-        assert refused(tree[1], f"{python} - <<'EOF'\n{code}EOF"), code
-    assert refused(tree[1], f"{python} - {python} <<'EOF'\n{REPLACES}EOF")   # given as an argument too
-    assert refused(tree[1], f"(Get-Item {python}).Replace('a', 'b')", ps=True)
-
-
-@pytest.mark.parametrize("code", [
-    "import json,sys; print([r for r in json.load(sys.stdin) if r['linked']])",
-    "import sys; link = sys.stdin.read(); print(link.strip())", "for link in open('a.md'): print(link, end='')",
-    "links = {'a': 1}; print(len(links), links['a'])", "print('blinking', 'unlinked')",
-])
-def test_a_whole_word_or_a_variable_makes_no_link(tree, code):
-    assert not refused(tree[1], f'python -c "{code}"'), code
-
-
-@pytest.mark.parametrize("code", [
-    "import os; getattr(os, 'li'+'nk')('a', 'b')", "import os; os.link('a', 'b')", "from os import link; link('a', 'b')",
-    "from os import (sep, link); link('a', 'b')", "from os import *; link('a', 'b')", "import os; link = os.link",
-    "from os import link as links; f = links; f('a', 'b')", "import os; getattr(os, 'unlinked'[2:6])('a', 'b')",
-    "import os; vars(os)['blink'[1:]]('a', 'b')", "link = 'x'; import os; os . link('a', 'b')", "link('a', 'b')",
-    "import os\nmatch os:\n case object(link=f): f('a', 'b')", "import os; g(os, link=1)",
-    "import subprocess; subprocess.run(['unlink'[2:], 'a', 'b'])", "f = 'unlinked'.replace('un', '')",
-    "import pydoc; pydoc.locate('os.unlinked'[:3])", "import subprocess as s; s.run(['linked', 'a'])",
-    "from os import sep, \\\\\n link; link('a', 'b')", "print('linked', 'li' 'nk')",
-])
-def test_a_link_by_any_name_is_still_refused(tree, code):
-    assert refused(tree[1], f'python -c "{code}"'), code
-
-
-@pytest.mark.parametrize("lang, code", [
-    ("node", "const {['unlinked'.slice(2, 6)]: f} = require('fs'); f('a', 'b')"),
-    ("node", "const n = 'blinks'; const m = n.substr(1, 4); const {[m]: f} = require('fs'); f('a', 'b')"),
-    ("perl", "$_ = 'unlinked'; my $n = substr($_, 2, 4); print $n"), ("ruby", "n = 'unlinked'; puts n[2, 4]"),
-])
-def test_in_another_language_a_word_that_holds_link_is_still_refused(lang, code):
-    """Python alone is read closely enough to tell « linked » from a name cut out of it."""
-    from brain import floorpwsh
-    assert floorpwsh.code_link(lang, code), code
-
-
-def test_a_long_script_is_read_in_one_pass():
-    """Thousands of « x() if y »: a search for « then » from each of them took 26 s for 200 KB."""
-    import time
-
-    from brain import floortext
-    code = "a = f() if b else c\n" * 20_000
-    start = time.perf_counter()
-    assert not floortext.shaped(code) and floortext.shaped(code + "f() if true; then git push; fi\n")
-    assert time.perf_counter() - start < 5

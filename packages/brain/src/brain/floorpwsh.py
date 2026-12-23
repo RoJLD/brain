@@ -113,22 +113,14 @@ def typed(plain: str) -> str | None:
     return None
 
 
-def methods(command: str, acts, kept, interpreters: list[str] | None = None) -> str | None:
-    """A .NET method that writes (NET_WRITERS) in a call that names a path _touches finds. ``interpreters``: the paths
-    of the interpreters that run the call's code, when that code alone names such a method (Python's
-    text.replace(a, b)) and reaches none of its own files (brain.floortext.interpreters): the word that runs each is
-    not a path the method is given, nor is a lone separator (text.replace("\\\\", "/")); None else."""
+def methods(command: str, acts, kept) -> str | None:
+    """A .NET method that writes (NET_WRITERS) in a call that names a path _touches finds."""
     m = NET_WRITERS.search(command)
     if not m:
         return None
-    d, spared = acts[0][1] if acts else os.getcwd(), list(interpreters or ())
+    d = acts[0][1] if acts else os.getcwd()
     for word in re.findall(r"'([^']*)'|\"([^\"]*)\"|([^\s'\"(),;|=]+)", command):
         w = next(x for x in word if x) if any(word) else ""
-        if w in spared:
-            spared.remove(w)
-            continue
-        if interpreters is not None and re.fullmatch(r"[\\/]+", w):
-            continue
         if w and re.search(r"[\\/~]", w) and _touches(w, d, kept):
             return (f"{m.group(0)[1:-1].strip()}( on {w} refused: a .NET method that writes, moves or removes what "
                     "sets the floor or runs the guard")
@@ -426,45 +418,19 @@ def code_link(lang: str, code: str) -> str:
     literals = [m.group(2) for m in g.LITERAL.finditer(text)]
     stripped = re.sub(COMMENT.get(lang, r"#[^\n]*"), " ", g.LITERAL.sub(" S ", text), flags=re.S)
     stripped = REGEX_LITERAL.sub(" R ", stripped, ) if lang in ("perl", "ruby", "node") else stripped
-    m = _link_token(lang, stripped)
+    m = LINK_TOKEN.search(stripped)
     if m:
         return " ".join(m.group(0).split())
     named = any(LINK_TOKEN.search(s) for s in literals)
-    # « linked » is a word, 'li' + 'nk' a name in pieces; in another language than Python, any « link » in a string
-    whole = [s.lower().count("link") if lang == "python" else 0 for s in literals]
-    if not named and "".join(literals).lower().count("link") > sum(whole):
+    if not named and "link" in "".join(literals).lower():
         return "a link name spelled in pieces"
-    if (named or any(whole)) and INDIRECT.get(lang, re.compile("$^")).search(stripped):
+    if named and INDIRECT.get(lang, re.compile("$^")).search(stripped):
         return "a link name reached by a name held in text"
-    if not named and any(whole) and (SPAWN.search(stripped) or CUT.search(stripped)):
-        return "a link name cut out of a word"
     m = EVALS.get(lang, re.compile("$^")).search(stripped)
     if m:
         return f"text it evaluates ({' '.join(m.group(0).split())})"
     m = LINK_COMMAND.search(" ".join(literals)) if SPAWN.search(stripped) else None
     return f"a program run with {m.group(0).strip(' ' + chr(39) + chr(34) + '[,(')}" if m else ""
-
-
-# What cuts a name out of a longer word ('unlink'[2:], 'unlinked'.replace(...)), or finds a function by its name.
-CUT = re.compile(r"\bS\s*(?:\[|\.\s*\w)|\b(?:locate|pkgutil|importlib|resolve_name|operator|runpy|slice)\b|__\w+__")
-# A name of Python code imported as a link maker (from os import link, with or without brackets, or everything).
-LINK_IMPORT = re.compile(r"\bimport\s*(?:\*|\([^)]*link|[^\n;(]*link)", re.I)
-
-
-def _link_token(lang: str, stripped: str) -> re.Match | None:
-    """The first link name of code outside its strings (LINK_TOKEN). In Python a variable of its own that is only
-    called link or links makes none: no member (os.link), no call of it, no import that names a link nor imports
-    everything (LINK_IMPORT)."""
-    flat = re.sub(r"\\\r?\n", "  ", stripped)
-    own = lang == "python" and not LINK_IMPORT.search(flat) and not re.search(r"\b(?:match|case)\b", flat)
-    for m in LINK_TOKEN.finditer(flat):
-        word = re.compile(r"\w*").match(flat, m.start()).group(0)
-        before = flat[:m.start()].rstrip()
-        if not (own and word.lower() in ("link", "links") and not re.search(r"[.\w]$", flat[:m.start()])
-                and not before.endswith(".") and not re.match(r"\s*\(", flat[m.start() + len(word):])
-                and not (before.endswith(("(", ",")) and re.match(r"\s*=(?!=)", flat[m.start() + len(word):]))):
-            return m   # called, or named to another (a keyword, a class pattern: case object(link=f))
-    return None
 
 
 def link_words(prog: str, args: list[str]) -> list[str] | None:

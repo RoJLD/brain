@@ -118,9 +118,10 @@ def is_name(value: str) -> bool:
 
 def _assigned(line: str) -> bool:
     """Whether a line gives a secret's word (api key, secret, token...) a value that is no name (:func:`is_name`)."""
+    said = re.search(rf"(?i)passw|{_PW}|pwd", line)   # once: a long line may hold thousands of names
     for m in ASSIGNMENT.finditer(line):
         word, _, value = m.group(0).replace(":", "=").partition("=")
-        if re.search(rf"(?i)passw|{_PW}|pwd", line[:m.start()] + word) or not is_name(value.strip().strip("'\"")):
+        if said and said.start() < m.start() + len(word) or not is_name(value.strip().strip("'\"")):
             return True
     return False
 

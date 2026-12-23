@@ -204,3 +204,12 @@ def test_a_value_in_the_same_place_is_still_refused(line):
 
 def test_the_ledgers_cleaning_still_drops_both():
     assert secretscan.clean_text('s' + 'ecret: "hub-notebook-vapid"')[1] == 1   # losing a line there is cheap
+
+
+def test_a_long_line_of_names_is_read_in_one_pass():
+    """99 KB of names took 13.6 s, each one searching the line before it again."""
+    import time
+    line = 'to~ken="hub-notebook-vapid" '.replace("~", "") * 3_700
+    start = time.perf_counter()
+    assert not secretscan._assigned(line) and secretscan._assigned("the passw~ord: ".replace("~", "") + line)
+    assert time.perf_counter() - start < 3
