@@ -10,18 +10,24 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
    the tag, writes `engine.pin`, commits `config.json` and runs `brain sync`. A brain whose `config.json` declares
    `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Until then the
    commands this release adds are not there (`brain launch`, `brain next --all` and `--scope`, `brain release
-   status`'s freshness), and a Linux without a desktop keyring still needs its keystore chosen by hand. Do it on every
-   machine before any key of ### Changes is written, `merge.repos` above all: an older engine ignores it and keeps
-   reading `merge.merger`.
+   status`'s freshness, `brain vault reseal --pq`), and a Linux without a desktop keyring still needs its keystore
+   chosen by hand. Do it on every machine, and in the brain's CI, before any optional key of this release is written
+   (below), `merge.repos` above all: an older engine notes the key outside CI and refuses it in CI, and keeps reading
+   `merge.merger`, so two machines could merge one repo.
 2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered: until then a session keeps
-   the old token guard (`tokenguard.sh`, whose Read and Grep prefilter this release closes) and reads a tool's path
-   the old way.
+   the old shell prefilters. `tokenguard.sh` leaves open the Read and Grep gaps this release closes, and `guard.sh`
+   does not send a `systemd-creds` command to the guard, so its new refusal is not in force there. The guard's Python
+   checks, the tool paths among them, apply as soon as the engine is installed.
 3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
    old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`); by hand,
    `brain check --public --history` in a checkout they skipped, before its next push.
 
 Nothing to run for the rest. The optional keys of this release (`merge.repos.<owner/name>.merger`, a host's recipe
-under `hosts.<machine>`) are each off until you write them.
+under `hosts.<machine>`, both under ### Added) are each off until you write them. Two protections refuse what 0.12.0
+let through, and the owner chose to ship them in this patch (2026-12-23): `brain graph export` refuses a store of
+the personal sphere unless `--personal` is passed, which an agent's session cannot pass (### Changes); and with
+claims on, a second open PR for one item is refused at `gh pr create` and blocked by `brain merge-ready` (### Added,
+« Two machines no longer build the same item unseen »).
 
 ### Added
 
@@ -73,7 +79,10 @@ under `hosts.<machine>`) are each off until you write them.
 - Two machines no longer build the same item unseen, with claims on (config.json `coordination.claims`; nothing
   changes with claims off). A lot's first prompt claims the item its task names (the prompt hook, in the background:
   claimed, held by another worker, or not taken, said in one line at the next prompt or tool call after it), so a
-  lot started from a hand-written brief holds its claim too;
+  lot started from a hand-written brief holds its claim too. The claim runs detached, as the Stop hook's renewal does,
+  its network calls bounded at 120 s in all, so no prompt waits on it; the tool hook (`budget.sh`) says its outcome
+  too, so a lot whose task is its only prompt hears it within one tool call (`wi-brain-claimstart-detached`,
+  `wi-brain-claim-outcome-posttooluse`);
   `gh pr create` (and `gh pr new`) is refused while another open PR of the repo adds a changelog fragment of the
   same item (the guard's `merges:same-item`, `gh api`'s POST on `.../pulls` included), and `brain merge-ready`
   blocks the later of two open PRs of one item (`same-item`, failing closed when the open PRs cannot be read).
@@ -115,11 +124,6 @@ under `hosts.<machine>`) are each off until you write them.
 - `brain serve`: `GET /v1/items/<id>` answers an id that holds a slash (a document's, a test's, a workflow's),
   percent-encoded, and one with `=` or `%`; it was a 404. A raw slash, an empty step, `.` or `..` is still refused
   (`wi-brain-api-item-slash-ids`).
-- The tests of the claim a session's first prompt takes no longer fail on a slow or loaded machine: they ran its git
-  calls against the claim's real budget (6.5 s, by which its pushes and fetches must all be done), so a push to the
-  test's bare remote that answered late read as a claim not taken; Windows CI was red twice from it on 2026-12-21. A
-  new test checks the claim's budget on a clock of its own, with no slow git and no wait
-  (`wi-brain-claimstart-test-budget`); the claim itself is now taken detached, its budget one no prompt waits on.
 - A relative `--store` with `--project P` is read under P's root when P holds a store there: from another project's
   folder, that folder's store was read under P's name, class and floor (`wi-brain-graph-reads-small-gaps`).
 - `brain graphs search` and `brain graph export` (JSON-LD and lens) work out a store's class with each declared machine
@@ -208,15 +212,6 @@ under `hosts.<machine>`) are each off until you write them.
 
 ### Changes
 
-- A lot's first prompt no longer waits on its item's claim (with claims on): the prompt hook starts the claim
-  detached, as the Stop hook's renewal is, and says that it is being taken and how `brain claims --fresh` reads
-  meanwhile; the first prompt or tool call after the claim is done says the outcome once (claimed, held by another
-  worker, or not taken). The tool hook (`budget.sh`) says it too, so a lot started by another session or a brief,
-  whose task is its only prompt, hears it within one tool call of the job's end; a subagent's call leaves it to the
-  main thread's (this also delivers `wi-brain-claim-outcome-posttooluse`). The claim the prompt waited on had 6.5 s
-  for its pushes and fetches: enough on an idle machine, never on a loaded one, where a push alone took 5 to 7 s and
-  the hook's 10 s could run out. The detached claim's network calls now have 120 s in all. README, « The claim taken
-  by the work's start » (`wi-brain-claimstart-detached`).
 - `brain graphs --all`, its atlas and its search leave out the projects of the personal sphere, and `brain graph export`
   refuses their stores and leaves their nodes out of another store's document: the rule of `brain serve` (the sphere
   `personal`, or a class floor of confidential or stricter), now shared. Each says what it left out. The new
