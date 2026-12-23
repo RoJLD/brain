@@ -352,3 +352,103 @@ def test_a_bare_commit_waits_for_the_checkout_not_named_yet(git_repo, tmp_path):
     assert actions.completed(ar, [other]) == [ar]   # every checkout named: none holds it
     with pytest.raises(actions.GitTimeout, match="not all named in time"):
         actions.completed(ar, [other], sure=False)
+
+
+QUIET = "99990000-1111-2222-3333-444455556666"
+
+
+def _quiet_session(machine, sid=QUIET):
+    """A finished session whose transcript shows no git command."""
+    t = machine / f"{sid}.jsonl"
+    t.write_text(_call(sid, "toolu_q1", "ls", "/work", "2026-10-30T10:00:00Z", "2026-10-30T10:00:10Z"),
+                 encoding="utf-8")
+    _old(t)
+
+
+def _in_ledger(brain_home, git_repo, *kinds, session=QUIET):
+    """Live captures of RoJLD/demo in the ledger, one of each kind."""
+    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+    more = {"commit": {"sha": sha, "subject": "init"}, "push": {"branch": "main", "sha": sha},
+            "pr": {"pr": {"number": 3, "action": "created"}}}
+    with open(brain_home / "ledger" / "ar-2026-10.jsonl", "a", encoding="utf-8") as fh:
+        for kind in kinds:
+            fh.write(json.dumps({
+                "v": 1, "id": f"ar-2026-10-30-{kind}-demo-{sha[:10]}", "kind": kind, "at": "2026-10-30T10:00:05Z",
+                "repo": "RoJLD/demo", **more[kind], "session": {"id": session, "tool": "claude-code"},
+                "source": "hook", "tool_use_id": f"toolu_{kind}"}) + "\n")
+
+
+def _registered(monkeypatch, tmp_path, git_repo):
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"demo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+
+
+def test_a_sessions_only_action_waits_for_its_repos_name(store, machine, git_repo, monkeypatch, tmp_path, brain_home):
+    """The registered repo is not named in time: its push is neither "unpublished" nor forgotten, and the session is
+    not closed without it."""
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, "push")
+    needs = {"remote": 500}
+    slow_git(monkeypatch, needs)
+    counts = backfill.run(root, now=NOW)["2026-10"]
+    assert (counts["ar-unpublished"], counts["ar-late"], counts["sr-late"]) == (0, 2, 2)   # and the scratch repo's
+    assert not [s for _, s in records.load(root)["sr"]]
+    needs.clear()
+    counts = backfill.run(root, now=NOW)["2026-10"]
+    assert (counts["ar-unpublished"], counts["ar-late"], counts["sr"]) == (1, 0, 2)
+    (sr,) = [s for _, s in records.load(root)["sr"] if s["session_id"] == QUIET]
+    assert sr["actions"] == [a["id"] for _, a in records.load(root)["ar"] if a.get("tool_use_id") == "toolu_push"]
+
+
+def test_a_bare_commit_waits_for_a_registered_repo_not_named(store, machine, git_repo, monkeypatch, tmp_path,
+                                                             brain_home):
+    """Its repo is published by a pull request, and no command ran in a folder of it: only the registry knows where."""
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, "commit", "pr")
+    needs = {"remote": 500}
+    slow_git(monkeypatch, needs)
+    backfill.run(root, now=NOW)
+    assert _items(root) == []
+    needs.clear()
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a", "wi-b"]]
+
+
+def test_a_bare_commit_waits_for_a_commands_folder_not_named(store, machine, git_repo, monkeypatch, brain_home):
+    """The repo is not registered: a folder a command ran in is found in time, its repo's name is not."""
+    root = _root(store)
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    t = machine / f"{QUIET}.jsonl"
+    t.write_text(_call(QUIET, "toolu_q1", "gh pr create --fill", str(git_repo), "2026-10-30T10:00:00Z",
+                       "2026-10-30T10:00:10Z", "https://github.com/RoJLD/demo/pull/3\n"), encoding="utf-8")
+    _old(t)
+    _in_ledger(brain_home, git_repo, "commit")
+    needs = {"remote": 500}
+    slow_git(monkeypatch, needs)
+    backfill.run(root, now=NOW)
+    assert _items(root) == []
+    needs.clear()
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a", "wi-b"]]
+
+
+def test_an_update_rewrites_a_grown_session_whole_rather_than_joining_it(store, machine, git_repo, monkeypatch,
+                                                                         tmp_path, brain_home):
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    _quiet_session(machine)
+    later = NOW + timedelta(days=backfill.LATE_DAYS)
+    backfill.run(root, now=later)
+    (f,) = [f for f, s in records.load(root)["sr"] if s["session_id"] == QUIET]
+    sr = yaml.safe_load(f.read_text("utf-8"))
+    f.write_text(yaml.safe_dump({**sr, "end": "2026-10-30T10:00:01.000Z"}), encoding="utf-8")   # its transcript grew
+    _in_ledger(brain_home, git_repo, "push")
+    assert backfill.run(root, now=later, update=True)["2026-10"]["sr-updated"] == 1
+    new = yaml.safe_load(f.read_text("utf-8"))
+    assert new["end"] == sr["end"] and len(new["actions"]) == 1   # its numbers too, not the push alone

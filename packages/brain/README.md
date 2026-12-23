@@ -1443,7 +1443,9 @@ from the default branch while the answer by hand waits on a branch; a capture of
 owner answered again since) is left for `--captured`. `--dry-run` there prints the DDR as it would be written (with
 `--batch`, each answer) after every check, and writes nothing: no DDR, no view, no ledger row.
 
-`--batch` is strict: a value is an option's exact label (any case, `(Recommandé)` ignored) or its number; a shortened
+`--batch` is strict: a value is an option's exact label (any case, `(Recommandé)` ignored in the answer and in the
+DDR's own labels) or its number, a JSON number (`2`, not `"2"`); two options that the marker alone tells apart are
+refused by their label, and take the number. A shortened
 label is refused with the label it shortens, and the owner's own text is marked as such, `{"other": "..."}`. Its file
 may start with a BOM (UTF-8, or UTF-16 from Windows PowerShell's `>`). In an agent's session (`CLAUDECODE`),
 `brain decision answer`, `--batch` and `brain record ddr` (an answer by `--id ID --answer/--other`, or one a `--file`

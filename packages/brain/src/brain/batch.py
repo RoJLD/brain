@@ -479,7 +479,7 @@ def _inexact(ddr: dict, text) -> BatchError:
     twins = _named(ddr, text)
     if len(twins) > 1:
         return BatchError(f"{ddr['id']}: {_cut(str(text), 60)!r} names {len(twins)} options ({'; '.join(twins)}): "
-                          "answer by its number")
+                          "answer by its number, a JSON number (2, not \"2\")")
     t = _unmarked(text).casefold()
     near = [lab for lab in labels if t and (_unmarked(lab).casefold().startswith(t)
                                             or t.startswith(_unmarked(lab).casefold()))]

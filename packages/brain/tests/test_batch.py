@@ -252,11 +252,13 @@ def test_a_label_that_carries_the_marker_takes_its_own_text(store):
 def test_two_options_the_marker_alone_tells_apart_are_refused(store):
     twins = {"id": "ddr-twins", "options": [{"label": "Go"}, {"label": "Go (Recommandé)"}, {"label": "Stop"}]}
     for value in ("Go", "Go (Recommandé)", "go (recommended)", ["Go"], {"choices": ["Go (Recommandé)"]}):
-        with pytest.raises(batch.BatchError, match="names 2 options .*answer by its number"):
+        with pytest.raises(batch.BatchError, match=r'names 2 options .*by its number, a JSON number \(2, not "2"\)'):
             batch._value(twins, value)
     with pytest.raises(batch.BatchError, match="names 2 options"):
         batch._value({**twins, "multi_select": True}, "Stop, Go")
     assert batch._value(twins, 2) == (["Go (Recommandé)"], "", "")
+    with pytest.raises(batch.BatchError, match="'2' is not an option's exact label"):   # as the hint says
+        batch._value(twins, "2")
     assert batch._value(twins, "Stop (Recommandé)") == (["Stop"], "", "")
     cased = {"id": "ddr-cased", "options": [{"label": "GO"}, {"label": "Go"}]}   # as before: the first, any case
     assert batch._value(cased, "go") == (["GO"], "", "")

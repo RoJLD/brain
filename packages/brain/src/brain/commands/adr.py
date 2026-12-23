@@ -120,8 +120,11 @@ def _check_adr_edges(store: Path, decides: list[str], reverses: str) -> None:
 # What Windows answers for a moment while an indexer, an antivirus or another reader holds a file: tried again. The rest
 # (a full disk, a read-only file system) is not, and is said at once.
 TRANSIENT = frozenset({errno.EINVAL, errno.EACCES, errno.EPERM, errno.EBUSY, errno.EAGAIN})
-PAUSES = (0.1, 0.4, 1.5)   # seconds after each try refused, before the next one
+TRY_S, MOVE_S = 2.0, 1.0   # how long one layer file is tried, the first second to move the new one in its place
 LOCK_TTL, LOCK_WAIT = 60.0, 20.0
+# The files of one ADR together, past which each gets one try: the next adr new waits on them. A file cut short has its
+# own TRY_S to be put back.
+ALL_S = LOCK_WAIT / 2
 
 
 @contextlib.contextmanager
@@ -140,23 +143,25 @@ def _store_lock(store: Path):
         yield
 
 
-def _patiently(do):
-    """``do()``, tried again for about two seconds while the system refuses it for a moment (:data:`TRANSIENT`)."""
-    for pause in PAUSES:
+def _patiently(do, until: float | None = None):
+    """``do()``, tried again until ``until`` (a monotonic time; :data:`TRY_S` seconds by default) while the system
+    refuses it for a moment (:data:`TRANSIENT`)."""
+    until, pause = time.monotonic() + TRY_S if until is None else until, 0.05
+    while True:
         try:
             return do()
         except OSError as exc:
-            if exc.errno not in TRANSIENT:
+            if exc.errno not in TRANSIENT or time.monotonic() + pause > until:
                 raise
         time.sleep(pause)
-    return do()
+        pause = min(2 * pause, 0.4)
 
 
-def _append(store: Path, group: list[dict], name: str, note: str, types: dict[str, str]) -> None:
+def _append(store: Path, group: list[dict], name: str, note: str, types: dict[str, str], move_until: float) -> None:
     """``group`` at the end of the layer file ``name``, by graph.append_edges on a copy of it, put in its place in one
     move: a write refused or cut anywhere leaves the file as it was. A file another writer changed meanwhile is read
-    again (EAGAIN: :func:`_patiently`); one a reader holds open, which Windows then refuses to replace, is written in
-    place."""
+    again (EAGAIN: :func:`_patiently`); one a reader still holds open at ``move_until``, which Windows then refuses to
+    replace, is written in place."""
     graph.check_edges(store, group, types)   # against the store's own nodes, which the copy does not hold
     path = graph.layer_file(store, name)
     path = path.resolve() if path.is_symlink() else path   # the file itself is written, never the link
@@ -177,18 +182,12 @@ def _append(store: Path, group: list[dict], name: str, note: str, types: dict[st
         fresh.write_bytes(after)
         if before is not None:
             shutil.copymode(path, fresh)
-        if not _moved(fresh, path, before):
-            _in_place(path, before or b"", after, fresh)
-    except _Cut:   # the only whole copy is kept
-        raise
+        moved = _moved(fresh, path, before, move_until)
     except BaseException:
         _drop(fresh)
         raise
-    _drop(fresh)
-
-
-class _Cut(OSError):
-    """A layer file left cut short: it could not be put back."""
+    if not moved:
+        _in_place(path, before or b"", after, fresh)
 
 
 def _drop(fresh: Path) -> None:
@@ -196,34 +195,53 @@ def _drop(fresh: Path) -> None:
         fresh.unlink(missing_ok=True)
 
 
-def _moved(fresh: Path, path: Path, before: bytes | None) -> bool:
+def _cut(path: Path, before: bytes, after: bytes) -> bool:
+    """Whether ``path`` holds the start of ``after`` alone, left by our own write; what it held before, or another
+    writer's content, is not. OSError when it cannot be read: nobody knows then."""
+    now = path.read_bytes() if path.exists() else before
+    return now not in (before, after) and after.startswith(now)
+
+
+def _moved(fresh: Path, path: Path, before: bytes | None, until: float) -> bool:
     """``fresh`` put in ``path``'s place, which still holds ``before`` (else EAGAIN: another writer changed it); False
-    when a reader holds it open for about two seconds."""
-    for pause in (*PAUSES, 0):
+    when a reader still holds it open at ``until``."""
+    pause = 0.05
+    while True:
         if (path.read_bytes() if path.is_file() else None) != before:
             raise BlockingIOError(errno.EAGAIN, "changed by another writer meanwhile", str(path))
         try:
             os.replace(fresh, path)
             return True
         except PermissionError:
-            time.sleep(pause)
-    return False
+            if time.monotonic() + pause > until:
+                return False
+        time.sleep(pause)
+        pause = min(2 * pause, 0.4)
 
 
 def _in_place(path: Path, before: bytes, after: bytes, fresh: Path) -> None:
-    """``after`` written over ``before``; a write cut short is put back (a file that holds anything else than the start
-    of ``after`` is another writer's: left)."""
+    """``after`` written over ``before``; a write cut short, by the system or by an interrupt, is put back. ``fresh``,
+    the whole copy, goes once ``path`` is known to be whole."""
     try:
         path.write_bytes(after)
-    except OSError:
+    except BaseException as exc:
+        until, cut = time.monotonic() + TRY_S, False
         try:
-            now = _patiently(lambda: path.read_bytes() if path.exists() else before)
-            if now != before and after.startswith(now):
-                _patiently(lambda: path.write_bytes(before))
-        except OSError as exc:
-            raise _Cut(errno.EIO, f"cut short, and not put back ({exc.strerror or exc}): its whole content is in "
-                                  f"{fresh.name}, beside it") from exc
+            cut = _patiently(lambda: _cut(path, before, after), until)
+            if cut:
+                _patiently(lambda: path.write_bytes(before), until)
+        except BaseException as left:   # a second interrupt too
+            why = getattr(left, "strerror", "") or str(left) or type(left).__name__
+            said = (f"cut short, and not put back ({why}): its whole content is in {fresh.name}, beside it" if cut else
+                    f"maybe cut short, it cannot be read ({why}): compare it with {fresh.name}, beside it, the whole "
+                    "content it was to have")
+            if isinstance(exc, OSError) and isinstance(left, OSError):
+                raise OSError(errno.EIO, said) from left
+            print(f"brain: {path}: {said}", file=sys.stderr)
+            raise (exc if isinstance(left, OSError) else left) from None   # the interrupt goes on
+        _drop(fresh)
         raise
+    _drop(fresh)
 
 
 def _slot(edge: dict) -> tuple:
@@ -251,12 +269,16 @@ class _Edges:
         self.store, self.types = store, dict.fromkeys([new, *pending], "ADR")
         self.note = f"{today or date.today().isoformat()}: {new} (brain adr new)"
         self.held = held or {}   # the edges the store had before this ADR
+        self.left = ALL_S   # the time left to all its files
         self.written: list[dict] = []
         self.missing: list[tuple[dict, str, str]] = []
 
     def write(self, edges: list[dict], file: str) -> list[dict]:
         """The edges of ``edges`` written to ``file`` (a node with files of its own: to its edges file)."""
         groups: dict[str, list[dict]] = {}
+        now = time.monotonic()
+        end = now + self.left
+        until = min(now + TRY_S, end)   # for the reads of all of them
         for e in edges:
             have, there = self.held.get(_slot(e), ({}, ""))
             if have:   # an ADR written again after its log was put back: never a second edge
@@ -269,19 +291,23 @@ class _Edges:
                 continue
             try:
                 own = _patiently(lambda src=e["from"]: graph._own_edges_file(self.store, src)
-                                 if file == graph.WORK_EDGES else "")
+                                 if file == graph.WORK_EDGES else "", until)
             except OSError as exc:
                 self._miss([e], file, exc)
                 continue
             groups.setdefault(own or file, []).append(e)
         done = []
         for name, group in groups.items():
+            now = time.monotonic()
+            move_until = min(now + MOVE_S, end)
             try:
-                _patiently(lambda g=group, n=name: _append(self.store, g, n, self.note, self.types))
+                _patiently(lambda g=group, n=name, t=move_until: _append(self.store, g, n, self.note, self.types, t),
+                           min(now + TRY_S, end))
             except (graph.GraphError, OSError, ValueError, graph._yaml().YAMLError) as exc:
                 self._miss(group, name, exc)
             else:
                 done += group
+        self.left = max(0.0, end - time.monotonic())
         self.written += done
         return done
 

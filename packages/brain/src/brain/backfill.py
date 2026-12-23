@@ -12,14 +12,15 @@ For each main transcript under the projects folder (``paths.projects_dir``) whos
   ``update``, one whose transcript grew since is rewritten, keeping its summary when it differs from its title and
   every id it listed.
 Every record is secret-scanned and validated before it is written; a second run on the same transcripts writes
-nothing.
+nothing but what git was too slow for the first time.
 
 On a loaded machine a git lookup may not end in its time (``actions.GitTimeout``): the action it would have confirmed
 is left out whole and counted (``ar-late``), and its session's SR waits for a later run too (``sr-late``), so that it
 is not closed without what the next run finds; a session quiet for ``LATE_DAYS`` waits no more (a repo that never
 answers would hold it for good), and an action found for it afterwards joins its SR. The report says how many, and
 which lookups. A commit the live hook recorded without items is completed on its way to the records
-(``actions.completed``): git may have been too slow for it then.
+(``actions.completed``): git may have been too slow for it then. One that ``brain record ar --import`` took to the
+records before stays without: an AR written is never changed.
 """
 
 from __future__ import annotations
