@@ -10,10 +10,11 @@ section: Added
   this machine holds no valid stamp of it (one made on another machine stays there): in a scratch worktree of the
   head, its commits beyond the base read as text whatever the PR's attributes say, gitleaks with the base's config,
   the PR's title and body; green, they stamp it here, and a finding blocks with the first ones. An LFS file refuses,
-  since the scratch reads its pointer only: a file of the head (a `filter=lfs` path, or a pointer as git-lfs's decoder
-  reads one) is the owner's to stamp on the merger the message names, with its content there; a pointer only in the
-  PR's history is read by no check, so the PR needs new commits without it. `brain ship --run`'s sweep removes a
-  gate's scratch no live check touched for 30 min. A head without a valid stamp on the merger no longer blocks
-  `public` by itself (the owner's choice, 2026-12-22). The public check also scans a tracked symlink as its target's
-  text instead of following it, and refuses a history git cannot read instead of reading it as empty
+  since the scratch reads its pointer only (told by `filter=lfs` under both case rules, in the head and in each of the
+  PR's commits, and by a pointer as git-lfs's decoder reads one): a file of the head is the owner's decision, a stamp
+  made on the merger the message names with its content there (it reads the head's files, none of the pushed commits);
+  an LFS object only in the PR's history is read by no check, so the PR's branch is rebuilt without it. `brain ship
+  --run`'s sweep removes a gate's scratch no live check touched for 30 min. A head without a valid stamp on the merger
+  no longer blocks `public` by itself (the owner's choice, 2026-12-22). The public check also scans a tracked symlink
+  as its target's text instead of following it, and refuses a history git cannot read instead of reading it as empty
   (`wi-brain-ship-stamps-across-machines`).

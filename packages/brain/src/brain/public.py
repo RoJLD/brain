@@ -676,7 +676,8 @@ SCRATCH_BEAT = 60   # seconds between the touches of a check's scratch folder (b
 def _git_input(repo: Path, args: list[str], data: bytes) -> bytes:
     r = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, timeout=300)
     if r.returncode != 0:
-        raise PublicError(f"git {args[0]}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+        what = " ".join(a for a in args if not a.startswith("-"))[:40]
+        raise PublicError(f"git {what}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
     return r.stdout
 
 
@@ -708,17 +709,23 @@ def lfs_pointer(head: bytes) -> bool:
 
 def _blob_heads(repo: Path, shas: list[str]) -> dict[str, bytes]:
     """{sha: its first LFS_READ bytes} of each blob, git cat-file --batch streamed: a large blob is read past, never
-    held whole. :class:`PublicError` when an object is missing, the output is cut or git fails (fail closed)."""
+    held whole. :class:`PublicError` when an object is missing, the output is cut, git fails or takes over 300 s (fail
+    closed)."""
     import threading
     heads: dict[str, bytes] = {}
+    killed = threading.Event()
     with tempfile.TemporaryFile() as feed:
         feed.write("".join(f"{s}\n" for s in shas).encode("ascii"))
         feed.seek(0)
         p = subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"], stdin=feed, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL)
-        timer = threading.Timer(300, p.kill)
-        timer.start()
+
+        def kill() -> None:
+            killed.set()
+            p.kill()
+        timer = threading.Timer(300, kill)
         try:
+            timer.start()
             out = p.stdout
             for _ in shas:
                 row = out.readline().split()
@@ -735,58 +742,108 @@ def _blob_heads(repo: Path, shas: list[str]) -> dict[str, bytes]:
                 if left or out.read(1) != b"\n":
                     raise PublicError("git cat-file --batch: its output was cut")
                 heads[row[0].decode("ascii")] = head
+        except PublicError:
+            if killed.is_set():
+                raise PublicError(f"git cat-file --batch: over 300 s reading {len(shas)} blob(s)") from None
+            raise
         finally:
-            timer.cancel()
             p.stdout.close()
-            rc = p.wait()
+            try:
+                rc = p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                rc = p.wait()
+            timer.cancel()
         if rc != 0:
             raise PublicError(f"git cat-file --batch failed ({rc})")
     return heads
 
 
+def _attr_lfs(repo: Path, paths: list[bytes], source: str = "") -> set[bytes]:
+    """The ``paths`` whose ``filter`` attribute is ``lfs``, under either case rule (a clone on a case-insensitive
+    file system matches ``*.DAT`` to ``x.dat``); the attributes of ``source`` (a commit: check-attr --source, git
+    2.40) or of the worktree."""
+    if not paths:
+        return set()
+    found: set[bytes] = set()
+    for case in ("false", "true"):
+        args = ["-c", f"core.ignorecase={case}", "check-attr", "--stdin", "-z",
+                *([f"--source={source}"] if source else []), "filter"]
+        f = _git_input(repo, args, b"\0".join(paths) + b"\0").split(b"\0")
+        found |= {f[i] for i in range(0, len(f) - 2, 3) if f[i + 2] == b"lfs"}
+    return found
+
+
+def _tree_blobs(repo: Path, commit: str) -> list[tuple[bytes, str]]:
+    """(path, blob sha) of every blob of ``commit``'s tree."""
+    rows = []
+    for row in _git_out(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
+        meta, _, path = row.partition(b"\t")
+        parts = meta.split()
+        if len(parts) == 3 and parts[1] == b"blob":
+            rows.append((path, parts[2].decode("ascii")))
+    return rows
+
+
 def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
     """What the scratch of :func:`check_head` reads only as an LFS pointer, its content on a server never called:
     (the files of ``repo``'s HEAD: a tracked path whose attributes, as its tree sets them, say ``filter=lfs``, or a
-    blob of HEAD's tree that is a pointer; the pointers only in the history: a blob of the commits beyond ``base``
-    that git-lfs may read as a pointer (:func:`lfs_pointer`), whatever the attributes say, HEAD's tree no longer
-    holding it). Paths, else object names. Fail closed: :class:`PublicError` when git cannot answer."""
-    tree: list[str] = []
-    ls = _git_out(repo, "ls-files", "-z")
-    if ls:
-        f = _git_input(repo, ["check-attr", "--stdin", "-z", "filter"], ls).split(b"\0")
-        tree += [f[i].decode("utf-8", "replace") for i in range(0, len(f) - 2, 3) if f[i + 2] == b"lfs"]
-    in_head = set()
-    for row in _git_out(repo, "ls-tree", "-r", "-z", "HEAD").split(b"\0"):
-        parts = row.partition(b"\t")[0].split()
-        if len(parts) == 3 and parts[1] == b"blob":
-            in_head.add(parts[2].decode("ascii"))
+    blob of HEAD's tree that git-lfs may read as a pointer (:func:`lfs_pointer`); the LFS objects only in the PR's
+    history: a blob of a commit beyond ``base`` that is such a pointer, or whose path that commit's own attributes say
+    ``filter=lfs`` (a checkout converts the blob, working-tree-encoding or eol, before git-lfs reads it), HEAD's tree
+    not holding it as an LFS file). Attributes read under both case rules. Paths, a history one that HEAD's list
+    names too with its blob's short sha. Fail closed: :class:`PublicError` when git cannot answer, or when the
+    checkout's own info/attributes sets a filter (it would outrank the PR's attributes here, never in a clone)."""
+    local = _git_out(repo, "rev-parse", "--git-path", "info/attributes").decode("utf-8", "replace").strip()
+    own = Path(local) if Path(local).is_absolute() else Path(repo) / local
+    if own.is_file() and b"filter" in own.read_bytes():
+        raise PublicError("this checkout's info/attributes sets a filter attribute, which outranks a PR's own: its "
+                          "LFS files cannot be told here (take the filter out of that file)")
+    tracked = [p for p in _git_out(repo, "ls-files", "-z").split(b"\0") if p]
+    lfs_head = _attr_lfs(repo, tracked)
+    head = dict(_tree_blobs(repo, "HEAD"))
+    by_sha: dict[str, list[bytes]] = {}
+    for path, sha in head.items():
+        by_sha.setdefault(sha, []).append(path)
     names: dict[str, str] = {}
     for line in _git_out(repo, "rev-list", "--objects", "HEAD", "--not", base).decode("utf-8", "replace").split("\n"):
         sha, _, path = line.partition(" ")   # split on newlines only: a file name may hold \r or \u2028
         if sha:
             names.setdefault(sha, path)
-    blobs = []
+    new: set[str] = set()
     if names:
         for row in _git_input(repo, ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
                               "".join(f"{s}\n" for s in names).encode("ascii")).decode("ascii", "replace").split("\n"):
             sha, _, kind = row.partition(" ")
             if kind == "blob":
-                blobs.append(sha)
-    history: list[str] = []
-    for sha, head in (_blob_heads(repo, blobs) if blobs else {}).items():
-        if lfs_pointer(head):
-            (tree if sha in in_head else history).append(names.get(sha) or sha)
-    tree = list(dict.fromkeys(tree))
-    return tree, [p for p in dict.fromkeys(history) if p not in tree]
+                new.add(sha)
+    tree = set(lfs_head)
+    history: dict[tuple[str, str], None] = {}
+    for sha, first in (_blob_heads(repo, sorted(new)) if new else {}).items():
+        if lfs_pointer(first):
+            if sha in by_sha:
+                tree.update(by_sha[sha])
+            else:
+                history[(names.get(sha) or sha, sha)] = None
+    for commit in [c for c in _git_out(repo, "rev-list", "HEAD", "--not", base).decode("ascii").split() if c]:
+        rows = {p: s for p, s in _tree_blobs(repo, commit) if s in new}
+        for path in _attr_lfs(repo, list(rows), source=commit):
+            if not (head.get(path) == rows[path] and path in tree):
+                history[(path.decode("utf-8", "replace"), rows[path])] = None
+    shown = sorted(p.decode("utf-8", "replace") for p in tree)
+    paths = [p for p, _ in history]
+    return shown, [f"{p}@{s[:8]}" if p in shown or paths.count(p) > 1 else p for p, s in history]
 
 
 def _beat(scratch: Path, stop) -> None:
-    """The scratch folder's time renewed while its check runs: the sweep removes only one no live check touches."""
+    """The scratch folder's time renewed while its check runs: the sweep removes only one no live check touches. A
+    renewal that fails is tried again at the next beat; the beat ends with the check, or the folder."""
     while not stop.wait(SCRATCH_BEAT):
         try:
             os.utime(scratch)
         except OSError:
-            return
+            if not scratch.exists():
+                return
 
 
 def _scratch(repo: Path, head: str) -> Path:
@@ -845,19 +902,22 @@ def _merger_name(cfg: config.Config, slug: str) -> str:
 
 
 def _lfs_refusal(tree: list[str], history: list[str], cfg: config.Config, slug: str, base: str) -> str:
-    """Why an LFS file blocks: no stamp of this check holds content it never read. A file of the head: the owner's
-    stamp on the merger, made with the content there; a pointer only in the history: no check reads it."""
+    """Why an LFS file blocks: no check here reads its content. A file of the head: the owner's decision, by a stamp
+    made on the merger with the content there, which reads the head's files but none of its pushed commits; an LFS
+    object only in the history: no check reads it, so the PR's branch is rebuilt without it, or the owner decides."""
     def few(names: list[str]) -> str:
         return ", ".join(names[:3]) + (f" (and {len(names) - 3} more)" if len(names) > 3 else "")
     host, why = _merger_name(cfg, slug), []
     if tree:
-        why.append(f"{len(tree)} LFS file(s) in the head: {few(tree)}: the check reads their pointers only; the "
-                   f"owner unblocks it on the merger ({host}): the head checked out with its LFS content (git lfs "
-                   "pull), then brain check --public --history there writes the stamp the gate reads")
+        why.append(f"{len(tree)} LFS file(s) in the head: {few(tree)}: the check reads their pointers only, so the "
+                   f"owner decides: on the merger ({host}), the head checked out with its LFS content (git lfs pull), "
+                   "brain check --public --history writes the stamp the gate reads, which reads the head's files but "
+                   "none of the PR's commits (they are pushed)")
     if history:
-        why.append(f"{len(history)} LFS pointer(s) only in the PR's history: {few(history)}: no check reads the "
-                   f"content of a commit's LFS object; the PR needs new commits without them (a branch from "
-                   f"{base.rpartition('/')[2]} that never adds them), or the owner's decision")
+        why.append(f"{len(history)} LFS object(s) only in the PR's history: {few(history)}: no check reads the "
+                   f"content of a commit's LFS object, and commits added on top never clear it; the PR's branch must "
+                   f"be rebuilt without the commits that add them (a new branch from {base}, a new PR), or the "
+                   "owner decides")
     return "; ".join(why)
 
 
@@ -871,19 +931,22 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
     base's own config, ``body`` the PR's title and body (no gh call), the repo ``slug``. Green, its stamp is written
     as ``brain check --public --history``'s would be: ('', its notes, such as the private repos not on this machine).
     Else (why, ''): an LFS file (:func:`lfs_files`: the scratch has only its pointer, so nothing is checked; the why
-    names the merger, and tells a file of the head from a pointer only in the history), the first findings, or
+    names the merger, and tells a file of the head from an LFS object only in the history), the first findings, or
     gitleaks failing. The worktree is removed whatever happens; :class:`PublicError` when it cannot be made, loses a
-    file during the check, or the check cannot run."""
+    file or its .git link during the check, or the check cannot run."""
     import threading
     if not (head and slug and is_public(slug, cfg)):
         return "not a public repo's head", ""
+    prefix = f"refs/remotes/{remote or 'origin'}/"
+    branch = base[len(prefix):] if base.startswith(prefix) else base
     scratch = _scratch(repo, head)
-    stop = threading.Event()
-    threading.Thread(target=_beat, args=(scratch, stop), daemon=True).start()
+    stop, beat = threading.Event(), None
     try:
+        beat = threading.Thread(target=_beat, args=(scratch, stop), daemon=True)
+        beat.start()
         tree, history = lfs_files(scratch, base)
         if tree or history:
-            return _lfs_refusal(tree, history, cfg, slug, base), ""
+            return _lfs_refusal(tree, history, cfg, slug, branch), ""
         _base_gitleaks(scratch, base)
         data = check(scratch, cfg, history=True, remote=remote, pr_body=body, since=base, slug=slug)
         if not (scratch / ".git").is_file():   # its git link gone: git would answer for a folder above
@@ -900,10 +963,12 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
             more = f" (and {len(found) - 3} more)" if len(found) > 3 else ""
             return f"{len(found)} finding(s): " + "; ".join(found[:3]) + more, ""
         return ("gitleaks failed: nothing stamped" if data.get("gitleaks_failed") else "not stamped"), ""
-    except (OSError, ValueError, subprocess.SubprocessError, inventory.AuditError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, inventory.AuditError) as exc:
         raise PublicError(f"the public check of {head[:8]} could not run here: {exc}") from None
     finally:
         stop.set()
+        if beat is not None and beat.is_alive():
+            beat.join(timeout=5)
         _drop(repo, scratch)
 
 

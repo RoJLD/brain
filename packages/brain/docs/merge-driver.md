@@ -217,15 +217,21 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   the check's notes, such as the private repos not on this machine and so not compared), which answers the next gate
   and the push guard; a finding blocks with the first ones (`1 finding(s): <commit>:c.txt:1: denied: ...`), and so
   does a check that cannot run or a history git cannot read. An LFS file refuses before any scan, since the scratch
-  holds its pointer only. A pointer is what git-lfs's own decoder may read as one: the first 1024 bytes of a blob,
-  trimmed of Unicode spaces, the version line first after any extension's line; a wider test, never a narrower one. A
-  file of the head (a tracked path whose attributes say `filter=lfs`, or a pointer its tree holds): `1 LFS file(s) in
-  the head: x.bin: ...`, which only the owner unblocks, on the merger the message names (a stamp is the merger's own
-  file): the head checked out with its LFS content (`git lfs pull`), then `brain check --public --history` there. A
-  pointer only in the PR's history (a commit adds it, a later one removes it), whatever the attributes say: `1 LFS
-  pointer(s) only in the PR's history: ...`, which no check reads (the history is scanned as patches): the PR needs
-  new commits without it, or the owner's decision. A check whose scratch loses a file or its `.git` link before the
-  stamp refuses too. About 25 s on the engine, once per head;
+  holds its pointer only. LFS files are told by the attributes (`filter=lfs`, read under both case rules, as a clone
+  on a case-insensitive file system reads them) and by the content: a pointer is what git-lfs's own decoder may read
+  as one (the first 1024 bytes of a blob, trimmed of Unicode spaces, the version line first after any extension's
+  line; a wider test, never a narrower one). A file of the head (a tracked path whose attributes say `filter=lfs`, or
+  a pointer its tree holds): `1 LFS file(s) in the head: x.bin: ...`, the owner's decision: on the merger the message
+  names (a stamp is the merger's own file), the head checked out with its LFS content (`git lfs pull`), `brain check
+  --public --history` writes the stamp the gate reads; that stamp reads the head's files, their LFS content included,
+  but none of the PR's commits, which are pushed already. An LFS object only in the PR's history (a blob of a commit
+  beyond the base that is a pointer, or whose path that commit's own attributes say `filter=lfs`: a checkout converts
+  the blob, working-tree-encoding or eol, before git-lfs reads it), named with its blob's short sha when the head
+  holds the path too: `1 LFS object(s) only in the PR's history: ...`, which no check reads (the history is scanned as
+  patches); commits added on top never clear it, so the PR's branch is rebuilt without the commits that add it (a new
+  branch, a new PR), or the owner decides. The checkout's own `info/attributes` setting a filter refuses too: it
+  outranks a PR's attributes in the scratch, never in a clone. A check whose scratch loses a file or its `.git` link
+  before the stamp refuses too. About 25 s on the engine, once per head;
 - **body**: for a repo of `public.repos`, the PR's title and body hold nothing `brain check --public` refuses (a term
   of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
   machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad

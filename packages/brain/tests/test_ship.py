@@ -873,6 +873,7 @@ def test_the_sweep_removes_a_gates_public_scratch_only_once_it_is_old(tmp_path):
     ship.Merger(runner=fake, say=lambda line: None).sweep()
     assert fresh.is_dir() and not old.exists() and fake.ran("worktree prune")
     assert ship.PUBLIC_SCRATCH_AGE == 2 * ship.CHECK_TIMEOUT
+    assert 0 < mergeready.public.SCRATCH_BEAT * 10 <= ship.PUBLIC_SCRATCH_AGE   # a live check renews it many times over
 
 
 def test_a_dry_run_says_the_plan_and_calls_nothing(tmp_path, capsys, monkeypatch):
