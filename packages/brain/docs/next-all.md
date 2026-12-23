@@ -38,7 +38,8 @@ Counts that are not known are shown « - » (`null` in the JSON), never 0:
   another store holds for that project stays in its `hosted`, and is never shown as its whole backlog.
 
 The totals count an item once, whatever rows show it. A project with an open wave counts its items merged and not yet
-closed as done, as `brain next` does.
+closed as done, as `brain next` does, but those that still hold work and the life items, which only their owner closes:
+they stay open.
 
 ## The order
 

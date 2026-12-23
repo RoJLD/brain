@@ -158,14 +158,15 @@ def _items_argv(a: dict) -> list[str]:
 
 
 SPEC_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/#@+ -]{0,299}$")
-DRIVE = re.compile(r"^[A-Za-z]:[\\/]|^doc:[^:]*:[A-Za-z]:")
+ROOTED = re.compile(r"^(?:doc:[^:]*:)?(?:/|[A-Za-z0-9]:)")   # a path, a Doc id's too, that starts at a root or a drive
 
 
 def spec_ref(ref: str) -> bool:
     """Whether a spec reference stays inside the project's repos: a node id, a Doc id or a relative path, never an
-    absolute path, a drive, a backslash, ``~`` or a ``..`` part (``brain spec show`` reads a path it is given, and
-    a Doc id's path from the repo's root: a client must not reach any other file of the machine)."""
-    if not SPEC_REF.match(ref) or DRIVE.search(ref):
+    absolute path, a drive, a backslash, ``~`` or a ``..`` part, a Doc id's path included (``brain spec show`` reads a
+    full path it is given: a client must not reach any other file of the machine). What a text cannot tell, a link or
+    a node's anchor, brain.reads.inside follows and keeps in the project."""
+    if not SPEC_REF.match(ref) or ROOTED.search(ref):
         return False
     parts = re.split(r"[/:]", ref)
     return ".." not in parts and not any(p.strip() == ".." for p in parts)

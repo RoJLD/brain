@@ -108,6 +108,9 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   runs brain.public's line checks (the denied terms outside public.allow, e-mail addresses and home folders,
   public.patterns) on what a git commit records in a checkout whose remote is a public repo, so the owner's name in a
   test's data is refused at the commit, not at the push (the lesson les-brain-owner-name-in-fixtures). Its
+  ``message`` check (brain.publictext, wi-brain-owner-name-in-public) runs them on the text a git commit, merge, tag or
+  notes and a gh pr, issue, release, label or repo edit command writes to such a repo: its message, title, body and
+  notes, wherever the call takes them from (a variable, a pipe, a file it wrote). Its
   ``boundary`` check (wi-brain-staged-boundary-check) refuses, in a checkout with a boundary.yaml, a git commit that
   records a file no rule classifies or an engine file gaining a denied term (brain.boundary's staged report). Its ``config``
   check makes the public and secrets checks fail closed (COMPAT-4, wi-brain-guards-fail-closed): every git commit and
@@ -156,7 +159,7 @@ guard:check pair (owner:installer, power:cluster) or ``all``, in Claude Code's o
 cannot set; the call passes and the ledger records it. Refusals and overrides go to
 ``<BRAIN_HOME>/ledger/guards-<month>.jsonl`` when the ledger exists (a request for the owner creates it), with the
 check that refused (edit, git, shell-write, an owner category, machine, node, wake, cluster, bot, download, plugin,
-skills, attribution, secrets, markers, views, public, commit, boundary, config, name, stale, merger, same-item, content,
+skills, attribution, secrets, markers, views, public, commit, message, boundary, config, name, stale, merger, same-item, content,
 repo; backslash for the heredoc warning).
 
 An internal error (T29, wi-brain-guard-error-fail-closed) goes to ``ledger/errors.log`` and refuses what the floor and
@@ -202,6 +205,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -3971,13 +3975,16 @@ def _fed_download(text: str, shell: str = "bash", depth: int = 0) -> str | None:
 # --- AI attribution ----------------------------------------------------------------------------------------------
 
 def _read_file(name: str, cwd: str) -> str:
+    """The text of a regular file of at most MAX_FILE characters, '' for any other: a FIFO or a device has no size, and
+    reading one would block or never end, then the guards' deadline would let the call through."""
     if not name or name == "-":
         return ""
     p = _path(name, cwd)
     try:
-        if os.path.getsize(p) <= MAX_FILE:
+        if stat.S_ISREG(os.stat(p).st_mode):
             with open(p, encoding="utf-8", errors="replace") as fh:
-                return fh.read()
+                text = fh.read(MAX_FILE + 1)
+            return text if len(text) <= MAX_FILE else ""
     except OSError:
         pass
     return ""
@@ -4287,8 +4294,10 @@ def _added_markers(repo: str, cached: bool, specs: list[str]) -> list[str]:
 
 def _file_markers(name: str, repo: str) -> list[str]:
     """The markers of the untracked file ``name`` (from ``repo``), read as it goes whatever its size; a binary file
-    (a NUL in its first 8000 bytes) has none, as in a diff."""
+    (a NUL in its first 8000 bytes) has none, as in a diff, nor has a link to no regular file (a FIFO would block)."""
     p = _path(name, repo)
+    if not os.path.isfile(p):
+        return []
     try:
         with open(p, "rb") as fh:
             if b"\0" in fh.read(8000):
@@ -4613,6 +4622,18 @@ def check_public_commit(cmds: list[tuple[list[str], str]]) -> str | None:
             return (f"{what} refused: {hits[0]}{more}; {slug} is a public repo (config.json public.repos): take it "
                     "out (a test names invented people and repos), or except the file in config.json public.allow")
     return None
+
+
+def check_public_text(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "",
+                      cwd: str = "") -> str | None:
+    """The public text guard (brain.publictext, wi-brain-owner-name-in-public): a commit's message or a pull request's
+    text that holds a private term, for a repo of config.json public.repos, once public.message_guard is on. ``cwd``:
+    the folder the call starts in."""
+    bare = re.sub(r"[\\\"'`^\r\n]", "", command.lower())   # g\it, "g"it: the shell runs git
+    if "git" not in bare and "gh" not in bare:
+        return None   # the cheap test first: the module only for a call that may run git or gh
+    from . import publictext   # it imports this module
+    return publictext.check(cmds, powershell, command, cwd=cwd)
 
 
 # --- the boundary of what a commit records (wi-brain-staged-boundary-check) ---------------------------------------
@@ -5648,6 +5669,7 @@ def refusals(payload: dict, strict: bool = False):
                ("generated", "views", lambda: check_generated(cmds, cfg)),
                ("public", "public", lambda: check_public(cmds)),
                ("public", "commit", lambda: check_public_commit(cmds)),
+               ("public", "message", lambda: check_public_text(cmds, powershell, command, cwd)),
                ("public", "boundary", lambda: check_boundary(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds, powershell, command)),

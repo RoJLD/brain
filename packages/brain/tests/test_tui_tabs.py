@@ -22,8 +22,8 @@ def test_a_tab_is_a_layout_of_the_same_panels():
     not built yet says what brings it."""
     async def check(app, pilot, fake):
         assert app.tab == "overview" and app._view() == "grid" and set(_on_screen(app)) == set(cockpit.PANELS)
-        assert _bar(app) == ["0 Overview", "1 Ada's queue", "2 Sessions 1!", "3 Frontier", "4 Milestones", "G Graphs",
-                             "8 Health", ", Settings"]
+        assert _bar(app) == ["0 Overview", "1 Ada's queue", "2 Sessions 1!", "3 Frontier", "4 Milestones", "T Agenda",
+                             "G Graphs", "8 Health", ", Settings"]
         assert "What waits on me" in str(app.query_one("#question").render())
         await pilot.press("1")
         assert app.tab == "queue" and _on_screen(app) == ["queue"] and app.focused is app.query_one("#queue")
@@ -96,12 +96,12 @@ def test_a_narrow_terminal_has_the_tabs_alone():
     out again."""
     async def check(app, pilot, fake):
         assert app._view() == "cards" and _on_screen(app) == []
-        assert _bar(app) == ["0 Overview", "1", "2", "3", "4", "G", "8", ","]
+        assert _bar(app) == ["0 Overview", "1", "2", "3", "4", "T", "G", "8", ","]
         assert cockpit.tab_views("overview", app._narrow()) == ("cards", "digest")  # the grid is not offered
         await pilot.press("v", "v")
         assert app._view() == "cards"
         await pilot.press("2")
-        assert _bar(app) == ["0", "1", "2 Sessions 1!", "3", "4", "G", "8", ","]
+        assert _bar(app) == ["0", "1", "2 Sessions 1!", "3", "4", "T", "G", "8", ","]
         await pilot.press("8")
         assert app.query_one("#grid").has_class("stacked")
         await pilot.resize_terminal(160, 48)
@@ -126,7 +126,7 @@ def test_the_bar_counts_what_each_tab_holds(monkeypatch):
 
     async def check(app, pilot, fake):
         assert _bar(app) == ["0 Overview", "1 Ada's queue 1", "2 Sessions 1!", "3 Frontier", "4 Milestones",
-                             "G Graphs", "8 Health 2", ", Settings"]
+                             "T Agenda", "G Graphs", "8 Health 2", ", Settings"]
         assert "changed " in str(app.query_one("#status").render())  # the global bar: the last change, the next probe
     monkeypatch.setitem(PANELS, "alerts", alerts)
     monkeypatch.setitem(PANELS, "queue", queue)
@@ -305,7 +305,8 @@ def test_the_overview_opens_on_its_cards(monkeypatch):
 
     async def check(app, pilot, fake):
         assert app._view() == "cards" and app.query_one("#cards").display and not app.query_one("#grid").display
-        assert [c.tab_name for c in app.query(tui.Card)] == ["queue", "sessions", "milestones", "frontier", "health"]
+        assert [c.tab_name for c in app.query(tui.Card)] == ["queue", "agenda", "sessions", "milestones", "frontier",
+                                                             "health"]
         queue = app.query_one("#card-queue")
         assert app.focused is queue and queue.border_title == "1 Ada's queue · 1 now"
         assert "Pick a layout" in _card_text(app, "queue") and "Pick a theme" not in _card_text(app, "queue")
@@ -343,7 +344,7 @@ def test_a_card_opens_its_tab_with_a_filter_never_saved(monkeypatch):
 
 def test_the_arrows_move_on_the_grid_of_cards():
     async def check(app, pilot, fake):
-        order = ["queue", "sessions", "milestones", "frontier", "health"]  # three on the top row, two below
+        order = ["queue", "agenda", "sessions", "milestones", "frontier", "health"]  # three on each row
 
         def on(name):
             return app.focused is app.query_one(f"#card-{name}")
@@ -353,10 +354,10 @@ def test_the_arrows_move_on_the_grid_of_cards():
         await pilot.press("left")
         assert on("queue")
         await pilot.press("right", "right")
-        assert on("milestones")
+        assert on("sessions")
         await pilot.press("right")  # the end of its row: it does not cross to the next
-        assert on("milestones")
-        await pilot.press("down")  # no card below: the last of the shorter row
+        assert on("sessions")
+        await pilot.press("down")
         assert on("health")
         await pilot.press("down")  # no row below
         assert on("health")
@@ -364,9 +365,9 @@ def test_the_arrows_move_on_the_grid_of_cards():
         assert on("health")
         await pilot.press("left")
         assert on("frontier")
-        await pilot.press("up")
+        await pilot.press("up", "left")
         assert on("queue")
-        await pilot.press("down", "right", "enter")  # the tab of the card reached, then back on that card
+        await pilot.press("down", "right", "right", "enter")  # the tab of the card reached, then back on that card
         assert app.tab == "health"
         await pilot.press("escape")
         await pilot.pause(0.1)
@@ -425,7 +426,7 @@ def test_a_card_opens_all_its_rows_whatever_the_owners_filters_and_search(monkey
 
 def test_the_focused_card_stays_in_sight():
     async def check(app, pilot, fake):
-        await pilot.press("down", "down", "down", "down")
+        await pilot.press("down", "down", "down", "down", "down")
         await pilot.pause(0.2)
         health = app.query_one("#card-health")
         scroll = app.query_one("#cards")
@@ -489,7 +490,7 @@ def test_the_filters_dialog_makes_a_cards_filter_the_owners(monkeypatch):
 
 def test_the_cards_take_three_columns_or_one_on_a_narrow_terminal():
     async def check(app, pilot, fake):
-        first, second = app.query_one("#card-queue"), app.query_one("#card-sessions")
+        first, second = app.query_one("#card-queue"), app.query_one("#card-agenda")
         assert first.region.y == second.region.y and first.region.x < second.region.x
         assert app.query_one("#card-frontier").region.y > first.region.y
         await pilot.resize_terminal(100, 40)
@@ -597,3 +598,63 @@ def test_a_plugged_projects_tab_shows_its_panel_as_one_of_the_cockpits_tables(mo
         _run(check)
     finally:
         cockpit.plug(plugin_panels.Plugged())
+
+
+# --- the Agenda tab and the selector's counts (wi-brain-life-agenda) ---
+
+def _agenda_row(nid, bucket, **more):
+    return {"id": nid, "title": f"Title of {nid}", "type": "WorkItem", "status": "todo", "bucket": bucket, "day": "",
+            "late_days": 0, "priority": "", "area": "", "context": [], "due": "", "scheduled": "", "start": "",
+            "every": "", "waiting_for": "", "sphere": "home", "project": "demo", **more}
+
+
+def test_the_agenda_tab_colours_what_is_late(monkeypatch):
+    rows = [_agenda_row("wi-late", "overdue"), _agenda_row("wi-now", "due"), _agenda_row("wi-free", "next")]
+    monkeypatch.setitem(PANELS, "agenda", {"left_out": 0, "projects": [
+        {"project": "demo", "sphere": "home", "rows": rows, "unread": [], "error": "", "missing": [], "left_out": 0}]})
+
+    async def check(app, pilot, fake):
+        app.draw({"agenda"})
+        await pilot.press("T")
+        assert app.tab == "agenda" and _ids(app, "agenda") == ["wi-late", "wi-now", "wi-free"]
+        table = app.query_one("#agenda", DataTable)
+        cells = [table.get_row_at(i)[0] for i in range(3)]
+        assert [(str(c), str(getattr(c, "style", ""))) for c in cells] == [
+            ("overdue", "bold red"), ("due", "yellow"), ("next", "")]
+    _run(check)
+
+
+def _label(app):
+    return str(app.query_one("#scope SelectCurrent #label", Static).render())
+
+
+def test_the_selector_shows_each_new_count_and_keeps_its_value(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    due, snapshot = {"demo": 1, "acme": 2}, FakeCockpit.snapshot
+    monkeypatch.setattr(FakeCockpit, "snapshot", lambda self: {**snapshot(self), "due": dict(due), "uncounted": 0})
+
+    async def check(app, pilot, fake):
+        fake.choices = {n: SimpleNamespace(root=tmp_path) for n in ("demo", "acme")}
+
+        async def tick():
+            app.tick()
+            await pilot.pause(0.1)
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.1)
+        await tick()
+        select = app.query_one("#scope", Select)
+        assert select.value == "demo" and _label(app) == "demo · 1 due"
+        select.value = cockpit.ALL   # global is the first option: its label must follow too
+        await pilot.pause(0.2)
+        await tick()
+        assert _label(app) == "global: every project · 3 due"
+        due["acme"], picked = 0, list(fake.selected)
+        await tick()
+        assert _label(app) == "global: every project · 1 due" and select.value == cockpit.ALL
+        assert fake.selected == picked and app.scope == cockpit.ALL   # no change of scope sent
+        due["acme"] = 4
+        with select.prevent(Select.Changed):
+            select.value = "acme"   # a pick whose message is not handled yet: kept
+        app._scope_counts()
+        assert select.value == "acme" and _label(app) == "acme · 4 due"
+    _run(check)

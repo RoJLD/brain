@@ -541,8 +541,9 @@ class _Ctx:
             st = str(waves._props(plan.nodes[e]).get("stage_to") or "").strip()
             if st:
                 eras[_stage(st)] = e
+        # every work item of the store: a hosted slice's item may be placed after or with one of its host's
         return cls(plan, pos, {n: w for w, n in pos.items()}, eras,
-                   frozenset(k for k in plan.nodes if plan.is_item(k)))
+                   frozenset(k for k, n in plan.nodes.items() if (n or {}).get("type") == "WorkItem"))
 
     def seq(self, r: Ref) -> tuple[int | None, str]:
         """A Ref's place, or None and why."""
