@@ -430,6 +430,20 @@ def test_next_says_to_close_a_slices_merged_items_by_hand(reg, capsys, monkeypat
     assert "close-merged 1.0.0 --write)" not in text
 
 
+def test_a_skipped_hosted_entry_holds_no_root_and_a_null_backlog_is_none(reg):
+    f = reg / "brain" / "projects.yaml"
+    f.write_text("acme: {root: ../acme}\n"
+                 "shop: {root: ../shop, access: wirte, backlog: {in: acme, where: {repo: shop}}}\n"
+                 "plain: {root: ../shop}\n", encoding="utf-8")
+    assert list(projects.load()) == ["acme", "plain"]   # an access typo never hands a hosted entry plain's root
+    f.write_text("acme: {root: ../acme}\n"
+                 "nul: {root: ../acme, backlog: null, stores: [n/graph], journal: n/j.md, decisions: n/d.md}\n"
+                 "emp: {root: ../acme, backlog: {}}\n", encoding="utf-8")
+    loaded, refused = projects._load()
+    assert list(loaded) == ["acme", "nul"]   # backlog: null is no backlog: a sharer like any other
+    assert "a hosted project has a root of its own" in refused["emp"][1][0]   # backlog: {} is one, refused here
+
+
 def test_hosted_entries_at_one_root_are_all_refused_whatever_their_order(reg):
     f = reg / "brain" / "projects.yaml"
     f.write_text("acme: {root: ../acme}\n"

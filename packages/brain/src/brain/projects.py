@@ -468,7 +468,7 @@ def _load(root: Path | None = None) -> tuple[dict[str, Project], dict[str, tuple
         skipped = _skipped(entry)
         entry = entry if isinstance(entry, dict) else {}
         p.registry_dir = f.parent
-        why = [] if skipped else _hosted_shared(p, at)   # brain.hosted: a root of its own, whatever the order
+        why = _hosted_shared(p, at, skipped)   # brain.hosted: a root of its own, whatever the order
         if why:
             refused[p.name] = (p, why)
             continue
@@ -495,17 +495,20 @@ def _at_roots(walked: list[Project]) -> dict[str, list[str]]:
     return at
 
 
-def _hosted_shared(p: Project, at: dict[str, list[str]]) -> list[str]:
-    """Why a hosted entry (brain.hosted) is not loaded: another entry is registered at its root ([] otherwise)."""
+def _hosted_shared(p: Project, at: dict[str, list[str]], skipped: bool = False) -> list[str]:
+    """Why a hosted entry (brain.hosted) is not loaded: another entry is registered at its root ([] otherwise, and
+    for an entry the walk skips anyway)."""
     others = [n for n in at.get(_norm(p.root), ()) if n != p.name]
-    return [_shared_hosted(p.name, others[0])] if p.backlog is not None and others else []
+    return [_shared_hosted(p.name, others[0])] if p.backlog is not None and others and not skipped else []
 
 
 def _walked(name: str, entry, base: Path) -> Project | None:
     """The project an entry gives the registry's walk (:func:`_load`): its claimant for an entry the walk skips
-    (:func:`_claimant`, None when it holds no root), else the project as declared."""
+    (:func:`_claimant`, None when it holds no root: a hosted one never does, its store being its host's), else the
+    project as declared."""
     if _skipped(entry):
-        return _claimant(name, entry, base)
+        p = _claimant(name, entry, base)
+        return p if p is not None and p.backlog is None else None
     entry = entry if isinstance(entry, dict) else {}
     return _project(name, entry, _resolve_root(str(entry.get("root") or "."), base))
 
