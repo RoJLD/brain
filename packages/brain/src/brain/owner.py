@@ -30,6 +30,8 @@ secret.
 amount of money in a constraint, a class under its floor, a confidential section git tracks in clear, a file of the
 dossier's folder that is no section's, a secret), then warnings (a priority older than :data:`STALE_DAYS` days, a source
 that moved since the card, a card too long to be read at every session start). Zero token; it writes nothing.
+:func:`check_lines` is the one ``brain check`` adds: the stale priority. This module only reads: brain.owneredit changes
+the card, brain.pushback keeps this machine's switch.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ from pathlib import Path
 
 from research_graph import yamlio
 
-from . import __version__, config, graph, identity, schema, secretscan
+from . import __version__, config, faults, graph, identity, schema, secretscan
 from .classes import RANK
 
 V = 1   # the vocabulary's version (brain owner sections --json)
@@ -183,7 +185,7 @@ class Entry:
     def updated(self) -> str | None:
         """The day the file gives; None for any other value, which is never printed."""
         day = self.doc.data.get("updated")
-        return day if _is_day(day) else None
+        return day if is_day(day) else None
 
 
 # --- the vocabulary -----------------------------------------------------------------------------------------------
@@ -250,6 +252,11 @@ def card_file(root: Path) -> Path:
     return (cfg.file.parent if cfg.file else Path(root)) / CARD
 
 
+def is_home(root: Path) -> bool:
+    """Whether ``root`` is the brain that holds the card, or would hold it."""
+    return card_file(root).resolve() == (Path(root) / CARD).resolve()
+
+
 def _pushback(data: dict) -> dict:
     """``data`` with a bare YAML ``on`` or ``off`` (read as a boolean) back as the word the owner wrote."""
     push = data.get("pushback")
@@ -258,12 +265,12 @@ def _pushback(data: dict) -> dict:
     return data
 
 
-def _load(f: Path, kind: str, name: str) -> Doc:
-    """The file ``f`` read (:func:`_read`) and judged against its schema."""
-    doc = Doc(f, present=_there(f))
+def _load(f: Path, kind: str, name: str, text: str | None = None) -> Doc:
+    """The file ``f`` read (:func:`_read`) and judged against its schema; ``text``: as if it held that text."""
+    doc = Doc(f, present=text is not None or _there(f))
     if not doc.present:
         return doc
-    data, doc.errors = _read(doc, kind, name)
+    data, doc.errors = _read(doc, kind, name, text)
     doc.data = _pushback(identity.plain(data))
     if data:
         _judge_schema(doc, kind, name, quiet=kind == DOSSIER_KIND and not printable(_class_in(f.stem, doc.data)))
@@ -281,12 +288,12 @@ def _there(f: Path) -> bool:
         return True
 
 
-def _read(doc: Doc, kind: str, name: str) -> tuple[dict, list[str]]:
+def _read(doc: Doc, kind: str, name: str, text: str | None = None) -> tuple[dict, list[str]]:
     """(the data of ``doc``'s file, []), or ({}, what makes it no document of ``kind``'s format): its keys may then
     mean something else, or its values be a secret, so none is read. No message quotes the file: nothing says its
     class."""
     try:
-        text = doc.file.read_text(encoding="utf-8-sig")
+        text = doc.file.read_text(encoding="utf-8-sig") if text is None else text
         doc.aside = bool(_ASIDE.search(text))
         hits = secretscan.scan_lines(text)
         if hits:
@@ -381,6 +388,11 @@ def read_card(root: Path) -> Doc:
     return _load(card_file(root), CARD_KIND, CARD)
 
 
+def read_text(f: Path, text: str) -> Doc:
+    """The card ``f`` as if it held ``text``: what a change would make of it (brain.owneredit)."""
+    return _load(f, CARD_KIND, CARD, text)
+
+
 def read_dossier(root: Path) -> list[Entry]:
     """Every section, in the frozen order, then those a newer brain added; ``root`` is the repo that holds the
     dossier. A folder this user may not read leaves every section unread, with one error between them."""
@@ -448,7 +460,7 @@ def _holds(entry: Entry) -> bool:
     data = entry.doc.data
     envelope = (data.get("section") in (None, entry.id) and data.get("home") in (None, *HOMES)
                 and data.get("class") in (None, *RANK)
-                and all(data.get(k) is None or _is_day(data[k]) for k in ("pulled", "updated")))
+                and all(data.get(k) is None or is_day(data[k]) for k in ("pulled", "updated")))
     return (bool(entry.doc.unknown) or data.get("lines") not in (None, "", [], {}) or not envelope
             or entry.doc.aside)
 
@@ -564,9 +576,14 @@ def _day(value) -> date | None:
         return None
 
 
-def _is_day(value) -> bool:
+def is_day(value) -> bool:
     """Whether ``value`` is a day as the schemas write it, YYYY-MM-DD."""
     return isinstance(value, str) and bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)) and bool(_day(value))
+
+
+def today() -> date:
+    """The day it is for the owner, in this machine's time zone: the one a change writes and a check compares with."""
+    return faults.now().astimezone().date()
 
 
 def stale_priority(data: dict, today: date) -> int | None:
@@ -577,17 +594,30 @@ def stale_priority(data: dict, today: date) -> int | None:
     return age if age > STALE_DAYS else None
 
 
+def _stale(data: dict, today: date) -> list[str]:
+    age = stale_priority(data, today)
+    return [] if age is None else [
+        f"{CARD}: the priority was set {age} days ago (over {STALE_DAYS}): the owner confirms it (brain owner set "
+        "priority.set today) or sets the next one (priority.now); a session asks before it pushes back"]
+
+
+def check_lines(root: Path, today: date) -> list[str]:
+    """What ``brain check`` warns of: a stale priority, or a card that cannot be read, whose priority has no known
+    age. The rest is ``brain owner check``'s."""
+    card = read_card(root)
+    if card.present and not card.data:
+        return [f"{CARD}: not read, so nothing says how old its priority is (brain owner check says why)"]
+    return _stale(card.data, today)
+
+
 def check_card(root: Path, today: date) -> Doc:
     """The card with every error and warning of ``brain owner check``."""
     doc = read_card(root)
     if not doc.data:
         return doc
     data = doc.data
-    doc.errors += _person(data.get("person"), root) + _amounts(data.get("constraints"))
-    age = stale_priority(data, today)
-    if age is not None:
-        doc.warnings.append(f"{CARD}: the priority was set {age} days ago (over {STALE_DAYS}): confirm it or set the "
-                            "next one; a session asks before it pushes back")
+    doc.errors += _person(data.get("person"), root) + amounts(data.get("constraints"))
+    doc.warnings += _stale(data, today)
     updated = _day(data.get("updated"))
     if updated and updated > today:
         doc.warnings.append(f"{CARD}: updated {updated} is in the future")
@@ -608,7 +638,7 @@ def _person(person, root: Path) -> list[str]:
     return [] if person in known else [f"{CARD}: person {person!r} is no person_id of {identity.FILE}"]
 
 
-def _amounts(constraints) -> list[str]:
+def amounts(constraints) -> list[str]:
     rows = constraints if isinstance(constraints, list) else []
     return [f"{CARD}: constraints[{i}] holds an amount of money: write the rule it gives, the figure stays in its "
             "section" for i, c in enumerate(rows) if isinstance(c, str) and _AMOUNT.search(c)]

@@ -4,9 +4,32 @@
   "--json",
   "--project"
  ],
+ "owner propose": [
+  "--add",
+  "--dry-run",
+  "--item",
+  "--project",
+  "--why",
+  "<field>",
+  "<value>"
+ ],
+ "owner pushback": [
+  "--json",
+  "--project",
+  "<duration>",
+  "<state>"
+ ],
  "owner sections": [
   "--json",
   "--project"
+ ],
+ "owner set": [
+  "--add",
+  "--dry-run",
+  "--json",
+  "--project",
+  "<field>",
+  "<value>"
  ],
  "owner show": [
   "--json",

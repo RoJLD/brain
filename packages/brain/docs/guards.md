@@ -52,6 +52,8 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain task add` | tasks | refuses | refuses (its own check: an agent proposes a task by a pull request) |
 | `brain task done` | tasks | refuses | refuses (its own check: an agent never ticks a task) |
 | `brain task defer` | tasks | refuses | refuses (its own check: an agent never moves a task's dates) |
+| `brain owner set` | profile | refuses | refuses (its own check: a session asks for a change of the card, `brain owner propose`) |
+| `brain owner pushback` | profile | refuses | refuses (its own check: a session never quiets what pushes back on it) |
 | `brain release tag` | release | refuses (never queued: it needs the owner's terminal) | refuses (its own check, after its plan; `--json` too) |
 | `install.ps1 -Apply` | installer | refuses when permissions.yaml declares `installer` | not the engine's |
 | `age -d` (or `--decrypt`; `rage` too) | keys | refuses, queued (it decrypts: T05) | not the engine's |

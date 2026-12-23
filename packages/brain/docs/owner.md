@@ -1,7 +1,8 @@
 # The owner's card and dossier
 
-(`wi-brain-owner-format`; the code is `brain/owner.py`, read by `brain owner`; the schemas are
-`brain/schemas/owner-card.schema.json` and `brain/schemas/owner-dossier.schema.json`, both version 1.)
+(`wi-brain-owner-format`, `wi-brain-owner-commands`; the code is `brain/owner.py`, which reads, `brain/owneredit.py`,
+which changes the card, and `brain/pushback.py`, the switch; the schemas are `brain/schemas/owner-card.schema.json`
+and `brain/schemas/owner-dossier.schema.json`, both version 1.)
 
 A session that knows whom it works for ranks what it proposes, explains at the right level and respects the
 constraints of a life. The brain keeps that in two layers:
@@ -14,8 +15,8 @@ The engine holds the formats, the section ids and the commands. Every value stay
 in the personal brain, the dossier in the repo that holds their life project. This page, the tests and the fixtures use
 an invented owner, Ada.
 
-What this version does not do: it injects nothing into a session, writes neither file (both are written by hand) and
-reads no other product.
+What this version does not do: it injects nothing into a session, so no session pushes back on its own yet; it writes
+no section of the dossier (by hand) and reads no other product.
 
 ## The card
 
@@ -151,7 +152,7 @@ reads `- a fact: its detail` as one (write it as `- {text: "a fact: its detail"}
 
 ## The commands
 
-All three only read.
+The first three only read.
 
 - `brain owner show [--reach R] [--section ID] [--json]`: the card as a session at that reach receives it (`own` by
   default), the names of the known fields that reach leaves out, and of those whose value breaks the format, then, at `own` and `personal`, the sections that hold something.
@@ -160,6 +161,76 @@ All three only read.
   before any file is read, or for an id that is no section's.
 - `brain owner check [--json]`: exit 1 on an error, 0 with warnings alone.
 - `brain owner sections [--json]`: the vocabulary above, from the engine alone; it reads no brain.
+- `brain owner set FIELD VALUE... [--add] [--dry-run] [--json]`: the owner's gesture, below.
+- `brain owner pushback on|off|snooze [DURATION] [--json]`: the owner's gesture (« The push-back »).
+- `brain owner propose FIELD|SECTION VALUE... --why W [--add] [--item ID]... [--dry-run]`: what a session may do, below.
+
+`set` and `pushback` are run by the owner, in their own terminal. An agent's session is refused twice: by the guard, and
+by the command itself, exit 2, before it reads a file ([guards.md](guards.md), `brain.gestures`).
+
+### Change a field
+
+```bash
+brain owner set priority.now "open the second tea house"   # priority.set becomes today
+brain owner set priority.set today                         # the same priority, confirmed
+brain owner set priority.detours "new pottery kilns" "a third cat"   # the whole list
+brain owner set constraints --add "no call on a Sunday"    # after those it has
+```
+
+A field is named by its path in the card: a text (`priority.now`, `goals.short`, `way_of_working`), a list
+(`level.masters`, `priority.detours`, `constraints`), or `priority.set`, a day that is not after today, or `today`. The
+command sets `updated` to today. `v`, `person` and `sources` are written by hand, and so is a field taken out.
+
+Only the value changes in the file: the comments, the order and the layout stay, but for a comment between the values of
+a list that is replaced. A comment that ends the changed line stays too, so read it again. Nothing is written when the
+card is not there or cannot be read, when the change would break the format or bring a secret or an amount of money, or
+when the new text does not read back as the same card with that one change (an alias, for instance: edit it by hand).
+Then commit the card: the command does not.
+
+### Propose a change
+
+A session never writes the card. It asks: `brain owner propose` takes the same field and value, judges them as `set`
+would, and records a pending decision in the brain that holds the card (`brain decision pending`), with three options:
+
+| Option | What follows |
+|---|---|
+| Accept | the owner runs the `brain owner set` line the option gives |
+| Edit | the answer's free text gives the value to write instead |
+| Reject | nothing changes |
+
+`--why` says why to accept. The decision quotes the value proposed and today's, so it is written beside the card only:
+run it in that brain (`brain --root <its worktree> owner propose ...`). The same question is not asked twice while it
+waits.
+
+Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
+that section, in the repo that holds the dossier. **A confidential section is refused**, by its floor, by the class its
+file declares, or because its file cannot be read: only its owner or a local model's session writes there. The check
+reads the section's name, not the meaning of a text: a private fact written into another field is not recognised. The
+push-back's switch is not proposed either.
+
+## The push-back
+
+When a request is one of the priority's `detours`, a session is meant to propose the priority's smallest action first,
+and the owner then chooses. The switch says whether it does, in two layers, the machine's first:
+
+1. **this machine's state**, `$BRAIN_HOME/owner/pushback.json`, written by `brain owner pushback` alone: no commit, and
+   nothing for the other machines;
+2. **the card's `pushback`**, the tracked default for every machine (`brain owner set pushback.state on`, or `off`). A
+   card without it reads `on`.
+
+| Command | On this machine |
+|---|---|
+| `brain owner pushback snooze` | quiet today; `3d`, `3 days`, `2w` or `2 weeks`: that many days, today counted, 365 at most. Then the card's default is back |
+| `brain owner pushback off` | quiet until `on` |
+| `brain owner pushback on` | clears the machine's state when the card's default is `on`; else holds `on` here |
+
+A day ends at midnight in the machine's own time zone. `brain owner show` prints the state that holds and where it comes
+from (`--json`: `pushback`, with `state`, `until`, `from` and `note`; null at the reach `everywhere` and without a card).
+A state file that cannot be read changes nothing: the card's default holds, and `note` says so.
+
+**A stale priority.** A priority set more than 14 days ago is no ground to push back on: a session asks the owner to
+confirm it first. `brain check`, in the brain that holds the card, and `brain owner check` warn of it, by its age and
+never its words, until `brain owner set priority.set today` or a new `priority.now`.
 
 | `brain owner check` | |
 |---|---|
