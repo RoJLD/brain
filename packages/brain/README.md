@@ -875,8 +875,11 @@ lots, and the plan says how many streams fit now: this session's live streams un
 round's lots, each at the sum of its items' recorded estimates (`props.cost_estimate`; none: the median session's),
 under `ask_over_pct` at the week's reset (docs/guards.md, « The wave quota gate »). `brain next` shows the current
 wave's first round, and that line; it counts the merged items done too (its wave's counts, its startable and open
-groups), said in one line, and the ones kept open, or left to their owner, in others. Its lots leave the hot files by
-history aside (one `git log --numstat` a repo on every call: `brain wave plan` reads them).
+groups), said in one line, and the ones kept open, or left to their owner, in others. When the typology catalog
+cannot be read (a broken install), no life item can be told: `brain next` goes on with every merged item counted open and says so
+on stderr (`--json`: `errors`), as `brain next --all` does in its own `errors`, while `brain wave plan` and `propose`
+stop with the reason, unless they read no merge. Its lots leave the hot files by history aside (one
+`git log --numstat` a repo on every call: `brain wave plan` reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
 measures a wave at its close, at zero token (`brain.waveretro`, [docs/wave-retro.md](docs/wave-retro.md)): over the

@@ -167,6 +167,7 @@ def test_next_counts_the_merged_items_done(root, registry, capsys):
     assert cli.main(["--root", str(root), "next", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["merged"]["items"] == {"wi-views": ["engine #1"]} and data["lots"]["merged"]["counted"] == "done"
+    assert data["errors"] == []
 
 
 def _hold_work(root, debt_wave: str = "wave-1.1.0") -> None:
@@ -319,7 +320,11 @@ def test_a_broken_catalog_is_said_without_a_traceback(root, registry, monkeypatc
     assert cli.main(["--root", str(root), "next"]) == 0   # a summary goes on: what merged counts open, said
     out, err = capsys.readouterr()
     assert "wi-views [" in out and "merged, to close" not in out
-    assert "brain next: the merged items could not be read (typologies.yaml: not readable): they count open" in err
+    said = "the merged items could not be read (typologies.yaml: not readable): they count open"
+    assert f"brain next: {said}" in err
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0   # not read, told from nothing merged
+    data = json.loads(capsys.readouterr().out)
+    assert data["merged"] is None and data["errors"] == [said]
     # no pull request to read, no catalog: --no-merged, or a project with no repo
     assert cli.main(["--root", str(root), "wave", "plan", "1.1.0", "--no-merged"]) == 0
     registry.clear()

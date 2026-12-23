@@ -35,7 +35,8 @@ USAGE = """\
                  first PR that tipped it and why (release_check --preview of the engine checkout's origin/main,
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
                  git only) count done, said in one line, those still holding work kept open, as are the life
-                 items, left to their owner; the lots without the hot files by history (brain wave plan reads them);
+                 items, left to their owner (an unreadable typology catalog: every merged item counts open, said on
+                 stderr; --json: errors); the lots without the hot files by history (brain wave plan reads them);
                  last, the lane of the priorities proposed and not validated (by level, the first ones: brain
                  item priority validates them; --json: proposals);
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
@@ -59,16 +60,17 @@ USAGE = """\
 """
 
 
-def _merged(args, root: Path, store: Path, pl: waves.Plan, repos: list) -> tuple[dict, dict]:
+def _merged(args, root: Path, store: Path, pl: waves.Plan, repos: list, errors: list[str]) -> tuple[dict, dict]:
     """The current wave's items merged but not closed (brain.lots.merged_of): counted done in brain next too. A typology
-    catalog that cannot be read (a broken install) reads none, said: no telling which are their owner's to close."""
+    catalog that cannot be read (a broken install) reads none, said in ``errors``: no telling which are their owner's
+    to close."""
     pend = waves.pending_waves(pl)
     if not pend or not repos:
         return {}, {}
     try:
         kinds = _kinds(args, root, store)
     except ValueError as exc:
-        print(f"brain next: the merged items could not be read ({exc}): they count open", file=sys.stderr)
+        errors.append(f"the merged items could not be read ({exc}): they count open")
         return {}, {}
     return lots.merged_of(pl, pend[0], repos, kinds)   # a repo git cannot read is skipped there, its items open
 
@@ -121,7 +123,10 @@ def cmd_next(args, root: Path) -> int:
     view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
     gate = releasedeps.read(root)
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
-    merged = _merged(args, root, store, pl, repos)
+    errors: list[str] = []   # what could not be read, said on stderr and in --json (as brain next --all's)
+    merged = _merged(args, root, store, pl, repos, errors)
+    for line in errors:
+        print(f"brain next: {line}", file=sys.stderr)
     # the priorities proposed, to validate (wi-brain-priority-proposal): unaged, read before the ageing below, which
     # ``as_done`` may apply to this same plan
     lane = priorities.rows(pl.nodes, pl.ranker)
@@ -137,7 +142,7 @@ def cmd_next(args, root: Path) -> int:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
                                 "proposals": lane, "claims": view.as_dict(), "session_asks": asked,
                                 "ageing": ages.as_dict(), "review_owed": owed, "ready": free,
-                                "gate": gate.as_dict()}, indent=2,
+                                "gate": gate.as_dict(), "errors": errors}, indent=2,
                          ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
