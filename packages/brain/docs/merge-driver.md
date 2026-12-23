@@ -218,18 +218,23 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   and the push guard; a finding blocks with the first ones (`1 finding(s): <commit>:c.txt:1: denied: ...`), and so
   does a check that cannot run or a history git cannot read. An LFS file refuses before any scan, since the scratch
   holds its pointer only. The decision emulates none of git's attribute rules (a machine's own `info/attributes`, a
-  config, an encoding or a case rule would fool that): a tree can set `filter=lfs` only through an attribute file, a
-  file a checkout on some file system may read as a `.gitattributes` (its name compared with case, Unicode forms,
-  ignored characters, trailing dots and NTFS short names folded), whose bytes hold the words `filter` and `lfs` (any
-  case, NUL bytes dropped), or a symbolic link of that name; and a blob is a pointer when git-lfs's own decoder may
-  read it as one (the first 1024 bytes, trimmed of Unicode spaces, the version line first after any extension's line;
-  a wider test, never a narrower one), whatever the attributes say. A file of the head (the head's tree holds such an
-  attribute file, or a pointer beyond the base): `1 LFS file(s) in the head: x.bin: ...`. A commit beyond the base
-  holding such an attribute file the head does not, or a pointer the head does not hold: `1 LFS object(s) only in the
-  PR's history: ...`. The files are named by `git check-attr --source` (git 2.40 or later, both case rules; a history
-  one with its blob's short sha when the head holds the path too); where git cannot name them, the attribute file is
-  (`.gitattributes (names filter and lfs, no file of it told here)`, with `@<commit>` in the history), and the refusal
-  stands either way. A file of the head is the owner's decision: on the merger the message names (a stamp is the
+  config, an encoding or a case rule would fool that). It refuses on an attribute file, a file a checkout on some
+  file system may read as a `.gitattributes` (its name compared with case, Unicode forms, ignored characters,
+  trailing dots and NTFS short names folded), whose bytes hold the words `filter` and `lfs`, or the word `encoding`
+  (any case, NUL bytes dropped: git reads an attribute file's bytes as they are, and a `working-tree-encoding` may
+  turn another attribute file, or a blob, into what git-lfs reads), or a symbolic link of that name; and on a blob
+  git-lfs's own decoder may read as a pointer (the first 1024 bytes, trimmed of Unicode spaces, the version line
+  first after any extension's line; a wider test, never a narrower one), whatever the attributes say. A file of the
+  head (the head's
+  tree holds such an attribute file, or a pointer beyond the base): `1 LFS file(s) in the head: x.bin: ...`. A commit
+  beyond the base holding such an attribute file the head does not, or a pointer the head does not hold: `1 LFS
+  object(s) only in the PR's history: ...`, unless every file it names is one of the head's list (the head's line
+  then carries the refusal). The files are named by `git check-attr --source` (git 2.40 or later, both case rules; a
+  history one with its blob's short sha when the head holds the path too, or the history holds it twice). The
+  attribute file is named itself where git names no file, or cannot read it as it is (another name than
+  `.gitattributes`, a NUL byte, an encoding, a link): `.gitattributes (names filter and lfs, no file of it told
+  here)`, with `@<commit>` in the history. Each tree is read once, however many commits share it. A file of the head
+  is the owner's decision: on the merger the message names (a stamp is the
   merger's own file), the head checked out with its LFS content (`git lfs pull`), `brain check --public --history`
   writes the stamp the gate reads; that stamp reads the head's text files under 1 MB, their LFS content included, but
   none of the PR's commits, which are pushed already. An LFS object only in the history is read by no check (the
