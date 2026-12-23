@@ -476,6 +476,12 @@ def test_a_source_that_cannot_be_known_is_any_heredoc_of_the_call_and_the_refusa
     'S=x; V=${S#*{}; git commit -m "Zebulon asked"',
     'S=x; echo "${S%%{*}"; git commit -m "Zebulon asked"',
     'S=x; echo "${S:-${S#*{}}"; git commit -m "Zebulon asked"',
+    # nor does one in quotes or in a substitution end the expansion
+    "V=${V:-$(awk '{print $1}' VERSION)}; git commit -m \"Zebulon asked\"",
+    "V=${V:-'{}'}; git commit -m \"Zebulon asked\"",
+    "V=${V:-$(git log -1 --format='{%h}')} && git commit -m \"Zebulon asked\"",
+    "echo \"Zebulon asked\" > n.md; git commit -m \"${NOWHERE:-$(awk '{print}' n.md)}\"",
+    'echo "Zebulon asked" > n.md; git commit -m "$(dd if=n.md)"',
     # the first match alone, and an element that may be any
     'N="Zebulon and Zebulon"; git commit -m "${N/Zebulon/the owner}"',
     'git rebase --exe "git commit --amend -m Zebulon" main',
@@ -537,7 +543,9 @@ def test_the_repo_is_the_one_gh_writes_to_whatever_the_checkout(files, make_repo
     ('gh api https://api.github.com/repos/acme/engine/issues -f title="for Zebulon"', True, True),
     ("gh api repos/acme/engine/pulls/7/reviews -f event=COMMENT -f 'comments[][body]=for Zebulon'", True, True),
     *((f'gh api repos/acme/engine/x -f {key}="for Zebulon"', True, True)
-      for key in sorted(publictext._API_TEXTS - {"query"})),
+      for key in ("title", "body", "description", "homepage", "message", "commit_title", "commit_message", "name")),
+    ('gh api repos/acme/engine/git/commits -f message=ok -f "author[name]=Zebulon" -f "committer[name]=Zebulon"',
+     False, False),
     ('gh api --method GET repos/acme/engine/issues -f body="Zebulon"', False, False),
     ('gh api repos/acme/private/issues -f title="for Zebulon"', False, False),
     ('gh api -X GET repos/acme/engine/issues -f body="Zebulon"', False, False),

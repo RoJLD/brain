@@ -505,8 +505,9 @@ class Call:
         return self._unfollowed(name, run, given)
 
     def _named(self, args: list[str], folder: str) -> str:
-        """The texts of the files the call wrote that ``args`` name."""
-        return "".join(self.files.get(self._at(a, folder), "") for a in args if len(a) < 1024) if self.files else ""
+        """The texts of the files the call wrote that ``args`` name (dd's ``if=NAME`` too)."""
+        return "".join(self.files.get(self._at(a.removeprefix("if="), folder), "") for a in args if len(a) < 1024) \
+            if self.files else ""
 
     def _unfollowed(self, name: str, run: list[str], given: str) -> str:
         """What a program the model does not follow prints: unknown, ``given`` being what the call gave it."""

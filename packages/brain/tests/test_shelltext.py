@@ -19,6 +19,18 @@ WORDS = [
 ]
 
 
+# (the ${...} that ends where bash ends it, whether it stands in double quotes)
+ENDS = [
+    ("${S%%\\{*}", False), ("${S#*{}", False), ("${S%%{*}", True), ("${S:-${S#*{}}", True), ("${S:-${S#*{}}", False),
+    ("${V:-$(awk '{print $1}' VERSION)}", False), ("${V:-'{}'}", False), ("${V:-$(git log -1 --format='{%h}')}", False),
+    ("${M:-$(awk '{print}' z.md)}", True), ("${V:-`awk '{print}' z.md`}", False), ('${V:-"}"}', False),
+    ("${V:-$'\\'}'}", False), ("${V:-\\}}", False), ("${M:-it's}", True), ("${M#'}'}", True),
+    ('${V:-"$(echo ")}")"}', True), ("${V:-$(echo ')}' a)}", False), ("${V:-$(echo a # )}\n)}", False), ("${V:-`echo }`}", False),
+    ("${V:-$( (echo a) # it's }\n)}", False), ("${V:-{}", False), ("${V:-'}'}", True), ("${V:-$'}'}", True),
+    ("${V:-`echo '\"{'`}", True),
+]
+
+
 def _lex(text, powershell=False):
     docs = []
     return shelltext.Lexer(text, powershell, docs).code(), docs
@@ -85,3 +97,17 @@ def test_a_powershell_block_is_a_text_to_run_only_where_a_pipe_feeds_it():
     assert _lex("gc a | % -Begin { 1 } -Process { @{ k = 2 } }", True)[0].count(shelltext.SUB) == 2
     assert shelltext.SUB not in _lex("if ($x) { a }", False)[0]
     assert "{" in _lex("while (1) { a }", True)[0]
+
+
+@pytest.mark.parametrize(("text", "quoted"), ENDS)
+def test_an_expansion_ends_at_its_own_brace(text, quoted):
+    code, _ = _lex(f'echo "{text}"; echo b' if quoted else f"V={text}; echo b")
+    held = code[code.index(shelltext.SUB) + 1:code.index(shelltext.END)]
+    assert _shown(held.translate(shelltext.SHOW)) == text[:-1]
+    assert code.endswith("; echo b")
+
+
+def test_an_expansion_that_never_ends_hides_nothing_after_its_first_brace():
+    assert _lex("V=${V:-$(echo }; echo b")[0].endswith("; echo b")
+    many = "${V:-$(echo } " * 20_000   # each is looked at once, not each up to the end of the text
+    assert _lex(many + "; echo b")[0].endswith("; echo b")

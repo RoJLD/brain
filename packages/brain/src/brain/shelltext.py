@@ -32,7 +32,16 @@ _PLAIN = re.compile(r"""[^\s"'$`\\#(){}<>;&|@]+""")
 _SPECIAL = re.compile(r'["$`\\]')   # what a double-quoted text does not hold as it is
 _ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'?", re.S)
 _CODED = re.compile(r"\\(?:(\\)|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|([0-7]{1,3}))")   # $'\x5a', $'\u005a', $'\132'
-_BRACE = re.compile(r"\\.|\$\{|\}", re.S)
+# Where a ${...} ends: what counts in it, by what is open: the ${...} itself (bash pairs its apostrophes in double
+# quotes and in a heredoc too), a double-quoted text, a $(...) or a parenthesis in it. Backticks end at the next one.
+_ANYWHERE = r"\\.|`(?:[^`\\]|\\.)*`|\$[{(]"
+_LITERAL = r"\$'(?:[^'\\]|\\.)*'|'[^']*'"
+_COUNTS = {
+    "{": re.compile(rf'{_ANYWHERE}|{_LITERAL}|["}}]', re.S),
+    '"': re.compile(rf'{_ANYWHERE}|"', re.S),
+    "(": re.compile(rf'{_ANYWHERE}|{_LITERAL}|(?<![^\s;&|()])#[^\n]*|["()]', re.S),
+}
+_CLOSES = {"{": "}", '"': '"', "(": ")"}
 _ARRAY = re.compile(r"(?:^|[\s;&|(])[A-Za-z_]\w*\+?=$")
 _PS_LITERAL = re.compile(r"'((?:[^']|'')*)'?")
 _PS_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
@@ -49,6 +58,21 @@ def _decoded(m: re.Match) -> str:
     return chr(code) if code >= 32 else " "
 
 
+def _closing(s: str, start: int) -> int:
+    """The place of the brace that ends the ``${...}`` at ``start`` of ``s``: past the quotes, the substitutions and the
+    other ``${...}`` it holds, a brace alone counting for nothing; -1 when none does."""
+    at, held = start + 2, ["{"]   # what is open, the last inside the others
+    while m := _COUNTS[held[-1]].search(s, at):
+        at, piece = m.end(), m[0]
+        if piece == _CLOSES[held[-1]]:
+            held.pop()
+            if not held:
+                return m.start()
+        elif piece in ("${", "$(", "(", '"'):
+            held.append(piece[-1])
+    return -1
+
+
 class Lexer:
     """A shell text with its quoting resolved: what is left bare is the shell's syntax, for guards.segments to split.
     A quoted text is hidden (_HIDE) but for its variables, a substitution is ``SUB code END`` with its code hidden once
@@ -59,6 +83,7 @@ class Lexer:
     def __init__(self, text: str, powershell: bool, docs: list[str], depth: int = 0):
         self.s, self.i, self.ps, self.docs, self.depth = text, 0, powershell, docs, depth
         self.unclosed: set[str] = set()   # the closing tags looked for and not found
+        self.endless = 0                  # the ${...} that never close
         self.block = -1                   # where the last script block of a piped cmdlet ends
 
     def code(self, close: str = "") -> str:
@@ -232,14 +257,13 @@ class Lexer:
         return c.translate(_HIDE)
 
     def _parameter(self) -> str:
-        """The ``${...}`` at the cursor, up to its brace: a text for calltext.Call to expand."""
-        start, opened = self.i, 0
-        j = self.s.find("}", start)
-        for m in _BRACE.finditer(self.s, start) if j >= 0 else ():
-            opened += {"${": 1, "}": -1}.get(m[0], 0)   # ${A:-${B}}: past those it holds; a brace alone opens none
-            if not 0 < opened <= DEPTH:
-                j = m.start() if opened == 0 else j   # too deep, or never closed: the first one
-                break
+        """The ``${...}`` at the cursor, up to its brace: a text for calltext.Call to expand. One that never closes ends
+        at the first brace there is, so that the rest of the call is read; past DEPTH of them, so does any other."""
+        start, j = self.i, -1
+        if not self.ps and self.endless < DEPTH:
+            j = _closing(self.s, start)
+            self.endless += j < 0
+        j = self.s.find("}", start) if j < 0 else j
         self.i = len(self.s) if j < 0 else j + 1
         return UNKNOWN if j < 0 or self.ps else SUB + self.s[start:j].translate(_HIDE) + END
 

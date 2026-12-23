@@ -1068,11 +1068,11 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
     passes. A literal `\n`, `\t` or `\r` (PowerShell's `` `n ``) counts as white space. A heredoc that feeds something
     else is not read, nor the command itself, whose paths may name a private repo.
   - When the source cannot be known, what it may be is read, and the refusal says « it may be »: for a program that
-    makes or changes the text (`tr`, `python3 - <<EOF`, a `sed` script of another kind), the texts the call gave it and
-    the file as it was; for a part or another case of a variable (`${N:0:7}`, `${N^^}`), the variable; for a file whose
-    name is not known, the files the call wrote and its heredocs; for a variable neither the call nor the environment
-    sets, its heredocs. When that program takes the private term out, run it first, in a call of its own. A count or a
-    hash (`wc`, `grep -c`, `sha256sum`) holds no text.
+    makes or changes the text (`tr`, `python3 - <<EOF`, a `sed` script of another kind), the texts the call gave it
+    and, when it changes a file (`sed -i`), that file as it was; for a part or another case of a variable (`${N:0:7}`,
+    `${N^^}`), the variable; for a file whose name is not known, the files the call wrote and its heredocs; for a
+    variable neither the call nor the environment sets, its heredocs. When that program takes the private term out, run
+    it first, in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
   - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
     known either.
   - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
@@ -1080,12 +1080,12 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
     `people` out.
   - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
     `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
-    (`grep`, `awk`, `jq`, `cut`, `dd` or another `sed` script on a file the call did not write, a script, `python3 -c`,
-    .NET's `[IO.File]`); options held in an array (`gh pr create "${ARGS[@]}"`); a command run by a script,
-    over ssh or by an alias of git's or gh's; a variable an earlier branch of an `if` set, what a loop, an `if` or a
-    function prints, a function's arguments, `exec`'s redirections, PowerShell's loops, splatting and `Set-Variable`; a
-    file that is no regular one (a FIFO, a device) or holds more than a million characters; a repo
-    `GIT_DIR` names, a commit in a folder or a worktree the same call makes
+    (`grep`, `awk`, `jq`, `cut`, `dd` or another `sed` script that prints a file the call did not write, a script,
+    `python3 -c`, .NET's `[IO.File]`), nor from a `<(...)` given to it as its file (`awk 1 <(...)`); options held in an
+    array (`gh pr create "${ARGS[@]}"`); a command run by a script, over ssh or by an alias of git's or gh's; a variable
+    an earlier branch of an `if` set, what a loop, an `if` or a function prints, a function's arguments, `exec`'s
+    redirections, PowerShell's loops, splatting and `Set-Variable`; a file that is no regular one (a FIFO, a device) or
+    holds more than a million characters; a repo `GIT_DIR` names, a commit in a folder or a worktree the same call makes
     (`git worktree add ../wt && cd ../wt && git commit`); names (an author, a branch, a tag, a new label, a
     milestone, a release's asset); and `gh gist`, `gh project`, `gh repo create`, `gh workflow run` and `gh variable`.
     The guard is for what is written without a thought: a text disguised on purpose passes (a program's name built from

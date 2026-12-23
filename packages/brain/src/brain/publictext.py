@@ -216,7 +216,9 @@ class _Written(Call):
         if option == "--input":
             return [self._read(value, folder, stdin)]
         key, _, text = value.partition("=")
-        key = (re.findall(r"\w+", key) or [""])[-1]   # comments[][body]
+        if "[" in key:   # comments[][body] holds a text, author[name] a name
+            last = (re.findall(r"\w+", key) or [""])[-1]
+            key = "" if last == "name" else last
         if option not in ("-f", "--raw-field", "-F", "--field") or not (every or key in _API_TEXTS):
             return []
         if option in ("-F", "--field") and text.startswith("@"):   # -F body=@file, @- for stdin

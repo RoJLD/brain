@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -125,6 +126,10 @@ def test_a_section_of_the_owners_dossier_is_held_to_its_own_class(brain):
     assert {n for n, s in held.items() if s.cls == "confidential"} == {"health.yaml", "time.yaml", "legacy.yaml.age"}
     assert classes.decide_store(held["health.yaml"], "cloud-model") == "never"   # the folder's ``to`` is not its own
     assert classes.decide_store(held["home.yaml"], "cloud-model") == "clear"
+    loose = replace(declared[0], waive={"third-party": "she shares her notes, says Ada"})   # nor is its ``waive``
+    assert classes.decide_store(loose, "third-party") == "clear"
+    health = classes.of_dossier(loose, "notes/owner/dossier/health.yaml", root)
+    assert classes.decide_store(health, "third-party") == "never"
     assert classes.store_of(declared, "notes/owner/dossier/health.yaml").cls == "confidential"   # by its floor
     assert classes.store_of(declared, "notes/owner/dossier/notes.txt").cls == "confidential"     # no section names it
     own = {"dossier": {"class": "confidential", "paths": ["notes/owner/dossier/**"], "to": ["cloud-model"],
