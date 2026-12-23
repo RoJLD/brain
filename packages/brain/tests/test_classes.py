@@ -96,9 +96,12 @@ def test_a_public_remote_takes_public_classes_only(brain):
     assert any("go to git-public in clear, which its class forbids" in e for e in rep.errors)
 
 
-def test_a_section_of_the_owners_dossier_is_held_to_its_own_class(brain, capsys):
-    """The looser store that holds the folder does not speak for a confidential section; one declared for it does."""
-    root, folder = brain.root, brain.root / "notes" / "owner" / "dossier"
+EVERY = {"repo": {"class": "private", "paths": ["**"], "to": ["cloud-model", "third-party"]}}
+
+
+def _dossier(root):
+    """The dossier of an invented owner, tracked by git; its files' names."""
+    folder = root / "notes" / "owner" / "dossier"
     folder.mkdir(parents=True)
     line = "lines:\n  - {text: an invented fact}\n"
     texts = {"health.yaml": f"v: 1\nsection: health\n{line}", "home.yaml": f"v: 1\nsection: home\n{line}",
@@ -107,8 +110,13 @@ def test_a_section_of_the_owners_dossier_is_held_to_its_own_class(brain, capsys)
     for name, text in texts.items():
         (folder / name).write_text(text, encoding="utf-8")
     run_git(root, "add", "-A")
-    every = {"repo": {"class": "private", "paths": ["**"], "to": ["cloud-model", "third-party"]}}
-    cfg = brain(every)
+    return texts
+
+
+def test_a_section_of_the_owners_dossier_is_held_to_its_own_class(brain):
+    """The looser store that holds the folder does not speak for a confidential section; one declared for it does."""
+    root, texts = brain.root, _dossier(brain.root)
+    cfg = brain(EVERY)
     said = [e for e in classes.check(cfg=cfg).errors if "dossier" in e]
     assert [e.partition(" goes to git-private in clear")[0] for e in said] == [
         "notes/owner/dossier/health.yaml (confidential)", "notes/owner/dossier/time.yaml (confidential)"]
@@ -119,28 +127,33 @@ def test_a_section_of_the_owners_dossier_is_held_to_its_own_class(brain, capsys)
     assert classes.decide_store(held["home.yaml"], "cloud-model") == "clear"
     assert classes.store_of(declared, "notes/owner/dossier/health.yaml").cls == "confidential"   # by its floor
     assert classes.store_of(declared, "notes/owner/dossier/notes.txt").cls == "confidential"     # no section names it
-    # what the looser store waives, it waives for itself alone
+    own = {"dossier": {"class": "confidential", "paths": ["notes/owner/dossier/**"], "to": ["cloud-model"],
+                       "waive": {"git-private": "in clear until the encrypted-git trial decides"}}}
+    cfg = brain({**own, **EVERY})
+    rep = classes.check(cfg=cfg)
+    assert not [e for e in rep.errors if "dossier" in e] and [w for w in rep.waived if "store dossier" in w]
+    assert classes.decide_store(classes.store_of(classes.stores(cfg)[0], "notes/owner/dossier/health.yaml", root),
+                                "cloud-model") == "clear"
+
+
+def test_what_a_looser_store_waives_it_waives_for_itself_alone(brain, capsys):
+    """Its waiver lets no confidential section of the dossier out, and `brain classes PATH` says the section's class."""
+    root = brain.root
+    _dossier(root)
     run_git(root, "remote", "set-url", "origin", "https://github.com/someone/brain.git")
-    waived = {"repo": {**every["repo"], "waive": {"git-public": "a public brain on purpose, says Ada"}}}
+    waived = {"repo": {**EVERY["repo"], "waive": {"git-public": "a public brain on purpose, says Ada"}}}
     rep = classes.check(cfg=brain(waived, public={"repos": ["someone/brain"]}))
     assert rep.remote == "git-public" and [w for w in rep.waived if "store repo" in w]
     says = "notes/owner/dossier/health.yaml (confidential) goes to git-public in clear, which its class forbids"
     assert [e for e in rep.errors if e.startswith(says)]
     run_git(root, "remote", "set-url", "origin", "git@github.com:someone/brain-private.git")
-    brain(every)
+    brain(EVERY)
     which = [f"notes/owner/dossier/{sid}.yaml" for sid in ("health", "time", "home")]
     assert classes.main(None, which=which) == 0
     assert capsys.readouterr().out.splitlines() == [
         "notes/owner/dossier/health.yaml: repo, notes/owner/dossier/health.yaml (confidential)",
         "notes/owner/dossier/time.yaml: repo, notes/owner/dossier/time.yaml (confidential)",
         "notes/owner/dossier/home.yaml: repo (private)"]
-    own = {"dossier": {"class": "confidential", "paths": ["notes/owner/dossier/**"], "to": ["cloud-model"],
-                       "waive": {"git-private": "in clear until the encrypted-git trial decides"}}}
-    cfg = brain({**own, **every})
-    rep = classes.check(cfg=cfg)
-    assert not [e for e in rep.errors if "dossier" in e] and [w for w in rep.waived if "store dossier" in w]
-    assert classes.decide_store(classes.store_of(classes.stores(cfg)[0], "notes/owner/dossier/health.yaml", root),
-                                "cloud-model") == "clear"
 
 
 def test_waiver_needs_a_reason_and_shapes_are_checked(brain):
