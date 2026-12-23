@@ -29,6 +29,8 @@ The brief holds, in this order:
 - the item's subgraph: every edge in and out with the other node's type, status and title (a spec's anchor), a node
   another store holds read there;
 - its files and collisions (brain collisions' line for the item);
+- when the item is a brainstorm, its context (brain.speccontext, wi-brain-spec-build-path): the lessons, the backlog's
+  neighbours, the features, the vision's parts and the decisions in force on its subject;
 - how to start: the repo, a worktree from the default branch (a card cannot carry a source branch, so the brief says
   how to start from one);
 - the invariants and failure modes to test (wi-brain-brief-failure-modes, brain.failuremodes): one line per surface
@@ -119,6 +121,7 @@ class Brief:
     streams: str = ""
     subgraph: list[str] = field(default_factory=list)
     collisions: list[str] = field(default_factory=list)
+    context: list[str] = field(default_factory=list)   # a brainstorm's (brain.speccontext); [] for another item
     start: list[str] = field(default_factory=list)
     failure_modes: list[str] = field(default_factory=list)
     invariants: list[str] = field(default_factory=list)
@@ -457,7 +460,7 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
     if not coordinator:
         warnings.append("no coordinator id: pass --coordinator (the app's local_ id of the session that reviews)")
     notes = notes or notes_folder(coordinator)
-    from . import collisions
+    from . import collisions, speccontext
     rep = collisions_report if collisions_report is not None else collisions.report([p], frontier=True)
     done, never, sources = owner_rules(p, cfg)
     if not done:
@@ -468,6 +471,7 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
                  estimate=estimate, streams=_streams(p, coordinator, estimate),
                  subgraph=subgraph(st, nid, foreign=foreign),
                  collisions=collisions.item_line(rep, nid), start=_start(p, node),
+                 context=speccontext.brief_lines(p, node, st, _store),
                  failure_modes=failure_modes(p, st, node, cfg),
                  invariants=standards.invariants(p), after_merge=after_merge(opts),
                  agent_models=config.agent_models(cfg),
@@ -571,6 +575,8 @@ def render(b: Brief) -> str:
     if opened:
         lines += ["", "**Open questions (props.open):**", _prop("open", opened)]
     lines += ["", "## Its subgraph", ""] + (b.subgraph or ["- no edge"])
+    lines += _section("The context of the brainstorm (python -m brain.speccontext "
+                      f"{n['id']} --project {b.project})", b.context)
     lines += ["", "## Files and collisions (brain collisions)", ""] + [f"- {x}" for x in b.collisions]
     lines += ["", "## How to start", ""] + b.start
     lines += _section(failuremodes.TITLE, b.failure_modes)
