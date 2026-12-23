@@ -33,7 +33,8 @@ The checks, in order; the first that holds decides:
   ``sessions`` and what the week's room pays for, ``(100 - pct) x $ per % / (wave_hours x session_hour_usd)`` minus
   the master (scale study gap 1). With ``session_hour_measured`` true (default false), the session-hour is the
   measured one (brain.quota's, its subagents and workflow agents included, in ``usage/quota.json``) when it is above
-  ``session_hour_usd``; by default the measured value is shown, never applied.
+  ``session_hour_usd``; by default the measured value is shown, never applied. The headless sessions running now
+  (``claude -p``, an SDK run, the lot of a night) are said beside that count and are not part of it;
 - ``brainstorms``: a new brainstorm while ``brainstorms`` are open on the machine (every project; SCALE-2/3): the cap
   is config.json's, which a project's ``usage: {brainstorms: N}`` in projects.yaml may lower for itself, never raise.
   A session is a brainstorm when its brief says ``Task class: brainstorm`` or carries ``#brainstorm`` (the session
@@ -425,11 +426,10 @@ STARTED = timedelta(hours=24)   # a program's session started before that is not
 ENTRYPOINT = re.compile(rb'"entrypoint"\s*:\s*"([^"]+)"')
 
 
-def _open_sessions(now: datetime) -> tuple[dict[str, str], set[str]]:
-    """({session: its transcript}, those started in the last :data:`STARTED` and not ended; the ended ones), from the
-    ledger's session events."""
+def _open_sessions(now: datetime) -> dict[str, str]:
+    """{session: its transcript} of those started in the last :data:`STARTED` and not ended, from the ledger's session
+    events."""
     begun: dict[str, str] = {}
-    ended: set[str] = set()
     for line in _tail_log(paths.ledger_dir() / "events.jsonl", EVENTS_TAIL):
         try:
             ev = json.loads(line) if '"session_' in line else None
@@ -437,14 +437,12 @@ def _open_sessions(now: datetime) -> tuple[dict[str, str], set[str]]:
             continue
         sid = str(ev.get("session_id") or "") if isinstance(ev, dict) else ""
         if sid and ev.get("event") == "session_start":
-            ended.discard(sid)   # resumed after its end
             at = _dt(ev.get("at"))
             if at and at >= now - STARTED:
                 begun[sid] = str(ev.get("transcript") or "")
         elif sid and ev.get("event") == "session_end":
             begun.pop(sid, None)
-            ended.add(sid)
-    return begun, ended
+    return begun
 
 
 def _headless(begun: dict[str, str], since: float, shown: set[str]) -> set[str]:
@@ -472,8 +470,8 @@ def _writes_as_program(rel: str, since: float) -> bool:
 
 
 def _with_night(ids: set[str]) -> int:
-    """How many sessions ``ids`` and the night's run make: the run is one session, its lot in flight, whatever its
-    lots left."""
+    """How many headless sessions ``ids`` and the night's run make: the run is one session, its lot in flight, whatever
+    its lots left."""
     from . import shutdown
     if not (shutdown.locks_dir() / "night.lock").exists():   # the usual case, in a hook: nothing more is imported
         return len(ids)
@@ -483,9 +481,10 @@ def _with_night(ids: set[str]) -> int:
 
 
 def sessions_now(now: datetime, lim: dict) -> dict:
-    """{running, brainstorms, source, brainstorm_titles}: the sessions running in parallel and the open brainstorms,
-    from the app's session files (else the session records), plus the brainstorm starts not shown yet, and the
-    headless sessions running now (:func:`_headless`) and the night's lot in flight."""
+    """{running, headless, brainstorms, source, brainstorm_titles}: the sessions running in parallel and the open
+    brainstorms, from the app's session files (else the session records), plus the brainstorm starts not shown yet.
+    ``headless``: the ones no one of these shows, a program's running now (:func:`_headless`) and the night's lot in
+    flight; said, never counted in the cap."""
     live = timedelta(minutes=lim["live_minutes"])
     bs_horizon = timedelta(hours=lim["brainstorm_hours"])
     title_re = re.compile(lim["brainstorm_title"], re.I)
@@ -494,8 +493,7 @@ def sessions_now(now: datetime, lim: dict) -> dict:
     pending = _starts(now)
     if app is not None:
         source = "app"
-        begun, _ended = _open_sessions(now)
-        running = _with_night(_headless(begun, (now - live).timestamp(), {s["cli"] for s in app}))
+        shown = {s["cli"] for s in app}
         for s in app:
             if s["archived"]:
                 continue
@@ -514,16 +512,17 @@ def sessions_now(now: datetime, lim: dict) -> dict:
     else:
         source = "records"
         records = _records((now - max(live, bs_horizon)).timestamp())
-        since = (now - live).timestamp()
-        begun, ended = _open_sessions(now)
-        running = _with_night(({cli for cli, m in records if m >= since} - ended) | _headless(begun, since, set()))
+        shown = {cli for cli, m in records if m >= (now - live).timestamp()}
+        running = len(shown)
         for cli, m in records:
             if m >= (now - bs_horizon).timestamp() and _record_class(cli) == "brainstorm":
                 brainstorms += 1
                 titles.append(cli)
     brainstorms += len(pending)
     titles += [str(p.get("title") or "") for p in pending]
-    return {"running": running, "brainstorms": brainstorms, "source": source, "brainstorm_titles": titles}
+    headless = _with_night(_headless(_open_sessions(now), (now - live).timestamp(), shown))
+    return {"running": running, "headless": headless, "brainstorms": brainstorms, "source": source,
+            "brainstorm_titles": titles}
 
 
 def is_brainstorm(inp: dict, lim: dict) -> bool:
@@ -866,6 +865,11 @@ def _stale(s: dict, lim: dict, q: dict, what: str):
                 f"old (more than {lim['fresh_minutes']:g}); {_how_to_note()}, then start it again")
 
 
+def _beside(ss: dict) -> str:
+    """The headless sessions running beside those the cap counts, for a line of the guard; '' when none."""
+    return f" ({ss['headless']} headless one(s) run beside them, not counted in the cap)" if ss.get("headless") else ""
+
+
 def _session_caps(s: dict, lim: dict, q: dict, what: str):
     """A new session's caps, in order: the parallel sessions, the brainstorms, then the wave quota gate's."""
     ss = s["sessions"]
@@ -878,7 +882,7 @@ def _session_caps(s: dict, lim: dict, q: dict, what: str):
                                     + ", the master's share kept")
     if ss["running"] >= cap:
         yield ("deny", "sessions", f"{what} refused: {ss['running']} session(s) running in parallel, the cap is "
-                f"{cap} ({why}); finish or archive one first")
+                f"{cap} ({why}); finish or archive one first" + _beside(ss))
     if s["brainstorm"] and ss["brainstorms"] >= lim["brainstorms"]:
         names = ", ".join(t for t in ss["brainstorm_titles"][:4] if t)
         yield ("deny", "brainstorms", f"a new brainstorm refused: {ss['brainstorms']} brainstorm(s) open on this "
@@ -1035,6 +1039,7 @@ def _session_lines(s: dict, lim: dict, q: dict) -> list[str]:
     ss = s.get("sessions") or {}
     sessions = (f"  sessions  {ss.get('running', 0)} running, {ss.get('brainstorms', 0)} brainstorm(s) open "
                 f"(from {ss.get('source', '-')})"
+                + (f"; {ss['headless']} headless beside, not counted in the cap" if ss.get("headless") else "")
                 + (f"; the week's room pays for {s['quota_cap']} at ${s['session_hour_usd']:g} per session-hour"
                    + (" measured" if s.get("session_hour_applied") else "") if s.get("quota_cap") is not None else ""))
     measured = q.get("session_hour_usd")

@@ -334,9 +334,8 @@ def session(brain_home, sid, entrypoint="sdk-cli", wrote=NOW - timedelta(minutes
         fh.writelines(json.dumps(e) + "\n" for e in events)
 
 
-def test_the_cap_counts_the_headless_sessions_running_now(ada, brain_home):
-    """The app shows none of them. One that ended holds no place: eight short runs would block a start for half an
-    hour."""
+def test_the_headless_sessions_running_now_are_said_and_take_no_place_under_the_cap(ada, brain_home):
+    """The app shows none of them, and the cap counts the app's sessions as it did: a start that passed still passes."""
     ada({"sessions": 3})
     app_session(ada, "a", "Lab: fit the model")
     session(brain_home, "cli-a", "claude-desktop")             # the app's own: counted once
@@ -344,14 +343,25 @@ def test_the_cap_counts_the_headless_sessions_running_now(ada, brain_home):
     session(brain_home, "killed", wrote=NOW - timedelta(hours=2))   # it left no end, and has written nothing since
     for i in range(8):
         session(brain_home, f"short-{i}", ended=True)
-    assert governor.sessions_now(NOW, governor.DEFAULTS)["running"] == 1
+    assert count() == (1, 0)
     session(brain_home, "p-1")
     session(brain_home, "p-2", "sdk-py", pad="x" * 70_000)      # a long text before its first message
-    assert governor.sessions_now(NOW, governor.DEFAULTS)["running"] == 3
-    assert "3 session(s) running in parallel, the cap is 3" in hook(START, ada.lab, title="x")[1]
+    assert count() == (1, 2) and hook(START, ada.lab, title="x") is None
+    ada({"sessions": 1})
+    reason = hook(START, ada.lab, title="x")[1]
+    assert "1 session(s) running in parallel, the cap is 1" in reason
+    assert "2 headless one(s) run beside them, not counted in the cap" in reason
+    shown = "\n".join(governor.render(governor.report(str(ada.lab), NOW)))
+    assert "1 running, 0 brainstorm(s) open (from app); 2 headless beside, not counted in the cap" in shown
 
 
-def test_the_lot_a_night_runs_counts_once(ada, brain_home):
+def count(now=NOW):
+    """(the sessions under the cap, the headless ones beside them)."""
+    s = governor.sessions_now(now, governor.DEFAULTS)
+    return s["running"], s["headless"]
+
+
+def test_the_lot_a_night_runs_is_one_headless_session(ada, brain_home):
     """The night's lock says it runs, and its digest which sessions are its own."""
     app_session(ada, "a", "Lab: fit the model")
     (brain_home / "night").mkdir()
@@ -359,25 +369,27 @@ def test_the_lot_a_night_runs_counts_once(ada, brain_home):
     digest.write_text(json.dumps({"v": 1, "lots": [{"id": "wi-a", "state": "done", "sessions": ["n-1"]},
                                                    {"id": "wi-b", "state": "running", "sessions": ["n-2"]}]}),
                       encoding="utf-8")
-    assert governor.sessions_now(NOW, governor.DEFAULTS)["running"] == 1   # that night is over: no lock
+    assert count() == (1, 0)   # that night is over: no lock
     with filelock.Lock("night", ttl=60):
-        assert governor.sessions_now(NOW, governor.DEFAULTS)["running"] == 2
+        assert count() == (1, 1)
         for sid in ("n-1", "n-2"):
             session(brain_home, sid)
-        assert governor.sessions_now(NOW, governor.DEFAULTS)["running"] == 2
-        digest.write_text("{", encoding="utf-8")                           # unreadable: never fewer
-        assert governor.sessions_now(NOW, governor.DEFAULTS)["running"] >= 2
+        assert count() == (1, 1)
+        digest.write_text("{", encoding="utf-8")   # unreadable: never fewer
+        assert count()[1] >= 1
 
 
-def test_without_the_app_the_records_and_the_night_count(ada, brain_home, monkeypatch):
+def test_without_the_app_the_records_count_as_before(ada, brain_home, monkeypatch):
     monkeypatch.delenv("LOCALAPPDATA")
     session(brain_home, "ide", "claude-vscode", turns=1)   # its record: what this mode counts
     session(brain_home, "done", "claude-vscode", turns=1, ended=True)
     session(brain_home, "p-1")
-    s = governor.sessions_now(NOW, governor.DEFAULTS)
-    assert s["running"] == 2 and s["source"] == "records"
+    assert governor.sessions_now(NOW, governor.DEFAULTS)["source"] == "records"
+    assert count() == (2, 1)
+    session(brain_home, "p-2", turns=1)   # its first turn ended: its record is counted, as before, and not twice
+    assert count() == (3, 1)
     with filelock.Lock("night", ttl=60):
-        assert governor.sessions_now(NOW, governor.DEFAULTS)["running"] == 3
+        assert count() == (3, 2)
 
 
 def test_the_cap_follows_the_weeks_room(ada, brain_home):

@@ -1,6 +1,6 @@
 """The green PRs no one merges (wi-brain-green-pr-waiting, the alert half): the open PRs of the repos this brain writes
 that are green, reviewed and without conflict, with how long each has waited and whose word it needs. Zero token,
-read-only: one ``gh pr list`` per repo.
+read-only.
 
 A repo is read when it is a registered project's (one with ``access: read`` is not loaded: the brain does not write
 it), has a GitHub remote and a checkout on this machine. Its PR **waits** when it is open, no draft, and:
@@ -18,8 +18,9 @@ It has waited since the last of its checks ended or its stamp was written, else 
 needs: the owner's; or a coordinator's too, where the run mode in force grants this repo's merges (brain.runmodes) and
 no file of the PR is held; the machine that merges the repo is named when it is another one (brain.merger).
 
-:func:`run` reads the repos at most every EVERY, called by ``brain alerts`` (not ``--quick``) for the brain's own
-project, and keeps the readings in ``<BRAIN_HOME>/cache/green-prs.json`` (derived: read again by the next pass);
+:func:`run`, called by ``brain alerts`` (not ``--quick``) for the brain's own project, reads each repo with one ``gh pr
+list`` (a second one while GitHub computes conflicts) and keeps the readings in ``<BRAIN_HOME>/cache/green-prs.json``
+(derived). A repo that was read is not asked again for EVERY; one that could not be is asked at each pass, alone.
 :func:`last` reads them back. A repo gh could not read keeps its last reading, dated, with why: :func:`alert` names it
 and never counts it as « none waiting ». The one alert, key ``green-prs``, opens once a PR has waited WAIT, so that a
 PR in the hands of its merger raises nothing, and lists them all, the longest first.
@@ -40,7 +41,7 @@ KEY = "green-prs"
 FIELDS = "number,title,isDraft,mergeable,headRefOid,createdAt,statusCheckRollup,files"
 LIMIT = 100                      # the open PRs of a repo read at most, the newest first
 FILES_MAX = 100                  # gh gives a PR's first files only: past that, its files are not all known
-EVERY = timedelta(minutes=30)    # a pass may run every few minutes: the readings younger than this are kept
+EVERY = timedelta(minutes=30)    # a pass may run every few minutes: a reading younger than this is kept
 WAIT = timedelta(hours=1)
 WORKERS = 4                      # repos read at once
 AGAIN = 5.0                      # seconds GitHub has to compute the conflicts it was first asked about
@@ -71,13 +72,12 @@ def last() -> dict:
 
 
 def run(root: Path | None = None, now: datetime | None = None) -> dict:
-    """The readings, taken again when they are EVERY old or one of them failed, and saved. Never raises: a run that
-    breaks is every repo's reading failed (the alerts pass goes on)."""
+    """The readings, each taken again once EVERY old or when it failed, and saved. Never raises: a run that breaks is
+    every repo's reading failed (the alerts pass goes on)."""
     from . import alerts
     now = now or alerts._now()
     was = last()
-    at = alerts._ts(was.get("at"))
-    if at and timedelta(0) <= now - at < EVERY and not any(r.get("error") for r in was["repos"].values()):
+    if was and all(_fresh(r, now) for r in was["repos"].values() or [{"at": was.get("at")}]):
         return was
     try:
         repos = _read_all(root, was.get("repos") or {}, now)
@@ -96,6 +96,13 @@ def run(root: Path | None = None, now: datetime | None = None) -> dict:
     return data
 
 
+def _fresh(r: dict, now: datetime) -> bool:
+    """The reading ``r`` holds: taken well, less than EVERY ago."""
+    from . import alerts
+    at = alerts._ts(r.get("at"))
+    return bool(at) and not r.get("error") and timedelta(0) <= now - at < EVERY
+
+
 def _read_all(root: Path | None, was: dict, now: datetime) -> dict:
     from . import alerts
     refs: dict[str, branches.RepoRef] = {}
@@ -104,10 +111,11 @@ def _read_all(root: Path | None, was: dict, now: datetime) -> dict:
             refs.setdefault(r.slug.lower(), r)
     cfg = config.load()
     mode = runmodes.mode(cfg)
+    out = {r.slug: was[r.slug] for r in refs.values() if _fresh(was.get(r.slug) or {}, now)}
+    due = [r for r in refs.values() if r.slug not in out]
     with ThreadPoolExecutor(WORKERS) as pool:
-        read = list(pool.map(_listed, refs.values()))
-    out = {}
-    for r, (rows, why) in zip(refs.values(), read, strict=True):
+        read = list(pool.map(_listed, due))
+    for r, (rows, why) in zip(due, read, strict=True):
         if rows is None:
             old = was.get(r.slug) or {}
             out[r.slug] = {"at": old.get("at") or "", "prs": old.get("prs") or [], "error": why}

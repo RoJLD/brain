@@ -184,8 +184,10 @@ def test_a_repo_not_read_keeps_its_last_reading_dated(world):
     assert level == "warn" and "acme/site#12 (8 h" in text and "as read 2026-11-02 12:00Z)" in text
     assert "not read: acme/site (gh pr list failed (HTTP 502))" in text
     world.prs[SITE] = []   # merged meanwhile: read again at the very next pass, and gone
+    world.calls.clear()
     text = world.read(NOW + greenprs.EVERY + timedelta(minutes=5))[1]
     assert "acme/site" not in text and "acme/lab#4" in text
+    assert world.calls == [SITE]   # the one that failed alone: the other's reading is five minutes old
 
 
 def test_the_repos_are_read_once_in_half_an_hour_and_the_readings_outlive_the_process(world):

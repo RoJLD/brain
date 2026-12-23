@@ -7,6 +7,7 @@ section: Fixes
   on a network share), it is edited as before, with a warning (`wi-brain-night-concurrency-fixes`).
 - A night that meets the account's usage limit stops for the `quota`, and one that finds Claude Code's login ended stops
   `blocked` and says who logs in: neither is a failed lot any more, and the lot stays queued. A session that wrote its
-  result before the limit cut its last words is done, and its PRs are gated.
-- The cap on parallel sessions (`usage.guard.sessions`) counts the headless sessions the desktop app does not show: a
-  `claude -p` or SDK session running now, and the lot a night is running.
+  result before the limit cut its last words is done: its PRs are gated, and the night stops there.
+- `brain usage guard` and the refusal of a session past the cap say how many headless sessions run beside those the
+  desktop app shows: a `claude -p` or SDK session running now, and the lot a night is running. The cap
+  (`usage.guard.sessions`) does not count them: no start that passed is refused.

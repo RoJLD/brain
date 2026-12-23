@@ -395,13 +395,21 @@ def test_a_limit_met_after_the_result_was_written_loses_neither_the_lot_nor_its_
         Fake(turns=[done(11)])(argv, None, 0)   # its result file is written
         return error_turn(result="You've hit your weekly limit · resets Oct 12, 2pm")(argv)
 
+    fake = Fake(turns=[turn, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    # its PR is gated, and the night stops there: the next lot would only meet the same limit
+    assert [r["state"] for r in d["lots"]] == ["done", "not_run"] and len(headless(fake)) == 1
+    assert d["stop"]["reason"] == "quota" and "weekly limit" in d["stop"]["detail"]
+    assert [g["number"] for g in d["lots"][0]["gate"]] == [11] and queued() == ["wi-b"]
+
+
+def test_a_limit_met_before_the_lot_was_done_lists_what_it_had_pushed(lots):
     def unfinished(argv):
         Fake(turns=[{"result": {"status": "continue", "prs": [{"repo": "acme/lab", "number": 12}]}}])(argv, None, 0)
         return error_turn(result="You've hit your weekly limit · resets Oct 12, 2pm")(argv)
-    d = nq.run(settings(), runner=Fake(turns=[turn, unfinished]), quota=quota(40.0), now=lambda: NOW)
-    assert [r["state"] for r in d["lots"]] == ["done", "stopped"] and d["stop"]["reason"] == "quota"
-    assert [g["number"] for g in d["lots"][0]["gate"]] == [11] and queued() == ["wi-b"]
-    assert "acme/lab#12: pushed by wi-b, which stopped: never gated" in "\n".join(nq.render_digest(d))
+    d = nq.run(settings(), runner=Fake(turns=[unfinished]), quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "stopped" and queued() == ["wi-a", "wi-b"]
+    assert "acme/lab#12: pushed by wi-a, which stopped: never gated" in "\n".join(nq.render_digest(d))
 
 
 def test_a_run_killed_while_its_prs_are_gated_leaves_the_lot_in_its_digest(lots, monkeypatch):
@@ -415,6 +423,19 @@ def test_a_run_killed_while_its_prs_are_gated_leaves_the_lot_in_its_digest(lots,
     d, left = seen[0]
     assert left == ["wi-b"] and [(r["id"], r["state"]) for r in d["lots"]] == [("wi-a", "done")]
     assert "acme/lab#11: pushed by wi-a, which was done: never gated" in "\n".join(nq.render_digest(d))
+
+
+def test_a_night_stopped_between_two_gates_lists_the_pr_no_gate_saw(lots, monkeypatch):
+    def gate(p, lot, lr, st, runner):
+        if p["number"] == 12:
+            raise KeyboardInterrupt
+        return {**p, "state": "held", "why": "merges off"}
+    monkeypatch.setattr(nightgate, "gate_pr", gate)
+    with pytest.raises(KeyboardInterrupt):
+        nq.run(settings(), runner=Fake(turns=[done(11, 12, 13)]), quota=quota(40.0), now=lambda: NOW)
+    text = "\n".join(nq.render_digest(nq.latest_digest()[1]))
+    assert "acme/lab#11: merges off" in text and "acme/lab#11: pushed" not in text
+    assert all(f"acme/lab#{n}: pushed by wi-a, which was done: never gated" in text for n in (12, 13))
 
 
 def test_a_lot_that_ran_well_is_not_judged_on_its_words(lots):
