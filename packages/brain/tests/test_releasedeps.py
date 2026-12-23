@@ -138,6 +138,21 @@ def test_what_cannot_be_read_holds_nothing_and_says_why(engine, monkeypatch):
 
 
 @needs_git
+def test_a_pin_git_would_read_as_an_option_never_reaches_it(engine, make_repo, tmp_path):
+    """config.json is text: « --output=FILE » as the pin, now or in its history, would have git log write that file."""
+    brain, _, conf = engine
+    asked = tmp_path / "asked"
+    (brain / config.FILE).write_text(conf(f"--output={asked.as_posix()}"), encoding="utf-8")
+    gate = releasedeps.read(brain)
+    assert gate.state == "unreadable" and "not a tag" in gate.error and "not checked" in gate.lines()[0]
+    assert not gate.holds(done("motor #4"), item())
+    make_repo.commit(brain, {config.FILE: conf(f"--output={asked.as_posix()}")}, "2026-11-10T12:00:00Z", "a bad pin")
+    make_repo.commit(brain, {config.FILE: conf("v0.2.0")}, "2026-11-11T12:00:00Z", "the pin back")
+    assert releasedeps.read(brain).state == "read"
+    assert not list(tmp_path.glob("asked*"))   # git would have written « asked..v0.2.0 » for the history's
+
+
+@needs_git
 def test_a_registry_that_cannot_be_read_leaves_the_gate_unreadable(engine, monkeypatch):
     def broken(*_):
         raise ValueError("bad registry")

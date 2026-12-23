@@ -131,8 +131,11 @@ class Gate:
 
 
 def _numbers(clone: Path, span: str) -> set[int]:
-    """The pull requests merged on the first-parent line of ``span``."""
+    """The pull requests merged on the first-parent line of ``span``, a config's pin or one that starts with it: one git
+    would read as an option (``--output=FILE`` writes that file) is no tag and never reaches it."""
     from . import closemerged
+    if span.startswith("-"):
+        raise closemerged.CloseError(f"the pin {span[:60]!r} is not a tag")
     out = set()
     for line in closemerged._git(clone, "log", "--first-parent", "--format=%s", span, "--").splitlines():
         m = closemerged.MERGE.match(line.strip())
