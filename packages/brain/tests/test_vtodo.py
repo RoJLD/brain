@@ -122,7 +122,7 @@ def test_the_dates_follow_rfc_5545(props, want):
     ({"every": "yearly", "due": "2027-01-01"}, ["DUE;VALUE=DATE:20270101"]),
     ({"every": "weekly:mon,thu", "due": "2026-12-07"}, ["DUE;VALUE=DATE:20261207"]),
     ({"every": "monthly:31", "scheduled": "2027-01-31"}, ["X-BRAIN-SCHEDULED;VALUE=DATE:20270131"]),
-    ({"every": "monthly", "start": "2027-01-30"}, ["DTSTART;VALUE=DATE:20270130"]),
+    ({"every": "monthly", "start": "2027-01-29"}, ["DTSTART;VALUE=DATE:20270129"]),
     ({"every": "monthly", "start": "2027-01-28"}, ["DTSTART;VALUE=DATE:20270128", "RRULE:FREQ=MONTHLY"]),
     ({"every": "yearly", "start": "2028-02-29"}, ["DTSTART;VALUE=DATE:20280229"]),
     ({"every": "yearly", "start": "2027-01-31"}, ["DTSTART;VALUE=DATE:20270131", "RRULE:FREQ=YEARLY"]),
@@ -210,6 +210,7 @@ def test_a_long_line_is_folded_at_75_octets_inside_no_character():
     assert all(len(p.encode("utf-8")) <= 75 for p in parts) and all(p[0] == " " for p in parts[1:])
     assert vtodo.fold(line).replace("\r\n ", "") == line
     assert vtodo.fold("x" * 75) == "x" * 75 and vtodo.fold("x" * 76) == "x" * 75 + "\r\n x"
+    assert [len(p) for p in vtodo.fold("x" * 300).split("\r\n")] == [75, 75, 75, 75, 4]   # the space counts
 
 
 def test_the_file_is_one_calendar():
@@ -329,15 +330,14 @@ def test_an_id_two_projects_share_is_written_once_and_said(brain, capsys):
     assert _read(brain / "tasks.ics")["wi-lab"]["SUMMARY"] == "Order the glassware"
 
 
-def test_a_store_not_read_is_said_and_floors_not_read_stop_the_export(brain, capsys):
+def test_a_store_not_read_or_missing_is_said(brain, capsys):
     (brain / "garden" / "notes" / "graph" / "nodes" / "work.yaml").write_text("- {id: [\n", encoding="utf-8")
     code, _, err = _run(capsys, "--ics", str(brain / "tasks.ics"), "--all")
     assert code == 0 and set(_read(brain / "tasks.ics")) == {"wi-lab"}
     assert [x for x in err.splitlines() if "not read, " in x and x.endswith(": garden")]
-    (brain / "tasks.ics").unlink()
-    (brain / "lab" / "scopes.yaml").write_text("v: 1\nscopes: [\n", encoding="utf-8")
-    code, _, err = _run(capsys, "--ics", str(brain / "tasks.ics"), "--all")
-    assert code == 1 and "cannot be read" in err and not (brain / "tasks.ics").exists()
+    _swap(brain / "lab" / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, more/graph],")
+    code, _, err = _run(capsys, "--ics", str(brain / "tasks.ics"))
+    assert code == 0 and "not read, no graph to read at more/graph, its tasks are unknown: lab\n" in err
 
 
 def test_an_agents_session_exports_no_personal_task_but_its_own_projects(brain, capsys, monkeypatch):
@@ -390,20 +390,73 @@ def test_a_personal_store_another_project_lists_is_counted_for_a_session(brain, 
 
 @pytest.mark.parametrize("name, old, new", [
     ("projects.yaml", "parent: drawer", "parent: drawr"),   # a place nothing declares
+    ("projects.yaml", "parent: drawer", "parent: [drawer]"), ("projects.yaml", "parent: drawer", "parent: purse"),
+    ("projects.yaml", "parent: drawer", "parent: pro, classes: confidential"),
     ("scopes.yaml", "floor: confidential", "floor: confidental"),   # a class that is none
-    ("scopes.yaml", "floor: confidential", "floor: secret")])
-def test_a_floor_that_is_not_understood_keeps_its_project_in_the_brain(brain, capsys, name, old, new):
+    ("scopes.yaml", "{floor: confidential}", "confidential"), ("scopes.yaml", "{floor: confidential}", "{flor: secret}"),
+    ("scopes.yaml", "{floor: confidential}", "{floor: }"), ("scopes.yaml", "  drawer:", "  purse:"),
+    ("scopes.yaml", "v: 1", "v: ["), ("scopes.yaml", None, None),   # not readable, missing
+    ("config.json", '"v": 1', '"v": 1,,'),
+    ("config.json", '"v": 1', '"v": 1, "classes": {"stores": {"g": {"class": "Confidential", "paths": ["x"]}}}'),
+    ("config.json", '"v": 1', '"v": 1, "classes": {"stores": {"g": {"class": "confidential", "paths": "x"}}}')])
+def test_nothing_is_exported_while_what_is_confidential_cannot_be_told(brain, capsys, monkeypatch, name, old, new):
     _purse(brain)
-    _swap(brain / "lab" / name, old, new)
+    if old is None:
+        (brain / "lab" / name).unlink()
+    else:
+        _swap(brain / "lab" / name, old, new)
+    code, out, err = _run(capsys, "--ics", str(brain / "t.ics"), "--all")
+    assert code == 1 and out == "" and "what is confidential cannot be told, nothing is exported" in err
+    assert not (brain / "t.ics").exists()
+    monkeypatch.setenv("CLAUDECODE", "1")   # the error's words may name a project of the personal sphere
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 1 and out == "" and not any(w in err for w in ("purse", "drawer", "drawr", "garden"))
+
+
+@pytest.mark.parametrize("old, new", [("floor: confidential", "floor: secret"),
+                                      ("parent: personal, classes", "parent: pro, classes")])
+def test_a_floor_is_read_along_the_whole_chain(brain, capsys, old, new):
+    _purse(brain)
+    _swap(brain / "lab" / "scopes.yaml", old, new)
+    _swap(brain / "lab" / "scopes.yaml", "  drawer:", "  box: {parent: drawer, type: folder, title: A box}\n  drawer:")
+    _swap(brain / "lab" / "projects.yaml", "parent: drawer", "parent: box")
     code, out, err = _run(capsys, "--ics", "-", "--all")
     assert code == 0 and "UID:wi-prune" in out and "bill" not in out + err and f"{KEPT}: purse\n" in err
 
 
-def test_with_no_scope_tree_a_project_placed_under_a_node_stays_in_the_brain(brain, capsys):
-    _purse(brain)
-    (brain / "lab" / "scopes.yaml").unlink()
+def test_every_store_a_confidential_project_lists_is_kept(brain, capsys):
+    _store(brain / "shared", _task("wi-shared", "The invented secret", "typology: life"))
+    _swap(brain / "lab" / "projects.yaml", "purse: {root: ../purse,",
+          "purse: {root: ../purse, stores: [notes/graph, ../shared/notes/graph],")
+    _swap(brain / "lab" / "projects.yaml", "garden: {root: ../garden,",
+          "garden: {root: ../garden, stores: [../shared/notes/graph, notes/graph],")
     code, out, err = _run(capsys, "--ics", "-", "--all")
-    assert code == 1 and out == "" and f"{KEPT}: lab, garden, purse\n" in err
+    assert code == 0 and "UID:wi-prune" in out and "secret" not in out and f"{KEPT}: 1 store(s) of garden, purse\n" in err
+
+
+@pytest.mark.parametrize("entry", ["access: read", "access: wriet", "status: archived", "kind: knowledge"])
+def test_a_confidential_project_the_registry_does_not_load_still_keeps_its_stores(brain, capsys, entry):
+    _purse(brain)
+    projects = brain / "lab" / "projects.yaml"
+    _swap(projects, "purse: {root: ../purse,", f"purse: {{root: ../purse, {entry},")
+    _swap(projects, "lab: {root: .,", "lab: {root: ., stores: [notes/graph, ../purse/notes/graph],")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert "bill" not in out + err and (code == 1 or f"{KEPT}: 1 store(s) of lab\n" in err)
+
+
+def test_an_unregistered_folder_goes_by_the_project_that_holds_it(brain, capsys, monkeypatch):
+    for held in ("purse", "loose"):
+        _store(brain / held / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
+    for folder, want in (("purse", 1), ("loose", 0)):
+        monkeypatch.chdir(brain / folder / "bank")
+        code, out, err = _run(capsys, "--ics", "-")
+        assert code == want and ("Owe nothing" in out) == (want == 0)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.chdir(brain / "lab")
+    for view in ("--review", "--week"):
+        capsys.readouterr()
+        assert cli.main(["--root", str(brain / "purse" / "bank"), "agenda", view]) == 2
+        assert "Owe" not in "".join(capsys.readouterr())
 
 
 def test_a_store_declared_confidential_is_left_out_as_graph_export_refuses_it(brain, capsys):

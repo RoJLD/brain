@@ -1110,9 +1110,10 @@ brain agenda --review --all --json       # as data: each project's goals, waitin
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
-said (a project's class floor, or one that is not understood; its stores wherever another project lists them; a store
-`config.json` classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1:
-nothing was written (no task, or class floors that cannot be read):
+said (a project under such a class floor; every store it lists, wherever else it is listed; a store `config.json`
+classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
+written, for there is no task, or `brain check` finds an error in `config.json`'s classes or in the scope tree, and what
+is confidential cannot be told:
 
 ```bash
 brain agenda --ics tasks.ics --scope personal

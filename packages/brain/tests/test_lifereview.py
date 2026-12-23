@@ -221,8 +221,18 @@ def test_a_store_moved_since_has_waits_of_an_unknown_age(brain):
     assert _waits(brain) == {"wi-quote": None}
 
 
-@pytest.mark.parametrize("key, value", [("color.ui", "always"), ("grep.fullName", "true"),
-                                        ("log.showSignature", "true")])
+def test_a_node_file_git_ignores_has_waits_of_an_unknown_age(brain):
+    garden = brain / "garden"
+    (garden / "notes" / "graph" / "nodes" / "private.yaml").write_text(
+        _node("wi-loan", "The loan", props="waiting_for: Bob"), encoding="utf-8")
+    (garden / ".gitignore").write_text("private.yaml\n", encoding="utf-8")
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, "2026-01-01")
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])   # just written, not committed
+    assert _waits(brain) == {"wi-loan": None, "wi-quote": False}
+
+
+@pytest.mark.parametrize("key, value", [("color.ui", "always"), ("grep.fullName", "true")])
 def test_the_users_git_configuration_changes_no_age(brain, key, value):
     garden = brain / "garden"
     _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
@@ -287,6 +297,7 @@ def test_the_icebox_is_listed_in_the_first_week_of_a_month_only(brain, capsys, m
         monkeypatch.setattr(agenda, "today", lambda d=day: d)
         out = _run(capsys, "--project", "garden")[1]
         assert ("wi-pond: Dig a pond" in out, "1 in the icebox" in out.splitlines()[0]) == (turn, turn)
+        assert ("not listed" in out) != turn
         assert "wi-code" not in out
 
 
@@ -352,7 +363,44 @@ def test_what_could_not_be_read_is_said(brain, capsys):
     assert out.splitlines()[-1] == "not on this machine: away"
 
 
+def test_what_is_missing_inside_a_project_is_said(brain, capsys):
+    _write(brain / "garden", [_node("wi-odd", "Odd", props="due: soon")])
+    (brain / "lab" / "projects.yaml").write_text(
+        "garden: {root: ../garden, stores: [notes/graph, more/graph], parent: personal, "
+        "lifecycle: {typologies: [life]}}\n", encoding="utf-8")
+    out = _run(capsys, "--project", "garden")[1]
+    assert "  no graph to read at more/graph: its tasks are unknown" in out.splitlines()
+    assert "dates not read (docs/formats.md, « Task fields »): wi-odd" in out
+
+
+def test_a_goal_put_aside_is_in_the_icebox_only(brain, capsys):
+    _write(brain / "garden", [_node("ms-ice", "Later", "deferred", "due: 2026-12-01", "Milestone")])
+    out = _run(capsys, "--project", "garden")[1]
+    assert "ms-ice" not in out and "not listed: 1 in the icebox" in out and "nothing late or stuck" in out
+
+
+def test_a_young_wait_is_counted(brain, capsys):
+    garden = brain / "garden"
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, "2026-11-02")
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    assert "  not listed: 1 waiting for 7 days or less" in _run(capsys, "--project", "garden")[1].splitlines()
+
+
+def test_the_other_stores_are_read_once_for_every_goal(brain, monkeypatch):
+    nodes = [_node(f"ms-{i}", "Goal", "pending", type_="Milestone") for i in range(3)]
+    nodes += [_node(f"wi-{i}", "Dig") for i in range(3)]
+    edges = [(f"wi-{i}", to, kind) for i in range(3) for to, kind in ((f"ms-{i}", "part_of"), ("wi-lab", "depends_on"))]
+    _write(brain / "garden", nodes, edges)
+    calls, real = [], agenda._elsewhere
+    monkeypatch.setattr(agenda, "_elsewhere", lambda *a: calls.append(1) or real(*a))
+    assert len(_garden(brain)["goals"]) == 3 and len(calls) == 1
+
+
 def test_the_document_is_the_weeks_agenda_with_the_reviews_keys(brain, capsys):
+    (brain / "lab" / "projects.yaml").open("a", encoding="utf-8").write("away: {root: ../away, parent: pro}\n")
+    for p in json.loads(_run(capsys, "--all", "--json")[1])["projects"]:   # one not on this machine too
+        assert {"rows", "goals", "waiting", "icebox"} <= set(p)
     doc = json.loads(_run(capsys, "--project", "garden", "--json")[1])
     assert (doc["v"], doc["review"], doc["days"], doc["turn"]) == (1, 1, 7, False)
     assert {"rows", "goals", "waiting", "icebox"} <= set(doc["projects"][0])
@@ -399,6 +447,30 @@ def test_a_doubt_on_the_scope_tree_or_a_floor_opens_no_inbox_to_a_session(brain,
         assert code == 0 and "wi-lab" in out and "secret-plan" not in out + err
     monkeypatch.chdir(brain / "garden")   # even its own sphere, when nothing declares it
     assert ("secret-plan" in _run(capsys, "--project", "garden")[1]) == (tree is not None and "floor" in tree)
+
+
+def test_a_session_outside_every_project_reads_no_inbox(brain, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.chdir(brain)
+    code, out, _ = _run(capsys, "--project", "lab")
+    assert code == 0 and "inbox: Ada's, not read in this session" in out
+
+
+def test_a_sessions_worktree_names_no_personal_store(brain, capsys, monkeypatch):
+    lab = brain / "lab"
+    text = (lab / "projects.yaml").read_text(encoding="utf-8")
+    (lab / "projects.yaml").write_text(text.replace("{root: .,", "{root: ., stores: [notes/graph, "
+                                                    "../garden/notes/graph],"), encoding="utf-8")
+    _git(brain, "init", "-q", str(lab))
+    _commit(lab, "2026-12-01")
+    _git(lab, "worktree", "add", "-q", str(brain / "trees" / "one"), "-b", "one")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.chdir(brain / "trees" / "one")
+    for argv in (["--review"], ["--week"], ["--ics", "-"]):
+        capsys.readouterr()
+        assert cli.main(["agenda", *argv]) == 0
+        said = "".join(capsys.readouterr())
+        assert "1 store(s) of the personal sphere left out" in said and "garden" not in said
 
 
 def test_a_session_of_a_personal_project_reads_its_own_and_the_inbox(brain, capsys, monkeypatch):

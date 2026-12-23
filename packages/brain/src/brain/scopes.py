@@ -789,8 +789,9 @@ def in_personal(tree: Tree, name: str) -> bool:
 
 
 def withheld(tree: Tree, name: str) -> bool:
-    """Whether what ``name`` holds never leaves the brain in clear: a class floor of confidential or stricter along its
-    chain, or one that cannot be told (a floor that is no class, a place that is unknown): fail closed."""
+    """Whether what ``name`` holds never leaves the brain in clear: a class floor of confidential or stricter anywhere
+    along its chain, a floor that is no class, a place that is unknown. A declaration of another shape is passed over
+    when the tree is read: a caller that writes asks :func:`check` first."""
     from .classes import CLASSES, RANK
     return unplaced(tree, name) or any(c not in CLASSES or RANK[c] >= RANK[CONFIDENTIAL]
                                        for _, c in floors(tree, name))

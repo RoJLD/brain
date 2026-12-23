@@ -353,16 +353,17 @@ table, for what RFC 5545 asks of the dates:
   or that day's midnight in the due's zone), and one that is not before it is no `DTSTART`. `X-BRAIN-START` holds the
   `start` whenever `DTSTART` does not say it exactly.
 - A recurring task has its `RRULE` only when an application repeats it as `brain task done` does. The date that
-  command moves, the first of `due`, `scheduled` and `start`, is then on the rule's days, in UTC too, and not after
-  the 28th of a month or on 29 February when the rule goes by months or years. It is `DTSTART`, unless it is the
-  `due`: the occurrences are then equally spaced, and `DTSTART` is the `start` when it is on the rule's days, else the
+  command moves, the first of `due`, `scheduled` and `start`, is then on the rule's days: under a rule that names days,
+  or goes by months or years, the same day in UTC; under a monthly one, not after the 28th; under a yearly one, not 29
+  February. It is `DTSTART`, unless it is the `due`: the occurrences are then equally spaced, and `DTSTART` is the `start` when it is on the rule's days, else the
   occurrence before the `due`. Otherwise (a `due` every month, every year or on several days of the week, among
   others) the task's own dates are written alone. `X-BRAIN-EVERY` always holds `every` as written. A closed task has
   no `RRULE`: its next occurrence is another item.
-- An id two projects share is written once, the second said. A date or an `every` outside its grammar is not written,
-  its task is.
-- Nothing confidential or stricter is written: a project under such a class floor, or whose floor or place in the scope
-  tree is not understood, its stores wherever they are listed, and a store `config.json` classes so.
+- An id two projects share is written once, the second said. A date outside its grammar is not written, an `every`
+  outside it only as `X-BRAIN-EVERY`; their task is.
+- Nothing confidential or stricter is written: a project under such a class floor, every store it lists, wherever else
+  it is listed, and a store `config.json` classes so. No file is written while `brain check` finds an error in
+  `config.json`'s classes or in the scope tree.
 
 The import, and the adapters of a service (CalDAV, Todoist, TickTick), are not built.
 

@@ -35,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
+from functools import cache
 from pathlib import Path
 
 from . import chain, config, crossstore, decisions, faults, gestures, paths, projects, resume, scopes, tasks, typologies
@@ -46,7 +47,7 @@ LISTED = BUCKETS[:4]            # what the commands list, and the tab by default
 DUE = ("overdue", "due")        # what the scope selector counts
 WORDS = {"overdue": "overdue", "due": "due", "scheduled": "scheduled", "next": "next action(s)",
          "waiting": "waiting on someone", "held": "blocked or behind another item", "later": "later"}
-MILESTONE_CLOSED = ("reached", "dropped", "done")   # a work item is open by brain.tasks.OPEN
+MILESTONE_CLOSED = ("reached", "dropped", "done", "deferred")   # deferred: put aside; a work item: brain.tasks.OPEN
 PRIORITIES = ("P0", "P1", "P2", "P3")
 NO_AREA = "(no area)"
 NOT_HERE = "not on this machine"
@@ -237,8 +238,13 @@ def _left_out(store: Path, without: scopes.Sphere) -> bool:
 
 def seen(p: projects.Project, without: scopes.Sphere) -> projects.Project:
     """``p`` with the stores the caller sees (projects ``stores_of``: its root's own when it lists none): one of the
-    personal sphere is left out where another project lists it."""
-    stores = [s for s in projects.stores_of(p) if not _left_out(s, without)]
+    personal sphere is left out where another project lists it. In an agent's session so is one outside the project's
+    root that is not there (a linked worktree moves a relative path off its registered place): its path may name a
+    project of that sphere."""
+    def unsure(s: Path) -> bool:
+        return without is not scopes.NO_SPHERE and not s.resolve().is_relative_to(p.root.resolve()) \
+            and not (s / "nodes").is_dir()
+    stores = [s for s in projects.stores_of(p) if not _left_out(s, without) and not unsure(s)]
     return p if stores == p.stores else replace(p, stores=stores)
 
 
@@ -288,6 +294,7 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
     try:
         whole = st if st is not None and mine is p else status._store(mine)
 
+        @cache   # read once, whoever asks: the rows, then each goal of the review
         def elsewhere() -> dict[str, str]:
             return _elsewhere(root, mine.stores, without)
         found, unread = rows(whole, cat, p.lifecycle, first, days, elsewhere=elsewhere)
@@ -308,7 +315,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None, days: i
     tree, cat = scopes.load(root), typologies.load(config.load(root))
     without = unseen(root)
     found = [_project(p, (stores or {}).get(p.name), sphere_of(tree, p.name), cat, first, days, root, without, more)
-             for p in projs if p.name not in without.names]
+             for p in projs if not (without.names and projects.holder(p, root) in without.names)]
     return {"v": V, "from": first.isoformat(), "to": (first + timedelta(days=days - 1)).isoformat(), "days": days,
             "left_out": len(projs) - len(found), "projects": found}
 

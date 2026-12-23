@@ -109,14 +109,17 @@ def _waiting(read: agenda.Read) -> list[dict]:
     rows = {r["id"]: r for r in read.rows}
     mine = [rows.get(str(n["id"])) or agenda._row(n, "waiting", None, read.first)
             for n in agenda.open_tasks(read.store.nodes.values(), read.cat, read.project.lifecycle)
-            if agenda._text(agenda._props(n).get("waiting_for")) and n.get("status") != DEFERRED]
+            if agenda._text(agenda._props(n).get("waiting_for"))]
     if not mine:
         return []
     then: dict[str, dict[str, str] | None] = {}   # each id with what its own store said, the last store's as the graph
     for store in read.project.stores:
         if (store / "nodes").is_dir():
             said = waits_on(store, read.first - timedelta(days=WAIT_DAYS + 1))
-            then.update(dict.fromkeys(graph.node_index(store), said))
+            # a file git ignores in a store it tracks has no history either
+            ignored = (_git(store, "ls-files", "-z", "-o", "-i", "--exclude-standard", "--", "nodes") or "").split("\0")
+            then.update({i: None if f"nodes/{f.name}" in ignored else said
+                         for i, (f, _) in graph.node_index(store).items()})
     out = [{**r, "old": _old(then.get(r["id"]), r)} for r in mine]
     return sorted(out, key=lambda r: (r["day"] or "9999", r["priority"] or "P9", r["id"]))
 
@@ -131,7 +134,7 @@ def _goals(read: agenda.Read) -> list[dict]:
     """The open goals none of whose open items can move, each with how many it holds (``open_items``)."""
     st, out = read.store, []
     for g in agenda.open_tasks(st.nodes.values(), read.cat, read.project.lifecycle):
-        if g.get("type") != "Milestone" or g.get("status") == DEFERRED:
+        if g.get("type") != "Milestone":
             continue
         mine = [st.nodes[i] for i in st.milestone_items(g["id"]) if st.status(i) in tasks.OPEN]
         held = agenda._held(mine, st, read.elsewhere)
@@ -186,6 +189,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None, first: 
     icebox has its ``turn``."""
     first = first or agenda.today()
     doc = agenda.collect(projs, root, agenda.WEEK, first=first, more=part)
+    doc["projects"] = [{"goals": [], "waiting": [], "icebox": [], **p} for p in doc["projects"]]   # one not read too
     return {**doc, "review": V, "inbox": inbox(root), "turn": first.day <= TURN_DAYS}
 
 

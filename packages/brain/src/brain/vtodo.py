@@ -10,9 +10,10 @@ The mapping is docs/formats.md's (« Task fields »), its contract. What RFC 554
   does.
 - **An RRULE is written only when an application repeats the task as the brain does** (:func:`_repeats_from`): the
   brain moves the first of ``due``, ``scheduled`` and ``start`` to the rule's next day (brain.tasks ``occurrence``), an
-  application repeats DTSTART and keeps the length to DUE (3.8.5.3). So that date is itself on the rule's days, in UTC
-  too, and never after the 28th of a month (RFC 5545 skips a shorter month, the brain takes its last day). It is
-  DTSTART, unless it is a ``due``: DTSTART is then the ``start``, else the occurrence before (a bin due every Monday
+  application repeats DTSTART and keeps the length to DUE (3.8.5.3). So under a rule that names days, or goes by months
+  or years, that date is itself on the rule's days, the same day in UTC; under a monthly one it is not after the 28th
+  (RFC 5545 skips a shorter month, the brain takes its last day), under a yearly one not 29 February. It is DTSTART,
+  unless it is a ``due``: DTSTART is then the ``start``, else the occurrence before (a bin due every Monday
   starts the Monday before), and the occurrences are equally spaced (a rent due on the 1st of each month would drift
   from the second repeat on). Otherwise the task is written with its own dates alone.
 - ``X-BRAIN-EVERY`` always holds ``every`` as written, and the next occurrence reaches the file once the store holds it.
@@ -22,10 +23,12 @@ The mapping is docs/formats.md's (« Task fields »), its contract. What RFC 554
 A closed task has no RRULE: its next occurrence is another item of the store, which carries it.
 
 **What is left out**, and said (the file leaves the brain in clear): the projects under a class floor of confidential or
-stricter, or whose floor or place in the scope tree is not understood (brain.scopes ``withheld``); their stores, where
-another project lists them; a store config.json classes as confidential or stricter (brain.jsonld ``store_class``, as
-``brain graph export``); those an agent's session does not see (brain.agenda ``unseen``); a second task with an id
-already written (an id is a UID). A task put aside (``deferred``) has no VTODO status: it is not exported.
+stricter (brain.scopes ``withheld``), an unregistered one inside such a project's root, and every store they list,
+where another project lists it too; a store config.json classes as confidential or stricter (brain.jsonld
+``store_class``, as ``brain graph export``); those an agent's session does not see (brain.agenda ``unseen``); a second
+task with an id already written (an id is a UID). A task put aside (``deferred``) has no VTODO status: it is not
+exported. **Nothing at all is written** while ``brain check`` finds an error in config.json's classes or in the scope
+tree (:func:`_trusted`): a class or a place that is not understood would protect nothing.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
-from . import agenda, classes, config, faults, jsonld, projects, scopes, tasks
+from . import agenda, classes, config, faults, gestures, jsonld, projects, scopes, tasks
 
 PRODID = "-//brain//brain agenda --ics//EN"
 FOLD = 75   # octets a line holds at most, its line break left out (3.1)
@@ -213,18 +216,36 @@ def _open_stores(cfg: config.Config, p: projects.Project, kept: scopes.Sphere) -
             and not jsonld.refusal(*jsonld.store_class(cfg, s, ""), ceiling="private")]
 
 
-def _may_leave(projs: list[projects.Project], root: Path | None) -> tuple[list[projects.Project], list[str]]:
-    """(``projs`` with the stores that may leave the brain, what is kept: a project, or « 1 store(s) of » one). A project
-    the caller does not see passes as it is: the agenda counts it, and nothing names it."""
+def _doubts(cfg: config.Config, root: Path | None) -> list[str]:
+    """What the brain's own checks refuse in config.json, its classes and its scope tree: a class or a place written so
+    is passed over by every reader, so what it protects cannot be told."""
+    return ([cfg.error] if cfg.error else []) + classes.stores(cfg)[1] + scopes.check(root, cfg)[0]
+
+
+def _trusted(root: Path | None) -> config.Config:
+    """config.json, once nothing in it nor in the scope tree is in doubt; ClassError otherwise: no class is guessed."""
     cfg = config.load(root)
-    classes.scope_nodes(cfg)   # ClassError when scopes.yaml cannot be read: no floor is guessed
-    tree, reg, unseen = scopes.load(root, cfg), projects.load(root), agenda.unseen(root).names
-    names = frozenset(n for n in {*reg, *(p.name for p in projs)} if scopes.withheld(tree, n))
-    kept = scopes.Sphere(names, frozenset(agenda._stores_of(reg, names)))
+    doubts = _doubts(cfg, root)
+    if doubts:
+        why = "" if gestures.agent_session() else f" ({doubts[0]})"   # its words may name a project of any sphere
+        raise classes.ClassError(f"the classes and the scope tree hold {len(doubts)} error(s){why}: what is confidential "
+                                 "cannot be told, nothing is exported (brain check)")
+    return cfg
+
+
+def _may_leave(projs: list[projects.Project], root: Path | None) -> tuple[list[projects.Project], list[str]]:
+    """(``projs`` with the stores that may leave the brain, what is kept: a project, or « 1 store(s) of » one). Every
+    store a withheld project lists is kept, wherever another one lists it and whether or not the registry loads that
+    project. A project the caller does not see passes as it is: the agenda counts it, and nothing names it."""
+    cfg = _trusted(root)
+    tree, reg, unseen = scopes.load(root, cfg), projects.declared(root), agenda.unseen(root).names
+    names = frozenset(n for n in {*reg, *tree.nodes, *(p.name for p in projs)} if scopes.withheld(tree, n))
+    kept = scopes.Sphere(names, frozenset(projects._norm(Path(s).resolve()) for n in names & set(reg)
+                                          for s in projects.stores_of(reg[n])))
     out, said = [], []
     for p in projs:
-        every = projects.stores_of(p)
-        mine = every if p.name in unseen else [] if p.name in names else _open_stores(cfg, p, kept)
+        every, whose = projects.stores_of(p), projects.holder(p, root)
+        mine = every if whose in unseen else [] if whose in names else _open_stores(cfg, p, kept)
         if mine:
             out.append(p if mine == every else replace(p, stores=mine))
         if len(mine) < len(every):
@@ -244,7 +265,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict
     """What the file holds and what it does not: ``{tasks, left_out, stores_left_out, kept, twice, unread, errors,
     seen}``. ``left_out`` and ``stores_left_out``: how many projects and stores this caller does not see; ``kept``: what
     its class keeps in the brain; ``errors``: {why: the projects not read whole}; ``seen``: how many were looked at.
-    ClassError when the floors cannot be read."""
+    ClassError when what is confidential cannot be told (:func:`_trusted`)."""
     may, kept = _may_leave(list(projs), root)
     doc = agenda.collect(may, root, more=_part)
     out: dict = {"tasks": [], "left_out": doc["left_out"], "kept": kept, "twice": [], "unread": [], "errors": {},

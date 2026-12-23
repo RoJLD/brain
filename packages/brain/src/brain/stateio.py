@@ -419,6 +419,8 @@ def write_atomic(path: Path, text: str, mode: int | None = None) -> None:
     finally:
         if tmp.exists():
             try:
+                if mode is not None:   # Windows removes no read-only file
+                    os.chmod(tmp, 0o600)
                 tmp.unlink()
             except OSError:
                 pass
