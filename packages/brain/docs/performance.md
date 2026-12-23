@@ -57,6 +57,44 @@ The commands that stay up waiting (`brain serve`, `brain mcp serve`, `brain tui`
 ship`) are neither judged nor load. Only brain runs are seen: what else kept the machine busy is in its history (`brain
 sample --tick`).
 
+## What ran at the peak: `python -m brain.perfmachine`
+
+```
+python -m brain.perfmachine [--day YYYY-MM-DD | --since 7d] [--host HOST] [--top N] [--json]
+```
+
+It answers « what are we doing when the machine is at its highest? »: the samples of `brain sample --tick` joined by
+time with the exec, events, guards and token ledgers (`brain.perfmachine`, `wi-brain-perf-machine-join`), for today by
+default. Local, read only, at zero token, in UTC. Measured on a loaded machine: 5 to 8 s for a day, 12 s for 28 days;
+most of it reads the exec ledger's last 28 days, so it grows with what that ledger holds.
+
+- **What is known comes first**: the samples, the time they cover, the gaps of 15 min or more, and each ledger. What is
+  not known is said, and is `null` in `--json`, never 0: a ledger that is not there (« no guards ledger for 2026-12 »,
+  listed in `missing`), a peak on a day or in a month the ledger has no file for (its `absent`) or before its first
+  line, a measure a sample lacks, the tokens after the token ledger's last write (« token ledger as of 10:30 »).
+- **A peak** is the samples within a tenth of the period's highest value, those 5 min apart or less taken as one, for
+  the CPU and for the committed memory. The longest come first, and the one with the highest value is always shown. The
+  line follows the period, so a quiet day has its peaks too.
+- **Its label** says what ran. CPU: the owners of the samples (suites, sessions, brain commands, MCP servers, other
+  programs) in % of the whole machine, all its cores, the three biggest and the others' sum, for example `pytest
+  (session lot-x) 61 %, brain check x2 12 %, unattributed 9 %`. Memory: what grew against its usual, `mcp node 12.0 GiB
+  (usually 1.5)`. Under it: the brain runs of 1 s or more alive in the peak, the sessions active, started and ended, the
+  guard's runs and decisions, and the tokens of the hours it touches (the token ledger knows the hour, not the minute).
+- **`mostly unattributed`** comes first when more is unattributed than all the named owners hold together. A sample
+  names the processes alive when it is taken: one that started and ended between two samples is in the machine's CPU and
+  in no owner. A suite's git and Python children are such, so a peak under a suite often reads so.
+- **Load or code**, for each command whose median is 1 s or more. `load`: its runs with 70 % of CPU or more, by the
+  samples that cover them, over the quiet median of their own version. `code`: the quiet median of the period's
+  version over an earlier one's, over 28 days. The words and the thresholds are those of the section above, `unknown`
+  under 5 runs included. When the runs the samples cover are too few for a side, the others join them, told by how many
+  other brain runs were alive, and its factor carries a `*` (`by: ledger` in `--json`); a run the samples saw on a busy
+  machine is never a quiet one. The runs no sample covers are counted, and the slow commands no run of which succeeded.
+
+One machine at a time: the samples and runs of another host are counted and left out (`--host` reads it). The events,
+the guards and the tokens name no host, so they are joined with this machine's own samples only. No command line, path
+or reason is printed; a session is its short name or the first 8 characters of its id. A run still going is in no
+ledger yet, so today's last peak may lack it. Exit 2 on a bad `--day` or `--since`.
+
 ## What is lazy
 
 - **The command registry** (`brain.commands._registry.module_of`): a command line imports its own command module
