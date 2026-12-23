@@ -116,8 +116,7 @@ def cmd_next(args, root: Path) -> int:
     view = planclaims.read(root, store, scope.owner)
     gate = releasedeps.read(root)
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
-    if scope.where is not None:
-        waves.scoped(pl, scope.ids(pl.nodes))
+    scope.narrow(pl)
     merged = _merged(pl, repos)
     # the priorities proposed, to validate (wi-brain-priority-proposal): unaged, read before the ageing below, which
     # ``as_done`` may apply to this same plan

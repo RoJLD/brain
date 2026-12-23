@@ -36,7 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import projects
+from . import projects, waves
 
 KEY = "backlog"
 KEYS = ("in", "where")
@@ -80,6 +80,14 @@ class Scope:
         """The work items of ``nodes`` in the scope."""
         return {k for k, n in nodes.items() if isinstance(n, dict) and n.get("type") == "WorkItem" and self.keep(n)}
 
+    def narrow(self, plan: waves.Plan) -> waves.Plan:
+        """``plan`` (of this scope's store) narrowed to the scope's work items (none narrowed when ``where`` is None):
+        the others stay its nodes, read as prerequisites and in the rank's counts, and are never planned, listed or
+        proposed (brain.waves.Plan.is_item)."""
+        if self.where is not None:
+            plan.scope = frozenset(self.ids(plan.nodes))
+        return plan
+
     def narrowed(self, clause: dict | None) -> Scope:
         """This scope with ``clause`` kept too (``--where``): both hold."""
         if not clause:
@@ -100,6 +108,25 @@ class Scope:
             return f"scope: {self.project}'s store{where}"
         via = f" through {', '.join(self.chain[1:-1])}" if len(self.chain) > 2 else ""
         return f"scope: {self.project}, in {self.host}'s store{via}{where}"
+
+
+def as_dict(scope: Scope | None) -> dict:
+    """A plan's ``scope`` key: the scope read, {} when none was."""
+    return scope.as_dict() if scope is not None else {}
+
+
+def with_open(plan: waves.Plan) -> waves.Plan:
+    """``plan`` with brain.waves.OPEN_WAVE, the set of its open items in no wave (brain wave plan --open: lots outside
+    any wave, no release label): a milestone of kind OPEN_KIND that no wave order, label or view counts. Taken again on
+    a plan that holds it (its members read anew); :class:`ValueError` when the store holds a node of that id."""
+    node = plan.nodes.get(waves.OPEN_WAVE)
+    if node is not None and waves.kind(node) != waves.OPEN_KIND:
+        raise ValueError(f"the store holds a node {waves.OPEN_WAVE}: --open cannot name the open items")
+    plan.nodes[waves.OPEN_WAVE] = {"id": waves.OPEN_WAVE, "type": "Milestone", "status": "pending",
+                                   "title": "Open items in no wave", "props": {"kind": waves.OPEN_KIND}}
+    plan.members[waves.OPEN_WAVE] = [k for k in sorted(plan.nodes) if plan.is_item(k)
+                                     and plan.status(k) in waves.OPEN and plan.wave_of(k) is None]
+    return plan
 
 
 def values(raw) -> list[str]:

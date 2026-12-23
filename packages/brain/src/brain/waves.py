@@ -218,7 +218,7 @@ class Plan:
         return str((self.nodes.get(nid) or self.foreign.get(nid) or {}).get("status") or "")
 
     def is_item(self, nid: str) -> bool:
-        """A work item of the plan: of its scope, when it has one (:func:`scoped`); another stays a node its edges
+        """A work item of the plan: of its scope, when it has one (brain.hosted.Scope.narrow); another stays a node its edges
         name, read as a prerequisite and never planned."""
         return (self.nodes.get(nid) or {}).get("type") == "WorkItem" and (self.scope is None or nid in self.scope)
 
@@ -293,7 +293,7 @@ class Plan:
 
     def items_of(self, wid: str) -> list[str]:
         """The items whose wave is ``wid`` now (carried in included, carried out left out); for :data:`OPEN_WAVE`
-        (:func:`with_open`), the open items in no wave."""
+        (brain.hosted.with_open), the open items in no wave."""
         if kind(self.nodes.get(wid) or {}) == OPEN_KIND:
             return sorted(i for i in self.members.get(wid, ()) if self.is_item(i))
         cands = set(self.members.get(wid, ())) | {k for k, n in self.nodes.items()
@@ -382,28 +382,6 @@ def build(nodes: dict[str, dict], edges: list, ddrs: dict[str, list[str]] | None
             plan.members[dst].append(src)
         elif etype in ("depends_on", "gated_by"):
             plan.deps[src].append(dst)
-    return plan
-
-
-def scoped(plan: Plan, ids) -> Plan:
-    """``plan`` narrowed to the work items ``ids`` (a hosted project's slice, brain.hosted; None: every one): the
-    others stay its nodes, read as prerequisites and in the rank's counts, and are never planned, listed or proposed."""
-    plan.scope = None if ids is None else frozenset(ids)
-    return plan
-
-
-def with_open(plan: Plan) -> Plan:
-    """``plan`` with :data:`OPEN_WAVE`, the set of its open items in no wave (brain wave plan --open: lots outside
-    any wave, no release label): a milestone of kind :data:`OPEN_KIND` that no wave order, label or view counts. Taken
-    again on a plan that holds it (its members read anew); :class:`ValueError` when the store holds a node of that
-    id."""
-    node = plan.nodes.get(OPEN_WAVE)
-    if node is not None and kind(node) != OPEN_KIND:
-        raise ValueError(f"the store holds a node {OPEN_WAVE}: --open cannot name the open items")
-    plan.nodes[OPEN_WAVE] = {"id": OPEN_WAVE, "type": "Milestone", "status": "pending",
-                             "title": "Open items in no wave", "props": {"kind": OPEN_KIND}}
-    plan.members[OPEN_WAVE] = [k for k in sorted(plan.nodes) if plan.is_item(k) and plan.status(k) in OPEN
-                               and plan.wave_of(k) is None]
     return plan
 
 

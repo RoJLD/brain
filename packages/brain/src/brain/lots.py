@@ -70,8 +70,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import (closemerged, collisions, governor, lotpolicy, planclaims, quota, ready, resume, wavegate, waveretro,
-               waves)
+from . import (closemerged, collisions, governor, hosted, lotpolicy, planclaims, quota, ready, resume, wavegate,
+               waveretro, waves)
 from .lotpolicy import (CARRY_DAYS, POINTS, Ceiling, Params, budget_of, is_code, module_history, params_of,
                         points_of, split_command, starvation_line, starvation_slot)
 
@@ -776,20 +776,16 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
     share. ``today`` (default the UTC day): the day items' ages count to (carry-with, the starvation slot). A
     prerequisite another store holds is read there, and one merged in the engine counts as met only once the pinned
     release holds it (brain.ready.link; ``gate``, brain.releasedeps.Gate, when already read). ``scope``
-    (brain.hosted.Scope): the project's slice of the store alone is planned (brain.waves.scoped); ``open_``: the open
-    items in no wave instead of a wave's (brain.waves.with_open: lots outside any wave, no release label, no slot to
-    fill). :class:`ValueError` when the store holds no such wave."""
+    (brain.hosted.Scope): the project's slice of the store alone is planned (brain.hosted.Scope.narrow); ``open_``: the
+    open items in no wave instead of a wave's (brain.hosted.with_open: lots outside any wave, no release label, no slot
+    to fill). :class:`ValueError` when the store holds no such wave."""
     pl = ready.link(planclaims.mark(waves.load(store, root), claims), root, store, gate)
-    if scope is not None and scope.where is not None:
-        waves.scoped(pl, scope.ids(pl.nodes))
-    wid = waves.OPEN_WAVE if open_ and waves.with_open(pl) else _wave_id(pl, wave, store)
+    wid = _planned(pl, scope, open_, wave, store)
     prm = settings if settings is not None else params_of(root)
     day = today or datetime.now(timezone.utc).date()
     if merged is None and repos and read_merged:
         merged = merged_of(pl, wid, repos)
-    pl, said = _overlaid(pl, merged, include_merged)
-    if open_:   # the merged items counted done leave the open set
-        waves.with_open(pl)
+    pl, said = _overlaid(pl, merged, include_merged, open_)
     history = history_hot(repos) if repos else {}
     st = resume.Store.load(store)
     mods = module_history(repos, st.nodes) if repos else {}
@@ -809,7 +805,7 @@ def plan(store: Path, root: Path | None, wave: str = "", project: str = "", at_o
                   _hot_shared(units, numbered), caps, slot, said, c.possible, c.cuts,
                   _history_of(history, units), *_claims_of(pl, wid, claims), params=prm, modules=mods,
                   gate=pl.gate.as_dict(), gate_lines=pl.gate.lines(),
-                  scope=scope.as_dict() if scope is not None else {})
+                  scope=hosted.as_dict(scope))
     _policy(wp, pl, st, c, (tuple(hot), hot_hist), day, project)
     return wp
 
@@ -897,16 +893,26 @@ def _history_of(history: dict, units: dict[str, Unit]) -> dict:
     return {"files": touched, "read": history.get("read") or {}, "skipped": history.get("skipped") or {}}
 
 
-def _overlaid(pl: waves.Plan, merged: tuple[dict, dict] | None, include_merged: bool) -> tuple[waves.Plan, dict]:
+def _planned(pl: waves.Plan, scope, open_: bool, wave: str, store: Path) -> str:
+    """The id of what is planned: ``pl`` narrowed to ``scope`` (brain.hosted.Scope, when given), then the open items
+    in no wave (``open_``: brain.hosted.with_open) or the wave named, else the current one."""
+    if scope is not None:
+        scope.narrow(pl)
+    return waves.OPEN_WAVE if open_ and hosted.with_open(pl) else _wave_id(pl, wave, store)
+
+
+def _overlaid(pl: waves.Plan, merged: tuple[dict, dict] | None, include_merged: bool,
+              open_: bool = False) -> tuple[waves.Plan, dict]:
     """(the plan the lots are cut from, what the plan says of the merged items): them counted done, or kept open and
-    said so with ``include_merged``."""
+    said so with ``include_merged``; with ``open_``, the open set read again (the items counted done leave it)."""
     if not merged:
         return pl, {}
     said, found = dict(merged[0]), merged[1]
     if include_merged:
         said["counted"] = "open"
         return pl, said
-    return as_done(pl, found), said
+    done = as_done(pl, found)
+    return (hosted.with_open(done) if open_ else done), said
 
 
 def _wave_id(pl: waves.Plan, wave: str, store: Path) -> str:

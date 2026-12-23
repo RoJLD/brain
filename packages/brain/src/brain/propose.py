@@ -727,11 +727,11 @@ def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", 
             items: int | None = None, pts: int | None = None, at_once: int | None = None, project: str = "",
             read_merged: bool = True, scope=None) -> Proposal:
     """The draft of the ``n`` waves after ``start`` (see the module's docstring). ``scope`` (brain.hosted.Scope): the
-    project's slice of the store alone is drafted (brain.waves.scoped), in the store's wave places until it plans
-    waves of its own; a store with no wave is drafted from the first place, with no release to count from."""
+    project's slice of the store alone is drafted (brain.hosted.Scope.narrow), in the store's wave places until it
+    plans waves of its own; a store with no wave is drafted from the first place, with no release to count from."""
     plan = waves.load(store, root)
-    if scope is not None and scope.where is not None:
-        waves.scoped(plan, scope.ids(plan.nodes))
+    if scope is not None:
+        scope.narrow(plan)
     wid = _start(plan, start)
     merged: list[str] = []
     if repos and read_merged:

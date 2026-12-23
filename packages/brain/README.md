@@ -814,7 +814,7 @@ and left out, the other values (letters, free text) listed for the owner to plac
 
 `brain wave plan [X.Y.Z | --open] [--where K=V]... [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]` composes a wave's
 lots at zero token (default: the current wave; `brain.lots`). `--open` cuts the lots of the open items that sit in no
-wave instead (`brain.waves.with_open`): no release label, no quick-win or starvation slot and no carry-with (there are
+wave instead (`brain.hosted.with_open`): no release label, no quick-win or starvation slot and no carry-with (there are
 no places to fill), the merges read since the last tag before the current wave's release; `--json` says `open: true`
 and its `id` is `wave-open`, a set no store holds. `--where K=V` (K `repo` or `module`, an exact match as a hosted
 project's filter, V a name or names comma-separated, repeatable, every one holding) narrows the plan within the

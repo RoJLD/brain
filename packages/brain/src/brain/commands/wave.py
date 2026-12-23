@@ -176,9 +176,7 @@ def _rename(args, store: Path) -> int:
 
 
 def _placements(args, root: Path, scope) -> int:
-    plan = waves.load(scope.store, root)
-    if scope.where is not None:
-        waves.scoped(plan, scope.ids(plan.nodes))
+    plan = scope.narrow(waves.load(scope.store, root))
     unknown = [i for i in args.ids or [] if not plan.is_item(i)]
     if unknown:
         print(f"brain wave placements: not a work item: {', '.join(unknown)}", file=sys.stderr)
