@@ -1625,11 +1625,12 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
 - **`brain merge-ready PR`**: the merge gate, before `gh pr merge`: the PR open and not a draft, main not moved under
   a file it touches since their merge base, `brain merge-check` on a head that merged main, every CI check green on
   the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
-  `merge.ci_wait_seconds` at most, default 600, read again every `merge.ci_poll_seconds`, default 20, then blocks
+  `merge.ci_wait_seconds` at most, default 2700, read again every `merge.ci_poll_seconds`, default 20, then blocks
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
-  block only `brain ship`'s local checks answer), the review's stamp for the head with no finding open (none for a PR
+  block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open (none for a PR
   whose every file `merge.repos.<owner/name>.review_exempt` covers: records, docs, views), the public check's stamp
-  for a public repo, nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
+  for a public repo (none valid on this machine: the gate runs the check itself on the head's commits beyond the
+  base and stamps it), nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
   with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
   PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks
@@ -1706,7 +1707,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   gathered at zero token; the lens agents and two skeptics per distinct finding read it; the stamp, keyed by the
   head's full sha, keeps the counts (given, or with `--note` alone the note's finding lines': a refuted one never
   open), the note's finding lines and the PR, item and wave, and answers the merge gate; it is refused while the
-  worktree holds a change HEAD lacks, and with `--pr` (a GitHub remote) unless the head is the PR's pushed head; the
+  worktree holds a change HEAD lacks, and with `--pr` (a GitHub remote) unless the head is the PR's pushed head,
+  and with `--pr` there it is also posted on the head as the commit status `brain/review` (its counts only), which a
+  merge gate on another machine trusts from a login of `merge.review_signers` (default: the repo's owner); the
   error score counts each PR's confirmed findings by severity, lens and root cause, per wave, and says
   whether the reviews may lighten (the findings per PR fallen over two waves in a row). **`brain review rounds PR`**
   lists a PR's review rounds (one per head stamped with `--pr`, the same note on the next head a re-stamp of its

@@ -25,7 +25,7 @@ USAGE = """\
                         (exit 1 and its holder when another merger holds it; a stale one broken), then each queued PR
                         in order: the merge gate (its fresh check answered by the catch-up, a no-CI repo's ci by the
                         local checks below; a CI check still running on the head, nothing else blocking, awaited for
-                        config.json merge.ci_wait_seconds at most, default 600, then refused naming it; --no-wait:
+                        config.json merge.ci_wait_seconds at most, default 2700, then refused naming it; --no-wait:
                         refused at once; a fork PR or a branch that is the base refused), main merged in, the
                         views regenerated once and brain check (then put back as main has them: the PR carries
                         none), merge-check, the targeted tests (--strict); a
