@@ -109,12 +109,14 @@ def points(plan: waves.Plan, nid: str) -> int:
     return POINTS.get(size, POINTS[DEFAULT_SIZE])
 
 
-def capacity(plan: waves.Plan, items: int | None = None, pts: int | None = None) -> dict:
+def capacity(plan: waves.Plan, items: int | None = None, pts: int | None = None, seen: bool = True) -> dict:
     """A window's capacity: ``items`` and ``pts`` when given, else the median of what the last reached waves closed
-    (their done items and their points), else the defaults; ``basis`` says which."""
-    seen_items, seen_pts, n = _seen(plan)
+    (their done items and their points), else the defaults; ``basis`` says which. ``seen`` false (a hosted slice: the
+    host's waves were never its own, brain.hosted): the defaults, its share of them measuring nothing."""
+    seen_items, seen_pts, n = _seen(plan) if seen else (None, None, 0)
     basis = "given" if items is not None or pts is not None else (
-        f"the median of the last {n} reached wave(s)" if n else "the defaults (no reached wave)")
+        f"the median of the last {n} reached wave(s)" if n else "the defaults (no reached wave)" if seen else
+        "the defaults (a hosted slice: its host's waves are not its own)")
     n_items = items or seen_items or DEFAULT_ITEMS
     return {"items": n_items, "points": pts or seen_pts or DEFAULT_POINTS, "basis": basis,
             "quick_wins": max(1, round(n_items * waves.QUICKWIN_SHARE))}
@@ -514,9 +516,7 @@ def _start(plan: waves.Plan, start: str) -> str:
     pend = [w for w in plan.waves if plan.status(w) == "pending"]
     if pend:
         return pend[-1]
-    if not plan.waves:
-        raise ValueError("no wave in the store (brain wave add)")
-    return plan.waves[-1]
+    return plan.waves[-1] if plan.waves else ""   # a store with no wave: drafted from the first place
 
 
 def _next_release(label: str, minor: bool) -> str:
@@ -725,9 +725,13 @@ def _join(group: list):
 
 def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", repos=None,
             items: int | None = None, pts: int | None = None, at_once: int | None = None, project: str = "",
-            read_merged: bool = True) -> Proposal:
-    """The draft of the ``n`` waves after ``start`` (see the module's docstring)."""
+            read_merged: bool = True, scope=None) -> Proposal:
+    """The draft of the ``n`` waves after ``start`` (see the module's docstring). ``scope`` (brain.hosted.Scope): the
+    project's slice of the store alone is drafted (brain.waves.scoped), in the store's wave places until it plans
+    waves of its own; a store with no wave is drafted from the first place, with no release to count from."""
     plan = waves.load(store, root)
+    if scope is not None and scope.where is not None:
+        waves.scoped(plan, scope.ids(plan.nodes))
     wid = _start(plan, start)
     merged: list[str] = []
     if repos and read_merged:
@@ -737,7 +741,7 @@ def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", 
     pls = placement.placements(plan)
     base = placement._Ctx.of(plan).pos.get(wid, len(plan.waves))
     windows = list(range(base + 1, base + 1 + max(1, n)))
-    cap = capacity(plan, items, pts)
+    cap = capacity(plan, items, pts, seen=not (scope is not None and scope.hosted))
     fill = _Fill(plan, pls, windows, cap)
     standing, every = _open(plan)
     fill.run(fill.exclude([i for i in every if pls[i].status != "composed"], every))

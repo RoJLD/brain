@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .. import (ageing, faults, lots, nextrelease, planclaims, priorities, projects, queue, ready, releasedeps,
                 reviewowed, waves)
-from ._common import _project, _repos, _store, _whole
+from ._common import _plan_scope, _repos, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 56   # its usage lines' place in brain --help's epilog
@@ -44,7 +44,9 @@ USAGE = """\
                  session_asks); the items, in a wave or in none, whose last prerequisite was met in the last 3 days
                  (brain.ready; --json: ready). A prerequisite another store holds is read there, and one merged in the
                  engine is met only once the release the brain pins holds it (brain.releasedeps; --json: gate), but
-                 for an item of the engine itself
+                 for an item of the engine itself. A hosted project (backlog: in the registry, brain.hosted): its
+                 slice of its host's store, its waves the host's, the scope its first line (--json: scope); its lots
+                 those of its open items in no wave (brain wave plan --open) when the current wave holds none of them
   brain next --all | --scope REF [--top N] [--explain] [--json]   every project of the registry (or of a node's
                  subtree in the scope tree, brain scopes) in one table: its open wave, its open items startable,
                  doing, blocked, waiting on {owner} or claimed, and its next ones; a project whose items live in
@@ -65,23 +67,20 @@ def _merged(pl: waves.Plan, repos: list) -> tuple[dict, dict]:
     return lots.merged_of(pl, pend[0], repos)   # a repo git cannot read is skipped there, its items open
 
 
-def _lots(args, root: Path, store: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View, gate):
+def _lots(scope, root: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View, gate):
     """The current wave's plan (brain.lots, with the merged items and the claims already read), None without a
-    current wave or when it cannot be cut. No repo is passed: the hot files by history (brain.lots.history_hot, one
-    ``git log --numstat`` a repo, tens of seconds on a planning repo) are brain wave plan's, not this summary's."""
-    if rep["current"] is None:
+    current wave or when it cannot be cut; for a hosted slice whose items the current wave does not hold, the plan of
+    its open items in no wave (brain wave plan --open). No repo is passed: the hot files by history
+    (brain.lots.history_hot, one ``git log --numstat`` a repo, tens of seconds on a planning repo) are brain wave
+    plan's, not this summary's."""
+    open_ = scope.hosted and not (rep["current"] or {}).get("open")
+    if rep["current"] is None and not open_:
         return None
     try:
-        return lots.plan(store, root, rep["current"]["id"], _name(args, root), merged=merged, claims=view, gate=gate)
+        return lots.plan(scope.store, root, "" if open_ else rep["current"]["id"], scope.project, merged=merged,
+                         claims=view, gate=gate, scope=scope, open_=open_)
     except Exception:   # noqa: BLE001 - the lots are a summary: brain next prints the waves whatever they say
         return None
-
-
-def _name(args, root: Path) -> str:
-    try:
-        return _project(args, root).name
-    except SystemExit:
-        return ""
 
 
 def cmd_all(args, root: Path) -> int:
@@ -108,34 +107,43 @@ def cmd_all(args, root: Path) -> int:
 def cmd_next(args, root: Path) -> int:
     if args.all or args.scope:
         return cmd_all(args, root)
-    store = _store(args, root)
-    repos = [(r.name, r.path) for r in _repos(args, root)]
-    view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
+    scope = _plan_scope(args, root)   # the project's slice: its own store, or its host's filtered (brain.hosted)
+    if scope.hosted and scope.root:   # a hosted slice reads its host's records
+        root = scope.root
+    store = scope.store
+    repos = [(r.name, r.path) for r in (scope.repos if scope.hosted else _repos(args, root))]
+    # off at one seat: nothing read (wi-brain-claims-planner); a hosted slice's claims are its host's
+    view = planclaims.read(root, store, scope.owner)
     gate = releasedeps.read(root)
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
+    if scope.where is not None:
+        waves.scoped(pl, scope.ids(pl.nodes))
     merged = _merged(pl, repos)
     # the priorities proposed, to validate (wi-brain-priority-proposal): unaged, read before the ageing below, which
     # ``as_done`` may apply to this same plan
-    lane = priorities.rows(pl.nodes, pl.ranker)
+    mine = pl.nodes if pl.scope is None else {k: n for k, n in pl.nodes.items()   # a hosted slice's own items
+                                              if n.get("type") != "WorkItem" or pl.is_item(k)}
+    lane = priorities.rows(mine, pl.ranker)
     counted = lots.as_done(pl, merged[1])
     free = ready.rows(counted, faults.now().date())
     ages = ageing.read(store, counted.nodes)   # its P2 and P3 items climb by their age (wi-brain-next-ageing)
     rep = waves.next_report(counted.aged(ages))
-    wp = _lots(args, root, store, rep, merged, view, gate)
+    wp = _lots(scope, root, rep, merged, view, gate)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
-    owed = reviewowed.rows(pl.nodes)   # merged without their review round (wi-brain-post-merge-review-queue)
+    owed = reviewowed.rows(mine)   # merged without their review round (wi-brain-post-merge-review-queue)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
                                 "proposals": lane, "claims": view.as_dict(), "session_asks": asked,
                                 "ageing": ages.as_dict(), "review_owed": owed, "ready": free,
-                                "gate": gate.as_dict()}, indent=2,
+                                "gate": gate.as_dict(), "scope": scope.as_dict()}, indent=2,
                          ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
         if rep["current"] is not None:   # under the current wave's head
             out[1:1] = [f"  {line}" for line in nextrelease.lines(fc, rep["current"]["release"])
                         + _merged_line(merged[0]) + view.lines(lots.open_of(counted, rep["current"]["id"]))]
+        out[:0] = [scope.line()] if scope.line() else []
         at = next((k for k, line in enumerate(out) if line.startswith("Next:")), len(out))
         line = priorities.lane_line(lane, rep["owner"])
         skipped = [f"ageing: no birth day from git ({ages.skipped}); the items without props.created do not age"] \

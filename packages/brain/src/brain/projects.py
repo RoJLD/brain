@@ -110,6 +110,11 @@ KEYS = {
             "is an error",
     "title": "one line saying what the project is, for the views",
     "stores": "its graph stores, relative to the root (default [notes/graph]); brain item writes the first",
+    "backlog": "where its items live when another project's store holds them (a hosted project), {in: <project>[:"
+               "<store>], where: <clause>}: the host (a registered project; a hosted one chains, at any depth) and "
+               "the filter, {repo: NAME|[...]}, {module: ID|[...]} (an exact match on props.repo/repos, "
+               "props.module), {any: [...]} or {all: [...]}; an unknown clause refuses the project (it narrows); "
+               "not with stores: (brain.hosted)",
     "overlays": "other repos' graph stores read with its first store, read-only (research_graph's --overlay: their own "
                 "schema.yaml, nodes, edges and external.yaml), relative to the root: a path or a list; brain impact "
                 "walks them and the code map places their CodeRefs; never written",
@@ -258,6 +263,7 @@ class Project:
     migrations: object = None        # its migrations: as declared (brain.formats.migrations_of)
     lifecycle: dict = field(default_factory=dict)   # its lifecycle: as declared (LC-1; typologies read)
     overlays: list[Path] = field(default_factory=list)   # other repos' stores, read-only over the first store
+    backlog: dict | None = None      # its backlog: as declared, a slice of a host's store (brain.hosted)
 
 
 @dataclass
@@ -327,7 +333,8 @@ def _project(name: str, entry: dict, root: Path) -> Project:
                    overlays=[Path(os.path.normpath(root / s)) for s in _paths(e.get("overlays"))],
                    plugin=e.get("plugin"), standards=e.get("standards"), formats=e.get("formats"),
                    migrations=e.get("migrations"),
-                   lifecycle=dict(e["lifecycle"]) if isinstance(e.get("lifecycle"), dict) else {})
+                   lifecycle=dict(e["lifecycle"]) if isinstance(e.get("lifecycle"), dict) else {},
+                   backlog=e.get("backlog"))
 
 
 def _resolve_root(rel: str, base: Path) -> Path:
@@ -515,9 +522,12 @@ def stores_of(p: Project) -> list[Path]:
 
 def _files(p: Project) -> dict[str, list[Path]]:
     """The files a project writes at its root, by kind (:func:`stores_of`); its decision logs are those research_graph
-    covers for its first store (its defaults when it gets no option: brain.projects.layout)."""
-    stores = stores_of(p)
+    covers for its first store (its defaults when it gets no option: brain.projects.layout). A hosted project
+    (``backlog:``, brain.hosted) writes no store at its root: its items are its host's."""
     logs = list(p.decision_logs)
+    if p.backlog is not None:
+        return {"store": [], "journal": list(p.journals), "decision log": logs}
+    stores = stores_of(p)
     if uses_defaults(p, stores[0]):
         logs += [p.root / d for d in GRAPH_DECISIONS]
     return {"store": stores, "journal": list(p.journals), "decision log": logs}
@@ -527,10 +537,12 @@ def _claims(p: Project, entry: dict, held: dict[str, tuple[str, str]]) -> list[s
     """Why ``p``, at a root a project registered before it owns, cannot be loaded: a store, journal or decision log
     it does not declare (the defaults are the owner's), or a file a project registered there before it holds, of any
     kind (a journal that is the owner's decision log), or a decision log outside the root (a decision's anchor is a
-    path inside it)."""
+    path inside it). A hosted project declares no store: its items are its host's (:func:`_files`)."""
     owner = p.shares_root_with
     errors = []
     for key, kind in (("stores", "store"), ("journal", "journal"), ("decisions", "decision log")):
+        if key == "stores" and p.backlog is not None:
+            continue
         if not _paths(entry.get(key)):
             errors.append(f"project {p.name}: shares its root with {owner}: it declares no {kind} of its own (the "
                           f"default is {owner}'s: give it {key}:)")
@@ -978,7 +990,7 @@ def view_clashes(projs: list[Project]) -> dict[tuple[str, str], str]:
     taken: dict[str, dict[str, tuple[str, Path]]] = {}
     for p in projs:
         views = taken.setdefault(_norm(p.root), {})
-        for store in stores_of(p):
+        for store in _files(p)["store"]:   # a hosted project's are its host's: none of its own
             folder = views_dir(p, store)
             other, theirs = views.setdefault(_norm(folder), (p.name, store))
             if (other, _norm(theirs)) != (p.name, _norm(store)):
@@ -1068,6 +1080,7 @@ def check(root: Path | None = None) -> list[str]:
         if "lifecycle" in entry:
             errors += _lifecycle_errors(where, entry["lifecycle"], root)
         errors += formats.errors(where, entry)
+        errors += _backlog_errors(where, entry)
     loaded, refused = _load(root)
     for _, why in refused.values():
         errors += why
@@ -1081,6 +1094,21 @@ def check(root: Path | None = None) -> list[str]:
             errors += formats.check_project(f"project {p.name}", {"formats": p.formats, "migrations": p.migrations},
                                             {r.name: r.path for r in repos}, repos[0].name if repos else "")
     return errors + list(view_clashes(holders(root)).values())
+
+
+def _backlog_errors(where: str, entry: dict) -> list[str]:
+    """``backlog:`` (brain.hosted): its keys and its clauses; an unknown clause a note in read mode as an unknown key
+    is (a later engine's), which still refuses the project where it is resolved; never with ``stores:``."""
+    if "backlog" not in entry:
+        return []
+    from . import hosted   # here: a guard reads this module on every call
+    found = hosted.errors(where, entry["backlog"])
+    out = [e for e in found if "unknown clause" not in e and "unknown key" not in e]
+    out += [n for e in found if e not in out for n in schema.tolerate(e)]
+    if "stores" in entry:
+        out.append(f"{where}: stores and backlog: a hosted project's items live in its host's store: give it one of "
+                   "them")
+    return out
 
 
 def _software_errors(where: str, entry: dict) -> list[str]:

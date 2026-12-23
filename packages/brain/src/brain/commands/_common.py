@@ -75,6 +75,48 @@ def _store(args, root: Path) -> Path:
     return projects.stores_of(_project(args, root))[0]
 
 
+def _plan_scope(args, root: Path):
+    """The slice of a store a planning command reads (brain.hosted.Scope: brain wave plan, propose, placements, next):
+    the project's own store, or its host's with its filter when it declares a backlog (any depth); ``--store``'s path
+    in place of the store, the project's filter kept; ``--where K=V`` narrows either. Exit 2, with the reason, when it
+    cannot be resolved (no store and no backlog, a host that is not loaded, a clause this engine does not know)."""
+    from .. import hosted
+    try:
+        clause = hosted.where_of(getattr(args, "where", None))
+        p = _project(args, root)
+        if getattr(args, "store", None):
+            sc = hosted.scope_of(p, p.registry_dir or root) if hosted.declared(p) is not None else None
+            scope = hosted.Scope(p.name, _given_store(args, root), sc.where if sc else None, "", [p.name],
+                                 hosted._repos(p), root)
+        else:
+            scope = hosted.scope_of(p, p.registry_dir or root)
+    except hosted.HostedError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+    return scope.narrowed(clause)
+
+
+def _hosted_refused(args, root: Path, what: str) -> bool:
+    """Whether ``what`` (a command that writes a store, or reads one whole) is refused for a hosted project named
+    without --store: said on stderr, the caller exits 2. Its items live in the host's store, whose waves are the
+    host's (a hosted project's own waves: wi-brain-waves-per-project)."""
+    from .. import hosted
+    if getattr(args, "store", None):
+        return False
+    try:
+        p = _project(args, root)
+    except SystemExit:
+        return False
+    entry = hosted.declared(p)
+    if entry is None:
+        return False
+    host = str(entry.get("in") or "?") if isinstance(entry, dict) else "?"
+    print(f"brain: {what}: project {p.name} is hosted in {host}'s store (backlog: in the registry): its waves are "
+          f"{host}'s; run it there (--project {host.split(':')[0]}), or plan the slice (brain wave plan --open, "
+          "propose, placements, next)", file=sys.stderr)
+    return True
+
+
 def _read_stores(args, root: Path) -> list[Path]:
     """The stores a read command searches (brain.reads): --store, else the project's stores that hold a schema."""
     if getattr(args, "store", None):
