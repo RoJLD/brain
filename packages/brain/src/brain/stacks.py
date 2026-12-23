@@ -52,6 +52,7 @@ apply`` renders the bundle, so it declares no cwd, start, stop or logs. Until th
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -581,11 +582,14 @@ def main(cmd: str, names: list[str], every: bool = False, root: Path | None = No
 # The SessionStart hook: the watched stacks that are down, within a fixed budget, and a silent alerts pass (the
 # dead-man of brain.schedule); silent when all is well.
 
-def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET) -> list[str]:
+def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET, told=None) -> list[str]:
+    """The watched stacks that are down, each with why. ``told`` (:func:`_told`): whether the caller may be told of a
+    project; a stack of another is not checked, but still says which of the others this machine's profile needs."""
+    off = profile_off(reg) if any(s.watch for s in reg.values()) else {}
+    mine = [s for s in reg.values() if s.watch and s.name not in off and (told is None or told(s.project))]
     end = _clock() + budget
     rows = []
-    off = profile_off(reg) if any(s.watch for s in reg.values()) else {}
-    for s in (s for s in reg.values() if s.watch and s.name not in off):
+    for s in mine:
         left = end - _clock()
         if left <= 0:
             break
@@ -595,33 +599,26 @@ def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET) -> list[str
     return rows
 
 
-def seen_from(reg: dict[str, Stack], cwd: str | Path) -> dict[str, Stack]:
-    """The stacks a session in ``cwd`` is told of (LIFE-3): not those of a project of the personal sphere (brain.scopes
-    ``personal``), whose name says what the sphere holds, unless the session works in that project. brain health lists
-    every one."""
-    if not any(s.watch for s in reg.values()):   # nothing to report: the tree is not read
-        return reg
-    told = _told(cwd)
-    return {n: s for n, s in reg.items() if told(s.project)}
-
-
 def _told(cwd: str | Path):
-    """Whether a session in ``cwd`` may be told a project's name (:func:`seen_from`), by its name."""
+    """Whether a session in ``cwd`` may be told a project's name, by its name (LIFE-3): not that of a project of the
+    personal sphere (brain.scopes ``personal``), which says what the sphere holds, unless the session works in it.
+    brain health lists every stack. The tree is read at the first name asked, the session's project (git runs) at the
+    first personal one."""
     from . import scopes, workspace
-    tree, here = scopes.load(), workspace.session_project(cwd)
-    own = here.name if here else ""
-    return lambda name: name == own or not scopes.personal(tree, name)
+    tree = functools.cache(scopes.load)
+    here = functools.cache(lambda: workspace.session_project(cwd))
+    return lambda name: not scopes.personal(tree(), name) or (here() is not None and here().name == name)
 
 
-def _silent_pass(cwd: str | Path) -> str:
+def _silent_pass(told) -> str:
     """The line of a silent alerts pass (brain.schedule ``hook_line``); without the schedule's name when a project of
-    the personal sphere declares it and the session does not work there: the alarm stays, its details are left out."""
+    the personal sphere declares it and the session does not work there (``told``, :func:`_told`): the alarm stays, its
+    details are left out."""
     from . import projects, schedule
     reg = projects.load()
     line = schedule.hook_line(reg)
     if not line:
         return ""
-    told = _told(cwd)
     if all(told(n) for n in reg):
         return line
     return schedule.hook_line({n: p for n, p in reg.items() if told(n)}) or (
@@ -649,7 +646,7 @@ def hook_contract_notes() -> list[str]:
 
 def hook_main(argv: list[str], stdin=None) -> int:
     """SessionStart hook: the down watched stacks as additionalContext, those the session's folder may be told of
-    (:func:`seen_from`); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    (:func:`_told`); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
     try:
         from .capture import _log_error
         from .midsession import read_payload
@@ -657,9 +654,9 @@ def hook_main(argv: list[str], stdin=None) -> int:
             cwd = str(read_payload(stdin).get("cwd") or ".")
         except ValueError:   # not JSON: the hook's own folder
             cwd = "."
-        parts = []
+        parts, told = [], _told(cwd)
         try:
-            rows = watched_down(seen_from(load(), cwd))
+            rows = watched_down(load(), HOOK_BUDGET, told)
             if rows:
                 names = " ".join(r[2:].split(" ", 1)[0] for r in rows)
                 parts.append(f"{len(rows)} watched stack(s) down. `brain up {names}` starts them (allowed without a "
@@ -667,7 +664,7 @@ def hook_main(argv: list[str], stdin=None) -> int:
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
             _log_error("stacks-health", exc)
         try:
-            silent = _silent_pass(cwd)
+            silent = _silent_pass(told)
             if silent:
                 parts.append(silent)
         except Exception as exc:  # noqa: BLE001

@@ -197,15 +197,34 @@ def sphere_of(tree: scopes.Tree, name: str) -> str:
 
 def unseen(root: Path | None = None, cwd: Path | None = None) -> scopes.Sphere:
     """The projects and the stores this caller does not see (LIFE-3): none in the owner's own terminal; in an agent's
-    session, those of the personal sphere but the project it works in (the one that holds ``cwd``) and its stores."""
+    session, those of the personal sphere but the project it works in (the one that holds ``cwd``). The stores are
+    named where they are registered and where a linked worktree at ``root`` holds them."""
     if not gestures.agent_session():
         return scopes.NO_SPHERE
     from . import workspace
-    sphere, here = scopes.personal_sphere(root), workspace.session_project(cwd or Path.cwd())
-    if here is None or here.name not in sphere.names:
-        return sphere
-    own = {projects._norm(Path(s).resolve()) for s in projects.stores_of(here)}
-    return scopes.Sphere(sphere.names - {here.name}, sphere.stores - own)
+    cwd = cwd or Path.cwd()
+    here = workspace.session_project(cwd)
+    names = scopes.personal_sphere(root).names - {here.name if here else ""}
+    placed = (projects.load(root), projects.seen_from(root, root or cwd))
+    return scopes.Sphere(names, frozenset(s for reg in placed for s in _stores_of(reg, names)))
+
+
+def _stores_of(reg: dict[str, projects.Project], names: frozenset[str]) -> set[str]:
+    """The registry's stores that belong to a project of ``names``: the project whose root holds the store (the
+    nearest root; those that list it when no root does), or one that lists it first. Listing another project's store
+    beside its own does not make it a project's."""
+    roots, listed, first = {n: p.root.resolve() for n, p in reg.items()}, {}, {}
+    for n, p in reg.items():
+        for i, s in enumerate(Path(s).resolve() for s in projects.stores_of(p)):
+            listed.setdefault(s, set()).add(n)
+            first.setdefault(s, set()).update({n} if i == 0 else ())
+    out = set()
+    for s, by in listed.items():
+        near = max((len(r.parts) for r in roots.values() if s.is_relative_to(r)), default=0)
+        owners = {n for n, r in roots.items() if len(r.parts) == near and s.is_relative_to(r)} or by
+        if (owners & by or owners) & names or first[s] & names:
+            out.add(projects._norm(s))
+    return out
 
 
 def seen(p: projects.Project, without: scopes.Sphere) -> projects.Project:
@@ -233,7 +252,7 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
     mine = seen(p, without)
     base = {"project": p.name, "sphere": sphere, "rows": [], "unread": [], "error": "",
             "left_out": len(p.stores) - len(mine.stores)}
-    if st is None and not p.root.is_dir():
+    if not p.root.is_dir():   # whatever was read of it before it left
         return {**base, "error": NOT_HERE}
     try:
         whole = st if st is not None and not base["left_out"] else status._store(mine)

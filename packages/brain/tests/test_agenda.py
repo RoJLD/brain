@@ -346,9 +346,13 @@ def test_a_count_that_cannot_be_read_is_said_and_never_raises(brain, monkeypatch
 
     def broken(cfg):
         raise typologies.CatalogError("x")
+    real = typologies.load
     monkeypatch.setattr(typologies, "load", broken)
     cp._read_due(probe=True)
-    assert cp.due == {} and cp.uncounted == set()
+    assert cp.due == {"lab": 1, "garden": 2} and cp.uncounted == {"purse"} and cp.due_owed   # kept, tried again
+    monkeypatch.setattr(typologies, "load", real)
+    cp._read_due(probe=False)
+    assert not cp.due_owed
 
 
 def test_a_tasks_detail_is_its_item(brain):
@@ -584,3 +588,116 @@ def test_it_writes_nothing(brain, capsys):
     cp = _cockpit(brain)
     cp.refresh(), cp.refresh()
     assert tree() == before
+
+
+# --- the second review ---
+
+def test_a_project_keeps_its_own_store_when_a_personal_one_lists_it(brain, capsys, monkeypatch):
+    _registry(brain, "garden: {root: ../garden,",
+              "garden: {root: ../garden, stores: [notes/graph, ../lab/notes/graph, ../purse/notes/graph],")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = _run(capsys, "today")[1]
+    assert "wi-lab" in out and "left out" not in out
+    cp = _cockpit(brain, "lab")
+    cp.refresh()
+    assert cp.due == {"lab": 1}
+    monkeypatch.chdir(brain / "garden")   # the garden's session: its store and the lab's, not the purse's
+    out = _run(capsys, "today", "--project", "garden")[1]
+    assert "roses" in out and "wi-bill" not in out and "  1 store(s) of the personal sphere left out" in out
+
+
+def test_a_store_a_personal_project_lists_first_is_its_own_wherever_it_lies(brain, capsys, monkeypatch):
+    kept = brain / "lab" / "kept" / "notes" / "graph"
+    _store(brain / "lab" / "kept", _task("wi-kept", "Kept elsewhere", "typology: life, due: 2026-12-09"))
+    _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, stores: [../lab/kept/notes/graph],")
+    _registry(brain, "lab: {root: .,", "lab: {root: ., stores: [notes/graph, kept/notes/graph],")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert agenda.unseen(brain / "lab").holds(kept)
+    out = _run(capsys, "today")[1]
+    assert "wi-lab" in out and "wi-kept" not in out
+
+
+def test_a_linked_worktree_shows_a_session_no_personal_store(brain, capsys, monkeypatch):
+    import subprocess
+    me, wt = brain / "me", brain / "wt"
+    _store(me, _task("wi-lab", "Order the glassware", "typology: life, due: 2026-12-09"))
+    _store(me / "garden", _task("wi-prune", "Prune the roses", "typology: life, due: 2026-12-01"))
+    (me / "config.json").write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}}), encoding="utf-8")
+    (me / "scopes.yaml").write_text((brain / "lab" / "scopes.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (me / "projects.yaml").write_text(
+        "lab: {root: ., stores: [notes/graph, garden/notes/graph], parent: pro, lifecycle: {typologies: [software]}}\n"
+        "garden: {root: garden, parent: personal, lifecycle: {typologies: [life]}}\n", encoding="utf-8")
+    for argv in (["init", "-q"], ["add", "-A"], ["-c", "user.name=Ada", "-c", "user.email=ada@example.org",
+                 "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"], ["worktree", "add", "-q", str(wt)]):
+        subprocess.run(["git", "-C", str(me), *argv], check=True, capture_output=True)
+    monkeypatch.setenv("BRAIN_CONFIG", str(me / "config.json"))
+    monkeypatch.setenv("BRAIN_PROJECTS", str(me / "projects.yaml"))
+
+    def read(root):
+        monkeypatch.chdir(root)
+        assert cli.main(["--root", str(root), "today"]) == 0
+        return capsys.readouterr().out
+    assert "roses" in read(wt)   # the owner's terminal
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for root in (me, wt):
+        out = read(root)
+        assert "wi-lab" in out and "roses" not in out and "1 store(s) of the personal sphere left out" in out
+    monkeypatch.chdir(wt)
+    assert agenda.unseen(wt).holds(wt / "garden" / "notes" / "graph")
+
+
+def test_a_probe_reads_again_what_another_projects_item_holds(brain):
+    item = "id: wi-measured, type: WorkItem, status: todo, title: Measured, props: {typology: life}"
+    _write(brain, "garden", item)
+    _write(brain, "lab", _task("wi-order", "Order", "typology: life"),
+           edges="- {from: wi-order, to: wi-measured, type: depends_on}\n")
+    cp = _cockpit(brain, "lab")
+    cp.refresh()
+
+    def bucket():
+        return cp.snapshot()["panels"]["agenda"]["projects"][0]["rows"][0]["bucket"]
+    assert bucket() == "held"
+    _write(brain, "garden", item.replace("todo", "done"))
+    assert "agenda" in cp.refresh(probe=True) and bucket() == "next"
+    assert "agenda" not in cp.refresh(probe=True)   # the same tasks: nothing drawn again
+    _write(brain, "lab", _task("wi-order", "Order", "typology: life"), _task("wi-first", "First", "typology: life"))
+    cp.refresh()
+    _write(brain, "lab", _task("wi-order", "Order", "typology: life"), _task("wi-first", "First", "typology: life"),
+           edges="- {from: wi-order, to: wi-first, type: depends_on}\n")
+    cp.refresh()   # the edges alone changed
+    assert {r["id"]: r["bucket"] for r in cp.snapshot()["panels"]["agenda"]["projects"][0]["rows"]} == {
+        "wi-order": "held", "wi-first": "next"}
+
+
+@pytest.mark.parametrize("scope", ["", "lab"])
+def test_a_project_that_leaves_the_machine_takes_its_tasks_with_it(brain, scope):
+    cp = _cockpit(brain, scope) if scope else _cockpit(brain)
+    cp.refresh(), cp.refresh()
+    assert cp.due == {"lab": 1, "garden": 2, "purse": 0}
+    (brain / "garden").rename(brain / "moved")
+    assert cockpit.scope_choices(cp.choices, cp.due)[0][0] == "global: every project · 1 due"   # at once
+    cp.refresh(probe=True)
+    ids = {r["id"] for r in cockpit.entries("agenda", cp.snapshot()["panels"]["agenda"])}
+    assert not ids & {"wi-prune", "wi-seeds", "wi-shed"} and "garden" not in cp.due
+
+
+def _stack(name, project, **more):
+    return stacks.Stack(name=name, project=project, start=["true"], watch=True, **more)
+
+
+def test_a_personal_stack_still_says_what_this_machines_profile_needs(monkeypatch):
+    seen = []
+    monkeypatch.setattr(stacks, "profile_off", lambda reg: seen.append(sorted(reg)) or {})
+    monkeypatch.setattr(stacks, "check", lambda s, *a: "no answer")
+    reg = {"db": _stack("db", "lab"), "app": _stack("app", "garden")}
+    assert stacks.watched_down(reg, told=lambda name: name == "lab") == ["- db (lab): no answer"]
+    assert seen == [["app", "db"]]   # the whole registry
+
+
+def test_the_health_hook_looks_for_the_sessions_project_once_and_only_when_needed(brain, monkeypatch):
+    from brain import workspace
+    runs, real = [], workspace.session_project
+    monkeypatch.setattr(workspace, "session_project", lambda cwd: runs.append(cwd) or real(cwd))
+    told = stacks._told(brain / "garden")
+    assert told("lab") and told("away") and runs == []
+    assert told("garden") and not told("purse") and len(runs) == 1

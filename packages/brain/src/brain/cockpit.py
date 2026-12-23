@@ -641,6 +641,7 @@ class Cockpit:
     def watched(self) -> dict[str, list[Path]]:
         """The files of each group of file panels (the sessions panel is read at every tick)."""
         graph = [f for p in self.found for s in p.stores for sub in ("nodes", "edges") for f in _files(s / sub)]
+        graph += [f for p in self.found for s in p.stores for f in _files(s, "edges.yaml")]
         graph += [f for p in self.found for f in _files(p.root / "records" / "ddr", "*.yaml")]
         graph += [j for p in self.found for j in p.journals] + _files(paths.ledger_dir(), "queue-*.jsonl")
         return {"graph": graph, "forecast": [forecast.folder(p.name) / "latest.json" for p in self.found]}
@@ -790,7 +791,7 @@ class Cockpit:
                 failed |= self._failed(PROBE_PANELS, exc)
             finally:
                 self.progress = None
-        read |= self._read_agenda(files, stores, failed)
+        read |= self._read_agenda(files, stores, failed, probe)
         read |= self._read_plugged(probe, failed)
         busy = bool(read - {"sessions"})
         read |= self._read_graphs(probe, failed, busy=busy)
@@ -812,20 +813,22 @@ class Cockpit:
                 failed |= self._failed((name,), exc)
         return read
 
-    def _read_agenda(self, files: tuple | None, stores: dict | None, failed: set) -> set[str]:
-        """The agenda panel, when the graph files (``files``: their signature) or the day changed, from the graphs the
-        file panels read (``stores``). None when one did not load: each store is then read apart, once for these files,
+    def _read_agenda(self, files: tuple | None, stores: dict | None, failed: set, probe: bool = False) -> set[str]:
+        """The agenda panel, when the graph files (``files``: their signature) or the day changed, and at each probe (a
+        task may wait on an item of a project out of the scope), from the graphs the file panels read (``stores``). None when one did not load: each store is then read apart, once for these files,
         and a broken one says its error beside the others' tasks. A failed read keeps its last content and is tried
         again at the next tick."""
         day = agenda.today()
         was, now = self.agenda_of, (day, files, stores is not None)
-        if now == was:
+        if now == was and not probe:
             return set()
         if was is None or was[0] != day:  # another day: the projects out of the scope are counted again
             self.due_owed = True
         try:
             doc = agenda.collect(self.projs, self.root, stores=stores, first=day)
-            self._set(agenda=agendatab.panel(doc))
+            panel = agendatab.panel(doc)
+            same = now == was and "agenda" not in self.errors and panel == self.panels.get("agenda")
+            self._set(agenda=panel)
         except Exception as exc:  # its last content kept, its error shown
             self.agenda_of = None
             failed |= self._failed(AGENDA_READ, exc)
@@ -834,7 +837,8 @@ class Cockpit:
         for p in doc["projects"]:
             if p["error"] != agenda.NOT_HERE:
                 self._counted(p["project"], None if p["error"] else agendatab.due({"projects": [p]}))
-        return self._read_ok(set(AGENDA_READ))
+        read = self._read_ok(set(AGENDA_READ))
+        return set() if same else read   # a probe that found the same tasks draws nothing again
 
     def _counted(self, name: str, n: int | None) -> None:
         """A project's count for the scope selector; None: it has none, and global's says so (« 3+ due »)."""
@@ -856,9 +860,11 @@ class Cockpit:
             here = [p for p in self.choices.values() if p.root.is_dir()]
             without = agenda.unseen(self.root)
             cat, day = typologies.load(config.load(self.root)), agenda.today()
-        except Exception:  # no count at all: the selector shows its names alone, the agenda panel says the error
-            self.due, self.uncounted = {}, set()
+        except Exception:  # the last counts kept, tried again at the next quiet tick; the agenda panel says the error
+            self.due_owed = True
             return
+        names = {p.name for p in here}   # a project that left this machine is counted no more
+        self.due, self.uncounted = {n: k for n, k in self.due.items() if n in names}, self.uncounted & names
         for p in here:
             self._counted(p.name, None if p.name in without.names else self._due_of(agenda.seen(p, without), cat, day))
 
@@ -1185,7 +1191,7 @@ def scope_choices(choices: dict, due: dict | None = None, uncounted: int = 0) ->
         rows.append((agendatab.label(name, due.get(name)) if found else f"{name} (not on this machine)", name, found))
     every = "global: every project"   # its name alone until each project was tried
     if missing <= uncounted:
-        every = agendatab.label(every, sum(due.get(name) or 0 for name in choices), more=missing > 0)
+        every = agendatab.label(every, sum(due.get(name) or 0 for _, name, found in rows if found), more=missing > 0)
     return [(every, ALL, True), *rows]
 
 
@@ -1352,8 +1358,8 @@ HELP = {
              "detail": "brain perf"},
     "agenda": {"what": "{owner}'s open tasks, one row each, by sphere and project: overdue (its due day is past), due (due "
                        "today), scheduled (planned today, or before and still open), next (it can be done now, by area). "
-                       "The bucket filter shows the rest: waiting (on a person or an event), held (blocked, or behind an "
-                       "item not done), later (it is scheduled or starts after today); the sphere filter shows one "
+                       "The bucket filter shows the rest: waiting (on a person or an event), held (blocked, or not "
+                       "started and behind an item not done), later (it is scheduled or starts after today); the sphere filter shows one "
                        "sphere. A filter hides rows, never counts: the title, the tab and the project selector count "
                        "every sphere, the selector the tasks overdue or due. A task is an item whose kind {owner} "
                        "closes, or one that recurs; a code item's due is a deadline, not here, and what waits on a "
