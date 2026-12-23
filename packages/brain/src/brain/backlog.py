@@ -54,7 +54,7 @@ from functools import cached_property
 from pathlib import Path
 
 from . import (chain, closemerged, config, crossstore, lots, planclaims, projects, ranking, ready, releasedeps, scopes,
-               sizing, waves)
+               sizing, typologies, waves)
 
 V = 1
 FORMAT = f"next-all/v{V}"
@@ -423,8 +423,9 @@ def _overlay(b: Backlog, part: Part, claims: dict[str, dict]) -> None:
         return
     try:
         repos = [(r.name, r.path) for r in projects.repos_of(p)]
-        merged = lots.merged_of(part.plan, pend[0], repos)
-    except (projects.RepoError, RuntimeError, OSError) as exc:
+        kinds = typologies.Kinds(p.lifecycle, typologies.load(config.load(b.root)))   # the stores of a part are its own
+        merged = lots.merged_of(part.plan, pend[0], repos, kinds)
+    except (projects.RepoError, typologies.CatalogError, RuntimeError, OSError) as exc:
         b.errors.append(f"{p.name}: the merged items could not be read ({' '.join(str(exc).split())[:160]})")
         return
     b.errors += [f"{p.name}: the merges of {repo} could not be read ({' '.join(str(why).split())[:160]}): its items "

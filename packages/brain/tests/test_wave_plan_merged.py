@@ -15,7 +15,7 @@ import pytest
 from conftest import GIT_ENV, git_init, run_git
 from test_wave_plan import EDGES, NODES, SCHEMA
 
-from brain import cli, closemerged, governor, lots, quota, waves
+from brain import cli, closemerged, config, governor, graph, lots, quota, typologies, waves
 from brain.commands import next as next_cmd
 from brain.commands import wave as wave_cmd
 
@@ -229,6 +229,64 @@ def test_a_standing_batch_merged_does_not_count_the_next_waves_one_done(root, en
     out = capsys.readouterr().out
     assert "(brain item close each (brain wave close-merged 1.1.0 --write would close the kept ones too" in out
     assert "  merged, work left, kept open outside the wave (1): wi-debt" in out
+
+
+def _own_life(root, monkeypatch, kinds: str = "") -> None:
+    """wi-views, a prerequisite of wi-views-more, made a life item: by its own typology, or its project's
+    (``kinds``, the registry's lifecycle.typologies)."""
+    store = root / "notes" / "graph"
+    if kinds:
+        (root / "projects.yaml").write_text(f"demo:\n  root: .\n  lifecycle: {{typologies: [{kinds}]}}\n",
+                                            encoding="utf-8")
+        monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+        monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    else:
+        graph.set_item(store, "wi-views", ["typology=career"])
+
+
+@pytest.mark.parametrize("kinds", ["", "life"])
+def test_a_merged_life_item_is_left_open_to_its_owner(root, engine, registry, monkeypatch, capsys, kinds):
+    """A pull request does not close an item that takes the owner's clause (its own typology, or its project's): the
+    plan and brain next keep it open, its dependents waiting, as close-merged does; the closing advice stays
+    close-merged's, which leaves it open too."""
+    _own_life(root, monkeypatch, kinds)
+    base = ["--root", str(root)]
+    assert cli.main(base + ["wave", "plan", "1.1.0", "--json"]) == 0
+    merged = json.loads(capsys.readouterr().out)["merged"]
+    assert "wi-views" not in merged["items"] and merged["kept"] == {}
+    assert "brain item close wi-views --evidence owner" in merged["owner"]["wi-views"]
+    assert cli.main(base + ["wave", "plan", "1.1.0"]) == 0
+    text = capsys.readouterr().out
+    assert "  merged, left to its owner, open: wi-views: its life clause" in text and "after wi-views" in text
+    assert "kept ones too" not in text
+    assert cli.main(base + ["next"]) == 0
+    out = capsys.readouterr().out
+    assert "  merged, left to their owner, open (" in out and "wi-views [" in out
+    assert cli.main(base + ["wave", "close-merged", "1.1.0", "--repo-dir", str(engine), "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["owner"]) == set(merged["owner"])   # the views and the writer agree
+
+
+def test_an_owners_item_that_still_holds_work_does_not_change_the_closing_advice(root, engine):
+    """close-merged leaves a life item to its owner whatever work it holds: it is said ``owner``, never ``kept``. A
+    brain's own sub-profile of life counts, given its catalog."""
+    graph.set_item(root / "notes" / "graph", "wi-outside", ["typology=health", "left=a call to make"])
+    cfg = config.Config(None, root, {"v": 1, "typologies": {"health": {"en": "Health", "parent": "life"}}})
+    wp = _plan(root, [("engine", engine)], kinds=typologies.Kinds(None, typologies.load(cfg)))
+    assert set(wp.merged["owner"]) == {"wi-outside"} and wp.merged["kept_outside"] == {}
+    assert wp.units["wi-blank"].outside == ["wi-outside"]   # a prerequisite outside the wave, still to meet
+    assert "brain wave close-merged 1.1.0 --write" in "\n".join(lots.render(wp))
+    wp = _plan(root, [("engine", engine)])   # the engine's catalog alone: an unknown kind, kept for its work left
+    assert wp.merged["owner"] == {} and set(wp.merged["kept_outside"]) == {"wi-outside"}
+
+
+def test_a_broken_catalog_is_said_without_a_traceback(root, registry, monkeypatch, capsys):
+    def broken(cfg=None):
+        raise typologies.CatalogError("typologies.yaml: not readable")
+    monkeypatch.setattr(typologies, "load", broken)
+    assert cli.main(["--root", str(root), "wave", "plan", "1.1.0"]) == 1
+    assert "brain wave plan: typologies.yaml: not readable" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="brain next: typologies.yaml: not readable"):
+        cli.main(["--root", str(root), "next"])
 
 
 def test_a_repo_with_no_fragment_folder_maps_nothing_in_the_overlay(root, engine, tmp_path):

@@ -148,6 +148,17 @@ def test_the_items_merged_and_not_closed_of_a_project_with_a_wave_count_done(bra
     assert a["doing"] == 0 and a["wave"]["done"] == 1 and a["open"] == 8
 
 
+def test_a_merged_item_of_a_life_project_stays_open_to_its_owner(brain, monkeypatch):
+    monkeypatch.setattr(lots, "merged_of", MERGED_OF)
+    pr = closemerged.MergedPR("alpha", 3, "wi-now: a first part", "", "2026-11-09")
+    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, [pr], "v0.0.9..main"))
+    assert by(data(brain)["projects"], "project")["alpha"]["doing"] == 0   # counted done
+    (brain / "projects.yaml").write_text(REGISTRY.replace("{root: .}", "{root: ., lifecycle: {typologies: [life]}}"),
+                                         encoding="utf-8")
+    d = data(brain)
+    assert by(d["projects"], "project")["alpha"]["doing"] == 1 and d["errors"] == []
+
+
 def test_git_that_fails_leaves_the_items_open_and_is_said(brain, monkeypatch):
     monkeypatch.setattr(lots, "merged_of", MERGED_OF)   # the real one: alpha is no git repo
     d = data(brain)

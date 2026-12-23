@@ -56,7 +56,7 @@ import statistics
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import collisions, lots, placement, resume, waves
+from . import collisions, lots, placement, resume, typologies, waves
 
 FORMAT = 1
 POINTS = lots.POINTS   # a size's points (the roadmap's lots: an L is four S), the lot ceiling's
@@ -725,14 +725,15 @@ def _join(group: list):
 
 def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", repos=None,
             items: int | None = None, pts: int | None = None, at_once: int | None = None, project: str = "",
-            read_merged: bool = True) -> Proposal:
-    """The draft of the ``n`` waves after ``start`` (see the module's docstring)."""
+            read_merged: bool = True, kinds: typologies.Kinds | None = None) -> Proposal:
+    """The draft of the ``n`` waves after ``start`` (see the module's docstring). ``kinds`` tells a life item, which
+    a merged PR leaves open to its owner (:func:`brain.lots.merged_of`)."""
     plan = waves.load(store, root)
     wid = _start(plan, start)
     merged: list[str] = []
     if repos and read_merged:
-        merged = sorted(i for i in lots.merged_of(plan, wid, repos)[1] if not _standing(plan, i))   # a batch merged
-        # leaves a standing item standing
+        found = lots.merged_of(plan, wid, repos, kinds)[1]
+        merged = sorted(i for i in found if not _standing(plan, i))   # a batch merged leaves a standing item standing
         plan = lots.as_done(plan, merged)
     pls = placement.placements(plan)
     base = placement._Ctx.of(plan).pos.get(wid, len(plan.waves))

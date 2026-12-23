@@ -824,7 +824,11 @@ branch); so does a repo with no changelog fragment folder (a planning repo, whos
 which `close-merged` itself still reads. A merged item that still holds work stays open, listed as « merged, work left,
 kept open » with why: a standing item (`props.audit_repo` or `props.standing`), a step left (`props.left`) or a
 gesture awaited (`props.external_blocker`), another wave's apart (« kept open outside the wave », e.g. its standing debt item a fragment of a batch maps); while one is kept, of this wave or another, the plan says to close the others by hand, as
-`close-merged --write` would close the kept ones too. `--include-merged` keeps them in the lots, said merged;
+`close-merged --write` would close the kept ones too. A merged item that takes the owner's clause (a life item: its
+`props.typology`, else its project's `lifecycle.typologies`) stays open too, a prerequisite still to meet, listed as
+« merged, left to its owner, open » with the owner's command (`--json`: `merged.owner`); `close-merged` leaves it open
+as well, so the closing advice stays the same. `brain next`, `brain next --all` and `brain wave propose` read the same
+mapping. `--include-merged` keeps them in the lots, said merged;
 `--no-merged` reads no PR. Then each open item's predicted surface, weighted (`brain.collisions.weighted`): **strong** what says what it edits (a file, or a `brain.x`
 module read as `brain/x.py`, that its title, `props.where`, `props.size_reason` or `props.files` name; the CodeRefs of
 a feature it delivers with 6 CodeRefs or fewer; what a surface hook adds), **weak** what only stands near it (a file its
@@ -871,7 +875,7 @@ lots, and the plan says how many streams fit now: this session's live streams un
 round's lots, each at the sum of its items' recorded estimates (`props.cost_estimate`; none: the median session's),
 under `ask_over_pct` at the week's reset (docs/guards.md, « The wave quota gate »). `brain next` shows the current
 wave's first round, and that line; it counts the merged items done too (its wave's counts, its startable and open
-groups), said in one line, and the ones kept open in another. Its lots leave the hot files by history aside (one
+groups), said in one line, and the ones kept open, or left to their owner, in others. Its lots leave the hot files by history aside (one
 `git log --numstat` a repo on every call: `brain wave plan` reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`

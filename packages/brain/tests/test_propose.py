@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from brain import cli, governor, propose, quota, waves
+from brain import cli, closemerged, governor, propose, quota, typologies, waves
 from test_waves import _write
 
 # s1 reached with 4 done items (capacity: 4 items, their points 1+2+2+4 = 9), s2 pending (composed: wi-comp), an
@@ -155,12 +155,21 @@ def test_brain_wave_propose_text_json_and_against(root, tmp_path, capsys):
 
 def test_merged_items_count_done_and_a_standing_one_stays(root, monkeypatch):
     found = {"wi-a": ["brain #1"], "wi-debt": ["brain #2"]}
-    monkeypatch.setattr(propose.lots, "merged_of", lambda plan, wid, repos: ({}, found))
+    monkeypatch.setattr(propose.lots, "merged_of", lambda plan, wid, repos, kinds=None: ({}, found))
     prop = _prop(root, items=8, pts=30, repos=[("brain", root)])
     assert prop.merged == ["wi-a"]
     assert "wi-a" not in _where(prop) and "wi-a" not in {r["id"] for r in prop.out}
     assert _where(prop)["wi-b"] == "s3"   # its prerequisite merged: satisfied
     assert all(w.standing == ["wi-debt"] for w in prop.waves)
+
+
+def test_a_merged_life_item_stays_a_candidate_left_to_its_owner(root, monkeypatch):
+    pr = closemerged.MergedPR("brain", 1, "wi-a: its first part", "", "2026-12-01")
+    monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, [pr], "v1.0.0..main"))
+    kw = {"items": 8, "pts": 30, "repos": [("brain", root)]}
+    assert _prop(root, **kw).merged == ["wi-a"]
+    prop = _prop(root, kinds=typologies.Kinds({"typologies": ["life"]}), **kw)
+    assert prop.merged == [] and "wi-a" in _where(prop)
 
 
 # A small store for the review's cases: s1 reached, s2 pending with wi-comp composed; the windows are s3, s4, s5.

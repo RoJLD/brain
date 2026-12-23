@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .. import (ageing, faults, lots, nextrelease, planclaims, priorities, projects, queue, ready, releasedeps,
                 reviewowed, waves)
-from ._common import _project, _repos, _store, _whole
+from ._common import _kinds, _project, _repos, _store, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 56   # its usage lines' place in brain --help's epilog
@@ -33,9 +33,9 @@ USAGE = """\
                  tag 1.0.0 on, or a major), the
                  first PR that tipped it and why (release_check --preview of the engine checkout's origin/main,
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
-                 git only) count done, said in one line, those still holding work kept open; the lots without the
-                 hot files by history (brain wave plan reads them); last, the lane of the priorities proposed and
-                 not validated (by level, the first ones: brain item priority validates them; --json: proposals);
+                 git only) count done, said in one line, those still holding work kept open, as are the life
+                 items, left to their owner; the lots without the hot files by history (brain wave plan reads them);
+                 last, the lane of the priorities proposed and not validated (by level, the first ones: brain item priority validates them; --json: proposals);
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
                  skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
                  claims that cannot be read said (the plan degraded; --json: claims); the PRs merged without their
@@ -57,12 +57,16 @@ USAGE = """\
 """
 
 
-def _merged(pl: waves.Plan, repos: list) -> tuple[dict, dict]:
+def _merged(args, root: Path, store: Path, pl: waves.Plan, repos: list) -> tuple[dict, dict]:
     """The current wave's items merged but not closed (brain.lots.merged_of): counted done in brain next too."""
     pend = waves.pending_waves(pl)
     if not pend or not repos:
         return {}, {}
-    return lots.merged_of(pl, pend[0], repos)   # a repo git cannot read is skipped there, its items open
+    try:
+        kinds = _kinds(args, root, store)
+    except ValueError as exc:   # the typology catalog of a broken install
+        raise SystemExit(f"brain next: {exc}") from None
+    return lots.merged_of(pl, pend[0], repos, kinds)   # a repo git cannot read is skipped there, its items open
 
 
 def _lots(args, root: Path, store: Path, rep: dict, merged: tuple[dict, dict], view: planclaims.View, gate):
@@ -113,7 +117,7 @@ def cmd_next(args, root: Path) -> int:
     view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
     gate = releasedeps.read(root)
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
-    merged = _merged(pl, repos)
+    merged = _merged(args, root, store, pl, repos)
     # the priorities proposed, to validate (wi-brain-priority-proposal): unaged, read before the ageing below, which
     # ``as_done`` may apply to this same plan
     lane = priorities.rows(pl.nodes, pl.ranker)
