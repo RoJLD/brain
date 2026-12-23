@@ -157,7 +157,7 @@ def question(ddr: dict) -> dict:
         if o.get("risks"):
             desc = f"{desc} Risques : {' '.join(str(o['risks']).split())}".strip()
         if i == 0 and rec.get("option") == label:
-            label = label if _MARK_RE.search(label) else f"{label} {RECOMMENDED}"
+            label = f"{label} {RECOMMENDED}"
             if rec.get("why"):
                 desc = f"{desc} {WHY}{' '.join(str(rec['why']).split())}".strip()
         opts.append({"label": label, "description": desc or "-"})
@@ -438,11 +438,11 @@ def _unmarked(text) -> str:
 
 
 def _named(ddr: dict, text) -> list[str]:
-    """The labels a text names, the marker ignored on both sides: those of its case when they are told apart by it,
-    else in any case. Several when the marker alone tells them apart."""
-    t = _unmarked(text)
-    hits = [lab for lab in (o["label"] for o in ddr.get("options") or []) if _unmarked(lab).casefold() == t.casefold()]
-    return [lab for lab in hits if _unmarked(lab) == t] or hits
+    """The labels a text names, the marker ignored on both sides and in any case (labels that differ by their case
+    alone are one, the first): several when the marker alone tells them apart."""
+    t = _unmarked(text).casefold()
+    hits = [o["label"] for o in ddr.get("options") or [] if _unmarked(o["label"]).casefold() == t]
+    return list({lab.casefold(): lab for lab in reversed(hits)}.values())[::-1]
 
 
 def _label(ddr: dict, text) -> str | None:

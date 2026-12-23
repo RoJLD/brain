@@ -16,7 +16,9 @@ nothing.
 
 On a loaded machine a git lookup may not end in its time (``actions.GitTimeout``): the action it would have confirmed
 is left out whole and counted (``ar-late``), and its session's SR waits for a later run too (``sr-late``), so that it
-is not closed without what the next run finds. The report says how many, and which lookups.
+is not closed without what the next run finds; a session quiet for ``LATE_DAYS`` waits no more (a repo that never
+answers would hold it for good). The report says how many, and which lookups. A commit the live hook recorded without
+items is completed on its way to the records (``actions.completed``): git may have been too slow for it then.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from . import actions, paths, projects, provenance, records, transcript
 
 QUIET_HOURS = 12
 LATE_SHOWN = 3  # the late git lookups the report names
+LATE_DAYS = 7  # a session quiet for longer is closed though an action of its still waits for git
 _ITEM_RE = re.compile(r"^(wi|ms|spec)-[a-z0-9-]+$")
 _TS_TYPES = ("user", "assistant", "attachment", "system")  # the records SessionStats takes its times from
 
@@ -163,6 +166,8 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
         if quiet and (now - quiet).total_seconds() < quiet_hours * 3600:
             b.report[(main.first_ts or "")[:7]]["sr-live"] += 1
             continue
+        if quiet and (now - quiet).days >= LATE_DAYS:
+            b.late_sessions.discard(sid)
         b.session(sid, path, stats_of[sid], ddrs_by.get(sid), reasons.get(sid, ""))
     return Report(b.report, list(dict.fromkeys(b.late)))
 
@@ -241,17 +246,34 @@ class _Backfill:
                 found_ars.append(ars)
                 if len(history.late) > known_late:
                     self.late_sessions.add(sid)
+            named: dict[str, Path] = {}
             for r in repos:
                 try:
-                    self.published.add(history.name(r))
+                    named.setdefault(history.name(r), r)
                 except actions.GitTimeout as exc:
                     self.unnamed = True
                     self.late.append(str(exc))
+            self.published |= set(named)
+            for ars in found_ars:
+                self._complete(ars, named, history)
         for late in history.late:
             self.report[late.at[:7]]["ar-late"] += 1
             self.late.append(late.why)
         candidates = [a for ars in [*self.by_session.values(), *found_ars] for a in ars]
         self.published |= {a["repo"] for a in candidates if a["kind"] == "pr" and a.get("repo")}
+
+    def _complete(self, ars: list[dict], named: dict[str, Path], history: actions.History) -> None:
+        """The commits of ``ars`` the hook recorded without items, not in the records yet, completed in place from
+        their repo; one git is still too slow for is left to a later run."""
+        for a in [a for a in ars if a["kind"] == "commit" and a.get("source") == "hook" and a.get("sha")
+                  and not a.get("items") and a["id"] not in self.have_ids and a.get("repo") in named]:
+            i = ars.index(a)
+            try:
+                ars[i:i + 1] = actions.completed(a, named[a["repo"]])
+            except actions.GitTimeout as exc:
+                del ars[i]
+                history.late.append(actions.Late(a["at"], "commit", str(exc)))
+                self.late_sessions.add(a["session"]["id"])
 
     def add(self, ars: list[dict]) -> None:
         """The ARs not recorded yet, of published repos, written (counted only, in a dry run)."""

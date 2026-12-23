@@ -1,7 +1,7 @@
 import json
 import os
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import yaml
@@ -217,3 +217,57 @@ def test_a_known_repo_too_slow_to_resolve_is_still_searched(store, machine, git_
     slow_git(monkeypatch, {"rev-parse": 500})
     with actions.waiting(each=1):
         assert git_repo in backfill.known_repos(_root(store))
+
+
+def test_a_repo_that_never_answers_does_not_hold_a_session_for_good(store, machine, git_repo, monkeypatch):
+    root = _root(store)
+    _late_machine(git_repo, machine, monkeypatch)
+    slow_git(monkeypatch, {"show": 500})
+    assert backfill.run(root, now=NOW)["2026-10"]["sr-late"] == 1
+    later = NOW + timedelta(days=backfill.LATE_DAYS)
+    report = backfill.run(root, now=later)
+    assert report["2026-10"]["sr"] == 1 and "sr-late" not in report["2026-10"]
+    assert report["2026-10"]["ar-late"] == 1   # the commit still waits, and is still said
+
+
+def test_a_commit_the_hook_recorded_without_items_is_completed(store, machine, git_repo, monkeypatch, tmp_path,
+                                                               brain_home):
+    """The hook alone saw it (its message in a file, its branch deleted since) while git was too slow for its items."""
+    root = _root(store)
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"demo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-10-30T10:00:05Z")
+    run_git(git_repo, "checkout", "-q", "-b", "gone")
+    work = git_repo / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("priority: P1", "priority: P0"), encoding="utf-8")
+    with open(git_repo / "notes" / "decisions.md", "a", encoding="utf-8") as fh:
+        fh.write("\n## 2026-10-30 — Raise it (ADR)\n\nBody.\n")
+    run_git(git_repo, "commit", "-qam", "Raise it")
+    run_git(git_repo, "commit", "-q", "--allow-empty", "-m", "Code only")
+    needs = {"show": 500}
+    slow_git(monkeypatch, needs)
+    meta = {"session_id": SID, "tool": "claude-code"}
+    live = []
+    for back in ("HEAD~1", "HEAD"):
+        run_git(git_repo, "checkout", "-q", back if back == "HEAD~1" else "gone")
+        live += actions.from_tool_call("git commit -qF msg.txt", git_repo, {}, meta, tool_use_id=f"toolu_{back}",
+                                       now=datetime(2026, 10, 30, 10, 0, 20, tzinfo=timezone.utc))
+    assert [a["subject"] for a in live] == ["Raise it", "Code only"] and not any(a.get("items") for a in live)
+    run_git(git_repo, "checkout", "-q", "main")
+    run_git(git_repo, "branch", "-q", "-D", "gone")
+    with open(brain_home / "ledger" / "ar-2026-10.jsonl", "a", encoding="utf-8") as fh:
+        fh.writelines(json.dumps(a) + "\n" for a in live)
+    report = backfill.run(root, now=NOW)   # still too slow: left whole to the next run
+    assert report["2026-10"]["ar-late"] == 2 and "ar-commit" not in report["2026-10"]
+    needs.clear()
+    report = backfill.run(root, now=NOW)
+    assert report["2026-10"]["ar-commit"] == 2 and report["2026-10"]["ar-adr"] == 1
+    got = {a["subject"]: a for _, a in records.load(root)["ar"] if a["kind"] == "commit"}
+    assert got["Raise it"]["items"] == ["wi-a"] and got["Raise it"]["id"] == live[0]["id"]
+    assert got["Raise it"]["source"] == "hook" and got["Raise it"]["tool_use_id"] == "toolu_HEAD~1"
+    assert "items" not in got["Code only"] and records.check(root) == ([], [])
+    before = {p: p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()}
+    backfill.run(root, now=NOW)
+    assert {p: p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()} == before

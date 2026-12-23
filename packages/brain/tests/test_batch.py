@@ -234,14 +234,13 @@ def test_a_label_that_carries_the_marker_takes_its_own_text(store):
     """An option written «Go (Recommandé)» in the DDR itself answers to its exact label, to the bare one and to the
     tool's text; two options the marker alone tells apart are never picked silently."""
     root = _root(store)
-    marked = _ask(root, "Marked", "Marked?", options=["Go now (Recommandé): a", "Wait (recommended): b", "Stop"])
+    _ask(root, "Marked", "Marked?", options=["Go now (Recommandé): a", "Wait (recommended): b", "Stop"])
     for text, label in (("Go now (Recommandé)", "Go now (Recommandé)"), ("go now", "Go now (Recommandé)"),
                         ("Go now (Recommandé) (Recommandé)", "Go now (Recommandé)"),
                         ("Wait (Recommandé)", "Wait (recommended)"), ("Stop (Recommended)", "Stop"),
                         (2, "Wait (recommended)")):
         done = batch.answer_batch(root, json.dumps({"marked": text}), at=AT, again=True)
         assert done["answered"][0]["answer"]["choices"] == [label], text
-    assert [o["label"] for o in batch.question(marked)["options"]] == ["Go now (Recommandé)", "Wait (recommended)", "Stop"]   # once
     with pytest.raises(batch.BatchError, match=r"it shortens or extends 'Go now \(Recommandé\)'"):
         batch.answer_batch(root, '{"marked": "Go"}', at=AT, again=True)
     several = _ask(root, "Several", "Several?", options=["Alpha (Recommandé)", "Beta, gamma (recommended)", "Delta"],
@@ -259,8 +258,8 @@ def test_two_options_the_marker_alone_tells_apart_are_refused(store):
         batch._value({**twins, "multi_select": True}, "Stop, Go")
     assert batch._value(twins, 2) == (["Go (Recommandé)"], "", "")
     assert batch._value(twins, "Stop (Recommandé)") == (["Stop"], "", "")
-    cased = {"id": "ddr-cased", "options": [{"label": "GO"}, {"label": "Go"}]}   # the case told apart, as written
-    assert batch._value(cased, "Go") == (["Go"], "", "")
+    cased = {"id": "ddr-cased", "options": [{"label": "GO"}, {"label": "Go"}]}   # as before: the first, any case
+    assert batch._value(cased, "go") == (["GO"], "", "")
 
 
 # --- the command ---
