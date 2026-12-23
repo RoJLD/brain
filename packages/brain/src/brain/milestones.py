@@ -15,9 +15,11 @@ proposed priority; ``apply`` writes the ``part_of`` edges once the owner has val
      that is a section number (``3.2``) is a section of the item's own spec: it groups the items of that spec, and
      those with no spec among themselves, never the same number of two specs.
 
-The first signal decides, the next ones break its ties, then the milestone id. A proposal already on an item is never
-overwritten: ``suggest`` shows it, with the signals' choice when they disagree. ``brain item add`` writes the proposal
-of a new item (``suggest`` on it alone, ``write``), so that it waits for the owner's word from its first day.
+The first signal decides, the next ones break its ties, then the milestone id. A proposal given to an item (by hand, or
+by ``add``) is never overwritten: ``suggest`` shows it, with the signals' choice when they disagree. ``brain item add``
+writes the proposal of a new item (``suggest`` on it alone, ``write``), so that it waits for the owner's word from its
+first day; such a proposal, known by its reason (:func:`by_signals`), is a guess from the links the item had that day:
+``suggest`` with ``write`` moves it to what the signals say now, and ``add`` to the milestone asked for.
 
 ``add`` is run twice with the same flags: the first run asks the owner (a DDR whose first option creates the
 milestone) and proposes the milestone on the items that have no proposal; once the owner chose that option, the second
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -37,7 +39,9 @@ from . import config, decisions, graph
 WORK_OPEN = ("todo", "doing", "blocked")
 SIGNALS = ("spec", "depends_on", "theme")
 PROPOSED, REASON = "milestone_proposed", "milestone_reason"
-SECTION = re.compile(r"\d+(?:\.\d+)*(?:\s?(?:bis|ter|[a-z]))?")  # a theme that is a section of a spec: 3.2, 5, 4.1b
+SECTION = re.compile(r"\d+(?:\.\d+)*(?:\s?(?:bis|ter))?|\d+(?:\.\d+)+[a-z]")  # a theme that is a spec's: 3.2, 5, 4.1b
+# a reason of the signals' own (Index.suggest)
+SIGNALLED = re.compile(r"(?:spec|depends_on|theme)\b.*: \d+ of \d+ (?:item|neighbour)\(s\) in (\S+)")
 LIST_MAX = 20  # ids named in brain check's line of orphans without a proposal (suggest lists them all)
 
 
@@ -66,6 +70,14 @@ def themes(node: dict) -> list[str]:
     return [" ".join(t.split()) for t in str(raw).split(",") if t.strip()] if raw not in (None, "") else []
 
 
+def by_signals(node: dict) -> bool:
+    """Whether an item's proposal is the signals' own (its reason is one of theirs, for that milestone), not one that
+    was given."""
+    p = _props(node)
+    m = SIGNALLED.fullmatch(" ".join(str(p.get(REASON) or "").split()))
+    return bool(m) and m.group(1) == str(p.get(PROPOSED) or "")
+
+
 @dataclass(frozen=True)
 class Suggestion:
     milestone: str
@@ -80,15 +92,25 @@ class Orphan:
     proposed: str  # props.milestone_proposed already on the item, '' when none
     exists: bool  # the proposed milestone is a Milestone of the store
     suggestion: Suggestion | None
+    guessed: bool = False  # the proposal is the signals' own (by_signals)
+    was: str = ""  # the signals' own proposal that ``suggest`` has just moved
+
+    def moved(self) -> bool:
+        """The signals' own proposal, and they say another milestone now."""
+        return self.guessed and self.suggestion is not None and self.suggestion.milestone != self.proposed
 
     def line(self, ddr: str = "") -> str:
         s = self.suggestion
+        if self.was and s:
+            return f"{self.id} [{self.status}]: {self.proposed}? (moved with the signals from {self.was}?: {s.reason})"
         if self.proposed:
             what = "proposed"
             if not self.exists:
                 what += f"; not a milestone yet: {ddr}" if ddr else "; not a milestone yet: brain milestone add"
             elif s and s.milestone == self.proposed:
                 what += "; the signals agree"
+            elif self.moved():
+                what += f" by the signals, which now say {s.milestone}? ({s.reason}): suggest --write takes it"
             elif s:
                 what += f"; the signals say {s.milestone}? ({s.reason})"
             return f"{self.id} [{self.status}]: {self.proposed}? ({what})"
@@ -142,10 +164,10 @@ class Index:
 
     def suggest(self, nid: str) -> Suggestion | None:
         node = self.nodes[nid]
-        specs, keys = sorted(self.specs.get(nid, ())), self.theme_keys(nid)
+        specs = sorted(self.specs.get(nid, ()))
         others = {"spec": set().union(*(self.by_spec[s] for s in specs)),
                   "depends_on": set(self.deps.get(nid, ())),
-                  "theme": set().union(*(self.by_theme[key] for key in keys))}
+                  "theme": set().union(*(self.by_theme[key] for key in self.theme_keys(nid)))}
         others = {sig: {o for o in group if o != nid and self._live(o)} for sig, group in others.items()}
         counts = {sig: Counter(m for o in group for m in self.member.get(o, ()) if m in self.pending)
                   for sig, group in others.items()}
@@ -160,14 +182,15 @@ class Index:
         elif signal == "depends_on":
             reason = f"depends_on: {n} of {of} neighbour(s) in {best}"
         else:
-            of_spec = f" of {', '.join(specs)}" if any(spec for spec, _ in keys) else ""
-            reason = f"theme {', '.join(themes(node))}{of_spec}: {n} of {of} item(s) in {best}"
+            ths = [t + (f" of {'/'.join(specs)}" if specs and SECTION.fullmatch(t) else "") for t in themes(node)]
+            reason = f"theme {', '.join(ths)}: {n} of {of} item(s) in {best}"
         return Suggestion(best, signal, reason)
 
     def orphan(self, nid: str) -> Orphan:
         n = self.nodes[nid]
         proposed = str(_props(n).get(PROPOSED) or "")
-        return Orphan(nid, str(n.get("status")), proposed, proposed in self.milestones, self.suggest(nid))
+        return Orphan(nid, str(n.get("status")), proposed, proposed in self.milestones, self.suggest(nid),
+                      by_signals(n))
 
 
 def index(store: Path) -> Index:
@@ -179,8 +202,8 @@ def index(store: Path) -> Index:
 def suggest(store: Path, only: list[str] | None = None, write: bool = False,
             ix: Index | None = None) -> list[Orphan]:
     """The orphans with their proposal or a suggestion; ``write`` stores the new suggestions as
-    ``props.milestone_proposed`` and ``props.milestone_reason`` (an existing proposal is never touched). ``ix``: the
-    store's index, when it is read already."""
+    ``props.milestone_proposed`` and ``props.milestone_reason``, and moves the signals' own proposals that they no
+    longer support (one that was given is never touched). ``ix``: the store's index, when it is read already."""
     ix = ix or index(store)
     orphans = ix.orphans()
     if only:
@@ -190,10 +213,12 @@ def suggest(store: Path, only: list[str] | None = None, write: bool = False,
         orphans = [o for o in orphans if o in set(only)]
     rows = [ix.orphan(o) for o in orphans]
     if write:
-        for r in rows:
-            if not r.proposed and r.suggestion:
+        for i, r in enumerate(rows):
+            if r.suggestion and (not r.proposed or r.moved()):
                 graph.set_item(store, r.id, [f"{PROPOSED}={r.suggestion.milestone}",
                                              f"{REASON}={r.suggestion.reason}"])
+            if r.moved():
+                rows[i] = replace(r, proposed=r.suggestion.milestone, exists=True, was=r.proposed)
     return rows
 
 
@@ -342,7 +367,8 @@ def ask(root: Path, store: Path, mid: str, *, title: str, trigger: str, items: l
         session: str = "") -> tuple[dict, list[str]]:
     """Put the creation of ``mid`` to the owner: a DDR whose first (recommended) option creates it with its items, then
     the alternatives given, else the best existing milestone for the items, then no milestone. The items without a
-    proposal get ``milestone_proposed: mid``. Returns the DDR and the items whose other proposal was kept."""
+    proposal, or with the signals' own (:func:`by_signals`), get ``milestone_proposed: mid``. Returns the DDR and the
+    items whose other proposal was kept."""
     ix = index(store)
     unknown = sorted(set(items) - set(ix.nodes))
     if unknown:
@@ -366,9 +392,9 @@ def ask(root: Path, store: Path, mid: str, *, title: str, trigger: str, items: l
     kept = []
     for i in items:
         p = str(_props(ix.nodes[i]).get(PROPOSED) or "")
-        if p and p != mid:
+        if p and p != mid and not by_signals(ix.nodes[i]):
             kept.append(f"{i} ({p}?)")
-        elif not p:
+        elif p != mid:
             graph.set_item(store, i, [f"{PROPOSED}={mid}", f"{REASON}=new milestone, {ddr['id']}"])
     return ddr, kept
 

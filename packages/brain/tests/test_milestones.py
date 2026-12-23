@@ -100,7 +100,10 @@ def test_a_section_number_is_a_theme_of_its_own_spec_only(ms_store):
     for n, ms in (("1", "ms-a"), ("2", "ms-b"), ("3", "")):   # its spec ties ms-a and ms-b: the section decides
         add(f"wi-w{n}", "4.1b" if n != "1" else "2", "spec-w", ms)
     assert milestones.index(ms_store).suggest("wi-w3").milestone == "ms-b"
-    assert milestones.SECTION.fullmatch("3.11") and not milestones.SECTION.fullmatch("spec-x 3.1")
+    assert milestones.index(ms_store).suggest("wi-w3").reason.startswith("spec spec-w: ")
+    for text, section in (("3.11", True), ("5", True), ("4.1b", True), ("3 bis", True), ("spec-x 3.1", False),
+                          ("3d", False), ("graph", False)):
+        assert bool(milestones.SECTION.fullmatch(text)) == section, text
 
 
 def test_orphan_rows_keep_existing_proposals(ms_store):
@@ -315,3 +318,47 @@ def test_item_add_says_a_proposal_it_could_not_write(ms_store, monkeypatch, caps
     out = capsys.readouterr().out
     assert "add: wi-fresh [todo]" in out and "suggested ms-a?" in out and "not written: " in out
     assert "brain milestone suggest --write --only wi-fresh" in out and "priority: none given; proposed" in out
+
+
+def test_the_signals_own_proposal_moves_with_them_and_a_given_one_does_not(ms_store, capsys):
+    """Written at creation from the links the item had that day, it must not outlive them: brain milestone suggest
+    --write moves it, brain milestone add --item replaces it; a proposal that was given stays."""
+    root = ms_store.parents[1]
+    base = ["--root", str(root)]
+    for nid in ("wi-guess", "wi-asked"):
+        assert cli.main([*base, "item", "add", nid, "--title", nid, "--after", "wi-in-b1"]) == 0
+    assert _nodes(ms_store)["wi-guess"]["props"]["milestone_proposed"] == "ms-b"
+    assert cli.main([*base, "item", "add", "wi-given", "--title", "G", "--spec", "spec-x", "--prop",
+                     "milestone_proposed=ms-b", "--prop", "milestone_reason=Ada said so"]) == 0
+    assert cli.main([*base, "item", "link", "wi-guess", "specified_by", "spec-x"]) == 0
+    capsys.readouterr()
+    assert cli.main([*base, "milestone", "suggest", "--only", "wi-guess"]) == 0
+    assert "wi-guess [todo]: ms-b? (proposed by the signals, which now say ms-a? (spec spec-x: " in \
+        capsys.readouterr().out
+    assert cli.main([*base, "milestone", "suggest", "--only", "wi-guess,wi-given", "--write"]) == 0
+    out = capsys.readouterr().out
+    assert "wi-guess [todo]: ms-a? (moved with the signals from ms-b?: spec spec-x: " in out
+    assert "wi-given [todo]: ms-b? (proposed; the signals say ms-a? " in out
+    nodes = _nodes(ms_store)
+    assert nodes["wi-guess"]["props"]["milestone_proposed"] == "ms-a"
+    assert milestones.by_signals(nodes["wi-guess"]) and not milestones.by_signals(nodes["wi-given"])
+    assert nodes["wi-given"]["props"]["milestone_proposed"] == "ms-b"
+    ddr, kept = milestones.ask(root, ms_store, "ms-brandnew", title="New", trigger="t", items=["wi-asked", "wi-given"],
+                               why="none fits", at="2026-11-02T10:00:00Z")
+    assert kept == ["wi-given (ms-b?)"]
+    assert _nodes(ms_store)["wi-asked"]["props"]["milestone_proposed"] == "ms-brandnew"
+    assert not milestones.by_signals(_nodes(ms_store)["wi-asked"])   # asked for: it stays
+
+
+def test_every_reason_the_signals_write_is_known_as_theirs(ms_store):
+    graph.add_item(ms_store, "spec-q", "Spec Q", node_type="Spec", status="active")
+    graph.add_item(ms_store, "wi-t1", "T", props={"theme": "word"}, milestone="ms-a")
+    graph.add_item(ms_store, "wi-t2", "T", props={"theme": "3.2, word"}, spec="spec-q")
+    ix = milestones.index(ms_store)
+    said = [s for s in map(ix.suggest, [*ORPHANS, "wi-t2"]) if s]
+    assert {s.signal for s in said} == set(milestones.SIGNALS)
+    assert said[-1].reason == "theme 3.2 of spec-q, word: 1 of 1 item(s) in ms-a"
+    for s in said:
+        assert milestones.by_signals({"props": {"milestone_proposed": s.milestone, "milestone_reason": s.reason}}), s
+        assert not milestones.by_signals({"props": {"milestone_proposed": "ms-other", "milestone_reason": s.reason}})
+    assert not milestones.by_signals({"props": {"milestone_proposed": "ms-a"}}) and not milestones.by_signals({})

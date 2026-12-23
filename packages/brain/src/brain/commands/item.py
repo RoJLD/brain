@@ -19,9 +19,10 @@ USAGE = """\
                  (direct and inherited) and its specs, the DDRs that name it; --history: its changes from git (a
                  replay of the store's history: a minute on a store of thousands of nodes and commits)
   brain item add ID --title T [--priority P1 [--reason R]] [--size S|M|L|XL --size-reason R] [--spec S]
-                 [--after ID]... [--milestone M] [--adr A] [--prop k=v]...   without --milestone, prints the
-                 milestone the signals suggest; a WorkItem is stamped props.created (today) and should carry a size,
-                 the writing session's judgement (S under ~0.3 h of active time, M ~0.8 h, L ~2 h, XL beyond: to
+                 [--after ID]... [--milestone M] [--adr A] [--prop k=v]...   without --milestone, the
+                 milestone the signals suggest is written as a proposal, not validated (props.milestone_proposed and
+                 its reason: brain milestone apply); a WorkItem is stamped props.created (today) and should carry a
+                 size, the writing session's judgement (S under ~0.3 h of active time, M ~0.8 h, L ~2 h, XL beyond: to
                  split); brain check warns on an open item written without one (brain.sizing); without --priority
                  (nor a priority_proposed prop), a WorkItem gets its priority proposed at zero token, not validated:
                  props.priority_proposed, its reason and priority_proposed_by score (brain.ranking.propose)
